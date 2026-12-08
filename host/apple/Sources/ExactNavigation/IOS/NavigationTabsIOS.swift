@@ -1,5 +1,5 @@
 // @ref LLP 1075.003 §3.7 — Exact's tab container on iOS: a
-// `UITabBarController` with one controller per tab: a split when requested on iPad,
+// `UITabBarController` with one controller per tab: a split when requested on iOS,
 // a navigation controller for a tab that can push or show a header,
 // a plain one for a tab that shows one fixed route with no header
 // (PlainTabIOS.swift).
@@ -74,9 +74,11 @@ extension NavigationHost {
         primaryStacks.compactMap { $0 as? UINavigationController } + presentedNavigations
     }
 
+    /// Whether Exact's tab bar stands for the root tabs, whichever chrome draws them.
+    var tabBarHoldsTabs: Bool { tabController != nil && tabOwner === tabController && !tablistAppearanceNone }
     /// Whether Exact's tab bar shows: not under the agent's own chrome,
     /// which sees the authored tablist (LLP 1021 D4's one presentation).
-    package var tabBarShows: Bool { tabController != nil && tabOwner === tabController && !ExactEnv.authoredChrome && !tablistAppearanceNone }
+    package var tabBarShows: Bool { tabBarHoldsTabs && !ExactEnv.authoredChrome }
     /// Whether the app's own `tabContainer` hatch owns the tabs (neither Exact's
     /// `UITabBarController` nor its drawn container for >5 `appearance="none"` tabs).
     var hasAppTabContainer: Bool { tabController == nil && tabOwner != nil && !(tabOwner is DrawnTabContainer) }
@@ -111,8 +113,12 @@ extension NavigationHost {
                 let routes = index == p.at ? first : base(p.wanted[index])
                 let navigation = needsNavigation[panel.id] ?? true
                 let owner: UIViewController
-                if UIDevice.current.userInterfaceIdiom == .pad, !ExactEnv.authoredChrome, routes.isEmpty,
-                   kernel?.possibleSplits.contains(panel.id) == true {
+                #if os(tvOS)
+                let pending = false
+                #else
+                let pending = !ExactEnv.authoredChrome && routes.isEmpty && kernel?.possibleSplits.contains(panel.id) == true
+                #endif
+                if pending {
                     owner = PendingTab(navigation: navigation)
                 } else {
                     owner = makeTabStack(panel.id, routes, navigation: navigation)
@@ -534,7 +540,7 @@ extension NavigationHost {
         let traits = tabController.flatMap { $0.tabBar.window == nil ? nil : $0.tabBar.traitCollection }
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
-        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.title)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.badge ?? "")" }
+        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.title)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
         for (index, (nav, face)) in zip(navs, faces).enumerated() where !tabItems.indices.contains(index) || tabItems[index] != signature[index] {
             let item: UITabBarItem = nav.tabBarItem
             // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
@@ -550,13 +556,18 @@ extension NavigationHost {
             item.selectedImage = filled ?? image
             item.accessibilityIdentifier = ids[index]
             item.isEnabled = !face.disabled
+            #if os(iOS)
+            // Spring-load the item only when no `UITab` stands for it: with `builtTabs` (iOS 18
+            // and later), the `UITab` carries `isSpringLoaded` (LLP 1094.002 D5).
+            if builtTabs.isEmpty { item.isSpringLoaded = face.springload }
+            #endif
             if face.disabled || face.accessibilityDisabled { item.accessibilityTraits.insert(.notEnabled) }
             else { item.accessibilityTraits.remove(.notEnabled) }
             // An authored badge, or one it just lost; a badge a hatch set on
             // a tab that never authored one is left alone.
             let had = tabItems.indices.contains(index) && !tabItems[index].hasSuffix("|")
             if face.badge != nil || had { item.badgeValue = face.badge }
-            writeBuiltTab(index, item: item, title: face.title)
+            writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
         }
         tabItems = signature
         tint(tabs.tablist)
@@ -935,8 +946,11 @@ extension NavigationHost {
         // with it, which UIKit's animation carries to its end (iOS 27.1): it goes on to the top under the bar as it is
         // then, wherever it landed, unless a finger holds the list (a drag that took it dropped this)
         node?.afterScrollAnimation = { [weak sv] in
-            guard let sv, !sv.isTracking, abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
-            return PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            // Inside `scrollViewDidEndScrollingAnimation`, `isScrollAnimating` is still true for the finishing animation; check user/zoom motion here (`ScrollEndIOS` checks `scrollsItself` on the next turn)
+            guard let sv, !sv.isTracking, !sv.isDragging, !sv.isDecelerating, !sv.isZooming, !sv.isZoomBouncing,
+                  abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
+            let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            return PixelGrid.same(sv.contentOffset, target, in: sv) ? nil : target
         }
     }
 
@@ -955,14 +969,17 @@ extension NavigationHost {
         let start = sv.contentOffset
         NodeView.probingScroll = true
         defer { NodeView.probingScroll = false }
-        restAtTop(sv, in: c)
-        let top = sv.contentOffset.y
-        UIView.performWithoutAnimation {
-            sv.contentOffset = start
-            nav.navigationBar.setNeedsLayout()
-            nav.view.setNeedsLayout()
-            nav.navigationBar.layoutIfNeeded()
-            nav.view.layoutIfNeeded()
+        var top = start.y
+        SafeAreaSteps.stepping {
+            restAtTop(sv, in: c)
+            top = sv.contentOffset.y
+            UIView.performWithoutAnimation {
+                ScrollView.writingOffset { sv.contentOffset = start }
+                nav.navigationBar.setNeedsLayout()
+                nav.view.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+                nav.view.layoutIfNeeded()
+            }
         }
         return top
     }
@@ -977,7 +994,9 @@ extension NavigationHost {
     /// pulled past its top and put at rest there, unanimated, and no frame
     /// shows the pull.
     func restAtTop(_ sv: UIScrollView, in c: RouteController) {
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        ScrollView.writingOffset {
+            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        }
         // tvOS has no large titles.
         #if !os(tvOS)
         guard c.navigationItem.barOpensAtTop, c.viewIfLoaded?.window != nil,
@@ -988,7 +1007,9 @@ extension NavigationHost {
             // UIKit grows the inset by what the pull opened of it.
             for _ in 0..<4 {
                 let top = sv.adjustedContentInset.top
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                ScrollView.writingOffset {
+                    sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                }
                 // UIKit 26 can defer the bar's layout after an unanimated pull.
                 nav.navigationBar.setNeedsLayout()
                 nav.view.setNeedsLayout()
@@ -996,7 +1017,9 @@ extension NavigationHost {
                 nav.view.layoutIfNeeded()
                 if sv.adjustedContentInset.top <= top + 0.5 { break }
             }
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            }
         }
         #endif
     }
@@ -1018,6 +1041,7 @@ extension NavigationHost {
         tablistOwed = nil
         tablistHidBar = false
         for columns in tabSplits.values {
+            columns.empty.releasePlaceholder()
             release(columns.list)
             release(columns.detail)
         }
@@ -1066,14 +1090,17 @@ extension NavigationHost {
     /// the tablist names one, its pass once the batch ends.
     func batchApplied(_ batch: Batch, rowsOnly: Bool) {
         if !rowsOnly || syncOwed { sync(batch) }
-        else if batch.ops.isEmpty {
-            // Page facts can carry no ops after UIKit sized an inactive owner.
+        else if batch.ops.isEmpty, !leaveToTabsChange({ $0.layout = true }) {
+            // Page facts can carry no ops after UIKit sized an inactive owner; a change of UIKit's tabs lays the
+            // container out at its end
             fitOwner()
         }
         presenter.modalHost.inheritFromAncestors()
         followAuthoredTablist()
+        notePlaceholderBatch(batch)
+        if syncRowDisclosures().changed { reportCovers() }
         #if os(iOS)
-        barHosted.refreshNames()
+        barHosted.refreshNames(rowsOnly: rowsOnly)
         // A batch that projects nothing (a scroller's rows, a pane given back) can change the accessory's authored
         // ancestors or free a named element another host held, and no picture drawn for a batch outlives it: while
         // an accessory is claimed or named, unless the covers already owe a pass, one runs once the batch ends

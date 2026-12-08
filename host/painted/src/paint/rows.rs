@@ -72,12 +72,14 @@ impl Dirty {
         self.renewed.extend(&r.renewed);
     }
 
-    /// A layout's moved frames; paragraphs whose exclusions changed, and
-    /// nodes it published anew beside a frame that stayed, as changed.
+    /// A layout's moved frames; paragraphs whose exclusions changed, boxes
+    /// the kernel restyled in place, and nodes it published anew beside a
+    /// frame that stayed, as changed.
     pub fn layout(&mut self, r: &exact_kernel::LayoutReceipt) {
         let moved: IdSet<NodeKey> = r.changed.iter().copied().collect();
         self.moved.extend(&r.changed);
         self.hard.extend(&r.flow_changed);
+        self.hard.extend(&r.restyled);
         self.hard
             .extend(r.updated.iter().filter(|key| !moved.contains(*key)));
     }
@@ -252,8 +254,6 @@ pub(super) struct Rows {
     sticky_scrollers: Option<IdSet<ViewId>>,
     /// Nodes that are, or contain, a vertical scroller eligible for its own group.
     pub(super) scroller_ancestors: Option<(u64, Rc<IdSet<ViewId>>)>,
-    /// The environment the kept rows resolved `env()` against.
-    env: Option<exact_kernel::Env>,
     /// The controls' own states and choices the kept rows drew
     /// ([`Scene::controls`], [`Scene::chosen`]).
     controls: std::collections::BTreeMap<ViewId, bool>,
@@ -600,16 +600,6 @@ impl Painter {
             self.rows.world = Some(world);
             let all: Vec<u32> = self.rows.kept.drain().map(|(_, r)| r.id).collect();
             self.rows.freed.extend(all);
-        }
-        // `Kernel::set_env` restyles the boxes that read `env()` in place,
-        // and no receipt names them, so any kept row may paint and hit by
-        // the old values.
-        let env = walk.scene.kernel.arena().env();
-        if self.rows.env.as_ref() != Some(env) {
-            for row in self.rows.kept.values_mut() {
-                row.stale = true;
-            }
-            self.rows.env = Some(env.clone());
         }
     }
 
@@ -1166,8 +1156,8 @@ impl Painter {
             };
             for b in &row.boxes {
                 let mut b = b.clone();
-                b.place_row(dx, dy);
-                b.clip_within(clip_rect);
+                b.place_row(dx, dy, f64::from(dx));
+                b.clip_within(clip_rect, walk.field_clip);
                 walk.boxes.push(b);
             }
             for (k, p) in &row.text {
@@ -1267,13 +1257,15 @@ impl Painter {
         if local {
             self.kept.to_page = page.pre_translate(origin.0, origin.1);
         }
+        let outer_field_clip = walk.field_clip.take();
         self.node(walk, id, walk_ts, walk_offset, None);
+        walk.field_clip = outer_field_clip;
         self.kept.to_page = page;
         let capture = self.rows.recording.take().expect("recording");
         let boxes = walk.boxes[start..].to_vec();
         if local {
             for b in &mut walk.boxes[start..] {
-                b.place_row(origin.0, origin.1);
+                b.place_row(origin.0, origin.1, walk_offset.0 - offset.0);
                 if b.projective.is_none() {
                     if let Some(field) = walk.fields.get_mut(&b.id) {
                         let field = Rc::make_mut(field);
@@ -1294,7 +1286,7 @@ impl Painter {
         let row_unsupported = std::mem::replace(&mut self.damage.unsupported, unsupported);
         self.damage.unsupported |= row_unsupported;
         for b in &mut walk.boxes[start..] {
-            b.clip_within(clip_rect);
+            b.clip_within(clip_rect, outer_field_clip);
         }
         let covered = boxes
             .iter()
@@ -1313,8 +1305,7 @@ impl Painter {
         );
         let p = (walk.scene.presented)(id);
         let rect = self.node_rect(&node, placed, &p);
-        let space =
-            ts.pre_concat(p.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)));
+        let space = ts.pre_concat(p.node_transform(&node, rect));
         let covered = self
             .kept_bounds(walk, &node, space, placed)
             .map_or(covered, |bounds| {

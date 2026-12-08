@@ -509,6 +509,91 @@ fn shared_and_ascribed_literal_families_use_declared_stacks() {
 }
 
 #[test]
+fn matched_optional_font_props_resolve_in_their_declaring_scope() {
+    let app = AppDir::new(&format!(
+        r#"{DECLARATION}component App
+  view
+    column
+      Parent(font=some("serif"), id="generic")
+      Parent(font=none, id="fallback")
+      BundledParent(font=some("Fixture Sans"), id="bundled")
+      BundledShared(font=some("Fixture Sans"))
+      text "tpl" testId="template" font-family=(match some(`Fixture Sans`) {{ case some(f) => f, case none => "serif" }})
+
+component Parent
+  props
+    font: option<enum<"serif", "sans-serif">>
+    id: string
+  view
+    Child(family=(match font {{ case some(f) => f, case none => "sans-serif" }}), id=id)
+
+component Child
+  props
+    family: enum<"serif", "sans-serif">
+    id: string
+  view
+    text "hi" font-family=family testId=id
+
+component BundledParent
+  props
+    font: option<enum<"Fixture Sans", "serif">>
+    id: string
+  view
+    BundledChild(family=(match font {{ case some(f) => f == "Fixture Sans" ? f : "serif", case none => "serif" }}), id=id)
+
+component BundledChild
+  props
+    family: enum<"Fixture Sans", "serif">
+    id: string
+  view
+    text "hi" font-family=family testId=id
+
+component BundledShared
+  props
+    font: option<enum<"Fixture Sans", "serif">>
+  state on = true
+  derive x = "Fixture Sans"
+  derive opt = some(x)
+  derive matched = on ? (match font {{ case some(f) => f, case none => "serif" }}) : (match font {{ case some(g) => g, case none => "serif" }})
+  derive shadowed = match opt {{ case some(x) => on ? x : "serif", case none => "serif" }}
+  view
+    column
+      text "shared" testId="shared" font-family=matched
+      text "shadowed" testId="shadowed" font-family=shadowed
+"#
+    ));
+    let runner = Runner::boot(
+        app.compile().unwrap(),
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    let family = |id: &str| {
+        kernel
+            .node_by_key(kernel.find_by_test_id(id)[0])
+            .unwrap()
+            .style
+            .font_family
+    };
+    assert_eq!(family("generic"), 4);
+    assert_eq!(family("bundled"), 8);
+    assert_eq!(family("shared"), 8);
+    assert_eq!(family("shadowed"), 8);
+    assert_eq!(family("template"), 8);
+    // `fallback` matched `none`, so the opaque `some` arm left it a runtime string.
+    assert_eq!(runner.runtime_font_stacks(), ["sans-serif"]);
+
+    // An unreachable arm still undergoes family validation.
+    refusal(
+        "component App\n  view\n    text \"x\" font-family=(match some(\"serif\") { case some(f) => f, case none => \"cursive\" })\n",
+        "lower-font-family-generic",
+    );
+}
+
+#[test]
 fn a_state_string_can_name_an_installed_family_at_runtime() {
     for source in [
         "state family = \"Arial\"",
@@ -562,6 +647,42 @@ fn runner_interns_a_runtime_family_above_plan_stacks() {
     );
     runner.act("pick", vec![Value::str("Arial")]).unwrap();
     assert_eq!(family(&runner) as usize, count);
+}
+
+/// An enum family is a string at run time, so it is interned as a string
+/// state's is, and an option of one is admitted as an option of a string.
+#[test]
+fn runner_interns_an_enum_family_as_a_string_one() {
+    let plan = contract::compile(
+        "component App\n  state family: enum<\"Arial\", \"Menlo\"> = \"Arial\"\n  action pick(name: enum<\"Arial\", \"Menlo\">)\n    family = name\n  view\n    text \"Mmmm\" font-family=family testId=\"sample\"\n",
+    )
+    .unwrap();
+    let count = plan.stacks.len();
+    let mut runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let family = |runner: &Runner<Source>| {
+        let kernel = runner.kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id("sample")[0])
+            .unwrap()
+            .style
+            .font_family
+    };
+    assert_eq!(family(&runner) as usize, count);
+    assert_eq!(runner.runtime_font_stacks(), ["Arial"]);
+    runner.act("pick", vec![Value::str("Menlo")]).unwrap();
+    assert_eq!(family(&runner) as usize, count + 1);
+    assert_eq!(runner.runtime_font_stacks(), ["Arial", "Menlo"]);
+    contract::compile(
+        "component App\n  state f: option<enum<\"serif\", \"monospace\">> = none\n  view\n    text \"x\" font-family=f\n",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -705,6 +826,19 @@ fn a_runtime_number_is_not_a_family_list() {
         "component App\n  state family = 42\n  view\n    text \"x\" font-family=family\n",
         "lower-attr-type",
     );
+}
+
+#[test]
+fn an_enum_family_that_names_a_bundled_font_is_refused() {
+    for (ty, init) in [
+        ("enum<\"Arial\", \"Fixture Sans\">", "\"Arial\""),
+        ("option<enum<\"Arial\", \"fixture sans, serif\">>", "none"),
+    ] {
+        refusal(
+            &format!("{DECLARATION}component App\n  state family: {ty} = {init}\n  view\n    text \"x\" font-family=family\n"),
+            "lower-font-runtime-bundled",
+        );
+    }
 }
 
 #[test]

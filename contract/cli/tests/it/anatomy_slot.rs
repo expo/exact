@@ -989,3 +989,189 @@ fn round_3_edges() {
         "{all:?}"
     );
 }
+
+#[test]
+fn box_transform_on_the_slot_chain_must_not_collapse_area() {
+    for (name, body) in [
+        (
+            "box-singular-matrix",
+            "    box transform=\"matrix(1, 2, 2, 4, 0, 0)\"\n      children\n",
+        ),
+        (
+            "box-singular-skew",
+            "    box transform=\"skew(45deg, 45deg)\"\n      children\n",
+        ),
+        (
+            "box-both-scale-zero",
+            "    box scale=1 transform=\"scale(0)\"\n      children\n",
+        ),
+        (
+            "box-rewritten-scale-zero",
+            "    box transform=\"scale(0)\"\n      children\n",
+        ),
+        (
+            "box-scale-zero-pct",
+            "    box transform=\"skewX(-3deg) scaleY(0%)\"\n      children\n",
+        ),
+        (
+            "box-singular-rotated-matrix",
+            "    box transform=\"rotate(17deg) matrix(1, 2, 3, 6, 0, 0)\"\n      children\n",
+        ),
+        (
+            "box-media-singular",
+            "    box transform=\"translate(10px, 0)\"\n      @media (min-width: 600px)\n        transform=\"matrix(1, 2, 2, 4, 0, 0)\"\n      children\n",
+        ),
+    ] {
+        let all = build(name, &card(body), true, true);
+        assert!(
+            !with(&all, "lower-anatomy-slot").is_empty(),
+            "{name}: expected lower-anatomy-slot, got {all:?}"
+        );
+    }
+    let class_scaled = build(
+        "box-class-scale-zero",
+        "style Scaled\n  scale=1\ncomponent Card\n  slot\n  view\n    box class=Scaled transform=\"scale(0)\"\n      children\n",
+        true,
+        true,
+    );
+    assert!(
+        !with(&class_scaled, "lower-anatomy-slot").is_empty(),
+        "box-class-scale-zero: expected lower-anatomy-slot, got {class_scaled:?}"
+    );
+    for (name, src) in [
+        (
+            "box-non-singular-skew",
+            card("    box transform=\"skewX(-3deg) scaleY(1.06)\"\n      children\n"),
+        ),
+        (
+            "box-non-singular-pct",
+            card("    box transform=\"skewX(-3deg) scaleY(106%)\"\n      children\n"),
+        ),
+        (
+            "box-non-singular-abs-length",
+            card("    box transform=\"skewX(5deg) translateX(1in)\"\n      children\n"),
+        ),
+        (
+            "box-media-non-singular-pct",
+            card("    box transform=\"skewX(-3deg)\"\n      @media (min-width: 600px)\n        transform=\"skewX(-3deg) scaleY(106%)\"\n      children\n"),
+        ),
+        (
+            "box-rewritten-translate-pct",
+            card("    box transform=\"translate(50%, 0)\"\n      children\n"),
+        ),
+        (
+            "box-class-choice-rewritten",
+            "style Shift\n  transform=\"translate(50%, 0)\"\nstyle Normal\n  opacity=1\ncomponent Card\n  state flag = true\n  slot\n  view\n    box class=(flag ? Shift : Normal)\n      children\n".into(),
+        ),
+    ] {
+        let all = build(name, &src, true, true);
+        assert!(all.is_empty(), "{name}: {all:?}");
+    }
+}
+
+#[test]
+fn aria_hidden_option_bool_on_slot_chain_folds_inner_boolean() {
+    for (name, src) in [
+        (
+            "aria-hidden-none",
+            card("    column aria-hidden=none\n      children\n"),
+        ),
+        (
+            "aria-hidden-some-false",
+            card("    column aria-hidden=some(false)\n      children\n"),
+        ),
+        (
+            "aria-hidden-choice-safe",
+            "component Card\n  state flag = false\n  slot\n  view\n    column aria-hidden=(flag ? some(false) : none)\n      children\n".into(),
+        ),
+        (
+            "aria-hidden-some-choice-safe",
+            "component Card\n  state flag = false\n  slot\n  view\n    column aria-hidden=some(flag ? false : false)\n      children\n".into(),
+        ),
+        (
+            "aria-hidden-some-match-safe",
+            "component Card\n  state tone = \"a\"\n  slot\n  view\n    column aria-hidden=some(match tone { case \"a\" => false, else => false })\n      children\n".into(),
+        ),
+        (
+            "aria-hidden-some-option-match-safe",
+            card("    column aria-hidden=some(match some(false) { case some(b) => b, case none => false })\n      children\n"),
+        ),
+        (
+            "aria-hidden-option-match-some-safe",
+            card("    column aria-hidden=(match some(false) { case some(b) => some(b), case none => none })\n      children\n"),
+        ),
+    ] {
+        let all = build(name, &src, true, true);
+        assert!(all.is_empty(), "{name}: {all:?}");
+    }
+    for (name, src) in [
+        (
+            "aria-hidden-some-true",
+            card("    column aria-hidden=some(true)\n      children\n"),
+        ),
+        (
+            "aria-hidden-some-choice-hides",
+            "component Card\n  state flag = false\n  slot\n  view\n    column aria-hidden=some(flag ? false : true)\n      children\n".into(),
+        ),
+        (
+            "aria-hidden-some-option-match-hides",
+            card("    column aria-hidden=some(match some(true) { case some(b) => b, case none => false })\n      children\n"),
+        ),
+    ] {
+        let hidden = build(name, &src, true, true);
+        let slot_errs = with(&hidden, "lower-anatomy-slot");
+        assert_eq!(slot_errs.len(), 1, "{name}: {hidden:?}");
+        assert!(
+            slot_errs[0].message.contains("`aria-hidden` hides it"),
+            "{name}: {slot_errs:?}"
+        );
+    }
+    let unknown = build(
+        "aria-hidden-some-option-match-unknown",
+        "component Card\n  state maybe: option<bool> = none\n  slot\n  view\n    column aria-hidden=some(match maybe { case some(b) => b, case none => false })\n      children\n",
+        true,
+        true,
+    );
+    let slot_errs = with(&unknown, "lower-anatomy-slot");
+    assert_eq!(slot_errs.len(), 1, "{unknown:?}");
+    assert!(slot_errs[0].message.contains("can't fold"), "{slot_errs:?}");
+}
+
+#[test]
+fn non_optional_style_rows_with_none_arms_stay_accepted_on_slot_chain() {
+    for (name, src) in [
+        (
+            "opacity-none-arm",
+            "component Card\n  state dim = false\n  slot\n  view\n    column opacity=(dim ? 0.8 : none)\n      children\n",
+        ),
+        (
+            "scale-none-arm",
+            "component Card\n  state active = false\n  slot\n  view\n    column scale=(active ? 1.1 : none)\n      children\n",
+        ),
+        (
+            "transform-none-arm",
+            "component Card\n  state active = false\n  slot\n  view\n    column transform=(active ? \"scale(1.1)\" : \"none\")\n      children\n",
+        ),
+    ] {
+        let all = build(name, src, true, true);
+        assert!(all.is_empty(), "{name}: {all:?}");
+    }
+    for (name, src) in [
+        (
+            "opacity-zero-with-none-arm",
+            "component Card\n  state dim = false\n  slot\n  view\n    column opacity=(dim ? 0 : none)\n      children\n",
+        ),
+        (
+            "transform-zero-with-none-arm",
+            "component Card\n  state active = false\n  slot\n  view\n    column transform=(active ? \"scale(0)\" : \"none\")\n      children\n",
+        ),
+    ] {
+        let all = build(name, src, true, true);
+        let slot_errs = with(&all, "lower-anatomy-slot");
+        assert_eq!(slot_errs.len(), 1, "{name}: {all:?}");
+        assert!(
+            slot_errs[0].message.contains("vanish"),
+            "{name}: {slot_errs:?}"
+        );
+    }
+}

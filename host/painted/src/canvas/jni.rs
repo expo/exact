@@ -20,6 +20,8 @@ pub use byte_arrays::{bytes, utf8};
 
 #[path = "jni_frames.rs"]
 mod frames;
+#[path = "jni_crashes.rs"]
+mod jni_crashes;
 #[path = "jni_drop.rs"]
 mod jni_drop;
 #[path = "jni_extensions.rs"]
@@ -122,6 +124,7 @@ macro_rules! canvas_jni {
 
             $crate::canvas_jni_extensions!();
             $crate::canvas_jni_keys!();
+            $crate::canvas_jni_crashes!();
 
             fn flag(b: bool) -> jboolean {
                 if b {
@@ -148,7 +151,6 @@ macro_rules! canvas_jni {
                     return false;
                 }
                 STREAM.with(|s| s.borrow_mut().clear());
-                PRIMED.with(|p| *p.borrow_mut() = None);
                 true
             }
 
@@ -177,6 +179,7 @@ macro_rules! canvas_jni {
                 format_locale: jstring,
                 screen_reader: jint,
                 orientation: jint,
+                fine_pointer: jboolean,
             ) {
                 let device = $crate::presenter::Device {
                     night: night == JNI_TRUE,
@@ -195,10 +198,11 @@ macro_rules! canvas_jni {
                     dates: string(env, dates),
                     format_locale: string(env, format_locale),
                 };
-                $crate::canvas::configure(&device);
+                let fine = fine_pointer == JNI_TRUE;
+                $crate::canvas::configure(&device, fine);
                 // What a hosted field measured was under the old settings.
                 $crate::canvas::field::forget();
-                with(|h| h.configure(&device));
+                with(|h| h.configure(&device, fine));
             }
 
             /// The window (LLP 1115.001 D3.3): its size in pixels, the
@@ -342,7 +346,7 @@ macro_rules! canvas_jni {
                 // The first frame the booting thread painted; then what a driver's
                 // request painted and the reader has not taken (`canvas/agent.rs`);
                 // then the host's own turn.
-                let primed = PRIMED.with(|p| p.borrow_mut().take());
+                let primed = with(|h| h.take_primed()).flatten();
                 let waiting = if ADMIT_AGENT { primed.or_else($crate::canvas::agent::next_stream) } else { primed };
                 // The host's own turn is the frame a scrub frame's trace waits
                 // for (EXACT_SCRUB_TRACE), its stream or none (a view of the
@@ -355,12 +359,12 @@ macro_rules! canvas_jni {
                 if own {
                     $crate::presenter::preferences::scrub_frame_drawn();
                 }
-                let Some(ops) = ops else {
+                let Some(stream) = ops else {
                     return std::ptr::null_mut();
                 };
                 STREAM.with(|s| {
                     let mut s = s.borrow_mut();
-                    match with(|h| h.reader_stream(&mut s, ops)).flatten() {
+                    match with(|h| h.reader_stream(&mut s, stream)).flatten() {
                         Some(buf) => {
                             let words = std::slice::from_raw_parts(
                                 buf.as_ptr().cast::<i32>(),
@@ -520,8 +524,9 @@ macro_rules! canvas_jni {
                 _class: jclass,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) -> jintArray {
-                let words = with(|h| h.under(x, y)).unwrap_or_else(|| vec![0, 0, 0]);
+                let words = with(|h| h.under(x, y, tool)).unwrap_or_else(|| vec![0, 0, 0]);
                 ints(env, &words)
             }
 
@@ -720,8 +725,9 @@ macro_rules! canvas_jni {
                 y: jfloat,
                 tool: jint,
                 at: jlong,
+                crossing: jint,
             ) -> jintArray {
-                with(|h| h.touch(action, x, y, tool, at)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
+                with(|h| h.touch(action, x, y, tool, at, crossing)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
             }
 
             /// Whether a touch is down on the view, before the reader routes

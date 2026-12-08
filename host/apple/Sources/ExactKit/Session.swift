@@ -141,15 +141,11 @@ public final class ExactApp {
     /// Creates platform views: on iOS call from the application/scene/controller
     /// lifecycle, not top-level code before UIApplicationMain (LLP 1012's timing reduction).
     public func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "") -> ExactSession {
-        makeSession(delegate: delegate, label: label, ownerLayout: false)
-    }
-    /// A session whose boots lay out under stage 5's owner layout (`ExactSession.ownerLayout`) when `ownerLayout`.
-    package func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "", ownerLayout: Bool) -> ExactSession {
         // An unnamed session takes the first `session-N` no live session has: the same at each launch that makes
         // its sessions in the same order, which a package keys what it keeps by (`ExactPackageContext.label`).
         let live = Set(sessionRefs.compactMap { $0.session?.label })
         let named = label.isEmpty ? (1...).lazy.map { "session-\($0)" }.first { !live.contains($0) }! : label
-        let s = ExactSession(app: self, label: named, ownerLayout: ownerLayout)
+        let s = ExactSession(app: self, label: named)
         s.delegate = delegate; ModuleSeamLink.listenPush?(); ModuleSeamLink.listenHostEvents?() // before its packages can register or drain
         observeSharedStoreOnce()
         replacements.attach(s)
@@ -313,9 +309,6 @@ public final class ExactSession {
     /// took, which no later registration of any name falls below (`ExactNativeTarget`).
     let nativeTargets = NSMapTable<NSString, AnyObject>.strongToWeakObjects()
     var nativeTargetGeneration: UInt64 = 0
-    /// Whether the session's boots lay out under stage 5's owner layout (LLP 1123, "stage 5, the switch"), fixed when it
-    /// is made, before anything boots or prepares: off, and only tests turn it on until stage 5 turns it on everywhere.
-    package let ownerLayout: Bool
     public private(set) var state: State = .created {
         didSet { if state != oldValue { let changed = state; app.deliver { [weak self] in guard let self else { return }; delegate?.exactSession(self, didChange: changed) } } }
     }
@@ -324,6 +317,8 @@ public final class ExactSession {
     public var generation: Int { runtime.completionLease.generation }
     let storeRefresh = SessionStoreRefresh()
     public internal(set) var windowState = [String: String]()
+    /// Whether the plan keeps `persist window` state, even while every value rests unstored (LLP 1018 D2).
+    public internal(set) var keepsWindowState = false
     public var windowStateDidChange: (() -> Void)?
     var activatedGeneration: Int?
     /// The generation whose deferred data has activated (or failed to): the
@@ -409,6 +404,9 @@ public final class ExactSession {
     let finishHold = FinishHold.platform()
     var freezeCloseHold = FinishHold.platform("closing a frozen page's sockets")
     public internal(set) var drainingForQuit = false
+    #if canImport(UIKit)
+    var flushingBackground = false, lastBackground = false
+    #endif
     /// The view presenting this session, while one is mounted (D1).
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
     /// A plan file's bytes (`EXACT_PLAN`) that the first boot takes in place of the baked plan.
@@ -426,6 +424,8 @@ public final class ExactSession {
     public internal(set) var firstLayoutMs: Double?
     /// The first batch and its numbers, once booted (the smoke prints them).
     public private(set) var booted = false
+    /// An asynchronous boot (`startPreboot`) has started reading the store and has not yet finished `finishBoot`.
+    package var bootInFlight = false
     var atomIconRemeasurePending = false
     /// The plan `boot(plan:)` booted (a plan file's, not the library's), which `rebuild` applies again.
     private(set) var bootedPlan: Data?
@@ -529,8 +529,7 @@ public final class ExactSession {
     private var colorObserver: NSObjectProtocol?
     #endif
 
-    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace(), ownerLayout: Bool = false) {
-        self.ownerLayout = ownerLayout
+    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace()) {
         let owner = UUID().uuidString
         notificationOwnerID = owner; agentPasteboard = AgentPasteboard.name(owner)
         self.launchPlace = launchPlace
@@ -555,7 +554,7 @@ public final class ExactSession {
         #else
         let flatNodes = false
         #endif
-        runtime.setLaunchModes(flatNodes: flatNodes, ownerLayout: ownerLayout)
+        runtime.setLaunchModes(flatNodes: flatNodes)
         canvases.session = self
         webviews.session = self
         natives.session = self
@@ -760,7 +759,7 @@ public final class ExactSession {
         }
         presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
-        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) } }
+        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) } }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
         // codeedit #2, `FieldSelections`).
@@ -923,6 +922,7 @@ public final class ExactSession {
         }
         if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started)
         apply(batch); applyParts = ApplyProfile.end()
+        if batch.error == nil { finishWindowState(batch) }
         treeIsIn()
         if batch.error == nil { tellTime(); refuseUnheardLaunch(); ExactLaunch.shared.treeApplied(self, path: "baked") }
         // A fresh runner must receive the view's current viewport and insets.
@@ -932,9 +932,12 @@ public final class ExactSession {
         applyMs = (CACurrentMediaTime() - tApply) * 1000
         bootMs = ExactEnv.wall()
         ExactEnv.stamp("first frame applied")
+        let wasBootInFlight = bootInFlight
+        bootInFlight = false
         bootError = batch.error
         state = batch.error.map(State.failed) ?? .ready
         if batch.error == nil { finishReplacementActivation(restart: restart, replacesTree: false) }
+        if wasBootInFlight { app.sessionBootSettled() }
         return batch
     }
 
@@ -1022,6 +1025,7 @@ public final class ExactSession {
         appFileRoots = AppFiles.learn(runtime)
         resetActivationForReplacement()
         apply(batch)
+        finishWindowState(batch)
         reloadAssets(assetChanges)
         treeIsIn()
         tellTime()
@@ -1030,8 +1034,11 @@ public final class ExactSession {
         keyboardGeometryRebooted(); view?.rebooted()
         autofocusHeld = false
         if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
+        let wasBootInFlight = bootInFlight
+        bootInFlight = false
         state = .ready
         finishReplacementActivation(restart: restart, replacesTree: batch.replacesTree)
+        if wasBootInFlight { app.sessionBootSettled() }
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
     }
 
@@ -1226,7 +1233,7 @@ public final class ExactSession {
         if !batch.canvasImages.isEmpty { presenter.canvas2d.load(batch.canvasImages) }
         ImageLink.animated?.poke()
         presenter.reorders.observe(outputs.reorders)
-        // An unchanged store receipt carries no runner schedule.
+        // An unchanged store receipt carries no motion, frame or wait schedule.
         if !batch.unchanged { followRunner(batch) }
         // The GPU module: after the first painted frame, only when a canvas exists.
         if firstDrawMs != nil {
@@ -1352,6 +1359,9 @@ public final class ExactSession {
                 if app.handleCommand(name) { continue }
                 deliverCommand { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
             }
+            #if canImport(UIKit)
+            if AppBackground.now, !drainingForQuit, !flushingBackground, !batch.ops.isEmpty { flushForBackgroundSnapshot(refreshScene: true) }
+            #endif
         }
     }
 
@@ -1449,6 +1459,9 @@ public final class ExactSession {
     /// runtime — and its handle is a stranger from here on.
     public func destroy() {
         guard state != .destroyed else { return }
+        let settleStore = bootInFlight || storeRefresh.pending
+        bootInFlight = false
+        storeRefresh.pending = false
         runtime.completions.close()
         state = .destroyed; keyboardGeometryDestroyed()
         #if os(iOS) || os(tvOS)
@@ -1482,5 +1495,6 @@ public final class ExactSession {
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments()
         rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
+        if settleStore { app.sessionBootSettled() }
     }
 }

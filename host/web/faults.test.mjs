@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { answeredFetch, checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, parseFaults, setFaultLog, takeFault, takeSourceFault } from './faults.js';
+import { answeredFetch, checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, fetchesJson, parseFaults, prefixMatchLen, setFaultLog, takeFault, takeSourceFault } from './faults.js';
 import { request } from './http-body.js';
 import { fetchWith } from '../web-js/admission.js';
 import { rt } from '../web-js/rt-link.js';
@@ -305,7 +305,7 @@ test('app-facing fetch writes a 2xx fixture download to exactBodyTo and leaves n
     for (const name of ['grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     for (const name of ['rt-link.js', 'ts-fetch.js', 'ts-body-from.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
     writeFileSync(resolve(dir, 'admission-data.js'), `export const tsGrantSet = ${JSON.stringify(set)};`);
-    writeFileSync(resolve(dir, 'storage-fs.js'), `export let writes = []; export const bodyTarget = async (_id, _g, path) => ({ async put(reply) { const text = await reply.text(); writes.push({ path, text }); return text.length; }, close() {} });`);
+    writeFileSync(resolve(dir, 'storage-fs.js'), `export let writes = []; let gate = null; export const setGate = p => { gate = p; }; export const bodyTarget = async (_id, _g, path) => { if (gate) await gate; return { async put(reply) { const text = await reply.text(); writes.push({ path, text }); return text.length; }, close() {} }; };`);
     const { fetch } = await import(resolve(dir, 'ts-fetch.js'));
     faultOp({ answer: 'https://api.test/ok', response: { status: 200, headers: { 'content-type': 'image/png' }, body: 'fixture' } });
     faultOp({ answer: 'https://api.test/err', response: { status: 404, headers: {}, body: 'missing' } });
@@ -336,6 +336,41 @@ test('app-facing fetch writes a 2xx fixture download to exactBodyTo and leaves n
     expect(wasm.body.byteLength).toBe(0);
     expect(wasmWritten).toBe('fixture');
     expect(faultsJson().find(f => f.prefix === 'https://api.test/ok').hits).toBe(3);
+
+    // Issue order across asynchronous `exactBodyTo` file opening: POST 1 pauses while opening
+    // its response file and POST 2 finishes first; both count, and POST 2 stays `last` on web-js and wasm.
+    faultOp({ answer: 'https://api.test/order-js', method: 'POST', response: { status: 204, headers: {}, body: '' } });
+    const storageFs = await import(resolve(dir, 'storage-fs.js'));
+    let releaseOpen;
+    storageFs.setGate(new Promise(r => { releaseOpen = r; }));
+    const p1 = fetch('https://api.test/order-js', { method: 'POST', body: 'first', exactBodyTo: 'app:/tmp/first' });
+    await Promise.resolve();
+    const r2 = await fetch('https://api.test/order-js', { method: 'POST', body: 'second' });
+    expect(r2.status).toBe(204);
+    releaseOpen();
+    storageFs.setGate(null);
+    expect((await p1).status).toBe(204);
+    const jsOrder = fetchesJson(true).find(f => f.prefix === 'https://api.test/order-js');
+    expect(jsOrder.times).toBe(2);
+    expect(jsOrder.last.body).toBe('second');
+
+    faultOp({ answer: 'https://api.test/order-wasm', method: 'POST', response: { status: 204, headers: {}, body: '' } });
+    let releaseWasmOpen;
+    const wasmGate = new Promise(r => { releaseWasmOpen = r; });
+    const wp1 = request({ method: 'POST', url: 'https://api.test/order-wasm', headers: [], body: btoa('first'), bodyTo: 'app:/tmp/first' }, {
+      grantSet: set, controllers: new Set(),
+      bodyTarget: async () => { await wasmGate; return { async put() { return 0; }, close() {} }; },
+    });
+    await Promise.resolve();
+    const wp2 = await request({ method: 'POST', url: 'https://api.test/order-wasm', headers: [], body: btoa('second') }, {
+      grantSet: set, controllers: new Set(),
+    });
+    expect(wp2.kind).toBe(0);
+    releaseWasmOpen();
+    expect((await wp1).kind).toBe(0);
+    const wasmOrder = fetchesJson(true).find(f => f.prefix === 'https://api.test/order-wasm');
+    expect(wasmOrder.times).toBe(2);
+    expect(wasmOrder.last.body).toBe('second');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -869,5 +904,383 @@ test('hold fetch / release fetch parks requests, honors virtual timeouts, let-go
   } finally {
     rt.clock = prevClock;
     rt.LetGo = prevLetGo;
+  }
+});
+
+test('answer fetch records issue order, headers, no-cors, ceiling refusals, and non-captured bodies without readers or Blob global', async () => {
+  const base = 'https://inspect.example.test';
+  const set = normalized(`net.fetch ${base}`);
+  const prevClock = rt.clock, prevLetGo = rt.LetGo, prevDrive = rt.drive;
+  const clock = { now: 0, timers: [] };
+  rt.clock = clock;
+  rt.LetGo = [];
+  rt.drive = () => {};
+  try {
+    // 1. Delayed answer + immediate answer preserve issue order; Uint8Array mutation after call is ignored.
+    expect(faultOp({ answer: `${base}/v1/seq`, method: 'POST', response: { status: 204, headers: {}, body: '', afterMs: 200 } }).error).toBeUndefined();
+    const mutBuf = new Uint8Array([65]); // 'A'
+    const p1 = fetchWith(set, `${base}/v1/seq`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer hidden', cookie: 's=1', 'proxy-authorization': 'Basic p', 'x-tag': 'first' },
+      body: mutBuf,
+    }, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+    mutBuf[0] = 66; // Mutate immediately after call: snapshot must keep 'A'.
+    expect(fetchesJson(true)[0].last.body).toBe('A');
+    expect(fetchesJson(true)[0].last.headers).toMatchObject({ authorization: null, 'x-tag': 'first' });
+
+    expect(faultOp({ answer: `${base}/v1/seq`, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    await fetchWith(set, `${base}/v1/seq`, { method: 'POST', headers: { 'x-tag': 'second' }, body: 'B' });
+    clock.now = 200;
+    for (const t of [...clock.timers]) t.action();
+    await p1;
+    const seqRec = fetchesJson(true).find(f => f.prefix === `${base}/v1/seq`);
+    expect(seqRec.times).toBe(2);
+    expect(seqRec.last.body).toBe('B');
+    expect(seqRec.last.headers['x-tag']).toBe('second');
+
+    // 2. Astra R3 #5: hold POST 1 at /api/first, answer POST 2 at /api/second, release POST 1 ->
+    //    /api has times == 2 and keeps POST 2 as last (and POST 1 kept its pre-mutation bytes if last).
+    expect(faultOp({ answer: `${base}/api`, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    expect(faultOp({ hold: `${base}/api/first`, method: 'POST' }).error).toBeUndefined();
+    const heldBuf = new Uint8Array([88]); // 'X'
+    const heldP = fetchWith(set, `${base}/api/first`, { method: 'POST', body: heldBuf }, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+    heldBuf[0] = 89;
+    await Promise.resolve();
+    // Hold itself records nothing in Slice 1.
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/api/first`)).toBeUndefined();
+    await fetchWith(set, `${base}/api/second`, { method: 'POST', body: '{"id":2}' });
+    expect(faultOp({ release: `${base}/api/first`, method: 'POST' }).error).toBeUndefined();
+    await heldP;
+    const apiRec = fetchesJson(true).find(f => f.prefix === `${base}/api`);
+    expect(apiRec.times).toBe(2);
+    expect(apiRec.last.body).toBe('{"id":2}');
+
+    // 3. Astra R3 #6 + R2 #6: no-cors opaque response and maxResponseBytes refusal STILL record on both web executors.
+    expect(faultOp({ answer: `${base}/v1/check`, response: { status: 200, headers: {}, body: 'abcd' } }).error).toBeUndefined();
+    expect((await fetchWith(set, `${base}/v1/check`, { method: 'GET', mode: 'no-cors' }).catch(e => e)).kind).toBe('Refused');
+    expect((await fetchWith(set, `${base}/v1/check`, { method: 'GET', exactIndependentHttp: { maxResponseBytes: 2 } }).catch(e => e)).kind).toBe('Refused');
+    const wasmNoCors = await request({ method: 'GET', url: `${base}/v1/check`, headers: [], mode: 'no-cors' }, { grantSet: set, controllers: new Set() });
+    expect(wasmNoCors.kind).toBe(2);
+    const wasmBig = await request({ method: 'GET', url: `${base}/v1/check`, headers: [], maxResponseBytes: 2 }, { grantSet: set, controllers: new Set() });
+    expect(wasmBig.kind).toBe(2);
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/check`).times).toBe(4);
+    expect(faultsJson().find(f => f.prefix === `${base}/v1/check`).hits).toBe(0);
+
+    // 4. Astra R3 #3 + #1: ReadableStream / Blob / FormData / >64 KiB / binary record synchronously without
+    //    opening any reader, and work even if Blob/FormData/ReadableStream globals are absent.
+    let streamReads = 0;
+    const openStream = new ReadableStream({ start() {}, pull() { streamReads++; } }, { highWaterMark: 0 });
+    expect(faultOp({ answer: `${base}/v1/body`, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: openStream, duplex: 'half' });
+    expect(streamReads).toBe(0);
+    expect(openStream.locked).toBe(false);
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).last.bodyUnreadable).toContain('ReadableStream');
+
+    await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: new Blob(['hello']) });
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).last.bodyUnreadable).toContain('Blob');
+
+    await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: new Uint8Array(65 * 1024) });
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).last).toMatchObject({ body: null, bodyOverLimit: true, bodyBytes: 65 * 1024 });
+
+    await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: new Uint8Array([0xff, 0xfe]) });
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).last).toMatchObject({ body: null, bodyBinary: true, bodyBytes: 2 });
+
+    // Guard missing Blob/FormData globals (SSR VM).
+    const savedBlob = globalThis.Blob, savedFormData = globalThis.FormData;
+    try {
+      globalThis.Blob = undefined;
+      globalThis.FormData = undefined;
+      await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: '{"ok":true}' });
+      expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).last.body).toBe('{"ok":true}');
+    } finally {
+      globalThis.Blob = savedBlob;
+      globalThis.FormData = savedFormData;
+    }
+
+    // 5. `fail fetch` and aborted requests record nothing.
+    expect(faultOp({ fail: `${base}/v1/fail` }).error).toBeUndefined();
+    expect((await fetchWith(set, `${base}/v1/fail`, { method: 'POST', body: '{}' }).catch(e => e)).kind).toBe('Network');
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/fail`)).toBeUndefined();
+    const ac = new AbortController();
+    ac.abort('stop');
+    const beforeAbort = fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).times;
+    expect(await fetchWith(set, `${base}/v1/body`, { method: 'POST', body: '{}', signal: ac.signal }).catch(e => e)).toBe('stop');
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/body`).times).toBe(beforeAbort);
+
+
+    // 6. Request-side refusals (only-if-cached, cross-origin mode same-origin) must NOT record a hit
+    //    on either web executor, while response-side no-cors refusal still records.
+    const sameOriginUrl = `${globalThis.location?.origin ?? 'http://localhost'}/v1/cache-only`;
+    const bothGrants = normalized(`net.fetch ${base}\nnet.fetch ${new URL(sameOriginUrl).origin}`);
+    expect(faultOp({ answer: sameOriginUrl, response: { status: 200, headers: {}, body: 'ok' } }).error).toBeUndefined();
+    expect((await fetchWith(bothGrants, sameOriginUrl, { method: 'GET', cache: 'only-if-cached' }).catch(e => e)).kind).toBe('Network');
+    expect((await request({ method: 'GET', url: sameOriginUrl, headers: [], cache: 'only-if-cached' }, { grantSet: bothGrants, controllers: new Set() })).kind).toBe(1);
+    expect(fetchesJson(true).find(f => f.prefix === sameOriginUrl)).toBeUndefined();
+
+    expect(faultOp({ answer: `${base}/v1/same-origin`, response: { status: 200, headers: {}, body: 'ok' } }).error).toBeUndefined();
+    expect((await fetchWith(bothGrants, `${base}/v1/same-origin`, { method: 'GET', mode: 'same-origin' }).catch(e => e)).kind).toBe('Network');
+    expect((await request({ method: 'GET', url: `${base}/v1/same-origin`, headers: [], mode: 'same-origin' }, { grantSet: bothGrants, controllers: new Set() })).kind).toBe(1);
+    expect(fetchesJson(true).find(f => f.prefix === `${base}/v1/same-origin`)).toBeUndefined();
+
+    // 7. Held request with exactTimeout: 1 released after controlled performance.now() > 1 ms
+    //    (virtual clock unmoved) keeps origin/main's Refused outcome on no-cors and maxResponseBytes
+    //    and records the match, without wall-clock sleeps.
+    const heldCheck = `${base}/v1/held-timeout`;
+    expect(faultOp({ hold: heldCheck }).error).toBeUndefined();
+    expect(faultOp({ answer: heldCheck, response: { status: 200, headers: {}, body: 'abcd' } }).error).toBeUndefined();
+    const origPerfNow = performance.now;
+    let fakePerfNow = 1000;
+    performance.now = () => fakePerfNow;
+    try {
+      const heldNoCors = fetchWith(set, heldCheck, { method: 'GET', mode: 'no-cors', exactTimeout: 1 }, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+      const heldCeil = fetchWith(set, heldCheck, { method: 'GET', exactIndependentHttp: { maxResponseBytes: 2 }, exactTimeout: 1 }, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+      await Promise.resolve();
+      expect(faultsJson().find(f => f.prefix === heldCheck && f.family === 'hold')?.parked).toBe(2);
+      fakePerfNow += 10;
+      expect(faultOp({ release: heldCheck }).error).toBeUndefined();
+      const errNoCors = await heldNoCors.catch(e => e);
+      const errCeil = await heldCeil.catch(e => e);
+      expect(errNoCors).toMatchObject({ kind: 'Refused' });
+      expect(errNoCors.message).toContain('response URL is unavailable');
+      expect(errCeil).toMatchObject({ kind: 'Refused' });
+      expect(errCeil.message).toContain('HTTP response exceeds limit');
+      expect(fetchesJson(true).find(f => f.prefix === heldCheck).times).toBe(2);
+    } finally {
+      performance.now = origPerfNow;
+    }
+
+    // 8. URLSearchParams uses platform intrinsics even when overridden or throwing, and skips
+    //    allocating when entries or length already exceed 64 KiB.
+    const formUrl = `${base}/v1/form`;
+    expect(faultOp({ answer: formUrl, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    const customParams = new URLSearchParams([['ok', 'yes']]);
+    customParams.toString = () => 'display';
+    await fetchWith(set, formUrl, { method: 'POST', body: customParams });
+    expect(fetchesJson(true).find(f => f.prefix === formUrl).last.body).toBe('ok=yes');
+    const throwingParams = new URLSearchParams([['ok', 'yes']]);
+    throwingParams.toString = () => { throw new Error('boom'); };
+    expect((await fetchWith(set, formUrl, { method: 'POST', body: throwingParams })).status).toBe(204);
+    expect(fetchesJson(true).find(f => f.prefix === formUrl).last.body).toBe('ok=yes');
+    expect(fetchesJson(true).find(f => f.prefix === formUrl).times).toBe(2);
+
+    // 9. TypedArray / DataView / ArrayBuffer capture uses intrinsic getters (never calls throwing
+    //    or lying own getters, never breaks a valid POST).
+    const binUrl = `${base}/v1/bin-intrinsic`;
+    expect(faultOp({ answer: binUrl, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    const throwingU8 = new Uint8Array([97, 98]);
+    Object.defineProperty(throwingU8, 'byteLength', { get() { throw new Error('boom'); } });
+    expect((await fetchWith(set, binUrl, { method: 'POST', body: throwingU8 })).status).toBe(204);
+    expect(fetchesJson(true).find(f => f.prefix === binUrl).last.body).toBe('ab');
+    const lyingU8 = new Uint8Array([97, 98]);
+    Object.defineProperty(lyingU8, 'byteLength', { get() { return 1; } });
+    expect((await fetchWith(set, binUrl, { method: 'POST', body: lyingU8 })).status).toBe(204);
+    expect(fetchesJson(true).find(f => f.prefix === binUrl).last.body).toBe('ab');
+    const dvBuf = new Uint8Array([120, 99, 100, 121]).buffer;
+    const lyingDv = new DataView(dvBuf, 1, 2);
+    Object.defineProperty(lyingDv, 'byteLength', { get() { throw new Error('dv boom'); } });
+    expect((await fetchWith(set, binUrl, { method: 'POST', body: lyingDv })).status).toBe(204);
+    expect(fetchesJson(true).find(f => f.prefix === binUrl).last.body).toBe('cd');
+    const lyingAb = new Uint8Array([101, 102]).buffer;
+    Object.defineProperty(lyingAb, 'byteLength', { get() { return 1; } });
+    expect((await fetchWith(set, binUrl, { method: 'POST', body: lyingAb })).status).toBe(204);
+    expect(fetchesJson(true).find(f => f.prefix === binUrl).last.body).toBe('ef');
+
+    // 10. Leading UTF-8 BOM is preserved (ignoreBOM: true), matching native.
+    const bomUrl = `${base}/v1/bom`;
+    expect(faultOp({ answer: bomUrl, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    await fetchWith(set, bomUrl, { method: 'POST', body: '\uFEFFsample' });
+    expect(fetchesJson(true).find(f => f.prefix === bomUrl).last.body).toBe('\uFEFFsample');
+    await fetchWith(set, bomUrl, { method: 'POST', body: new Uint8Array([0xef, 0xbb, 0xbf, 115, 97, 109, 112, 108, 101]) });
+    expect(fetchesJson(true).find(f => f.prefix === bomUrl).last.body).toBe('\uFEFFsample');
+
+    // 11. A plain read gives each fixture's count alone: a request may carry a secret in any header name, header value,
+    //     body or URL, on either web executor. A revealed read adds the headers and body, never the URL; a header named
+    //     `__proto__` is kept as natively.
+    const sentinel = 'sentinel-7f3a';
+    const secUrl = `${base}/v1/carried`;
+    expect(faultOp({ answer: secUrl, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    const carried = [['X-API-Key', ` ${sentinel} `], [`x-${sentinel}`, 'name'], ['__proto__', 'marker']];
+    const carriedBody = JSON.stringify({ refresh_token: sentinel, [sentinel]: 1 });
+    await fetchWith(set, `${secUrl}?key=${sentinel}#access_token=${sentinel}`, { method: 'POST', headers: carried, body: carriedBody });
+    await request({ method: 'POST', url: `${secUrl}?key=${sentinel}#access_token=${sentinel}`, headers: carried, body: btoa(carriedBody) }, { grantSet: set, controllers: new Set() });
+    const plain = fetchesJson(false).find(f => f.prefix === secUrl);
+    expect(plain).toEqual({ prefix: secUrl, method: 'POST', times: 2 });
+    expect(JSON.stringify(fetchesJson(false))).not.toContain(sentinel);
+    const revealed = JSON.parse(JSON.stringify(fetchesJson(true).find(f => f.prefix === secUrl)));
+    expect(revealed.last.body).toBe(carriedBody);
+    expect(Object.hasOwn(revealed.last.headers, '__proto__')).toBe(true);
+    expect(revealed.last.headers).toMatchObject({ 'x-api-key': sentinel, [`x-${sentinel}`]: 'name' });
+    expect(JSON.stringify(revealed)).not.toContain('key=');
+    expect(JSON.stringify(revealed)).not.toContain('access_token');
+
+    // 12. An app's `TextEncoder` hook (Astra R8 #3) changes neither the answer nor the record: with `encode` throwing on
+    //     each request body, a small body is captured, and a large string, form or held string records over the limit.
+    const bigUrl = `${base}/v1/big-str`;
+    expect(faultOp({ answer: bigUrl, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    const origEncode = TextEncoder.prototype.encode;
+    TextEncoder.prototype.encode = function (input) {
+      if (input === 'ordinary-body' || input?.length >= 40_000) throw new Error('encoder hook');
+      return origEncode.call(this, input);
+    };
+    try {
+      expect((await fetchWith(set, bigUrl, { method: 'POST', body: 'ordinary-body' })).status).toBe(204);
+      expect(fetchesJson(true).find(f => f.prefix === bigUrl).last.body).toBe('ordinary-body');
+
+      const hugeStr = 'x'.repeat(8_000_000);
+      await fetchWith(set, bigUrl, { method: 'POST', body: hugeStr });
+      expect(fetchesJson(true).find(f => f.prefix === bigUrl).last).toMatchObject({ body: null, bodyOverLimit: true });
+
+      const hugeParams = new URLSearchParams([['big', hugeStr]]);
+      await fetchWith(set, bigUrl, { method: 'POST', body: hugeParams });
+      expect(fetchesJson(true).find(f => f.prefix === bigUrl).last).toMatchObject({ body: null, bodyOverLimit: true });
+
+      const heldBig = `${base}/v1/held-big`;
+      expect(faultOp({ hold: heldBig, method: 'POST' }).error).toBeUndefined();
+      expect(faultOp({ answer: heldBig, method: 'POST', response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+      const heldBigP = fetchWith(set, heldBig, { method: 'POST', body: hugeStr }, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+      await Promise.resolve();
+      expect(faultOp({ release: heldBig, method: 'POST' }).error).toBeUndefined();
+      await heldBigP;
+      expect(fetchesJson(true).find(f => f.prefix === heldBig).last).toMatchObject({ body: null, bodyOverLimit: true });
+
+      // Multi-byte string with length <= 64 KiB whose UTF-8 byte length > 64 KiB records exact bodyBytes.
+      await fetchWith(set, bigUrl, { method: 'POST', body: 'é'.repeat(40_000) });
+      expect(fetchesJson(true).find(f => f.prefix === bigUrl).last).toMatchObject({ body: null, bodyOverLimit: true, bodyBytes: 80_000 });
+    } finally {
+      TextEncoder.prototype.encode = origEncode;
+    }
+
+    // 13. A methodless fixture keeps its last request's method, uppercased, on both web executors (Astra R8 #2). A
+    //     request whose capture throws (here an app replaced the Headers iterator, which the wasm executor's own reply
+    //     also reads) is answered and counted all the same, and its record says it could not be read.
+    const anyUrl = `${base}/v1/any`;
+    expect(faultOp({ answer: anyUrl, response: { status: 204, headers: {}, body: '' } }).error).toBeUndefined();
+    await fetchWith(set, anyUrl, { method: 'patch', body: '{}' });
+    expect(fetchesJson(true).find(f => f.prefix === anyUrl).last.method).toBe('PATCH');
+    await request({ method: 'GET', url: anyUrl, headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(fetchesJson(true).find(f => f.prefix === anyUrl).last.method).toBe('GET');
+    const iterate = Headers.prototype[Symbol.iterator];
+    Headers.prototype[Symbol.iterator] = () => { throw new Error('iterator hook'); };
+    try {
+      expect((await fetchWith(set, anyUrl, { method: 'POST', body: '{}' })).status).toBe(204);
+    } finally {
+      Headers.prototype[Symbol.iterator] = iterate;
+    }
+    const unread = fetchesJson(true).find(f => f.prefix === anyUrl);
+    expect(unread.times).toBe(3);
+    expect(unread.last).toEqual({ unreadable: true });
+  } finally {
+    rt.clock = prevClock;
+    rt.LetGo = prevLetGo;
+    rt.drive = prevDrive;
+  }
+});
+
+test('canonical HTTP(S)/WS(S) prefix matching covers mixed case, default ports, and expanded IPv6 across web faults, holds, streams, and checkpoints', async () => {
+  const prevClock = rt.clock, prevLetGo = rt.LetGo, prevDrive = rt.drive;
+  const clock = { now: 0, agent: true, timers: [] };
+  rt.clock = clock;
+  rt.LetGo = [];
+  rt.drive = () => {};
+  try {
+    const set = normalized('net.fetch https://api.example.com\nnet.fetch http://[::1]:9\nnet.fetch http://[::1]');
+
+    // 1. Mixed-case host + explicit default port `:443` literal prefix intercepts canonical requests on both web executors,
+    //    preserving case-sensitive path matching.
+    expect(faultOp({ fail: 'https://Api.Example.com:443/api/' }).error).toBeUndefined();
+    expect((await fetchWith(set, 'https://api.example.com/api/items').catch(e => e)).kind).toBe('Network');
+    const wasmFail = await request({ method: 'GET', url: 'https://api.example.com/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(wasmFail.kind).toBe(1);
+    expect(takeFault('https://api.example.com/Api/items')).toBe(false);
+    expect(faultOp({ pass: 'https://api.example.com/api/' }).error).toBeUndefined();
+    expect(takeFault('https://api.example.com/api/items')).toBe(false);
+
+    // 2. Expanded IPv6 prefix/request parity (both non-default port `:9` and default port `:80`),
+    //    and canonical priority prevents `:443` or expanded IPv6 from outranking a longer path prefix.
+    expect(faultOp({ answer: 'https://Api.Example.com:443/a', response: { status: 200, headers: {}, body: 'short' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example.com/api/', response: { status: 200, headers: {}, body: 'specific' } }).error).toBeUndefined();
+    expect(await (await fetchWith(set, 'https://Api.Example.com:443/api/items')).text()).toBe('specific');
+    const wasmPrio = await request({ method: 'GET', url: 'https://api.example.com/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(new TextDecoder().decode(wasmPrio.body)).toBe('specific');
+
+    expect(faultOp({ answer: 'http://[0:0:0:0:0:0:0:1]:9/a', response: { status: 200, headers: {}, body: 'v6-short' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'http://[::1]:9/api/', response: { status: 200, headers: {}, body: 'v6-specific' } }).error).toBeUndefined();
+    expect(await (await fetchWith(set, 'http://[0:0:0:0:0:0:0:1]:9/api/items')).text()).toBe('v6-specific');
+    const wasmV6 = await request({ method: 'GET', url: 'http://[0:0:0:0:0:0:0:1]:9/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(new TextDecoder().decode(wasmV6.body)).toBe('v6-specific');
+    expect(takeFault('http://[0:0:0:0:0:0:0:1]:9/Api/items', true)).toBe(false);
+
+    // 3. Hold and release match mixed-case + `:443` and expanded IPv6 canonically.
+    expect(faultOp({ hold: 'https://Api.Example.com:443/held/' }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example.com/held/', response: { status: 200, headers: {}, body: 'released' } }).error).toBeUndefined();
+    const held = fetchWith(set, 'https://api.example.com/held/one', {}, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+    await Promise.resolve();
+    expect(faultsJson().find(f => f.family === 'hold' && f.prefix === 'https://Api.Example.com:443/held/')).toMatchObject({ armed: true, parked: 1 });
+    expect(faultOp({ release: 'https://api.example.com/held/' }).error).toBeUndefined();
+    expect(faultsJson().find(f => f.family === 'hold' && f.prefix === 'https://Api.Example.com:443/held/')).toMatchObject({ armed: false, parked: 0 });
+    expect(await (await held).text()).toBe('released');
+
+    // 4. `answer stream` and `dropStream` (`prefixMatchLen`) match canonical HTTP(S)/WS(S) URLs.
+    const schedule = { status: 200, headers: {}, mode: 'events', steps: [{ kind: 'event', data: 'hi', afterMs: 0 }, { kind: 'end', afterMs: 10 }] };
+    expect(faultOp({ answerStream: 'https://Api.Example.com:443/events', stream: schedule }).error).toBeUndefined();
+    const ctl = new AbortController();
+    ctl.clock = { clock };
+    ctl.fixtureOpened = () => {};
+    const events = [];
+    const streamRun = request({ method: 'GET', url: 'https://api.example.com/events/1', headers: [], stream: true, streamOpen: true }, { grantSet: set, controllers: new Set(), controller: ctl, message: m => events.push(m) });
+    await Promise.resolve();
+    clock.now = 10;
+    clock.timers.shift().action();
+    await streamRun;
+    expect(events.map(e => e.data)).toEqual(['', 'hi']);
+    expect(faultOp({ passStream: 'https://api.example.com/events' }).error).toBeUndefined();
+    expect(faultsJson().find(f => f.family === 'stream')).toMatchObject({ armed: false });
+    expect(prefixMatchLen('wss://api.example.com/socket', 'WSS://Api.Example.com:443/socket')).toBe('wss://api.example.com/socket'.length);
+    expect(prefixMatchLen('http://[0:0:0:0:0:0:0:1]:9/stream', 'http://[::1]:9/stream')).toBe('http://[::1]:9/stream'.length);
+    expect(prefixMatchLen('http://[::1]:9/Stream', 'http://[0:0:0:0:0:0:0:1]:9/stream')).toBe(-1);
+
+    // 5. Checkpoint URLs match canonical prefixes, trailing colon stays raw, and partial mixed-case origins do not match.
+    expect(checkpointFaults({ urls: [['https://api.example.com/api/items'], ['https://api.example.com/other']] })).toEqual([0]);
+    expect(prefixMatchLen('http://127.0.0.1:8080/api', 'http://127.0.0.1:')).toBe('http://127.0.0.1:'.length);
+    expect(prefixMatchLen('http://127.0.0.1/api', 'http://127.0.0.1:')).toBe(-1);
+    for (const [url, prefix] of [
+      ['https://api.example.com/v1', 'https://Api.Example'],
+      ['http://localhost:3000/api', 'HTTP://localhost:30'],
+      ['https://shop.example.com:8443/v1', 'https://Shop.Example.com:84'],
+    ]) {
+      expect(prefixMatchLen(url, prefix), `${prefix} vs ${url}`).toBe(-1);
+    }
+
+    delete globalThis.__exactFaults;
+    const ip = 'http://127.0.0.1';
+    faultOp({ answer: ip, response: { status: 201, headers: {}, body: '' } });
+    faultOp({ answer: 'http://127.0', response: { status: 202, headers: {}, body: '' } });
+    expect(takeFault(ip + '/items', true)).toMatchObject({ status: 201 });
+    expect(takeFault('http://127.0.0.2/items', true)).toMatchObject({ status: 202 });
+
+    // At equal canonical lengths, the last entry of the most specific method wins.
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example:443/a', response: { status: 201, headers: {}, body: 'first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 202, body: 'second' });
+    expect(faultsJson()).toHaveLength(1);
+    expect(faultOp({ pass: 'https://Api.Example:443/a' }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toBe(false);
+
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example:443/a', response: { status: 201, headers: {}, body: 'second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 201, body: 'second' });
+
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example:443/a', method: 'GET', response: { status: 201, headers: {}, body: 'scoped-first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'any' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 201, body: 'scoped-first' });
+    expect(faultOp({ answer: 'https://api.example/a', method: 'GET', response: { status: 203, headers: {}, body: 'scoped-second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 203, body: 'scoped-second' });
+  } finally {
+    rt.clock = prevClock;
+    rt.LetGo = prevLetGo;
+    rt.drive = prevDrive;
   }
 });

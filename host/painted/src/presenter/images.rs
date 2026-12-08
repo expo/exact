@@ -61,6 +61,12 @@ impl<D: DataSource> Presenter<D> {
         self.apply_image_results(reports)
     }
 
+    pub(super) fn drain_image_journal(&mut self) {
+        for line in self.images.take_journal() {
+            self.host.log(line);
+        }
+    }
+
     /// A source's first picture sends its `load`, and a failure for good its
     /// `error` with the reason, to an image that hears it
     /// (LLP 1011 §4) and is still that node showing that source, assigned
@@ -75,6 +81,7 @@ impl<D: DataSource> Presenter<D> {
     /// (`Images::sync_shown`), and at most as many as were waiting: a handler
     /// that keeps changing sources can't hold the loop. Whether any was sent.
     pub(crate) fn deliver_image_loads(&mut self) -> bool {
+        self.drain_image_journal();
         let mut loads = false;
         for _ in 0..self.images.load_events.len() {
             if self.images.load_events.is_empty() {
@@ -161,6 +168,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn apply_reports(&mut self, reports: Vec<crate::image::Report>) -> bool {
+        self.drain_image_journal();
         // A poster's picture is no natural size, but it paints (LLP 1042.001 D5).
         let posters = !self.images.posters_changed.is_empty();
         if posters {
@@ -201,10 +209,8 @@ impl<D: DataSource> Presenter<D> {
         }
         let walk = {
             let host = &self.host;
-            let hidden = |id: ViewId| match shows.is_empty() {
-                true => host.route_visibility(id).0,
-                false => host.route_hidden_but(id, shows),
-            };
+            let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+            let hidden = |id: ViewId| host.route_hidden_memo(id, shows, &mut memo.borrow_mut());
             let presented = |id: ViewId| host.presented(id);
             let clips = |id: ViewId| host.presented_clip(id);
             let scroll = override_scroll.unwrap_or(&self.scroll);
@@ -257,6 +263,7 @@ impl<D: DataSource> Presenter<D> {
         moved: &BTreeMap<ViewId, (f32, f32)>,
         initial_mounts: bool,
     ) -> Option<String> {
+        self.drain_image_journal();
         let epoch = self.host.kernel().epoch();
         // A tree whose only images are symbols (a list's icons) has nothing
         // that loads by whether it shows: once synced at this epoch, a move
@@ -294,10 +301,8 @@ impl<D: DataSource> Presenter<D> {
         // out) keeps its pictures, as the painter draws it (`stage_shows`).
         let shows = self.stage_shows();
         let host = &self.host;
-        let hidden = |id: ViewId| match shows.is_empty() {
-            true => host.route_visibility(id).0,
-            false => host.route_hidden_but(id, &shows),
-        };
+        let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+        let hidden = |id: ViewId| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut());
         let boxes = |id: &ViewId| {
             let index = index.get_or_init(|| {
                 let mut index = std::collections::HashMap::new();
@@ -448,6 +453,7 @@ impl<D: DataSource> Presenter<D> {
             }
         };
         let reports = (self.images).sync_placed(host.kernel(), &live, self.brush.scale, &placed);
+        self.drain_image_journal();
         self.images.scroll_tracker = tracker;
         self.images.box_index = index
             .into_inner()

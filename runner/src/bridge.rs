@@ -7,7 +7,7 @@
 //! through `PropValue` by the prop's declared kind, style rows through the
 //! kernel's own generated `StyleProps::set_dynamic`. Nothing is redeclared.
 
-use exact_kernel::{PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel::{NodeType, PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
 use exact_plan::{Value, HOST_FONT_STACK};
 use std::collections::HashMap;
 
@@ -248,13 +248,17 @@ pub fn icon_source(plan: &exact_plan::Plan, prop: PropId, value: PropValue) -> P
     }
 }
 
-/// A prop value by the prop's declared kind.
-pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeError> {
+/// A prop value by the prop's declared kind on `node_type`.
+pub fn prop_value(
+    node_type: NodeType,
+    id: u16,
+    value: &Value,
+) -> Result<(PropId, PropValue), BridgeError> {
     let prop = PropId::from_wire(id).ok_or(BridgeError::UnknownProp(id))?;
-    if prop == PropId::Popover {
+    if prop == PropId::Popover || prop == PropId::NavigationVisit {
         match value {
             Value::Option(None) => return Err(BridgeError::Unset(prop)),
-            Value::Option(Some(inner)) => return prop_value(id, inner),
+            Value::Option(Some(inner)) => return prop_value(node_type, id, inner),
             _ => {}
         }
     }
@@ -262,6 +266,27 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
         prop,
         value: value.clone(),
     };
+    if prop.admits_option_bool() {
+        match value {
+            Value::Option(None) => return Err(BridgeError::Unset(prop)),
+            Value::Option(Some(inner)) => {
+                let Value::Bool(b) = inner.as_ref() else {
+                    return Err(mismatch());
+                };
+                return Ok((
+                    prop,
+                    match prop.kind() {
+                        exact_kernel::PropKind::Bool => PropValue::Bool(*b),
+                        exact_kernel::PropKind::Str => {
+                            PropValue::Str(if *b { "true" } else { "false" }.into())
+                        }
+                        _ => unreachable!("admits_option_bool props are Bool or Str"),
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
     let out = if prop == PropId::Decorations {
         PropValue::Str(
             crate::decorations::from_value(value)
@@ -293,7 +318,10 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
                 if n.is_finite()
                     && n.fract() == 0.0
                     && *n >= i64::MIN as f64
-                    && *n < -(i64::MIN as f64) =>
+                    && *n < -(i64::MIN as f64)
+                    && prop.aria_set_number().is_none_or(|(_, min)| {
+                        (f64::from(min)..=f64::from(i32::MAX)).contains(n)
+                    }) =>
             {
                 PropValue::Int(*n as i64)
             }
@@ -305,6 +333,11 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
         if !out.as_str().is_some_and(|text| grammar.accepts(text)) {
             return Err(mismatch());
         }
+    }
+    // An empty ARIA word or field hint is no value: the web leaves the
+    // attribute out, so every host's kernel holds no prop (decorative `<img alt="">` stays).
+    if prop.omits_empty(node_type) && matches!(&out, PropValue::Str(s) if s.is_empty()) {
+        return Err(BridgeError::Unset(prop));
     }
     // `none` is no material, as CSS's `backdrop-filter: none` is no backdrop.
     if prop == PropId::BackgroundMaterial
@@ -406,7 +439,20 @@ pub fn set_plan_style(
     // @ref LLP 1095 D4 — the plan's theme, for a colour that names an entry.
     let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
         .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
-    set_style(patch, id, value, plan.stacks.len())
+    match set_style(patch, id, value, plan.stacks.len()) {
+        // @ref LLP 1095 D10 — no row's grammar reads `color-mix()`: retry a
+        // run-time string once with opaque `in srgb` mixes resolved.
+        Err(refused @ BridgeError::Style(_)) => value
+            .as_str()
+            .and_then(exact_kernel::style::color_mix::resolve_layers)
+            .and_then(|(mixed, layers)| {
+                exact_kernel::gradient::with_modern_schemes(layers, || {
+                    set_style(patch, id, &Value::str(&mixed), plan.stacks.len()).ok()
+                })
+            })
+            .ok_or(refused),
+        styled => styled,
+    }
 }
 
 /// The full app tuple `text`'s pins (`axis=value`, space- or comma-
@@ -1148,6 +1194,208 @@ mod tests {
         assert!(set_plan_style(&mut style, color, &Value::str("#fff"), &plan).is_ok());
     }
 
+    #[test]
+    fn uncalled_declared_fn_matches_base_across_bridge_uses_and_structure() {
+        const COLOR: &str = "-exact-platform-color(ios bridgeTestColor, #010203)";
+        const SEGMENT: &str = "env(viewport-segment-width 0 0)";
+        const DEAD_COLOR: &str = "-exact-platform-color(ios bridgeDeadOnlyColor, #0a0b0c)";
+        const LIVE_COLOR: &str = "-exact-platform-color(ios bridgeKeptColor, #040506)";
+        let color_id = StyleId::TextColor as u16;
+        let faces_json = format!(r#"[{{"color":"{COLOR}"}}]"#);
+
+        let declare_uncalled = |b: &mut exact_plan::builder::PlanBuilder| {
+            let _u42 = b.declare_fn(0, true, |_| {
+                let mut a = exact_plan::asm::Asm::new();
+                a.number(42.0);
+                a.finish()
+            });
+            let _u2 = b.declare_fn(0, true, |_| {
+                let mut a = exact_plan::asm::Asm::new();
+                a.number(2.0);
+                a.finish()
+            });
+            let _u_strings = b.declare_fn(0, true, |b| {
+                let c = b.str(COLOR);
+                let s = b.str(SEGMENT);
+                let d = b.str(DEAD_COLOR);
+                let mut a = exact_plan::asm::Asm::new();
+                a.str(c)
+                    .simple(exact_plan::Opcode::Pop)
+                    .str(s)
+                    .simple(exact_plan::Opcode::Pop)
+                    .str(d);
+                a.finish()
+            });
+        };
+
+        let assert_identical = |label: &str,
+                                base: &exact_plan::Plan,
+                                with_uncalled: &exact_plan::Plan,
+                                expect_color: bool,
+                                expect_segments: bool| {
+            assert_eq!(with_uncalled, base, "{label}: Plan");
+            assert_eq!(with_uncalled.encode(), base.encode(), "{label}: encode()");
+            assert_eq!(
+                with_uncalled.structure(),
+                base.structure(),
+                "{label}: structure()"
+            );
+            assert_eq!(
+                with_uncalled.fn_count(),
+                base.fn_count(),
+                "{label}: fn_count"
+            );
+            for plan in [base, with_uncalled] {
+                let mut style = StyleProps::default();
+                assert_eq!(
+                    set_plan_style(&mut style, color_id, &Value::str(COLOR), plan).is_ok(),
+                    expect_color,
+                    "{label}: set_plan_style(COLOR)"
+                );
+                assert!(
+                    matches!(
+                        set_plan_style(&mut style, color_id, &Value::str(DEAD_COLOR), plan),
+                        Err(BridgeError::StyleKind { .. })
+                    ),
+                    "{label}: DEAD_COLOR must stay refused"
+                );
+                let mut refused = Vec::new();
+                let _ = atom_face_paint(
+                    plan,
+                    PropId::AtomFaces,
+                    PropValue::Str(faces_json.clone().into()),
+                    &mut refused,
+                );
+                assert_eq!(
+                    refused.is_empty(),
+                    expect_color,
+                    "{label}: atom_face_paint(COLOR)"
+                );
+                assert_eq!(
+                    crate::uses::uses(plan).has(crate::uses::Capability::Segments),
+                    expect_segments,
+                    "{label}: uses(Segments)"
+                );
+            }
+        };
+
+        // 1. Plain plan + live platform color & icon (Round 9 #1): uncalled
+        //    function never leaks COLOR/SEGMENT into bridge or uses().
+        let build_plain = |with_uncalled: bool| -> exact_plan::Plan {
+            let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+            let num = b.primitive(exact_plan::TypeKind::Number);
+            let str_ty = b.primitive(exact_plan::TypeKind::String);
+            if with_uncalled {
+                declare_uncalled(&mut b);
+            }
+            let kept = b.constant(&Value::str(LIVE_COLOR));
+            b.derive("kept_color", str_ty, kept);
+            b.icon("icon.ok", "checkmark", "0 0 24 24", "M0 0h1Z", "");
+            let one = b.constant(&Value::Number(1.0));
+            b.derive("one", num, one);
+            b.finish().unwrap()
+        };
+        let plain_base = build_plain(false);
+        let plain_dead = build_plain(true);
+        assert_identical("plain", &plain_base, &plain_dead, false, false);
+        let mut style = StyleProps::default();
+        assert!(set_plan_style(&mut style, color_id, &Value::str(LIVE_COLOR), &plain_dead).is_ok());
+        assert_eq!(
+            icon_of(&plain_dead, &plain_dead.icons[0]).unwrap().path,
+            "M0 0h1Z"
+        );
+
+        // 2. Round 11 Finding 1: COLOR & SEGMENT only in baked resource values
+        //    (NOT in plan.strings), both fresh and reopened.
+        let build_baked_only = |with_uncalled: bool| -> exact_plan::Plan {
+            let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+            let str_ty = b.primitive(exact_plan::TypeKind::String);
+            if with_uncalled {
+                declare_uncalled(&mut b);
+            }
+            let _ = b.resource("r_c", "src", &[], str_ty, Some(&Value::str(COLOR)));
+            let _ = b.resource("r_s", "src", &[], str_ty, Some(&Value::str(SEGMENT)));
+            b.finish().unwrap()
+        };
+        let baked_base = build_baked_only(false);
+        let baked_fresh = build_baked_only(true);
+        assert_identical("baked-only fresh", &baked_base, &baked_fresh, false, false);
+        let mut baked_r = exact_plan::builder::PlanBuilder::from_plan(baked_base.clone());
+        declare_uncalled(&mut baked_r);
+        let baked_reopened = baked_r.finish().unwrap();
+        assert_identical(
+            "baked-only reopened",
+            &baked_base,
+            &baked_reopened,
+            false,
+            false,
+        );
+
+        // 3. Round 11 Finding 2: fresh builder standalone b.str(COLOR/SEGMENT),
+        //    both fresh and reopened.
+        let build_standalone = |with_uncalled: bool| -> exact_plan::Plan {
+            let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+            let _ = b.str(COLOR);
+            let _ = b.str(SEGMENT);
+            if with_uncalled {
+                declare_uncalled(&mut b);
+            }
+            b.finish().unwrap()
+        };
+        let stand_base = build_standalone(false);
+        let stand_fresh = build_standalone(true);
+        assert_identical("standalone fresh", &stand_base, &stand_fresh, true, true);
+        let mut stand_r = exact_plan::builder::PlanBuilder::from_plan(stand_base.clone());
+        declare_uncalled(&mut stand_r);
+        let stand_reopened = stand_r.finish().unwrap();
+        assert_identical(
+            "standalone reopened",
+            &stand_base,
+            &stand_reopened,
+            true,
+            true,
+        );
+
+        // 4. Round 10 #1: interned COLOR/SEGMENT + baked resource values, reopened.
+        let mut both_b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let str_ty = both_b.primitive(exact_plan::TypeKind::String);
+        let _ = both_b.str(COLOR);
+        let _ = both_b.str(SEGMENT);
+        let _ = both_b.resource("theme_color", "src", &[], str_ty, Some(&Value::str(COLOR)));
+        let _ = both_b.resource("pane_width", "src", &[], str_ty, Some(&Value::str(SEGMENT)));
+        let both_base = both_b.finish().unwrap();
+        let mut both_r = exact_plan::builder::PlanBuilder::from_plan(both_base.clone());
+        declare_uncalled(&mut both_r);
+        let both_reopened = both_r.finish().unwrap();
+        assert_identical(
+            "interned+baked reopened",
+            &both_base,
+            &both_reopened,
+            true,
+            true,
+        );
+
+        // 5. Round 11 Finding 3: derives `a = 1`, `b = 2` with uncalled fn
+        //    returning `2` declared before them keep identical code offsets.
+        let build_d12 = |with_uncalled: bool| -> exact_plan::Plan {
+            let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+            let num = b.primitive(exact_plan::TypeKind::Number);
+            if with_uncalled {
+                declare_uncalled(&mut b);
+            }
+            let c1 = b.constant(&Value::Number(1.0));
+            let c2 = b.constant(&Value::Number(2.0));
+            b.derive("a", num, c1);
+            b.derive("b", num, c2);
+            b.finish().unwrap()
+        };
+        let d12_base = build_d12(false);
+        let d12_dead = build_d12(true);
+        assert_identical("derives 1 & 2", &d12_base, &d12_dead, false, false);
+        assert_eq!(d12_dead.derives[0].body, d12_base.derives[0].body);
+        assert_eq!(d12_dead.derives[1].body, d12_base.derives[1].body);
+    }
+
     /// LLP 1115.002 D6: a metric's name is the compiler's. A row its author
     /// wrote never reads one, whatever built the value; a row of a sheet
     /// the compiler wrote holds the metric's value in this process's column
@@ -1211,51 +1459,12 @@ mod tests {
         .unwrap();
         assert_eq!(style.rare.grid_template_columns.css(), "100%");
     }
-
-    /// A computed `none` is no material: the row cleared, nothing journaled
-    /// (euxy's capsule, glass at rest and none while a charge holds).
-    #[test]
-    fn a_computed_none_material_clears_the_row() {
-        use crate::{DataError, DataSource, Event, Runner};
-        struct NoData;
-        impl DataSource for NoData {
-            fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-                Err(DataError::UnknownSource(source.into()))
-            }
-        }
-        let plan = contract::compile("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    button press=flip testId=\"cap\" backgroundMaterial=(on ? \"none\" : \"glass\")\n      text \"x\"\n").unwrap();
-        let mut r = Runner::boot(
-            plan,
-            NoData,
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let material = |r: &Runner<NoData>| {
-            let k = r.kernel();
-            let node = k.node_by_key(k.find_by_test_id("cap")[0]).unwrap();
-            (
-                node.id,
-                node.props
-                    .str(PropId::BackgroundMaterial)
-                    .map(str::to_owned),
-            )
-        };
-        let (id, glass) = material(&r);
-        assert_eq!(glass.as_deref(), Some("glass"));
-        r.dispatch(id, Event::Press).unwrap();
-        assert_eq!(material(&r).1, None);
-        assert!(
-            !r.journal().any(|l| l.contains("invalid")),
-            "{:?}",
-            r.journal().collect::<Vec<_>>()
-        );
-        r.dispatch(id, Event::Press).unwrap();
-        assert_eq!(material(&r).1.as_deref(), Some("glass"));
-        assert_eq!(
-            prop_value(PropId::BackgroundMaterial as u16, &Value::str("none")),
-            Err(BridgeError::Unset(PropId::BackgroundMaterial))
-        );
-    }
 }
+
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod option_tests;
+
+#[cfg(test)]
+#[path = "bridge_color_mix_tests.rs"]
+mod color_mix_tests;

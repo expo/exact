@@ -13,6 +13,24 @@ import AppKit
 extension NodeView {
     static let zeroAxis: [Double] = [0, 0, 0]
 
+    /// A homography applied to a point (row major, projective).
+    static func map(_ h: [Double], _ p: CGPoint) -> CGPoint {
+        let w = h[6] * p.x + h[7] * p.y + h[8]
+        guard abs(w) > 1e-9 else { return CGPoint(x: CGFloat.infinity, y: CGFloat.infinity) }
+        return CGPoint(x: (h[0] * p.x + h[1] * p.y + h[2]) / w, y: (h[3] * p.x + h[4] * p.y + h[5]) / w)
+    }
+
+    /// The inverse of a 3×3 (row major), or nil when singular.
+    static func invert(_ h: [Double]) -> [Double]? {
+        let (a, b, c, d, e, f, g, hh, i) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8])
+        let det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g)
+        guard abs(det) > 1e-12 else { return nil }
+        let inv = [e * i - f * hh, c * hh - b * i, b * f - c * e,
+                   f * g - d * i, a * i - c * g, c * d - a * f,
+                   d * hh - e * g, b * g - a * hh, a * e - b * d]
+        return inv.map { $0 / det }
+    }
+
     @inline(__always)
     var isZeroRotationAxis: Bool {
         rotationAxis.count == 3 && rotationAxis[0] == 0 && rotationAxis[1] == 0 && rotationAxis[2] == 0
@@ -343,19 +361,25 @@ extension NodeView {
         // its layout origin too, so a right-aligned root ends at the viewport.
         let extent = grid.map { place in
             let scale = CGFloat(place.origin.scale)
-            return CGSize(width: PixelGrid.length(content.width, from: place.origin, vertical: false, scale: scale),
-                          height: PixelGrid.length(content.height, from: place.origin, vertical: true, scale: scale))
+            #if os(iOS) || os(tvOS)
+            let origin = contentGridOrigin
+            #else
+            let origin = place.origin
+            #endif
+            return CGSize(width: PixelGrid.length(content.width, from: origin, vertical: false, scale: scale),
+                          height: PixelGrid.length(content.height, from: origin, vertical: true, scale: scale))
         } ?? content
         var reach = scale.x == 0 || scale.y == 0 ? CGRect.null : drawnRect(CGRect(origin: .zero, size: extent), in: document)
         // A transform may extend the scroll area, but its original border
         // box still counts, even when one axis collapses.
         if let parent = superview {
             #if os(iOS) || os(tvOS)
-            let original = CGRect(x: layer.position.x - bounds.width * layer.anchorPoint.x,
-                                  y: layer.position.y - bounds.height * layer.anchorPoint.y,
-                                  width: bounds.width, height: bounds.height)
+            let original = grid.map { unreachedFrameInParent(at: $0) }
+                ?? CGRect(x: layer.position.x - bounds.width * layer.anchorPoint.x,
+                          y: layer.position.y - bounds.height * layer.anchorPoint.y,
+                          width: bounds.width, height: bounds.height)
             #else
-            let original = frame
+            let original = grid?.drawn ?? frame
             #endif
             reach = reach.union(parent.convert(original, to: document))
         }
@@ -369,20 +393,21 @@ extension NodeView {
         let rootCarried = placedAncestor != nil || drawnOffFrame
         let matchFlip = document.isFlipped
         #endif
-        let rootOrigin: CGPoint? = !rootCarried ? translationOrigin(in: document) : nil
+        let rootOrigin: CGPoint? = !rootCarried && bounds.origin == .zero ? translationOrigin(in: document) : nil
         var below: [(NodeView, Bool, AxisClip?, CGPoint?)] = [(self, rootCarried, nil, rootOrigin)]
         while let (child, carried, clip, knownOrigin) = below.popLast() {
             guard child.style["display"]?.string != "none", child.props["semanticTag"] != "dialog",
                   child.props["popover"] == nil else { continue }
             guard child.scale.x != 0, child.scale.y != 0 else { continue }
-            if child.bounds.width > 0, child.bounds.height > 0 {
+            let laid = child.laidOutBox
+            if laid.width > 0, laid.height > 0 {
                 let raw: CGRect
                 if carried {
-                    raw = child.drawnRect(child.bounds, in: document)
-                } else if let origin = knownOrigin {
-                    raw = CGRect(origin: origin, size: child.bounds.size)
+                    raw = child.drawnRect(laid, in: document)
+                } else if let origin = knownOrigin, child.bounds.origin == .zero {
+                    raw = CGRect(origin: origin, size: laid.size)
                 } else {
-                    raw = child.convert(child.bounds, to: document)
+                    raw = child.convert(laid, to: document)
                 }
                 if raw.origin.x.isFinite, raw.origin.y.isFinite, raw.width.isFinite, raw.height.isFinite,
                    let box = clip == nil ? raw : clip!.apply(raw) {
@@ -420,8 +445,8 @@ extension NodeView {
             for next in child.childNodes {
                 let nextCarried = carried || next.transformsLocally
                 let nextOrigin: CGPoint?
-                if !nextCarried, let base = fastOrigin, Self.isTranslationStep(next, matchingFlip: matchFlip) {
-                    nextOrigin = CGPoint(x: base.x + next.frame.origin.x, y: base.y + next.frame.origin.y)
+                if !nextCarried, let base = fastOrigin, next.bounds.origin == .zero, Self.isTranslationStep(next, matchingFlip: matchFlip) {
+                    nextOrigin = CGPoint(x: base.x + next.placedFrame.origin.x, y: base.y + next.placedFrame.origin.y)
                 } else {
                     nextOrigin = nil
                 }

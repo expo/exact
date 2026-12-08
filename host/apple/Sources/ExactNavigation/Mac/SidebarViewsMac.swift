@@ -57,7 +57,9 @@ public final class ExactSidebarController: NSSplitViewController {
     let detailItem: NSSplitViewItem
     private let autosave: String?
     private let minimumPageWidth: CGFloat
-    private let minimumDetailWidth: CGFloat
+    /// AppKit ignores `window.contentMinSize` under Auto Layout (`NSWindow.h`), so the split enforces it here.
+    private lazy var splitMinimumWidth = splitView.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    private var minWidthObservations: [NSKeyValueObservation] = []
     private var pins: [NSLayoutConstraint] = []
     private var pinnedCover: Bool?
     private var routeCoverPins: [NSLayoutConstraint] = []
@@ -76,14 +78,13 @@ public final class ExactSidebarController: NSSplitViewController {
     /// `autosaveName` names where the sidebar's width, and whether the
     /// person hid it, are kept (AppKit's own autosave), and the list
     /// column's width beside it; `minimumPageWidth` is the narrowest the
-    /// page goes, which with the columns' own minimums is the narrowest the
-    /// window goes. `sidebar`: whether the app's root tab bar is the
-    /// window's sidebar.
-    /// `minimumDetailWidth` is the narrowest the detail's pane goes beside
-    /// a list (unsaid, the page's): with the list's 200 and the sidebar's
-    /// 144 it is the narrowest a window that splits goes, whoever sizes it.
-    public init(view exact: ExactView, autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool = true, minimumDetailWidth: CGFloat? = nil) {
-        self.minimumDetailWidth = minimumDetailWidth ?? minimumPageWidth
+    /// page goes while no stack splits, which with the sidebar's minimum is
+    /// the narrowest the window goes then. `sidebar`: whether the app's root
+    /// tab bar is the window's sidebar. While a list shows beside its
+    /// detail, the list's minimum is `listMinimum` and the detail's is
+    /// `detailMinimum`; the window stops at the larger of those columns'
+    /// minimums and its own `contentMinSize`.
+    public init(view exact: ExactView, autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool = true) {
         let list = sidebar ? SidebarList(host: exact.session.presenter.sidebarHost) : nil, page = NSViewController()
         page.view = NSView()
         exactView = exact
@@ -98,6 +99,7 @@ public final class ExactSidebarController: NSSplitViewController {
         super.init(nibName: nil, bundle: nil)
         splitSurface.isVertical = true
         splitSurface.dividerStyle = .thin
+        splitSurface.splitOwner = self
         splitView = splitSurface
         if minimumPageWidth > 0 { pageItem.minimumThickness = minimumPageWidth }
         if let sidebarItem { addSplitViewItem(sidebarItem) }
@@ -123,7 +125,7 @@ public final class ExactSidebarController: NSSplitViewController {
         // Removing the page can synchronously reset its toolbar and call
         // viewportFitChanged while release is still on the stack.
         guard exactView.superview === page.view else { return }
-        let cover = exactView.viewportFit == "cover"
+        let cover = exactView.underlapsChrome
         guard cover != pinnedCover else { return }
         pinnedCover = cover
         NSLayoutConstraint.deactivate(pins)
@@ -145,6 +147,7 @@ public final class ExactSidebarController: NSSplitViewController {
     /// window starts under the bar, as a hand-built app's does (measured,
     /// LLP 1115.002 §1).
     public func install(in window: NSWindow) {
+        listPlacement = nil
         if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
         // The window takes its content's size: the one it has.
         view.frame = NSRect(origin: .zero, size: window.contentView?.frame.size ?? window.frame.size)
@@ -159,6 +162,7 @@ public final class ExactSidebarController: NSSplitViewController {
     public func release() {
         // The view's next fit, in whatever holds it then, reports its own width
         if exactView.windowSpan === view { exactView.windowSpan = nil }
+        observeWindowMinimum(nil)
         releaseItemControls()
         exactView.session.presenter.navigationHost.split.detach(self)
         exactView.session.presenter.sidebarHost.detach(self)
@@ -198,7 +202,7 @@ public final class ExactSidebarController: NSSplitViewController {
     private func pinRouteCover() {
         guard let routeCover else { return }
         NSLayoutConstraint.deactivate(routeCoverPins)
-        routeCoverPins = contentPins(routeCover, in: view, cover: exactView.viewportFit == "cover")
+        routeCoverPins = contentPins(routeCover, in: view, cover: exactView.underlapsChrome)
         NSLayoutConstraint.activate(routeCoverPins)
     }
 
@@ -222,8 +226,9 @@ public final class ExactSidebarController: NSSplitViewController {
     /// A covered divider neither drags nor shows its cursor.
     public override func splitView(_ splitView: NSSplitView, effectiveRect proposed: NSRect,
                                    forDrawnRect drawn: NSRect, ofDividerAt index: Int) -> NSRect {
-        let rect = super.splitView(splitView, effectiveRect: proposed, forDrawnRect: drawn, ofDividerAt: index)
-        return contentCovered ? .zero : rect
+        let rect = contentCovered ? .zero : super.splitView(splitView, effectiveRect: proposed, forDrawnRect: drawn, ofDividerAt: index)
+        dividerRects[index] = rect
+        return rect
     }
 
     func show(_ shown: SidebarHost.Shown) {
@@ -237,11 +242,17 @@ public final class ExactSidebarController: NSSplitViewController {
             splitView.autosaveName = nil
             sidebarItem.isCollapsed = true
             hiddenForApp = true
+            placeList()
         } else if !shown.hidden, hiddenForApp {
             sidebarItem.isCollapsed = false
             splitView.autosaveName = autosave
             hiddenForApp = false
+            placeList()
         }
+    }
+
+    func syncSidebarDragTypes(_ types: [NSPasteboard.PasteboardType]) {
+        list?.syncDragTypes(types)
     }
 
     /// The accessory owns the footer's view. Its width lays out the authored subtree, whose
@@ -287,6 +298,7 @@ public final class ExactSidebarController: NSSplitViewController {
 
     public override func viewDidLayout() {
         super.viewDidLayout()
+        placeList()
         resizeFooter()
         exactView.fit() // the window's width may have changed beside a page that kept its own
     }
@@ -294,7 +306,11 @@ public final class ExactSidebarController: NSSplitViewController {
     func showInspector(_ shape: RouteInspector?, node: NodeView?, routeDriven: Bool = false) {
         guard !configuringInspector else { return }
         configuringInspector = true
-        defer { configuringInspector = false }
+        let before = (inspectorItem?.isCollapsed, inspectorItem?.minimumThickness, inspectorItem?.maximumThickness, inspectorNode?.id)
+        defer {
+            configuringInspector = false
+            if before != (inspectorItem?.isCollapsed, inspectorItem?.minimumThickness, inspectorItem?.maximumThickness, inspectorNode?.id) { placeList() }
+        }
         let presenter = exactView.session.presenter
         if let old = inspectorNode, old !== node {
             inspectorNode = nil
@@ -363,7 +379,7 @@ public final class ExactSidebarController: NSSplitViewController {
     private func pinInspector() {
         guard let pane = inspectorPane, let container = pane.superview else { return }
         NSLayoutConstraint.deactivate(inspectorPins)
-        let cover = exactView.viewportFit == "cover", safe = container.safeAreaLayoutGuide
+        let cover = exactView.underlapsChrome, safe = container.safeAreaLayoutGuide
         inspectorPins = [pane.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                          pane.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                          pane.topAnchor.constraint(equalTo: cover ? container.topAnchor : safe.topAnchor),
@@ -417,10 +433,16 @@ public final class ExactSidebarController: NSSplitViewController {
     /// rule's own (LLP 1116.004 D1.2), as an AppKit list opens at the width
     /// its view names.
     static let listWidth: CGFloat = 320
+    /// The detail pane's minimum width beside a list (LLP 1115.002 D4), independent of `host.macos.window.minWidth`.
+    static let detailMinimum: CGFloat = 320
     /// Whether the detail's pane shows beside the list's column.
     private(set) var splits = false
-    /// The width the list's column was last given, by the rule or the person.
-    private var placed: CGFloat?
+    private var authoredWidth: CGFloat?
+    /// Last laid-out list state: width AppKit actually gave, wanted width asked for, list+detail span, and split width.
+    private var listPlacement: (placed: CGFloat, asked: CGFloat, span: CGFloat, splitWidth: CGFloat)?
+    /// Active divider press: whether it hit `listDivider`, mouse-down identity, split width, resize-blocked event, and dragged width.
+    private var dividerTrack: (list: Bool, windowNumber: Int, downTime: TimeInterval, splitWidth: CGFloat, blockedEvent: NSEvent?, draggedWidth: CGFloat?)?
+    private var dividerRects: [Int: NSRect] = [:]
     private var placing = false
     /// The divider between the list's column and the detail's pane.
     var listDivider: Int { sidebarItem == nil ? 0 : 1 }
@@ -429,6 +451,10 @@ public final class ExactSidebarController: NSSplitViewController {
     var listColumnWidth: CGFloat { page.view.frame.width }
     var detailWidth: CGFloat { splits ? detail.view.frame.width : 0 }
     private var widthKey: String? { autosave.map { "Exact Split List Width " + $0 } }
+    private var wantedListWidth: CGFloat {
+        let chosen = view.window.flatMap { exactView.session.presenter.navigationHost.split.windowListWidth(in: $0) } ?? persistedWidth
+        return max(Self.listMinimum, chosen ?? authoredWidth ?? Self.listWidth)
+    }
 
     /// Show the detail's pane beside the page, which is then the list's
     /// column, `width` wide (nil: the person's, else the rule's); or with
@@ -437,39 +463,124 @@ public final class ExactSidebarController: NSSplitViewController {
     func split(_ on: Bool, width: CGFloat?, empty: Bool) {
         loadViewIfNeeded()
         detail.show(empty: on && empty)
+        authoredWidth = on ? width : nil
         // AppKit may restore the native divider after the initial collapse.
         if on != splits || detailItem.isCollapsed == on {
             splits = on
-            // Exact's own move of the divider, not the person's.
             placing = true
             defer { placing = false }
             let none = NSSplitViewItem.unspecifiedDimension
             pageItem.minimumThickness = on ? Self.listMinimum : minimumPageWidth > 0 ? minimumPageWidth : none
             pageItem.holdingPriority = on ? .init(255) : .defaultLow
-            detailItem.minimumThickness = on && minimumDetailWidth > 0 ? minimumDetailWidth : none
+            detailItem.minimumThickness = on ? Self.detailMinimum : none
             detailItem.isCollapsed = !on
-            placed = nil
+            listPlacement = nil
             // Now, not at the next display: the page is laid out at its column's width before it is seen.
             if view.window != nil { splitView.layoutSubtreeIfNeeded() }
         }
-        guard on else { return }
-        // The person's width, kept from a drag of the divider, over the author's and the rule's.
-        let want = max(Self.listMinimum, chosen ?? width ?? Self.listWidth)
-        guard placed != want, view.window != nil, splitView.bounds.width > 0 else { return }
-        placed = want
-        placing = true
-        defer { placing = false }
-        // The column begins where the page's pane does: AppKit puts no divider's width after a sidebar.
-        let start = splitView.convert(page.view.bounds, from: page.view).minX
-        splitView.setPosition(start + want, ofDividerAt: listDivider)
-        splitView.layoutSubtreeIfNeeded()
+        guard on, view.window != nil else { return }
+        if listPlacement?.asked != wantedListWidth { placeList() }
     }
-    /// The width the person gave the list's column: in this window, or
-    /// before it in the defaults, read once.
-    private lazy var chosen: CGFloat? = widthKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Double }.map { CGFloat($0) }
 
-    /// The person moved the divider between the list and its detail: the
-    /// list's column keeps that width, here and at the next launch.
+    fileprivate func observeWindowMinimum(_ window: NSWindow?) {
+        let sync: (NSWindow, Any) -> Void = { [weak self] w, _ in
+            let minimum = w.contentMinSize.width
+            self?.splitMinimumWidth.constant = minimum
+            self?.splitMinimumWidth.isActive = minimum > 0
+        }
+        minWidthObservations = window.map {
+            [$0.observe(\.contentMinSize, options: [.new], changeHandler: sync),
+             $0.observe(\.minSize, options: [.new], changeHandler: sync)]
+        } ?? []
+        if let window { sync(window, ()) } else { splitMinimumWidth.isActive = false }
+    }
+
+    /// Arranged subviews for list and detail; child frames lag during `NSSplitView` resize notifications.
+    private var splitColumns: (list: NSView, detail: NSView)? {
+        let arranged = splitView.arrangedSubviews
+        return arranged.indices.contains(listDivider + 1) ? (arranged[listDivider], arranged[listDivider + 1]) : nil
+    }
+
+    /// Places the list's column when the wanted width changes, or when a squeezed column has room again.
+    private func placeList() {
+        guard splits, !placing, dividerTrack == nil, !configuringInspector,
+              view.window != nil, splitView.bounds.width > 0 else { return }
+        let want = wantedListWidth
+        placing = true
+        defer {
+            placing = false
+            exactView.session.presenter.toolbar.fitListSeparator()
+        }
+        splitView.layoutSubtreeIfNeeded()
+        guard let columns = splitColumns else { return }
+        let current = columns.list.frame.width, span = current + columns.detail.frame.width
+        guard span > 0 else { return }
+        let target = min(want, max(Self.listMinimum, span - Self.detailMinimum))
+        if let prior = listPlacement, prior.asked == want,
+           !(current < target - 0.25 && (span > prior.span + 0.25 || current < prior.placed - 0.25)) {
+            // Keep the last placement's span while squeezed and placed width while below target so small steps accumulate.
+            let keptPlaced = min(max(prior.placed, current), max(target, current))
+            let keptSpan = current < want - 0.25 ? min(prior.span, span) : span
+            listPlacement = (keptPlaced, want, keptSpan, splitView.bounds.width)
+            return
+        }
+        if abs(current - target) > 0.25 {
+            // In RTL, AppKit measures `setPosition` from the split view's leading (right) edge.
+            let list = columns.list.frame
+            let start = splitView.userInterfaceLayoutDirection == .rightToLeft ? splitView.bounds.maxX - list.maxX : list.minX
+            splitView.setPosition(start + target, ofDividerAt: listDivider)
+            splitView.layoutSubtreeIfNeeded()
+        }
+        let placed = columns.list.frame.width
+        listPlacement = (placed, want, placed + columns.detail.frame.width, splitView.bounds.width)
+    }
+
+    fileprivate func trackSplitMouseDown(_ event: NSEvent, perform: () -> Void) {
+        dividerRects.removeAll(keepingCapacity: true)
+        guard splits, !contentCovered, let parent = splitView.superview,
+              splitView.hitTest(parent.convert(event.locationInWindow, from: nil)) === splitView else {
+            perform()
+            return
+        }
+        let hitList = dividerRects[listDivider]?.contains(splitView.convert(event.locationInWindow, from: nil)) == true
+        if event.clickCount == 2, hitList {
+            setChosen(nil, persist: true)
+            placeList()
+            return
+        }
+        let before = splitColumns?.list.frame.width ?? page.view.frame.width
+        dividerTrack = (hitList, event.windowNumber, event.timestamp, splitView.bounds.width, nil, nil)
+        perform()
+        let dragged = dividerTrack?.draggedWidth
+        dividerTrack = nil
+        guard splits else { return }
+        guard hitList, let after = dragged, abs(after - before) > 0.01 else {
+            placeList()
+            return
+        }
+        assert(after >= Self.listMinimum)
+        setChosen(after, persist: true)
+        listPlacement = nil
+        placeList()
+    }
+
+    /// Width persisted from a pointer drag of the list divider, read once from defaults.
+    private lazy var persistedWidth: CGFloat? = widthKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Double }.map { CGFloat($0) }
+
+    private func setChosen(_ width: CGFloat?, persist: Bool) {
+        if persist, let widthKey {
+            persistedWidth = width
+            if let width { UserDefaults.standard.set(Double(width), forKey: widthKey) }
+            else { UserDefaults.standard.removeObject(forKey: widthKey) }
+        }
+        guard let window = view.window else { return }
+        exactView.session.presenter.navigationHost.split.setWindowListWidth(persist && widthKey != nil ? nil : width, in: window)
+    }
+
+    /// The inspector's divider moved: keep its width across collapses and launches. The list column is never
+    /// persisted from here because `NSSplitViewDidResizeSubviewsNotification` names the divider for resize and
+    /// layout events too (`NSSplitView.h`); a list-divider move at an unchanged split width and span is kept for
+    /// this window only so assistive-technology moves survive later widening without writing defaults.
     public override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
         if !configuringInspector, let item = inspectorItem, !item.isCollapsed,
@@ -480,12 +591,30 @@ public final class ExactSidebarController: NSSplitViewController {
                 if let key = inspectorWidthKey { UserDefaults.standard.set(width, forKey: key) }
             }
         }
-        guard splits, !placing, notification.userInfo?["NSSplitViewDividerIndex"] as? Int == listDivider else { return }
-        let width = page.view.frame.width
-        guard width >= Self.listMinimum else { return }
-        placed = width
-        chosen = width
-        if let widthKey { UserDefaults.standard.set(Double(width), forKey: widthKey) }
+        guard splits, !placing, !configuringInspector, let columns = splitColumns else { return }
+        defer { exactView.session.presenter.toolbar.fitListSeparator() }
+        if var track = dividerTrack {
+            let widthChanged = abs(splitView.bounds.width - track.splitWidth) > 0.01
+            track.splitWidth = splitView.bounds.width
+            if widthChanged { track.blockedEvent = NSApp.currentEvent }
+            if track.list, !widthChanged, let event = NSApp.currentEvent, event.type == .leftMouseDragged,
+               event !== track.blockedEvent, event.windowNumber == track.windowNumber, event.timestamp >= track.downTime,
+               notification.userInfo?["NSSplitViewDividerIndex"] as? Int == listDivider,
+               columns.list.frame.width >= Self.listMinimum {
+                track.draggedWidth = columns.list.frame.width
+            }
+            dividerTrack = track
+            return
+        }
+        guard let prior = listPlacement, abs(splitView.bounds.width - prior.splitWidth) <= 0.01 else { return }
+        let current = columns.list.frame.width, span = current + columns.detail.frame.width
+        if abs(span - prior.span) > 0.25 {
+            placeList()
+        } else if notification.userInfo?["NSSplitViewDividerIndex"] as? Int == listDivider,
+                  abs(current - prior.placed) > 0.25, current >= Self.listMinimum {
+            setChosen(current, persist: false)
+            listPlacement = (current, current, span, prior.splitWidth)
+        }
     }
 }
 
@@ -625,9 +754,12 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var scrollBottom: NSLayoutConstraint?
     private weak var pinnedFooter: NSView?
     private var rows: [SidebarRow] = []
-    /// The row a mouse-down pressed, and that click's number: its mouse-up
-    /// is the same click, not a second press.
+    /// The row a click pressed, and that click's number: the table's action
+    /// for the same click is not a second press.
     private var pressed: (row: Int, click: Int)?
+    private var springActive: (sequence: Int, row: Int, id: UInt32, incarnation: UInt64, renewals: Int)?
+    private weak var highlightedCell: SidebarCell?
+    private var registeredTypes: [NSPasteboard.PasteboardType] = []
 
     init(host: SidebarHost) {
         self.host = host
@@ -651,6 +783,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.delegate = self
         table.target = self
         table.action = #selector(clicked(_:))
+        table.springList = self
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -691,6 +824,85 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         let selection = shown.selected.map { IndexSet(integer: $0) } ?? IndexSet()
         if table.selectedRowIndexes != selection { table.selectRowIndexes(selection, byExtendingSelection: false) }
         if table.accessibilityLabel() != shown.label { table.setAccessibilityLabel(shown.label) }
+        syncDragTypes(host.presenterDragTypes)
+    }
+
+    func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {
+        let wants = !types.isEmpty && rows.indices.contains { host.tabNode(at: $0)?.props["springload"] != nil }
+        let desired = wants ? types : []
+        guard desired != registeredTypes else { return }
+        registeredTypes = desired
+        if desired.isEmpty { table.unregisterDraggedTypes() } else { table.registerForDraggedTypes(desired) }
+    }
+
+    // MARK: AppKit's spring loading on sidebar rows (LLP 1094.002 D5)
+
+    private func eligibleRow(for info: NSDraggingInfo) -> (row: Int, node: NodeView)? {
+        guard !table.covered else { return nil }
+        let local = table.convert(info.draggingLocation, from: nil)
+        let row = table.row(at: local)
+        guard row >= 0, let node = host.tabNode(at: row),
+              node.props["springload"] == "true",
+              !node.disabled, !node.formDisabled, !node.inert else { return nil }
+        if node.handlers.contains("drop"), !host.acceptsDrag(node, info) { return nil }
+        return (row, node)
+    }
+
+    private func applySpringHighlight(_ level: NSSpringLoadingHighlight, row: Int? = nil) {
+        if highlightedCell != nil {
+            highlightedCell?.springLoadingHighlight = .none
+            highlightedCell = nil
+        }
+        guard level != .none, let row,
+              let cell = table.rowView(atRow: row, makeIfNecessary: false)?.view(atColumn: 0) as? SidebarCell else { return }
+        cell.springLoadingHighlight = level
+        highlightedCell = cell
+    }
+
+    func springLoadingUpdate(_ info: NSDraggingInfo) -> NSSpringLoadingOptions {
+        let next = eligibleRow(for: info)
+        let seq = info.draggingSequenceNumber
+        if let prev = springActive, prev.sequence == seq,
+           (prev.row != next?.row || prev.id != next?.node.id || prev.incarnation != next?.node.incarnation || prev.renewals != next?.node.renewals) {
+            applySpringHighlight(.none)
+            info.resetSpringLoading()
+        }
+        guard let next else {
+            applySpringHighlight(.none)
+            springActive = nil
+            return []
+        }
+        springActive = (seq, next.row, next.node.id, next.node.incarnation, next.node.renewals)
+        return .enabled
+    }
+
+    func springLoadingHighlightChanged(_ info: NSDraggingInfo) {
+        guard let current = springActive, current.sequence == info.draggingSequenceNumber else {
+            applySpringHighlight(.none)
+            return
+        }
+        applySpringHighlight(info.springLoadingHighlight, row: current.row)
+    }
+
+    func springLoadingActivated(_ activated: Bool, _ info: NSDraggingInfo) {
+        applySpringHighlight(.none)
+        guard activated, let current = springActive, current.sequence == info.draggingSequenceNumber,
+              let live = eligibleRow(for: info),
+              live.row == current.row, live.node.id == current.id,
+              live.node.incarnation == current.incarnation, live.node.renewals == current.renewals else { return }
+        _ = host.press(row: live.row)
+    }
+
+    func springLoadingExited(_ info: NSDraggingInfo) {
+        guard springActive?.sequence == info.draggingSequenceNumber else { return }
+        applySpringHighlight(.none)
+        springActive = nil
+    }
+
+    func springLoadingEnded(_ info: NSDraggingInfo) {
+        guard springActive?.sequence == info.draggingSequenceNumber else { return }
+        applySpringHighlight(.none)
+        springActive = nil
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -700,12 +912,13 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     /// The table never selects a row by itself. A person's choice (a click,
-    /// an arrow key, a typed letter) presses the row's authored tab, here on
-    /// the way down as a sidebar acts, and the app's answer selects the row
-    /// in the batch that press makes.
+    /// an arrow key, a typed letter) presses the row's authored tab, on the
+    /// click's down or release as AppKit asks, and the app's answer selects
+    /// the row in the batch that press makes.
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if let event = NSApp.currentEvent, event.type == .leftMouseDown { pressed = (row, event.eventNumber) }
-        host.press(row: row)
+        let click = host.click(on: row, in: tableView)
+        pressed = click.map { (row, $0.eventNumber) }
+        host.press(row: row, click: click)
         return false
     }
 
@@ -719,16 +932,27 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         let row = sender.clickedRow, down = pressed
         pressed = nil
         guard row >= 0 else { return }
-        // Only a mouse event has a number: the click that already pressed on its way down.
-        if let down, down.row == row, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == down.click { return }
-        host.press(row: row)
+        let click = host.click(on: row, in: sender)
+        // Only a mouse event has a number: the click that already pressed, on its way down or up.
+        if let down, down.row == row, let click, click.eventNumber == down.click { return }
+        host.press(row: row, click: click)
     }
 }
 
 /// The split view, as AppKit's default one is made (vertical, a thin divider), which serves no accessibility
-/// children while a full-screen route covers it.
+/// children while a full-screen route covers it and reports divider presses to its controller.
 private final class SidebarSplitView: NSSplitView {
     var covered = false
+    weak var splitOwner: ExactSidebarController?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        splitOwner?.observeWindowMinimum(window)
+    }
+    override func mouseDown(with event: NSEvent) {
+        if let splitOwner { splitOwner.trackSplitMouseDown(event) { super.mouseDown(with: event) } }
+        else { super.mouseDown(with: event) }
+    }
 
     override func accessibilityChildren() -> [Any]? { covered ? [] : super.accessibilityChildren() }
     override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
@@ -736,12 +960,33 @@ private final class SidebarSplitView: NSSplitView {
     }
 }
 
-/// The source list's table, which takes no keyboard while a full-screen route covers it.
-private final class SidebarTable: NSTableView {
+/// The source list's table, which takes no keyboard while a full-screen route covers it
+/// and passes AppKit's spring-loading callbacks to `SidebarList` (LLP 1094.002 D5).
+private final class SidebarTable: NSTableView, NSSpringLoadingDestination {
     var covered = false
+    weak var springList: SidebarList?
 
     override var acceptsFirstResponder: Bool { !covered && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool { !covered && super.becomeFirstResponder() }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    override func draggingEnded(_ sender: NSDraggingInfo) { springList?.springLoadingEnded(sender) }
+
+    func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        springList?.springLoadingUpdate(draggingInfo) ?? []
+    }
+    func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        springList?.springLoadingUpdate(draggingInfo) ?? []
+    }
+    func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingHighlightChanged(draggingInfo)
+    }
+    func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingActivated(activated, draggingInfo)
+    }
+    func springLoadingExited(_ draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingExited(draggingInfo)
+    }
 }
 
 /// A row's badge: AppKit's own badge button, which draws a count in a
@@ -756,6 +1001,37 @@ private final class SidebarBadge: NSButton {
 /// at the trailing edge that the title stops before.
 final class SidebarCell: NSTableCellView {
     private var badge: NSButton?
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none {
+        didSet {
+            guard springLoadingHighlight != oldValue else { return }
+            updateSpringHighlight()
+        }
+    }
+    private var springHighlightLayer: CALayer?
+    private func updateSpringHighlight() {
+        switch springLoadingHighlight {
+        case .none:
+            springHighlightLayer?.removeFromSuperlayer()
+            springHighlightLayer = nil
+        case .standard, .emphasized:
+            wantsLayer = true
+            guard let layer else { return }
+            let h = springHighlightLayer ?? {
+                let l = CALayer()
+                l.cornerRadius = 6
+                layer.insertSublayer(l, at: 0)
+                springHighlightLayer = l
+                return l
+            }()
+            h.frame = bounds
+            let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                h.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+            }
+        @unknown default:
+            break
+        }
+    }
 
     init(_ row: SidebarRow) {
         super.init(frame: .zero)

@@ -101,6 +101,16 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.bound_here(self, extension)
     }
 
+    /// Whether settlement declines compiled `row.initial` for `source` (LLP 1133 D7).
+    pub(in crate::runner) fn declines_compiled(&self, source: &str) -> bool {
+        self.seams.modules.declines_compiled(self, source)
+    }
+
+    /// Whether boot installed a host extension roster (`Launch`).
+    pub fn has_boot_roster(&self) -> bool {
+        self.seams.modules.has_boot_roster(self)
+    }
+
     /// Admission without counting a draw: hosts recheck refused pictures
     /// after commits that may have changed admission.
     pub fn check_picture(&mut self, source: &str, target: &str) -> Option<Json> {
@@ -789,6 +799,11 @@ impl<D: DataSource> Runner<D> {
             let m = self.seams.modules;
             m.retarget(self)
         }
+    }
+
+    /// Set the effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    pub fn set_page_host(&mut self, host: impl Into<String>) {
+        self.page_host = Some(host.into());
     }
 
     /// The target a declaration's per-target words are read by: the one the

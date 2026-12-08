@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { embedArmReach, embedEntitlements, generateEmbedComposition, stageEmbedIntents, stageEmbedWidgets, writeEmbedBundle } from './embed.mjs';
 import { assertArchiveFrameworks } from './assets.mjs';
 import { writeEmbedPrivacyManifest } from './privacy.mjs';
+import { parseJson } from '../../scripts/deploy-signing.mjs';
 
 const mac = process.platform === 'darwin';
 
@@ -187,5 +188,66 @@ describe('LLP 1031.000 embed packaging helpers', () => {
       expect(res.entitlements['com.apple.developer.associated-domains']).toBeUndefined();
       expect(existsSync(resolve(embed, 'widgets/Sources/WidgetBundle.swift'))).toBe(true);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('writeEmbedBundle ships stripped receipt without package or host paths in production, and keeps whole receipt in development', () => {
+    const marker = 'EXACT_EMBED_MARKER_8d1f';
+    const dir = resolve(mkdtempSync(resolve(tmpdir(), 'exact-embed-receipt-')), marker);
+    try {
+      const libDir = resolve(dir, 'capture'), ns = resolve(dir, 'ns'), appDir = resolve(dir, 'checkout/app');
+      mkdirSync(libDir, { recursive: true });
+      mkdirSync(ns, { recursive: true });
+      mkdirSync(resolve(appDir, 'views'), { recursive: true });
+      writeFileSync(resolve(libDir, 'libdemo_apple.a'), '!<arch>\n');
+      const main = resolve(appDir, 'app.contract'), view = resolve(appDir, 'views/home.contract');
+      writeFileSync(main, 'component A\n');
+      writeFileSync(view, 'component Home\n');
+      const bakedPlan = Buffer.from('plan');
+      const compat = {
+        id: '0123456789abcdef0123456789abcdef',
+        // Bake receipts keep the numbers the bake wrote: a `1.0` spelling and an integer past 2^53.
+        inputs: { app: 'com.example.demo', store: { L: '0' }, assets: {}, shortcuts: parseJson('[{"android":{"rank":1.0}},{"android":{"rank":9007199254740993}}]') },
+        embedded: { plan: { sha256: createHash('sha256').update(bakedPlan).digest('hex'), bytes: bakedPlan.length }, assets: [] },
+      };
+      const emit = (production) => {
+        const embedOut = resolve(ns, production ? 'embed-prod' : 'embed-dev');
+        const cleanup = [];
+        writeEmbedBundle({
+          app: { id: 'com.example.demo', name: 'demo', displayName: 'Demo', dir: appDir, manifest: {} },
+          ios: true, device: false, tv: false, target: 'aarch64-apple-ios-sim',
+          sdk: `/${marker}/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.4.sdk`,
+          sdkName: 'iphoneos', triple: 'arm64-apple-ios17.0',
+          crate: 'demo-apple', libDir, paths: { namespace: ns, capture: libDir, embed: embedOut }, cleanup,
+          buildReceipt: {
+            linkedPlan: resolve(dir, 'bake'),
+            binary: { sha256: 'bin-sha', privacyManifests: [], metadata: {} },
+            graph: { loads: [], artifacts: [], contractSources: [main, view] },
+            products: [{ path: resolve(dir, 'target/libdemo_apple.a'), bytes: 8, sha256: 'prod-sha' }],
+          },
+          bakedCompat: compat, bakedPlan, composition: 'embedded', optimize: 'size', production, distribution: false,
+          appleLink: 'all', swiftCapabilities: [], gpuArtifacts: [], hasGpu: false, loadName: 'libexact_gpu.dylib',
+          frameworkBundles: true, frameworkPlatform: 'iPhoneOS', svgFilterBuilt: null, svgFilterLibraryName: 'ExactSvgFilters.metallib', library: null,
+          copyAppleGpuProducts: () => {}, copyAppleStaticTrees: () => {},
+          placeAppleArtifact: (srcDir, dstDir) => { rmSync(dstDir, { recursive: true, force: true }); mkdirSync(dstDir, { recursive: true }); execFileSync('cp', ['-R', `${srcDir}/.`, dstDir]); },
+          receipt: (_app, fields) => JSON.stringify(fields, null, 2), writeUsageStrings: () => {}, usageKeys: () => ({}), runApple: () => {},
+        });
+        for (const tmp of cleanup) rmSync(tmp, { recursive: true, force: true });
+        return readFileSync(resolve(embedOut, 'receipt.json'), 'utf8');
+      };
+
+      const prodText = emit(true), prod = JSON.parse(prodText);
+      expect(prodText).not.toContain(marker);
+      expect(prodText).not.toContain(resolve(import.meta.dir, '../..'));
+      expect(prod.package).toBeUndefined();
+      expect(prod.sdk).toBe('iPhoneOS26.4.sdk');
+      expect(prod.build.linkedPlan).toBeUndefined();
+      expect(prod.build.graph.contractSources).toEqual(['app.contract', 'views/home.contract']);
+      expect(prod.build.products).toEqual([{ path: 'libdemo_apple.a', bytes: 8, sha256: 'prod-sha' }]);
+      expect(readFileSync(resolve(ns, 'embed-prod/compat.json'), 'utf8')).toContain('"shortcuts": [\n      {\n        "android": {\n          "rank": 1.0\n        }\n      },\n      {\n        "android": {\n          "rank": 9007199254740993\n');
+
+      const dev = JSON.parse(emit(false));
+      expect(dev.package).toBe(resolve(import.meta.dir));
+      expect(dev.sdk).toContain(marker);
+    } finally { rmSync(resolve(dir, '..'), { recursive: true, force: true }); }
   });
 });

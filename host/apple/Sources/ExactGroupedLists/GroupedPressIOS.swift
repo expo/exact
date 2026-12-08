@@ -19,7 +19,9 @@ extension GroupedCell {
             value.channels(dark: traits.userInterfaceStyle == .dark).map(TextEngine.color) ?? .clear
         } }
         configurationUpdateHandler = { cell, state in
-            let down = enabled && state.isHighlighted
+            // Paints the authored press only while a touch or `forcedPressed` holds the row: the spring cue is no
+            // press, and shows UIKit's own highlight (Contract `:active`)
+            let down = enabled && (cell.isHighlighted || (cell as? GroupedCell)?.forcedPressed == true)
             nativeUpdate?(cell, state)
             var ground = nativeUpdate == nil ? background.updated(for: state) : cell.backgroundConfiguration ?? .clear()
             var shown = content.updated(for: state)
@@ -39,7 +41,7 @@ extension GroupedCell {
             }
             // The row's background insets, which UIKit gave the cell's ground before this ran, on the ground it shows
             if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
-            (cell as? GroupedCell)?.ground = ground
+            cell.backgroundConfiguration = ground
             cell.contentConfiguration = shown
             ActivePresentation.apply(style, to: cell.layer, down: down, origin: NodeView.resolveTransformOrigin(style, in: cell.bounds))
         }
@@ -77,8 +79,7 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             guard GroupedListView.pressIsCells(row, node), let cell = list.cell(node.id) as? UICollectionViewListCell else { return nil }
             if list.sidebar { return LiftTarget.backgroundShape(of: cell, insets: (cell as? GroupedCell)?.listInsets.background) }
-            // A plain list's row lifts with its ground across the side band, as UIKit's cell under the safe area does
-            return (cell as? GroupedCell)?.groundPath
+            return nil
         }
         #endif
         return nil

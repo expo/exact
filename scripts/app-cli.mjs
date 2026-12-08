@@ -3,11 +3,12 @@
 // a builder reading it learns where the verbs are (`bun exact.mjs --help`), not this code. An
 // exact.mjs written before this file held all of it, and still runs; `bun exact.mjs update` thins it.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal } from './paths.mjs';
+import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, useShellCheckout, writtenPath } from './paths.mjs';
+export { parseManifest } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
 const APP_HOSTS = ['web', 'ios', 'macos', 'mac', 'linux', 'windows', 'android'];
@@ -27,12 +28,6 @@ export function contractHelpRequested(args) {
   return false;
 }
 
-/** app.json's text as JSON, a leading byte-order mark named with its fix (scripts/app.mjs `parseManifest`; this
- * module keeps its own copy, since copied SDKs carry it alone). */
-export function parseManifest(text) {
-  if (text.charCodeAt(0) === 0xfeff) throw new Error('starts with a byte-order mark (U+FEFF), which JSON does not allow; save it as UTF-8 without a BOM');
-  return JSON.parse(text);
-}
 /** The host `verb` runs on, taken off `rest` when its first word names one (help's optional `[web|ios|…]`): a test
  *  file or an op written first stays where it is, and the run is on a host the app ships (`shippedHost`; null when
  *  none drives here). */
@@ -50,14 +45,40 @@ const LEGS = {
   android: () => true,
 };
 
+function isFile(path) {
+  try { return statSync(path).isFile(); }
+  catch { return false; }
+}
+const manifestTargets = (m) => new Set([m?.host, m?.deploy?.store, m?.deploy?.binaries].flatMap((t) => Object.keys(t ?? {})));
+/** Whether the web ships the app: its manifest names the web or no platform at all, as `shippedHost` reads it, or
+ *  `dir` holds an authored web crate (`web/Cargo.toml`). A native crate leaves the default in place: deploy ships no
+ *  stream for a platform the manifest does not name (`nativePlatforms`), and a `linux/` crate may hold only the web
+ *  build's page renderer. */
+export function targetsWeb(manifest, dir = null) {
+  const named = manifestTargets(manifest), real = dir && physicalPath(dir);
+  return !named.size || named.has('web') || (!!real && isFile(resolve(real, 'web', 'Cargo.toml')));
+}
+export function dirTargetsWeb(dir) {
+  const real = physicalPath(dir), manifest = real && resolve(real, 'app.json');
+  if (!manifest || !isFile(manifest)) return true;
+  try { return targetsWeb(parseManifest(readFileSync(manifest, 'utf8')), real); }
+  catch { return true; }
+}
+export function contractSourceDir(input) {
+  const written = writtenPath(input), lex = dirname(resolve(input)), phys = physicalPath(dirname(written));
+  if (!phys) return null;
+  const dir = phys !== physicalPath(lex) ? phys : lex;
+  return { written, dir, source: resolve(dir, basename(written)), app: basename(written) === 'app.contract' };
+}
+
 /** The host a `test`, `agent` or `verify` that names none runs on: the web when the manifest names it (`host.web`, a
  *  web store or binary) or names no platform at all, as an app `exact new` made does; else the first platform the
  *  manifest names (under `host`, `deploy.store` or `deploy.binaries`, as the build and deploy read them) that the verb
  *  drives on `os`, this machine's own first. With none, `host` is null and `why` says so in a line: a web run would
  *  check a host the app does not ship. */
 export function shippedHost(verb, manifest, os = process.platform) {
-  const named = new Set([manifest?.host, manifest?.deploy?.store, manifest?.deploy?.binaries].flatMap((table) => Object.keys(table ?? {})));
-  if (!named.size || named.has('web')) return { host: 'web' };
+  const named = manifestTargets(manifest);
+  if (targetsWeb(manifest)) return { host: 'web' };
   const own = { darwin: ['ios', 'macos'], win32: ['windows'], linux: ['linux'] }[os] ?? [];
   const order = [...new Set([...own, 'ios', 'macos', 'windows', 'linux', 'android'])];
   const leg = (p) => p in LEGS ? LEGS[p](os, verb) : `${verb} has no host for it`;
@@ -364,22 +385,26 @@ const checksDesign = ([command, ...rest]) => ['check', 'eval', 'ir', 'gen', 'ser
 export async function run(options) {
   launcherRuns();
   const { args } = options;
-  if (!JSON_BUILDS.includes(args[0]) || !args.includes('--json') || args.includes('--help') || args.includes('-h')) return verbRun(options, null);
-  let said = false;
-  const reply = (object) => { said = true; console.log(JSON.stringify(object)); };
-  let status;
-  try { status = await verbRun(options, reply); }
-  catch (error) {
-    const message = String(error?.message ?? error);
-    console.error(message);
-    if (!said) reply({ code: 'build_failed', error: message });
-    return 1;
-  }
-  if (!said) reply({ code: 'build_failed', error: `${args[0]} ${status ? `failed (exit ${status})` : 'named no artifact'}; what it said is on stderr` });
-  return said && !status ? 0 : status || 1;
+  let release;
+  const holdCheckout = dir => { release ??= useShellCheckout(dir); };
+  try {
+    if (!JSON_BUILDS.includes(args[0]) || !args.includes('--json') || args.includes('--help') || args.includes('-h')) return await verbRun(options, null, holdCheckout);
+    let said = false;
+    const reply = (object) => { said = true; console.log(JSON.stringify(object)); };
+    let status;
+    try { status = await verbRun(options, reply, holdCheckout); }
+    catch (error) {
+      const message = String(error?.message ?? error);
+      console.error(message);
+      if (!said) reply({ code: 'build_failed', error: message });
+      return 1;
+    }
+    if (!said) reply({ code: 'build_failed', error: `${args[0]} ${status ? `failed (exit ${status})` : 'named no artifact'}; what it said is on stderr` });
+    return said && !status ? 0 : status || 1;
+  } finally { release?.(); }
 }
 
-async function verbRun({ dir, name, game = false, commit = null, exact2, args }, reply) {
+async function verbRun({ dir, name, game = false, commit = null, exact2, args }, reply, holdCheckout) {
   if (args[0] === 'tamber') { console.error('exact: rename the tamber verb to forma: use `bun exact.mjs forma`'); return 2; }
   // Before any process starts: which settings Bun loaded from this directory's `.env` files (LLP 1153 D4).
   noteBunLoaded();
@@ -558,6 +583,13 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
     console.error(`share: ${exactBuild}, so the iPhone build runs on Exact Build.`);
     process.env.EXACT_BUILD = '1';
   } else if (platform) {
+    // The preflight, before_build, and the native child all use the same checkout.
+    try { holdCheckout(dir); }
+    catch (error) {
+      console.error(error.message);
+      reply?.({ code: 'build_failed', error: error.message });
+      return log(1);
+    }
     const shells = await import(resolve(exact2, 'scripts/app-shells.mjs'));
     const named = shells.namesPlatform(existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : {}, platform);
     const device = rest.includes('--device') || verb === 'share';
@@ -922,11 +954,14 @@ async function lockRustApp(dir) {
   const authored = authoredWorkspace(dir);
   if (!authored) {
     if (!appCrates(dir).length && !existsSync(resolve(shellsDir(dir), 'Cargo.toml'))) return `${dir}: no Rust here yet; a native verb (bun exact.mjs ios, mac, linux, android, windows) brings it`;
-    const { workspace } = ensureShells(dir);
-    // The GPU crates' lock is their own (LLP 1153.003 D5.1): Cargo.gpu.lock, captured by the same rule.
-    const gpu = ensureGpuShells(dir), said = [lockShells(dir, workspace), ...(gpu ? [lockShells(dir, gpu, resolve(dir, GPU_LOCK))] : [])];
-    const found = gpu && bindgenFinding(dir, gpu, options);
-    return [...said, ...(found ? [found] : [])].join('\n');
+    const release = useShellCheckout(dir);
+    try {
+      const { workspace } = ensureShells(dir);
+      // The GPU crates' lock is their own (LLP 1153.003 D5.1): Cargo.gpu.lock, captured by the same rule.
+      const gpu = ensureGpuShells(dir), said = [lockShells(dir, workspace), ...(gpu ? [lockShells(dir, gpu, resolve(dir, GPU_LOCK))] : [])];
+      const found = gpu && bindgenFinding(dir, gpu, options);
+      return [...said, ...(found ? [found] : [])].join('\n');
+    } finally { release(); }
   }
   const workspace = authored, lock = resolve(workspace, 'Cargo.lock');
   const before = existsSync(lock) ? readFileSync(lock, 'utf8') : '';

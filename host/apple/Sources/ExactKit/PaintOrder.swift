@@ -43,10 +43,13 @@ package enum PaintOrder {
     }
     /// A capture within an open batch must see every rank written so far.
     static func flush() {
-        guard !dirty.isEmpty else { return }
-        let parents = dirty.values
-        dirty = [:]
-        for parent in parents { NodeView.rankChildren(of: parent) }
+        for _ in 0..<2 {
+            guard !dirty.isEmpty else { break }
+            let parents = dirty.values
+            dirty = [:]
+            for parent in parents { NodeView.rankChildren(of: parent) }
+        }
+        assert(dirty.isEmpty)
     }
     package static func changed(_ parent: PaintView) {
         if depth > 0 { dirty[ObjectIdentifier(parent)] = parent }
@@ -125,6 +128,9 @@ extension NodeView {
     }
 
     fileprivate static func rankChildren(of parent: PaintView) {
+        #if os(iOS) || os(tvOS)
+        if let holder = parent as? FixedHolder { holder.onChildrenChanged?() }
+        #endif
         let all = parent.subviews
         if DensePaintRanks.existing(parent) == nil {
             var allZero = true
@@ -188,44 +194,26 @@ extension NodeView {
         // A child beside the routes can clear the native navigation view, whose box extends beyond them.
         // Its peers at the navigation rank already in front of that view share the top of the same step.
         // Tab panels that the native view represents stay on its plane. Equal authored ranks paint in subview order.
-        let plane = position(1)
+        let plane = children.contains(where: { $0.siblingPaintRank == 1 && !($0 is FixedHolder) }) ? position(1) : nil
         let lowest = plane == nil ? nil : children.lazy.compactMap { child -> CGFloat? in
             guard (child as? NodeView)?.navigationPaint == .besideRoutes, child.siblingPaintRank <= 1 else { return nil }
             return position(child.siblingPaintRank)
         }.min()
         var pastNavigation = false
-        // Each child's place, and the sibling a control bar is lifted over.
-        let placed = children.map { (child: PaintView) -> (depth: CGFloat, over: NodeView?) in
+        var depths = children.map { (child: PaintView) -> CGFloat in
             let rank = child.siblingPaintRank
             let own = position(rank)!
+            // Place a qualifying fixed holder just past its plane so ties (plane 1 vs rank 1) win without reordering subviews.
+            if child is FixedHolder { return own + 0.00095 }
             let node = child as? NodeView
             if let plane, let lowest, own <= plane {
                 if rank == 1 && child.paintForeground {
                     pastNavigation = true
                 } else if node?.navigationPaint == .besideRoutes || (pastNavigation && rank == 1 && node?.navigationPaint != .represented) {
-                    return (plane + 0.0001 + 0.0008 * (plane > lowest ? (own - lowest) / (plane - lowest) : 1), node?.bandOver)
+                    return plane + 0.0001 + 0.0008 * (plane > lowest ? (own - lowest) / (plane - lowest) : 1)
                 }
             }
-            return (own, node?.bandOver)
-        }
-        var depths = placed.map(\.depth)
-        // A control bar (LLP 1131 D3) goes just over its sibling that holds its scroller, as that sibling is
-        // placed: a third of the way to the next place above, the origin's included, where native layers stay
-        // (or of a step past the last place). The sibling's equals after it in the tree painted over it and
-        // stay over the bar, at two thirds, a bar among them included: it is over its sibling already and
-        // keeps its tree order. A bar ranked higher stays there. Bars lifted over one sibling share a place
-        // and keep their tree order. A sibling no longer among these children lifts nothing.
-        var lifts: [Int: [Int]] = [:]
-        for (i, lift) in placed.enumerated() {
-            guard let over = lift.over, let j = children.firstIndex(where: { $0 === over }) else { continue }
-            lifts[j, default: []].append(i)
-        }
-        for (j, bars) in lifts.sorted(by: { $0.key < $1.key }) {
-            let under = depths[j]
-            let step = (((depths + [0]).filter { $0 > under }.min() ?? under + 0.001) - under) / 3
-            let lifted = bars.filter { depths[$0] < under || depths[$0] == under && $0 < j }
-            for k in depths.indices where k > j && depths[k] == under { depths[k] = under + 2 * step }
-            for i in lifted { depths[i] = under + step }
+            return own
         }
         // Leave a container's only sublayer at the origin when its rank would raise it: no sibling is there for a
         // depth to order, and a layer at another depth costs the render server more for its whole subtree
@@ -331,7 +319,7 @@ extension PaintView {
     }
 
     fileprivate var paintForeground: Bool { paintPlane != nil }
-    private var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }
+    var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }
     /// A flight's clip ranks as the view it holds (LLP 1013.000 D4.4).
     fileprivate var siblingPaintRank: Int64 { paintPlane ?? (self as? NodeView)?.paintRank ?? (self as? FlightClip)?.subviews.lazy.compactMap { ($0 as? NodeView)?.paintRank }.first ?? 0 }
 
@@ -357,7 +345,7 @@ extension PaintView {
     /// (LLP 1123 D13).
     package func setPaintBehind() { setPaintPlane(Int64.min) }
 
-    private func setPaintPlane(_ plane: Int64?) {
+    func setPaintPlane(_ plane: Int64?) {
         objc_setAssociatedObject(self, &paintForegroundKey, plane, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // A view leaving the plane leaves the ranking too: back to the origin.
         if plane == nil, !(self is NodeView) { setPaintPosition(0) }
@@ -453,11 +441,19 @@ final class FlatHit {
     let frames: [CGRect]
     init(owner: NodeView, frames: [CGRect]) { self.owner = owner; self.frames = frames }
 }
-private var flatHitKey: UInt8 = 0
+protocol FlatHitLayer: CALayer {
+    var flatHitValue: FlatHit? { get set }
+}
+final class FlatLeafLayer: CALayer, FlatHitLayer {
+    var flatHitValue: FlatHit?
+}
+final class FlatRunLayer: CAShapeLayer, FlatHitLayer {
+    var flatHitValue: FlatHit?
+}
 extension CALayer {
     var flatHit: FlatHit? {
-        get { objc_getAssociatedObject(self, &flatHitKey) as? FlatHit }
-        set { objc_setAssociatedObject(self, &flatHitKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        get { (self as? FlatHitLayer)?.flatHitValue }
+        set { (self as? FlatHitLayer)?.flatHitValue = newValue }
     }
 }
 
@@ -471,12 +467,18 @@ extension NodeView {
             if let visit { return visit(view) }
             return view.hitTest(holder.convert(point, to: view), with: event)
         }
-        let layers = holder.layer.settledSublayers ?? []
         let layoutHits = LayoutHits.at(holder)
-        guard layoutHits != nil || layers.contains(where: { $0.flatHit != nil }) else {
-            for view in hitOrder(views) { if let found = hit(view) { return found } }
+        let hasFlat = holder.layer.sublayers?.contains(where: { ($0 as? FlatHitLayer)?.flatHitValue != nil }) == true
+        guard layoutHits != nil || hasFlat else {
+            if views.count > 1 { holder.settleAlone() }
+            if !NodeView.depthsDiffer(views) {
+                for view in views.reversed() { if let found = hit(view) { return found } }
+            } else {
+                for view in hitOrder(views) { if let found = hit(view) { return found } }
+            }
             return nil
         }
+        let layers = holder.layer.settledSublayers ?? []
         let byLayer = Dictionary(uniqueKeysWithValues: views.map { (ObjectIdentifier($0.layer), $0) })
         func hitLayer(_ layer: CALayer) -> UIView? {
             if let view = byLayer[ObjectIdentifier(layer)] { return hit(view) }
@@ -508,13 +510,7 @@ private protocol ZeroRankProbe: AnyObject {
 }
 
 extension NodeView: ZeroRankProbe {
-    fileprivate var zeroRankBlocked: Bool {
-        #if os(macOS)
-        return false
-        #else
-        return bandOver != nil
-        #endif
-    }
+    fileprivate var zeroRankBlocked: Bool { false }
     fileprivate var zeroRankNeedsReset: Bool {
         #if os(macOS)
         return boxFilter?.picture != nil || shadowStand != nil

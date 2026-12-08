@@ -40,14 +40,15 @@ extension NodeView {
     @objc func openContext(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !formDisabled else { return }
         let point = gesture.location(in: self)
+        let nodeRef = NodeRef(wrappedValue: self)
         #if os(iOS)
         let run = inlineContextTarget(at: point)
         guard run != nil || hasOwnContextMenu else { return }
         deliverContext(at: point, inline: run?.id)
-        presenter?.menus.agentContext(self, inline: run?.id)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node, inline: run?.id) }
         #else
         deliverContext(at: point)
-        presenter?.menus.agentContext(self)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node) }
         #endif
     }
 
@@ -156,7 +157,7 @@ extension NodeView {
         let box = run.flatMap { inlineRects($0).first } ?? contentBox()
         let client = presenter.client(convert(point, to: nil))
         let sample = PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5, type: "touch", id: 2,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         presenter.contextmenu(target, line: sample.line)
     }
 }

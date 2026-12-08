@@ -1,6 +1,8 @@
 import { test, expect } from 'bun:test';
 import { existsSync } from 'node:fs';
+import vm from 'node:vm';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { engineTests } from '../../../scripts/coverage.mjs';
 import { glueDeclarations, hostFixtureFile } from './glue-fixture.mjs';
 
 function runtimeServer() {
@@ -38,6 +40,8 @@ for (const launch of ['/', '/#top', '/item/a%7Cb', '/item/a%7Cb?view=one#top']) 
           root.querySelectorAll('button').forEach(b => b.onclick = () => rt.commit(() => rt.W(router, rt.x_back(router()))));
         });
         rt.router(router, navigation);
+        // Simulate an authored `navigate` handler that pops on a link to an earlier visit so link-pop diagnostics fire
+        rt.navigateTo(url => rt.commit(() => rt.W(router, url === detail ? rt.x_push(router(), url) : rt.x_back(router()))));
       });
       window.fixture = { rt, router, navigation, lines: () => rt.journal.filter(l => l.includes('popped the stack')) };
       if (deferred) { rt.useShared(); rt.pr(document.createElement('div')); await rt.pieces(); }
@@ -83,7 +87,10 @@ test('a link pop is journaled when the URL serializer leaves the link\'s `|` une
     navigation.apply(home);
     expect(navigation.samePage('/item/a|b')).toBe(true);
     navigation.apply({ op: 'router', top: 2, url: '/item/c', removed: [], visits: [[1, '/item/a%7Cb'], [2, '/item/c']] });
-    const link = { href: 'http://app.test/item/a|b#top', target: '', closest: () => link, hasAttribute: () => false };
+    const link = {
+      href: 'http://app.test/item/a|b#top', target: '', closest: () => link, hasAttribute: () => false,
+      getAttribute: name => name === 'href' ? '/item/a|b#top' : null,
+    };
     for (const capture of clicks) capture({ target: link, button: 0, eventPhase: 1, defaultPrevented: false });
     navigation.apply({ ...home, removed: [2] });
     expect(lines).toEqual(['navigation: link "/item/a|b#top" popped the stack to a retained visit']);
@@ -103,11 +110,12 @@ test('a fragment traversal sees its destination, and a redirect in memory adds a
       const result = await page.evaluate(async memory => {
         const { navigation } = await import('/navigation.js'), root = document.getElementById('exact-root');
         if (memory) history.pushState = history.replaceState = () => { throw new DOMException('History unavailable', 'SecurityError'); };
-        const apply = url => navigation.apply({ top: 0, url, removed: [], visits: [[0, '/']] });
+        // `traversal`: the Back or Forward a delivery answers, whose own change names it (history.js `applied`)
+        const apply = (url, traversal) => navigation.apply({ top: 0, url, removed: [], visits: [[0, '/']], delivery: traversal?.delivery });
         let destination;
-        navigation.connect(root, url => {
+        navigation.connect(root, (url, traversal) => {
           destination = navigation.entry.url;
-          apply(memory ? '/#redirect' : url);
+          apply(memory ? '/#redirect' : url, traversal);
           return true;
         }, () => {});
         apply('/');
@@ -119,6 +127,19 @@ test('a fragment traversal sees its destination, and a redirect in memory adds a
       await page.close();
     }
   } finally { await browser.close(); server.stop(true); }
+});
+
+test('the wasm history leaves a traversal to the router when its root hears no navigate, before queuing any input', () => {
+  // The runner holds an input behind work due first: dispatched, it answers with no error, and says later that no
+  // handler heard it (LLP 1038 D7)
+  const source = glueDeclarations(hostFixtureFile(new URL('../glue.js', import.meta.url), 'utf8'), ['navigate']);
+  for (const [handlers, want] of [[['press'], [false, 0]], [['press', 'navigate'], [true, 1]]]) {
+    const dispatched = [];
+    const context = vm.createContext({ root: { firstElementChild: { exactHandlers: handlers } }, exact: { navigate: (...a) => { dispatched.push(a); return { ops: [] }; } } });
+    vm.runInContext(`${source}\nthis.navigate = navigate;`, context);
+    const claimed = context.navigate('/a', { delivery: 1, held: true });
+    expect([handlers, claimed !== false, dispatched.length]).toEqual([handlers, ...want]);
+  }
 });
 
 test('a wasm batch held for presence retains its link after click dispatch ends', async () => {
@@ -217,5 +238,33 @@ test('duplicate testIds across covered routes are inspected for only 32 projecti
     expect(result.first).toEqual([message]);
     expect(result.scans).toBe(32);
     expect(result.lines).toEqual([message, message, 'navigation: testId "late" occurs on multiple routes; covered routes remain mounted']);
+  } finally { await browser.close(); server.stop(true); }
+});
+
+// GitHub #2652: each inspection walks every test id on the page, and a served page's first commits each project.
+const engineTest = await engineTests(['chromium', 'webkit']);
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a root with fewer than two routes under it is not inspected, and keeps its inspections for when it has two (${engine})`, async () => {
+  const server = runtimeServer(), browser = await suiteBrowser(engine), page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async () => {
+      const { navigation } = await import('/navigation.js'), root = document.getElementById('exact-root'), lines = [];
+      root.innerHTML = `<main navigationBack="back" navigationKey="1">
+        <p data-testid="repeated">The root's own</p>
+        <section navigationKey="1"><p data-testid="repeated">Home</p><p data-testid="repeated">Home again</p></section>
+      </main>`;
+      navigation.connect(root, () => false, l => lines.push(l), null, null, () => false, true);
+      const query = root.querySelectorAll.bind(root); let scans = 0;
+      root.querySelectorAll = selector => { if (selector === '[data-testid]') scans++; return query(selector); };
+      navigation.activate(root, l => lines.push(l));
+      for (let i = 0; i < 100; i++) navigation.project(root, l => lines.push(l));
+      const alone = [scans, lines.slice()];
+      root.querySelector('main').setAttribute('navigationKey', '2');
+      root.querySelector('main').insertAdjacentHTML('beforeend', '<section navigationKey="2"><p data-testid="repeated">Detail</p></section>');
+      for (let i = 0; i < 100; i++) navigation.project(root, l => lines.push(l));
+      return { alone, scans, lines };
+    });
+    expect(result.alone).toEqual([0, []]);
+    expect([result.scans, result.lines]).toEqual([32, ['navigation: testId "repeated" occurs on multiple routes; covered routes remain mounted']]);
   } finally { await browser.close(); server.stop(true); }
 });

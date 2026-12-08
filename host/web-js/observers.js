@@ -1,6 +1,7 @@
 // The browser's geometry events, loaded after first paint only where used.
 // @ref LLP 1005 intersection visibility; the resize event's contentRect.
 import { onEnd, onMount, inflight, say, geoLoading, Reporting, Origin } from "./rt.js";
+import { withEvent } from "./events.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -10,6 +11,11 @@ const loads = {};
 // loaded machine delivers it. One with no box (gone, or `display: none`), which a browser may not report, holds
 // nothing; any other, 2 s at most.
 const FIRST_MS = 2000;
+function trackResize(pending) {
+  inflight.n++;
+  pending.then(() => { inflight.n--; });
+}
+
 export function onResize(e, f) {
   if (typeof ResizeObserver !== "function" || globalThis.__exactRender) return;
   onMount(() => {
@@ -25,8 +31,8 @@ export function onResize(e, f) {
         if (gone || !e.isConnected) { landed(); return; }
         stop = m.observeResize(e, r => {
           Reporting.now = e;
-          try { if (!gone && e.isConnected) Origin.asShown(Origin.pageShown(), () => f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left])); } finally { Reporting.now = null; landed(); }
-        });
+          try { if (!gone && e.isConnected) Origin.asShown(Origin.pageShown(), () => withEvent(null, null, () => f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left]))); } finally { Reporting.now = null; landed(); }
+        }, say, trackResize);
         Reporting.watched.add(e);
         if (!e.isConnected || !e.getClientRects().length) landed();
         // (`__exactFirstSizeBound`: a test's, to see a release that is no bound's.)
@@ -49,7 +55,7 @@ export function onIntersect(e, f) {
     (loadOnce(loads, "Intersects", () => new Promise(r => requestAnimationFrame(r)).then(() => import("./intersect-glue.js"))))
       .then(m => {
         if (gone || !e.isConnected) { landed(); return; }
-        stop = m.observeIntersect(e, r => { try { if (!gone) Origin.asShown(Origin.pageShown(), () => f([r.isIntersecting, r.intersectionRatio])); } finally { landed(); } });
+        stop = m.observeIntersect(e, r => { try { if (!gone) Origin.asShown(Origin.pageShown(), () => withEvent(null, null, () => f([r.isIntersecting, r.intersectionRatio]))); } finally { landed(); } });
         if (first) bound = setTimeout(landed, globalThis.__exactFirstSizeBound ?? FIRST_MS);
       })
       .catch(err => { say(`intersect: ${err.message}`); landed(); });

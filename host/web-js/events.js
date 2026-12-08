@@ -15,23 +15,54 @@ import {
   scrollDrag,
   pageScroller,
   scrollPort,
+  scrollValues,
   contextAt,
   liveById,
   isInputClick,
+  pressPointerType,
+  pressSample,
   keyboardInset,
   onKeyboard,
+  moveDialogExitLast,
 } from './navigation.js';
-import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
-import { start } from './mount.js';
+import { start, adoptDropTarget, adopting } from './mount.js';
+import { Ids, Hooks } from './tree.js';
 import { input } from './pieces.js';
-// `Propagating`: the pointer's down or up a handler is running for, which only its `stopPropagation()` reaches (its
-// default is the browser's); `KeyEvent`: the key, focus, wheel, beforeunload or clipboard event whose handler is
-// running (`on`), whose `preventDefault()` and `stopPropagation()` commands run before its commit returns (rt.js
-// `Hosts`)
+import { guardFileDrops } from '../web/drag-input.js';
+// `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
+// its `preventDefault()` (commands.js); `KeyEvent`: the key, focus, wheel, contextmenu, dialog cancel, beforeunload or
+// clipboard event whose handler is running, whose `preventDefault()` and `stopPropagation()` commands run before its
+// commit returns (rt.js `Hosts`).
 export let KeyEvent = null,
   Propagating = null;
+export function setEvents(key, prop) {
+  KeyEvent = key;
+  Propagating = prop;
+}
+export function withEvent(key, prop, f) {
+  const k = KeyEvent, p = Propagating;
+  KeyEvent = key;
+  Propagating = prop;
+  try { return f(); } finally { KeyEvent = k; Propagating = p; }
+}
+export const clearEvent = f => (...a) => withEvent(null, null, () => f(...a));
+// The event a `preventDefault()` or `stopPropagation()` command acts on, kept as it is issued; with none, the command
+// runs in its turn after the tree update and acts on nothing.
+export function bindEvent(name) {
+  return (name === 'preventDefault' || name === 'stopPropagation') && (KeyEvent || Propagating) ? [KeyEvent, Propagating] : null;
+}
+export function deliverEvents(cmds, run) {
+  for (let i = 0; i < cmds.length; ) {
+    const c = cmds[i], e = c[3];
+    if (e) {
+      cmds.splice(i, 1);
+      withEvent(e[0], e[1], () => run(c[0], c[1], c[2]));
+    } else i++;
+  }
+}
 // Host observations rather than the person's act (LLP 1133.023 D7a, runner/src/runner/event.rs `observed`):
 // run as `app` while the page shows (`asShown`), keeping no cause of their own while hidden.
 const OBSERVED = new Set([
@@ -42,21 +73,29 @@ const OBSERVED = new Set([
 ]);
 /** A loaded piece's own handling of an event (files.js's file input): true when handled. */
 export const OnHooks = {};
-export function on(e, kind, f, bind) {
+// Everything due by an event's arrival, continuing past change receipt boundaries and recoverable refusals
+// (Runner::run_held).
+function drainDue() {
+  const wall = !clock.agent,
+    to = wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now;
+  if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
+    advanceBeforeInput(to, wall);
+}
+export function on(e, kind, f, bind, recordPrefix) {
   // Server renders emit static `data-exact-on` and dispatch no browser events.
   if (globalThis.__exactRender) return;
   // The runner's dispatch_at fires what is due at the event's time first (a focus's `then` before the input); a refusal
   // still lets the event run.
   let received;
-  const ends = kind === 'close' || kind === 'scrollend',
-    alive = ends || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
-    go = f,
-    wall = !clock.agent,
-    own = alive ? Owner : null,
+  const ends = kind === 'close' || kind === 'scrollend' || (kind === 'cancel' && e.localName === 'dialog'),
     pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
+    alive = ends || pointer || kind === 'pointermove' || kind === 'contextmenu' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
+    go = f,
+    own = alive ? Owner : null,
     // another event's handler run inside a pointer handler (a focus it moved) is not that pointer event's: its
     // `stopPropagation()` does not stop it
     run = (...a) => {
+      if (recordPrefix && Array.isArray(a[0])) a[0] = a[0].slice(0, recordPrefix);
       if (pointer) return go(...a);
       const outer = Propagating;
       Propagating = null;
@@ -67,10 +106,8 @@ export function on(e, kind, f, bind) {
       }
     };
   f = (...a) => {
-    const to = wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now;
-    // Drain everything due by the event's arrival, continuing past change receipt boundaries and recoverable refusals (Runner::run_held).
-    if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
-      advanceBeforeInput(to, wall);
+    // Work due before the event is not its handler: its `preventDefault()` and `stopPropagation()` act on nothing.
+    withEvent(null, null, drainDue);
     if (alive && (!e.isConnected || own?.gone)) return;
     const isObserved =
       OBSERVED.has(kind) ||
@@ -86,25 +123,25 @@ export function on(e, kind, f, bind) {
     const inputAct = activates && (event?.isTrusted || isInputClick(event)) || kind === 'submit' && KeyEvent?.isTrusted === true;
     return Origin.as(Origin.person(inputAct), () => run(...a));
   };
-  // A queued dialog close (or a scroll's end a due task's removal outlived) can outlive its arm, even while an exit
-  // animation keeps the element connected.
+  // A dialog's close or cancel (or a scroll's end a due task's removal outlived) can outlive its arm, even while an
+  // exit animation keeps the element connected.
   const l = (t, g, capture = false) => {
     const listener = ev => {
       const outer = received;
       received = ev;
-      try { return g(ev); } finally { received = outer; }
+      try { return withEvent(null, null, () => g(ev)); } finally { received = outer; }
     };
     e.addEventListener(t, listener, capture);
     if (ends) onEnd(() => e.removeEventListener(t, listener, capture));
   };
-  if (OnHooks.file && e.localName === 'input' && e.type === 'file' && OnHooks.file(e, kind, f)) return;
+  if (OnHooks.file && e.localName === 'input' && e.type === 'file' && OnHooks.file(e, kind, clearEvent(f))) return;
   // media.js: the glue's reports
-  if (e.$media && Media.MEDIA_EVENTS.has(kind)) return Media.mediaOn(e, kind, f);
+  if (e.$media && Media.MEDIA_EVENTS.has(kind)) return Media.mediaOn(e, kind, clearEvent(f));
   // A module view hears its module's events, and the page's own input as any element does (glue.js `attach`): a click
   // is its press.
   if (e.exactNative) {
     l('exact-native', ev => {
-      if (ev.detail.kind === kind) f(...(ev.detail.value == null ? [] : [ev.detail.value]));
+      if (ev.detail.kind === kind) f(...(ev.detail.value == null ? (kind === 'press' ? [pressRecord()] : []) : [ev.detail.value]));
     });
     if (kind === 'message') return;
   }
@@ -115,10 +152,14 @@ export function on(e, kind, f, bind) {
 // Each event family's binder, passed to `on` by the generated module only where its plan binds that family
 // (emit.rs `binder`), so a plan carries only the families it hears; any other event is a plain listener.
 // An image's `load` and `error` (elements.js `imageEvent`); another element's are plain listeners.
-export const onImage = (e, kind, f, l) => (e.localName === 'img' ? imageEvent(e, kind, f, inflight, onMount, onEnd) : l(kind, () => f()));
+export const onImage = (e, kind, f, l) => (e.localName === 'img' ? imageEvent(e, kind, clearEvent(f), inflight, onMount, onEnd) : l(kind, () => f()));
 // A link with a press is the app's navigation: the browser's is prevented. A modified or other-button click, a `target`
 // or `download`, is the browser's alone and the press does not run, with a router or without (`router`, input-glue.js).
 // a press action taking one more parameter hears the MouseEvent's modifiers (gallery F20) and point (LLP 1021 D2)
+const pressRecord = (ev = {}) => {
+  const sample = pressSample(ev) ?? ev;
+  return [!!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, ev.clientX ?? 0, ev.clientY ?? 0, sample.detail ?? 0, pressPointerType(sample) ?? ''];
+};
 export const onPress = (e, kind, f, l) => {
   // the input piece presses it by key (input-glue.js `pressesByKey`)
   if (!e.matches('button, a[href], input, select, textarea, summary')) input();
@@ -146,7 +187,8 @@ export const onPress = (e, kind, f, l) => {
     if (e.localName === 'a') ev.preventDefault();
     const done = ev.detail > 0 ? press(e) : null;
     try {
-      f([ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY]);
+      // a press of a Back control carries the Back it stands for (navigation.js `capturePress`)
+      withTraversal(ev.exactTraversal, () => f(pressRecord(ev)));
     } finally {
       done?.();
     }
@@ -204,32 +246,118 @@ export function filterInput(e, action, control) {
   return run;
 }
 export const onBeforeInput = (e, kind, f, l) =>
-  l(kind, ev => {
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f(inputRecord(e, e.value, false, ev));
-    } finally {
-      KeyEvent = outer;
-    }
+  l(kind, ev => withEvent(ev, null, () => f(inputRecord(e, e.value, false, ev))));
+// Composition session events on plain text fields (LLP 1005): start at DOM compositionstart, end (capture,
+// ahead of `writeValue`'s held rewrite) after any committing `input`, before later edits, keys, change or blur.
+export const onComposition = (e, kind, f) => {
+  let s = e.$compose;
+  if (!s) {
+    const compInput = ev => /composition/i.test(ev.inputType ?? '');
+    const active = () => e.ownerDocument?.activeElement === e;
+    const deliver = (k, value) => {
+      const h = s[k], run = () => e.isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
+      if (h) Flushing ? FocusQueue.push(run) : run();
+    };
+    const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
+    const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener('input', afterInput); };
+    const flush = () => { if (s.pending) { clear(); deliver('compositionend', s.text); } };
+    const close = () => { if (s.pending) flush(); else if (s.open) { s.open = s.pre = false; deliver('compositionend', e.value); } };
+    // A field already focused at bind time (adoption) may already be composing.
+    s = e.$compose = { open: false, pre: active(), pending: false, text: '', timer: 0, blurs: 0, clear };
+    e.addEventListener('compositionstart', () => {
+      const b = s.blurs, focused = active();
+      close();
+      s.pre = false;
+      if (!e.isConnected || s.blurs !== b || (focused && !active()) || e.disabled || e.readOnly || (!s.compositionstart && !s.compositionend)) return;
+      s.open = true;
+      deliver('compositionstart', e.value);
+    });
+    e.addEventListener('compositionend', () => {
+      if (!s.open && !s.pre) return;
+      s.open = s.pre = false;
+      if (!s.compositionend || !e.isConnected) return;
+      s.pending = true;
+      s.text = e.value;
+      s.timer = setTimeout(flush, 0);
+      e.addEventListener('input', afterInput);
+    }, true);
+    e.addEventListener('beforeinput', ev => { if (!compInput(ev)) { if (s.pending) flush(); else if (!ev.isComposing) { s.pre = false; close(); } } }, true);
+    e.addEventListener('input', ev => {
+      if (s.pending) compInput(ev) ? (s.text = e.value) : flush();
+      else if (ev.isComposing && (s.compositionstart || s.compositionend)) s.open = true;
+    }, true);
+    e.addEventListener('keydown', flush, true);
+    e.addEventListener('change', ev => { if (s.pending) flush(); else if (s.open && ev.isTrusted && !active()) close(); }, true);
+    e.addEventListener('blur', () => { s.blurs++; s.pre = false; close(); }, true);
+  }
+  const own = Owner;
+  s[kind] = [f, own];
+  onEnd(() => {
+    if (s[kind]?.[1] === own) delete s[kind];
+    if (!s.compositionend) s.clear();
+    if (!s.compositionstart && !s.compositionend) s.open = s.pre = false;
   });
+};
 // A finger has no hover, as on iOS (LLP 1008): its tap sends an enter and a leave around itself.
+// Ignore events targeting an SVG `<use>` shadow copy of `e`: a `use` instance hovers as its `use` (LLP 1055.000 D17).
+// Adopting a rendered document reconciles the current mouse or pen `:hover` path in registration (outermost-first)
+// order once adoption stands, so a pointer already resting on a slice before activation delivers its initial enter once.
+let adoptedHover = null,
+  hoverPointer = null,
+  watchingHoverPointer = false;
+const canReconcileHover = () => {
+  const pt = hoverPointer ?? globalThis.exact?.pt ?? null;
+  if (pt) return pt === 'mouse' || pt === 'pen';
+  return (
+    globalThis.document?.documentElement?.dataset?.exactInput !== 'touch' &&
+    (typeof matchMedia !== 'function' || matchMedia('(any-hover: hover)').matches)
+  );
+};
+const flushAdoptedHover = ok => {
+  if (!adoptedHover?.length) return;
+  if (!ok) {
+    adoptedHover = adoptedHover.filter(([e, own]) => e.isConnected && !own?.gone);
+    if (!adoptedHover.length) adoptedHover = null;
+    return;
+  }
+  const pending = adoptedHover;
+  adoptedHover = null;
+  const run = () => {
+    if (!canReconcileHover()) return;
+    for (const [e, own, set] of pending) if (e.isConnected && !own?.gone && e.matches?.(':hover')) set(true);
+  };
+  if (Flushing) FocusQueue.push(run);
+  else run();
+};
 export const onHover = (e, kind, f, l) => {
-  l('pointerenter', ev => ev.pointerType === 'touch' || f(true));
-  return l('pointerleave', ev => ev.pointerType === 'touch' || f(false));
+  // Unknown until an observed or reconciled edge so a first `pointerleave` under a resting pointer still fires.
+  let inside;
+  const set = over => {
+    if (inside === over) return;
+    inside = over;
+    f(over);
+  };
+  if (!watchingHoverPointer && typeof addEventListener === 'function') {
+    watchingHoverPointer = true;
+    const track = ev => {
+      if (ev.pointerType) hoverPointer = ev.pointerType;
+    };
+    for (const t of ['pointerover', 'pointerdown', 'pointermove'])
+      addEventListener(t, track, { capture: true, passive: true });
+  }
+  l('pointerenter', ev => ev.pointerType === 'touch' || ev.target !== e || set(true));
+  const out = l('pointerleave', ev => ev.pointerType === 'touch' || ev.target !== e || set(false));
+  if (adopting()) {
+    Hooks.adopted = flushAdoptedHover;
+    (adoptedHover ??= []).push([e, Owner, set]);
+  }
+  return out;
 };
 export const onFocusWithin = (e, kind, f, l) =>
   l(kind, ev => {
     const value = [ev.target?.exactExitId ?? ev.target?.id ?? '', ev.relatedTarget?.exactExitId ?? ev.relatedTarget?.id ?? null];
     const run = () => {
-      if (ev.$stopped) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
-        f(value);
-      } finally {
-        KeyEvent = outer;
-      }
+      if (!ev.$stopped) withEvent(ev, null, () => f(value));
     };
     // Removing the focused subtree fires inside reconciliation. Its replacement must be attached before an
     // ancestor's focus action commits and publishes the tree, as for ordinary focus and blur below.
@@ -267,9 +395,7 @@ export const onKey = (e, kind, f, l) => {
     type,
     atBody(e, kind, ev => {
       if (ev.$stopped || (kind === 'keycapture' && ev.exactFlowCapture && !ev.exactFlowCapture.includes(e))) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
+      withEvent(ev, null, () =>
         f(ev.key, [
           ev.key,
           ev.shiftKey,
@@ -279,17 +405,15 @@ export const onKey = (e, kind, f, l) => {
           ev.code,
           ev.repeat,
           !!(ev.isComposing || ev.keyCode === 229 || ev.key === 'Process'),
-        ]);
-      } finally {
-        KeyEvent = outer;
-      }
+        ]),
+      );
     }),
     kind === 'keycapture',
   );
 };
 // a MIDI input's message (LLP 1125 D8), filtered by `midiinputs` in midi.js
 export function onMIDI(e, kind, f) {
-  const pair = [e, f],
+  const pair = [e, clearEvent(f)],
     listeners = (Sounds.midi ??= new Set());
   listeners.add(pair);
   onEnd(() => listeners.delete(pair));
@@ -301,15 +425,26 @@ function onWindow(kind, listener) {
 // The window's, heard by every connected element that declares it (studio diary R17).
 export const onUnload = (e, kind, f, l) => {
   return onWindow('beforeunload', ev => {
-    if (!e.isConnected) return;
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f();
-    } finally {
-      KeyEvent = outer;
-    }
+    if (e.isConnected) withEvent(ev, null, f);
   });
+};
+// A dialog's own `cancel` runs its action inside the browser's dispatch, so the action's `preventDefault()` cancels that
+// event (LLP 1021 §4). A descendant's `cancel` (a file input's) runs under no event; one dispatched while another commit
+// is writing joins that commit under no event in `commit()`.
+export const onCancel = (e, kind, f, l) => {
+  if (e.localName !== 'dialog') return l(kind, () => f());
+  const own = Owner;
+  l(kind, ev => {
+    if (ev.target !== e) return f();
+    if (!e.isConnected || own?.gone) return;
+    // A dev reload's frozen checkpoint would hold the action past the dispatch.
+    if (!Writes && DEVELOPMENT_STORE) {
+      globalThis.__exactDevReplacement?.thaw?.();
+      if (!e.isConnected || own?.gone) return;
+    }
+    return withEvent(ev, null, f);
+  });
+  moveDialogExitLast(e);
 };
 // Enter's default: after every `key` handler on the path (the window's listener is last), unless one prevented it, and
 // after the browser's own default, HTML's `change` on Enter (gallery F26); the field's next key or edit (before it
@@ -328,9 +463,7 @@ export const onSubmit = (e, kind, f, l) => {
             run.done = true;
             e.removeEventListener('keydown', run, true);
             e.removeEventListener('beforeinput', run, true);
-            const outer = KeyEvent;
-            KeyEvent = ev;
-            try { f(); } finally { KeyEvent = outer; }
+            withEvent(ev, null, f);
           };
           e.addEventListener('keydown', run, true);
           if (ev.target.localName !== 'textarea' && !ev.target.isContentEditable)
@@ -376,7 +509,7 @@ export const onMessage = (e, kind, f, l) => {
     });
   return onWindow('message', ev => {
     if (ev.source === e.contentWindow && guestMessageAuthorized(e, ev.origin))
-      f(typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data));
+      withEvent(null, null, () => f(typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data)));
   });
 };
 // The port's offsets, as the web host sends them (`glue.js` `attach`); an action taking one more parameter hears the
@@ -385,31 +518,23 @@ export const onMessage = (e, kind, f, l) => {
 // `scroll` and `scrollend` at `document` (bubbling to `window`), so `document-scroll.js` forwards them here.
 export const onScroll = (e, kind, f, l) => {
   const own = Owner;
-  const fire = fromDoc => {
+  const fire = () => {
     if (own?.gone) return;
     if (e.$bootScroll) {
       e.$bootScroll = false;
       return;
     }
     e.$bootScrollEnd = false;
-    const port = fromDoc ? scrollPort(e) : e;
-    f(port.scrollLeft, port.scrollTop, [
-      port.scrollLeft,
-      port.scrollTop,
-      port.scrollWidth,
-      port.scrollHeight,
-      port.clientWidth,
-      port.clientHeight,
-      ...(e.$list?.scrollAnchor() ?? [null, 0]),
-      e.$zoom ?? 1,
-    ]);
+    const values = scrollValues(scrollPort(e));
+    values.push(...(e.$list?.scrollAnchor() ?? [null, 0]), e.$zoom ?? 1);
+    f(values[0], values[1], values);
   };
   const slot = kind === 'scrollend' ? '$docScrollEnd' : '$docScroll';
-  const doc = () => fire(true);
+  const doc = () => withEvent(null, null, fire);
   (e[slot] ??= new Set()).add(doc);
   onEnd(() => e[slot]?.delete(doc));
   return l(kind, ev => {
-    if (!pageScroller(e) || ev?.$zoom) fire(false);
+    if (!pageScroller(e) || ev?.$zoom) fire();
     else if (kind === 'scrollend') e.$bootScrollEnd = false;
     else e.$bootScroll = false;
   });
@@ -424,8 +549,9 @@ export const onScrollend = (e, kind, f, l) => {
     }
     f();
   };
-  (e.$docScrollEnd ??= new Set()).add(fire);
-  onEnd(() => e.$docScrollEnd?.delete(fire));
+  const doc = () => withEvent(null, null, fire);
+  (e.$docScrollEnd ??= new Set()).add(doc);
+  onEnd(() => e.$docScrollEnd?.delete(doc));
   return l(kind, ev => {
     if (!pageScroller(e) || ev?.$zoom) fire();
     else e.$bootScrollEnd = false;
@@ -444,7 +570,7 @@ export const onScrollDrag = (e, kind, f, l) => {
       (vx, vy) => e.$scrollDrag.scrolldragend?.([vx, vy, null, null]),
     );
     const forward = () => {
-      if (!own?.gone) onDoc();
+      if (!own?.gone) withEvent(null, null, onDoc);
     };
     (e.$docScroll ??= new Set()).add(forward);
     onEnd(() => e.$docScroll?.delete(forward));
@@ -465,27 +591,48 @@ export const onPointer = (e, kind, f, l) => {
     e,
     kind,
     kind === 'pointermove'
-      ? f
-      : (r, ev) => {
-          const outer = Propagating;
-          Propagating = ev;
-          try {
-            f(r);
-          } finally {
-            Propagating = outer;
-          }
-        },
+      ? r => withEvent(null, null, () => f(r))
+      : (r, ev) => withEvent(null, ev, () => f(r)),
   );
 };
 // UI Events' `contextmenu` is a PointerEvent: where the secondary click was (studio diary R22).
 // A text field's own edit menu stays the browser's (navigation.js `editMenu`); a control's input has none, so its
-// node's handler runs (#487). The nearest handler alone hears it, as on the wasm host and macOS (review b5-b 3).
+// node's handler runs (#487). The nearest handler alone hears it, as on the wasm host and macOS (review b5-b 3). The
+// browser's menu is its default, which only the action's `preventDefault()` stops once its own render succeeds, before
+// post-render commands (such as `focus`, whose handler may fail independently) run (LLP 1021 §5.1).
 export const onContextmenu = (e, kind, f, l) => {
   return l(kind, ev => {
     if (editMenu(ev.target)) return;
-    ev.preventDefault();
     ev.stopPropagation();
-    f(record(e, ev));
+    let prevented = false, stopped = false, finalized = false, armed = false;
+    const apply = ok => {
+      if (finalized) return;
+      finalized = true;
+      if (!ok) return;
+      if (prevented) ev.preventDefault();
+      if (stopped) ev.$stopped = true;
+    };
+    const arm = () => {
+      if (armed || !Finishes) return;
+      armed = true;
+      Finishes.push(apply);
+    };
+    const pending = {
+      type: 'contextmenu',
+      preventDefault() {
+        prevented = true;
+        arm();
+      },
+      get $stopped() {
+        return stopped;
+      },
+      set $stopped(v) {
+        stopped = v;
+        if (v) arm();
+      },
+    };
+    const result = withEvent(pending, null, () => f(record(e, ev)));
+    if (!finalized && result && !Poisoned) apply(true);
   });
 };
 // DOM's own, bubbling to every ancestor's handler; one that calls `preventDefault()` keeps the scroll (a pinch is a
@@ -495,9 +642,7 @@ export const onWheel = (e, kind, f, l) => {
     'wheel',
     ev => {
       if (ev.$stopped || e.matches(':disabled') || inertAncestor(e)) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
+      withEvent(ev, null, () =>
         f([
           ...record(e, ev).slice(0, 2),
           ev.deltaX,
@@ -507,10 +652,8 @@ export const onWheel = (e, kind, f, l) => {
           ev.ctrlKey,
           ev.altKey,
           ev.metaKey,
-        ]);
-      } finally {
-        KeyEvent = outer;
-      }
+        ]),
+      );
     },
     { passive: false },
   );
@@ -518,10 +661,16 @@ export const onWheel = (e, kind, f, l) => {
 // Files dropped from outside, each a `doc:` handle, and a file drag's enter and leave (files.js, documents-glue.js;
 // studio diary R19).
 export const onFileDrop = (e, kind, f, l) => {
-  return OnHooks.drop?.(e, f);
+  const root = e.ownerDocument?.getElementById?.('exact-root');
+  if (root && !globalThis.__exactRender) {
+    const live = () => (e._exactEditor ?? e).isConnected && !(e._exactEditor ?? e).closest('[data-exiting]');
+    onEnd(guardFileDrops(root, node => Boolean(node.$exactTree || node.exactMarkup || node.exactNative || Ids.has(node)), live,
+      node => node.$portal?.anchor.parentNode, () => globalThis.exact?.hatchWords, adoptDropTarget));
+  }
+  return OnHooks.drop?.(e, clearEvent(f));
 };
 export const onFileDrag = (e, kind, f, l) => {
-  return OnHooks.drag?.(e, kind, f);
+  return OnHooks.drag?.(e, kind, clearEvent(f));
 };
 // A drag of the node itself, its start and end, which drag-out.js tells it (LLP 1094.000 D16): the point it began at and
 // no data, which is the node's own.
@@ -529,14 +678,14 @@ export const onDragSource = (e, kind, f, l) => {
   e.exactDragEvents = true;
   l(`exact${kind}`, ev => {
     const d = ev.detail;
-    f([d.x, d.y, [], '', '', d.effect, d.shift, d.ctrl, d.alt, d.meta, d.cx, d.cy]);
+    f([d.x, d.y, [], '', '', d.effect, d.shift, d.ctrl, d.alt, d.meta, d.cx, d.cy, [], []]);
   });
 };
 // Normal blur commits before focusout chooses its DOM path. Flush callbacks run before post-flush focus commands or
 // autofocus; retired owners never dispatch teardown blur.
 export const onFocus = (e, kind, f, l) => {
   const own = Owner,
-    run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && f();
+    run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && withEvent(null, null, f);
   return l(kind, () => (Flushing ? FocusQueue.push(run) : run()));
 };
 // the nearest handler hears the ClipboardEvent record, a paste's files minted `doc:` handles (files.js); the default (a
@@ -545,13 +694,9 @@ export const onClipboard = (e, kind, f, l) => {
   if (kind === 'paste') OnHooks.pasteWarm?.();
   const handler = atBody(e, kind, ev => {
     ev.stopPropagation();
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]);
-    } finally {
-      KeyEvent = outer;
-    }
+    withEvent(ev, null, () =>
+      f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]),
+    );
   });
   ((e._exactClipboard ??= {})[kind] ??= []).push(handler);
   return l(kind, handler);
@@ -564,7 +709,7 @@ export function notifyKeyboardGeometry() {
   if (next === announcedKeyboard) return;
   announcedKeyboard = next;
   const active = keyboardListener;
-  if (active && active.e.isConnected && !active.own?.gone) active.f([next]);
+  if (active && active.e.isConnected && !active.own?.gone) withEvent(null, null, () => active.f([next]));
 }
 export const onKeyboardGeometry = (e, kind, f) => {
   if (globalThis.__exactRender) return;
@@ -591,7 +736,7 @@ export const onFrameNavigation = (e, kind, f) => {
   import('./frame-navigation.js')
     .then(m =>
       m.watch(e, (name, r) => {
-        if (name === kind) f(m.positional(r));
+        if (name === kind) withEvent(null, null, () => f(m.positional(r)));
       }),
     )
     .finally(() => inflight.n--);
@@ -605,14 +750,14 @@ export const onSelectionChange = (e, kind, f, l) => {
   if (globalThis.__exactRender) return;
   return sourceField(e)
     ? l(kind, () => f(inputRecord(e, e.value, false)))
-    : onEnd(onSelection(e, (text, a, b, rects) => f([text, a, b, rects])));
+    : onEnd(onSelection(e, (text, a, b, rects) => withEvent(null, null, () => f([text, a, b, rects]))));
 };
 /** `select`: the editor's selection facts (runner Event::Select); a field's `InputEvent` (x2apps codeedit #2). */
 export function onSelect(e, f) {
   if (globalThis.__exactRender) return;
-  e.$select = f;
+  e.$select = clearEvent(f);
   e.addEventListener('select', () => {
-    if (textField(e)) f(inputRecord(e, e.value, false));
+    if (textField(e)) withEvent(null, null, () => f(inputRecord(e, e.value, false)));
   });
 }
 /** The `InputEvent` record (contract/types selection.rs's order); a type

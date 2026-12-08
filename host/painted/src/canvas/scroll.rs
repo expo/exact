@@ -21,8 +21,13 @@ use exact_runner::DataSource;
 use std::collections::BTreeMap;
 
 /// A move-only frame can move just the offsets with a recorded group.
-fn shift_groups(
-    before: &BTreeMap<u32, (f32, f32)>,
+/// Pixel translations are computed relative to the last paint's displaced `groups`;
+/// unowned groups are checked against `delivered` (the logical offsets last delivered
+/// to the reader, from the last paint or `SHIFT`) so returning an unowned group to its
+/// painted offset after a sub-pixel `SHIFT` cannot be skipped.
+pub(super) fn shift_groups(
+    paint_scroll: &BTreeMap<u32, (f32, f32)>,
+    delivered: &BTreeMap<u32, (f32, f32)>,
     now: &BTreeMap<u32, (f32, f32)>,
     groups: &[(u32, (f32, f32))],
     scale: f32,
@@ -35,14 +40,15 @@ fn shift_groups(
             .map(|(id, o)| (*id, o.0.to_bits(), o.1.to_bits()))
             .collect::<Vec<_>>()
     };
-    if others(now) != others(before) {
+    if others(now) != others(paint_scroll) {
         return None;
     }
     let mut ops = vec![SHIFT, groups.len() as u32];
     for (id, at) in groups {
         let to = now.get(id).copied().unwrap_or_default();
         let shift = crate::paint::grid::pixel_delta(*at, to, scale);
-        if shift != (0., 0.) && !can_place(*id) {
+        let moved = to != delivered.get(id).copied().unwrap_or_default();
+        if (shift != (0., 0.) || moved) && !can_place(*id) {
             return None;
         }
         ops.extend([*id, shift.0.to_bits(), shift.1.to_bits()]);
@@ -101,20 +107,24 @@ impl ScrollHold {
 pub(super) struct Painted {
     pub(super) still: Still,
     scroll: BTreeMap<ViewId, (f32, f32)>,
+    /// Logical scroll offsets last delivered to the reader (from the last paint or `SHIFT`).
+    delivered: BTreeMap<ViewId, (f32, f32)>,
     pub(super) groups: Vec<(ViewId, (f32, f32))>,
 }
 
 impl Painted {
     pub(super) fn capture<D: DataSource>(p: &Presenter<D>) -> Option<Self> {
+        let scroll = p.scroll_offsets().clone();
         Some(Self {
             still: p.painted_still()?,
-            scroll: p.scroll_offsets().clone(),
+            delivered: scroll.clone(),
+            scroll,
             groups: GROUPS.with(|g| g.borrow().clone()),
         })
     }
 
     pub(super) fn shift<D: DataSource>(
-        &self,
+        &mut self,
         p: &mut Presenter<D>,
         quiet: Option<u64>,
         scale: f32,
@@ -136,11 +146,13 @@ impl Painted {
         }
         let ops = shift_groups(
             &self.scroll,
+            &self.delivered,
             p.scroll_offsets(),
             &self.groups,
             scale,
             |id| !reader_only || p.reader_places_group(id, scale),
         )?;
+        self.delivered.clone_from(p.scroll_offsets());
         p.moved_without_paint();
         Some(ops)
     }
@@ -150,12 +162,14 @@ impl Painted {
 impl<D: DataSource + Default> CanvasHost<D> {
     /// What is under a point of the view (pixels), for the reader to decide
     /// what a drag from there is: the scrollers, innermost first, and the
-    /// axes the presenter's own gestures claim
+    /// physical scroll directions the presenter's gestures claim
     /// ([`crate::presenter::Presenter::reader_under`] has the words); then
     /// the module under it (thirteen words), and each of those scrollers'
     /// snap ([`crate::presenter::Presenter::reader_snaps`]).
-    pub fn under(&mut self, x: f32, y: f32) -> Vec<i32> {
-        let mut words = self.p.reader_under_and_module(x, y, self.scale);
+    pub fn under(&mut self, x: f32, y: f32, tool: i32) -> Vec<i32> {
+        let mut words =
+            self.p
+                .reader_under_and_module(x, y, self.scale, super::input::pointer_kind(tool));
         let ids: Vec<_> = (0..words[1] as usize)
             .map(|k| words[3 + 11 * k] as exact_kernel::ViewId)
             .collect();
@@ -292,11 +306,11 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.p.wheel_zoom(x / s, y / s, dy);
     }
 
-    /// The recording's scale followed by the scroller statement
+    /// The delivered recording's scale followed by the scroller statement
     /// ([`crate::presenter::Presenter::reader_scrollers`]).
     pub fn scrollers(&mut self) -> Option<Vec<i32>> {
-        let scale = self.scale;
-        let words = GROUPS.with(|g| self.p.reader_scrollers(&g.borrow(), scale));
+        let scale = self.stream_scale();
+        let words = self.p.reader_scrollers(&self.delivered.drawn, scale);
         self.told = Some(self.p.host().kernel().layout_stamp());
         let mut words = words?;
         words.insert(0, scale.to_bits() as i32);
@@ -309,6 +323,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// work needs a frame. [`Self::shift`] takes the move as a frame would,
     /// leaving no stream to send.
     pub fn moved(&mut self) -> bool {
+        if self.primed.is_queued() {
+            return false;
+        }
         let now = self.now();
         let quiet = self.scroll_hold.can_skip(self.lead)
             && !self.responding
@@ -333,6 +350,55 @@ impl<D: DataSource + Default> CanvasHost<D> {
             self.p.reader_forgets(id);
         }
     }
+
+    /// The feed while a driver's scroll moves it ([`Self::driven`]), as
+    /// [`Presenter::reader_driven`] states it against the last delivered paint's
+    /// pixel basis; `None` while there is none.
+    pub fn driven_feed(&mut self) -> Option<[i32; 6]> {
+        let id = self.feed?;
+        let scale = self.stream_scale();
+        self.p.reader_driven(id, &self.delivered.drawn, scale)
+    }
+
+    /// Each painted scroll group's current logical offset `(x, y)` in points,
+    /// paired with a `SHIFT` stream so untracked groups keep sub-pixel precision.
+    pub(super) fn shifted_groups(&self) -> Vec<(ViewId, (f32, f32))> {
+        let offsets = self.p.scroll_offsets();
+        self.painted.as_ref().map_or_else(Vec::new, |painted| {
+            painted
+                .groups
+                .iter()
+                .map(|&(id, _)| (id, offsets.get(&id).copied().unwrap_or_default()))
+                .collect()
+        })
+    }
+
+    /// Each scroll group's logical offset `(x, y)` in points for the stream
+    /// [`Self::reader_stream`] last delivered ([`encode_groups`]).
+    pub fn painted(&self) -> Option<Vec<i32>> {
+        encode_groups(&self.delivered.groups)
+    }
+
+    /// The scale the stream [`Self::reader_stream`] last delivered was
+    /// recorded at, which its translations and the statements that come with
+    /// it are in ([`super::present::Delivered::scale`]); before any paint
+    /// was delivered, the host's own.
+    pub fn stream_scale(&self) -> f32 {
+        self.delivered.scale.unwrap_or(self.scale)
+    }
+}
+
+/// Encode each scroll group's logical offset `(x, y)` in points: per group,
+/// its id, then as float bits its offset across and down (LLP 1057.003 D5);
+/// `None` for none.
+#[cfg(any(target_os = "android", test))]
+pub(super) fn encode_groups(groups: &[(ViewId, (f32, f32))]) -> Option<Vec<i32>> {
+    (!groups.is_empty()).then(|| {
+        groups
+            .iter()
+            .flat_map(|&(id, (x, y))| [id as i32, x.to_bits() as i32, y.to_bits() as i32])
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -385,7 +451,7 @@ mod tests {
         let mut p = boot(&crate::test_plan(LIST));
         paint(&mut p);
         let list = named(&p, "list");
-        let painted = Painted::capture(&p).unwrap();
+        let mut painted = Painted::capture(&p).unwrap();
         assert!(painted.groups.iter().any(|(id, _)| *id == list));
         p.reader_under(30., 50., 1.);
         let mut hold = ScrollHold::default();
@@ -403,7 +469,7 @@ mod tests {
         paint(&mut p);
         let list = named(&p, "list");
         let text = named(&p, "text");
-        let painted = Painted::capture(&p).unwrap();
+        let mut painted = Painted::capture(&p).unwrap();
         assert!(painted.groups.iter().any(|(id, _)| *id == list));
         p.reader_under(30., 50., 1.);
         let (x, y, _, _) = p.rect_of(text).unwrap();
@@ -497,7 +563,7 @@ mod tests {
         paint(&mut p);
         let zoom = named(&p, "zoom");
         let child = named(&p, "image");
-        let painted = Painted::capture(&p).unwrap();
+        let mut painted = Painted::capture(&p).unwrap();
         let hit = p.reader_under(50., 50., 1.);
         assert_eq!(hit[3] as ViewId, zoom);
         assert_eq!(hit[4] & 4, 0, "no row node in the touch answer");
@@ -722,7 +788,7 @@ component App
         assert_eq!(f32::from_bits(words[4] as u32), target);
         assert_eq!(f32::from_bits(words[6] as u32), 20.);
         let now = super::BTreeMap::from([(port, p.scroll_of(port))]);
-        let shift = super::shift_groups(&before, &now, &groups, scale, |_| true).unwrap();
+        let shift = super::shift_groups(&before, &before, &now, &groups, scale, |_| true).unwrap();
         assert_eq!(shift, [SHIFT, 1, port, 0, (-1_f32).to_bits()]);
         p.frame();
         assert_eq!(recorded_row_top() - top, -1.);
@@ -746,7 +812,7 @@ component App
         );
         let port = id(&p, "port");
         let top = recorded_row_top();
-        let painted = Painted::capture(&p).unwrap();
+        let mut painted = Painted::capture(&p).unwrap();
 
         p.scroll_to(port, (0., 1.)).unwrap();
         assert!(painted.shift(&mut p, None, scale, true).is_none());
@@ -988,7 +1054,7 @@ component App
         p.scroll_to(port, (0., 20. / 2.625)).unwrap();
         let now = std::collections::BTreeMap::from([(port, p.scroll_of(port))]);
         assert!(
-            super::shift_groups(&before, &now, &groups, 2.625, |_| true).is_none(),
+            super::shift_groups(&before, &before, &now, &groups, 2.625, |_| true).is_none(),
             "a move-only frame would move the sticky box"
         );
         assert_eq!(

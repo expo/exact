@@ -45,6 +45,11 @@ pub enum RunnerError {
     InvalidFaults(String),
     InvalidPlatform(String),
     InvalidSubstitutes(String),
+    /// A module row's settings JSON is unreadable, not an object, or an invalid listed row.
+    InvalidModuleSettings {
+        module: String,
+        reason: String,
+    },
     Plan(PlanError),
     NotOneRoot(usize),
     Trap(Trap),
@@ -110,6 +115,11 @@ pub enum RunnerError {
     },
     /// A gated task's `key=` is no key (a non-finite number; LLP 1092 D8).
     TaskKey {
+        task: String,
+    },
+    /// A gated task's computed `after` delay is not a whole number of
+    /// milliseconds from 1 to 4,294,967,295 (LLP 1092 D8).
+    TaskInterval {
         task: String,
     },
     /// A resource over a list keyed an element with no key (a non-finite
@@ -196,6 +206,9 @@ impl std::fmt::Debug for RunnerError {
                 .field("fix", fix)
                 .finish(),
             Self::InvalidSubstitutes(why) => write!(f, "invalid launch substitutes: {why}"),
+            Self::InvalidModuleSettings { module, reason } => {
+                write!(f, "invalid module settings for {module}: {reason}")
+            }
             Self::InvalidFaults(why) => write!(f, "invalid launch fetch fixtures: {why}"),
             Self::InvalidPlatform(why) => write!(f, "invalid launch platform: {why}"),
             Self::Plan(value) => f.debug_tuple("Plan").field(value).finish(),
@@ -277,6 +290,9 @@ impl std::fmt::Debug for RunnerError {
                 .field("mutation", mutation)
                 .finish(),
             Self::TaskKey { task } => f.debug_struct("TaskKey").field("task", task).finish(),
+            Self::TaskInterval { task } => {
+                f.debug_struct("TaskInterval").field("task", task).finish()
+            }
             Self::ResourceKey { resource } => f
                 .debug_struct("ResourceKey")
                 .field("resource", resource)

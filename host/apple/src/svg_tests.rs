@@ -114,6 +114,40 @@ component App
     }
 }
 
+/// Core Animation plays each animation over the model value, so an
+/// animation whose undeclared `0%` reads the one below it is sampled.
+#[test]
+fn an_animation_that_reads_the_one_below_it_is_sampled() {
+    for (second, stacks) in [("dim", true), ("fade", false)] {
+        let app = format!(
+            r##"keyframes hold
+  from opacity=0.4
+  to opacity=0.4
+keyframes dim
+  to opacity=0.8
+keyframes fade
+  from opacity=1
+  to opacity=0
+component App
+  view
+    svg width=100 height=100
+      rect testId="shape" width=100 height=100 fill="#34f1ec" animation="hold 1s linear, {second} 1s linear"
+"##
+        );
+        let (host, _) = Host::boot(
+            &contract::compile(&app).unwrap().encode(),
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            100.,
+            100.,
+        )
+        .unwrap();
+        let key = host.runner.kernel().find_by_test_id("shape")[0];
+        let node = ((key.generation as u64) << 32) | key.index as u64;
+        assert_eq!(host.engine.node_sampled(node), stacks, "{second}");
+    }
+}
+
 #[test]
 fn a_referenced_blend_reclaims_the_local_backdrops_animation() {
     let app = r##"keyframes fade
@@ -1043,4 +1077,131 @@ component App
         let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
         assert_eq!(batch["motion"], !played, "{clip}");
     }
+}
+
+#[test]
+fn resized_svg_reemits_while_sibling_layout_skips_unchanged_svgs() {
+    let app = r##"component App
+  state wide = false
+  state label = "a"
+  action grow
+    wide = true
+  action rename
+    label = "longer label"
+  view
+    column
+      button testId="rename" press=rename
+        text label
+      button testId="grow" press=grow
+        text "grow"
+      svg testId="icon" width=(wide ? 80 : 40) height=40 viewBox="0 0 20 20"
+        path d="M0 0L20 20" fill="#000"
+"##;
+    let plan = contract::compile(app).unwrap().encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        200.,
+        200.,
+    )
+    .unwrap();
+    let rename = host.runner.kernel().find_by_test_id("rename")[0];
+    let rename_id = host.runner.kernel().node_by_key(rename).unwrap().id;
+    let grow = host.runner.kernel().find_by_test_id("grow")[0];
+    let grow_id = host.runner.kernel().node_by_key(grow).unwrap().id;
+    let builds_after_boot = host.svg.scene_builds;
+    let b1 = host.dispatch_at(rename_id, Event::Press, 0.);
+    assert_eq!(host.svg.scene_builds, builds_after_boot);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&b1).unwrap()["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|op| op["op"] != "svg")
+    );
+    let b2 = host.dispatch_at(grow_id, Event::Press, 16.);
+    assert_eq!(host.svg.scene_builds, builds_after_boot + 1);
+    assert_eq!(scene(&b2)["box"][2], 80.0);
+}
+
+#[test]
+fn simple_svg_uses_binary_op_and_complex_falls_back_to_json() {
+    let simple_app = r##"component App
+  view
+    column
+      svg width=24 height=24 viewBox="0 0 24 24"
+        path d="M2 12L9 19L22 4" fill="none" stroke="#34b7f1" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
+        circle cx=12 cy=12 r=4 fill="light-dark(#111111, #eeeeee)"
+"##;
+    let plan = contract::compile(simple_app).unwrap().encode();
+    let bytes = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        let (_, reply) = Host::boot(
+            &plan,
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            200.,
+            200.,
+        )
+        .unwrap();
+        assert_eq!(reply, "\x1bB");
+        crate::batch::take_binary_wire().expect("binary wire payload")
+    };
+    let ops_offset = u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize;
+    let ops_slice = &bytes[ops_offset + 4..];
+    assert!(
+        ops_slice.contains(&0x16u8),
+        "simple shape-only SVG should emit OP_SVG_SIMPLE (0x16)"
+    );
+    assert!(
+        !ops_slice.windows(10).any(|w| w == b"{\"op\":\"svg"),
+        "simple SVG should not emit JSON svg op"
+    );
+
+    let complex_app = r##"component App
+  view
+    column
+      svg width=24 height=24 viewBox="0 0 24 24"
+        defs
+          linearGradient id="g"
+            stop offset=0 stop-color="#000"
+            stop offset=1 stop-color="#fff"
+        rect width=24 height=24 fill="url(#g)"
+"##;
+    let complex_plan = contract::compile(complex_app).unwrap().encode();
+    let complex_bytes = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        let (_, reply) = Host::boot(
+            &complex_plan,
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            200.,
+            200.,
+        )
+        .unwrap();
+        assert_eq!(reply, "\x1bB");
+        crate::batch::take_binary_wire().expect("binary wire payload")
+    };
+    let cops_offset = u32::from_le_bytes([
+        complex_bytes[2],
+        complex_bytes[3],
+        complex_bytes[4],
+        complex_bytes[5],
+    ]) as usize;
+    assert!(
+        complex_bytes[cops_offset + 4..]
+            .windows(10)
+            .any(|w| w == b"{\"op\":\"svg"),
+        "gradient SVG must fall back to JSON svg op"
+    );
+
+    // Withholding layout geometry strips OP_SVG_SIMPLE just like JSON svg ops.
+    let mut b = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        crate::batch::Batch::new()
+    };
+    b.svg_simple(7, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    b.withhold(false);
+    assert!(b.is_empty(), "withhold must drop OP_SVG_SIMPLE");
 }

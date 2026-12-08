@@ -85,11 +85,17 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                 if (request?.optString("op") == "clean_store") {
                     val appId = request.optString("appId")
                     val store = request.optString("store")
-                    val cache = Exact.reader?.get()?.cacheDir
-                    if (cache != null && appId.isNotEmpty() && store.isNotEmpty()
-                        && !appId.contains('/') && !appId.contains("..")
+                    val reader = Exact.reader?.get()
+                    val cache = reader?.cacheDir
+                    if (cache != null && store.isNotEmpty()
                         && !store.contains('/') && !store.contains("..")) {
-                        java.io.File(cache, "exact/$appId/agent/$store").deleteRecursively()
+                        // On Android, storage keys by installed package name (LLP 1211.001 D1);
+                        // also clean the caller's appId in case a run used the baked id.
+                        for (id in linkedSetOf(reader.packageName.orEmpty(), appId)) {
+                            if (id.isNotEmpty() && !id.contains('/') && !id.contains("..")) {
+                                java.io.File(cache, "exact/$id/agent/$store").deleteRecursively()
+                            }
+                        }
                     }
                     say("{\"ok\":true}")
                     continue
@@ -157,17 +163,54 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
      * `tree --ax` (LLP 1080.002; LLP 1115.001 D13): the accessibility tree Android has for the app, which exact2's
      * own handler cannot answer (it has no window). The reader answers a driver as it answers a service: exact2 is
      * asked for the tree, and each node's own `AccessibilityNodeInfo` is read back on the main thread
-     * ([ExactActivity.ax]), stamped with the runner's epoch, incarnation and clock as every reply is.
+     * ([ExactActivity.ax]), stamped with the runner's generation, epoch, incarnation and clock.
      */
     private fun ax(line: String): String {
         val activity = Exact.reader?.get() ?: return Exact.agent(line)
-        val limit = try { org.json.JSONObject(line).optInt("limit", 500) } catch (e: org.json.JSONException) { 500 }
+        val req = runCatching { JSONObject(line) }.getOrNull()
+        val limit = req?.optInt("limit", 500) ?: 500
+        val target = req?.opt("target")?.takeIf { it != JSONObject.NULL }
         main { activity.axAsk() }
         // A turn of exact2's thread: it publishes the tree, which the main thread takes before the read below.
-        val tags = org.json.JSONObject(Exact.agent("{\"op\":\"tags\"}"))
-        val ax = main { activity.ax(limit) }
-        return org.json.JSONObject().put("epoch", tags.opt("epoch")).put("incarnation", tags.opt("incarnation"))
-            .put("clock", tags.opt("clock")).put("ax", ax).toString()
+        val tags: JSONObject
+        val scope: AxTargetScope?
+        if (target != null) {
+            var hit: JSONObject? = null
+            val targetId = when (target) {
+                is Number -> {
+                    val d = target.toDouble()
+                    if (!d.isFinite() || d != kotlin.math.floor(d) || d < Int.MIN_VALUE || d > Int.MAX_VALUE) {
+                        return tagged(problem("no view matches $target"))
+                    }
+                    d.toInt()
+                }
+                is String -> {
+                    val resolved = JSONObject(Exact.agent(JSONObject().put("op", "tree").put("target", target).put("shallow", true).toString()))
+                    if (resolved.has("error")) return resolved.toString()
+                    val roots = resolved.optJSONArray("roots")
+                    if (roots == null || roots.length() == 0) return tagged(problem("no view matches $target"))
+                    hit = resolved
+                    roots.getInt(0)
+                }
+                else -> return tagged(problem("no view matches $target"))
+            }
+            tags = JSONObject(Exact.agent("{\"op\":\"tree\"}"))
+            if (tags.has("error")) return tags.toString()
+            val drifted = hit != null && (hit.opt("generation") != tags.opt("generation")
+                || hit.opt("epoch") != tags.opt("epoch") || hit.opt("incarnation") != tags.opt("incarnation"))
+            scope = if (drifted) AxTargetScope(emptySet(), emptySet())
+                else axTargetScope(tags, targetId) ?: return tagged(problem("no view matches $target"))
+        } else {
+            tags = JSONObject(Exact.agent("{\"op\":\"tags\"}"))
+            scope = null
+        }
+        val (ax, behind) = main { activity.ax(limit, scope) to activity.axBehind() }
+        val reply = JSONObject().put("generation", tags.opt("generation"))
+            .put("epoch", tags.opt("epoch")).put("incarnation", tags.opt("incarnation"))
+            .put("clock", tags.opt("clock")).put("ax", ax)
+        // A tree older than the stamp it would carry (LLP 1035.002 D3): the driver reads again.
+        if (behind) reply.put("spanned", true)
+        return reply.toString()
     }
 
     private fun tagged(reply: JSONObject): String {

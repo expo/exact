@@ -31,35 +31,21 @@ final class GroupedInsetsIOSTests: GroupedListFixture {
         XCTAssertEqual(layout.configuration.contentInsetsReference, .automatic)
     }
 
-    /// While UIKit's adjustment is off, a list's horizontal indicator keeps its track within the side safe area its
-    /// cards are inset from, and its vertical indicator takes none of it, as a plain scroller's do: UIKit's
-    /// adjustment, on, would add the side again to a side inset written (`SafeIndicatorTerm`).
-    func testAListsHorizontalIndicatorKeepsWithinItsSideSafeArea() throws {
-        let p = presenter { self.model() }
-        let l = try list(p)
-        l.collection.automaticallyAdjustsScrollIndicatorInsets = false
-        let vertical = l.collection.verticalScrollIndicatorInsets, horizontal = l.collection.horizontalScrollIndicatorInsets
-        l.collection.sideSafeArea = (0, 84)
-        XCTAssertEqual(l.collection.horizontalScrollIndicatorInsets.right - horizontal.right, 84, accuracy: 0.5)
-        XCTAssertEqual(l.collection.verticalScrollIndicatorInsets.right, vertical.right, "the vertical one takes no side")
-        l.collection.sideSafeArea = (0, 0)
-        XCTAssertEqual(l.collection.horizontalScrollIndicatorInsets, horizontal, "and gone with it")
-    }
-
-    /// LLP 1123 D13: the side safe area a list reaches over insets its cards through its sections, as UIKit insets a
-    /// hand-built list's under that safe area, while its own safe area stays UIKit's: a reported one UIKit did not give
-    /// lays the list out again on each frame its bars move, against a person's pan.
+    /// LLP 1123 D13, D15: the side clearance D14's writer allows a list (`BandConsumer.allow`) insets its cards
+    /// through the collection's layout margins, as UIKit insets a hand-built list's under that safe area, while its
+    /// own safe area stays UIKit's: a reported one UIKit did not give lays the list out again on each frame its bars
+    /// move, against a person's pan.
     func testTheSidesAListReachesOverInsetItsCardsAndLeaveItsSafeAreaUIKits() throws {
-        let p = presenter { self.model() }
+        let p = presenter(inController: true) { self.model() }
         defer { window.isHidden = true }
         let l = try list(p)
         let safe = l.collection.safeAreaInsets, card = try cell(p, 10).frame
-        l.collection.sideSafeArea = (0, 84)
+        l.collection.allow(left: 0, right: 84)
         l.collection.layoutIfNeeded()
         XCTAssertEqual(l.collection.safeAreaInsets, safe, "UIKit's own")
         XCTAssertEqual(try cell(p, 10).frame.maxX, card.maxX - max(0, 84 - safe.right), accuracy: 0.5, "the card clears the side")
         XCTAssertEqual(l.collection.consumedBand[1], max(84, safe.right), "the depth the cards are inset from")
-        l.collection.sideSafeArea = (0, 0)
+        l.collection.allow(left: 0, right: 0)
         l.collection.layoutIfNeeded()
         XCTAssertEqual(try cell(p, 10).frame.maxX, card.maxX, accuracy: 0.5, "and back")
     }
@@ -91,14 +77,14 @@ final class GroupedInsetsIOSTests: GroupedListFixture {
         XCTAssertGreaterThanOrEqual(safe, 84)
         let initialLayouts = sectionLayouts
         XCTAssertGreaterThan(initialLayouts, 0, "UIKit laid out the section")
-        collection.sideSafeArea = (0, safe - 1)
+        collection.allow(left: 0, right: safe - 1)
         collection.layoutIfNeeded()
         XCTAssertEqual(sectionLayouts, initialLayouts, "UIKit's own inset already clears the side")
-        collection.sideSafeArea = (0, safe + 1)
+        collection.allow(left: 0, right: safe + 1)
         collection.layoutIfNeeded()
         let extendedLayouts = sectionLayouts
         XCTAssertGreaterThan(extendedLayouts, initialLayouts, "the extra point needs a section layout")
-        collection.sideSafeArea = (0, 0)
+        collection.allow(left: 0, right: 0)
         collection.layoutIfNeeded()
         XCTAssertGreaterThan(sectionLayouts, extendedLayouts, "clearing the extra point also needs a layout")
     }

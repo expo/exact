@@ -5,10 +5,10 @@ use crate::Rendered;
 use exact_web::document::HeroImage;
 
 /// The capture script (LLP 1048.000 D6, 1048.001 D5): host code, inline in
-/// every document's head, that records presses — a click, or Enter or Space
-/// on an element that hears `press` and isn't a native control — against
-/// their elements from first parse, until the boot glue takes them over and
-/// replays them once after adoption. It restores a saved scheme before paint.
+/// every document's head, that queues clicks and Enter or Space keydowns from
+/// first parse. Document glue selects which of these events replay as presses.
+/// It restores a saved scheme and refreshes fragment and query links against
+/// the reader's URL until document glue takes over (LLP 1007 §4).
 /// After its first paint entry, a page that doesn't activate on interaction hands its wasm's
 /// download, which the head's preload began, to the glue (`exact.runtime`).
 /// A navigation that leaves the document stops that download, and removes the
@@ -104,24 +104,30 @@ pub(crate) fn page_at(
     )?;
     cut(&mut html, "<!-- Fetched in parallel", "-->\n", "")?;
     let interaction = rendered.activate == exact_plan::ActivatePolicy::Interaction;
-    // The wasm's URL names its build (`./app.wasm?v=…`, build.mjs). An
-    // interaction page drops the preload, so its checkpoint names the build
-    // for document-glue.js.
+    // The capture script claims only the shell's runtime preload. An
+    // interaction page drops it and passes the build URL to document glue.
     let navigation = "<link rel=\"modulepreload\" href=\"./navigation.js\">\n";
     let preload = "<link rel=\"preload\" href=\"";
     let wasm = &format!("{preload}./app.wasm");
-    let named = html.find(wasm).and_then(|at| {
+    let tail = "\" as=\"fetch\" crossorigin";
+    let runtime_preload = html.match_indices(wasm).find_map(|(at, _)| {
         let from = at + preload.len();
-        Some(&html[from..from + html[from..].find('"')?])
+        let end = from + html[from..].find('"')?;
+        let href = &html[from..end];
+        let close = html[end..].strip_prefix(tail)?;
+        ((href == "./app.wasm" || href.starts_with("./app.wasm?")) && close.starts_with(">\n"))
+            .then_some((at, end + tail.len(), href))
     });
-    let build = match named {
-        Some(href) if interaction => format!(" data-wasm=\"{href}\""),
-        _ => String::new(),
-    };
-    if interaction {
+    let (at, end, href) = runtime_preload.ok_or("shell has no app.wasm fetch preload")?;
+    let build = if interaction {
+        let build = format!(" data-wasm=\"{href}\"");
+        html.replace_range(at..end + ">\n".len(), "");
         cut(&mut html, navigation, navigation, "")?;
-        cut(&mut html, wasm, ">\n", "")?;
-    }
+        build
+    } else {
+        html.insert_str(end, " data-wasm");
+        String::new()
+    };
     let (open, close) =
         shell_root(&html).ok_or("the shell has no `<div id=\"exact-root\"></div>`")?;
     let document = format!("{}{}</div>", &html[open.clone()], rendered.document.root);
@@ -132,9 +138,14 @@ pub(crate) fn page_at(
     } else {
         glue
     };
+    let wake = if rendered.wake.contains("\"fullscreen\"") {
+        " data-wake=\"[[&quot;fullscreen&quot;,false]]\""
+    } else {
+        ""
+    };
     let (src, body) = deferred::checkpoint(&rendered.checkpoint, rendered.activate, checkpoints);
     let checkpoint = format!(
-        "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\"{build}{src}>{body}</script>\n{entry}",
+        "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\"{build}{wake}{src}>{body}</script>\n{entry}",
         rendered.digest, rendered.activate.name()
     );
     cut(&mut html, glue, glue, &checkpoint)?;
@@ -149,10 +160,11 @@ pub(crate) fn page_at(
         .find("<style>")
         .map_or(seen.len(), |at| at + head_end)];
     let viewports = own.matches("<meta name=\"viewport\"").count();
-    let preloads = ["app.wasm", "navigation.js", "glue.js"]
+    let preloads = ["navigation.js", "glue.js"]
         .iter()
         .filter(|file| own.contains(&format!("preload\" href=\"./{file}")))
-        .count();
+        .count()
+        + usize::from(own.contains(" crossorigin data-wasm>"));
     let expected = if interaction { 0 } else { 2 };
     if viewports != 1 || preloads != expected || !html.contains(&rendered.head) {
         return Err("the shell no longer has the places a document goes".into());
@@ -226,13 +238,40 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// ([Paint Timing](https://w3c.github.io/paint-timing/)) or, if it comes
 /// first, 250 ms after the second frame that follows `load`: a browser
 /// records no entry for a page that draws nothing, and WebKit none until a
-/// page draws text or an image.
+/// page draws text or an image. During parsing (on native link actions and
+/// first paint), at `interactive` (before deferred scripts run), and on
+/// same-document path or query changes until hand-off, it refreshes every HTML
+/// `a[data-exact-href]` against `location` (LLP 1007 §4).
 pub fn capture_js() -> &'static str {
     concat!(
         include_str!("../../web/scheme.js"),
         include_str!("../../web-js/capture.js")
     )
     .trim_end()
+}
+
+const FULLSCREEN_WAKE: &str = "q==\"fullscreen\"?(d.fullscreenElement==d.documentElement)!=m||d.addEventListener(\"fullscreenchange\",function f(){(d.fullscreenElement==d.documentElement)!=m&&(d.removeEventListener(\"fullscreenchange\",f),g())}):(q=matchMedia(q))";
+
+/// [`capture_js`], or its fullscreen-wake variant when `full` is true (LLP 1039 D7).
+pub(crate) fn capture_js_for(full: bool) -> &'static str {
+    if !full {
+        return capture_js();
+    }
+    static FULL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FULL.get_or_init(|| {
+        let (a, b) = capture_js()
+            .split_once("(q=matchMedia(q))")
+            .expect("capture.js wake");
+        format!("{a}{FULLSCREEN_WAKE}{b}")
+    })
+}
+
+fn wake_attr(wake: &str) -> String {
+    if wake.is_empty() {
+        String::new()
+    } else {
+        format!(" data-wake=\"{}\"", escape_attr(wake))
+    }
 }
 
 /// `<html data-scrolldocument>` when an element is the page's scroller
@@ -289,7 +328,9 @@ pub(crate) fn page_with(
     let preload = activate_js(rendered.activate) != "interaction";
     let document = &rendered.document;
     let scroll = document.scroll_document;
-    let head = head_js(shell, js, &document.lang, &document.dir, preload, scroll);
+    let (lang, dir) = (&document.lang, &document.dir);
+    let full = rendered.wake.contains("\"fullscreen\"");
+    let head = head_js(shell, js, lang, dir, preload, scroll, full);
     let head = if rendered.head.contains("data-exact-theme=\"head\"") {
         disable_manifest_theme_colors(&head)
     } else {
@@ -507,6 +548,7 @@ pub(crate) fn head_js(
     dir: &str,
     preload: bool,
     scroll: bool,
+    full: bool,
 ) -> String {
     let at = &js.at;
     let lang = lang_attr(lang);
@@ -527,7 +569,7 @@ pub(crate) fn head_js(
         "",
     ));
     out.push_str("<script>");
-    out.push_str(capture_js());
+    out.push_str(capture_js_for(full));
     out.push_str("</script>\n");
     let mut from = at.title.1;
     for &(start, stop) in &js.preloads {
@@ -717,17 +759,7 @@ pub(crate) fn body_close_js(
     let mut out = String::with_capacity(shell.len() - at.root + checkpoint.len() + 256);
     out.push_str("</div>");
     out.push_str(&shell[at.root_end..at.entry.start]);
-    let wake = if wake.is_empty() {
-        String::new()
-    } else {
-        // Escaped as `render.mjs` `esc` writes it.
-        let escaped = wake
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;");
-        format!(" data-wake=\"{escaped}\"")
-    };
+    let wake = wake_attr(wake);
     let _ = std::fmt::Write::write_fmt(
         &mut out,
         format_args!(
@@ -1212,7 +1244,7 @@ mod tests {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"preload\" as=\"image\" href=\"./launch-abc123.png\" media=\"(prefers-color-scheme: light)\" data-exact-launch>\n<link rel=\"preload\" as=\"image\" href=\"./launch-def456.png\" media=\"(prefers-color-scheme: dark)\" data-exact-launch>\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{margin:0}html:has(#exact-root:empty)::before{content:\"\"}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
         for preload in [true, false] {
-            let head = head_js(shell, &js, "en", "ltr", preload, false);
+            let head = head_js(shell, &js, "en", "ltr", preload, false, false);
             assert!(
                 !head.contains("data-exact-launch"),
                 "preload={preload}: {head}"
@@ -1262,7 +1294,7 @@ mod tests {
             drew: false,
         };
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
         let mark = format!("<script>{}</script>", scroll_document_js());
         let rest = body_js(shell, &js, &rendered, false, false, None);
@@ -1291,7 +1323,7 @@ mod tests {
                 None => js,
             };
             for preload in [true, false] {
-                let head = head_js(&shell, &js, "en", "ltr", preload, false);
+                let head = head_js(&shell, &js, "en", "ltr", preload, false, false);
                 assert_eq!(head.matches(entries).count(), 1, "{head}");
                 assert_eq!(head.contains("p{margin:0}"), rules.is_none(), "{head}");
             }
@@ -1344,7 +1376,7 @@ mod tests {
                 chooses_scheme: false,
                 drew: false,
             };
-            let page = head_js(&shell, &js, "en", "ltr", false, false)
+            let page = head_js(&shell, &js, "en", "ltr", false, false, false)
                 + &body_js(&shell, &js, &rendered, false, false, None);
             for script in [head, after].into_iter().filter(|s| !s.is_empty()) {
                 assert_eq!(page.matches(script).count(), 1, "{page}");
@@ -1415,7 +1447,7 @@ mod tests {
     fn a_page_head_leaves_out_the_seams_preload() {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Site</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<link rel=\"modulepreload\" href=\"./ts-data.js\" data-exact-asks>\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(
             head.contains("<link rel=\"modulepreload\" href=\"./app.js\" fetchpriority=\"low\">\n"),
             "{head}"
@@ -1430,14 +1462,18 @@ mod tests {
     fn a_rendered_page_uses_the_plans_lang_over_the_shells() {
         let shell = "<!doctype html>\n<html lang=\"pt-BR\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Olá</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
-        let head = head_js(shell, &js, "", "ltr", true, false);
+        let head = head_js(shell, &js, "", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
-        let head = head_js(shell, &js, "fr", "ltr", true, false);
+        let head = head_js(shell, &js, "fr", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"fr\" dir=\"ltr\">"), "{head}");
         assert_eq!(lang_attr(""), "en");
         assert_eq!(lang_attr("pt-BR"), "pt-BR");
         assert_eq!(lang_attr("a\"b"), "a&quot;b");
     }
 }
+
+#[cfg(test)]
+#[path = "page_control_size_tests.rs"]
+mod control_size_tests;

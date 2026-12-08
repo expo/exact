@@ -190,7 +190,8 @@ export const sections: NavSection[] = [
       'random-and-shuffle': 'Deal from exactTime()\'s seed, with a stream for each thing dealt, so shuffles stay replayable and bakeable.',
       'responsive-columns': 'Columns side by side when wide and stacked on a phone: flex items that wrap at a minimum width, as in CSS.',
       'rest-backend': 'The REST starter creates a shared-list app and a Bun server.',
-      'screen-capture': '@exact/screen-capture saves a still of the window under the pointer, a display or a region on macOS, after the person grants screen recording.',
+      'safe-areas': 'Move an app to content owners and local safe areas: the new properties and var() forms, contract migrate, and what reads differently.',
+      'screen-capture': '@exact/screen-capture saves a still of a display, a region, or the window under the pointer on macOS and Windows, where macOS asks for screen recording once.',
       'shipped-data': 'Data the app ships and only reads is a JSON file app.ts imports: it is bundled with the data module on every host, with no grant and no path to get wrong.',
       'snapback-auth': 'Use the complete mixed identity app for the schema, Contract, TypeScript and browser tests.',
       'snapback-tests': 'A Snapback app needs its backend running before test web.',
@@ -226,6 +227,12 @@ export const sections: NavSection[] = [
     title: 'Reference',
     tab: 'reference',
     pages: [
+      {
+        route: 'controls',
+        path: '/reference/controls',
+        source: 'controls.md',
+        description: 'Native and composed UI control coverage across platforms, machine-readable vocabulary, and shadcn theme import.',
+      },
       {
         route: 'contractGrammar',
         path: '/reference/contract-grammar',
@@ -322,6 +329,7 @@ export const headTitles: Record<string, string> = {
   '/recipes/declared-source': 'Recipe: a read declared in Contract',
   '/recipes/keep-a-playing-video': 'Recipe: a video that keeps playing into its detail',
   '/recipes/porting-and-release': 'Recipe: porting an app and its release build',
+  '/recipes/safe-areas': 'Recipe: content owners and local safe areas',
   '/recipes/socket-ticket': 'Recipe: a WebSocket with a single-use ticket',
   '/recipes/supabase': 'Recipe: a Supabase backend',
   '/recipes/suspending-feed': 'Recipe: release a desktop feed before suspension',
@@ -331,9 +339,9 @@ export const headTitles: Record<string, string> = {
 };
 
 export const tabs: { id: NavTab; title: string; icon: string }[] = [
-  { id: 'home', title: 'Home', icon: 'symbol:home' },
-  { id: 'learn', title: 'Learn', icon: 'symbol:book' },
-  { id: 'reference', title: 'Reference', icon: 'symbol:document' },
+  { id: 'home', title: 'Home', icon: 'symbol:icon.home' },
+  { id: 'learn', title: 'Learn', icon: 'symbol:icon.book' },
+  { id: 'reference', title: 'Reference', icon: 'symbol:icon.file' },
 ];
 
 // The home page's For AI agents rows, in its HTML and its Markdown. Each opens a section of pages/agents.md.

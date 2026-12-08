@@ -3,7 +3,7 @@
 // sends the rows the way expo-observe does. Event processing, queries and export run
 // on one serial background queue.
 import Foundation
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
@@ -37,6 +37,9 @@ final class ObserveService {
         }
     }
 
+    /// Receives MetricKit's crash diagnostics, where MetricKit exists.
+    var metricKit: AnyObject?
+
     /// The crash directory passed by the launch part, shared with `ObserveCrash`
     let crashDirectory: String?
 
@@ -64,6 +67,10 @@ final class ObserveService {
             store = ObserveStore(directory: directory)
             store?.saveSession(session, start: config["sessionStart"] as? Double ?? Date().timeIntervalSince1970, metadata: metadata)
             ingestCrashes()
+            #if canImport(MetricKit) && !os(tvOS)
+            // After the signal records, so a diagnostic completes its crash's row.
+            if root == nil { DispatchQueue.main.async { self.metricKit = ObserveMetricKitSubscriber(self) } }
+            #endif
             scheduleDispatch()
         }
     }
@@ -248,24 +255,62 @@ final class ObserveService {
               let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return }
         for f in files where f.hasPrefix("exact-observe-pending-") && !f.contains(session) {
             let path = "\(dir)/\(f)"
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970
             guard let data = FileManager.default.contents(atPath: path),
                   let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let crashed = o["session"] as? String, let signal = o["signal"] as? Int else {
-                fputs("observe: an incomplete pending crash record cannot be read and is removed\n", stderr)
+                // Another Mac instance may be writing it; a minute is long enough to finish.
+                if Date().timeIntervalSince1970 - (modified ?? 0) > 60 {
+                    fputs("observe: an incomplete pending crash record cannot be read and is removed\n", stderr)
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                continue
+            }
+            let notePath = "\(dir)/exact-observe-panic-\(crashed).json"
+            // A session sends one crash: a record whose row was stored, or that MetricKit reported first, adds none.
+            if !store.rows("""
+                SELECT 1 FROM logs WHERE session = ? AND name = 'native.exception' AND severity = 'fatal'
+                AND json_extract(attributes, '$."expo.error.source"') = 'nativeCrash' LIMIT 1
+                """, [crashed]).isEmpty {
                 try? FileManager.default.removeItem(atPath: path)
+                try? FileManager.default.removeItem(atPath: notePath)
                 continue
             }
             let start = o["sessionStart"] as? Double ?? 0
-            store.saveSession(crashed, start: start, metadata: metadata)
-            let names = [6: "SIGABRT", 11: "SIGSEGV", 10: "SIGBUS", 4: "SIGILL", 8: "SIGFPE", 5: "SIGTRAP"]
-            let attrs: [String: Any] = ["exception.type": names[signal] ?? "SIG\(signal)", "exception.message": "fatal signal \(signal)",
+            // A record names the build that crashed; one from before it did is this build's.
+            var crashedMetadata = metadata
+            if let build = o["build"] as? [String: Any] {
+                for key in ["appVersion", "appBuildNumber", "easBuildId"] { crashedMetadata[key] = build[key] }
+                if let environment = build["environment"] { crashedMetadata["environment"] = environment }
+            }
+            // MetricKit names the crashed process; this process is not it.
+            crashedMetadata["processId"] = o["processId"]
+            store.saveSession(crashed, start: start, metadata: crashedMetadata)
+            var attrs: [String: Any] = ["exception.type": ObserveMetricKit.signalName(signal), "exception.message": "fatal signal \(signal)",
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
-            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? start
-            if store.addLog(session: crashed, time: modified, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
+            // A Rust panic aborts, so a note names an abort, and not a later fault after a
+            // panic that unwound. It is reported as the Rust service reports a panic.
+            if signal == SIGABRT, let data = FileManager.default.contents(atPath: notePath),
+               let note = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                attrs["exception.type"] = "panic"
+                attrs["exception.message"] = note["message"] as? String ?? ""
+                if let at = note["location"] as? String { attrs["exception.stacktrace"] = "at \(at)" }
+            }
+            if store.addLog(session: crashed, time: modified ?? start, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
                 try? FileManager.default.removeItem(atPath: path)
+                try? FileManager.default.removeItem(atPath: notePath)
             } else {
                 fputs("observe: a pending crash record could not be stored and is kept for the next launch\n", stderr)
             }
+        }
+        // A panic with no signal record did not end its process. A minute's wait leaves a
+        // process that is still aborting, such as another Mac instance, time to write one.
+        let pending = Set((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+        for f in files where f.hasPrefix("exact-observe-panic-") && !f.contains(session)
+            && !pending.contains(f.replacingOccurrences(of: "exact-observe-panic-", with: "exact-observe-pending-")) {
+            let path = "\(dir)/\(f)"
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
+            if Date().timeIntervalSince(modified) > 60 { try? FileManager.default.removeItem(atPath: path) }
         }
     }
 
@@ -413,11 +458,16 @@ final class ObserveService {
             // On a simulator, `uname` reports the Mac's architecture, so use the simulated model.
             "deviceModel": ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine,
             "language": Locale.preferredLanguages.first ?? "en",
+            "processId": Int(getpid()),
             "clientVersion": "0.1.0",
             "environment": config["environment"] as? String ?? ((config["fact.development"] as? Bool ?? false) ? "development" : "production"),
         ]
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
+        #if os(tvOS)
+        m["osName"] = "tvOS"
+        #else
         m["osName"] = "iOS"
+        #endif
         #if targetEnvironment(simulator)
         // As expo-observe names a simulator.
         m["deviceName"] = "\(UIDevice.current.model) (Simulator)"

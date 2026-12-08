@@ -398,6 +398,21 @@ fn an_unknown_name_gets_the_compilers_suggestion_and_exit_1() {
 }
 
 #[test]
+fn an_unindexed_host_property_has_a_separated_refusal_hint() {
+    let name = "--exact-window-safe-area-inset-bottom";
+    let hint = format!("a pattern; `{name}` is what the host reports");
+    let plain = vocab(&[name]);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    let error = String::from_utf8(plain.stderr).unwrap();
+    assert!(error.contains(&hint), "{error}");
+
+    let json = vocab(&["--json", name]);
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    let doc: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(doc["refused"].as_str().unwrap().contains(&hint), "{doc}");
+}
+
+#[test]
 fn text_path_refusal_names_the_supported_svg_text() {
     for args in [vec!["textPath"], vec!["textPath", "--json"]] {
         let output = vocab(&args);
@@ -470,9 +485,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("reachstart", "view", "done"),
         ("reachend", "view", "done"),
         ("text-transform", "input", "\"uppercase\""),
-        ("transform", "view", "\"skewX(10deg)\""),
+        ("transform", "view", "\"rotate(45 10 10)\""),
         ("selectionchange", "view", "done"),
         ("beforeinput", "view", "done"),
+        ("compositionstart", "view", "got"),
+        ("compositionend", "view", "got"),
         ("name", "view", "\"station\""),
         ("markup", "view", "\"markdown\""),
         (
@@ -504,6 +521,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("apple.allowsMagnification", "view", "true"),
         ("apple.magnification", "view", "2"),
         ("apple.inactiveSchedulingPolicy", "view", "\"throttle\""),
+        ("-exact-control-size", "view", "\"small\""),
     ];
     let listed: Vec<&str> = contract_lower::vocab::CONTEXTUAL
         .iter()
@@ -520,6 +538,7 @@ fn contextual_attributes_are_refused_elsewhere() {
             "reachstart" | "reachend" => "lower-collection-edge",
             "historyswipe" => "lower-navigate-root",
             "keyboardgeometrychange" => "lower-keyboardgeometrychange-root",
+            "-exact-control-size" => "lower-button-style-attr",
             _ => "lower-attr-tag",
         };
         assert_eq!(error.id, id, "{tag} {name}={val}: {error}");
@@ -1155,29 +1174,6 @@ fn parts_answer_with_their_blocks() {
 }
 
 #[test]
-fn transform_vocab_names_the_box_refusal_and_individual_properties() {
-    let text = stdout(&vocab(&["transform"]));
-    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();
-    assert!(text.contains("only on SVG elements"), "{text}");
-    assert!(json["attribute"]["only"]
-        .as_str()
-        .unwrap()
-        .contains("SVG elements"));
-    for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
-        for expected in [
-            "`transform`",
-            "deferred",
-            "LLP 1055.000 D5",
-            "`rotate`",
-            "translate=\"0px 25px\"",
-            "scale=0.8",
-        ] {
-            assert!(note.contains(expected), "{expected}: {note}");
-        }
-    }
-}
-
-#[test]
 fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
     for name in ["width", "font-size"] {
         let out = stdout(&vocab(&[name]));
@@ -1473,16 +1469,6 @@ fn an_iframe_takes_a_frame_name() {
 
 /// expo/exact#488: a builder looking up right to left found CSS's
 /// `direction`, not the strings table that sets the page's `lang` and `dir`.
-#[test]
-fn right_to_left_leads_to_the_strings_table() {
-    for name in ["rtl", "dir", "right-to-left"] {
-        let out = stdout(&vocab(&[name]));
-        assert!(out.contains("rtl (a concept)"), "{name}: {out}");
-        assert!(
-            out.contains("\"strings\": { \"base\": \"ur\" }"),
-            "{name}: {out}"
-        );
-    }
-    let out = stdout(&vocab(&["direction"]));
-    assert!(out.contains("`contract vocab rtl`"), "{out}");
-}
+
+#[path = "vocab_concepts.rs"]
+mod concepts;

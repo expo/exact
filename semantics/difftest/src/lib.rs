@@ -395,7 +395,9 @@ pub fn refusal_class(reason: &str) -> &'static str {
         "Poisoned" => "poisoned",
         "Cycle" => "cycle",
         "NonFiniteValue" | "NonFiniteClock" | "ClockOutOfRange" | "ClockDidNotAdvance"
-        | "TaskKey" | "ResourceKey" | "PathParameter" | "KeyKind" | "Router" => "value",
+        | "TaskKey" | "TaskInterval" | "ResourceKey" | "PathParameter" | "KeyKind" | "Router" => {
+            "value"
+        }
         "RangeCount" if reason.contains("non_finite: true") => "value",
         "RangeCount" if reason.contains("non_finite: false") => "app",
         "UnwrapNone" | "List" => "app",
@@ -821,7 +823,7 @@ pub(crate) fn run_expectations(
                     None => Some(ended(&out)),
                     Some(tree) => match e {
                         Expect::State(name, comparison, values) => (!script::state_holds(
-                            crate::state_path::value(plan, step, name),
+                            crate::state_path::value(plan, step, name).as_deref(),
                             *comparison,
                             values,
                         ))

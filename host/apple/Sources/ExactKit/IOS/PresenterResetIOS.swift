@@ -12,7 +12,6 @@ extension Presenter {
                 v.authoredBars = [:]
                 v.edgeBars.values.forEach { $0.value.map(ControlBars.detach) }
                 v.edgeBars = [:]
-                v.controlBars = [:]
                 v.edgesOwed = false
                 v.documentNode = nil
                 v.scrollportBars = []
@@ -75,14 +74,14 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
-            routeBandsRead.removeAll(); sidesHeld = false
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
             hoveredInline = nil; hovered = nil; editing = nil; inputStarted = nil
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil
-            defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil
+            defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
             scrollPump.reset(); textIndex.reset(); textClips = nil
             textViews.removeAll(); owedText.removeAll(); movingText.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
@@ -142,7 +141,7 @@ extension Presenter {
             case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface(); spatial = true
             case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform(); spatial = true
             case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform(); spatial = true
-            case "opacity": v.presentOpacity(x); navigation.presentOpacity(id, x)
+            case "opacity": let alpha = v.alpha; v.presentOpacity(x); navigation.presentOpacity(v, alphaBefore: alpha)
             case "flight": flightHost.present(id, x); spatial = true
             default: break
             }
@@ -152,6 +151,7 @@ extension Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
+        if owners.needsScrollerWrite { owners.writeScrollers() }
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
@@ -167,6 +167,15 @@ extension Presenter {
         if spatial { textSelection.batchEnded() }
         #endif
         return true
+    }
+
+    /// Fits each plain scroll view whose frame or content changed in the batch once all frames,
+    /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
+    func flushScrollFits() {
+        guard !scrollFitOwed.isEmpty else { return }
+        let ids = scrollFitOwed
+        scrollFitOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.fitScroll() }
     }
 }
 #endif

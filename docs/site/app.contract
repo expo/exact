@@ -76,6 +76,7 @@ routes nav
   recipeDeclaredSource "/recipes/declared-source" render=build activate=idle
   recipeDevice "/recipes/device" render=build activate=idle
   recipeDisplays "/recipes/displays" render=build activate=idle
+  recipeDragBetween "/recipes/drag-between" render=build activate=idle
   recipeDragFormattedText "/recipes/drag-formatted-text" render=build activate=idle
   recipeDragIn "/recipes/drag-in" render=build activate=idle
   recipeDragOut "/recipes/drag-out" render=build activate=idle
@@ -137,6 +138,7 @@ routes nav
   recipeResponsiveColumns "/recipes/responsive-columns" render=build activate=idle
   recipeRestBackend "/recipes/rest-backend" render=build activate=idle
   recipeRollingStat "/recipes/rolling-stat" render=build activate=idle
+  recipeSafeAreas "/recipes/safe-areas" render=build activate=idle
   recipeScreenCapture "/recipes/screen-capture" render=build activate=idle
   recipeSecondWindow "/recipes/second-window" render=build activate=idle
   recipeSequencer "/recipes/sequencer" render=build activate=idle
@@ -160,6 +162,7 @@ routes nav
   recipeTimers "/recipes/timers" render=build activate=idle
   recipeTips "/recipes/tips" render=build activate=idle
   recipeTools "/recipes/tools" render=build activate=idle
+  recipeUnitTests "/recipes/unit-tests" render=build activate=idle
   recipeUsbHidSerial "/recipes/usb-hid-serial" render=build activate=idle
   recipeWaitForAFrameClick "/recipes/wait-for-a-frame-click" render=build activate=idle
   recipeWaveformAndTail "/recipes/waveform-and-tail" render=build activate=idle
@@ -171,6 +174,7 @@ routes nav
   recipeWhiteLabel "/recipes/white-label" render=build activate=idle
   recipeWindowBounds "/recipes/window-bounds" render=build activate=idle
   components "/_components" render=build activate=idle
+  controls "/reference/controls" render=build activate=idle
   contractGrammar "/reference/contract-grammar" render=build activate=idle
   referenceContractGrammarLexicalRules "/reference/contract-grammar/lexical-rules" render=build activate=idle
   referenceContractGrammarDeclarations "/reference/contract-grammar/declarations" render=build activate=idle
@@ -237,8 +241,30 @@ routes nav
 // replaces it once the page shows, so a moved page and a trailing slash land on their page.
 fn inSidebar(nav: Nav, route: string): bool = nav.groups.filter(g => g.items.filter(i => i.route == route).length > 0).length > 0
 
+shape ShownPage
+  key: string
+  page: Page
+  missing: bool
+  failed: bool
+  ready: bool
+  home: bool
+  holding: bool
+
 component App
   resource page = loadPage(top(nav).name) as shape Page else empty()
+  // While the next page's module downloads, keep the already-mounted outgoing route in place so the detail pane
+  // swaps directly from the outgoing page to the incoming one without clearing to blank or remounting stale content.
+  // Passing `page` through `shown` keeps the retiring column's `for` loop from diffing against the incoming page.
+  state heldId = -1
+  state heldSlug = ""
+  derive pageReady = top(nav).name != "notfound" and not failed(page) and page.slug == top(nav).name
+  derive holding = top(nav).name != "notfound" and not failed(page) and not pageReady and heldSlug != "" and heldSlug == page.slug
+  derive shownKey = holding ? `${heldId}` : `${top(nav).id}`
+  derive shownMissing = not holding and top(nav).name == "notfound"
+  derive shownFailed = not holding and failed(page)
+  derive shownReady = holding or pageReady
+  derive shownHome = holding ? heldSlug == "home" : top(nav).name == "home"
+  derive shown = ShownPage(key=shownKey, page=page, missing=shownMissing, failed=shownFailed, ready=shownReady, home=shownHome, holding=holding)
   resource site = loadNav() as shape Nav else empty()
   // Which chrome a reader can reach: the CSS clamp() layout draws it, and these keep what it hides
   // out of the tab order and the accessibility tree.
@@ -248,8 +274,8 @@ component App
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
   derive roomy = viewport.width >= roomyFrom()
-  derive hasRail = roomy and top(nav).name != "notfound" and not failed(page) and page.slug != "home"
-  derive steady = viewport.width >= (page.slug == "home" ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
+  derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
+  derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
   mutation markdown as shape Markdown then copyFetched
   mutation address as shape Address then copyAddress
@@ -260,7 +286,7 @@ component App
   state term = ""
   state chosen = 0
   derive tabTitle = site.tabs.filter(t => t.id == tab).map(t => t.title).join("")
-  resource results = searchDocs(term, page.section, tabTitle) as shape SearchSection[] else empty()
+  resource results = searchDocs(term, term == "" ? "" : (pageReady ? page.section : ""), term == "" ? "" : tabTitle) as shape SearchSection[] else empty()
   derive hits = query.trim().length == 1 ? [] : results.map(s => s.hits).flat()
   derive searching = query.trim().length >= 2 and (query.trim() != term or pending(results))
   state menu = false
@@ -281,7 +307,7 @@ component App
   state voted = ""
   state active = ""
   state visible: string[] = []
-  derive from = page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
+  derive from = pageReady and page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
   derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) : ""
   derive destination = moved.go != "" ? moved.go : slashless
   state askedTool = ""
@@ -339,6 +365,9 @@ component App
           let sameRoute = top(go(nav, target.url)).name == top(nav).name
           openPage(target.url)
           if sameRoute and (failed(page) or pending(page))
+            if failed(page)
+              heldId = -1
+              heldSlug = ""
             refresh page
       case none
         navigationError = "The destination could not be resolved."
@@ -349,6 +378,12 @@ component App
     menu = false
     let next = go(nav, url)
     if top(next).id != top(nav).id
+      if pageReady
+        heldId = top(nav).id
+        heldSlug = page.slug
+      else if top(nav).name == "notfound" or failed(page)
+        heldId = -1
+        heldSlug = ""
       copied = false
       linked = false
       copiedId = ""
@@ -380,19 +415,24 @@ component App
     linked = false
     copies = copies + 1
   action vote(answer: string)
-    voted = answer
+    if pageReady
+      voted = answer
   action retryPage
+    heldId = -1
+    heldSlug = ""
     refresh page
   action toggle(id: string)
     opened = opened.includes(id) ? opened.filter(x => x != id) : opened.concat([id])
   action pick(set: string, id: string)
     opened = opened.filter(x => not x.startsWith(`${set}|`)).concat([id])
   action copyMarkdown
-    awaitedCopy = "markdown"
-    send markdown = fetchMarkdown(top(nav).name)
+    if pageReady
+      awaitedCopy = "markdown"
+      send markdown = fetchMarkdown(top(nav).name)
   action copyLink
-    awaitedCopy = "link"
-    send address = pageAddress(page.path)
+    if pageReady
+      awaitedCopy = "link"
+      send address = pageAddress(page.path)
   action copyAddress
     if awaitedCopy == "link"
       awaitedCopy = ""
@@ -406,13 +446,14 @@ component App
         case none
           linked = false
   action seen(id: string, entry: IntersectionObserverEntry)
-    let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
-    visible = now
-    match first(page.toc.filter(t => now.includes(t.href.slice(1))))
-      case some(t)
-        active = t.href.slice(1)
-      case none
-        visible = now
+    if pageReady
+      let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
+      visible = now
+      match first(page.toc.filter(t => now.includes(t.href.slice(1))))
+        case some(t)
+          active = t.href.slice(1)
+        case none
+          visible = now
   action copyFetched
     if awaitedCopy == "markdown"
       awaitedCopy = ""
@@ -483,27 +524,31 @@ component App
     menu = not menu
   action redirect(entry: IntersectionObserverEntry)
     if entry.isIntersecting and destination != ""
+      heldId = -1
+      heldSlug = ""
       nav = replace(nav, destination)
   view
-    view navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
-      for e in [top(nav)] key=e.id
+    view navigationKey=shownKey navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
+      for slot in [shown] key=slot.key
         // Under `viewport-fit="cover"` the backgrounds reach the screen's edges, beside the sensor housing and under the
         // home indicator. The route clears no safe area: each box that holds text or controls pads by its own inset.
         // `border-box` keeps the route's padding for the top bar inside the window's height where the shell gives a
         // document-scrolled route `min-height: 100%`.
-        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area="none"
+        column navigationKey=shownKey navigationScroll=`page-${slot.key}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area-ignore="container"
           padding-top=below(wideFrom(), "57px")
-          if e.name == "notfound"
-            head title=`${page.title} - ${site.siteName}` description=page.description image=site.shareImage status=404
+          if slot.missing
+            head title=`Page Not Found - ${site.siteName}` description="No page of the Exact docs is at this address." image=site.shareImage status=404
             if destination != ""
               view intersect=redirect height=1 testId="redirect"
-          else
-            head title=(page.path == "/" ? site.homeTitle : `${page.headTitle} - ${site.siteName}`) description=page.description image=site.shareImage canonical=page.canonical
+          else if slot.failed
+            head title=`This page didn't load - ${site.siteName}` image=site.shareImage
+          else if slot.ready
+            head title=(slot.page.path == "/" ? site.homeTitle : `${slot.page.headTitle} - ${site.siteName}`) description=(slot.holding ? "" : slot.page.description) image=site.shareImage canonical=(slot.holding ? "" : slot.page.canonical)
           // A heading a link scrolls to, and the focused control, stop below the top bar, or in the wide layout below the frame
-          scroll document id=`page-${e.id}` flex=1 min-width=0
+          scroll document id=`page-${slot.key}` flex=1 min-width=0
             scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
             margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
-            Article(page=page, nav=site, missing=(e.name == "notfound"), failed=failed(page), retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+            Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
       // the box is larger than the window, so its edges, and what lies outside them, are off-screen.
@@ -522,10 +567,10 @@ component App
             text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
         row gap=8 align-items="center"
           button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" padding=6 border-radius="var(--radius-lg)" testId="search-bar"
-            image "symbol:search" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+            image "symbol:icon.search" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)"
           button press=toggleMenu appearance="none" aria-expanded=menu aria-controls="site-menu" padding="6px 12px" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" testId="menu"
             row gap=6 align-items="center"
-              image (menu ? "symbol:close" : "symbol:menu") aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
+              image (menu ? "symbol:icon.xclose" : "symbol:icon.menu") aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-default)"
               text (menu ? "Close" : "Menu") font-size="var(--text-sm)"
       // The sidebar and the rail keep their controls clear of the left safe area, beside the sensor housing in landscape.
       // Both keep their widths and the sidebar moves by `left`: a rail that narrowed would re-centre its icons past the
@@ -540,11 +585,11 @@ component App
               image "symbol:icon.exactmarksmall" aria-hidden=true width="1.65625rem" height="0.96875rem" color="var(--color-text-default)"
               text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           button press=toggleSidebar appearance="none" aria-label="Hide the sidebar" title="Hide the sidebar" padding=8 border-radius="var(--radius-lg)" testId="sidebar-hide"
-            image "symbol:icon.panelclose" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+            image "symbol:icon.sidebar" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         row padding="10px 16px" width=266 box-sizing="border-box"
           button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" testId="search-open"
             flex=1 display="flex" align-items="center" gap=8 height=36 box-sizing="border-box" padding="0 16px 0 8px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" box-shadow="0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.024)"
-            image "symbol:search" aria-hidden=true width="1.25rem" height="1.25rem" color="var(--color-icon-default)"
+            image "symbol:icon.search" aria-hidden=true width="1.25rem" height="1.25rem" color="var(--color-icon-default)"
             text "Search" flex=1 text-align="left" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
             text "⌘K" aria-hidden=true font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         row width=266 box-sizing="border-box"
@@ -555,9 +600,9 @@ component App
         transition=(not sidebarAnimated ? "none" : still ? (sidebar ? "none" : "opacity 120ms cubic-bezier(0.23, 1, 0.32, 1)") : sidebar ? "opacity 70ms cubic-bezier(0.23, 1, 0.32, 1), translate 100ms cubic-bezier(0.23, 1, 0.32, 1)" : "opacity 140ms 80ms cubic-bezier(0.23, 1, 0.32, 1), translate 160ms 80ms cubic-bezier(0.23, 1, 0.32, 1)")
         overflow="hidden" inert=(not wide or sidebar) padding-top=18 align-items="center" testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="fixed" top=0 bottom=0 left=0
         button press=toggleSidebar appearance="none" aria-label="Show the sidebar" title="Show the sidebar" padding=6 border-radius="var(--radius-lg)" testId="sidebar-show"
-          image "symbol:icon.panelopen" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+          image "symbol:icon.sidebar" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" title="Search" padding=6 margin-top=8 border-radius="var(--radius-lg)" testId="search-rail"
-          image "symbol:search" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+          image "symbol:icon.search" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)"
       if menu and not wide
         scroll id="site-menu" background-color="var(--color-background-screen)" testId="site-menu" position="fixed" top=below(wideFrom(), "57px") left=0 right=0 bottom=0
           overscroll-behavior="contain" padding="0 var(--exact-safe-area-inset-right) var(--exact-safe-area-inset-bottom) var(--exact-safe-area-inset-left)"
@@ -574,9 +619,9 @@ component App
                 input id="search-input" role="combobox" aria-expanded=(hits.length > 0) aria-controls="search-hits"
                   aria-activedescendant=(match hits.at(chosen) { case some(h) => `search-hit-${h.id}`, case none => "" }) type="text" value=query input=ask key=searchKey placeholder="Search…" aria-label="Search the docs" testId="search-input"
                   flex=1 min-width=0 min-height=46 box-sizing="border-box" padding="0 40px" font-size="var(--text-base)" border="1px solid var(--color-border-default)" border-radius=24 outline="none" background-color="transparent" color="var(--color-text-default)"
-                image "symbol:search" aria-hidden=true position="absolute" left=13 font-size="var(--text-base)" color="var(--color-icon-tertiary)"
+                image "symbol:icon.search" aria-hidden=true position="absolute" left=13 width="1.2rem" height="1.2rem" color="var(--color-icon-tertiary)"
                 button press=clearOrClose appearance="none" aria-label=(query != "" ? "Clear search" : "Close search") position="absolute" right=9 padding=4 border-radius="var(--radius-full)" testId="search-close"
-                  image "symbol:close" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-tertiary)"
+                  image "symbol:icon.xclose" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-tertiary)"
             row height=2 flex-shrink=0
               if searching
                 progress aria-label="Searching" flex=1 height=2 testId="search-loading"
@@ -599,7 +644,7 @@ component App
                                 Marked(parts=h.title)
                           else
                             row align-items="flex-start" gap=12
-                              image "symbol:document" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)" margin-top=2
+                              image "symbol:icon.file" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)" margin-top=2
                               column gap=2 flex=1 min-width=0
                                 text font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
                                   Marked(parts=h.title)

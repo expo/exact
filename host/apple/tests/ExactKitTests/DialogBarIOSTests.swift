@@ -167,5 +167,146 @@ final class DialogBarIOSTests: XCTestCase {
         XCTAssertTrue(controller.presentedViewController is DialogSheetController, "no navigation controller: the dialog's sheet as before")
         XCTAssertFalse(try XCTUnwrap(p.views[30]).isHidden, "the header with its field is the dialog's content")
     }
+
+    func testDialogBarBadgeUpdatesOnAppearanceChange() throws {
+        guard let scene = Self.scene else { throw missing("scene", "a sheet presents only in a scene's window") }
+        let (p, controller) = try page(in: scene)
+        let original = p.buttonFace
+        let face = ButtonFace(json: try JSONSerialization.data(withJSONObject: [
+            "button": true, "symbol": "bell", "leading": true, "fits": true, "known": true,
+            "itemBadge": [
+                "text": NSNull(),
+                "background": [[255, 0, 0, 255], [0, 0, 255, 255]],
+                "style": ["width": 6, "height": 6, "border_radius_top_left": 3, "border_radius_top_right": 3,
+                          "border_radius_bottom_right": 3, "border_radius_bottom_left": 3],
+            ],
+        ]))
+        p.buttonFace = { $0 == 33 ? face : (original?($0) ?? ButtonFace()) }
+        p.controls.facesChanged()
+        p.dialogCommand("showModal", "invite")
+        spin { controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+        let nav = try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        let bar = nav.navigationBar
+        let window = try XCTUnwrap(bar.window)
+        window.traitOverrides.userInterfaceStyle = .light
+        window.updateTraitsIfNeeded()
+        nav.view.layoutIfNeeded()
+        waitForMainQueue()
+        let item = try XCTUnwrap(nav.topViewController?.navigationItem.rightBarButtonItems?.first as? BadgeBarItem)
+        waitFor("dialog badge painted in light mode") { item.badgeView.image != nil }
+        func centerPixel() throws -> (UInt8, UInt8, UInt8, UInt8) {
+            let cg = try XCTUnwrap(item.badgeView.image?.cgImage)
+            return try XCTUnwrap(SharePictureCase.rgba(cg, x: cg.width / 2, y: cg.height / 2))
+        }
+        let lightPx = try centerPixel()
+        XCTAssertGreaterThan(lightPx.0, 200, "light badge is red, got \(lightPx)")
+        XCTAssertLessThan(lightPx.2, 50)
+        window.traitOverrides.userInterfaceStyle = .dark
+        window.updateTraitsIfNeeded()
+        nav.view.layoutIfNeeded()
+        waitFor("dialog badge repainted blue in dark mode") {
+            guard let cg = item.badgeView.image?.cgImage,
+                  let px = SharePictureCase.rgba(cg, x: cg.width / 2, y: cg.height / 2) else { return false }
+            return px.2 > 200 && px.0 < 50
+        }
+        XCTAssertTrue(nav.topViewController?.navigationItem.rightBarButtonItems?.first === item)
+    }
+
+    /// LLP 1080.002 D5: the bar hides the heading it shows as its title, and UIKit's title is the heading's element,
+    /// so `tree --ax` scoped to the heading (what `expect name` reads) finds the title UIKit draws: the whole of a
+    /// title UIKit cuts to the bar's width, a title that changed, nothing once the sheet closes, and a large title.
+    /// Its role is UIKit's, which iOS 27.2 can make static text.
+    func testTheBarsTitleIsItsHeadingsAccessibleElement() throws {
+        guard let scene = Self.scene else { throw missing("scene", "a sheet presents only in a scene's window") }
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "UIKit exposes the bar's title through its accessibility runtime") }
+        let (p, controller) = try page(in: scene)
+        p.apply(wireBatch([["op": "props", "id": 32, "set": ["testId": "invite-title"]]]))
+        func open() throws -> UINavigationController {
+            p.dialogCommand("showModal", "invite")
+            spin { controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+            return try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        }
+        func title(_ words: String, file: StaticString = #filePath, line: UInt = #line) {
+            waitFor("UIKit shows the title \(words)") {
+                p.navigation.drawnTitles().contains { entry in
+                    guard entry.id == 32, case .success(let view) = entry.title else { return false }
+                    return (view as? UILabel)?.text == words
+                }
+            }
+            let ax = p.axElements(roots: p.accessibilitySurfaces, scope: [32])
+            let elements = ax["elements"] as? [[String: Any]] ?? []
+            XCTAssertEqual((ax["coverage"] as? [String: Any])?["complete"] as? Bool, true, "\(ax)", file: file, line: line)
+            XCTAssertEqual(elements.count, 1, "\(elements)", file: file, line: line)
+            let element = elements.first
+            XCTAssertEqual(element?["id"] as? UInt32, 32, file: file, line: line)
+            XCTAssertEqual(element?["via"] as? String, "owner", file: file, line: line)
+            XCTAssertEqual(element?["name"] as? String, words, file: file, line: line)
+            XCTAssertEqual(element?["testId"] as? String, "invite-title", file: file, line: line)
+        }
+        _ = try open()
+        title("Invite people")
+        let long = "Invite people to the planning review for the whole team this quarter"
+        p.apply(wireBatch([["op": "props", "id": 32, "set": ["text": long]]]))
+        title(long)
+
+        p.dialogCommand("close", "invite")
+        spin { controller.presentedViewController == nil && !p.menus.inTransition }
+        XCTAssertTrue(p.navigation.drawnTitles().isEmpty, "a closed sheet's bar shows no title")
+        XCTAssertTrue((p.axElements(roots: p.accessibilitySurfaces, scope: [32])["elements"] as? [[String: Any]] ?? []).isEmpty)
+
+        p.apply(wireBatch([["op": "props", "id": 32, "set": ["accessibilityHeadingLevel": "1"]]]))
+        let nav = try open()
+        XCTAssertEqual(nav.topViewController?.navigationItem.largeTitleDisplayMode, .always)
+        title(long)
+    }
+
+    func testScopedAccessibilityCoverageIgnoresTheSheetsModalGapOutsideItsSiblings() throws {
+        guard let scene = Self.scene else { throw missing("scene", "a sheet presents only in a scene's window") }
+        let (p, controller) = try page(in: scene)
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "button", "handlers": ["press"], "props": ["testId": "open", "accessibilityLabel": "Open"]],
+            ["op": "frame", "id": 4, "x": 20.0, "y": 20.0, "w": 100.0, "h": 40.0],
+            ["op": "children", "id": 1, "ids": [4, 2]],
+        ]))
+        p.dialogCommand("showModal", "invite")
+        spin { controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+        let nav = try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        let cancelItem = try XCTUnwrap(nav.topViewController?.navigationItem.leftBarButtonItems?.first)
+        spin { RouteGeometry.shownBar(cancelItem.projectedControl(in: self.window)) != nil }
+
+        func modalLimits(_ ax: [String: Any]) -> [[String: Any]] {
+            let coverage = ax["coverage"] as? [String: Any] ?? [:]
+            return (coverage["excluded"] as? [[String: Any]] ?? []).filter {
+                ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true
+            }
+        }
+
+        let whole = p.axElements(roots: p.accessibilitySurfaces)
+        XCTAssertFalse(modalLimits(whole).isEmpty, "whole-tree coverage still reports UIKit's modal container")
+        XCTAssertEqual((whole["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+
+        let insideButton = p.axElements(roots: p.accessibilitySurfaces, scope: [31])
+        XCTAssertTrue(modalLimits(insideButton).isEmpty, "a bar button inside the sheet is not covered by its sibling-hiding gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((insideButton["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+            let elements = insideButton["elements"] as? [[String: Any]] ?? []
+            let cancel = try XCTUnwrap(elements.first { $0["id"] as? UInt32 == 31 && $0["via"] as? String == "owner" })
+            XCTAssertEqual(cancel["name"] as? String, "Cancel")
+        }
+
+        let insideBody = p.axElements(roots: p.accessibilitySurfaces, scope: [3])
+        XCTAssertTrue(modalLimits(insideBody).isEmpty, "a control in the sheet body is not covered by its sibling-hiding gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((insideBody["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+
+        // The page behind the sheet is hidden by `accessibilityElementsHidden`, not a sibling of `nav.view`.
+        let outsideButton = p.axElements(roots: p.accessibilitySurfaces, scope: [4])
+        XCTAssertTrue((outsideButton["elements"] as? [[String: Any]] ?? []).isEmpty, "the button behind the sheet is hidden")
+        XCTAssertTrue(modalLimits(outsideButton).isEmpty, "a view outside the modal's superview is not in its sibling gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((outsideButton["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+    }
 }
 #endif

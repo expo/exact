@@ -215,18 +215,32 @@ pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
     })?;
     let node = src.facts(nav)?;
     let key = node.props.str(PropId::NavigationKey)?;
+    let visit = node
+        .props
+        .get(PropId::NavigationVisit)
+        .and_then(exact_kernel::PropValue::as_int);
     let children = src.children(nav);
-    let candidates = match crate::link::linked().tabs {
-        Some(tabs) => tabs(src, &children, Some(key))
-            .into_iter()
-            .map(|(id, _, _)| id)
-            .collect::<Vec<_>>(),
-        None => children.into_owned(),
+    let route = match crate::link::linked().tabs {
+        Some(tabs) => tabs(src, &children, Some(key), visit).0?,
+        None => {
+            let routes: Vec<ViewId> = children
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    src.facts(id)
+                        .is_some_and(|n| n.props.str(PropId::NavigationKey).is_some())
+                })
+                .collect();
+            let (_, index) = super::before::select_route_index(
+                src,
+                std::slice::from_ref(&routes),
+                Some(key),
+                visit,
+                |&id| id,
+            )?;
+            routes[index]
+        }
     };
-    let route = candidates.into_iter().find(|&id| {
-        src.facts(id)
-            .is_some_and(|n| n.props.str(PropId::NavigationKey) == Some(key))
-    })?;
     let header = src.children(route).iter().copied().find(|&id| {
         src.facts(id)
             .is_some_and(|n| super::tag_of(&n, false) == "header")
@@ -769,7 +783,7 @@ impl<D: DataSource> crate::Host<D> {
         // The renderer's location: the runtime's only input of its own is its
         // first tree, so a query the app doesn't read adopts the same document.
         // The projection's per-view results serve the first batch too.
-        let (adopted, computed) = match super::project_keeping(&runner) {
+        let (adopted, computed) = match super::project_keeping(&runner, &checkpoint.location) {
             Ok((doc, computed)) => (
                 digest(plan_bytes, &checkpoint.location, page, &doc.root) == page_digest,
                 computed,

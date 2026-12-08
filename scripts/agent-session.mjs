@@ -1,6 +1,6 @@
 // A drive's session (scripts/agent.mjs `open`): one carrier opened on a host, and the operations a drive performs
 // on it — reads, the clock, screenshots; its input is agent-input.mjs's.
-import { webPort, launchFacts, bakedPlans, launchEnvironment, linuxPlanBinary } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, webPort, launchFacts, bakedPlans, launchEnvironment, linuxPlanBinary } from './agent-launch.mjs';
 import {
   sourceMapReaders,
   identifyResources,
@@ -38,7 +38,7 @@ import { appShareTarget, driverShare, webShareLocation } from './share-target.mj
 import { attachedClock, heldClock, inFlightNote, untilClock } from './agent-held.mjs';
 import { film } from './agent-film.mjs';
 import { developmentLaunchEnvironment } from '../host/apple/devices.mjs';
-import { bakeOutput, executableName, resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { bakeOutput, executableName, resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { androidBinary } from './agent-android.mjs';
 import { VIEWPORT, openWeb } from './agent-web.mjs';
 import { openIOS, simulatorOrientation } from './agent-ios.mjs';
@@ -107,6 +107,7 @@ export async function open({
   device = false,
   phone: pick,
   reader,
+  bin,
   timing = 'agent',
   touch = 'agent',
   chrome = 'agent',
@@ -131,7 +132,7 @@ export async function open({
   browser ??= 'chrome';
   if (!['chrome', 'firefox', 'webkit'].includes(browser))
     throw new Error(`browser: chrome, firefox or webkit, not ${browser}`);
-  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env });
+  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env }, host);
   env = { ...env, ...launchEnvironment(facts, host) };
   if (world && !['web', 'mac', 'macos', 'ios', 'linux', 'windows'].includes(host))
     throw new Error(`world restore unavailable on this host yet: ${host}`);
@@ -214,7 +215,7 @@ export async function open({
       url = undefined;
     }
   }
-  if (url !== undefined && ['macos', 'mac', 'ios', 'linux', 'android', 'windows', 'host', 'host-ios'].includes(host)) {
+  if (url !== undefined && DRIVEN_NATIVE_HOSTS.has(host)) {
     // @ref LLP 1038 D5/D11 — a native scheme/path is a launch location;
     // HTTP(S) keeps the existing development-plan locator form.
     if (/^https?:\/\//i.test(url)) {
@@ -222,25 +223,31 @@ export async function open({
       env = developmentLaunchEnvironment(['--run', '--url', url], env ?? {});
     } else env = { ...(env ?? {}), EXACT_LAUNCH_URL: url };
   }
+  const launchedEnv = { ...process.env, ...(env ?? {}) };
+  const isAndroidApk = host === 'android' && Boolean(
+    bin ? bin.endsWith('.apk')
+      : launchedEnv.EXACT_ANDROID_BIN ? launchedEnv.EXACT_ANDROID_BIN.endsWith('.apk')
+      : (reader ?? launchedEnv.EXACT_ANDROID_READER),
+  );
   const carrier = await openWithSubstitutes(env, async () => attach !== undefined
     ? await openAttached({ host, app, pid: attach === true ? null : attach, session, device: Boolean(device || pick) })
     : device
-    ? await openDevice({ host: 'ios', plan, world, size, env, app, device, phone: pick, touch, onProcess })
+    ? await openDevice({ host: 'ios', plan, world, size, env, app, device, phone: pick, touch, bin, onProcess })
     : // `documents` are the Mac's command line, a terminal's route in (LLP
       // 1033 D3); each window's session then routes by its label (LLP 1069.010).
       host === 'macos' || host === 'mac'
-      ? await openStdio({ host: 'macos', plan, size: size ?? VIEWPORT, env, app, session, documents, onProcess })
+      ? await openStdio({ host: 'macos', plan, size: size ?? VIEWPORT, env, app, session, documents, bin, onProcess })
       : host === 'host'
-        ? await openStdio({ host: 'host', plan, env, app, session, onProcess })
+        ? await openStdio({ host: 'host', plan, env, app, session, bin, onProcess })
         : host === 'host-ios'
-          ? await openIOS({ plan, app, env, session, hostFixture: true, touch, ax, onProcess })
+          ? await openIOS({ plan, app, env, session, hostFixture: true, touch, ax, bin, onProcess })
           : host === 'linux' || host === 'android'
             ? // The APK runs at the phone's size, and refuses another (`readerDeploy`).
-              await openStdio({ host, plan, size: size ?? (host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER) ? undefined : VIEWPORT), env, app, appServerUrl, reader, onProcess })
+              await openStdio({ host, plan, size: size ?? (isAndroidApk ? undefined : VIEWPORT), env, app, appServerUrl, reader, bin, onProcess })
             : host === 'windows'
-              ? await openStdio({ host: 'windows', plan, size: size ?? VIEWPORT, env, app, onProcess })
+              ? await openStdio({ host: 'windows', plan, size: size ?? VIEWPORT, env, app, bin, onProcess })
               : host === 'ios'
-                ? await openIOS({ plan, env, app, size, touch, ax, onProcess })
+                ? await openIOS({ plan, env, app, size, touch, ax, bin, onProcess })
                 : await openWeb({
                     browser,
                     plan,
@@ -257,27 +264,31 @@ export async function open({
                     env,
                     mediaClock,
                     lineHeight,
-                    port: webPort(port, { ...process.env, ...env }),
+                    port: webPort(port, launchedEnv),
                   }));
   const mapLocator =
     plan ??
     carrier.plan ??
-    (url && /^https?:\/\//i.test(url) ? url : (env?.EXACT_DEV_PLAN ?? process.env.EXACT_DEV_PLAN)) ??
+    (url && /^https?:\/\//i.test(url) ? url : launchedEnv.EXACT_DEV_PLAN) ??
     // The dist the carrier serves — an app outside the repo's own (shop F2), never Caltrain's by default.
     (carrier.host === 'web' ? resolve(webDist ?? defaultWebDist(resolveApp(app)), 'app.plan') : null);
   // Without a plan of the drive's own, a native host runs its bake's: the maps a development bake left
   // (LLP 1012.001.000 D6).
   const baked = () => {
-    const a = resolveApp(app);
-    const bin =
+    const a = scopeAppTarget(resolveApp(app), launchedEnv);
+    const resolvedBin = bin ?? (
       host === 'windows'
-        ? (process.env.EXACT_WINDOWS_BIN ?? resolve(process.env.EXACT_WINDOWS_OUTPUT ?? resolve(a.dir, 'dist-windows'), `${executableName(a)}.exe`))
+        ? (launchedEnv.EXACT_WINDOWS_BIN ?? resolve(launchedEnv.EXACT_WINDOWS_OUTPUT ?? resolve(a.dir, 'dist-windows'), `${executableName(a)}.exe`))
         : host === 'android'
-          ? (process.env.EXACT_ANDROID_BIN ?? androidBinary(a, undefined, reader))
-          : linuxPlanBinary(a);
-    return bakedPlans(bin, bakeOutput(a));
+          ? (launchedEnv.EXACT_ANDROID_BIN ?? androidBinary(a, undefined, reader))
+          : linuxPlanBinary(a));
+    return bakedPlans(resolvedBin, bakeOutput(a, launchedEnv));
   };
-  const sourceMaps = sourceMapReaders(mapLocator ? [mapLocator] : carrier.host !== 'web' ? baked() : []);
+  // A web root's map names its files (siteSourceMap); in the checkout that built it, the compiler's map in .gen
+  // beside it gives their paths, and is read first.
+  const compiled =
+    carrier.host === 'web' && mapLocator && !/^https?:\/\//i.test(mapLocator) ? [resolve(dirname(mapLocator), '.gen', basename(mapLocator))] : [];
+  const sourceMaps = sourceMapReaders(mapLocator ? [...compiled, mapLocator] : carrier.host !== 'web' ? baked() : []);
   // Each session's journal cursors, by label, while the drive reads another (`use`).
   const journals = new Map();
   const s = {

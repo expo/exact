@@ -94,10 +94,9 @@ package final class BlockHost {
     var onUsed: ((UInt32, CGSize) -> Void)?
     /// Each owner's update (LLP 1123 D2), sampled with its block and at each pass of its container's layout while
     /// `samplesOwners`: the update last taken, and those taken since `takeUpdates`. A released or destroyed owner's goes.
-    /// A session made with the owner layout samples them and sends them with the blocks (`reports`); a test can set it
-    /// either way.
+    /// A session samples them and sends them with the blocks (`reports`); a test can turn it off.
     package var samplesOwners: Bool {
-        get { sampling ?? (presenter?.session?.ownerLayout == true) }
+        get { sampling ?? true }
         set { sampling = newValue }
     }
     private var sampling: Bool?
@@ -114,6 +113,21 @@ package final class BlockHost {
     /// Whether `node`'s view lives in a container's view: a `children` op of
     /// its authored parent leaves it there.
     package func owns(_ node: NodeView) -> Bool { entries[node.id]?.node === node }
+
+    /// Whether `container` currently hosts at least one content-owner entry (excluding non-owner popovers/sidebars).
+    func isOwnerContainer(_ container: NSView) -> Bool {
+        entries.values.contains { $0.owner && $0.node.superview === container }
+    }
+
+    /// The topmost visible content-owner root mounted in `container`, if any.
+    func activeOwner(in container: NSView) -> UInt32? {
+        for subview in container.subviews.reversed() {
+            guard let node = subview as? NodeView, !node.isHidden,
+                  let entry = entries[node.id], entry.owner, entry.node === node else { continue }
+            return node.id
+        }
+        return nil
+    }
 
     /// The subtrees in containers of their own, in the order they were
     /// shown: the page a walk of the root does not reach.
@@ -194,38 +208,32 @@ package final class BlockHost {
                 self.sample(entry.node, in: container)
             }
             guard any else { return }
-            if self.presenter?.session?.ownerLayout == true {
-                if !self.pending.isEmpty { self.tell([]) }
-                self.presenter?.ownerTerms.rewrite(in: container)
-            }
+            if !self.pending.isEmpty { self.tell([]) }
+            self.presenter?.ownerTerms.rewrite(in: container)
         }
         tell([(node.id, block)], placements: [(node.id, placement)], shows: placeholder ? [(node.id, true)] : [])
-        if presenter.session?.ownerLayout == true { presenter.ownerTerms.rewrite(in: container) }
+        presenter.ownerTerms.rewrite(in: container)
     }
 
-    /// @ref LLP 1123 D3, D9 — an owner's local insets: its container's safe
-    /// area (the title bar and toolbar over a full-size content view, none in
-    /// a sheet's window), told when they change, and cleared as the owner's
-    /// cover, which the kernel adds to its authored padding. A container not
-    /// yet in its window has none, which a pane's first resize there corrects.
+    /// Samples the owner's update from its container (LLP 1123 D2).
     private func tellInsets(_ node: NodeView, in container: NSView) {
         guard entries[node.id]?.owner == true else { return }
         sample(node, in: container)
-        let safe = container.safeAreaInsets
-        let insets = [safe.top, safe.right, safe.bottom, safe.left]
-        guard entries[node.id]?.insets != insets else { return }
-        entries[node.id]?.insets = insets
-        presenter?.session?.localInsets([(node.id, insets)])
-        // Under the owner layout its update carries the band, which its content root clears (D3): no cover pads it
-        guard presenter?.session?.ownerLayout != true else { return }
-        let edges = HostCover.Edges(top: safe.top, right: safe.right, bottom: safe.bottom, left: safe.left)
-        presenter?.covers.report("owner \(node.id)", insets.allSatisfy { $0 == 0 } ? [:] : [node.id: .edges(edges)])
     }
 
     /// Take an owner's update from its container where it changed since the last (`samplesOwners`).
     private func sample(_ node: NodeView, in container: NSView) {
         guard samplesOwners, entries[node.id]?.owner == true else { return }
-        let update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        var update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        if let presenter, container.window != nil {
+            var facts: [OwnerUpdateWire.ScrollFact] = []
+            for (id, child) in presenter.views {
+                guard let sv = child.scroll, sv.window === container.window, sv.isDescendant(of: node) else { continue }
+                facts.append(.init(view: id, geometry: OwnerUpdateMac.scrollGeometry(of: sv)))
+            }
+            facts.sort { $0.view < $1.view }
+            update.scrollFacts = facts
+        }
         guard toldUpdates[node.id] != update else { return }
         toldUpdates[node.id] = update
         pending[node.id] = update
@@ -248,7 +256,7 @@ package final class BlockHost {
         let container = node.superview
         if let container { tellInsets(node, in: container) }
         tell([(node.id, block)], placements: [(node.id, placement)])
-        if presenter?.session?.ownerLayout == true, let container { presenter?.ownerTerms.rewrite(in: container) }
+        if let container { presenter?.ownerTerms.rewrite(in: container) }
     }
 
     /// Give the subtree back to the page, where its authored parent has it.
@@ -260,10 +268,6 @@ package final class BlockHost {
         entries[node.id] = nil
         used[node.id] = nil
         (toldUpdates[node.id], pending[node.id]) = (nil, nil)
-        if entry.insets != nil, presenter?.views[node.id] === node {
-            presenter?.session?.localInsets([(node.id, nil)])
-            presenter?.covers.report("owner \(node.id)", [:])
-        }
         if presenter?.views[node.id] === node, let home = entry.home {
             // Before the sibling that followed it, when that is still there;
             // the authored parent's next `children` op settles any other order.
@@ -275,7 +279,7 @@ package final class BlockHost {
             oldBlock.laidOut = nil
         }
         tell([(node.id, nil)], shows: entry.placeholder ? [(node.id, false)] : [])
-        if presenter?.session?.ownerLayout == true { presenter?.ownerTerms.rewrite(in: node) }
+        presenter?.ownerTerms.rewrite(in: node)
     }
 
     /// The batch's `block` op: a block's used size.
@@ -315,6 +319,11 @@ package final class BlockHost {
         turns = 0
     }
 
+    /// Whether `view` lies inside any hosted content owner's subtree.
+    func isInsideOwner(_ view: NSView) -> Bool {
+        entries.values.contains { $0.owner && view.isDescendant(of: $0.node) }
+    }
+
     /// Whether any block table currently tracks `id`.
     func hasEntry(_ id: UInt32) -> Bool {
         entries[id] != nil || used[id] != nil || rects[id] != nil || margined[id] != nil || toldUpdates[id] != nil || pending[id] != nil
@@ -323,32 +332,74 @@ package final class BlockHost {
     /// The node is gone, and its block with it.
     func destroyed(_ id: UInt32) {
         if let node = entries[id]?.node { onDestroyed?(node) }
-        if entries[id]?.insets != nil { presenter?.covers.report("owner \(id)", [:]) }
         entries[id] = nil; used[id] = nil; rects[id] = nil; margined[id] = nil
         (toldUpdates[id], pending[id]) = (nil, nil)
     }
 
+    /// Publish the session's update whenever it changed, including in a plain window with no
+    /// hosted blocks (LLP 1123 D2).
+    package func publishSession() {
+        guard samplesOwners, let session = presenter?.session, session.booted,
+              let view = session.view, let presenter else { return }
+        guard presenter.sessionUpdate(of: view) != toldSession else { return }
+        tell([])
+    }
+
     private func tell(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)] = [], shows: [(UInt32, Bool)] = []) {
         guard let session = presenter?.session else { return }
+        let epoch = session.viewsEpoch
         session.whenIdle(bound: true) { [weak self, weak session] in
-            guard let self, let session else { return }
+            guard let self, let session, session.state != .destroyed, session.viewsEpoch == epoch else { return }
+            if Owner.shared.isServingMain {
+                self.retryLater(blocks, placements: placements, shows: shows, session: session, epoch: epoch)
+                return
+            }
+            let prevPending = self.pending
+            let prevSession = self.toldSession
             let reports = self.reports(session)
-            if reports.isEmpty { session.apply(session.runtime.blocks(blocks, placements: placements, shows: shows)) }
-            else { session.apply(session.runtime.blocks(Runtime.blockRecords(blocks, placements: placements, shows: shows) + reports)) }
+            let hasBlocks = !blocks.isEmpty || !placements.isEmpty || !shows.isEmpty
+            guard hasBlocks || !reports.isEmpty else { return }
+            let batch = reports.isEmpty
+                ? session.runtime.blocks(blocks, placements: placements, shows: shows)
+                : session.runtime.blocks(Runtime.blockRecords(blocks, placements: placements, shows: shows) + reports)
+            if batch.refused || batch.held || batch.busy {
+                for (id, update) in prevPending where self.pending[id] == nil { self.pending[id] = update }
+                self.toldSession = prevSession
+                if batch.busy {
+                    self.retryLater(blocks, placements: placements, shows: shows, session: session, epoch: epoch)
+                    return
+                }
+            }
+            session.apply(batch)
         }
     }
 
-    /// Under the owner layout, the owners' updates taken since the last telling and the session's update where it
-    /// changed, framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2). Without the owner
-    /// layout no update is sent: an owner's cover still pads its root, so its band would be cleared twice.
+    /// Retry a deferred `tell` on the next main turn while the session is still on `epoch`, filtering out views
+    /// destroyed since the call and resolving each live view's current entry state so a queued retry never overwrites
+    /// a newer `resize`, resurrects a `release`d block, or emits `UnknownView` for a destroyed node.
+    private func retryLater(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)], shows: [(UInt32, Bool)],
+                            session: ExactSession, epoch: Int) {
+        DispatchQueue.main.async { [weak self, weak session] in
+            guard let self, let session, let views = self.presenter?.views,
+                  session.state != .destroyed, session.viewsEpoch == epoch else { return }
+            let liveBlocks = blocks.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.block) : nil }
+            let livePlacements = placements.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.placement) : nil }
+            let liveShows = shows.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.placeholder == true) : nil }
+            self.tell(liveBlocks, placements: livePlacements, shows: liveShows)
+        }
+    }
+
+    /// The owners' updates taken since the last telling and the session's update where it changed, framed to go with the
+    /// blocks in one call, which the kernel lays out once (LLP 1123 D2).
     private func reports(_ session: ExactSession) -> Data {
-        guard samplesOwners, session.ownerLayout, let presenter else { return Data() }
+        guard samplesOwners, let presenter else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
         let wire = session.view.map { presenter.sessionUpdate(of: $0) }
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
-        guard !updates.isEmpty || changed else { return Data() }
-        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
+        let registrations = ExactNativeTarget.changed(in: session)
+        guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: registrations, session: changed ? wire?.encode() : nil)
     }
 }
 #endif

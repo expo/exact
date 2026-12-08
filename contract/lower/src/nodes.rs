@@ -1,7 +1,7 @@
 //! Element lowering keeps its large per-tag temporaries off the recursive view path.
 
 #[path = "custom_props.rs"]
-mod custom_props;
+pub(crate) mod custom_props;
 use super::*;
 
 pub(super) struct ElementStep<'n> {
@@ -152,8 +152,10 @@ impl Lowerer<'_> {
         inner.push_none();
         self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
         self.arm_scopes.insert((tag, 1), (arms[1], inner.clone()));
-        self.under_guard(cond, |l| lower(l, arms[0], &inner, 0))?;
-        lower(self, arms[1], &inner, 1)
+        self.under_region_origin(routes::RegionOrigin::None, |l| {
+            l.under_guard(cond, |l| lower(l, arms[0], &inner, 0))?;
+            lower(l, arms[1], &inner, 1)
+        })
     }
 
     /// A tag's fixed row value as a constant body, built once per compile.
@@ -233,8 +235,8 @@ impl Lowerer<'_> {
             crate::anchor_inset::filter_folded(attrs, &mut authored, &self.non_literal_insets);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
-        let separated = grouped::row_separator(attrs);
-        let acting = grouped::actions::said(attrs);
+        let row_flags = grouped::row_flags(attrs);
+        let raw_attrs = attrs;
         let shadow_part = grouped::shadow::part(attrs);
         let (mut sheet, unmarked) = grouped::split(attrs);
         sheet.retain(|a| grouped::shadow::part(std::slice::from_ref(a)).is_none());
@@ -251,15 +253,19 @@ impl Lowerer<'_> {
             None => (&[][..], attrs),
         };
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
-        let (class_label, mut expanded, class_fallbacks) =
+        let (class_label, mut expanded, class_meta) =
             match crate::class::rows_with_fallbacks(attrs, &styles)? {
-                Some((label, rows, fallbacks)) => (Some(label), Some(rows), fallbacks),
-                None => (None, None, std::collections::BTreeSet::new()),
+                Some((label, rows, meta)) => (Some(label), Some(rows), meta),
+                None => (None, None, Default::default()),
             };
         for a in expanded.iter_mut().flatten() {
             values::fold_attr_template(a, &constant);
         }
+        let folded = |e: &Expr| constant(e, false);
+        let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
         self.errors.extend(folded_errors);
+        self.errors.extend(refused);
+        let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope, locals);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -272,7 +278,8 @@ impl Lowerer<'_> {
             .filter(|a| a.written)
             .map(|a| a.span)
             .collect();
-        let button = self.button_appearance(
+        let button = crate::buttons::button_appearance(
+            crate::buttons::ButtonMode::Lower(self),
             tag,
             expanded.as_deref().unwrap_or(&[]),
             attrs,
@@ -292,9 +299,8 @@ impl Lowerer<'_> {
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
         }
-        // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
-        // native button row is the platform's control, under none.
-        let separated = separated && !native_button;
+        // @ref LLP 1084 D7 — a native button row is the platform's own control.
+        let row_flags = row_flags.filter(|_| !native_button);
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet.len();
         let expanded = match &mut expanded {
             Some(rows) => {
@@ -309,14 +315,7 @@ impl Lowerer<'_> {
             None => attrs,
         };
         let face = self.button_context == Some("a native button");
-        let inked = crate::symbols::symbol_ink(
-            tag,
-            positional,
-            &expanded[sheet.len()..],
-            face,
-            !self.fns.contains_key("startsWith")
-                && !contract_types::records::is_record_call("startsWith", &self.types.shapes),
-        );
+        let inked = crate::symbols::symbol_ink(tag, positional, &expanded[sheet.len()..], face);
         crate::popover_surface::check_authored(expanded)?;
         let surfaced = crate::popover_surface::implied(attrs, *span, &|name| {
             self.styles.get(name).map(Vec::as_slice)
@@ -349,12 +348,16 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, &crate::theme::motion_tokens());
         let expanded = timed.as_deref().unwrap_or(expanded);
-        let composed = self.compose_animation(expanded)?;
+        let (media_composed, class_len) =
+            self.compose_media_animations(expanded, class_len, &class_spans)?;
+        let expanded = media_composed.as_deref().unwrap_or(expanded);
+        let composed = svg::compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes, &self.constants(scope))?;
         }
-        let expanded = composed.as_deref().unwrap_or(expanded);
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
+        self.check_animations(tag, in_svg, expanded)?;
+        let expanded = composed.as_deref().unwrap_or(expanded);
         let lengths = svg::coerce_lengths(tag, in_svg, expanded, Some((scope, &self.types.shapes)));
         let expanded = lengths.as_deref().unwrap_or(expanded);
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
@@ -458,7 +461,8 @@ impl Lowerer<'_> {
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_search_results_placement(tag, parent_tag, expanded)?;
-        let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let control =
+            self.check_control(tag, *span, attrs, expanded, &class_spans, native_button)?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         let face = (control == Some("button"))
             .then(|| grouped::unsheet(children))
@@ -492,10 +496,12 @@ impl Lowerer<'_> {
         let (expanded, children) = match grouped {
             Some(style) => {
                 listed = [grouped::list_rows(style, *span), expanded.to_vec()].concat();
+                let constants = self.constants(scope);
                 sections = Some(grouped::sections(
                     style,
                     children,
                     &|a| self.class_rows(a),
+                    &constants,
                     &self.declaration_arms,
                 )?);
                 (
@@ -563,7 +569,7 @@ impl Lowerer<'_> {
                 *span,
             )?;
         }
-        controls::check_zero_size(tag, expanded, children, *span)?;
+        zero_size::check(tag, expanded, children, *span)?;
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
@@ -625,6 +631,8 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let class = attrs.iter().find(|a| a.name == "class").map(|a| &a.value);
+        let target = target.map(|kind| (kind, tag.as_str(), *span, class));
         // A run inside a paragraph has no box of its own on every host: its
         // hover, focus and press are its paragraph's (theme2's 08:13 ruling;
         // D7's press rows paint no run on Apple or Linux either).
@@ -670,10 +678,11 @@ impl Lowerer<'_> {
             );
         }
         let (non_media, media_blocks, class_len) =
-            crate::media_rules::extract(expanded, class_len)?;
+            crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
-        let states =
-            self.fold_states(expanded, target, &class_fallbacks, class_len, scope, locals)?;
+        let branches = controls::ClassBranches::new(attrs, &class_spans, &self.styles);
+        crate::media_rules::check(tag, expanded, &media_blocks, native_button, &branches)?;
+        let states = self.fold_states(expanded, target, &class_meta, class_len, scope, locals)?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
@@ -702,13 +711,9 @@ impl Lowerer<'_> {
             let mode = self.fixed(false, mode);
             bindings.push(prop_row(exact_kernel::PropId::RowDisclosure, mode, IMPLIED));
         }
-        if separated {
+        for prop in row_flags {
             let on = self.b.constant(&Value::Bool(true));
-            bindings.push(prop_row(
-                exact_kernel::PropId::GroupedRowSeparator,
-                on,
-                IMPLIED,
-            ));
+            bindings.push(prop_row(prop, on, IMPLIED));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
         let styled = states
@@ -892,7 +897,7 @@ impl Lowerer<'_> {
                     s.fallbacks[index - s.base_len]
                 }
                 Some(s) if index >= s.pressed => false,
-                _ => a.written && class_fallbacks.contains(&(a.name.clone(), a.span)),
+                _ => a.written && class_meta.fallbacks.contains(&(a.name.clone(), a.span)),
             };
             fallbacks.resize(bindings.len(), fallback);
             if let Some(origins) = &mut origins {
@@ -1017,6 +1022,7 @@ impl Lowerer<'_> {
                 origins.resize(bindings.len(), Origin::Own(None));
             }
         }
+        self.bind_route_visit(expanded, scope, locals, &mut bindings, &mut origins);
         // @ref LLP 1116.006 D2 — no box where no split shows it (the web shell shows it).
         if routes::split_placeholder(expanded).is_some() {
             let none = self.fixed(true, "none");
@@ -1039,6 +1045,7 @@ impl Lowerer<'_> {
         let mut native_font = button.as_ref().map(|b| b.native);
         if t.node_type == NodeType::TextInput {
             native_font = Some(self.field_appearance(tag, expanded, *span, &mut bindings)?);
+            controls::check_devolved_control_size(tag, expanded, &media_blocks, native_font)?;
             if let Some(origins) = &mut origins {
                 origins.resize(bindings.len(), Origin::Tag);
             }
@@ -1068,23 +1075,6 @@ impl Lowerer<'_> {
                 return err(
                     "lower-hit-slop",
                     format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
-            }
-        }
-        // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
-        // tab panel, whose host clears its chrome. On any other box it would
-        // turn nothing off.
-        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-            let owner = expanded.iter().any(|b| {
-                b.name == "navigationKey"
-                    || (b.name == "role"
-                        && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-            });
-            if !owner {
-                return err(
-                    "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
                     a.span,
                 );
             }
@@ -1374,7 +1364,7 @@ impl Lowerer<'_> {
             look_rows.push((state, bindings));
         }
         let media_rows =
-            self.lower_media_blocks(tag, &media_blocks, &bindings, scope, locals, &font)?;
+            self.lower_media_blocks(tag, in_svg, &media_blocks, &bindings, scope, locals, &font)?;
         let id = self.b.node(
             t.node_type as u8,
             parent,
@@ -1384,7 +1374,7 @@ impl Lowerer<'_> {
             &handler_refs,
             surface,
         );
-        if let Some(step) = place.filter(|_| self.source_places.is_some()) {
+        if let Some((step, _)) = place.filter(|_| self.source_places.is_some()) {
             self.b.set_node_place(id, exact_plan::PlaceStepsId(step));
         }
         if !look_rows.is_empty() {
@@ -1438,22 +1428,7 @@ impl Lowerer<'_> {
         );
         // A nested popover supplies its own rows; it is no row of its parent's.
         let menu_row = self.menu_parent.is_some() && menu_parent.is_none();
-        let bar_context = if tag == "header"
-            || expanded.iter().rev().find(|a| a.name == "toolbarPlacement").is_some_and(|a| {
-                matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "bottom" | "window" | "navigation"))
-            })
-        {
-            true
-        } else if matches!(tag.as_str(), "popover" | "dialog")
-            || expanded.iter().any(|a| a.name == "popover")
-            || expanded.iter().rev().find(|a| a.name == "role").is_some_and(|a| {
-                matches!(&a.value, Expr::Str(v, _) if v == "menu")
-            })
-        {
-            false
-        } else {
-            self.bar_context
-        };
+        let bar_context = crate::buttons::bar_context(tag, expanded, self.bar_context);
         Ok(ElementStep {
             id,
             children,

@@ -577,8 +577,21 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         self.source.module_landed(store, token, outcome)
     }
 
+    // A report with a continuation (a body read run on as module work) is
+    // dispatched by token, so its continuation goes out under one of this
+    // executor's, as a delivery's does.
     fn take_reports(&mut self) -> Vec<exact_runner::Report> {
-        self.source.take_reports()
+        let mut reports = self.source.take_reports();
+        for report in &mut reports {
+            if let Some(child) = report.request.continuation.take() {
+                match self.token(Pending::Delivery(child)) {
+                    Ok(token) => report.request.continuation = Some(token),
+                    // With no continuation the host refuses the read, and it fails.
+                    Err(e) => self.logs.push(format!("report {}: {e}", report.token)),
+                }
+            }
+        }
+        reports
     }
 
     fn take_logs(&mut self) -> Vec<String> {
@@ -631,7 +644,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                 let app_grants = self.source.grants().to_owned();
                 let refused =
                     paths.is_none() && self.agent && !native::independent_storage(&payload);
-                if refused && !self.told_agent {
+                let preflight = refused
+                    .then(|| native::read_range_preflight(&grants, &payload))
+                    .flatten();
+                if refused && preflight.is_none() && !self.told_agent {
                     self.told_agent = true;
                     self.logs.push(format!(
                         "storage refused (agent): {}",
@@ -644,6 +660,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                             kind: exact_runner::FailureKind::Aborted,
                             message: "storage source unloaded".into(),
                         };
+                    }
+                    if let Some(outcome) = preflight {
+                        return outcome;
                     }
                     if refused {
                         return native::agent_refusal();

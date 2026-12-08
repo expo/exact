@@ -1,5 +1,6 @@
 //! Desktop input follows the painted presenter's pointer, keyboard and composition paths.
 use super::drop::{Pointed, Press};
+use exact_painted::web_engine;
 use exact_painted::{keys::from_winit, presenter::ime::Target, presenter::PointerKind, Presenter};
 use exact_runner::DataSource;
 use std::cell::Cell;
@@ -22,7 +23,7 @@ pub(super) struct Input {
     buttons: u32,
     /// Whether the drag listener hands the window its whole pointer, each
     /// event with its seat and a button with its serial, which winit's lack,
-    /// so winit's pointer is not heard (Wayland; LLP 1094.000 D13).
+    /// so winit's pointer is not heard (Wayland drags; LLP 1094.000 D13).
     listened: bool,
     /// The seat whose pointer the window follows: the last heard, and while
     /// it holds a button the window heard pressed, the only one heard.
@@ -41,6 +42,8 @@ pub(super) struct Input {
     previous_click: Option<(f64, (f32, f32), u32)>,
     focused: bool,
     occluded: bool,
+    /// Leave winit's IME off on X11, where input methods are not claimed (LLP 1015 §7).
+    pub(super) ime_disabled: bool,
     allowed: Option<Target>,
     session: Option<Target>,
     preedit: Preedit,
@@ -379,6 +382,10 @@ impl Input {
                     // focus and text an input method commits are not identified on this host
                     // (LLP 1123 D6)
                     presenter.person_if(now_ms, !is_synthetic, |presenter| {
+                        // A frame that holds the keyboard takes every key.
+                        if presenter.web_key(&code, &key, down) {
+                            return Ok(());
+                        }
                         if down && code == "Escape" {
                             presenter.pointer_abandoned(now_ms)?;
                         }
@@ -396,7 +403,7 @@ impl Input {
                     })?;
                 }
             }
-            WindowEvent::Ime(event) => self.ime(presenter, event),
+            WindowEvent::Ime(event) if !self.ime_disabled => self.ime(presenter, event),
             _ => {}
         }
         self.update_ime(presenter, window);
@@ -408,6 +415,9 @@ impl Input {
         presenter: &mut Presenter<D>,
         window: &Window,
     ) {
+        if self.ime_disabled {
+            return;
+        }
         let target = presenter.ime_target().filter(|_| self.focused);
         if target != self.allowed {
             presenter.ime_end();
@@ -496,6 +506,7 @@ impl Input {
             return Ok(());
         }
         presenter.set_pointer_kind(PointerKind::Mouse);
+        presenter.web_pointer(web_engine::pointer::MOVE, point.0, point.1, 0, 0);
         // The cursor follows the point even when a handler of the move fails. A move with a
         // button held is the person's drag; a hover is no act (LLP 1123 D6)
         let moved = presenter.person_if(now_ms, self.buttons != 0, |p| {
@@ -540,7 +551,11 @@ impl Input {
             return;
         }
         if let Some((x, y)) = self.pointer {
-            presenter.person(now_ms, |p| p.wheel_at(x, y, dx, dy));
+            presenter.person(now_ms, |p| {
+                if !p.web_wheel(x, y, dx, dy) {
+                    p.wheel_at(x, y, dx, dy);
+                }
+            });
         }
     }
 
@@ -582,9 +597,29 @@ impl Input {
             presenter.pointer_lost(now_ms)?;
             return Ok(());
         }
+        // A press in a frame, and its release, are the frame's: primary,
+        // secondary and middle, as WPE numbers them.
+        let button = match bit {
+            1 => 1,
+            2 => 3,
+            4 => 2,
+            _ => 0,
+        };
+        let clicks = if bit == 1 && down {
+            self.clicks(now_ms, (x, y))
+        } else {
+            1
+        };
+        let kind = if down {
+            web_engine::pointer::DOWN
+        } else {
+            web_engine::pointer::UP
+        };
+        if button != 0 && presenter.web_pointer(kind, x, y, button, clicks) {
+            return Ok(());
+        }
         if bit == 1 {
             if down {
-                let clicks = self.clicks(now_ms, (x, y));
                 presenter.pointer_down_with_clicks(x, y, now_ms, clicks)?;
             } else {
                 presenter.pointer_up(x, y, now_ms)?;

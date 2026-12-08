@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { appCrateName, ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, joinsGpu, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
-import { bakeTarget, HOST_DEV, linuxBinary, linuxBuild, patchLines } from './app.mjs';
+import { bakeTarget, carriesWebView, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, patchLines } from './app.mjs';
 import { ANDROID_TARGET, androidBinary, androidBuild } from './agent-android.mjs';
 import { bakedPlans, linuxPlanBinary, webChanges, webNeeds } from './agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
@@ -118,6 +118,8 @@ test('the Linux build refuses an app with no host, builds only the host it names
     assert.equal(built.status, 0, built.stderr);
     assert.equal(built.stdout.split('\n')[0], host);
     assert.deepEqual([existsSync(host), existsSync(resolve(dir, 'target', HOST_DEV, `${name}-render`))], [true, false]);
+    // A development build can show an iframe its plan does not have yet: the web module is beside a Linux host.
+    assert.equal(existsSync(resolve(dir, 'target', HOST_DEV, 'libexact_web.so')), process.platform === 'linux');
     // Cargo configured to build for a named target writes under that target's directory, where the driver does not read.
     rmSync(resolve(dir, 'target'), { recursive: true });
     write('.cargo/config.toml', `[build]\ntarget = "${bakeTarget('linux')}"\n`);
@@ -125,6 +127,27 @@ test('the Linux build refuses an app with no host, builds only the host it names
     assert.deepEqual([elsewhere.status, elsewhere.stdout, elsewhere.stderr.endsWith(`the Linux build did not make ${host}\n`)], [1, '', true]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
+
+test('the Linux iframe module is Cargo\'s exact_web library for the host\'s target and profile', () => {
+  const app = (hasGpu) => ({ hasGpu, manifest: { gpu: { modules: {} } } });
+  const json = ['--message-format=json-render-diagnostics'], cargo = ['build', '-p', 'exact-linux-web', '--lib', '--profile', HOST_DEV];
+  assert.deepEqual(linuxWebArgs(app(false), HOST_DEV, null, 'linux'), [...cargo, ...json]);
+  for (const target of ['x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-musl'])
+    assert.deepEqual(linuxWebArgs(app(true), HOST_DEV, target, 'linux'), [...cargo, '--target', target, ...json]);
+  // A Linux host built on and for a Mac, which runs headless there, has no web module to build.
+  assert.equal(linuxWebArgs(app(false), HOST_DEV, null, 'darwin'), null);
+  assert.equal(linuxWebArgs(app(true), HOST_DEV, 'aarch64-apple-darwin', 'darwin'), null);
+  assert.equal(linuxWebArgs(app(true), HOST_DEV, 'aarch64-linux-android', 'linux'), null);
+  const artifact = (name, filenames) => JSON.stringify({ reason: 'compiler-artifact', target: { name }, filenames });
+  const stdout = [artifact('serde_json', ['/t/libserde_json.rlib']), 'not json', artifact('exact_web', ['/t/libexact_web.so'])].join('\n');
+  assert.equal(linuxWebProduct(stdout), '/t/libexact_web.so');
+  assert.equal(linuxWebProduct(artifact('serde_json', [])), null);
+  // Left out only where a fixed production plan makes no iframe, as Windows leaves its DLL out.
+  const build = (trust, level, loads) => ({ trust, compat: { inputs: { store: { L: level } } }, graph: { loads } });
+  assert.equal(carriesWebView(build('production', '0', ['canvas'])), false);
+  assert.equal(carriesWebView(build('production', '0', ['web'])), true);
+  assert.equal(carriesWebView({ trust: 'development' }), true);
+});
 
 test('a package GPU module whose targets omit a platform adds nothing to its build', () => {
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-omitted-'));
@@ -408,17 +431,23 @@ test('the shader surface tests run in its generated workspace without SDK depend
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-shader-'));
   const root = resolve(import.meta.dir, '../packages/shader');
   try {
-    const module = { ...JSON.parse(readFileSync(resolve(root, 'exact.json'), 'utf8')).gpu,
-      package: '@exact/shader', name: 'exact-shader', root, surfaces: ['shader'],
-      declarations: { shader: { arity: 5, factory: 'exact_shader::surface' } } };
+    const gpu = JSON.parse(readFileSync(resolve(root, 'exact.json'), 'utf8')).gpu;
+    const module = { ...gpu, package: '@exact/shader', name: 'exact-shader', root, surfaces: ['shader'], declarations: gpu.surfaces };
     const app = { dir, crate: kind => `fixture-${kind}` };
-    const workspace = ensurePackageGpu(app, module);
+    const workspace = ensurePackageGpu(app, module), lib = resolve(workspace, 'src/lib.rs');
+    writeFileSync(lib, readFileSync(lib, 'utf8') + `#[test]
+fn the_generated_registry_takes_a_named_bind() {
+    let mut module = exact_gpu::Module::new(&REGISTRY);
+    let id = module.create_headless("shader").unwrap();
+    assert!(module.bind_json(id, r#"{"src":"assets/a.wgsl"}"#, Some(0.)), "{}", module.take_error());
+}
+`);
     const metadata = spawnSync('cargo', ['metadata', '--locked', '--offline', '--format-version', '1'], { cwd: workspace, encoding: 'utf8' });
     assert.equal(metadata.status, 0, metadata.stderr);
     const packages = JSON.parse(metadata.stdout).packages;
     assert.equal(realpathSync(packages.find(p => p.name === 'exact-shader-uniforms').manifest_path), resolve(root, 'uniforms/Cargo.toml'));
     assert.equal(packages.some(p => SDK_CRATES.has(p.name)), false);
-    const tested = spawnSync('cargo', ['test', '--locked', '--offline', '--tests', '--no-fail-fast', '-p', 'exact-shader'], {
+    const tested = spawnSync('cargo', ['test', '--locked', '--offline', '--tests', '--no-fail-fast', '-p', 'exact-shader', '-p', app.crate('gpu-exact-shader')], {
       cwd: workspace, encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: resolve(import.meta.dir, '../target') },
     });
     assert.equal(tested.status, 0, tested.stdout + tested.stderr);

@@ -274,6 +274,11 @@ pub struct Host<D: DataSource> {
     /// `exact-auth:` requests handed to the page, until it asks (`auth.rs`).
     auth_out: Vec<RequestOut>,
     location: String,
+    /// The Back and Forward deliveries whose input has run since the last
+    /// batch (`own.rs`), for the page's history to settle
+    traversed: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+    /// Router changes taken ahead of the runner's own, in order (`own.rs`)
+    changes: Vec<exact_runner::RouterChange>,
     collections: String,
     /// Head nodes (LLP 1048.003 D1): the page's `<head>`, never an element.
     heads: SortedSet<ViewId>,
@@ -293,9 +298,9 @@ pub struct Host<D: DataSource> {
     canvas2d: canvas2d::Watch,
     /// Which views the page makes `relative` (LLP 1001 §1).
     layers: layers::Layers,
-    /// Each `portal` mover away from its declaration or hidden, and the
-    /// parent the page was last told shows it (`None`: hidden).
-    movers: std::collections::BTreeMap<ViewId, Option<ViewId>>,
+    /// The shown and declaration parents last sent for each displaced
+    /// `portal` mover. A hidden mover has no shown parent.
+    movers: std::collections::BTreeMap<ViewId, (Option<ViewId>, ViewId)>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -319,6 +324,7 @@ impl<D: DataSource> Host<D> {
         let _roles = runner.bind_roles(); // Its own while it opens (LLP 1121 stage 5).
         runner.set_device_links(links.device);
         batch.package_views(runner.plan());
+        batch.hatch_words(runner.plan());
         // @ref LLP 1095 D4 — the theme's reach into the host's own sheet (a
         // new runner's page drops the last one's, glue.js).
         batch.theme(&exact_kernel::style::roles::theme_css());
@@ -346,6 +352,8 @@ impl<D: DataSource> Host<D> {
             parked: SortedMap::new(),
             auth_out: Vec::new(),
             location: launch.into(),
+            traversed: Default::default(),
+            changes: Vec::new(),
             collections: String::new(),
             exclusions: Default::default(),
             textflow: String::new(),
@@ -641,7 +649,7 @@ impl<D: DataSource> Host<D> {
                 Some((env, keyboard)) => self.put_view(env, size, keyboard),
                 None => self
                     .runner
-                    .set_view(size, None, None, None)
+                    .set_view(size, None, None, None, None)
                     .map_err(viewport_error),
             },
             (self.runner.set_preferences(viewport.preferences)).map_err(viewport_error),
@@ -749,6 +757,24 @@ impl<D: DataSource> Host<D> {
         self.told(answer, "changed")
     }
 
+    /// A peer tab changed `localStorage`, or with `window` another frame of
+    /// this tab changed `sessionStorage` (LLP 1018 D2, LLP 1126.001 WP12),
+    /// the `storage` event naming `named` (`None`: the area was cleared).
+    pub fn store_changed(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        window: bool,
+        named: Option<&str>,
+    ) -> String {
+        let scope = if window {
+            exact_plan::PersistScope::Window
+        } else {
+            exact_plan::PersistScope::App
+        };
+        let answer = self.runner.store_changed(snapshot, scope, named);
+        self.told(answer, "store changed")
+    }
+
     /// The viewer's locale and zone, beside the date.
     pub fn set_place(
         &mut self,
@@ -820,7 +846,15 @@ impl<D: DataSource> Host<D> {
         block: &str,
         inline: &str,
     ) -> String {
-        match self.runner.scroll_into_view_at(view, key, block, inline) {
+        let receipt = self.runner.scroll_into_view_at(view, key, block, inline);
+        self.finish_into_view(receipt)
+    }
+
+    fn finish_into_view(
+        &mut self,
+        receipt: Result<exact_kernel::CommitReceipt, RunnerError>,
+    ) -> String {
+        match receipt {
             Ok(receipt) => {
                 let at_ms = self.runner.now_ms();
                 self.batch_for(&[Timed { at_ms, receipt }], None)
@@ -979,10 +1013,18 @@ impl<D: DataSource> Host<D> {
             batch.surface(&s);
         }
         self.canvas_turn(batch);
-        // @ref LLP 1038 D7 — drain once, after all commits in this batch.
-        if let Some(change) = self.runner.take_router_change() {
+        // @ref LLP 1038 D7 — drained after all commits in this batch, each run
+        // of commits a Back or Forward's delivery made apart from the others
+        let taken = std::mem::take(&mut self.changes);
+        for change in taken
+            .into_iter()
+            .chain(std::iter::from_fn(|| self.runner.take_router_change()))
+        {
             self.location = change.url.clone();
             batch.router(&change);
+        }
+        for delivery in std::mem::take(&mut *self.traversed.lock().unwrap()) {
+            batch.traversal_ran(delivery);
         }
         for c in self.runner.take_commands() {
             batch.command(&c.name, &c.args, c.source);
@@ -1422,31 +1464,28 @@ impl<D: DataSource> Host<D> {
         let kernel = self.runner.kernel();
         let parent = |m: ViewId| kernel.node(m).and_then(|n| n.parent);
         let now = (self.runner.declared_parents().into_iter())
-            .map(|(m, _)| (m, parent(m)))
+            .map(|(m, declared)| (m, (parent(m), declared)))
             .collect();
         let told = std::mem::replace(&mut self.movers, now);
         // A mover that came home is in `told` alone.
         let home = (told.keys())
             .filter(|m| !self.movers.contains_key(m) && kernel.node(**m).is_some())
-            .map(|&m| (m, parent(m)));
-        let moved: Vec<(ViewId, Option<ViewId>)> = (self.movers.iter())
-            .map(|(&m, &at)| (m, at))
+            .map(|&m| (m, parent(m), None));
+        let moved: Vec<_> = (self.movers.iter())
+            .filter(|(m, parents)| told.get(m) != Some(*parents))
+            .map(|(&m, &(shown, declared))| (m, shown, Some(declared)))
             .chain(home)
-            .filter(|(m, at)| told.get(m) != Some(at))
             .collect();
         if !moved.is_empty() {
             batch.hold(&moved);
         }
     }
 
-    /// The roots the page holds: every root but a head.
     fn page_roots(&self) -> Vec<ViewId> {
         let mut roots = self.runner.roots();
         roots.retain(|root| !self.heads.contains(root));
         roots
     }
-
-    /// Sends the runner's active `<head>` only when it changes (LLP 1048.003 D1).
     fn emit_head(&mut self, batch: &mut Batch) {
         if !std::mem::take(&mut self.head_dirty) {
             return;

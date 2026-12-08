@@ -1,7 +1,7 @@
 import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
-import { picker, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
-import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
+import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
+import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
 import { send } from "./commit.js";
 import { attach } from "./input.js";
 import { loadOnce } from '../load-once.js';
@@ -294,9 +294,9 @@ export function writeValue(el, value, filtered = host.inputField === el) {
   heldValues.delete(el);
   replaceFieldText(el, value, filtered);
 }
-export function syncMarkup(el) {
+export function syncMarkup(el, ariaDisabledAuthored = false) {
   if (el.exactMarkup) {
-    el.exactMarkup.sync();
+    el.exactMarkup.sync(ariaDisabledAuthored);
     return;
   }
   if (el.exactDecorations) {
@@ -321,6 +321,7 @@ export function syncMarkup(el) {
     install(el, {
       live,
       replace(node) {
+        views.get(id)?.exactDrop?.retire();
         views.get(id)?.exactUnload?.abort();
         views.get(id)?.exactIntersect?.();
         views.set(id, node);
@@ -447,6 +448,9 @@ export function applyProps(el, set, clear, adopting = false) {
   if (set && "data-scrolldocument" in set) {
     scrollDocs.add(el);
   }
+  if (set && "data-hatch" in set && (!host.hatchWords || host.hatchWords.includes(set["data-hatch"]))) {
+    el.$exactHatch = true;
+  }
   let sandboxChanged = false;
   for (const name of clear || []) {
     if (name === "draggable") {
@@ -454,6 +458,7 @@ export function applyProps(el, set, clear, adopting = false) {
       continue;
     }
     if (name === "tabindex") el.exactAuthoredTabIndex = null;
+    if (name === "aria-labelledby") el.exactAuthoredLabelledBy = null;
     if (el instanceof HTMLIFrameElement && name === "src") {
       appFrameSource(el, null);
       iframeLoading.set(el, true);
@@ -464,6 +469,7 @@ export function applyProps(el, set, clear, adopting = false) {
     if (name === "scrollFollowEnd") {
       followScroll(el, false);
     } else if (name === "scrollTop" || name === "scrollLeft") {
+      delete el["$" + name];
       const pending = pendingScrolls.get(el);
       if (pending) {
         delete pending[name];
@@ -498,6 +504,8 @@ export function applyProps(el, set, clear, adopting = false) {
     } else if (name === "inert") {
       el.authoredInert = false;
       el.inert = false;
+    } else if (name === "href" && htmlAnchor(el)) {
+      writeLinkHref(el, null);
     } else {
       el.removeAttribute(name);
     }
@@ -520,6 +528,7 @@ export function applyProps(el, set, clear, adopting = false) {
       continue;
     }
     if (name === "tabindex") el.exactAuthoredTabIndex = value;
+    if (name === "aria-labelledby") el.exactAuthoredLabelledBy = value;
     if (el instanceof HTMLIFrameElement && name === "sandbox" && el.getAttribute("sandbox") !== value) {
       sandboxChanged = true;
     }
@@ -634,7 +643,10 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       // kept: the sandbox decides a `data:` one
       if (navigates(el, name) && !(name === "src" ? frameURL(value, "sandbox" in set ? set.sandbox : el.getAttribute("sandbox")) : navigableURL(value))) {
+        if (name === "href" && htmlAnchor(el)) writeLinkHref(el, null);
         refuseURL(el, name, value);
+      } else if (name === "href" && htmlAnchor(el)) {
+        writeLinkHref(el, value, v);
       } else if (!same && v !== null) {
         el.setAttribute(name, v);
       }
@@ -660,10 +672,18 @@ export function applyProps(el, set, clear, adopting = false) {
   if (set && "value" in set || clear?.includes("value")) {
     settleValue(el);
   }
-  syncMarkup(el);
+  syncMarkup(el, Boolean(set && "aria-disabled" in set || clear?.includes("aria-disabled")));
   // a valued control shows its committed value when it changes, not another prop (LLP 1069.001 D4, amended)
   if (set && ("viewportFit" in set || "interactiveWidget" in set) || clear?.some((n) => n === "viewportFit" || n === "interactiveWidget")) {
     syncViewportFit();
+  }
+  if (set && ("data-dropaccept" in set || "data-dropreject" in set || "data-springload" in set)
+    || clear?.some((n) => n === "data-dropaccept" || n === "data-dropreject" || n === "data-springload")) {
+    if (globalThis.exact?.documents?.refreshDrag) globalThis.exact.documents.refreshDrag(el);
+    else {
+      (el.ownerDocument ?? globalThis.document)?.[Symbol.for("exact.earlyDragState")]?.owe?.(true);
+      if (set && set["data-springload"] && set["data-springload"] !== "false") documentsGlue().then(() => globalThis.exact.documents.refreshDrag(el));
+    }
   }
   if (set && "data-exact-wakelock" in set && !host.wakeLock) {
     holdWake();

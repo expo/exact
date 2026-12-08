@@ -360,7 +360,7 @@ pub fn linked() -> Linked {
 pub(crate) fn link_for_tests() {
     link(Linked {
         motion: Some(crate::motion::springs),
-        collections: Some(&exact_runner::LISTS),
+        collections: Some(&exact_runner::BROWSER_LISTS),
         drag: true,
         surface_answer: exact_runner::RunnerLinks::ALL.surface_answer,
         canvas: exact_runner::RunnerLinks::ALL.canvas,
@@ -401,6 +401,30 @@ pub(crate) fn admit(plan: &exact_plan::Plan) -> Result<(), HostError> {
 #[cfg(test)]
 mod tests {
     use crate::{Host, HostError};
+
+    #[test]
+    fn a_computed_press_transition_boots_with_core_links() {
+        let plan = contract::compile(
+            r#"component App
+  state fast = true
+  action toggle
+    fast = !fast
+  view
+    button press=toggle
+      :active
+        translate = "0px 5px"
+        transition = (fast ? "translate 60ms" : "translate 90ms")
+      text "Press"
+"#,
+        )
+        .unwrap();
+        let uses = exact_runner::uses(&plan);
+        assert!(uses.has(exact_runner::Capability::Transitions));
+        crate::link(crate::Linked::CORE);
+        let (_, batch) = Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+        assert!(batch.contains("--exact-press-timing-in"), "{batch}");
+        assert!(!uses.has(exact_runner::Capability::Motion));
+    }
 
     #[test]
     fn decoration_shadows_are_refused_when_unlinked_and_emitted_when_linked() {
@@ -565,5 +589,56 @@ mod tests {
         let time = contract::compile("component A\n  view\n    text formatTime(0, 0, \"short\")\n")
             .unwrap();
         assert!(Host::boot(&time.encode(), (), Default::default(), "/").is_ok());
+    }
+
+    #[test]
+    fn document_and_element_scroll_by_boot_under_core_links_and_emit_command_ops() {
+        crate::link(crate::Linked::CORE);
+        let plan = contract::compile(
+            r#"component A
+  state divisor = 0
+  action doc
+    scrollBy(0, 200)
+  action nonFinite
+    scrollBy(1 / divisor, 0 / divisor)
+  action elem
+    scrollBy("port", 0, 80)
+  view
+    column
+      button "Doc" press=doc testId="doc"
+      button "NonFinite" press=nonFinite testId="nf"
+      button "Elem" press=elem testId="elem"
+      scroll id="port" height=100
+        text "inner"
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (mut host, _) = Host::boot(&plan, (), Default::default(), "/").unwrap();
+        let view = |host: &Host<()>, test_id: &str| {
+            let k = host.runner().kernel();
+            k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+        };
+        for (test_id, expected_args) in [
+            ("doc", serde_json::json!([0, 200])),
+            ("nf", serde_json::json!([null, null])),
+            ("elem", serde_json::json!(["port", 0, 80])),
+        ] {
+            let id = view(&host, test_id);
+            let batch: serde_json::Value =
+                serde_json::from_str(&host.dispatch(id, exact_runner::Event::Press)).unwrap();
+            assert_eq!(
+                batch["error"],
+                serde_json::Value::Null,
+                "{test_id}: {batch}"
+            );
+            let cmd = batch["ops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["op"] == "command" && op["name"] == "scrollBy")
+                .unwrap_or_else(|| panic!("{test_id}: missing scrollBy command in {batch}"));
+            assert_eq!(cmd["args"], expected_args, "{test_id}: {batch}");
+        }
     }
 }

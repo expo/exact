@@ -11,7 +11,7 @@ settlement that fails — leaves the configuration exactly as it was. A
 failure while rendering poisons the configuration: it keeps its state and
 refuses every later event (the runner's `poison`).
 -/
-import Contract.Settle
+import Contract.Render
 
 namespace Contract
 
@@ -87,344 +87,6 @@ def exec : Nat → Env → Locals → List Stmt → Effects → Result Effects
         let fx ← exec fuel env ((ad.params.map (·.1)).zip vs).reverse ad.body fx
         exec fuel env ls rest fx
 
-/-! ## A child's requests (LLP 1035.005.004) -/
-
-/-- The name an instance keeps a request's arguments under, beside its
-value: absent while the request is idle (D2). No authored name has an `@`. -/
-def ownedArgs (x : String) : String := x ++ "@args"
-
-/-- Set `x` in an instance's slots, adding it when absent. -/
-def putSlot (s : List (String × Value)) (x : String) (v : Value) : List (String × Value) :=
-  if (lookup x s).isSome then s.map (fun (y, w) => if x == y then (y, v) else (y, w)) else s ++ [(x, v)]
-
-/-- Whether `x` is a child's resource, one each instance owns. -/
-def isOwned (p : Program) (x : String) : Bool :=
-  p.resources.any fun r => r.name == x && r.owner.isSome
-
-/-- An environment in an instance's rows: each request its rows' instances
-own reads as a resource, holding its value where its type admits it,
-current unless idle. -/
-def Env.withOwned (env : Env) : Env :=
-  let own := env.rows.filter fun (x, v) =>
-    env.prog.resources.any fun r => r.name == x && r.owner.isSome && conforms env.prog v r.ty
-  { env with
-    resources := own ++ env.resources,
-    idle := (own.filter fun (x, _) => (lookup (ownedArgs x) env.rows).isNone).map (·.1) ++
-      env.idle.filter fun x => !isOwned env.prog x }
-
-@[simp] theorem Env.withOwned_prog (env : Env) : env.withOwned.prog = env.prog := rfl
-@[simp] theorem Env.withOwned_slots (env : Env) : env.withOwned.slots = env.slots := rfl
-@[simp] theorem Env.withOwned_derives (env : Env) : env.withOwned.derives = env.derives := rfl
-@[simp] theorem Env.withOwned_rows (env : Env) : env.withOwned.rows = env.rows := rfl
-@[simp] theorem Env.withOwned_now (env : Env) : env.withOwned.now = env.now := rfl
-
-/-- The requests an arm instance owns, settled in its scope (D2): each
-child resource whose owner is the arm, in declaration order, its `when`
-and arguments read with the instance's slots and locals. A request keeps
-its value while its arguments are those the value answers; one asked anew
-asks the oracle, whose every answer is synchronous; a closed `when` keeps
-the value (its placeholder before any), idle, with no arguments, so the
-render that opens it asks again. Passes repeat while a request changes, so
-one whose arguments read another's answer asks on that answer.
-
-Its slots are kept only where each holds a value its slot type admits (a
-request's name is no state's, so any), as `armSlots` checks a fresh slot.
-An evaluation that fails, as a gate or argument reading a pending root
-resource, refuses the render: the semantics models every owned answer as
-synchronous (D2), and nothing here waits. -/
-def settleOwned (fuel : Nat) (o : Oracle) (env : Env) (ls : Locals) (owner : Nat × Nat)
-    (slots : List (String × Value)) : Result (List (String × Value)) :=
-  let rs := env.prog.resources.filter (·.owner == Option.some owner)
-  let rec go : Nat → List (String × Value) → Result (List (String × Value))
-    | 0, _ => .error (.refused "an instance's requests did not settle")
-    | n + 1, slots => do
-      let mut s := slots
-      let mut changed := false
-      for r in rs do
-        let env' := ({ env with rows := s ++ env.rows } : Env).withOwned
-        let isOpen ← match r.gate with
-          | .none => pure true
-          | .some g => do pure ((← eval fuel env' false ls g) matches .bool true)
-        if !isOpen then
-          let v := (lookup r.name s).getD (placeholderValue env.prog r)
-          if !conforms env.prog v r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
-          if (lookup r.name s).isNone || (lookup (ownedArgs r.name) s).isSome then changed := true
-          s := (putSlot s r.name v).filter (·.1 != ownedArgs r.name)
-        else
-          let args ← evalList fuel env' false ls r.args
-          let kept := match lookup r.name s, lookup (ownedArgs r.name) s with
-            | .some _, .some (.list old) => argsEq old args
-            | _, _ => false
-          if !kept then
-            let v ← o.ask r.source args r.name
-            if !conforms env.prog v r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
-            s := putSlot (putSlot s r.name v) (ownedArgs r.name) (.list args)
-            changed := true
-      if !changed then return s
-      go n s
-  match go (rs.length + 2) slots with
-  | .ok s =>
-    if s.all fun (x, v) => conforms env.prog v (slotTy env.prog x) then .ok s
-    else .error (.refused "an instance's request in a slot of another type")
-  | .error (.unsupported m) => .error (.unsupported m)
-  | .error (.refused m) => .error (.refused m)
-  | .error _ => .error (.refused "an instance's request did not evaluate")
-
-/-! ## Rendering -/
-
-/-- A row's identity: the `each` it belongs to, its key (a string, a
-finite number with `-0` read as `0`, or a bool; anything else fails the
-render, as the runner's `key_text` does), and how many
-earlier rows of that list had the same key (the runner's `dup`). A row in
-a nested `each` is named by its path from the outermost. -/
-abbrev RowId := List (Nat × Value × Nat)
-
-/-- The binder values the render chose for one live region instance. -/
-structure RowFrame where
-  item : Option Value := .none
-  index : Option Nat := .none
-  bound : Option Value := .none
-  deriving Repr, Inhabited
-
-/-- Each live row's slots. The renderer also adds empty marker rows after
-an instance to retain its item, index, or match binding. Their tag is
-outside the program's region tags, so they cannot name an authored row. -/
-abbrev RowStore := List (RowId × List (String × Value))
-
-def RowStore.find (rs : RowStore) (id : RowId) : Option (List (String × Value)) :=
-  (rs.find? fun (i, _) => i.length == id.length &&
-    (i.zip id).all fun ((t, k, d), (t', k', d')) => t == t' && d == d' && Value.same k k').map (·.2)
-
-def regionTags : List Node → List Nat
-  | [] => []
-  | .element _ _ _ _ children :: rest => regionTags children ++ regionTags rest
-  | .when tag _ thn els :: rest => tag :: (regionTags thn ++ regionTags els ++ regionTags rest)
-  | .matchN tag _ _ someNodes noneNodes :: rest =>
-    tag :: (regionTags someNodes ++ regionTags noneNodes ++ regionTags rest)
-  | .each tag _ _ _ _ body :: rest => tag :: (regionTags body ++ regionTags rest)
-
-/-- A tag no authored region has. It distinguishes render-owned frame
-markers from live instance rows without changing the row-store type. -/
-def instanceMarkerTag (p : Program) : Nat :=
-  (regionTags p.view).foldl max 0 + 1
-
-def frameMarkerIds (p : Program) (id : RowId) (frame : RowFrame) : List RowId :=
-  let marker (kind : Nat) (value : Value) : RowId :=
-    id ++ [(instanceMarkerTag p, value, kind)]
-  (frame.item.map (marker 0)).toList ++
-    (frame.index.map (fun i => marker 1 (.num (F64.ofNat i)))).toList ++
-    (frame.bound.map (marker 2)).toList
-
-def frameMarkers (p : Program) (id : RowId) (frame : RowFrame) : RowStore :=
-  (frameMarkerIds p id frame).map fun marker => (marker, [])
-
-def recordInstance (p : Program) (live : RowStore) (id : RowId)
-    (slots : List (String × Value)) (frame : RowFrame) : RowStore :=
-  live ++ [(id, slots)] ++ frameMarkers p id frame
-
-/-- A rendered element: what the view shows and what a host can address. -/
-structure VNode where
-  tag : String
-  testId : Option String
-  /-- The first positional argument, displayed: a `text`'s text. -/
-  text : Option String
-  /-- (event, action, curried arguments): the arguments are evaluated when
-  the event arrives, in the element's scope (`locals`, `rows`) against the
-  configuration then — the same state the element was rendered from, but
-  the clock may have moved since (`performanceNow()`). -/
-  handlers : List (String × String × List Expr)
-  /-- The names bound where the element stands. -/
-  locals : Locals
-  /-- The form control it is, when not a text field (`select`, or an
-  `input` whose literal `type` is `checkbox`, `radio`, `range`, `date`, …): its
-  payloads follow HTML's rules, which the semantics leaves out. -/
-  control : Option String := .none
-  /-- A synthetic group around a virtualized list's data region: the
-  observation omits those rows and retains authored fixed children. -/
-  windowed : Bool := false
-  navigation : TabInfo := {}
-  /-- The rows this element stands in, innermost first. -/
-  rows : List RowId
-  children : List VNode
-  deriving Inhabited
-
-structure RenderCx where
-  env : Env
-  store : RowStore
-  rows : List RowId := []
-  tabs : TabCx := {}
-  /-- What the instances' requests ask (LLP 1035.005.004 D2). -/
-  oracle : Oracle := {}
-  enterFrame : RowFrame := {}
-
-/-- An element's text: the first positional argument, displayed, of a tag
-whose positional is its text (`text`, `tspan`, `option`). -/
-def elementText (fuel : Nat) (env : Env) (ls : Locals) (tag : String) (pos : List Expr) :
-    Result (Option String) :=
-  match pos with
-  | e :: _ =>
-    if tag == "text" || tag == "tspan" || tag == "option" then do
-      match ← unsetRefused (eval fuel env false ls e) with
-      | .some v => pure (Option.some (← v.display))
-      | .none => pure Option.none
-    else pure Option.none
-  | [] => pure Option.none
-
-/-- An element's `testId`, displayed. -/
-def elementTestId (fuel : Nat) (env : Env) (ls : Locals) (props : List (String × Expr)) :
-    Result (Option String) :=
-  match lookupField "testId" props with
-  | .some e => do
-    match ← unsetRefused (eval fuel env false ls e) with
-    | .some v => pure (Option.some (← v.display))
-    | .none => pure Option.none
-  | .none => pure Option.none
-
-/-- The form control an element is, when not a text field. -/
-def elementControl (tag : String) (props : List (String × Expr)) : Option String :=
-  if tag == "select" then Option.some "select"
-  else if tag == "input" then
-    match lookupField "type" props with
-    | .some (.str t) =>
-      if ["checkbox", "radio", "file", "range", "date", "time", "datetime-local"].contains t.toLower
-      then Option.some t else Option.none
-    | _ => Option.none
-  else Option.none
-
-/-- The navigation fact that decides whether an element's children render. -/
-def elementNavigation (fuel : Nat) (env : Env) (ls : Locals) (tabs : TabCx)
-    (props : List (String × Expr)) : Result TabInfo := do
-  let values ← (tabProps props).mapM fun (name, e) => do
-    pure (name, ← unsetRefused (eval fuel env false ls e))
-  pure (tabs.element props (values.filterMap fun (n, v) => v.map (n, ·)))
-
-def TabInfo.rendersChildren (navigation : TabInfo) : Bool := navigation.opened
-
-/-- Render a view. Returns the elements and the rows that are live after
-it (their slots, kept from `store` or initialized now). -/
-def render : Nat → RenderCx → Locals → List Node → RowStore → Result (List VNode × RowStore)
-  | 0, _, _, _, _ => .error outOfFuel
-  | _ + 1, _, _, [], live => .ok ([], live)
-  | fuel + 1, cx, ls, n :: rest, live => do
-    let (here, live) ← (match n with
-      | .element tag pos props hs children => do
-        let text ← elementText fuel cx.env ls tag pos
-        let testId ← elementTestId fuel cx.env ls props
-        let navigation ← elementNavigation fuel cx.env ls cx.tabs props
-        let windowed := tag == "list" && ((lookupField "virtualized" props).map tabLiteral matches .some (.bool true))
-        -- Only the direct data region is hidden from observation and tab discovery.
-        let children := if windowed then children.map (fun child => match child with
-          | .each .. => .element "#window" [] [] [] [child]
-          | _ => child) else children
-        let (kids, live) ← (if navigation.rendersChildren then
-          render fuel { cx with tabs := cx.tabs.children props } ls children live
-          else pure ([], live))
-        pure ([{ tag, testId, text, handlers := hs, locals := ls, rows := cx.rows,
-                 control := elementControl tag props,
-                 windowed := tag == "#window",
-                 navigation, children := kids : VNode }], live)
-      | .when tag c thn els => do
-        match ← eval fuel cx.env false ls c with
-        | .bool true => renderArm fuel { cx with enterFrame := {} } ls tag 0 thn live
-        | .bool false => renderArm fuel { cx with enterFrame := {} } ls tag 1 els live
-        | _ => .error (.type "`when` on a value that is not a bool")
-      | .matchN tag s x sm nn => do
-        match ← eval fuel cx.env false ls s with
-        | .some v =>
-          renderArm fuel { cx with enterFrame := { bound := some v } } ((x, v) :: ls) tag 0 sm live
-        | .none => renderArm fuel { cx with enterFrame := {} } ls tag 1 nn live
-        | _ => .error (.type "`match` on a value that is not an option")
-      | .each tag x ix list key body => do
-        let items ← (← eval fuel cx.env false ls list).asList
-        renderRows fuel cx ls tag x ix key body items 0 [] live : Result (List VNode × RowStore))
-    let (more, live) ← render fuel { cx with tabs := cx.tabs.next } ls rest live
-    pure (here ++ more, live)
-where
-  /-- The slots an arm instance owns: kept from `store`, or initialized in
-  the arm's scope now (an initializer may read the item or binding). -/
-  armSlots : Nat → RenderCx → Locals → RowId → Nat × Nat → Result (List (String × Value))
-    | fuel, cx, ls, id, owner =>
-      match cx.store.find id with
-      | .some s => .ok s
-      | .none => do
-        let mut s : List (String × Value) := []
-        for st in cx.env.prog.states do
-          if st.owner == Option.some owner then
-            let env := { cx.env with rows := s ++ cx.env.rows }
-            let v ← eval fuel env false ls st.init
-            if !conforms cx.env.prog v st.ty then
-              throw (unfit (typed cx.env.prog v st.ty)
-                s!"slot `{st.name}` initialized with a number that is not finite"
-                s!"slot `{st.name}` initialized with a value of the wrong type")
-            s := s ++ [(st.name, v)]
-        -- A child's mutation holds no answer until the instance sends it
-        -- (its slot type, `option`, admits `none`: its name is no state's).
-        for m in cx.env.prog.mutations do
-          if m.owner == Option.some owner && conforms cx.env.prog Value.none (slotTy cx.env.prog m.name) then
-            s := s ++ [(m.name, Value.none)]
-        pure s
-  /-- A `when` or `match` arm: an instance of its own, named by the arm. -/
-  renderArm : Nat → RenderCx → Locals → Nat → Nat → List Node → RowStore →
-      Result (List VNode × RowStore)
-    | 0, _, _, _, _, _, _ => .error outOfFuel
-    | fuel + 1, cx, ls, tag, arm, body, live => do
-      let id : RowId := (cx.rows.head?.getD []) ++ [(tag, Value.num (F64.ofNat arm), 0)]
-      let slots ← armSlots fuel cx ls id (tag, arm)
-      let slots ← settleOwned fuel cx.oracle cx.env ls (tag, arm) slots
-      let cx' : RenderCx := { cx with
-        env := Env.withOwned { cx.env with rows := slots ++ cx.env.rows }, rows := id :: cx.rows,
-        tabs := cx.tabs.enter (.num (F64.ofNat arm)), enterFrame := {} }
-      render fuel cx' ls body (recordInstance cx.env.prog live id slots cx.enterFrame)
-  /-- The rows of an `each`, in list order. `seen` holds the keys of the
-  rows before this one, for `dup`. -/
-  renderRows : Nat → RenderCx → Locals → Nat → String → Option String → Expr → List Node →
-      List Value → Nat → List Value → RowStore → Result (List VNode × RowStore)
-    | 0, _, _, _, _, _, _, _, _, _, _, _ => .error outOfFuel
-    | _ + 1, _, _, _, _, _, _, _, [], _, _, live => .ok ([], live)
-    | fuel + 1, cx, ls, tag, x, ix, key, body, item :: items, i, seen, live => do
-      let ls' := (x, item) :: ls
-      let ls' := match ix with
-        | .some n => (n, Value.num (F64.ofNat i)) :: ls'
-        | .none => ls'
-      let k ← rowKey (← eval fuel cx.env false ls' key)
-      let dup := (seen.filter (Value.same k ·)).length
-      let id : RowId := (cx.rows.head?.getD []) ++ [(tag, k, dup)]
-      -- The row's slots: kept, or initialized from their initializers in
-      -- the row's own scope (an initializer may read the item).
-      let slots ← armSlots fuel cx ls' id (tag, 0)
-      let slots ← settleOwned fuel cx.oracle cx.env ls' (tag, 0) slots
-      let cx' : RenderCx := { cx with
-        env := Env.withOwned { cx.env with rows := slots ++ cx.env.rows },
-        rows := id :: cx.rows, tabs := cx.tabs.enter k dup, enterFrame := {} }
-      let frame : RowFrame := { item := some item, index := some i }
-      let (vs, live) ← render fuel cx' ls' body
-        (recordInstance cx.env.prog live id slots frame)
-      let (more, live) ← renderRows fuel cx ls tag x ix key body items (i + 1) (seen ++ [k]) live
-      pure (vs ++ more, live)
-
-/-- The selection sees the instance tree, without virtualized rows. -/
-def tabIndex : List VNode → Tabs.Index
-  | [] => []
-  | n@{ children, .. } :: rest => n.navigation ::
-      ((if n.windowed then [] else tabIndex children) ++ tabIndex rest)
-
-/-- The tab context from which render and validation traverse a configuration. -/
-def renderTabContext (o : Oracle) (view : List VNode) : TabCx :=
-  { opened := Tabs.visited (tabIndex view), every := o.everyTab }
-
-/-- Render empty waiting panels, then open the ones selection requires.
-Each pass retains the preceding pass's initialized slots. The bound only
-limits a render that keeps discovering more nested panels. -/
-def renderTabs : Nat → RenderCx → Result (List VNode × RowStore)
-  | 0, _ => .error outOfFuel
-  | n + 1, cx => do
-    let (view, live) ← render fuel cx [] cx.env.prog.view []
-    let opened := Tabs.toOpen (tabIndex view)
-    if opened.isEmpty then pure (view, live) else
-      renderTabs n { cx with
-        store := live,
-        tabs := { cx.tabs with opened := Tabs.visited (tabIndex view) ++ opened } }
-
 /-! ## Configurations and steps -/
 
 /-- A frame task's `k`th virtual frame after `base`: `base + k·1000/60`,
@@ -452,6 +114,7 @@ host does not present frames, as in a differential run): it is due at
 structure TaskState where
   next : F64 := F64.posInf
   nominal : F64 := 0
+  interval : F64 := 0
   base : F64 := 0
   k : Nat := 1
   armed : Bool := false
@@ -469,6 +132,8 @@ structure Timer where
   nominal : F64 := 0
   maxMs : Nat := 0
   interval : F64
+  /-- Computed `after` delay expression, read when the task arms or re-arms (LLP 1092 D8). -/
+  delay : Option Expr := .none
   once : Bool
   next : F64
   frame : Bool := false
@@ -494,16 +159,17 @@ def Timer.tick (tm : Timer) : Timer :=
   else { tm with next := tm.next + tm.interval }
 
 def Timer.state (tm : Timer) : TaskState :=
-  ⟨tm.next, tm.nominal, tm.base, tm.k, tm.armed, tm.armedKey⟩
+  ⟨tm.next, tm.nominal, tm.interval, tm.base, tm.k, tm.armed, tm.armedKey⟩
 
 def Timer.withState (tm : Timer) (s : TaskState) : Timer :=
-  { tm with next := s.next, nominal := s.nominal, base := s.base, k := s.k,
-            armed := s.armed, armedKey := s.armedKey }
+  { tm with next := s.next, nominal := s.nominal, interval := s.interval,
+            base := s.base, k := s.k, armed := s.armed, armedKey := s.armedKey }
 
 theorem Timer.tick_fields (tm : Timer) :
-    tm.tick.action = tm.action ∧ tm.tick.gate = tm.gate ∧ tm.tick.key = tm.key ∧ tm.tick.owner = tm.owner := by
+    tm.tick.action = tm.action ∧ tm.tick.gate = tm.gate ∧ tm.tick.key = tm.key ∧
+      tm.tick.owner = tm.owner ∧ tm.tick.delay = tm.delay := by
   unfold Timer.tick
-  split <;> (try split) <;> (try split) <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  split <;> (try split) <;> (try split) <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Execution time, then idle priority, nominal time and declaration order. -/
 def Timer.precedes (tm b : Timer) : Bool :=
@@ -518,7 +184,9 @@ def Timer.selectInstance (tm : Timer) (instances : List (RowId × TaskState)) : 
   let picked := instances.foldl (fun best item => match best with
     | .none => some item
     | .some (_, s) => if (tm.withState item.2).precedes (tm.withState s) then some item else best) none
-  let next := tm.withState (picked.map (·.2) |>.getD {})
+  let next := match picked with
+    | .some (_, s) => tm.withState s
+    | .none => tm.withState { interval := if tm.delay.isSome then 0 else tm.interval }
   { next with instances, selected := picked.map (·.1) }
 
 def Timer.fired (tm : Timer) : Timer :=
@@ -528,9 +196,13 @@ def Timer.fired (tm : Timer) : Timer :=
       (id, if tm.selected.any (fun selected => (RowStore.find [(id, [])] selected).isSome) then fired.state else state))
 
 theorem Timer.fired_fields (tm : Timer) :
-    tm.fired.action = tm.action ∧ tm.fired.gate = tm.gate ∧ tm.fired.key = tm.key ∧ tm.fired.owner = tm.owner := by
+    tm.fired.action = tm.action ∧ tm.fired.gate = tm.gate ∧ tm.fired.key = tm.key ∧
+      tm.fired.owner = tm.owner ∧ tm.fired.delay = tm.delay := by
   unfold Timer.fired
-  split <;> exact tm.tick_fields
+  split
+  · exact tm.tick_fields
+  · simp only [Timer.selectInstance]
+    split <;> exact tm.tick_fields
 
 /-- What a refused queued send saw: the slots, and the derives and
 resources settled against them (LLP 1092 D3). -/
@@ -541,6 +213,10 @@ def RowId.same (i id : RowId) : Bool :=
   i.length == id.length &&
     (i.zip id).all fun ((t, k, d), (t', k', d')) => t == t' && d == d' && Value.same k k'
 
+structure ArmedThen where
+  due : F64
+  reply : Option Value
+
 /-- The runner's row for one instance's sends to one child's mutation
 (LLP 1035.005.004 D6): made at the instance's first send, after the
 declared mutations' rows, in the order made. It holds the mutation, the
@@ -550,7 +226,7 @@ mutation takes it (the runner's `send_row`). -/
 structure SendRow where
   mutation : String
   inst : Option RowId
-  due : F64 := F64.posInf
+  armed : Option ArmedThen := .none
   deriving Inhabited
 
 structure Config where
@@ -565,7 +241,7 @@ structure Config where
   commands : List (String × List Value) := []
   /-- The `then`s armed: each mutation answered in a commit that stood,
   whose `then` runs at the next clock advance, due at the commit's time. -/
-  armed : List (String × F64) := []
+  armed : List (String × ArmedThen) := []
   /-- The sends that wait their turn, oldest first: each a `queue`
   mutation, its source and its send-time arguments (LLP 1092 D2). -/
   queued : List (String × String × List Value) := []
@@ -577,6 +253,9 @@ structure Config where
   nexts : List (String × F64) := []
   /-- The rows of instances' sends to children's mutations. -/
   sendRows : List SendRow := []
+  /-- Persisted root states absent from the launch store that have not left
+  their boot value (LLP 1018 D2). -/
+  persistedRest : List (String × Value) := []
   deriving Inhabited
 
 /-- A step's outcome, as a host sees it. -/
@@ -657,15 +336,23 @@ def routerValid (p : Program) (slots : List (String × Value)) : Bool :=
     | .some v => (Route.routerOf p.routes v).isSome
     | .none => true
 
-/-- Arm the `then` of each mutation a commit at `now` sent into (the
-runner's `arm_then`: every answer here is synchronous, so every send
-landed); arming again moves the due time. -/
-def armThens (p : Program) (armed : List (String × F64))
-    (sends : List (String × String × List Value)) (now : F64) : List (String × F64) :=
-  sends.foldl (fun armed (m, _, _) =>
-    if (p.mutations.find? (·.name == m)).any (·.andThen.isSome) then
-      armed.filter (·.1 != m) ++ [(m, now)]
-    else armed) armed
+/-- The reply belongs to the continuation that its admission arms. -/
+def armThen (p : Program) (m : String) (v : Value) (now : F64) : Option ArmedThen := do
+  let md ← p.mutations.find? (·.name == m)
+  let a ← md.andThen
+  let takesReply := (p.actions.find? (·.name == a)).any (·.params.length == md.thenArgs.length + 1)
+  pure ⟨now, if takesReply then some v else none⟩
+
+/-- Replies admitted in one commit arm one continuation per mutation. -/
+def armThens (p : Program) (armed : List (String × ArmedThen))
+    (answers : List (String × Value)) (now : F64) : List (String × ArmedThen) :=
+  answers.foldl (fun armed (m, v) =>
+    match armThen p m v now with
+    | .some th => armed.filter (·.1 != m) ++ [(m, th)]
+    | .none => armed) armed
+
+def armedReply (armed : List (String × ArmedThen)) (m : String) : Option Value :=
+  (armed.find? (·.1 == m)).bind (·.2.reply)
 
 /-! ## A child's sends (LLP 1035.005.004 D6) -/
 
@@ -696,25 +383,28 @@ of theirs is armed, and their `then` does not run. -/
 def letGo (rs : List SendRow) (live : RowStore) : List SendRow :=
   rs.map fun r =>
     match r.inst with
-    | .some id => if (live.find id).isSome then r else { r with inst := .none, due := F64.posInf }
+    | .some id => if (live.find id).isSome then r else { r with inst := .none, armed := .none }
     | .none => r
 
 /-- After a commit at `now` that stood and rendered `live`: each send to a
 child's mutation (with the instance it went to) takes its row and arms its
 `then` (every answer here lands at once); then the rows of instances the
 render destroyed are let go. -/
-def landSends (p : Program) (rs : List SendRow) (sent : List (String × RowId)) (now : F64)
+def landSends (p : Program) (rs : List SendRow) (sent : List (String × RowId × Value)) (now : F64)
     (live : RowStore) : List SendRow :=
-  let rs := sent.foldl (fun rs (m, id) =>
+  let rs := sent.foldl (fun rs (m, id, v) =>
     let (rs, i) := sendRow rs m id
-    if (p.mutations.find? (·.name == m)).any (·.andThen.isSome) then
-      rs.mapIdx fun j r => if j == i then { r with due := now } else r
-    else rs) rs
+    rs.mapIdx fun j r => if j == i then { r with armed := armThen p m v now } else r) rs
   letGo rs live
 
 /-- Row `i`'s `then`, no longer armed. -/
 def disarm (rs : List SendRow) (i : Nat) : List SendRow :=
-  rs.mapIdx fun j r => if j == i then { r with due := F64.posInf } else r
+  rs.mapIdx fun j r => if j == i then { r with armed := .none } else r
+
+def ownedReply (rs : List SendRow) (i : Nat) : Option Value := do
+  let row ← rs[i]?
+  let th ← row.armed
+  th.reply
 
 /-! ## Gated tasks and queued sends (LLP 1092) -/
 
@@ -738,6 +428,15 @@ no key refuses (the runner's `TaskKey`). -/
 def gateKey (env : Env) (ls : Locals := []) : Option Expr → Result (Option Value)
   | .none => .ok .none
   | .some k => eval fuel env false ls k >>= fun v => rowKey v >>= fun kv => .ok (.some kv)
+
+/-- A computed `after` delay (LLP 1092 D8): evaluated when the task arms or
+re-arms, and accepted only when it is a finite whole number in `[1, 4294967295]`. -/
+def gateDelay (env : Env) (ls : Locals := []) (d : Expr) : Result F64 :=
+  eval fuel env false ls d >>= fun
+    | .num ms =>
+      if validDelayMs ms then .ok ms
+      else .error (.refused "a task's delay must be a whole number of milliseconds from 1 to 4294967295")
+    | _ => .error (.refused "a task's delay must be a whole number of milliseconds from 1 to 4294967295")
 
 /-- Where instance `id`'s elements were rendered: their locals and rows in
 force. -/
@@ -807,28 +506,38 @@ def gateTimer (env : Env) (tm : Timer) (ls : Locals := []) : Result Timer :=
     gateOn env ls g >>= fun on =>
     if !on then .ok { tm with armed := false, armedKey := .none, next := F64.posInf } else
     gateKey env ls k >>= fun key =>
-    .ok (if tm.armed && keySame key tm.armedKey then tm
-      else if tm.frame then
-        { tm with armed := true, armedKey := key, base := env.now, k := 1,
-                  next := virtualFrame env.now 1 }
-      else { tm with armed := true, armedKey := key, nominal := env.now + tm.interval, next := (if tm.waitKind == 1 then frameAtOrAfter (env.now + tm.interval) else env.now + tm.interval) })
+    if tm.armed && keySame key tm.armedKey then .ok tm
+    else if tm.frame then
+      .ok { tm with armed := true, armedKey := key, base := env.now, k := 1,
+                    next := virtualFrame env.now 1 }
+    else
+      (match tm.delay with
+        | .some d => gateDelay env ls d
+        | .none => .ok tm.interval) >>= fun ms =>
+      let due := env.now + ms
+      .ok { tm with armed := true, armedKey := key, interval := ms, nominal := due,
+                    next := if tm.waitKind == 1 then frameAtOrAfter due else due }
 
 theorem gateTimer_fields {env : Env} {tm tm' : Timer} {ls : Locals} (h : gateTimer env tm ls = .ok tm') :
-    tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧ tm'.owner = tm.owner := by
+    tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧
+      tm'.owner = tm.owner ∧ tm'.delay = tm.delay := by
   unfold gateTimer at h
   split at h
-  · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+  · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   · simp only [bind, Except.bind] at h
     split at h
     · cases h
     · split at h
-      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
       · split at h
         · cases h
-        · cases h
-          split
-          · exact ⟨rfl, rfl, rfl, rfl⟩
-          · split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+        · split at h
+          · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+          · split at h
+            · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+            · split at h
+              · cases h
+              · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem gateTimer_action {env : Env} {tm tm' : Timer} (h : gateTimer env tm = .ok tm') :
     tm'.action = tm.action :=
@@ -848,20 +557,24 @@ def taskInstances (env : Env) (store : RowStore) (_view : List VNode) (tm : Time
     (owner : Nat × Nat) : Result (List (RowId × TaskState)) := do
   let live := store.filter fun (id, _) => id.getLast?.any fun (tag, key, _) =>
     tag == owner.1 && (Value.same key (.num (F64.ofNat owner.2)) ||
-      (eachTags env.prog.view).contains owner.1)
+      (owner.2 == 0 && (eachTags env.prog.view).contains owner.1))
   let kept := tm.instances.filter fun (id, _) => live.any fun (i, _) => RowId.same i id
   let added := live.filter fun (id, _) => !(tm.instances.any fun (i, _) => RowId.same i id)
   (kept.map (·.1) ++ added.map (·.1)).mapM fun id => do
     let scope := recordedScope env.prog store id
     let old := (tm.instances.find? fun (i, _) => RowId.same i id).map (·.2)
-    let due := env.now + tm.interval
     let initial : Timer :=
-      { tm with
-        armed := !(tm.gate.isSome || tm.key.isSome)
-        base := env.now
-        k := 1
-        nominal := due
-        next := if tm.frame then virtualFrame env.now 1 else if tm.waitKind == 1 then frameAtOrAfter due else due }
+      if tm.delay.isSome then
+        { tm with armed := false, interval := 0, base := env.now, k := 1,
+                  nominal := 0, next := F64.posInf }
+      else
+        let due := env.now + tm.interval
+        { tm with
+          armed := !(tm.gate.isSome || tm.key.isSome)
+          base := env.now
+          k := 1
+          nominal := due
+          next := if tm.frame then virtualFrame env.now 1 else if tm.waitKind == 1 then frameAtOrAfter due else due }
     let current := old.map (tm.withState) |>.getD initial
     let ownedEnv := ({ env with rows := rowSlots store scope.2 } : Env).withOwned
     let g ← gateTimer ownedEnv current scope.1
@@ -874,17 +587,22 @@ def gateTask (env : Env) (store : RowStore) (view : List VNode) (tm : Timer) : R
   | .none => gateTimer env tm
   | .some owner =>
     match taskInstances env store view tm owner with
-    | .error _ => .error (.refused "a child's task gate or key did not evaluate")
     | .ok instances => .ok (tm.selectInstance instances)
+    | .error (.unsupported m) => .error (.unsupported m)
+    | .error (.refused m) => .error (.refused m)
+    | .error _ => .error (.refused "a child's task gate, key or delay did not evaluate")
 
 theorem gateTask_fields {env store view tm tm'} (h : gateTask env store view tm = .ok tm') :
-    tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧ tm'.owner = tm.owner := by
+    tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧
+      tm'.owner = tm.owner ∧ tm'.delay = tm.delay := by
   unfold gateTask at h
   split at h
   · exact gateTimer_fields h
   · split at h
+    · cases h; simp only [Timer.selectInstance]; split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · cases h
-    · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+    · cases h
+    · cases h
 
 /-- D8's step over a commit's settled state, at its time. -/
 def gateStep (p : Program) (slots : List (String × Value)) (st : Settled) (now : F64)
@@ -908,7 +626,8 @@ theorem mapM_gateTimer_actions {env : Env} {store view} :
 
 theorem mapM_gateTimer_mem {env : Env} {store view} :
     ∀ {ts ts' : List Timer}, ts.mapM (gateTask env store view) = .ok ts' → ∀ tm' ∈ ts', ∃ tm ∈ ts,
-      tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧ tm'.owner = tm.owner
+      tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧
+        tm'.owner = tm.owner ∧ tm'.delay = tm.delay
   | [], ts', h, _, hm => by cases h; cases hm
   | t :: ts, ts', h, tm', hm => by
     simp only [List.mapM_cons, bind, Except.bind] at h
@@ -925,10 +644,11 @@ theorem mapM_gateTimer_mem {env : Env} {store view} :
         · obtain ⟨tm, h₁, h₂⟩ := mapM_gateTimer_mem hs tm' hm
           exact ⟨tm, List.mem_cons_of_mem _ h₁, h₂⟩
 
-/-- The gate step keeps every timer, its gate and its key; it moves only
+/-- The gate step keeps every timer, its gate, key and delay; it moves only
 whether it is armed and its deadline. -/
 theorem gateStep_mem {p slots st now ts ts' store view} (h : gateStep p slots st now ts store view = .ok ts') :
-    ∀ tm' ∈ ts', ∃ tm ∈ ts, tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧ tm'.owner = tm.owner :=
+    ∀ tm' ∈ ts', ∃ tm ∈ ts, tm'.action = tm.action ∧ tm'.gate = tm.gate ∧ tm'.key = tm.key ∧
+      tm'.owner = tm.owner ∧ tm'.delay = tm.delay :=
   mapM_gateTimer_mem h
 
 /-- The gate step keeps every timer's action. -/
@@ -1032,7 +752,7 @@ def sendOwned (p : Program) (o : Oracle) (rows : List RowId) :
     let v ← o.ask src vs
     let ty := ((p.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
     if !conforms p v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-    pure (m, id, Value.some v)
+    pure (m, id, v)
 
 /-- Run an action as one commit. `rows` are the rows in force where the
 event arrived (none for a timer). -/
@@ -1062,7 +782,7 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
         let v ← o.ask src vs
         let ty := ((p.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
         if !conforms p v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-        pure (m, Value.some v)
+        pure (m, v)
       match answered with
       | .error e => refuse e
       | .ok answered =>
@@ -1073,13 +793,14 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
         if !((fx.writes ++ fx.rowWrites).all fun (x, v) => conforms p v (slotTy p x)) then
           refuse (unfit ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x))
             "a write of a number that is not finite" "a write of the wrong type") else
-        let slots := (answered ++ fx.writes).foldl (fun s (x, v) => setSlot s x v) c.slots
+        let writes := answered.map (fun (m, v) => (m, Value.some v)) ++ fx.writes
+        let slots := writes.foldl (fun s (x, v) => setSlot s x v) c.slots
         -- The router slot must hold a valid router after every commit (the
         -- runner's `router_change`): a forged value is refused.
         if !routerValid p slots then refuse (.refused "an invalid router value") else
         -- An instance's answers land before its action's writes, as the
         -- root's do.
-        let rowWrites := sent.map (fun (s : String × RowId × Value) => (s.1, s.2.2)) ++ fx.rowWrites
+        let rowWrites := sent.map (fun s => (s.1, Value.some s.2.2)) ++ fx.rowWrites
         let store := refreshOwned p (applyRowWrites p c.store rows rowWrites) rows fx.refreshes
         match update p o slots store c.now c.settled fx.refreshes c.view with
         | .error e => refuse e
@@ -1093,8 +814,9 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
             | .ok (view, live) =>
               (({ c with slots, settled := st, store := live, view, timers,
                          commands := c.commands ++ hostCommands fx.commands, queued,
-                         armed := armThens p c.armed split.1 c.now,
-                         sendRows := landSends p c.sendRows (sent.map fun (s : String × RowId × Value) => (s.1, s.2.1)) c.now live
+                         armed := armThens p c.armed answered c.now,
+                         sendRows := landSends p c.sendRows sent c.now live,
+                         persistedRest := keepRest c.persistedRest slots
                        }.unstall).armNexts p, .ok)
             | .error e =>
               ({ c with slots, settled := st, store, poisoned := true,
@@ -1145,19 +867,10 @@ def nextCommit (p : Program) (o : Oracle) (c : Config) (m : String) : Config × 
           match r with
           | .ok (view, live) =>
             (({ c₀ with slots, settled := st, store := live, view, timers,
-                         armed := armThens p c.armed [(m, src, vs)] c.now,
+                         armed := armThens p c.armed [(m, v)] c.now,
                          sendRows := letGo c.sendRows live }.unstall).armNexts p, .ok)
           | .error e => ({ c₀ with slots, settled := st, poisoned := true, queued := [], stalled := [],
                                     nexts := [] }, .poisoned e)
-
-/-- A root slot's boot value (LLP 1116 D5): for a persisted state, the
-store's value when it is one of the state's type; otherwise `v`, the
-initializer's (a value of another shape is ignored, as the runner keeps
-the initializer's and journals it). -/
-def restore (p : Program) (o : Oracle) (st : StateDecl) (v : Value) : Value :=
-  match st.persist, lookup st.name o.stored with
-  | true, .some w => if conforms p w st.ty then w else v
-  | _, _ => v
 
 /-- The root slots at boot, in declaration order (an initializer reads the
 slots before it), then the mutations' (`none`). A late slot holds `()`
@@ -1180,31 +893,6 @@ def initSlots (p : Program) (o : Oracle) : Result (List (String × Value)) := do
       pure (slots ++ [(st.name, restore p o st v)])) []
   pure (slots ++ p.mutations.map (·.name, Value.none))
 
-/-- A restored value is of the state's type when the initializer's is. -/
-theorem restore_conforms {p : Program} {o : Oracle} {st : StateDecl} {v : Value}
-    (h : conforms p v st.ty = true) : conforms p (restore p o st v) st.ty = true := by
-  unfold restore
-  split
-  · split
-    · assumption
-    · exact h
-  · exact h
-
-/-- A restored value is the initializer's, or the store's for a persisted
-state, of its type. -/
-theorem restore_cases (p : Program) (o : Oracle) (st : StateDecl) (v : Value) :
-    restore p o st v = v ∨ (st.persist = true ∧ lookup st.name o.stored = .some (restore p o st v) ∧
-      conforms p (restore p o st v) st.ty = true) := by
-  unfold restore
-  cases hp : st.persist <;> cases hl : lookup st.name o.stored
-  · exact .inl rfl
-  · exact .inl rfl
-  · exact .inl rfl
-  · rename_i w
-    by_cases hc : conforms p w st.ty = true
-    · simp [hc]
-    · simp only [hc]; exact .inl rfl
-
 /-- The timers boot starts, one per task. -/
 def startTimers (p : Program) (slots : List (String × Value)) : Result (List Timer) :=
   p.tasks.mapM fun t => do
@@ -1216,6 +904,11 @@ def startTimers (p : Program) (slots : List (String × Value)) : Result (List Ti
       return { owner := t.owner, args := t.args, action := t.action, interval := 0, once := false,
                next := if gated then F64.posInf else virtualFrame 0 1, frame := true, base := 0, k := 1,
                gate := t.gate, key := t.key, armed := !gated }
+    -- A computed `after` delay is evaluated only when the task arms or re-arms (LLP 1092 D8).
+    if t.hasComputedDelay then
+      return { owner := t.owner, args := t.args, action := t.action, interval := 0, delay := .some t.ms,
+               once := true, change := false, waitKind := t.waitKind, maxMs := t.maxMs, nominal := 0,
+               next := F64.posInf, gate := t.gate, key := t.key, armed := false }
     let ms ← (← eval fuel { prog := p, slots } false [] t.ms).asNum
     pure { owner := t.owner, args := t.args, action := t.action, interval := ms, once := t.kind == .after || t.kind == .change, change := t.kind == .change,
            waitKind := t.waitKind, maxMs := t.maxMs, nominal := ms,
@@ -1265,7 +958,9 @@ def boot (p : Program) (o : Oracle) : Config × Outcome :=
       | .ok (view, live) =>
         match gateStep p slots st 0 timers live view with
         | .error e => (empty, .refused e)
-        | .ok timers => ({ slots, settled := st, store := live, view, now := 0, timers }, .ok)
+        | .ok timers =>
+          ({ slots, settled := st, store := live, view, now := 0, timers,
+             persistedRest := initialRest p o slots }, .ok)
       -- A view that fails to render at boot fails the boot: there is no
       -- runner to poison.
       | .error e => (empty, .refused e)
@@ -1310,11 +1005,12 @@ def thenActions (p : Program) : List String := p.mutations.filterMap (·.andThen
 
 /-- The armed `then` due earliest by `t` (ties by declaration order): the
 mutation, its due time and its action. -/
-def dueThen (p : Program) (armed : List (String × F64)) (t : F64) :
+def dueThen (p : Program) (armed : List (String × ArmedThen)) (t : F64) :
     Option (String × F64 × String) :=
   p.mutations.foldl (fun best m =>
     match m.andThen, armed.find? (·.1 == m.name) with
-    | .some a, .some (_, w) =>
+    | .some a, .some (_, th) =>
+      let w := th.due
       if w ≤ t then
         match best with
         | .none => Option.some (m.name, w, a)
@@ -1332,14 +1028,14 @@ def sendOrder (p : Program) (rs : List SendRow) : List (SendRow × Nat) :=
 `sendOrder`: the row, its due time and its action. -/
 def dueOwned (p : Program) (rs : List SendRow) (t : F64) : Option (Nat × F64 × String) :=
   (sendOrder p rs).foldl (fun best (r, i) =>
-    match r.inst, (p.mutations.find? (·.name == r.mutation)).bind (·.andThen) with
-    | .some _, .some a =>
-      if r.due ≤ t then
+    match r.inst, r.armed, (p.mutations.find? (·.name == r.mutation)).bind (·.andThen) with
+    | .some _, .some th, .some a =>
+      if th.due ≤ t then
         match best with
-        | .none => Option.some (i, r.due, a)
-        | .some (_, b, _) => if r.due < b then Option.some (i, r.due, a) else best
+        | .none => Option.some (i, th.due, a)
+        | .some (_, b, _) => if th.due < b then Option.some (i, th.due, a) else best
       else best
-    | _, _ => best) Option.none
+    | _, _, _ => best) Option.none
 
 /-- What the clock runs besides a timer: a `queue` mutation's `next`, a
 mutation's `then`, or the `then` of an instance's send row. -/
@@ -1382,12 +1078,12 @@ evaluate refuses the commit: the checker types a child's props in its
 use's scope, which the semantics does not carry, as for a request's
 arguments (`settleOwned`). -/
 def thenCommit (p : Program) (o : Oracle) (c : Config) (a : String) (args : List Expr)
-    (rows : List RowId) (ls : Locals) : Config × Outcome :=
+    (rows : List RowId) (ls : Locals) (reply : Option Value) : Config × Outcome :=
   let env : Env := ({ prog := p, slots := c.slots, derives := c.settled.derives,
                       resources := c.settled.resources, rows := rowSlots c.store rows,
                       now := c.now, idle := c.settled.idle } : Env).withOwned
   match evalList fuel env false ls args with
-  | .ok vs => runAction p o c a vs rows
+  | .ok vs => runAction p o c a (vs ++ reply.toList) rows
   | .error (.unsupported m) => (c, .refused (.unsupported m))
   | .error (.refused m) => (c, .refused (.refused m))
   | .error _ => (c, .refused (.refused "a `then`'s arguments did not evaluate"))
@@ -1396,18 +1092,19 @@ def thenCommit (p : Program) (o : Oracle) (c : Config) (a : String) (args : List
 instance's rows, its arguments read with the locals the instance's
 elements were rendered with (none when it rendered none; its rows are
 then the prefixes of its identity, the instances around it). -/
-def ownedThen (p : Program) (o : Oracle) (c : Config) (i : Nat) (a : String) : Config × Outcome :=
+def ownedThen (p : Program) (o : Oracle) (c : Config) (i : Nat) (a : String)
+    (reply : Option Value) : Config × Outcome :=
   match c.sendRows[i]? with
   | .some { mutation, inst := .some id, .. } =>
     let scope := (instanceScope id c.view).getD
       ([], (List.range id.length).reverse.map fun k => id.take (k + 1))
-    thenCommit p o c a (thenArgsOf p mutation) scope.2 scope.1
+    thenCommit p o c a (thenArgsOf p mutation) scope.2 scope.1 reply
   | _ => (c, .ok)
 
 /-- A task's action reads its captures in its selected instance, as a child's `then` does. -/
 def timerCommit (p : Program) (o : Oracle) (c : Config) (tm : Timer) : Config × Outcome :=
   let scope := tm.selected.map (recordedScope p c.store) |>.getD ([], [])
-  thenCommit p o c tm.action tm.args scope.2 scope.1
+  thenCommit p o c tm.action tm.args scope.2 scope.1 none
 
 /-- Move the clock to `t`, firing every timer due by then in order of due
 time (ties by declaration order), each at its own due time. An armed
@@ -1446,14 +1143,16 @@ def advance (p : Program) (o : Oracle) (c : Config) (t : F64)
         | (c, .refused e) => resumeRefused applyChanges c e (go n)
         | (c, out@(.poisoned _)) => (c, out)
       | .some (.andThen m w a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges (c.armNexts p) e (go n)
         | (c, out@(.poisoned _)) => (c.armNexts p, out)
       | .some (.owned i w a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges (c.armNexts p) e (go n)
         | (c, out@(.poisoned _)) => (c.armNexts p, out)

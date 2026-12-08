@@ -26,13 +26,16 @@ const TYPES: &[&str] = &[
     "text", "email", "password", "search", "tel", "url", "number",
 ];
 
-fn typed(value: &Expr) -> bool {
-    match value {
-        Expr::Str(t, _) => TYPES.iter().any(|k| t.eq_ignore_ascii_case(k)),
-        Expr::Ternary(_, a, b, _) => typed(a) && typed(b),
-        Expr::Let { body, .. } => typed(body),
-        _ => false,
-    }
+/// Whether `kind` is one of HTML's single-line text-field input types.
+pub(crate) fn is_text_type(kind: &str) -> bool {
+    TYPES.iter().any(|k| kind.eq_ignore_ascii_case(k))
+}
+
+/// Whether an `input`'s merged attributes resolve to a native text-field type
+/// (absent `type`, a text-field literal, or a choice whose reachable arms are
+/// all text-field literals).
+pub(crate) fn is_text_input<'a>(attrs: impl IntoIterator<Item = &'a Attr>) -> bool {
+    crate::controls::resolve_input_type(attrs) == crate::controls::ResolvedInputType::TextField
 }
 
 fn field(tag: &str, attrs: &[Attr]) -> bool {
@@ -41,7 +44,7 @@ fn field(tag: &str, attrs: &[Attr]) -> bool {
         "textarea" => {
             last("markup").is_none_or(|a| matches!(&a.value, Expr::Str(m, _) if m == "none"))
         }
-        "input" => last("type").is_none_or(|a| typed(&a.value)),
+        "input" => is_text_input(attrs),
         _ => false,
     }
 }
@@ -88,8 +91,17 @@ pub(crate) fn part_hint(name: &str) -> Option<String> {
         ));
     }
     if let Some(property) = name.strip_prefix("::backdrop ") {
+        let form = match property {
+            "backdrop-filter" => {
+                "; for a blurred backdrop, cover the window with `dialog width=\"100%\" height=\"100%\" max-width=\"100%\" max-height=\"100%\" background-color=\"transparent\" border-radius=0`, set `background-color=\"transparent\"` in `::backdrop`, place the content in a `view position=\"relative\" z-index=1`, and put `backdrop-filter` on a `view position=\"absolute\" inset=0` beneath it (on macOS `backdrop-filter` samples only its parent's subtree, so the page outside the `dialog` stays sharp; use `::backdrop` `background-color` to dim there)"
+            }
+            "opacity" => {
+                "; the colour's alpha is the opacity (for example `background-color=\"rgba(0, 0, 0, 0.4)\"`)"
+            }
+            _ => "",
+        };
         return Some(format!(
-            "; `::backdrop` admits only `background-color` for now, not `{property}`"
+            "; `::backdrop` admits only `background-color`, not `{property}`{form}"
         ));
     }
     matches!(

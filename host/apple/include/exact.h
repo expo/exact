@@ -43,8 +43,17 @@ extern "C" {
  * opened: didFinishLaunching once a person is known to have opened the app.
  * Repeated or reordered calls never send a definition twice. */
 void exact_preloads_begin(uint32_t prewarm);
-void exact_preloads_launched(void);
+/* read_store: 0 leaves the store to the boot; 1 also reads the app's store
+ * on a thread of its own, for the first boot to take unless something writes
+ * the store first, protected data becomes unavailable, or the launch window
+ * expires (only when exact_preloads_begin ran at main, so pass 1 only once
+ * the composition has run and with protected data available); 2 discards any
+ * in-flight or ready early store without marking the launch. */
+void exact_preloads_launched(uint32_t read_store);
 void exact_preloads_opened(void);
+/* From then on, a Rust panic first writes {"message","location"} as JSON to path, a
+ * UTF-8 file path. The first call wins. */
+void exact_note_panics(const char *path);
 /* Absolute seconds on CACurrentMediaTime's mach_absolute_time clock, zero if
  * unobserved. committed marks the Rust batch; sequence identifies its last
  * runner commit. Read from any thread; these calls never wait for launch I/O. */
@@ -866,7 +875,7 @@ uint32_t exact_native_timers(ExactRuntime rt, uint32_t enabled);
  * presenter drops what it keeps by view, as a new view has none of it. */
 uint32_t exact_row_reuse(ExactRuntime rt, uint32_t on);
 /* The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
- * bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch"). */
+ * bit 1 is retired (every boot lays out by LLP 1123's content owners). */
 uint32_t exact_launch_modes(ExactRuntime rt, uint32_t bits);
 /* Deliver only this timer instance. A cancelled generation cannot fire a replacement. */
 uint32_t exact_fire_native_timer(ExactRuntime rt, uint32_t index, uint64_t generation, double now_ms);

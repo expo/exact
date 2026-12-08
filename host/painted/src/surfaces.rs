@@ -1119,12 +1119,8 @@ impl<D: DataSource> Presenter<D> {
             let outcomes = self.surfaces.take_outcomes();
             if !outcomes.is_empty() {
                 let now = self.host.now();
-                let error = self.host.fulfill_all(
-                    outcomes.into_iter().map(|(t, o)| (t, o, None)).collect(),
-                    now,
-                );
-                let after = self.after_commit();
-                if let Some(error) = error.or(after) {
+                let completions = outcomes.into_iter().map(|(t, o)| (t, o, None)).collect();
+                if let Some(error) = self.fulfill_outcomes(completions, now) {
                     self.surfaces.error = Some(error);
                 }
                 continue;
@@ -1258,6 +1254,7 @@ impl<D: DataSource> Presenter<D> {
     /// True when it released a button the presenter still held: not for a
     /// press it never took, or one Escape or a lost pointer let go.
     pub fn pointer_aux(&mut self, bit: u32, down: bool, x: f32, y: f32, at: f64) -> bool {
+        self.clear_cancelled_buttons(bit);
         if down {
             self.pressed |= bit;
             self.touched();

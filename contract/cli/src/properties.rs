@@ -170,7 +170,7 @@ pub fn check_and_resolve_test_substitutes(
     let plan = match compiled {
         Some(plan) => plan,
         None => {
-            built = crate::compile_path(path).map_err(|e| vec![e])?;
+            built = crate::compile_web_js(path, None, None, false).0?.0;
             &built
         }
     };
@@ -212,22 +212,27 @@ fn check_test_source_faults(
     let mut known: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for s in &plan.sources {
         let name = plan.str(s.name);
-        if !exact_plan::runner_owned_source(name) {
+        if !exact_plan::runner_owned_source(name) && !exact_plan::is_geometry_source(name) {
             known.insert(name);
         }
     }
     for r in &plan.resources {
         let name = plan.str(r.source);
-        if !exact_plan::runner_owned_source(name) {
+        if !exact_plan::runner_owned_source(name) && !exact_plan::is_geometry_source(name) {
             known.insert(name);
         }
     }
     for &(verb, source, span) in steps {
-        if exact_plan::runner_owned_source(source) {
+        if exact_plan::runner_owned_source(source) || exact_plan::is_geometry_source(source) {
+            let kind = if exact_plan::is_geometry_source(source) {
+                "a geometry fact"
+            } else {
+                "a runner-owned source"
+            };
             errors.push(crate::modules::error(
                 "test-source-fault",
                 format!(
-                    "`{verb} {source}`: `{source}` is a runner-owned source and cannot be failed; use `prefer` to control host facts"
+                    "`{verb} {source}`: `{source}` is {kind} and cannot be failed; use `prefer` to control host facts"
                 ),
                 span,
             ));
@@ -249,8 +254,8 @@ fn check_test_source_faults(
     }
 }
 
-/// Refuse `expect sent` targeting an unknown source, hinting when the test named a
-/// mutation or forgot the `.0` argument index.
+/// Refuse `expect sent` targeting an answerless module send or an unknown source,
+/// hinting when the test named a mutation or forgot the `.0` argument index.
 fn check_test_sent(
     plan: &exact_plan::Plan,
     steps: &[(&str, contract_syntax::Span)],
@@ -276,6 +281,21 @@ fn check_test_sent(
         )
     };
     for &(source, span) in steps {
+        if plan.module_named(source).is_some_and(|row| {
+            row.send
+                && serde_json::from_str::<serde_json::Value>(plan.str(row.substitute))
+                    .is_ok_and(|sub| sub["effect"] == true)
+        }) {
+            debug_assert!(known.contains(source));
+            errors.push(crate::modules::error(
+                "test-sent-source",
+                format!(
+                    "`expect sent {source}`: `{source}` answers nothing: action-statement and data-code calls leave no `state.sent` entry, and `expect sent` reads only what `send m = <source>(…)` sends; check the app's state with `expect state`"
+                ),
+                span,
+            ));
+            continue;
+        }
         if known.contains(source) {
             continue;
         }
@@ -822,6 +842,7 @@ pub fn resolve_test_states_path(
                 value: StateOperand::State(other),
                 span,
             } => {
+                debug_assert!(!name.starts_with('.'));
                 let left = path_type(name, *span)?;
                 let right = path_type(other, *span)?;
                 let valid = match comparison {
@@ -900,13 +921,22 @@ pub fn check_suggestions_path(
     properties: &[PropertyDecl],
 ) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let (file, expanded) = property_program(path)?;
+    check_suggestions(&file, &expanded, properties)
+}
+
+/// Check observed suggestions against a loaded program before printing them.
+pub fn check_suggestions(
+    file: &contract_syntax::File,
+    expanded: &contract_syntax::Expanded,
+    properties: &[PropertyDecl],
+) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let mut resolved = properties.to_vec();
-    let errors = contract_analyze::resolve_actions(&expanded, &mut resolved);
+    let errors = contract_analyze::resolve_actions(expanded, &mut resolved);
     if !errors.is_empty() {
         return Err(errors.into_iter().map(CompileError::from).collect());
     }
     Ok(contract_analyze::check_suggestions(
-        &expanded, &file, &resolved,
+        expanded, file, &resolved,
     ))
 }
 
@@ -944,14 +974,7 @@ pub fn tests_with_defaults(tests: Vec<TestDecl>, launch: &[Step]) -> Vec<TestDec
         .map(|mut test| {
             // By fact, among the test's own leading launch lines: a `fail
             // fetch` line by its prefix (LLP 1103 D3); a later one is a step.
-            let leading = test
-                .steps
-                .iter()
-                .take_while(|s| contract_syntax::is_launch(s));
-            let own = |l: &Step| leading.clone().any(|s| contract_syntax::same_launch(s, l));
-            let inherited = launch
-                .iter()
-                .filter(|l| !own(l))
+            let inherited = contract_syntax::inherited_launch(launch, &test.steps)
                 .cloned()
                 .collect::<Vec<_>>();
             test.steps = inherited.into_iter().chain(test.steps).collect();

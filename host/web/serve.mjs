@@ -5,7 +5,7 @@
 // 127.0.0.1 only, as the app's `serve` verb does unless given --lan.
 // Usage: bun host/web/serve.mjs [<dir> | --origin <dir>] [--port <n>] [--loopback|--lan]
 import { createServer } from 'node:http';
-import { brotliCompressSync, constants as zlib, createBrotliCompress, createGzip, gzipSync } from 'node:zlib';
+import { constants as zlib, createBrotliCompress, createGzip } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -22,10 +22,10 @@ import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, reserv
 import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../web-js/route-pattern.js';
 import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
-
+import { webPathQuery } from './navigation/urls.js';
 import { INSTALL_FILES, INSTALL_PUBLIC, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
-import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
-import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
+import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag, fileEncoding, compressPage } from './compression.mjs';
+import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames, withPageReferences } from './generations.mjs';
 import { hostedPage, sendNoFile } from './hosting-rule.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
@@ -551,9 +551,10 @@ function planAppId(bytes) {
   return bytes.subarray(36, 36 + idLen).toString('utf8');
 }
 
-// The schema is the wire authority; no table offsets or row sizes are mirrored here.
+// The schema defines the wire layout. The version's high bit requires expanded event records (LLP 1005 §3).
 const planFormat = JSON.parse(readFileSync(new URL('../../plan/tables/format.json', import.meta.url), 'utf8'));
 const planFormatDigest = createHash('sha256').update('EXACT.PLAN.FORMAT.SHA256.V1\0').update(canonicalBytes(planFormat)).digest().subarray(0, 8);
+const planFormatVersion = bytes => bytes.readUInt32LE(4) & 0x7fff_ffff;
 
 const routeBuffers = new WeakMap();
 function planRoutes(bytes) {
@@ -571,7 +572,7 @@ export const planRouteTable = bytes => planRows(bytes, 'routes', ['name', 'patte
 export const planViewTable = bytes => planRows(bytes, 'views', ['tag', 'extension', 'package', 'displayed', 'binds']);
 
 export function planRows(bytes, name, fields) {
-  if (bytes.subarray(0, 4).toString() !== 'EXPL' || bytes.readUInt32LE(4) !== planFormat.formatVersion
+  if (bytes.subarray(0, 4).toString() !== 'EXPL' || planFormatVersion(bytes) !== planFormat.formatVersion
     || !bytes.subarray(8, 16).equals(planFormatDigest)) throw new Error('unknown plan format');
   let at = 32;
   const take = n => { const start = at; at += n; if (at > bytes.length) throw new Error('truncated plan'); return start; };
@@ -950,7 +951,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     let page = null;
     // A HEAD has no body to send the head of before the render.
     const header = (name) => (name === 'sec-fetch-dest' && req.method === 'HEAD' ? undefined : req.headers[name]);
-    try { page = await pages(r.id, (r.location ? withBase(r.location, base) : target.pathname) + target.search, header); }
+    try { page = await pages(r.id, webPathQuery({ pathname: r.location ? withBase(r.location, base) : target.pathname, search: target.search, href: target.href }), header); }
     catch (error) { return renderFailed(error); }
     if (page) {
       const headers = { 'content-type': page.contentType ?? 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
@@ -969,29 +970,26 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
         if (z) z.end(); else res.end();
         return;
       }
-      const body = encoding === 'br' ? brotliCompressSync(page.html, { params: { [zlib.BROTLI_PARAM_QUALITY]: 5 } }) : encoding ? gzipSync(page.html) : page.html;
+      const body = compressPage(page.html, encoding);
       sendStaticBody(req, res, body, { ...headers, ...(vary ? { vary } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) }, page.status);
       return;
     }
   }
   if (!r.body) return sendNoFile(req, res, target, r,
     async () => (await servedFile(dist, target.pathname, 'text/html', { pinned, base })).status);
-  const type = webContentType(r.route);
-  if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
-  const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
-  let encoding = null;
-  if (compressible(type)) {
-    const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
-    void compression.warm(digest, body);
-  }
+  const type = webContentType(r.route), file = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body);
+  const body = withPageReferences(file, r, target);
+  if (!compression || r.status !== 200) { sendStaticBody(req, res, body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
+  const digest = bodyDigest(body);
+  const visit = body !== file;
+  const encoding = fileEncoding(req, compressible(type) && compression, digest, body, visit);
   const headers = { 'content-type': type, 'cache-control': r.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
     ...(compressible(type) || negotiated ? { vary: [negotiated && 'Accept', compressible(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
   }
-  sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers);
+  sendStaticBody(req, res, encoding ? (visit ? compressPage(body, encoding) : compression.get(digest, encoding)) : body, headers);
 }
 
 const assetTrees = (rust) => ['assets', 'deck', 'shaders', 'plans', 'activities', ...(rust ? ['rust'] : [])];
@@ -1011,25 +1009,23 @@ export function assetCards(files) {
     .sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
 }
 
+/** Every regular file below `dir`'s `trees` whose every name there `keep` admits, through no symbolic link, named from `dir`. */
+export function assetNames(dir, trees, keep = () => true) {
+  const walk = (sub) => readdirSync(resolve(dir, sub), { withFileTypes: true }).flatMap((entry) => {
+    const rel = `${sub}/${entry.name}`;
+    return !keep(entry.name) ? [] : entry.isDirectory() ? walk(rel) : entry.isFile() ? [rel] : [];
+  });
+  return trees.filter((tree) => optionalInfo(resolve(dir, tree))?.isDirectory()).flatMap(walk);
+}
+
 /** Every file under assets/, deck/, shaders/ and plans/, sorted by name.
  * Read and digested here, one file at a time: a build of a large asset tree
  * must not pass every byte through the filesystem reader's reply. */
 export function listAssets(dir, rust = false, extraTrees = []) {
-  const files = [];
-  const walk = (sub) => {
-    const abs = resolve(dir, sub);
-    if (!existsSync(abs)) return;
-    for (const entry of readdirSync(abs, { withFileTypes: true })) {
-      const rel = `${sub}/${entry.name}`;
-      if (entry.isDirectory()) walk(rel);
-      else if (entry.isFile()) {
-        const bytes = readFileSync(resolve(dir, rel));
-        files.push({ name: rel, url: `./${rel}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length });
-      }
-    }
-  };
-  for (const tree of [...assetTrees(rust), ...extraTrees]) walk(tree);
-  return files.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+  return assetNames(dir, [...assetTrees(rust), ...extraTrees]).map((name) => {
+    const bytes = readFileSync(resolve(dir, name));
+    return { name, url: `./${name}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+  }).sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
 }
 
 /** A dev generation's identity (LLP 1007 §6): the SHA-256 of the canonical
@@ -1057,7 +1053,7 @@ export function webEnvelope(app, bytes, assets, live = {}) {
     exact: 1,
     app: { id: appId, name: app.displayName },
     plan: { url: './app.plan', sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length,
-      formatVersion: bytes.readUInt32LE(4), kernelSchema: bytes.readBigUInt64LE(16).toString(16).padStart(16, '0') },
+      formatVersion: planFormatVersion(bytes), kernelSchema: bytes.readBigUInt64LE(16).toString(16).padStart(16, '0') },
     assets,
     ...live,
   };
@@ -1234,19 +1230,16 @@ export async function serveStatic(dist, req, res, listener, compression = null, 
   const result = await readWebRequest(dist, target.pathname, req.headers.accept, reading);
   const { found, index, status } = result;
   if (!found) return sendNoFile(req, res, target, result, () => (result.page ? 200 : 404));
-  if (status === 404) return sendStaticBody(req, res, found.body,
+  if (status === 404) return sendStaticBody(req, res, withPageReferences(found.body, found, target),
     { 'content-type': webContentType(found.route), 'cache-control': 'no-store', vary: 'Accept' }, status);
   let body = !found.immutable && INSTALL_FILES.includes(found.route) ? found.body.toString().replace('<!-- exact-serving -->Static hosting<!-- /exact-serving -->', found.published ? 'Hosted release' : 'Development server') : found.body;
   if (!found.immutable && !found.published && INSTALL_FILES.includes(found.route)) body = installNetworkPage(body, listener ?? {host:req.socket.localAddress,port:req.socket.localPort});
-  body = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const file = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  body = withPageReferences(file, found, target);
   const type = webContentType(found.route), digest = bodyDigest(body);
-  const compressed = compression && compressible(type);
-  let encoding = null;
-  if (compressed) {
-    const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
-    void compression.warm(digest, body);
-  }
+  const compressed = compressible(type) && compression;
+  const visit = body !== file;
+  const encoding = fileEncoding(req, compressed, digest, body, visit);
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
   const headers = { 'content-type': type, 'cache-control': webCacheControl(found), etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
     ...(vary ? { vary } : {}), ...(encoding ? { 'content-encoding': encoding } : {}),
@@ -1255,7 +1248,7 @@ export async function serveStatic(dist, req, res, listener, compression = null, 
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
   }
-  sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers);
+  sendStaticBody(req, res, encoding ? (visit ? compressPage(body, encoding) : compression.get(digest, encoding)) : body, headers);
 }
 
 /** `serve` with `args`, as its command line takes them; `js` and `workerPages` from a caller that knows them

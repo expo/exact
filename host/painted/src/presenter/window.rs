@@ -144,7 +144,7 @@ pub(super) struct State {
 impl<D: DataSource> Presenter<D> {
     /// The software keyboard's depth at the window's bottom as its inset animation shows it, points, while one runs, or
     /// `None` once it ends (LLP 1123 D7): each owner's update follows the keyboard as it moves, which the window's inset
-    /// tells only at its ends; under the owner layout each owner clears or insets its progress immediately while the
+    /// tells only at its ends; each owner clears or insets its progress immediately while the
     /// page frame keeps the window's.
     pub fn set_keyboard_progress(&mut self, depth: Option<f32>) {
         let next = depth.filter(|d| d.is_finite() && *d >= 0.0);
@@ -152,7 +152,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         self.window.keyboard_progress = next;
-        if self.window.window.is_some() && self.host.kernel().owner_layout() {
+        if self.window.window.is_some() {
             self.sync_owners();
         }
     }
@@ -171,6 +171,22 @@ impl<D: DataSource> Presenter<D> {
             bounds,
         });
         self.window.has_hinge |= self.window.feature.is_some();
+    }
+
+    /// Update display scale before [`Presenter::set_window`] lays out the page at the new window size.
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_scale(&mut self, scale: f32) -> Option<String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Some("display scale must be finite and positive".into());
+        }
+        if self.text.borrow_mut().set_advance_density(scale) {
+            self.host.runner_mut().kernel_mut().remeasure_text();
+        }
+        self.brush.scale = scale;
+        self.dirty = true;
+        crate::desktop::surface(self.viewport, scale, self.pointer);
+        self.images.fit(self.viewport, scale);
+        self.host.set_display_scale(f64::from(scale))
     }
 
     /// The shell's window and its insets, whenever either changes: the page
@@ -197,7 +213,7 @@ impl<D: DataSource> Presenter<D> {
         self.window.window.as_ref()
     }
 
-    /// The keyboard policy the first root declares for the window, for the kernel under owner layout (LLP 1123 D7).
+    /// The keyboard policy the first root declares for the window, for the kernel (LLP 1123 D7).
     /// The painted presenter has no separate visual viewport and resizes on `resizes-visual` (`window_policy`),
     /// so it reports `ResizesContent` there to match what the stage does.
     pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
@@ -320,7 +336,7 @@ impl<D: DataSource> Presenter<D> {
                 safe[3],
             ],
         };
-        let root_local = (whole_auto && window_safe != [0.0; 4]).then_some(window_safe);
+        let session_band = window_safe;
         let rose = keyboard > self.window.keyboard;
         let moved = self.window.keyboard != keyboard;
         self.dirty |= self.window.frame != Some(frame) || moved || self.brush.bands != bands;
@@ -347,7 +363,7 @@ impl<D: DataSource> Presenter<D> {
         let mut error = self.fit_view(
             size,
             env,
-            root_local,
+            session_band,
             (window_safe, whole_auto),
             moved.then_some(keyboard),
             segments,
@@ -383,7 +399,7 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: [f32; 4],
-        root_local: Option<[f32; 4]>,
+        session_band: [f32; 4],
         bar_safe: ([f32; 4], bool),
         keyboard: Option<f32>,
         segments: Option<folding::Segments>,
@@ -391,7 +407,7 @@ impl<D: DataSource> Presenter<D> {
         let env = self.host.kernel().env();
         let bars = self.host.bars();
         let insets_moved = [env.top, env.right, env.bottom, env.left] != insets
-            || env.root_local != root_local
+            || self.host.kernel().session_band() != session_band
             || bars.window_safe != Some(bar_safe.0)
             || bars.whole_auto != bar_safe.1;
         let segments = segments.filter(|s| {
@@ -405,7 +421,7 @@ impl<D: DataSource> Presenter<D> {
         match self.host.set_window_view(
             size,
             Some(insets),
-            root_local,
+            Some(session_band),
             Some(bar_safe),
             keyboard,
             segments,
@@ -445,9 +461,9 @@ impl<D: DataSource> Presenter<D> {
         self.window.reveal.is_some()
     }
 
-    /// The Android reader's iframe `id` took the platform's focus (a field
-    /// in its page did) or lost it, for this session and allocation.
-    #[cfg(any(target_os = "android", test))]
+    /// The reader's or the host's web view for iframe `id` took the
+    /// platform's focus (a field in its page did) or lost it, for this
+    /// session and allocation.
     pub(crate) fn reader_frame_focused(
         &mut self,
         id: ViewId,
@@ -466,7 +482,7 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    fn live_frame(&self, id: ViewId, key: exact_kernel::NodeKey, session: u64) -> bool {
+    pub(super) fn live_frame(&self, id: ViewId, key: exact_kernel::NodeKey, session: u64) -> bool {
         session == self.brush.native_session
             && (self.host.kernel().node(id)).is_some_and(|node| {
                 node.key == key && node.node_type == exact_kernel::NodeType::WebView

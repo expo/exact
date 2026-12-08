@@ -77,6 +77,7 @@ pub(crate) unsafe extern "C" fn host_door(
         // F28): none at bake or in a validation pass (the device answers what
         // either leaves pending); none for a drive that names no scratch
         // store; none where the host configured no directories.
+        5 if b == "admitReadRange" => super::storage::admit_read_range(&state.io_grants, &a),
         5 => match state.store {
             Some(store) => {
                 // A read even at bake: the build compiles no answer that tried.
@@ -334,6 +335,9 @@ pub(crate) unsafe extern "C" fn host_door(
         // mutation that also sent on a socket; or one the app aborted).
         16 => {
             let ticket = a.parse::<u64>().ok();
+            if let Some(t) = ticket {
+                state.bodies.discard(t);
+            }
             state.requests.retain(|(t, _)| Some(*t) != ticket);
             Ok(None)
         }
@@ -466,6 +470,7 @@ pub(crate) unsafe extern "C" fn host_door(
                 crypto::hex(&bytes)
             }))
         }
+        32 => super::response_body::door(state, &a, &b),
         other => Err(format!("__exact_host: no op {other}")),
     };
     *out = std::ptr::null_mut();

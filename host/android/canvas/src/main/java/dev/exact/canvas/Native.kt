@@ -10,10 +10,17 @@ object Native {
         // otherwise first.
         android.system.Os.setenv("MIMALLOC_PURGE_DELAY", "0", false)
         System.loadLibrary("exactcanvas")
+        Uncaught.loaded = true
     }
     /** Copy the launch environment into the library's libc before any host thread boots. ARM translation can
      * give Android's Os and the library separate environments. */
     @JvmStatic external fun environment(values: ByteArray)
+    /** An uncaught exception's class, message and stack, which the launch parts record before the process ends. */
+    @JvmStatic external fun uncaught(type: String, message: String, stack: String)
+    /** `{"exits": [...]}`, the app's recent exit reasons, which the launch parts read ([Exits]). */
+    @JvmStatic external fun exits(json: String)
+    /** Whether a launch part reads [exits], once the launch parts have run; blocks until then, up to a minute. */
+    @JvmStatic external fun exitsWanted(): Boolean
     /** Bind the application JVM before any host starts TLS work. The host keeps [context] for the process and gives
      * it to a GPU artifact's initialization entry (LLP 1009 D11), so it is the application's, never an activity's. */
     @JvmStatic external fun trust(context: android.content.Context)
@@ -32,13 +39,17 @@ object Native {
     @JvmStatic external fun startAsync(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean)
     /** Wait for [startAsync]'s host and run it on this thread from now on; whether it booted. */
     @JvmStatic external fun adopt(): Boolean
-    /** The device's settings, whole ([Device], LLP 1115.001 D3.1): before [start], from any thread, so the host boots
-     * with them, and again on the host's thread whenever one changes. */
+    /** The device's settings and secondary pointer reading, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
+     * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
+     * changes. */
     @JvmStatic external fun configure(
         night: Boolean, fontScale: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int,
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Boolean,
     )
+    /** Whether an enabled touchpad or external mouse is connected ([Device.reportsFinePointer], LLP 1069.000 D1): on
+     * the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
+    @JvmStatic external fun finePointer(present: Boolean): Boolean
     /** The device's colours ([Palette], LLP 1115.001 D4): Material 3's colour roles as the reader resolved them for
      * this device, light then dark in ARGB, followed by the float bits of the system contrast level. Before [start],
      * from any thread, so the host boots resolving every colour role by them, and again on the host's thread whenever
@@ -113,30 +124,11 @@ object Native {
     /** A driver from outside scrolls the feed by [dy] px ([ExactActivity.drive]). A finger's scroll is the
      * calls below. */
     @JvmStatic external fun scroll(dy: Float)
-    /** What is under a point of the view (pixels), for the reader to decide what a drag from there is (LLP 1115.001
-     * D7.3) and whose a touch there is (D8): the axes exact2's own gestures there claim (bit 0 sideways, bit 1 up
-     * and down; bit 2: the latter is a sheet's drag alone, which a hosted view that disallows interception or declares
-     * [NativeModule.DRAG_VERTICAL] keeps, [Contacts]; bits 3 and 4: a nested sheet takes an upward or downward finger
-     * drag; bit 5: five nested-sheet words follow the scrollers; bit 6: a long press lifted a reorder row; bits 7 and 8:
-     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]; bit 9: a second finger may
-     * pair with this one on a transform, which exact2 then decides alone ([paired])), a count, the hosted text field
-     * the touch is for (0: none; [Fields]), and eleven numbers a scroller,
-     * innermost first: its id, flags (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2 its
-     * rows are a node the reader can move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its `refreshing`
-     * is true, bits 6 and 7 its `keyboardDismissMode`), its revision, then as float bits its offset (x, y), its farthest offset
-     * (x, y) and the box it shows in (x, y, width, height). exact2 tells the reader of each of them from then on
-     * ([scrollers]). After the scrollers and a nested sheet's words (bit 5): the native module view under the point
-     * (0: none), then its painted border box x, y, width and height as float bits, in pixels, its allocation slot and generation, how many long
-     * presses a node has taken so far (wrapping), the session token's low and high words, its painted content origin
-     * x and y as float bits, and the node a long press there gives to, a context menu's or a drag's (0: none). Then
-     * each scroller's snap, in the same
-     * order (`host/painted/src/presenter/snap.rs`,
-     * `reader_snaps`): flags (bit 0 it snaps sideways, bit 1 up and down, bit 2 `mandatory`), then sideways and then up
-     * and down its snapport's length as float bits, a count, and per snap area the least and greatest offsets it rests
-     * at as float bits and 1 for `scroll-snap-stop: always`, in pixels; flag bit 3: a virtualized list, whose areas past
-     * these [snapsAround] tells. */
     @JvmStatic external fun readerSelection(action: Int, x: Float, y: Float): String?
-    @JvmStatic external fun under(x: Float, y: Float): IntArray
+    /** A hit in view pixels for the incoming [tool] (LLP 1115.001 D7.3, D8).
+     * `Presenter::reader_under` defines the wire layout. [TouchPolicy], scroller count and field precede
+     * the scrollers, optional sheet geometry, hosted allocation and content origin, and snaps. */
+    @JvmStatic external fun under(x: Float, y: Float, tool: Int): IntArray
     /** Position selected by the reader's settle in the touch's layout, in pixels. */
     @JvmStatic external fun snapTarget(id: Int, vertical: Boolean, target: Float, landing: Float)
     /** Virtualized list [id]'s snap areas up and down ([vertical]) or sideways, for a release at offset [release] whose
@@ -252,7 +244,9 @@ object Native {
      * presses nothing when it lifts. [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its
      * id, offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last
      * three words are float bits. Every other touch returns null. */
-    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray?
+    /** A move's [crossing] carries its physical direction, plus bit 4 for a tie or unordered axes.
+     * Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
+    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
      * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
      * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,
@@ -335,8 +329,9 @@ object Native {
      * its 4 axes; [connected] false when it went away. [at] is the event's `eventTime`
      * (`SystemClock.uptimeMillis()`), 0 for a send no event caused: the host stamps it on arrival then. */
     @JvmStatic external fun pad(index: Int, connected: Boolean, values: FloatArray, at: Long)
-    /** A key, down or up, by the web's `code` and `key` ([Keys.named]): Tab, or a remote's D-pad arrow or Select.
-     * [shift]: Shift is held with it, which Android tells with the key rather than as a key of its own. */
+    /** A key, down or up, by the web's `code` and `key` ([Keys.named]): Tab, arrows (without Ctrl, Alt or Meta off a
+     * TV), or a TV remote's Select. [shift]: Shift is held with it, which Android tells with the key rather than as a
+     * key of its own. */
     @JvmStatic external fun namedKey(code: String, key: String, down: Boolean, repeat: Boolean, shift: Boolean)
     /** Subscribe to presentation requests, including the layers already open. False means the host has not booted. */
     @JvmStatic external fun hostedBack(on: Boolean): Boolean
@@ -459,6 +454,8 @@ object Native {
     @JvmStatic external fun removeAppTree(path: String): Boolean
     /** The running generation's asset directory when a signed update's is running, else null ([AssetRoot]). */
     @JvmStatic external fun assetRoot(): String?
+    /** This process's checked copy of an asset the running signed update lists, or null for none ([AssetRoot]). */
+    @JvmStatic external fun packageAsset(path: String): String?
     /** The app's directory [index] names: 0 `data`, 1 `cache`, 2 `tmp` ([ExtensionContext.data]). */
     @JvmStatic external fun appRoot(index: Int): String?
     /** Whether extension [name] is told it runs under the agent ([ExtensionContext.agent]). Any thread. */
@@ -510,4 +507,15 @@ object Native {
     /** The feed: the scroller a finger last moved up or down, or a driver's [scroll] found (its group's id in the
      * stream); 0 before either. */
     @JvmStatic external fun feed(): Int
+    /** The feed while a driver's [scroll] moves it, which [scrollers] does not tell: its id, then as float bits its
+     * offset down in points, where the last delivered paint drew its rows down in pixels ([streamScale]), the least
+     * and greatest offset down it scrolls to in points, and the vertical claim displacement the acknowledged picture
+     * painted it with in points (0 when unclaimed); null while there is none, or it is the page. */
+    @JvmStatic external fun driven(): IntArray?
+    /** Each scroll group's logical offset across and down in points for the stream [frame] last delivered (paint or
+     * move): per group, its id then x and y as float bits; null for none. */
+    @JvmStatic external fun painted(): IntArray?
+    /** The scale (device pixels a point) the stream [frame] last delivered was recorded at, which its translations
+     * and the pixels of [scrollers] and [driven] are in: a move's is its paint's. */
+    @JvmStatic external fun streamScale(): Float
 }

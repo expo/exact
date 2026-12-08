@@ -2,7 +2,11 @@
 //! The host owns sessions and assets; the higher adapter owns store policy.
 use crate::image::AssetResolver;
 use exact_runner::Delivery;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The running update's copier of its listed assets (`exact_update::AssetSet::copier`).
+pub type CopyAsset = Arc<dyn Fn(&str, &Path) -> Result<Option<PathBuf>, String> + Send + Sync>;
 
 /// A pinned plan with its complete asset resolver.
 pub struct Selection {
@@ -16,30 +20,47 @@ pub struct Selection {
     pub assets: AssetResolver,
     /// Every name the signed asset index lists.
     pub names: Vec<String>,
-    /// The directory a reader opens files from (LLP 1030.006 D1).
-    /// Absent where the resolver has no directory.
-    pub dir: Option<std::path::PathBuf>,
+    /// The directory a reader opens files from (LLP 1030.006 D1), and its copier for a
+    /// package's lookup (LLP 1067.001 D5). Absent where the resolver has no directory.
+    pub dir: Option<(PathBuf, CopyAsset)>,
     /// Verify every file against its signed card before committing activation
     /// or exposing the directory to a reader. Inspection leaves assets lazy.
     pub verify_assets: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
 }
 
-/// The running generation's asset directory, for a reader that opens
-/// sounds, videos and pages by path: a selected update's verified
-/// directory, or none for the embedded assets (LLP 1030.006 D1).
-static READER_ROOT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+/// The running generation's asset directory, for a reader that opens sounds,
+/// videos and pages by path, with its copier for a package's lookup: a selected
+/// update's verified directory, or none for the embedded assets (LLP 1030.006 D1).
+static READER_ROOT: std::sync::Mutex<Option<(PathBuf, CopyAsset)>> = std::sync::Mutex::new(None);
 
-/// The reader's asset directory is now `dir` (none: the embedded assets).
-pub fn set_reader_root(dir: Option<std::path::PathBuf>) {
+/// The reader's asset directory and copier are now `dir`'s (none: the embedded assets).
+pub fn set_reader_root(dir: Option<(PathBuf, CopyAsset)>) {
     *READER_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
-/// The reader's asset directory, when an update's is running.
-pub fn reader_root() -> Option<std::path::PathBuf> {
+/// The reader's asset directory and copier, when an update's is running.
+pub fn reader_root() -> Option<(PathBuf, CopyAsset)> {
     READER_ROOT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+/// A package's asset (LLP 1067.001 D5): this process's checked copy, in its spool, of the file
+/// the running update lists as `name` under `assets/`, made at the first lookup. `Ok(None)`
+/// under entry zero, whose assets the host reads, and for a name the update omits.
+pub fn package_asset(name: &str) -> Result<Option<PathBuf>, String> {
+    let Some((_, copy)) = reader_root().filter(|_| name.starts_with("assets/")) else {
+        return Ok(None);
+    };
+    let spool = crate::image::remote::spool_dir()?;
+    let answer = copy(name, &spool);
+    // Android may clear the cache during the copy, the spool with it: the copy is made once more,
+    // in the spool made in its place.
+    match crate::image::remote::spool_dir()? {
+        next if next != spool => copy(name, &next),
+        _ => answer,
+    }
 }
 
 /// Operations the presenter needs from a linked delivery adapter.
@@ -127,6 +148,46 @@ impl ModulePair {
     }
 }
 
+/// Typed projection over `compat.json` so delivery policy reads skip
+/// `inputs.keys` without deserializing it through `serde_json::Value` (which
+/// misinterprets a literal `$serde_json::private::RawValue` key ID under
+/// `serde_json/raw_value`).
+#[derive(Default, serde::Deserialize)]
+struct CompatDelivery {
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    inputs: Option<CompatInputs>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompatInputs {
+    #[serde(default)]
+    executors: Option<Vec<String>>,
+    #[serde(default)]
+    rust_mode: Option<String>,
+    #[serde(default)]
+    android_linked: Option<AndroidLinked>,
+}
+
+#[derive(serde::Deserialize)]
+struct AndroidLinked {
+    #[serde(default)]
+    uses: Option<Vec<String>>,
+    #[serde(default)]
+    extensions: Option<Vec<String>>,
+    #[serde(default)]
+    permissions: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModuleReceipt {
+    #[serde(default)]
+    android_permissions: Option<Vec<String>>,
+}
+
 impl Module {
     /// The generation's module pair, both halves read before either is
     /// admitted into a data source (LLP 1030.006 D4, the Apple loader's
@@ -182,19 +243,20 @@ impl Module {
             (0, _) => "typescript",
             _ => return Err("a generation carries one module pair, not two".into()),
         };
-        let compat: serde_json::Value =
+        let compat: CompatDelivery =
             serde_json::from_str(compat).map_err(|e| format!("the binary's compat.json: {e}"))?;
-        let inputs = &compat["inputs"];
+        let inputs = compat.inputs.unwrap_or_default();
         if dir == "typescript"
-            && !inputs["executors"]
-                .as_array()
+            && !inputs
+                .executors
+                .as_deref()
                 .is_some_and(|e| e.iter().any(|e| e == "hermes"))
         {
             return Err("this binary runs no TypeScript module".into());
         }
         if dir == "rust"
             && !matches!(
-                inputs["rustMode"].as_str(),
+                inputs.rust_mode.as_deref(),
                 Some("wasm" | "native" | "tiered")
             )
         {
@@ -223,11 +285,17 @@ impl Module {
         if !rust.exists() {
             return Ok(None);
         }
-        let json: serde_json::Value = serde_json::from_str(compat).map_err(|e| e.to_string())?;
-        let mode = json["inputs"]["rustMode"].as_str().unwrap_or("off");
+        let compat: CompatDelivery = serde_json::from_str(compat).map_err(|e| e.to_string())?;
+        let mode = compat
+            .inputs
+            .as_ref()
+            .and_then(|inputs| inputs.rust_mode.as_deref())
+            .unwrap_or("off");
         let prefix = match mode {
             "wasm" => "rust/wasm".to_string(),
-            "native" | "tiered" => format!("rust/{mode}/{}", json["target"].as_str().unwrap_or("")),
+            "native" | "tiered" => {
+                format!("rust/{mode}/{}", compat.target.as_deref().unwrap_or(""))
+            }
             _ => return Err("Rust replacement is disabled in this binary".into()),
         };
         let root = root.to_path_buf();
@@ -294,6 +362,18 @@ impl Module {
     }
 }
 
+/// Refuse a plan whose declared `source` fetch origins exceed the binary's
+/// baked `grantCeiling` in a production build.
+pub fn within_ceiling(plan: &exact_plan::Plan, compat: &str) -> Result<(), String> {
+    if !exact_runner::delivery::production(compat) {
+        return Ok(());
+    }
+    exact_runner::grants::check_plan_against_ceiling(
+        plan,
+        exact_runner::delivery::grant_ceiling(compat).as_deref(),
+    )
+}
+
 /// Refuse a delivered generation that needs more than the binary was
 /// composed from (LLP 1030.006 D4a): an Android binary's `androidLinked`
 /// names the capabilities, package extensions and permissions its APK
@@ -301,12 +381,15 @@ impl Module {
 /// the module's source shows are in its signed receipt. A binary that
 /// records no composition refuses nothing here.
 pub fn within_linked(plan: &[u8], receipt: Option<&str>, compat: &str) -> Result<(), String> {
-    let compat: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
-    let linked = &compat["inputs"]["androidLinked"];
-    if linked.is_null() {
+    if compat.trim().is_empty() {
         return Ok(());
     }
-    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let compat: CompatDelivery =
+        serde_json::from_str(compat).map_err(|e| format!("the binary's compat.json: {e}"))?;
+    let Some(linked) = compat.inputs.and_then(|inputs| inputs.android_linked) else {
+        return Ok(());
+    };
+    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e}"))?;
     let uses: Vec<String> = exact_runner::uses(&plan)
         .iter()
         .map(|c| c.name().to_string())
@@ -319,19 +402,18 @@ pub fn within_linked(plan: &[u8], receipt: Option<&str>, compat: &str) -> Result
         .chain(plan.module_events.iter().map(|e| e.extension))
         .map(|name| plan.str(name).to_string())
         .collect();
-    let permissions: Vec<String> = receipt
-        .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
-        .and_then(|r| r["androidPermissions"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|p| p.as_str().map(str::to_string))
-        .collect();
-    for (key, needs) in [
-        ("uses", uses),
-        ("extensions", extensions),
-        ("permissions", permissions),
+    let permissions: Vec<String> = match receipt {
+        Some(r) => serde_json::from_str::<ModuleReceipt>(r)
+            .map_err(|e| format!("module pairing receipt: {e}"))?
+            .android_permissions
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    for (have, needs) in [
+        (linked.uses.as_deref(), uses),
+        (linked.extensions.as_deref(), extensions),
+        (linked.permissions.as_deref(), permissions),
     ] {
-        let have = linked[key].as_array();
         if let Some(missing) = needs
             .iter()
             .find(|need| !have.is_some_and(|have| have.iter().any(|h| h == need.as_str())))
@@ -535,5 +617,55 @@ mod tests {
             within_linked(&plan, Some(&module(&[calendar]).receipt), "{}"),
             Ok(())
         );
+        // A literal `$serde_json::private::RawValue` key ID must not disable `androidLinked`
+        // or break module resolution, and corrupt compat/receipt JSON must be refused.
+        let raw_id = "$serde_json::private::RawValue";
+        let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+        let raw_key_compat = serde_json::json!({
+            "inputs": {
+                "executors": ["hermes", "native"],
+                "rustMode": "off",
+                "keys": { raw_id: &composite },
+                "androidLinked": { "uses": [], "extensions": [], "permissions": [] }
+            }
+        })
+        .to_string();
+        let error = within_linked(&plan, None, &raw_key_compat).unwrap_err();
+        assert!(error.contains(uses[0]), "{error}");
+        let ts = resolve(
+            &[
+                ("typescript/app.module.json", b"{\"appId\":\"a\"}"),
+                ("typescript/app.hbc", b"bytecode"),
+            ],
+            &raw_key_compat,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ts.bytes, b"bytecode");
+        assert!(within_linked(&plan, None, "{not json").is_err());
+        assert!(within_linked(&plan, Some("{not json"), &compat(&uses, &[])).is_err());
+    }
+
+    #[test]
+    fn production_ceiling_refuses_undeclared_plan_origin() {
+        let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+        builder.fetch(
+            exact_plan::SourcesId(0),
+            "GET",
+            "https://api.example.com/items",
+            "https://api.example.com",
+            &[],
+            &[],
+            "",
+            "",
+            "",
+        );
+        let plan = builder.plan();
+        let prod_allowed = r#"{"embedded":{"trust":"production"},"inputs":{"grantCeiling":"net.fetch https://api.example.com"}}"#;
+        let prod_denied = r#"{"embedded":{"trust":"production"},"inputs":{"grantCeiling":"net.fetch https://other.example.com"}}"#;
+        let dev_denied = r#"{"embedded":{"trust":"development"},"inputs":{"grantCeiling":"net.fetch https://other.example.com"}}"#;
+        assert_eq!(within_ceiling(plan, prod_allowed), Ok(()));
+        assert!(within_ceiling(plan, prod_denied).is_err());
+        assert_eq!(within_ceiling(plan, dev_denied), Ok(()));
     }
 }

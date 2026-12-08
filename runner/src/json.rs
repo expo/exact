@@ -175,6 +175,26 @@ pub fn scroll_terms(t: &exact_kernel::ScrollTerms, out: &mut String) {
             None => out.push_str("null"),
         }
     }
+    out.push_str("],\"carried\":[");
+    for (i, c) in t.carried.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match c {
+            Some(c) => num(f64::from(c)).push_to(out),
+            None => out.push_str("null"),
+        }
+    }
+    out.push_str("],\"bandExtra\":[");
+    for (i, e) in t.band_extra.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match e {
+            Some(e) => num(f64::from(e)).push_to(out),
+            None => out.push_str("null"),
+        }
+    }
     out.push_str("],\"keyboard\":");
     edges(t.keyboard, out);
     for (name, flags) in [("bandReaches", t.band_reaches), ("container", t.container)] {
@@ -383,6 +403,17 @@ pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+/// Response header tagging a Windows native display or capture reply for exact
+/// IEEE-754 float decoding (`exact_data::modules::reply`).
+pub const EXACT_NUMBERS_HEADER: (&str, &str) = ("exact-numbers", "1");
+
+/// Decode JSON with exact IEEE-754 float round-trip (`exact_js_value`).
+pub fn parse_exact(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    exact_js_value::json::parse(bytes)
+        .map(serde_json::Value::from)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,6 +423,8 @@ mod tests {
         let mut t = exact_kernel::ScrollTerms {
             reach: [47.0, 0.0, 34.0, 0.0],
             reserved: [Some(97.0), None, Some(74.0), None],
+            carried: [None, Some(0.0), None, None],
+            band_extra: [Some(50.0), None, None, None],
             keyboard: [0.0, 0.0, 300.0, 0.0],
             band_reaches: [true, true, false, true],
             container: [true, false, true, true],
@@ -399,6 +432,7 @@ mod tests {
         };
         let mut out = String::new();
         scroll_terms(&t, &mut out);
+        assert!(out.contains("\"carried\":[null,0,null,null]"), "{out}");
         assert!(out.ends_with(",\"pinnedDepth\":56}"), "{out}");
 
         t.pinned_depth = None;

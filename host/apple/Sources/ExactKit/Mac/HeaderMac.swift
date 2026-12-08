@@ -89,6 +89,27 @@ struct WindowHeader {
     /// this route. `shown`: whether a node is shown as authored.
     static func read(route: NodeView, back: String?, pushed: Bool, shown: (NodeView) -> Bool) -> Read {
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: pushed, projected: true) else { return .none }
+        // @ref LLP 1094.002 D5 — a header in which any visible node, the `<header>` itself, a
+        // readout, a button or a tab in `rule.segments` included, declares a drag event handler or
+        // `springload` stays painted in `contentView`: toolbar items lie outside it, and neither
+        // `NSToolbarItem` nor `NSToolbarItemGroup` is an `NSDraggingDestination` or an
+        // `NSSpringLoadingDestination`. This walk visits every visible node, where
+        // `refusal(in:kept:)` below skips the children of the parts the bar projects.
+        func dragOrSpringloadRefusal(in node: NodeView) -> String? {
+            if !node.cssVisibilityHidden {
+                if !node.handlers.isDisjoint(with: FileDrag.events) {
+                    return "its subtree holds #\(node.id) with drag/drop handlers, which a toolbar cannot receive"
+                }
+                if node.props["springload"] != nil {
+                    return "its subtree holds #\(node.id) with `springload`, which a toolbar cannot spring-load"
+                }
+            }
+            for child in node.childNodes where child.style["display"]?.string != "none" && !child.hiddenWhole {
+                if let why = dragOrSpringloadRefusal(in: child) { return why }
+            }
+            return nil
+        }
+        if !rule.header.hiddenWhole, let why = dragOrSpringloadRefusal(in: rule.header) { return .kept(why) }
         let children = { (node: NodeView) in node.childNodes }
         let items = Set(rule.items.map(ObjectIdentifier.init))
         let unseen = Set(rule.unseen.map(ObjectIdentifier.init))
@@ -271,6 +292,50 @@ final class HeaderSegments: NSObject {
     }
 }
 
+/// Watches an `NSSearchToolbarItem`'s search field for frame changes (opening,
+/// closing, or resizing) and for the end of a search interaction, when AppKit
+/// lets go of the field's preferred width a turn after focus leaves it (macOS 27).
+final class SearchFieldWatch {
+    /// How many of the field's search interactions have ended, each letting go of its preferred width.
+    private(set) var ended = 0
+    private weak var watched: NSSearchField?
+    private(set) var watching: [NSObjectProtocol] = []
+    private let resized: () -> Void
+
+    init(resized: @escaping () -> Void) {
+        self.resized = resized
+    }
+
+    func watch(_ field: NSSearchField?, current: @escaping () -> NSSearchField?) {
+        guard field !== watched || (field == nil && !watching.isEmpty) else { return }
+        watching.forEach(NotificationCenter.default.removeObserver)
+        watched = field
+        guard let field else {
+            watching = []
+            return
+        }
+        let center = NotificationCenter.default
+        watching = [
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: field, queue: nil) { [weak self] _ in self?.resized() },
+            center.addObserver(forName: NSControl.textDidEndEditingNotification, object: field, queue: nil) { [weak self, weak field] _ in
+                // AppKit keeps the field at its preferred width through its search interaction, and
+                // lets go of that width a turn after focus has left the field (macOS 27).
+                RunLoop.main.perform(inModes: [.common]) {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, let field, watched === field, current() === field, field.currentEditor() == nil else { return }
+                        ended += 1
+                        resized()
+                    }
+                }
+            },
+        ]
+    }
+
+    deinit {
+        watching.forEach(NotificationCenter.default.removeObserver)
+    }
+}
+
 /// The bar's search item for a header's search input: AppKit's
 /// `NSSearchToolbarItem`, which is a field while there is room and a button
 /// that opens one when there is not, holding the input's own field
@@ -281,6 +346,12 @@ final class HeaderSearch {
     private(set) weak var node: NodeView?
     /// AppKit's words in a search item's empty field, for an input that says none.
     private var stock: String?
+    /// Told when AppKit opens or closes the field, which changes the room the bar's other
+    /// items have, and when its search ends.
+    var resized: (() -> Void)?
+    /// How many of the field's search interactions have ended, each letting go of its preferred width.
+    var ended: Int { fieldWatch.ended }
+    private(set) lazy var fieldWatch = SearchFieldWatch { [weak self] in self?.resized?() }
 
     /// The item for `header`'s search input now, or nil with none; the
     /// input that had the bar's field before has its own again.
@@ -298,6 +369,7 @@ final class HeaderSearch {
         }
         guard let item else { return nil }
         if item.searchField !== field { item.searchField = field }
+        fieldWatch.watch(field) { [weak self] in self?.item?.searchField }
         if (input.props["placeholder"] ?? "").isEmpty, field.placeholderString != stock { field.placeholderString = stock }
         input.syncBarField()
         // The input's name is the item's, in the overflow menu and to VoiceOver; unnamed, AppKit's "Search".
@@ -309,6 +381,9 @@ final class HeaderSearch {
 
     /// The bar lets the field go: its input edits in its page again.
     func release(keeping kept: NodeView? = nil) {
+        // Before `reclaimLentField` and clearing `item`, which can release the last strong
+        // reference to the lent field and zero the watch's weak pointer.
+        fieldWatch.watch(nil) { nil }
         if let node, node !== kept { node.reclaimLentField() }
         (item, node) = (nil, nil)
     }

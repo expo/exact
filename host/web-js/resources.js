@@ -1,6 +1,8 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
+import { notifySettle } from './held.js';
 import { sendRequest } from './request-send.js';
+import { rt as Link } from './rt-link.js';
 import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
 import {
   conforms,
@@ -25,6 +27,9 @@ import {
   recommit,
   deferForReplacement,
   say,
+  alert,
+  alertResource,
+  CommitAlerted,
   W,
   R,
   data,
@@ -41,12 +46,12 @@ import {
   unasked,
   stood,
   Sched,
-  Origin,
-  Invocation,
 } from './rt.js';
+import { clock } from './clock.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
+const CALL_ID = Symbol.for('exact.call-id');
 const plainRead = req => typeof req?.url === 'string' && !req.stream && !req.socket && req.listen == null && !req.longPoll &&
   req.storage === undefined && !req.canvas && (!req.http || req.http === 'ordered' || req.http === 'ordered held');
 /** A source change during an ordinary request waits for its reply. Several changes
@@ -61,7 +66,7 @@ export function sourceChanged(r, topic) {
   t.again = { ...t.again, refresh: true };
 }
 
-let ResourceIndex = 0;
+let ResourceIndex = 0, MutationIndex = 0;
 export let Ticket = 0;
 export const ticket = () => Ticket,
   nextTicket = () => ++Ticket;
@@ -98,16 +103,46 @@ const again = t => {
     }
   },
   openEnded = t => !!(t.stream || t.req?.stream || t.req?.longPoll || t.call?.held > 0),
-  reads = r => r.store || !!r.ticket?.call?.seen?.read,
-  // A store write outside a commit asks every store reader again (one whose answer has read the store so far, landed
-  // or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in flight once its
-  // reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose request may never
-  // land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too, the cause of the
-  // app's own write (null for one with no cause, as another tab's), since its next ask reads what was written (the
-  // runner's `note_kept`).
-  lateReaders = (wrote = null) => {
+  callOf = t => t?.madeBy ?? t?.call ?? null,
+  hasMatchingRead = (r, match) => {
+    const c = callOf(r.ticket);
+    if (r.storeReads === true || (r.store && r.storeReads == null) || (c?.seen?.read && !c?.reads)) return match(null);
+    for (const set of [r.storeReads, c?.reads]) if (set instanceof Set) for (const n of set) if (match(n)) return true;
+    return false;
+  },
+  noteReads = (r, read, names) => {
+    r.storeRev = Store.rev;
+    if (read) r.store = true;
+    if (r.storeReads === true) return;
+    if (names) {
+      if (!(r.storeReads instanceof Set)) r.storeReads = new Set();
+      for (const n of names) r.storeReads.add(n);
+    } else if (read) r.storeReads = true;
+    else r.storeReads ??= new Set();
+  },
+  readsWritten = (r, names) => {
+    const own = callOf(r.ticket),
+      same = n => {
+        const w = names.get(n);
+        if (!w) return false;
+        return r.ticket ? w === own : r.lastCall === w && (Store.changedAt.get(n) ?? 0) <= r.storeRev;
+      },
+      other = n => names.has(n) && !same(n);
+    return hasMatchingRead(r, n => (n === null ? [...names.keys()].some(other) : other(n)));
+  },
+  storeStale = (r, changed) => {
+    const since = r.storeRev, moved = n => changed.has(n) && (Store.changedAt.get(n) ?? 0) > since;
+    return Store.rev > since && changed.size > 0 && hasMatchingRead(r, n => (n === null ? [...changed].some(moved) : moved(n)));
+  },
+  // A store write outside a commit asks only readers of the written secrets (one whose answer has read a written name
+  // so far, landed or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in
+  // flight once its reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose
+  // request may never land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too,
+  // the cause of the app's own write (null for one with no cause, as another tab's), since its next ask reads what was
+  // written (the runner's `note_kept`).
+  lateReaders = (names, wrote = null) => {
     for (const r of Resources) {
-      if (!reads(r)) continue;
+      if (!readsWritten(r, names)) continue;
       const t = r.ticket;
       if (t && !openEnded(t)) {
         t.again = { ...t.again, refresh: true };
@@ -123,12 +158,27 @@ const again = t => {
       }
     }
   },
-  // An idle reader is asked under the commit's cause; a commit with none (another tab's write) asks it under its last
-  // ask's.
-  lateIdle = () => {
-    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r);
+  flushLate = (names, cause, what) => {
+    lateReaders(names, cause?.none ? null : cause);
+    const run = () => recommit(() => { for (const r of Resources) if (readsWritten(r, names) && (!r.ticket || openEnded(r.ticket))) R(r); }, what);
+    cause ? Origin.as(cause, run) : Origin.asNone(run);
   };
-export { lateReaders, lateIdle };
+let lateStoreCause = null, lateStoreNames = null;
+const notifyStoreWrite = (k, wrote, writer) => {
+  const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
+  const owed = lateStoreCause;
+  lateStoreCause = Origin.join(owed, cause);
+  lateStoreNames ??= new Map();
+  lateStoreNames.set(k, lateStoreNames.has(k) && lateStoreNames.get(k) !== writer ? null : writer);
+  if (owed) return;
+  queueMicrotask(() => {
+    const cause = lateStoreCause, names = lateStoreNames;
+    lateStoreCause = lateStoreNames = null;
+    Store.persist();
+    flushLate(names, cause, 'a store write outside a commit');
+  });
+};
+const notifyPeerStore = k => flushLate(new Map([[k, null]]), null, "another tab's store write");
 function sameBytes(a, b) {
   if (a === b) return true;
   if (!a || !b || a.byteLength !== b.byteLength) return false;
@@ -141,6 +191,8 @@ const sameReq = (a, b) =>
   b &&
   !a.canvas &&
   !b.canvas &&
+  !a.surface &&
+  !b.surface &&
   a.scope === b.scope &&
   a.storage === b.storage &&
   a.method === b.method &&
@@ -149,6 +201,8 @@ const sameReq = (a, b) =>
   (!(plainRead(a) && plainRead(b)) || sameBytes(a.raw, b.raw)) &&
   JSON.stringify(a.headers) === JSON.stringify(b.headers) &&
   a.http === b.http &&
+  a.timeoutMs === b.timeoutMs &&
+  a.idleTimeoutMs === b.idleTimeoutMs &&
   a.cache === b.cache &&
   JSON.stringify(a.longPoll) === JSON.stringify(b.longPoll);
 const send = (t, land) => {
@@ -156,7 +210,7 @@ const send = (t, land) => {
   return sendRequest(t, land, Out, data, inflight, say);
 };
 
-function ask(source, args, name, mutation, forced, owner = mutation) {
+function ask(source, args, name, mutation, forced, owner = mutation, send) {
   checkArguments(name, args);
   if (mutation) {
     mutation.requests++;
@@ -177,7 +231,7 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   try {
     a = data.reserved?.[source]
       ? (v => (v?.then ? v : { v }))(data.reserved[source](source, args, name, forced))
-      : data.answer(source, args, Store, name, !!mutation, forced, owner);
+      : data.answer(source, args, Store, name, !!mutation, forced, owner, send);
   } catch (e) {
     // what a resource's source sent before it threw goes if the commit stands (ts-data.js)
     Out.push(...(data.thrown?.() ?? []));
@@ -254,8 +308,8 @@ function reply(t, name, source, held, f, next, gone) {
     // why, on the line a test failure quotes (sb4 farm wave 6, E3: a mutation's refused reply named nowhere); a
     // development page's console too (LLP 1142 D4)
     const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${Refused?.message ?? Refused}`;
-    say(failed);
-    if (DEVELOPMENT_STORE) console.error(`exact: ${failed}`);
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !CommitAlerted) alert(failed);
+    else say(failed);
     gone(Refused.message, Refused.code, Refused.reason, o.ask?.args);
     recommit(() => {
       if (t.r) again(t);
@@ -315,14 +369,18 @@ export function res(
     stand: kept ? 'page' : !carried && initial !== undefined ? 'build' : null,
     stale: false,
     ticket: null,
+    lastCall: null,
     forced: false,
     rev: false,
     store: !!kept?.[3],
+    storeReads: null,
+    storeRev: Store.rev,
     origin: 0,
     marks: [],
     context: args.context ?? 0,
   };
   Inspections.track(r, !kept && !carried, () => pend.n.v);
+  let givingUpAlerted = false;
   const flag = (s, v, undo) => {
       if (!eq(s.n.v, v)) {
         undo?.push([s.n, s.n.v]);
@@ -330,6 +388,7 @@ export function res(
       }
     },
     release = () => {
+      r.lastCall = null;
       if (r.ticket) {
         Invocation.letGo(r.ticket);
         say(`forget ticket ${r.ticket.id} (${name})`);
@@ -344,7 +403,8 @@ export function res(
       r.reason = reason;
       flag(fail, failure());
       release();
-      say(`resource ${name} failed: ${error}`);
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
+      else say(`resource ${name} failed: ${error}`);
       Inspections.fail(r);
       return r.value;
     },
@@ -372,6 +432,7 @@ export function res(
         r.stand = null;
       }
       r.landing = null;
+      r.lastCall = null;
       r.deferred = null;
       r.asleep = r.slept = true;
       r.forced = r.rev = r.reconciling = r.launch = false;
@@ -429,8 +490,10 @@ export function res(
         r,
         t,
         (p, o, a = o.ask?.args ?? t.args) => {
-          if (t.call?.seen?.read || p.store) r.store = t.read = true;
-          if (t.call?.clockRead || p.clock) r.clock = true;
+          const c = o.ask?.call ?? callOf(t);
+          if (c?.seen?.read || p.store) t.read = true;
+          noteReads(r, !!(c?.seen?.read || p.store), c?.reads ?? p.reads);
+          if (c?.clockRead || p.clock) r.clock = true;
           if (p.req) {
             // A request its reply asks for is the same answer's, asked by the same origin.
             const req = { ...p.req, forced: t.forced, origin: t.req?.origin };
@@ -465,7 +528,10 @@ export function res(
           if (stood) revalidated(name, ...stood);
           r.failed = null;
           r.error = r.code = r.reason = undefined;
-          if (!o.more) r.ticket = null;
+          if (!o.more) {
+            r.lastCall = c;
+            r.ticket = null;
+          }
           again(t);
           // an upload is pending until its reply
           W(pend, !!(o.more && t.upload));
@@ -474,8 +540,10 @@ export function res(
         },
         'it keeps its last value',
         (error, code, reason, a = t.args) => {
-          if (t.call?.seen?.read || t.read || data.threwRead?.()) r.store = true;
-          if (t.call?.clockRead || data.threwClock?.()) r.clock = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.(), c = callOf(t);
+          noteReads(r, !!(c?.seen?.read || t.read || threwRead), c?.reads ?? (t.read ? null : threwNames));
+          if (c?.clockRead || data.threwClock?.()) r.clock = true;
+          r.lastCall = c;
           r.ticket = null;
           r.failed = a;
           r.error = error;
@@ -567,6 +635,7 @@ export function res(
         const pendingRefresh = !!r.landing?.refresh;
         const pendingCause = r.landing?.cause;
         r.landing = null;
+        r.lastCall = null;
         let ans;
         Inspections.begin(r);
         // the launch's own ask is sent as an ordinary one (LLP 1162.000 D1; `Runner::launch` in the runner)
@@ -591,7 +660,8 @@ export function res(
           Out.push(...(ans?.effects ?? []));
         } catch (e) {
           // a failed ask watched what it read, the shown answer's topics kept
-          if (data.threwRead?.()) r.store = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.();
+          noteReads(r, threwRead, threwNames);
           if (data.threwClock?.()) r.clock = true;
           for (const t of data.threwWatches?.() ?? []) (r.watches ??= new Set()).add(t);
           if (e instanceof Refusal && !(reconciling && e instanceof Failed)) throw e;
@@ -601,7 +671,7 @@ export function res(
           return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
         }
         // a fresh answer's topics replace the last's (LLP 1016.002 D2), a later turn's joining them
-        if (ans && ans.store) r.store = true;
+        if (ans) noteReads(r, !!ans.store, ans.reads ?? callOf(ans)?.reads);
         if (ans && ans.clock) r.clock = true;
         r.watches = ans?.watches;
         if (ans && 'v' in ans) {
@@ -654,6 +724,7 @@ export function res(
             };
           }
           r.ticket.args = a;
+          if (ans.req && r.ticket.req && CALL_ID in ans.req) r.ticket.req[CALL_ID] = ans.req[CALL_ID];
           r.ticket.generation = r.inspection?.request;
           return data.uploads.kept(r, a, ans);
         }
@@ -716,6 +787,7 @@ export function res(
           r.waiting = true;
           data.ready(() => {
             r.waiting = false;
+            if (globalThis.__exactRender) notifySettle();
             const readyCause = r.deferred?.[0] ?? r.askCause ?? Origin.person();
             r.forced = r.reconciling = true;
             r.baked ||= shown;
@@ -777,6 +849,10 @@ export function res(
       r.deferred,
       r.ticket?.cause,
       r.ticket?.madeBy,
+      r.ticket?.req?.[CALL_ID],
+      r.storeReads instanceof Set ? new Set(r.storeReads) : r.storeReads,
+      r.storeRev,
+      r.lastCall,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -786,8 +862,13 @@ export function res(
         r.ticket.generation = x[16];
         if (x[31]) r.ticket.cause = x[31];
         r.ticket.madeBy = x[32];
+        if (r.ticket.req && x[33] !== undefined) r.ticket.req[CALL_ID] = x[33];
+        else if (r.ticket.req) delete r.ticket.req[CALL_ID];
       }
       r.store = x[4];
+      r.storeReads = x[34];
+      r.storeRev = x[35];
+      r.lastCall = x[36];
       r.failed = x[5];
       r.baked = x[6];
       r.error = x[7];
@@ -833,7 +914,11 @@ export function res(
     // owed by a refused commit (`commit`)
     giveUp: why => {
       r.baked = r.forced = r.reconciling = r.launch = false;
-      fails(r.asked ?? [], why, 'error');
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && CommitAlerted) {
+        givingUpAlerted = true;
+        try { fails(r.asked ?? [], why, 'error'); }
+        finally { givingUpAlerted = false; }
+      } else fails(r.asked ?? [], why, 'error');
     },
   });
   // its region ended: an open stream closes (`Open`)
@@ -841,6 +926,9 @@ export function res(
     r.gone = true;
     r.landing = null;
   });
+  Store.onWrite = notifyStoreWrite;
+  Store.onPeer = notifyPeerStore;
+  Store.isStale = storeStale;
   Resources.push(r);
   m.p = () => (m(), pend());
   m.c = () => (m(), cur());
@@ -867,7 +955,7 @@ export function mut(name, slot, refreshes, type, mode) {
   const pend = sig(false),
     fail = sig(null);
   const m = {
-    index: Mutations.length,
+    index: MutationIndex++,
     name,
     requests: 0,
     ticket: null,
@@ -1048,7 +1136,7 @@ export function mut(name, slot, refreshes, type, mode) {
       const prevSent = !globalThis.__exactProduction ? Mutations.sent?.[source] : undefined;
       let a;
       try {
-        a = ask(source, args, name, m);
+        a = ask(source, args, name, m, undefined, m, at);
         if (a && !('v' in a || a.req || a.promise || a.stream))
           throw new Refusal(`${name}: its source is not ready`);
         if (a && 'v' in a && type && !conforms(a.v, type, [0], m.checked))
@@ -1164,3 +1252,167 @@ export function mut(name, slot, refreshes, type, mode) {
 export function M(m, source, args, own) {
   Sends.push([m, source, args, own]);
 }
+// Provenance on the JS target (LLP 1133.002 D12, LLP 1133.023 D7a, LLP 1133.035 D16; runner/src/runner/provenance.rs):
+// a single immutable cause value carrying folded origin, invocation/owner, full cause bitset, D4a call flag,
+// background-action flag, data-code flag and user-input flag, restored by one helper (`Origin.as`).
+const ORIGIN_RANK = { device: 0, wake: 1, tool: 2, action: 3, app: 4 };
+const ORIGIN_BIT = { device: 1, wake: 2, tool: 4, action: 8, app: 16 };
+const mkCause = (origin, id = 0, call = false, extra = null) =>
+  Object.freeze({
+    origin,
+    id,
+    owner: id,
+    causes: ORIGIN_BIT[origin] ?? 1,
+    call,
+    backgroundAction: false,
+    data: false,
+    input: false,
+    none: false,
+    ...extra,
+  });
+const PERSON = mkCause('app', 0, false);
+const PERSON_INPUT = mkCause('app', 0, false, { input: true });
+const DEVICE = mkCause('device', 0, false);
+const NO_CAUSE = mkCause('device', 0, false, { none: true });
+const MODEL_TOOL = mkCause('tool', 0, false);
+const defaultNow = () => (Origin.current ?? PERSON).origin;
+const isLive = id => !!id && (!!Origin.callLive?.(id) || !!Origin.wakeLive?.(id));
+export const Origin = {
+  least: (a, b) => ((ORIGIN_RANK[b] ?? 0) < (ORIGIN_RANK[a] ?? 0) ? b : a),
+  current: null,
+  input: false,
+  toolCauses: new Set(),
+  now: defaultNow,
+  person: (input = false) => (input ? PERSON_INPUT : PERSON),
+  boot: () => PERSON,
+  device: () => DEVICE,
+  none: () => NO_CAUSE,
+  wakeCause: id => mkCause('wake', id, false),
+  backgroundAction: id => mkCause('action', id, false, { backgroundAction: true }),
+  callCause: (id, press = false, foreground = true) =>
+    mkCause(press ? 'action' : 'tool', id, true, press && !foreground ? { backgroundAction: true } : null),
+  modelTool: () => MODEL_TOOL,
+  ofOrigin(origin, id = 0, input = false) {
+    if (origin === 'app') return id ? mkCause('app', id, false, { input }) : input ? PERSON_INPUT : PERSON;
+    if (origin === 'action') return mkCause('action', id, false, { backgroundAction: true });
+    if (origin === 'tool') return mkCause('tool', id, true);
+    if (origin === 'wake') return mkCause('wake', id, false);
+    return mkCause('device', id, false);
+  },
+  from: x => (x && typeof x === 'object' && 'causes' in x ? x : Origin.ofOrigin(x ?? 'device')),
+  has: (c, word) => ((c?.causes ?? 0) & (ORIGIN_BIT[word] ?? 0)) !== 0,
+  only: (c, word) => c?.causes === (ORIGIN_BIT[word] ?? 0),
+  unowned: c => (c.owner ? Object.freeze({ ...c, owner: 0 }) : c),
+  ownedBy: (c, owner) => (c.owner === owner ? c : Object.freeze({ ...c, owner })),
+  withoutInvocation: c => (c.id || c.owner ? Object.freeze({ ...c, id: 0, owner: 0 }) : c),
+  noInput: c => (c.input ? Object.freeze({ ...c, input: false }) : c),
+  withInput: (c, on) =>
+    on && Origin.only(c, 'app') ? (c.input ? c : Object.freeze({ ...c, input: true })) : Origin.noInput(c),
+  inputStarted: c => !!c?.input && Origin.only(c, 'app'),
+  persons: c => c.origin === 'app' || (c.origin === 'action' && isLive(c.id)),
+  join(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    if (a === b) return a;
+    const grants = c => c.origin === 'app' || c.origin === 'action';
+    const ra = ORIGIN_RANK[a.origin] ?? 0, rb = ORIGIN_RANK[b.origin] ?? 0;
+    const pa = !grants(a) || Origin.persons(a), pb = !grants(b) || Origin.persons(b);
+    const least = rb < ra || (rb === ra && !pb && pa) ? b : a;
+    return Object.freeze({
+      origin: least.origin,
+      id: least.id,
+      owner: a.owner === b.owner ? a.owner : 0,
+      causes: a.causes | b.causes,
+      call: a.call || b.call,
+      backgroundAction: a.backgroundAction || b.backgroundAction,
+      data: a.data || b.data,
+      input: a.input && b.input,
+      none: false,
+    });
+  },
+  pageShown: () =>
+    (clock.agent
+      ? (globalThis.exact?.page?.read?.()['visibility-state'] ?? globalThis.document?.visibilityState)
+      : globalThis.document?.visibilityState) !== 'hidden',
+  cause() {
+    if (Origin.now !== defaultNow) return Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input);
+    if (Origin.current) return Origin.current;
+    return Origin.input ? PERSON_INPUT : PERSON;
+  },
+  as(cause, f) {
+    const c = cause ? Origin.from(cause) : null;
+    const prev = Origin.current, prevId = Invocation.id, prevInput = Origin.input;
+    Origin.current = c;
+    Invocation.id = c?.owner ?? 0;
+    Origin.input = !!c?.input;
+    try {
+      return f();
+    } finally {
+      Origin.current = prev;
+      Invocation.id = prevId;
+      Origin.input = prevInput;
+    }
+  },
+  asShown: (shown, f) => Origin.as(shown ? PERSON : (Origin.current ?? NO_CAUSE), f),
+  asNone: f => Origin.as(NO_CAUSE, f),
+  run(origin, f, input = false) {
+    const base = Origin.from(origin);
+    return Origin.as(input ? Origin.withInput(base, true) : base, f);
+  },
+  // Data code's cause (runner `data_cause`): folds the running commit (if any), every still-held pending ticket
+  // (including open streams and parallel mutations), and every awaiting module tool handler; none -> device.
+  dataCause(extra = null) {
+    let folded = null;
+    const fold = c => {
+      if (c) folded = folded ? Origin.join(folded, c) : c;
+    };
+    if (Origin.now !== defaultNow) fold(Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input));
+    else if (Origin.current && !Origin.current.none) fold(Origin.current);
+    if (extra) fold(Origin.from(extra));
+    for (const r of Resources) {
+      const t = !r.gone && r.ticket;
+      if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const m of Mutations) {
+      if (m.gone) continue;
+      const list = m.parallel ? m.tickets : m.ticket ? [m.ticket] : [];
+      for (const t of list) if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const entry of Origin.toolCauses) if (entry.cause) fold(entry.cause);
+    const base = folded ?? NO_CAUSE;
+    return Object.freeze({ ...base, owner: 0, data: true, none: false });
+  },
+  refused(name, from, args) {
+    const c = Origin.from(from);
+    if (c.call && Origin.callRefuses?.(name, c)) return true;
+    if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
+    return false;
+  },
+};
+/** A call's id follows its requests, replies, queued sends and `then`s (LLP 1133.023 D7); a person's commit has 0.
+ * `letGo` is calls.js's once the app has tools: until then every commit is a person's. `pending` is what a
+ * call waits for besides its requests, each with the call's `id`: a supersession a replacing commit has not published,
+ * and a tree update of its own that a view transition defers (shared.js). */
+export const Invocation = {
+  id: 0,
+  pending: new Set(),
+  run(id, f) {
+    const prev = Origin.current, prevId = Invocation.id, nextId = id ?? 0;
+    Invocation.id = nextId;
+    if (Origin.current && Origin.current.owner !== nextId) {
+      Origin.current =
+        nextId && Origin.current.id === 0 && Origin.current.origin === 'tool'
+          ? Origin.callCause(nextId)
+          : Origin.ownedBy(Origin.current, nextId);
+    }
+    try {
+      return f();
+    } finally {
+      Origin.current = prev;
+      Invocation.id = prevId;
+    }
+  },
+  letGo() {},
+};
+// Put on the link here, once both exist: rt.js runs before this module when a page imports this module first.
+Object.assign(Link, { Origin, Invocation });

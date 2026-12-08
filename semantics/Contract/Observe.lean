@@ -12,10 +12,9 @@ state in exactly this form; the two texts are compared line by line.
   `# <reason>`             after a refused or poisoned outcome or `ran`;
                            commentary, never compared
   `slot <name> <value>`    each root slot, declaration order, mutations last
-  `store <name> <value>`   each persisted state (LLP 1116 D5), declaration
-                           order: what the device's store keeps for it,
-                           which after every commit that stands is the
-                           slot's value
+  `store <name> <value>`   each persisted state (LLP 1116 D5, LLP 1018 D2),
+                           declaration order: `-` while absent at launch and
+                           still at rest, else what the device's store keeps
   `derive <name> <value>`  each derive, declaration order
   `resource <name> <value>`
   `queued <name> <count>`   each `queue` mutation's waiting sends
@@ -155,16 +154,18 @@ def advanceTrace (p : Program) (o : Oracle) (c : Config) (t : F64)
         | (c, .refused e) => refused c e "queue" m (go n)
         | (c, out@(.poisoned _)) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m w a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, .refused e) => refused (c.armNexts p) e "then" a (go n)
         | (c, out@(.poisoned _)) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i w a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -211,15 +212,17 @@ def land (p : Program) (o : Oracle) (c : Config) : (Config × Outcome) × List R
           (result, ⟨"queue", m, .ok⟩ :: ran)
         | (c, out) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m _ a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m) }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, out) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i _ a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -257,8 +260,9 @@ def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsB
     ((c.slots.filter fun (x, _) => p.locale != .some x && x != Format.formatSlot &&
         !isOwnedMutation p x).map fun (x, v) =>
       "slot " ++ x ++ " " ++ value v) ++
-    ((p.states.filter (·.persist)).filterMap fun st => (lookup st.name c.slots).map fun v =>
-      "store " ++ st.name ++ " " ++ value v) ++
+    ((p.states.filter (·.persist)).filterMap fun st =>
+      if (lookup st.name c.persistedRest).isSome then .some ("store " ++ st.name ++ " -")
+      else (lookup st.name c.slots).map fun v => "store " ++ st.name ++ " " ++ value v) ++
     (p.derives.filterMap fun d => (lookup d.name c.settled.derives).map fun v =>
       "derive " ++ d.name ++ " " ++ value v) ++
     -- A child's resource has a value per instance, which the view shows.
@@ -455,6 +459,7 @@ deriving instance Repr for TabInfo
 deriving instance Repr for Settled
 deriving instance Repr for VNode
 deriving instance Repr for Timer
+deriving instance Repr for ArmedThen
 deriving instance Repr for SendRow
 deriving instance Repr for Config
 deriving instance Repr for Outcome
@@ -466,7 +471,7 @@ def checkedLines (p : Program) (label : String) (result twin : Config × Outcome
   else ["== " ++ label, outcome result.2] ++ ran.map Ran.line ++ ["trace disagrees"]
 
 #guard let c : Config := default
-  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", 0)] }, .ok) 0 []).contains "trace disagrees"
+  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", ⟨0, none⟩)] }, .ok) 0 []).contains "trace disagrees"
 #guard let c : Config := default
   (checkedLines default "tap" (c, .ok) (c, .refused (.refused "x")) 0 []).contains "trace disagrees"
 #guard let c : Config := { (default : Config) with now := F64.ofBits 0x7ff8000000000000 }

@@ -35,8 +35,8 @@ import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
-import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
+import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
+import { parseJson, sealEnvelope, stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { webPackageBinding, webPackageEntries } from '../../js/bake/src/package-config.mjs';
@@ -53,7 +53,7 @@ import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { BINARYEN_DOWNLOAD, optimizeWasm, placeholderImports, splitStages, stripWasm, Unsplittable, unsplitReason } from './stages.mjs';
 import { interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from './look.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
-import { appManifestDigest, appSources, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
+import { appManifestDigest, appSources, assetNames, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
 import { hostingNotes } from './hosting-rule.mjs';
 import { foreignBeside } from './generations.mjs';
 import { writeLinkFiles } from './association.mjs';
@@ -129,6 +129,12 @@ function webMetadata(workspace) {
   return metadata;
 }
 
+/** The next step when an authored workspace (docs/reference.md, "An authored workspace") dropped its `web/` crate,
+ * which the web build and the dev loop, also for a native client, compile. */
+const missingWebCrate = (app, name) => app.crate && name === app.crate('web') && existsSync(resolve(app.dir, 'Cargo.toml')) && !existsSync(resolve(app.dir, 'web/Cargo.toml'))
+  ? `: this app writes its own Cargo workspace and has no web/ crate, which the web build and the dev loop compile. Add one as docs/reference.md, "An authored workspace", says`
+  : '';
+
 /** Source roots of the tools and artifacts this build consumes. A JS-only app needs no Cargo workspace (LLP 1153 D2.1). */
 export function webSourceRoots(app, js, render = 'rust') {
   // Preparation writes a clean game's workspace before even the shared tools' Cargo query.
@@ -140,7 +146,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     const nodes = new Map(metadata.resolve.nodes.map(node => [node.id, node]));
     const pending = names.map(name => {
       const pkg = metadata.packages.find(pkg => pkg.name === name);
-      if (!pkg) throw new Error(`web build: Cargo has no ${name} package`);
+      if (!pkg) throw new Error(`web build: Cargo has no ${name} package${missingWebCrate(app, name)}`);
       return pkg.id;
     }), seen = new Set();
     const local = [];
@@ -352,8 +358,10 @@ export async function buildPackageViews(appDir, placed, provided, stage, product
     }
     const runtime = resolve(SDK_ROOT, 'host/web/wasm/package-views.js');
     const entry = resolve(gen, 'views.js');
+    // Web-served files under `assets/`, every name not dot-prefixed, for `context.asset` (LLP 1067.001 D5).
+    const assets = assetNames(stage, ['assets'], name => !name.startsWith('.')).map(name => name.slice('assets/'.length));
     writeFileSync(entry, `import { packageHost } from ${JSON.stringify(runtime)};
-globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production});
+globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production}, ${JSON.stringify(assets)});
 `);
     const { rolldown } = await import('rolldown');
     const { bundleOptions } = await import('../../js/bake/src/typescript.mjs');
@@ -383,6 +391,7 @@ globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringi
 
 async function main() {
 guardFlags('web-build', process.argv.slice(2));
+sourceDateEpoch(process.env);
 const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 // `--bake` (internal, delivery's): the web crate's bake without its wasm —
 // `cargo check` runs the build script (the baked plan, its receipt, a
@@ -392,19 +401,20 @@ const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 const bakeOnly = process.argv.includes('--bake');
 const checkOnly = process.argv.includes('--check');
 const sizes = process.argv.includes('--sizes');
+const json = process.argv.includes('--json');
 const callerCwd = process.cwd(), args = process.argv.slice(2);
 const explicitOut = webPathArgument(args, callerCwd, '--out');
 if (explicitOut) process.argv.splice(2 + args.indexOf('--out'), 2);
-process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check', '--sizes'].includes(a));
+process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check', '--sizes', '--json'].includes(a));
 // `--render <rust|js|none>`: the JS target's pages at build (host/web-js/build.mjs).
-const renderFlag = process.argv.indexOf('--render');
-const render = renderFlag < 0 ? [] : process.argv.splice(renderFlag, 2);
+let render = [];
+for (let i; (i = process.argv.indexOf('--render')) >= 0;) render = process.argv.splice(i, 2);
 // `--out <dir>`: the JS target's build written there, a site to host (LLP 1153 D3), in place of target/web-dist.
 const outDir = explicitOut?.arg;
 const envOut = process.env.EXACT_WEB_DIST;
 const outOption = explicitOut ?? (envOut ? webBuildPath(callerCwd, envOut) : null);
 if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
-const app = resolveApp(process.argv[2]);
+const app = resolveApp(process.argv.slice(2).find((a) => !a.startsWith('-')));
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
 }
@@ -473,11 +483,9 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // changed since then, so a source changed or gone while it compiles, or a build published over it
   // meanwhile, is a change, never taken as built. A site to host is no drive's, and its marker names no source.
   const inputsAt = Date.now(), inputs = outDir ? null : webInputDigests(app, true, inputRoots), sources = appSources(app.dir, dist).digest;
-  // A hosted release's storage uses the ID in its receipt. The crate name can differ from the app selector.
-  const release = outDir
-    ? { flags: ['--production', '--resolved-app-id', app.id], env: { EXACT_UPDATE_TRUST: 'production' } }
-    : { flags: [], env: {} };
-  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });
+  // Storage uses the ID in the receipt. The crate name can differ from the app selector.
+  const release = outDir ? { flags: ['--production'], env: { EXACT_UPDATE_TRUST: 'production' } } : { flags: [], env: {} };
+  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, '--resolved-app-id', app.id, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });
   // What it says names the output, not the stage.
   const said = (text) => (text ?? '').replaceAll(stage, dist);
   js.stderr = said(js.stderr);
@@ -522,7 +530,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     stage = null;
     if (outDir) console.log(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
     // A release is `--out`'s alone: without it the JS target builds for development, whatever EXACT_UPDATE_TRUST says.
-    if (process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
+    if (json) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
     process.exit(0);
   }
   // Its warnings as a success says them: the colours in one line unless a drive reads each (`EXACT_WARNINGS_WHOLE`).
@@ -742,7 +750,7 @@ if (!bakeOnly) {
   if (typeof exports.exact_compat !== 'function') throw new Error('the web wasm exposes no baked receipt');
   const compatLen = exports.exact_compat();
   const embeddedCompat = Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), compatLen)).toString('utf8');
-  if (JSON.stringify(JSON.parse(embeddedCompat)) !== JSON.stringify(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
+  if (stringifyExactJson(parseJson(embeddedCompat)) !== stringifyExactJson(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
 }
 // Storage is an app capability, including apps whose only logic is Rust.
 if (pairedModule || /^\s*(?:fs\.|sqlite\.)/m.test(bakedReceipt.inputs.grantCeiling ?? '')) {
@@ -763,7 +771,7 @@ if (rustPackage(app) && rustPolicy(app.manifest, 'web', buildEnv.EXACT_UPDATE_TR
   pairedRust = rustCards(files);
   copyHostFiles('rust');
 }
-writeFileSync(resolve(stage, 'bake.json'), JSON.stringify(buildReceipt) + '\n');
+writeFileSync(resolve(stage, 'bake.json'), stringifyExactJson(buildReceipt) + '\n');
 const sealed = sealEnvelope({ ...webEnvelope(app, planBytes, copiedAssets), ...(pairedModule ? { module: pairedModule } : {}), ...(pairedRust ? { rust: pairedRust } : {}) });
 if (sealed.index) writeFileSync(resolve(stage, 'assets.json'), sealed.index);
 writeFileSync(resolve(stage, 'exact.json'), sealed.bytes);
@@ -777,10 +785,11 @@ const webManifest = webAppManifest(app.manifest, app.displayName, manifestNotes,
 for (const note of manifestNotes) console.log(note);
 writeFileSync(resolve(stage, 'manifest.json'), JSON.stringify(webManifest, null, 2) + '\n');
 const [sourceRevision, sourceChanges] = await sourceProvenance(app.dir);
+const buildEpoch = sourceDateEpoch(buildEnv);
 writeInstallPages(stage, app.manifest, { id: buildReceipt.binary.sha256,
   source: sourceRevision,
   dirty: sourceChanges === null ? null : !!sourceChanges,
-  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : new Date().toISOString(),
+  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : (buildEpoch ?? new Date()).toISOString(),
   mode: buildEnv.EXACT_UPDATE_TRUST === 'production' ? 'Release build' : 'Development build', reach: bakedReceipt.reach?.rows ?? [] });
 const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // The shell's <style> ships without its comments and indentation: they are
@@ -855,11 +864,11 @@ const renderBin = crate.replace(/-web$/, '-render');
 const renderAt = webRendererHost(app.dir, renderBin);
 // Pay for what you use: an app that renders nothing at build builds and runs
 // no render entry (the wasm says which locations it renders, from its plan).
-// `--bake` has no wasm to ask: the entry, where there is one, renders what the plan declares.
+// `--bake` builds a target-neutral snapshot (no wasm, no browser HTML documents).
 const locationsLen = typeof exports.exact_build_locations === 'function' ? exports.exact_build_locations() : null;
-const buildLocations = bakeOnly ? (renderAt ? ['the plan\'s'] : []) : locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
+const buildLocations = bakeOnly || locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
 if (buildLocations.error) throw new Error(`the plan's render=build routes: ${buildLocations.error}`);
-let documentNote = buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
+let documentNote = bakeOnly ? 'none (--bake)' : buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
 if (buildLocations.length && renderAt) {
   const renderCrate = renderAt === 'web' ? crate : app.crate('linux');
   // A build-time tool, never shipped: it renders the plan it is handed, so
@@ -869,6 +878,7 @@ if (buildLocations.length && renderAt) {
   // reran its build script and relinked it.
   const renderEnv = { ...buildEnv, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target, EXACT_UPDATE_TRUST: 'development' };
   delete renderEnv.EXACT_BAKE_OUTPUT;
+  delete renderEnv.EXACT_BAKE_SNAPSHOT;
   const rendered = spawnSync('cargo', ['run', '-q', '-p', renderCrate, '--bin', renderBin, '--', '--plan', planOut,
     '--name', webManifest.name, ...(app.origin ? ['--origin', app.origin] : []), '--shell', resolve(stage, 'index.html'), '--build'],
   { cwd: app.dir, env: renderEnv, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
@@ -961,12 +971,12 @@ writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({
 // In place in one step where the system has one (serve.mjs `replaceBuild`).
 publishWarmGame(app, stage, dist, warmInputs, buildReceipt, {...buildEnv, EXACT_GAME_PROOF_PROFILE:proofProfile}, publish);
 stage = null;
-if (bakeOnly && process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
+if (bakeOnly && json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 if (bakeOnly) { console.log(`${relative(process.cwd(), dist) || "."}: the bake (no wasm): app.plan ${kib(planBytes.length)}, ${sealed.report}, index.html; documents: ${documentNote}${authNote}; modules: ${moduleNote}`); process.exit(0); }
 const textFlowWasm = readFileSync(resolve(dist, 'textflow.wasm'));
 const markdownEditor = readFileSync(resolve(dist, 'markup-editor.wasm'));
 console.log(`${relative(process.cwd(), dist) || "."}: app.wasm ${kib(wasm.length)} (${kib(gzipSync(wasm, { level: 9 }).length)} gzip; ${optNote}), index.html, glue.js, app.plan ${kib(planBytes.length)}, ${sealed.report}; documents: ${documentNote}${authNote}; GPU: ${gpuNote}; modules: ${moduleNote}; markup-editor.wasm ${kib(markdownEditor.length)} (${kib(gzipSync(markdownEditor, { level: 9 }).length)} gzip), on demand; textflow.wasm ${kib(textFlowWasm.length)} (${kib(gzipSync(textFlowWasm, { level: 9 }).length)} gzip), on demand`);
-if (process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
+if (json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

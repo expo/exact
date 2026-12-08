@@ -24,11 +24,13 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod drag_accept;
 mod drag_html;
 mod drag_name;
 mod font_generic;
 pub use font_generic::css_family_name;
 mod http_url;
+mod mutation;
 pub use drag_html::{
     canonical_html, css_number, css_value, escape_html, read_piece,
     resolve_roles as resolve_html_roles, Around, Canonical, Hole as HtmlHole, Part as HtmlPart,
@@ -40,9 +42,15 @@ pub mod asm;
 pub mod builder;
 pub mod bytes;
 mod entry;
+mod error;
+mod fns;
 pub mod media;
 pub mod pool;
+pub use error::{CodeError, PlanError};
+pub use fns::{MAX_FN_DEPTH, MAX_FN_ENTRIES};
 pub use media::{MEDIA_HAS_MAX, MEDIA_HAS_MIN, MEDIA_MAX_INCLUSIVE, MEDIA_MIN_INCLUSIVE};
+mod sources;
+pub use sources::{data_module_source, is_geometry_source};
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
@@ -245,185 +253,54 @@ pub struct Bytes {
     pub len: u32,
 }
 
-/// Why a plan (or a value) was refused. Nothing was adopted.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlanError {
-    Truncated {
-        needed: usize,
-        available: usize,
-    },
-    BadMagic,
-    /// An executable derive references itself or a later executable row.
-    DeriveOrder {
-        row: u32,
-        dependency: u32,
-    },
-    /// A running host received a snapshot, or the snapshot reader received another entry.
-    WrongEntry,
-    /// A plan compiled for another surface than the host's (LLP 1101.003
-    /// D9): a terminal plan on a GUI host, or a GUI plan on the terminal.
-    WrongSurface {
-        plan: String,
-        host: &'static str,
-    },
-    UnsupportedVersion(u32),
-    FormatDigestMismatch {
-        expected: u64,
-        actual: u64,
-    },
-    BadCount(u32),
-    BadUtf8,
-    TrailingBytes(usize),
-    UnknownEnum {
-        table: &'static str,
-        field: &'static str,
-        value: u8,
-    },
-    BadReference {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-    },
-    BadCode {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-        error: CodeError,
-    },
-    UnknownValueTag(u8),
-    NonFiniteValue,
-    ValueTooDeep,
-    /// A region's arm count does not match its kind (`if`/`match` 2, `for` 1).
-    RegionArms {
-        region: u32,
-        kind: RegionKind,
-        arms: u32,
-    },
-    /// An arm's back-reference names a region that does not own it.
-    ArmOwner {
-        arm: u32,
-    },
-    /// A timer carries invalid wait or tolerance options (LLP 1147).
-    TimerWait {
-        /// The invalid timer row.
-        timer: u32,
-    },
-    /// A timer with a zero interval would never make progress.
-    ZeroInterval {
-        timer: u32,
-    },
-    /// A frame timer (LLP 1073) carries no interval and repeats.
-    FrameTimer {
-        timer: u32,
-    },
-    /// A mutation's result slot is owned otherwise than the mutation: a
-    /// root mutation's is a root slot, a child's its arm's (LLP
-    /// 1035.005.004 D6).
-    MutationSlotOwned {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A mutation's result slot is not `option<T>` for the mutation's `T`.
-    MutationSlotType {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A face's weight range leaves CSS Fonts' 1–1000 domain or runs
-    /// backwards.
-    FaceWeight {
-        face: u32,
-        weight: u16,
-    },
-    /// A face's stretch range is empty or runs backwards.
-    FaceStretch {
-        face: u32,
-    },
-    /// A face source is not a portable local relative path.
-    FaceSource {
-        face: u32,
-    },
-    /// A family repeats one `(weight range, stretch range, italic)` face.
-    DuplicateFace {
-        family: u32,
-        face: u32,
-        weight: u16,
-        italic: bool,
-    },
-    /// A CSS fallback stack requires one to 64 members.
-    StackMembers {
-        stack: u32,
-        members: u32,
-    },
-    /// A stack member is either a family reference or one generic, not both.
-    StackMember {
-        member: u32,
-    },
-    /// The eight generic stacks at ids 0–7 are missing or out of order.
-    GenericStacks,
-    /// The plan's stacks reach the reserved host font stack id.
-    TooManyStacks(usize),
-    /// A node or region nests deeper than [`MAX_SITE_DEPTH`], or its parents
-    /// form a cycle; realization recurses once per level.
-    SiteTooDeep {
-        table: &'static str,
-        row: u32,
-    },
-    /// A type contains itself; every type-directed walk must end.
-    TypeCycle {
-        ty: u32,
-    },
-}
-
 /// How deeply sites may nest: nodes inside nodes and region arms.
 pub const MAX_SITE_DEPTH: usize = 256;
 
-/// Why a code range was refused.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CodeError {
-    Empty,
-    Truncated {
-        pc: usize,
-    },
-    UnknownOpcode {
-        pc: usize,
-        byte: u8,
-    },
-    NonFinite {
-        pc: usize,
-    },
-    BadIndex {
-        pc: usize,
-        table: &'static str,
-        index: u32,
-    },
-    BadEnum {
-        pc: usize,
-        name: &'static str,
-        value: u8,
-    },
-    NoReturn,
-    /// A jump that is backward or not on an instruction boundary.
-    BadJump {
-        pc: usize,
-        target: u32,
-    },
-}
+/// Prefixes of event records that installed binaries can dispatch (LLP 1005 §3, LLP 1021).
+pub const EVENT_RECORD_PREFIXES: [(&str, usize); 2] = [("MouseEvent", 6), ("PointerEvent", 13)];
 
-impl CodeError {
-    /// Attach the row this code belongs to.
-    pub fn at(self, table: &'static str, row: u32, field: &'static str) -> PlanError {
-        PlanError::BadCode {
-            table,
-            row,
-            field,
-            error: self,
-        }
-    }
-}
+// Older readers already refuse this version word before decoding the tables.
+const EVENT_RECORD_FIELDS_FLAG: u32 = 1 << 31;
+const _: () = assert!(FORMAT_VERSION < EVENT_RECORD_FIELDS_FLAG);
 
 impl Plan {
+    fn wire_version(&self) -> u32 {
+        if self.needs_extended_event_records() {
+            FORMAT_VERSION | EVENT_RECORD_FIELDS_FLAG
+        } else {
+            FORMAT_VERSION
+        }
+    }
+
+    /// Whether an event record in the plan needs a binary that knows its appended fields.
+    pub fn needs_extended_event_records(&self) -> bool {
+        self.types.iter().any(|ty| {
+            EVENT_RECORD_PREFIXES
+                .iter()
+                .any(|&(name, len)| ty.fields.len as usize > len && self.str(ty.name) == name)
+        })
+    }
+
+    /// The length of a handler's event record when it takes the installed binary's prefix.
+    pub fn event_record_prefix(&self, handler: &HandlersRow) -> Option<usize> {
+        let (name, len) = match handler.event {
+            EventKind::Press => EVENT_RECORD_PREFIXES[0],
+            EventKind::Pointerdown
+            | EventKind::Pointermove
+            | EventKind::Pointerup
+            | EventKind::Pointercancel
+            | EventKind::Contextmenu => EVENT_RECORD_PREFIXES[1],
+            _ => return None,
+        };
+        let param = self
+            .action(handler.action)
+            .params
+            .iter()
+            .nth(handler.args.len as usize)?;
+        let ty = self.type_(self.param(param).ty);
+        (ty.fields.len as usize == len && self.str(ty.name) == name).then_some(len)
+    }
+
     /// This plan's bytes through the decoder of its own surface's hosts
     /// (LLP 1101.003 D9): how a tool that reads a plan of either surface, a
     /// type generator, checks one a caller built.
@@ -479,10 +356,68 @@ impl Plan {
         Ok(())
     }
 
+    /// Check `self.strings` against [`crate::bytes::MAX_COUNT`], classifying an
+    /// over-limit entry by what names it in the plan (cold error path only).
+    pub(crate) fn validate_strings(&self) -> Result<(), PlanError> {
+        let Some((id, count)) = self.strings.first_over_limit()? else {
+            return Ok(());
+        };
+        debug_assert!(id < crate::bytes::MAX_COUNT);
+        let sid = StrId(id as u32);
+        let text = &self.strings[id];
+        let table = self.over_limit_string_table(sid, text);
+        Err(PlanError::BadCount { table, count })
+    }
+
+    fn over_limit_string_table(&self, id: StrId, text: &str) -> &'static str {
+        let is_resource = self.resources.iter().any(|r| r.name == id);
+        let is_member = is_resource
+            || self.slots.iter().any(|r| r.name == id)
+            || self.derives.iter().any(|r| r.name == id)
+            || self.actions.iter().any(|r| r.name == id)
+            || self.mutations.iter().any(|r| r.name == id)
+            || self.timers.iter().any(|r| r.name == id);
+        if is_member {
+            let generated = crate::pool::is_qualified(text)
+                || text.starts_with("@argument:")
+                || text.ends_with("#else")
+                || (is_resource && text.contains('@'));
+            return if generated {
+                "member_name"
+            } else {
+                "declaration_name"
+            };
+        }
+        let is_declaration = self.types.iter().any(|r| r.name == id)
+            || self.fields.iter().any(|r| r.name == id)
+            || self.params.iter().any(|r| r.name == id)
+            || self.sources.iter().any(|r| r.name == id)
+            || self.routes.iter().any(|r| r.name == id)
+            || self.sequences.iter().any(|r| r.name == id)
+            || self.place_steps.iter().any(|r| r.name == id)
+            || self.surfaces.iter().any(|r| r.name == id)
+            || self.surface_args.iter().any(|r| r.name == id)
+            || self.tools.iter().any(|r| r.name == id)
+            || self.families.iter().any(|r| r.name == id)
+            || self.keyframes.iter().any(|r| r.name == id)
+            || self.profiles.iter().any(|r| r.name == id)
+            || self.axes.iter().any(|r| r.name == id)
+            || self.icons.iter().any(|r| r.name == id)
+            || self.hatches.iter().any(|r| r.word == id)
+            || self.theme.iter().any(|r| r.name == id)
+            || self.locales.iter().any(|r| r.name == id);
+        if is_declaration {
+            "declaration_name"
+        } else {
+            "string"
+        }
+    }
+
     /// The rules the row codecs cannot express: region topology and timer
     /// progress. Called by the generated `validate`, so every loaded or built
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
+        self.validate_fns()?;
         self.validate_unsettled()?;
         self.validate_place_steps()?;
         let activity = !self.activity_slots.is_empty();
@@ -703,6 +638,11 @@ impl Plan {
             }
         }
         for (i, t) in self.timers.iter().enumerate() {
+            if t.computed_delay
+                && (!t.once || t.frame || t.change || (!t.gated && !t.keyed) || t.interval_ms != 0)
+            {
+                return Err(PlanError::TimerDelay { timer: i as u32 });
+            }
             if t.change
                 && (!t.keyed
                     || !t.once
@@ -724,13 +664,11 @@ impl Plan {
             if t.frame && (t.interval_ms != 0 || t.once) {
                 return Err(PlanError::FrameTimer { timer: i as u32 });
             }
-            if !t.frame && !t.change && t.interval_ms == 0 {
+            if !t.frame && !t.change && !t.computed_delay && t.interval_ms == 0 {
                 return Err(PlanError::ZeroInterval { timer: i as u32 });
             }
         }
-        for i in 0..self.mutations.len() {
-            self.validate_mutation_slot(MutationsId(i as u32))?;
-        }
+        self.validate_mutations()?;
         for (i, face) in self.faces.iter().enumerate() {
             if !is_portable_asset_path(self.str(face.source)) {
                 return Err(PlanError::FaceSource { face: i as u32 });
@@ -999,26 +937,6 @@ impl Plan {
         slot.owner.map(|arm| self.arm(arm).region)
     }
 
-    /// Validate the slot relation a mutation assignment relies on at runtime.
-    pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
-        let row = self.mutation(mutation);
-        let slot = self.slot(row.slot);
-        if slot.owner != row.owner {
-            return Err(PlanError::MutationSlotOwned {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        let slot_ty = self.type_(slot.ty);
-        if slot_ty.kind != TypeKind::Option || slot_ty.elem != Some(row.ty) {
-            return Err(PlanError::MutationSlotType {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        Ok(())
-    }
-
     /// This plan without its resources' compiled values (`initial` and
     /// `initial_args`), the data pool rebuilt to hold only what its other
     /// rows still name. Used where the full plan structure is kept without
@@ -1266,14 +1184,6 @@ pub fn is_css_family_name(member: &str) -> bool {
     }
 }
 
-impl std::fmt::Display for PlanError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for PlanError {}
-
 /// Sources answered by the runner, with a result shape selected by each reader.
 pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "exactDelivery",
@@ -1414,7 +1324,7 @@ impl Plan {
     pub fn application_source_rows(&self) -> impl Iterator<Item = &SourcesRow> {
         self.sources.iter().filter(|row| {
             let name = self.str(row.name);
-            !runner_owned_source(name)
+            data_module_source(name)
                 && self.module_named(name).is_none()
                 && self.fetch_named(name).is_none()
         })
@@ -1487,5 +1397,49 @@ mod drag_file_tests {
         ] {
             assert!(!is_shipped_drag_file(no), "{no}");
         }
+    }
+
+    #[test]
+    fn validate_strings_distinguishes_generated_members_declarations_and_literals() {
+        use crate::{builder::PlanBuilder, bytes::MAX_COUNT, value::Value, PlanError, TypeKind};
+        let over = MAX_COUNT + 1;
+        let hex = "0123456789abcdef".repeat(4);
+        let qualified = format!("{}#{hex}", "a".repeat(MAX_COUNT - 64));
+        assert_eq!(qualified.len(), over);
+
+        let mut b = PlanBuilder::new(0, 0);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.0));
+        b.slot(&qualified, ty, init);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "member_name",
+                count: over,
+            })
+        );
+
+        let mut b = PlanBuilder::new(0, 0);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.0));
+        b.slot(&"a".repeat(over), ty, init);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "declaration_name",
+                count: over,
+            })
+        );
+
+        // A literal string that happens to end in `#<64-hex>` stays `"string"`.
+        let mut b = PlanBuilder::new(0, 0);
+        let _ = b.str(&qualified);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "string",
+                count: over,
+            })
+        );
     }
 }

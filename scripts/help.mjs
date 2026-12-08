@@ -245,7 +245,7 @@ Large    each of those screens again at the largest text size (ios: the simulato
          in a list's row or hyphens="auto" on several words (a UILabel hyphenates only a word longer
          than its line; grouped list rows hyphenate as cells do). Counted ("3 at the largest text size"), never failing.
 Duo      ios: by default runs the tests again on an unambiguous existing iPhone Duo simulator (iOS 27.1+): boots it headless by default if shut down, installs the development build on it and runs with scratch app data, folds and turns it through its poses and keyboard check, restores its keyboard setting and flat pose, shuts it down if this run booted it, and leaves .exact/simulator unchanged. Skips with a note when none or several match; --duo <udid|name> remembers in .exact/duo; --duo none (or EXACT_DUO=none) skips.
-Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); android: the APK, light and dark. Neither checks, reads the accessibility tree or the largest text, or scrolls yet.
+Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); android: the APK, light and dark, plus each screen's accessibility tree (tree --ax). Neither checks, reads the largest text or scrolls yet, and windows does not read the accessibility tree yet.
 Scroll   ios: ~15 s of real touches on a long first-screen list, once per build (host/apple/feel): "like UIKit", or
          a counted finding per metric the app can fix; Exact's own one uncounted line; load > cores: physics only.
 Runs     to completion: exit 1 when the build, a test, a launch or the relaunch fails; the findings (check's, tree --ax's, the
@@ -328,7 +328,7 @@ Ports    none. Runs to completion.`,
     ],
     body: `Captures the app and Exact source, builds and classifies what each installed binary can take.
 A native stream needs its production build receipt and the manifest's signing key.
-Generate a key with bun <exact2>/scripts/deploy.mjs keygen <id>.
+Generate a key with bun <exact2>/scripts/deploy.mjs keygen <id> [--algorithm MLDSA65-Ed25519-SHA512|ed25519] (composite by default; pass --algorithm ed25519 for "appdrop").
 To publish a working-tree edit to installed release binaries, use bun exact.mjs push.
 Ports    none. Runs to completion.`,
     example: 'bun exact.mjs deploy --origin ./origin',
@@ -525,8 +525,8 @@ Token<Color> constant a token (SURFACE_CARD), which session.forma().get resolves
 forma.swift, ExactFormaToken.surfaceCard; kotlin, FormaTokens.kt for Android native views.
 op uses the server's token. subscribe prints changes. A transaction can unset conditions and remove-axis.
 import css writes :root custom properties into the design, between markers a later
-import of it rewrites, naming each it refuses (LLP 1153 D6). import <kind> holds another
-system's theme on the server as proposals: the tokens as one, each role override apart.
+import rewrites, or writes nothing and names each refusal (LLP 1153 D6). import <kind>
+holds another system's theme on the server as proposals: the tokens as one, each role apart.
 tool is the design tool (LLP 1122), built if stale, served by the design server at
 http://127.0.0.1:7740/__forma/tool/ and opened. docs/recipes/forma.md.
 Ports    serve: a loopback port (printed), until ctrl-c; tool: 127.0.0.1:7740, the one its
@@ -573,8 +573,8 @@ Ports    none. Runs to completion.`,
     internal: ['--update'],
     body: `Also rewrites AGENTS.md's generated block and adds the use lines the app's files lack;
 app.json commands and your files are kept. EXACT=<path> names another Exact checkout.
-An app that authored no Cargo workspace has none to rewrite: its native workspace is
-generated under .exact/ by the verb that builds it.
+For an app with a generated workspace, a native build refreshes .exact/shells/
+for the selected checkout.
 Ports    none. Runs to completion.`,
     example: 'bun exact.mjs update',
   },

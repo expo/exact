@@ -139,7 +139,9 @@ impl<D: DataSource> Presenter<D> {
     /// one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
         let was = self.host.runner().viewport().preferences.reduced_motion;
-        let error = self.host.set_preferences(preferences);
+        let error = self
+            .host
+            .set_preferences_with_scheme(preferences, None, self.live_time());
         if error.is_some() {
             return error;
         }
@@ -269,10 +271,20 @@ impl<D: DataSource> Presenter<D> {
     /// edges reserve: a host drawing under a status bar reports them here.
     pub fn set_safe_area(&mut self, insets: [f32; 4]) -> Option<String> {
         match self.host.set_safe_area(insets) {
-            Ok(true) => self.after_commit(),
+            Ok(true) => {
+                self.dirty = true;
+                self.after_commit()
+            }
             Ok(false) => None,
             Err(e) => Some(e),
         }
+    }
+
+    /// Initialize both the app's kept `setScheme` and the system's appearance
+    /// before sending the first appearance report to paint and motion.
+    pub(super) fn init_scheme(&mut self, app: Option<bool>, system: bool) {
+        self.scheme = (app, system);
+        self.apply_scheme();
     }
 
     /// The system's appearance, which `setScheme("system")` follows.

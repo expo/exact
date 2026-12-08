@@ -645,47 +645,6 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
     }
 }
 
-/// A browser has no layout regions (LLP 1123 D10): each is written as the
-/// safe area it resolves to on every host that reports none, its offset
-/// and any calculation around it kept.
-#[test]
-fn a_layout_region_is_the_browsers_safe_area() {
-    use exact_kernel::{StyleId, StyleValue};
-    for (text, css) in [
-        (
-            "env(-exact-layout-margins-inset-left)",
-            "padding-left:env(safe-area-inset-left)",
-        ),
-        (
-            "env(-exact-readable-content-corners-inset-right)",
-            "padding-left:env(safe-area-inset-right)",
-        ),
-        (
-            "calc(env(-exact-safe-area-corners-inset-top) + 4px)",
-            "padding-left:calc(env(safe-area-inset-top) + 4px)",
-        ),
-        (
-            "max(16px, env(-exact-layout-margins-corners-inset-bottom))",
-            "padding-left:max(16px, env(safe-area-inset-bottom))",
-        ),
-        (
-            "max(16px, env(-exact-readable-content-inset-left, 8px))",
-            "padding-left:max(16px, env(safe-area-inset-left, 8px))",
-        ),
-    ] {
-        let mut style = StyleProps::default();
-        style
-            .set_dynamic(StyleId::PaddingLeft, &StyleValue::Text(text.into()))
-            .unwrap();
-        let (out, _) = crate::css::css_text(&style, &[]);
-        assert!(out.contains(css), "{text}: {out}");
-        assert!(
-            !out.contains("-exact-"),
-            "no name a browser does not know: {out}"
-        );
-    }
-}
-
 /// A node's custom properties (LLP 1123 D5) are the browser's own: each
 /// declaration's length, and a length reads one through `var()`, which the
 /// browser substitutes.
@@ -741,8 +700,8 @@ fn a_local_inset_is_the_browsers_custom_property() {
             "padding-left:max(16px, var(--exact-safe-area-inset-bottom))",
         ),
         (
-            "calc(env(-exact-layout-margins-inset-left) + var(--exact-safe-area-inset-left))",
-            "padding-left:calc(env(safe-area-inset-left) + var(--exact-safe-area-inset-left))",
+            "calc(var(--exact-layout-margins-inset-left, 8px) + var(--exact-safe-area-inset-left))",
+            "padding-left:calc(var(--exact-layout-margins-inset-left, 8px) + var(--exact-safe-area-inset-left))",
         ),
     ] {
         let mut style = StyleProps::default();
@@ -752,15 +711,8 @@ fn a_local_inset_is_the_browsers_custom_property() {
         let (out, _) = crate::css::css_text(&style, &[]);
         assert!(out.contains(css), "{text}: {out}");
     }
-    // An author's own value is the custom property on the element, which
-    // its subtree inherits (D17); main's opt-out of a route clearance the web
-    // never makes writes nothing and is no row skipped, and D4's ignore, which
-    // the browser has no counterpart for, writes nothing and is skipped.
+    // D4's ignore and the other browserless forms write nothing and are skipped (D17).
     let mut style = StyleProps::default();
-    let own = StyleValue::Text("calc(var(--exact-safe-area-inset-top) + 8px)".into());
-    style.set_dynamic(StyleId::LocalInsetBottom, &own).unwrap();
-    let off = StyleValue::Text("top bottom".into());
-    style.set_dynamic(StyleId::SafeArea, &off).unwrap();
     let ignore = StyleValue::Text("container top".into());
     style.set_dynamic(StyleId::SafeAreaIgnore, &ignore).unwrap();
     let align = StyleValue::Text("bottom".into());
@@ -821,8 +773,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
             .unwrap();
     }
     let (out, skipped) = crate::css::css_text(&style, &[]);
-    let own = "--exact-safe-area-inset-bottom:calc(8px + var(--exact-safe-area-inset-top));";
-    assert_eq!(out, own);
+    assert_eq!(out, "");
     let browserless = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign]
         .into_iter()
         .chain(reserved)
@@ -846,7 +797,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
         style.mask.clear(row);
         style.written.set(row);
     }
-    assert_eq!(crate::css::css_text(&style, &[]).0, own);
+    assert_eq!(crate::css::css_text(&style, &[]).0, "");
 }
 
 /// LLP 1116.018 D3: a live region's `aria-atomic` reaches the page.
@@ -919,14 +870,7 @@ fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
         PropId::EnterKeyHint,
         PropId::InputMode,
     ];
-    let kept = [
-        PropId::AccessibilityInvalid,
-        PropId::AccessibilityControls,
-        PropId::AccessibilityLabelledBy,
-        PropId::AccessibilityLabel,
-        PropId::AccessibilityOrientation,
-        PropId::WritingSuggestions,
-    ];
+    let kept = [PropId::AccessibilityInvalid, PropId::WritingSuggestions];
     let (mut str_aria, mut bool_aria) = (0, 0);
     for prop in PropId::ALL {
         if prop.kind() == PropKind::Str {
@@ -935,8 +879,11 @@ fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
                 continue;
             };
             if kept.contains(&prop) {
-                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
-                assert_eq!(super::attr_value(prop, name, ""), Some(""));
+                assert!(
+                    !super::omits_empty(prop, NodeType::TextInput),
+                    "{prop:?} ({name})"
+                );
+                assert_eq!(super::attr_value(prop, NodeType::TextInput, ""), Some(""));
                 let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
                 assert_eq!(
                     empty.get(name.as_str()).map(String::as_str),
@@ -945,9 +892,12 @@ fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
                 );
             } else if name.starts_with("aria-") || hints.contains(&prop) {
                 str_aria += usize::from(name.starts_with("aria-"));
-                assert!(super::omits_empty(prop, name), "{prop:?} ({name})");
-                assert_eq!(super::attr_value(prop, name, ""), None);
-                assert_eq!(super::attr_value(prop, name, "0"), Some("0"));
+                assert!(
+                    super::omits_empty(prop, NodeType::TextInput),
+                    "{prop:?} ({name})"
+                );
+                assert_eq!(super::attr_value(prop, NodeType::TextInput, ""), None);
+                assert_eq!(super::attr_value(prop, NodeType::TextInput, "0"), Some("0"));
                 let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
                 assert_eq!(empty.get(name.as_str()), None, "{prop:?} ({name})");
             }
@@ -955,12 +905,19 @@ fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
             let sample = written(NodeType::TextInput, prop, PropValue::Bool(false));
             if let Some((name, _)) = sample.iter().find(|(k, _)| k.starts_with("aria-")) {
                 bool_aria += 1;
-                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert!(
+                    !super::omits_empty(prop, NodeType::TextInput),
+                    "{prop:?} ({name})"
+                );
                 assert_eq!(sample.get(name.as_str()).map(String::as_str), Some("false"));
             };
         }
     }
-    assert!(str_aria >= 13 && bool_aria >= 6, "{str_aria}/{bool_aria}");
+    assert!(str_aria >= 17 && bool_aria >= 6, "{str_aria}/{bool_aria}");
+    assert!(!super::omits_empty(
+        PropId::AccessibilityLabel,
+        NodeType::Image
+    ));
     let img = written(
         NodeType::Image,
         PropId::AccessibilityLabel,

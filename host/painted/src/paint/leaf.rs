@@ -67,6 +67,7 @@ impl Painter {
             || p.scale != (1.0, 1.0)
             || p.rotate != 0.0
             || p.rotate_axis.is_3d()
+            || p.transform.is_some()
             || p.press != 1.0
             || p.press_translate != [0.0; 4]
             || p.press_background != 0.0
@@ -162,8 +163,7 @@ impl Painter {
         let rect = self.node_rect(node, offset, p);
         let (x, y, w, h) = rect;
         let box_ts = if p.moves() {
-            let origin = s.transform_origin.resolve(w, h);
-            ts.pre_concat(p.transform(rect, origin))
+            ts.pre_concat(p.node_transform(node, rect))
         } else {
             ts
         };
@@ -222,11 +222,14 @@ impl Painter {
         walk.boxes.push(PaintedBox {
             baseline: None,
             text_origin: None,
+            editing: None,
+            editing_fit: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id: node.id,
             pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
             visible,
+            masked: false,
             projective: None,
             affine: Some((box_ts, rect)),
             hit: None,
@@ -820,7 +823,7 @@ component App
         );
     }
 
-    /// Under the owner layout a content owner paints its background across its
+    /// A content owner paints its background across its
     /// whole block (LLP 1123 D3), which only the general walk does.
     #[test]
     fn leaf_content_owner_keeps_its_canvas() {
@@ -851,7 +854,6 @@ component App
             .unwrap()
             .id;
         let kernel = p.host.runner_mut().kernel_mut();
-        kernel.set_owner_layout(true);
         let axis = exact_kernel::BlockAxis::Is(100.0);
         let block = exact_kernel::HostBlock {
             tactic: Default::default(),

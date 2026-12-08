@@ -136,7 +136,9 @@ impl<D: DataSource> Runner<D> {
                 );
             }
         }
-        let Some(pos) = self.pending.iter().position(|p| p.ticket == ticket) else {
+        // A kept ask was never sent (`advance/kept.rs`): no reply is its.
+        let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && p.kept.is_none())
+        else {
             self.log(super::lines::dropped(ticket, &summary));
             self.data.dropped_reply(&mut self.store, &outcome);
             // A module's reply carrying handles that is not delivered
@@ -185,32 +187,46 @@ impl<D: DataSource> Runner<D> {
         if self.pending[pos].reask_at.is_some() {
             return self.reask_answered(ticket, outcome, &summary);
         }
-        self.overrun.replied = false;
-        let was_poisoned = self.poisoned;
         // An upload's reply says it reached the network too (D10), which a
         // refused commit of it does not undo.
         let p = &mut self.pending[pos];
         p.sent |= p.upload && !matches!(outcome, Outcome::Failed { .. });
+        self.land_reply(pos, &summary, handles, |r, p| r.fulfill_inner(p, outcome))
+    }
+
+    /// The reply of the request at `pos`, landed by `inner` as one commit.
+    /// A kept result is published through it too (`advance/kept.rs`).
+    pub(super) fn land_reply(
+        &mut self,
+        pos: usize,
+        summary: &str,
+        handles: Option<(String, Vec<String>)>,
+        inner: impl FnOnce(&mut Self, PendingReq) -> Result<CommitReceipt, RunnerError>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        self.overrun.replied = false;
+        debug_assert!(self.kept_landing.is_none());
+        let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
         let p = self.pending.remove(pos);
         self.sync_pending_flags();
         if p.held || p.long_poll {
             self.count_held_reply(p.target);
         }
-        let what = super::lines::fulfilling(ticket, &self.target_name(p.target), &summary);
-        let target = p.target;
-        let again = p.ask_again;
+        let what = super::lines::fulfilling(p.ticket, &self.target_name(p.target), summary);
+        let (ticket, target, again) = (p.ticket, p.target, p.ask_again);
         // An answer lands as a commit of its request's origin (LLP 1133.002
         // D12), with every cause the request has (LLP 1133.035 D16 item 6).
         let cause = self.ticket_cause(ticket);
-        let result = self.as_cause(cause, |r| r.fulfill_inner(p, outcome));
+        let result = self.as_cause(cause, |r| inner(r, p));
         self.conclude(checkpoint, &result, was_poisoned);
         // Its `then` is armed under the same origin, invocation and causes.
         self.as_cause(cause, |r| r.arm_then(result.is_ok()));
         self.arm_next(result.is_ok());
         self.log_outcome(&what, &result, was_poisoned);
-        if let (Some(handles), Err(_)) = (handles, &result) {
-            self.dispose(handles, "its commit was refused");
+        match (self.kept_landing.take(), handles, &result) {
+            (Some(kept), handles, Ok(_)) => self.kept_stands(kept, target, handles),
+            (_, Some(handles), Err(_)) => self.dispose(handles, "its commit was refused"),
+            _ => {}
         }
         if let Err(e) = &result {
             // A one-shot reply is spent whatever refused its commit: the host
@@ -324,6 +340,7 @@ impl<D: DataSource> Runner<D> {
             Target::Mutation(m) | Target::Sent(m, _) => self.mutation_row(m).ty,
         };
         self.store.take_topics();
+        self.store.take_secret_reads();
         self.snapshot_sockets();
         // A live module source's answer may name when it goes stale (LLP
         // 1133.015 D7), whether Contract or data code reads it.
@@ -341,6 +358,16 @@ impl<D: DataSource> Runner<D> {
         self.sync_store_clock();
         let obs_before = self.store.observations();
         let revision_before = self.store.revision();
+        let (stale_before_parse, module_wait_active) = match p.target {
+            Target::Resource(i) => (
+                self.resources[i]
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| self.store_stale(i, s.store_revision)),
+                p.module_again.is_some_and(|m| !self.store_stale(i, m)),
+            ),
+            _ => (false, false),
+        };
         let parsed = if Self::activity_send(&p.source) {
             Self::activity_reply(&self.plan, ty, outcome).map(Some)
         } else if self.plan.module_named(&p.source).is_some() {
@@ -368,7 +395,7 @@ impl<D: DataSource> Runner<D> {
             self.module_work.standing = Some(self.store.checkpoint());
         }
         if self.store.revision() != revision_before {
-            self.ask_failed_readers(Some(p.target));
+            self.ask_failed_readers(Some(p.target), revision_before);
         }
         // Only a socket's mapper answering a frame stages for this commit
         // (LLP 1016.000 D7); a turn of an answer sends whatever it answered
@@ -386,9 +413,9 @@ impl<D: DataSource> Runner<D> {
             // as one in the first does (LLP 1146 §2.3).
             if self.store.reads() > obs_before.0 || self.store.clock_reads() > obs_before.2 {
                 let store_read = self.store.reads() > obs_before.0;
-                let contents = self.note_reads(i, obs_before);
+                let secrets = self.note_reads(i, obs_before);
                 if store_read {
-                    self.module_work.reply_reader = Some((i, contents));
+                    self.module_work.reply_reader = Some((i, secrets));
                 }
             }
             for topic in self.store.take_topics() {
@@ -418,7 +445,7 @@ impl<D: DataSource> Runner<D> {
                 });
             }
             self.continue_answer(&p);
-            return self.update();
+            return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
         };
         let value = match parsed {
             Answer::Now(value) => value,
@@ -433,7 +460,7 @@ impl<D: DataSource> Runner<D> {
                     });
                 }
                 self.mapper_turn(p.ticket, request);
-                return self.update();
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
             Answer::Later(request) if message && !request.stream => {
                 // A message commits as its own settlement; a request that is
@@ -464,7 +491,7 @@ impl<D: DataSource> Runner<D> {
                         p.source.clone(),
                         p.args.clone(),
                         requests,
-                        false,
+                        super::resources::Enqueue::Ordinary,
                     );
                 } else {
                     for request in requests {
@@ -491,13 +518,42 @@ impl<D: DataSource> Runner<D> {
                         self.uploads.continue_at(p.ticket, next, p.sent);
                     }
                 }
-                return self.update();
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
         };
         self.land_answer(p, value, (name, ty), message, turn, messages)
     }
 
-    fn land_answer(
+    /// Advance the owning resource's store revision across a continuing `parse`
+    /// turn so its own writes or newly read secrets do not self-cancel on a
+    /// subsequent commit.
+    fn finish_continuing_turn(
+        &mut self,
+        p: &PendingReq,
+        stale_before_parse: bool,
+        module_wait_active: bool,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let rev = self.store.revision();
+        if let Target::Resource(i) = p.target {
+            if !stale_before_parse {
+                if let Some(state) = &mut self.resources[i].state {
+                    state.store_revision = rev;
+                }
+            } else if module_wait_active {
+                debug_assert!(p.module_again.is_some());
+                for next in self
+                    .pending
+                    .iter_mut()
+                    .filter(|n| n.target == p.target && n.module_again.is_some())
+                {
+                    next.module_again = Some(rev);
+                }
+            }
+        }
+        self.update()
+    }
+
+    pub(super) fn land_answer(
         &mut self,
         p: PendingReq,
         value: Value,
@@ -512,6 +568,14 @@ impl<D: DataSource> Runner<D> {
         }
         if !self.conforms(&value, ty) {
             return Err(self.shape(name, &value, ty));
+        }
+        // While its source is held, the result is kept, and this commit
+        // publishes the rest of its turn (LLP 1103 D5a).
+        if self.should_keep(&p) {
+            debug_assert!(!message && !turn, "a stream is never held");
+            let kept = super::advance::kept::Kept::Value(crate::held::Held::new(value));
+            self.kept_landing = Some(self.keep_end(p, kept));
+            return self.settle_landed();
         }
         // Its replies go out once this frame's commit stands (D7).
         if message {
@@ -579,13 +643,13 @@ impl<D: DataSource> Runner<D> {
             Target::Mutation(m) | Target::Sent(m, _) => {
                 let slot = self.mutation_slot(m)?;
                 self.land_write(p.target, p.write, &value);
+                self.record_landing(m, &value);
                 // A parallel send's reply concluding after a later send's
                 // leaves the slot and the failure (LLP 1161.000 D4).
                 if self.conclude_send(p.target) {
                     self.failed_mut[m] = None;
                     self.land_send(m, slot, Value::some(value));
                 }
-                self.landed.push((m, self.cause()));
                 // The reply landed: what the mutation changed is asked again
                 // in this commit (LLP 1054.000.000 D1); its write shows until
                 // that answer lands.
@@ -594,11 +658,17 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
+        self.settle_landed()
+    }
+
+    /// The rest of a landing's commit: what it changed settles, then the frame.
+    fn settle_landed(&mut self) -> Result<CommitReceipt, RunnerError> {
         self.router_change()
             .and_then(|_| self.settle(false))
             .and_then(|_| self.gate_step())?;
         self.update()
     }
+
     /// Messages that waited together, parsed in arrival order (LLP
     /// 1016.000 D4): the last one's answer is the batch's, and the values
     /// before it are the mapper's to fold. One answered otherwise than now

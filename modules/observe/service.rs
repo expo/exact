@@ -122,10 +122,10 @@ fn build_meta(app: &Value, config: &Value, development: bool) -> Map<String, Val
 
 /// The launch part: no I/O, no parsing, no thread until startup is reported.
 pub fn launch(ctx: LaunchContext) {
+    // Android's shell reads the exit reasons of earlier processes only when asked (`exits.rs`).
+    journal::want_exits();
     let session = session_id();
     let start = journal::wall();
-    // A panic writes `pending-<session>.json`. The next launch sends it as a
-    // fatal `native.exception` for this session.
     let (module, config, app, development) = (ctx.module, ctx.config, ctx.app, ctx.development);
     let context = move || LaunchContext {
         module,
@@ -133,8 +133,32 @@ pub fn launch(ctx: LaunchContext) {
         app,
         development,
     };
+    // A crash writes `pending-<session>.json`, a Rust panic or an exception the host reports
+    // (`journal::uncaught`). The next launch sends it as a fatal `native.exception` for this session.
     let crash_session = session.clone();
+    let record = move |kind: &str, message: &str, location: Option<String>, stack: Option<&str>| {
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
+        let meta = build_meta(&parse(app), &parse(config), development);
+        let record = json!({
+            "session": crash_session, "sessionStart": start, "time": journal::wall(),
+            "meta": meta, "type": kind, "message": message, "location": location, "stacktrace": stack,
+            "thread": std::thread::current().name().map(str::to_string),
+        });
+        let dir = context().state_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        // Two crashes at once, on two threads, each write a whole record: the last renamed wins.
+        let pending = dir.join(format!("pending-{crash_session}.json"));
+        let partial = dir.join(format!(
+            "partial-{crash_session}-{:?}.json",
+            std::thread::current().id()
+        ));
+        if std::fs::write(&partial, record.to_string()).is_ok() {
+            let _ = std::fs::rename(&partial, &pending);
+        }
+    };
+    let record = std::sync::Arc::new(record);
     let previous = std::panic::take_hook();
+    let panicked = record.clone();
     std::panic::set_hook(Box::new(move |info| {
         let message = info
             .payload()
@@ -142,22 +166,13 @@ pub fn launch(ctx: LaunchContext) {
             .map(|s| s.to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
-        let meta = build_meta(&parse(app), &parse(config), development);
-        let record = json!({
-            "session": crash_session, "sessionStart": start, "time": journal::wall(),
-            "meta": meta, "type": "panic", "message": message,
-            "location": info.location().map(|l| format!("{}:{}", l.file(), l.line())),
-            "thread": std::thread::current().name().map(str::to_string),
-        });
-        let dir = context().state_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(
-            dir.join(format!("pending-{crash_session}.json")),
-            record.to_string(),
-        );
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()));
+        panicked("panic", &message, location, None);
         previous(info);
     }));
+    journal::on_uncaught(move |kind, message, stack| record(kind, message, None, Some(stack)));
     journal::after_startup(move || {
         let (tx, rx) = mpsc::channel::<Value>();
         journal::subscribe(move |e| {
@@ -428,6 +443,8 @@ struct Service {
     device: fn() -> Map<String, Value>,
     due: Option<Instant>,
     gate: (Option<Instant>, u32),
+    /// The sessions whose crash records this launch turned into rows.
+    crashed: Vec<String>,
 }
 
 impl Service {
@@ -460,6 +477,7 @@ impl Service {
             device,
             due: Some(Instant::now() + DEBOUNCE),
             gate: (None, 0),
+            crashed: Vec::new(),
             session,
             config: Value::Object(config),
         };
@@ -478,6 +496,7 @@ impl Service {
                 let _ = std::fs::remove_file(path);
             }
         }
+        s.started();
         s
     }
 
@@ -704,6 +723,7 @@ impl Service {
                     (attrs, 0),
                 );
             }
+            "android.exits" => self.exits(e),
             _ => return,
         }
         self.save();
@@ -865,12 +885,23 @@ impl Service {
         self.metric("navigation", name, value, wall, Some(&e["route"]), params);
     }
 
-    /// Turns each pending panic record from an earlier process into a `native.exception`
+    /// Turns each pending crash record from an earlier process into a `native.exception`
     /// log, and returns the records' paths, which the caller removes once the queue is saved.
     fn ingest_crashes(&mut self) -> Vec<PathBuf> {
         let mut records = Vec::new();
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
+            // A record its process ended before renaming into place. Another process may still be
+            // writing one; a minute is long enough to finish.
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if name.starts_with("partial-") && !name.contains(&self.session) && stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
             if !name.starts_with("pending-") || name.contains(&self.session) {
                 continue;
             }
@@ -880,6 +911,7 @@ impl Service {
             let Some(crashed) = o["session"].as_str() else {
                 continue;
             };
+            self.crashed.push(crashed.into());
             if !self.sessions.contains_key(crashed) {
                 // The device's metadata is this process's; the build's is the record's,
                 // which has no EAS build id when the build that crashed had none.
@@ -899,7 +931,9 @@ impl Service {
                 "expo.error.source": "nativeCrash",
                 "expo.error.is_fatal": true,
             }));
-            if let Some(at) = o["location"].as_str() {
+            if let Some(stack) = o["stacktrace"].as_str() {
+                attrs.insert("exception.stacktrace".into(), stack.into());
+            } else if let Some(at) = o["location"].as_str() {
                 attrs.insert("exception.stacktrace".into(), format!("at {at}").into());
             }
             let time = o["time"].as_f64().unwrap_or_else(journal::wall);

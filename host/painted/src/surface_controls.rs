@@ -855,8 +855,9 @@ impl<D: DataSource> Presenter<D> {
 
     /// Pointer activation returns HUD button focus to its input canvas after press.
     pub fn press_at(&mut self, x: f32, y: f32, now_ms: f64) -> Option<ViewId> {
+        self.advance_overdue(now_ms);
         self.touched();
-        self.press_at_after_down(x, y, now_ms, None)
+        self.defer_role_recovery(|p| p.press_at_after_down(x, y, now_ms, None))
     }
 
     /// A geometric press after down; Material contacts keep their down target.
@@ -933,7 +934,7 @@ impl<D: DataSource> Presenter<D> {
         if focus {
             self.focus_for_press(hit, (x, y), now_ms, self.direct());
         }
-        if self.press_range(hit, x) {
+        if self.press_range(hit, (x, y)) {
             if let Some(target) = click {
                 self.dispatch_press(target, now_ms, true);
             }
@@ -1006,6 +1007,8 @@ impl<D: DataSource> Presenter<D> {
                 eprintln!("exact: {e}");
             }
             self.queue_collections();
+        } else if focus.is_none() && !editing {
+            self.set_focus_press(None, now_ms, true);
         }
         // A press in a text field puts its caret there (x2apps codeedit #2).
         if let Some(id) = focus.filter(|id| self.focus == Some(*id)) {
@@ -1045,12 +1048,10 @@ impl<D: DataSource> Presenter<D> {
     /// A key's press has none, as a browser's synthetic click is at 0, 0.
     pub(crate) fn press_event(&mut self, pointer: bool) -> Event {
         let point = self.press_point.take();
-        let (client_x, client_y) = point.filter(|_| pointer).unwrap_or_default();
-        Event::pressed(exact_runner::MouseEvent {
-            client_x: client_x.into(),
-            client_y: client_y.into(),
-            held: self.modifiers(),
-        })
+        Event::pressed(exact_runner::MouseEvent::from_point(
+            point.filter(|_| pointer).map(|(x, y)| (x.into(), y.into())),
+            self.modifiers(),
+        ))
     }
 
     /// Press `target` as its activation does at `now_ms`: by a pointer, or
@@ -1078,6 +1079,9 @@ impl<D: DataSource> Presenter<D> {
         if let Some(e) = self.host.dispatch_at_with(target, press, now_ms, receipt) {
             eprintln!("exact: {e}");
         }
+        let fallback = (!self.host.acts.dispatch_focus_yield)
+            .then_some(fallback)
+            .flatten();
         let prior_autofocus = self.autofocus_from;
         if pointer && fallback.is_some() {
             self.autofocus_from = Some(target);
@@ -1092,6 +1096,7 @@ impl<D: DataSource> Presenter<D> {
         // even to a control its blur enabled again.
         let blurred = !std::mem::take(&mut self.disabled_blur).is_empty();
         if !blurred
+            && self.focus_state.pending.is_none()
             && (self.focus.is_none()
                 || (pointer && self.focus == Some(target) && fallback != Some(target)))
         {
@@ -1104,7 +1109,7 @@ impl<D: DataSource> Presenter<D> {
             };
             // A pressed button its own handler removed: `focusout` at the
             // ancestors still mounted, as the web's focused node removal.
-            let (sent, mut error) = self.clear_removed_focus();
+            let (sent, mut error, _) = self.clear_removed_focus();
             if sent {
                 error = error.or(self.after_commit());
             }

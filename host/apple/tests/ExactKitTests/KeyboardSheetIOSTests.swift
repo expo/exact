@@ -36,9 +36,9 @@ final class KeyboardSheetIOSTests: XCTestCase {
         return try XCTUnwrap((state["resources"] as? [String: Any])?["viewport"] as? [String: Any])
     }
 
-    private func fixture(_ scene: UIWindowScene, ownerLayout: Bool = false) throws -> ExactSession {
+    private func fixture(_ scene: UIWindowScene) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_KEYBOARD_SHEET_PLAN"], "build.mjs --test --ios compiles keyboard-sheet.contract")
-        let session = ExactApp.shared.makeSession(label: "keyboard-sheet", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "keyboard-sheet")
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -63,13 +63,13 @@ final class KeyboardSheetIOSTests: XCTestCase {
         try toolbarSitsOnTheKeys(try fixture(scene))
     }
 
-    /// Under the owner layout the sheet's block stays its controller's bounds and the kernel clears the keyboard's
+    /// The sheet's block stays its controller's bounds and the kernel clears the keyboard's
     /// occupancy from it, which covers the bottom band (LLP 1123 D3, D7): the toolbar still sits on the keys.
-    func testUnderTheOwnerLayoutASheetsKeyboardToolbarSitsOnTheKeys() throws {
+    func testASheetsKeyboardToolbarSitsOnTheKeys() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
         }
-        try toolbarSitsOnTheKeys(try fixture(scene, ownerLayout: true))
+        try toolbarSitsOnTheKeys(try fixture(scene))
     }
 
     private func toolbarSitsOnTheKeys(_ session: ExactSession) throws {
@@ -165,8 +165,8 @@ final class KeyboardSheetIOSTests: XCTestCase {
 
     /// A grouped list in a sheet reaches across the sheet's side clearance to its edge, as UIKit lays its own list over
     /// the whole sheet, so its vertical indicator lies at the sheet's edge: on an iPhone Duo, outside the vertical bar's
-    /// strip (`GroupedListView.sideReach`, from the list's controller view's safe area, not the window's). Where nothing
-    /// clears the list's side, it keeps its box.
+    /// strip (from the kernel's D13 reach over the presented route's side band, not the window's). Where nothing clears
+    /// the list's side, it keeps its box.
     func testASheetsGroupedListReachesTheSheetsSideClearance() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet's side clearance is its window scene's safe area")
@@ -179,8 +179,7 @@ final class KeyboardSheetIOSTests: XCTestCase {
         until("the presentation lands") { !owner.isBeingPresented }
         let list = try XCTUnwrap(p.views.values.first { $0.props["id"] == "form-list" })
         let collection = try XCTUnwrap(sequence(first: list.subviews, next: { $0.flatMap(\.subviews).nilIfEmpty }).joined().first { $0 is UICollectionView } as? UICollectionView)
-        // The presented route's own controller, from the modal stack, and the phone from the window, apart from the
-        // lookup `sideReach` makes
+        // The presented route's own controller, from the modal stack, to verify the list's reach against its container
         let route = try XCTUnwrap(p.modalHost.routes.last?.node)
         let container = try XCTUnwrap(session.presenter.navigationHost.controllers[route.id]?.view)
         XCTAssertTrue(list.isDescendant(of: container), "the list lies in the presented route's view")

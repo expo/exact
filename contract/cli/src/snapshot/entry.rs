@@ -3,6 +3,7 @@
 use super::{check, referenced_styles, refusal};
 use crate::{
     manifest::{Activity, Configuration, WatchEntry, Widget, WATCH_KIND},
+    modules::same,
     CompileError, Manifest,
 };
 use contract_syntax::{Attr, Binding, Expr, File, Node, ShapeDecl, Span, TypeExpr};
@@ -19,6 +20,12 @@ pub struct Entry {
     pub plan: Plan,
 }
 
+impl std::borrow::Borrow<Plan> for Entry {
+    fn borrow(&self) -> &Plan {
+        &self.plan
+    }
+}
+
 /// The entry kind determines whether a timeline refresh exists.
 #[derive(Debug, Clone)]
 pub enum Declaration {
@@ -28,6 +35,16 @@ pub enum Declaration {
     Activity(Activity),
     /// The app's watch entry: a live plan, not a snapshot (LLP 1126.002 D4).
     Watch(WatchEntry),
+}
+
+impl Declaration {
+    /// The Contract file the entry compiles from, relative to the app's directory.
+    pub fn source(&self) -> &str {
+        match self {
+            Declaration::Widget(_) | Declaration::Activity(_) => "app.contract",
+            Declaration::Watch(w) => &w.source,
+        }
+    }
 }
 
 pub(super) struct RenderEntry<'a> {
@@ -127,35 +144,88 @@ pub fn compile_entries(
     }
 }
 
-/// Write compiled entries beside the app plan, replacing the prior entry tree.
-pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
-    let directory = out.join("plans");
-    if directory.exists() {
-        std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+/// Whether `entry_files` can produce `rel`: the only names a build may replace or remove as its own.
+pub fn is_entry_file(rel: &str) -> bool {
+    let kind = |name: &str, suffix: &str| {
+        name.strip_suffix(suffix)
+            .is_some_and(exact_plan::entry_identifier)
+    };
+    match rel.split_once('/') {
+        Some(("plans", name)) => {
+            matches!(name, "widgets.json" | "activities.json") || kind(name, ".plan")
+        }
+        Some(("activities", name)) => kind(name, ".schema.json") || kind(name, ".d.ts"),
+        _ => false,
     }
-    if !entries.is_empty() {
-        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let registry: Vec<_> = entries
-            .values()
-            .filter_map(|e| match &e.declaration {
-                Declaration::Widget(w) => Some(
-                    serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
-                ),
-                Declaration::Activity(_) | Declaration::Watch(_) => None,
-            })
-            .collect();
-        if !registry.is_empty() {
-            std::fs::write(
-                directory.join("widgets.json"),
-                serde_json::to_vec(&registry).unwrap(),
-            )
-            .map_err(|e| e.to_string())?;
+}
+
+/// Refuse in `root`'s `plans/` and `activities/` what `entry_files` cannot have written there: a name
+/// [`is_entry_file`] does not admit, or anything but a regular file.
+pub fn check_entry_trees(root: &Path) -> Result<(), String> {
+    for tree in ["plans", "activities"] {
+        let dir = root.join(tree);
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let list = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other.map_err(io)?,
+        };
+        for e in list {
+            let e = e.map_err(io)?;
+            let at = e.path().display().to_string();
+            if !is_entry_file(&format!("{tree}/{}", e.file_name().to_string_lossy())) {
+                return Err(format!("{at}: not an entry file a build writes"));
+            }
+            if !e.file_type().map_err(io)?.is_file() {
+                return Err(format!("{at}: expected a regular file"));
+            }
         }
     }
-    super::activities::write(entries, out)?;
+    Ok(())
+}
+
+/// Encoded entry plans and registries as `(relative_path, bytes)` under `plans/` and `activities/`.
+pub fn entry_files(entries: &BTreeMap<String, Entry>) -> Vec<(String, Vec<u8>)> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let registry: Vec<_> = entries
+        .values()
+        .filter_map(|e| match &e.declaration {
+            Declaration::Widget(w) => Some(
+                serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
+            ),
+            Declaration::Activity(_) | Declaration::Watch(_) => None,
+        })
+        .collect();
+    if !registry.is_empty() {
+        out.push((
+            "plans/widgets.json".into(),
+            serde_json::to_vec(&registry).unwrap(),
+        ));
+    }
+    out.extend(super::activities::files(entries));
     for (kind, entry) in entries {
-        std::fs::write(directory.join(format!("{kind}.plan")), entry.plan.encode())
-            .map_err(|e| e.to_string())?;
+        out.push((format!("plans/{kind}.plan"), entry.plan.encode()));
+    }
+    debug_assert!(out.iter().all(|(rel, _)| is_entry_file(rel)));
+    out
+}
+
+/// Write compiled entries beside the app plan, replacing the prior entry tree.
+pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
+    for sub in ["plans", "activities"] {
+        let dir = out.join(sub);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+    }
+    for (rel, bytes) in entry_files(entries) {
+        let path = out.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -164,6 +234,7 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// is at bake: every field of the inject's shape is one the viewport fact
 /// supplies, with its type (`runner::viewport::FIELDS`).
 fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+    const LIVE_INPUT_FIELDS: [&str; 2] = ["anyPointer", "anyHover"];
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
     let TypeExpr::Named(name, _) = shape else {
         return Err(fail(format!(
@@ -176,29 +247,29 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         return Err(fail(format!("`{}`: declare shape `{name}` with the viewport's fields it reads (`width: number`, `height: number`)", super::VIEWPORT_SLOT)));
     };
     for field in &declared.fields {
+        if LIVE_INPUT_FIELDS.contains(&field.name.as_str()) {
+            return Err(fail(format!(
+                "`{}`: `{}` requires a live host that observes pointing devices",
+                super::VIEWPORT_SLOT,
+                field.name
+            )));
+        }
         if field.name == "segments" {
             viewport_segments(&field.ty, file, at)?;
             continue;
         }
-        let expected = match field.name.as_str() {
-            "width"
-            | "height"
-            | "safeAreaTop"
-            | "safeAreaRight"
-            | "safeAreaBottom"
-            | "safeAreaLeft"
-            | "horizontalViewportSegments"
-            | "verticalViewportSegments"
-            | "orientationAngle"
-            | "keyboardHeight" => "number",
-            "prefersReducedMotion" | "prefersReducedTransparency" | "accessibilityTextSize" => {
-                "bool"
-            }
-            "devicePixelRatio" => "option<number>",
-            other if exact_runner::viewport::FIELDS.contains(&other) => "string",
-            _ => {
-                return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_runner::viewport::FIELDS.join(", "))));
-            }
+        let Some(expected) = exact_runner::viewport::field_type(&field.name) else {
+            let fields: Vec<_> = exact_runner::viewport::FIELDS
+                .iter()
+                .copied()
+                .filter(|field| !LIVE_INPUT_FIELDS.contains(field))
+                .collect();
+            return Err(fail(format!(
+                "`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}",
+                super::VIEWPORT_SLOT,
+                field.name,
+                fields.join(", ")
+            )));
         };
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == expected,
@@ -318,7 +389,7 @@ fn configuration(
                 return Err(fail(format!("`{slot}` needs its shape: `inject` with `{slot}: <shape>`, one field per configuration parameter"), inject.span));
             };
             match &injected {
-                Some((first, _)) if !same_type(first, ty) => {
+                Some((first, _)) if !same(first, ty) => {
                     return Err(fail(format!("`{slot}` is declared with another shape in `{}`; every component reads the configuration through one shape", c.name), inject.span));
                 }
                 Some(_) => {}
@@ -456,7 +527,7 @@ pub(super) fn compile_file(
             !root
                 .props
                 .iter()
-                .any(|p| p.name == f.name && p.ty.as_ref().is_some_and(|ty| same_type(ty, &f.ty)))
+                .any(|p| p.name == f.name && p.ty.as_ref().is_some_and(|ty| same(ty, &f.ty)))
         })
     {
         return Err(vec![fail(format!("entry {}: `{}` props must match every field and type of `{}`; edit the component props or manifest shape", widget.kind, root.name, widget.props))]);
@@ -618,7 +689,7 @@ pub(super) fn compile_file(
                 )]);
             };
             match &viewport {
-                Some((first, _)) if !same_type(first, ty) => {
+                Some((first, _)) if !same(first, ty) => {
                     return Err(vec![refusal("snapshot-viewport", format!("`{}` is declared with another shape in `{}`; every component reads the family's size through one shape", super::VIEWPORT_SLOT, c.name), inject.span)]);
                 }
                 Some(_) => {}
@@ -713,7 +784,7 @@ pub(super) fn compile_file(
         let ty = builder.record("", &fields);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid configuration: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid configuration: {e}"))])?;
         plan.slots[slot].ty = ty;
         configuration_ty = Some(ty);
     }
@@ -730,7 +801,7 @@ pub(super) fn compile_file(
         let refresh = builder.source(refresh, &params, timeline);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid refresh signature: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid refresh signature: {e}"))])?;
         plan.snapshot_refresh = Some(refresh);
     } else {
         super::activities::placements(&mut plan)?;
@@ -738,19 +809,10 @@ pub(super) fn compile_file(
     plan.snapshot_entry = widget.kind.to_owned();
     // The snapshot reader exercises the same validating decoder as its host.
     let plan = Plan::decode_snapshot(&plan.encode(), widget.kind)
-        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e:?}"))])?;
+        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e}"))])?;
     super::inline::check(&plan, widget.families, span)?;
+    crate::declaration::origin::check_plan(app.map(|d| d.join("app.contract")).as_deref(), &plan)?;
     Ok(plan)
-}
-
-fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
-    match (a, b) {
-        (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
-        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
-        (TypeExpr::List(a, _), TypeExpr::List(b, _))
-        | (TypeExpr::Option(a, _), TypeExpr::Option(b, _)) => same_type(a, b),
-        _ => false,
-    }
 }
 
 fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, String> {
@@ -941,6 +1003,32 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn snapshot_refuses_live_pointing_fields() {
+        use crate::snapshot::{
+            compile,
+            tests::{source, widget},
+        };
+
+        for (field, ty) in [("anyPointer", "string[]"), ("anyHover", "string")] {
+            let src = source(
+                "    text title",
+                &format!("shape Viewport\n  {field}: {ty}"),
+                "  inject\n    snapshot_viewport: Viewport\n",
+            );
+            assert!(
+                compile(&src, &widget()).is_err_and(|errors| {
+                    errors.iter().any(|e| {
+                        e.id == "snapshot-viewport"
+                            && e.message
+                                .contains(&format!("`{field}` requires a live host"))
+                    })
+                }),
+                "{field}"
+            );
+        }
     }
 
     #[test]

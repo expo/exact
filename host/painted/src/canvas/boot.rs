@@ -56,16 +56,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
             colors.roles.tell();
         }
         let mut config = crate::app::Config::from_env_static(plan, compat);
-        config.preferences = device::configured().map(|d| exact_runner::Preferences {
-            orientation: d.orientation,
-            screen_reader: if config.agent {
-                exact_runner::ScreenReader::Unknown
-            } else {
-                d.screen_reader
-            },
-            accessibility_text_size: d.accessibility_text_size(),
-            ..Default::default()
-        });
+        let (configured, fine_pointer) = device::configured();
+        config.preferences = configured.map(|d| d.launch_preferences(fine_pointer, config.agent));
         if exact_runner::Delivery::default().with_compat(compat).store != '0' {
             let (open, base) = updates.ok_or(
                 "the baked store level requires the delivery adapter; regenerate the app entry",
@@ -86,8 +78,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if config.entry.is_some() {
             crate::executor::drop_launch_preloads();
         }
-        let (mut p, error) =
-            crate::app::boot_presenter_with_painter::<D>(&mut config, viewport, painter)?;
+        use crate::canvas::jni::jni_extensions as jni_ext;
+        use crate::presenter::requests::packages;
+        let (real, agent) = jni_ext::peek_bound()
+            .map(|names| {
+                packages::partition_extensions(
+                    names.lines().filter(|n| !n.is_empty()),
+                    jni_ext::agent(),
+                )
+            })
+            .unwrap_or_default();
+        let roster = packages::BootRoster {
+            target: "android",
+            real,
+            agent,
+        };
+        let (mut p, error) = crate::app::boot_presenter_with_roster::<D>(
+            &mut config,
+            viewport,
+            painter,
+            Some(roster),
+        )?;
         if crate::executor::take_adopted_launch_preloads() {
             if let Some(e) = p.pump(0.0) {
                 eprintln!("exact: {e}");
@@ -108,9 +119,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader's `GestureDetector` recognizes the double tap (LLP 1057.001.000 §5).
         p.set_shell_taps();
         crate::surfaces::acquire_fd();
-        // What the reader read of the device, before the first frame (D3.1).
-        if let Some(e) = device::configured().and_then(|d| p.set_device(&d)) {
-            eprintln!("exact: device: {e}");
+        // Sync the presenter's cached pointer and device state with what was
+        // read before or during boot (LLP 1069.000 D1, LLP 1115.001 D3.1).
+        debug_assert!(
+            p.host().runner().viewport().preferences.pointer != exact_runner::Pointer::None
+                || p.host().runner().viewport().preferences.extra_input
+                    & (exact_runner::Preferences::EXTRA_FINE
+                        | exact_runner::Preferences::EXTRA_HOVER)
+                    == 0
+        );
+        let (configured, fine_pointer) = device::configured();
+        match configured {
+            Some(d) => {
+                if let (_, Some(e)) = p.set_device_with_pointer(&d, fine_pointer) {
+                    eprintln!("exact: device: {e}");
+                }
+            }
+            None => {
+                if let (_, Some(e)) = p.set_fine_pointer(fine_pointer) {
+                    eprintln!("exact: pointer: {e}");
+                }
+            }
         }
         // The reader takes what the presenter asks of the platform (D5),
         // and makes the top layer's windows (D10) and the bars (D11).
@@ -132,6 +161,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             scale,
             viewport,
             painted: None,
+            delivered: Default::default(),
             moved: 0,
             moved_at: 0.0,
             scrolled_at: 0.0,
@@ -162,6 +192,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             feed: None,
             told: None,
             presents: Default::default(),
+            primed: Default::default(),
             launch,
             lead: false,
             painted_once: false,

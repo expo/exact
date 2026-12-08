@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 13;
+pub const ABI: u32 = 15;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -142,17 +142,55 @@ pub fn call_request(
             w.u64(send);
         }
     }
+    w.u8(u8::from(store.call().is_some()));
+    if let Some(id) = store.call() {
+        w.u64(id);
+    }
     w.u32(store.granted().len() as u32);
     for name in store.granted() {
         w.string(name);
     }
     let snapshot = store.call_snapshot(store.granted());
     store_pairs(&mut w, &snapshot);
+    let mut turn = Writer::default();
+    encode_socket_turn(&mut turn, store);
     if let Some(outcome) = outcome {
-        encode_outcome(&mut w, outcome);
+        encode_call_outcome(&mut w, outcome, turn.len());
     }
-    encode_socket_turn(&mut w, store);
+    w.bytes(&turn.into_vec());
     finish(w)
+}
+
+/// The JSON around a storage reply's bytes (`fs.readFile`, `fs.readRange`).
+const BASE64_OPEN: &[u8] = br#"{"base64":""#;
+const BASE64_CLOSE: &[u8] = br#""}"#;
+/// A storage reply `{"base64":"…"}` crosses as its bytes (tag 13) when tag 5
+/// would carry its call past [`MAX_MESSAGE`]: the reply to a 12,582,900-byte
+/// read is 16,777,213 bytes of JSON, which no call around it fits. A call that
+/// tag 5 carries keeps tag 5, so a module built before tag 13 is refused only
+/// calls it could never take. `after` counts the bytes the call writes after
+/// the outcome.
+fn encode_call_outcome(w: &mut Writer, outcome: &Outcome, after: usize) {
+    if let Outcome::Storage(reply) = outcome {
+        if w.len() + 1 + 4 + reply.len() + after > MAX_MESSAGE {
+            if let Some(bytes_read) = base64_reply(reply) {
+                w.u8(13);
+                bytes(w, &bytes_read);
+                return;
+            }
+        }
+    }
+    encode_outcome(w, outcome);
+}
+/// The bytes a `{"base64":"…"}` reply carries, when the module can rebuild
+/// the reply from them byte for byte; `None` for any other reply.
+fn base64_reply(reply: &[u8]) -> Option<Vec<u8>> {
+    let text = reply
+        .strip_prefix(BASE64_OPEN)?
+        .strip_suffix(BASE64_CLOSE)?;
+    let text = std::str::from_utf8(text).ok()?;
+    let bytes_read = exact_runner::agent::unbase64(text)?;
+    (exact_runner::agent::base64(&bytes_read) == text).then_some(bytes_read)
 }
 
 /// The call's socket turn (LLP 1016.003 D5): which sockets it may send on,
@@ -348,6 +386,10 @@ fn encode_outcome(w: &mut Writer, outcome: &Outcome) {
             bytes(w, payload);
         }
         Outcome::Surface(SurfaceOutcome::Restored) => w.u8(7),
+        Outcome::FetchBody(_) => {
+            w.u8(3);
+            w.string("a native response reader cannot cross the Wasm ABI");
+        }
         Outcome::Response(r) => {
             w.u8(0);
             w.u16(r.status);
@@ -388,8 +430,7 @@ fn encode_outcome(w: &mut Writer, outcome: &Outcome) {
                 FailureKind::Refused => 2,
                 FailureKind::Unsupported => 3,
                 FailureKind::Aborted => 4,
-                // Additive, as tags 5–8 were; a Rust module never asks for a
-                // deadline across this seam (below), so it never sees one.
+                // Additive, as tags 5–8 were.
                 FailureKind::Timeout => 9,
                 FailureKind::NotFound => 10,
             });
@@ -408,6 +449,21 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
     }
     if tag == 5 {
         return Ok(Outcome::Storage(read_bytes(r)?.to_vec()));
+    }
+    // The storage reply `encode_call_outcome` carried as its bytes, rebuilt. No
+    // host sends a reply past the host-work bound, as JSON or as its bytes.
+    if tag == 13 {
+        let carried = read_bytes(r)?;
+        let length = BASE64_OPEN.len() + carried.len().div_ceil(3) * 4 + BASE64_CLOSE.len();
+        if length > exact_runner::MAX_HOST_WORK_BYTES {
+            return Err("storage reply exceeds its byte limit".into());
+        }
+        let encoded = exact_runner::agent::base64(carried);
+        let mut reply = Vec::with_capacity(BASE64_OPEN.len() + encoded.len() + BASE64_CLOSE.len());
+        reply.extend_from_slice(BASE64_OPEN);
+        reply.extend_from_slice(encoded.as_bytes());
+        reply.extend_from_slice(BASE64_CLOSE);
+        return Ok(Outcome::Storage(reply));
     }
     if tag == 6 {
         return Ok(Outcome::Surface(SurfaceOutcome::Captured(
@@ -501,21 +557,6 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 )),
             );
         }
-        // The request encoding has no deadline: refused rather than dropped,
-        // so a Rust module's timeout never silently becomes none.
-        Ok(Answer::Later(r)) if r.timeout_ms.is_some() => encode_result(
-            w,
-            Err(DataError::Unavailable(
-                "a request timeout cannot cross the Rust module seam".into(),
-            )),
-        ),
-        // Nor a stream's idle timeout (LLP 1016.000 D11).
-        Ok(Answer::Later(r)) if r.idle_timeout_ms.is_some() => encode_result(
-            w,
-            Err(DataError::Unavailable(
-                "an idle timeout cannot cross the Rust module seam".into(),
-            )),
-        ),
         Ok(Answer::Later(r))
             if r.held
                 && (r.storage.is_some() || r.continuation.is_some() || r.surface.is_some()) =>
@@ -587,6 +628,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 && r.headers.is_empty()
                 && r.body.is_empty() =>
         {
+            write_deadlines(w, &r);
             match r.surface.as_deref().unwrap() {
                 SurfaceRequest::Capture { name } => {
                     w.u8(7);
@@ -625,6 +667,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         Ok(Answer::Later(r))
             if r.continuation.is_none() && r.surface.is_none() && r.storage.is_some() =>
         {
+            write_deadlines(w, &r);
             w.u8(5);
             bytes(w, r.storage.as_ref().unwrap());
             w.u8(u8::from(r.grants.is_some()));
@@ -654,6 +697,10 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             // A stream (tag 9) is always independent (LLP 1016.000); a long
             // poll (tag 10, D8) is a stream with its terms after the body; a
             // two-way socket (tag 11, LLP 1016.003) is a stream.
+            // A whole-request deadline (tag 19, LLP 1016 D4) or a stream's idle
+            // timeout (tag 20, LLP 1016.000 D11) wraps the result and its other
+            // markers; bad terms cross to host admission so `parse` sees Refused.
+            write_deadlines(w, &r);
             // A held mark (LLP 1016.000 D9, tag 15) wraps the HTTP result
             // and its other markers; hosts without it reject it before effects.
             if r.held {
@@ -741,8 +788,38 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         }
     }
 }
+fn write_deadlines(w: &mut Writer, r: &Request) {
+    if let Some(ms) = r.timeout_ms {
+        w.u8(19);
+        w.u32(ms);
+    }
+    if let Some(ms) = r.idle_timeout_ms {
+        w.u8(20);
+        w.u32(ms);
+    }
+}
 fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> {
     let mut tag = r.u8().map_err(error)?;
+    let timeout_ms = if tag == 19 {
+        let ms = r.u32().map_err(error)?;
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 5..=17 | 20) {
+            return Err("invalid timed result tag".into());
+        }
+        Some(ms)
+    } else {
+        None
+    };
+    let idle_timeout_ms = if tag == 20 {
+        let ms = r.u32().map_err(error)?;
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 5..=17) {
+            return Err("invalid idle-timed result tag".into());
+        }
+        Some(ms)
+    } else {
+        None
+    };
     let held = tag == 15;
     if held {
         tag = r.u8().map_err(error)?;
@@ -859,6 +936,13 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
             return Err(why.into());
         }
     }
+    if timeout_ms.is_some() || idle_timeout_ms.is_some() {
+        let Ok(Answer::Later(request)) = &mut answer else {
+            return Err("invalid timed result".into());
+        };
+        request.timeout_ms = timeout_ms;
+        request.idle_timeout_ms = idle_timeout_ms;
+    }
     Ok(answer)
 }
 
@@ -884,6 +968,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         prefetch: false,
         held: false,
         mutation_ticket: None,
+        call: Default::default(),
         reach: Default::default(),
         listen: None,
         due_ms: None,
@@ -903,6 +988,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         },
         continuation: None,
         independent_continuation: None,
+        fetch_body_pull: None,
         local: false,
         storage: None,
         surface: None,
@@ -1010,7 +1096,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
     let (observed, topics, entropy, writes, (ops, overload), result) =
         decode().map_err(DataError::Unavailable)?;
     if observed {
-        store.observe_external_read();
+        store.observe_any_secret_read();
     }
     // What the answer watched and drew, as an embedded source's store
     // records it: the runner takes them after the reply (LLP 1016.002, LLP
@@ -1106,6 +1192,11 @@ impl<D: DataSource> Session<D> {
                     )),
                     _ => return Err("invalid call target tag".into()),
                 };
+                let call = match r.u8().map_err(error)? {
+                    0 => None,
+                    1 => Some(r.u64().map_err(error)?),
+                    _ => return Err("invalid call id tag".into()),
+                };
                 let count = r.count().map_err(error)?;
                 let scope = (0..count)
                     .map(|_| {
@@ -1116,6 +1207,7 @@ impl<D: DataSource> Session<D> {
                     .collect::<Result<Vec<_>, _>>()?
                     .join("\n");
                 let mut store = Store::module_mirror(self.data.grants(), read_store_pairs(&mut r)?);
+                store.set_call(call);
                 let outcome = if op == 4 {
                     Some(read_outcome(&mut r)?)
                 } else {
@@ -1308,3 +1400,5 @@ macro_rules! export {
 mod socket_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timeout_tests;

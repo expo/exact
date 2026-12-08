@@ -4,7 +4,7 @@
 //! level with no heading (LLP 1115.000 D12.5), and a bar with only one tab.
 
 use super::{computed, guards_in, has, literal, BOXES};
-use crate::controls::{guarded, without_ascriptions};
+use crate::controls::guarded;
 use crate::LowerError;
 use contract_checking::{Structure, View, Visit};
 use contract_syntax::{Attr, Expr, Span, StyleDecl, VisitSpans};
@@ -38,6 +38,9 @@ pub(super) fn controlled<'a>(view: &View<'a>) -> Controlled<'a> {
         let Some(value) = attrs.iter().rev().find(|a| a.name == "aria-controls") else {
             continue;
         };
+        if contract_checking::always_empty_text(&value.value) {
+            continue;
+        }
         let mut ids = Vec::new();
         results(&value.value, &mut ids);
         out.ids.extend(ids.into_iter().map(|id| (span, id)));
@@ -75,17 +78,7 @@ fn unplaced(value: &Expr) -> Expr {
     value
 }
 
-/// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
-/// token that names a role, matched ASCII case-insensitively, as the web
-/// host's `role_is` reads one), in ARIA's own spelling.
-fn applied(written: &str) -> Option<&'static str> {
-    written.split_ascii_whitespace().find_map(|token| {
-        exact_kernel::ARIA_ROLES
-            .iter()
-            .find(|role| role.eq_ignore_ascii_case(token))
-            .copied()
-    })
-}
+use crate::roles::applied;
 
 /// Whether `nodes` hold a `key` or `keycapture` handler, through `if`, `for`
 /// and `match`. The check runs on the expanded root, where a use and a slot's
@@ -180,8 +173,7 @@ pub(super) fn keys(
 /// A computed name or non-blank literal counts, as does an empty literal
 /// its enclosing `if` rules out.
 fn has_words(value: &Expr, guards: &[&Expr]) -> bool {
-    !matches!(without_ascriptions(value), Expr::Str(v, _) if v.trim().is_empty())
-        || guarded(value, guards.iter().copied())
+    !contract_checking::always_blank_text(value) || guarded(value, guards.iter().copied())
 }
 
 fn named(attrs: &[Attr], guards: &[&Expr]) -> bool {
@@ -280,6 +272,14 @@ pub(super) fn button(
     unlabelled.flatten().into_iter().chain(nested.flatten())
 }
 
+fn aria_hidden_expr(expr: &Expr) -> bool {
+    contract_checking::optional_value_leaves(expr).any(|leaf| match leaf {
+        Expr::Bool(b, _) => *b,
+        Expr::Str(v, _) => v != "false",
+        _ => true,
+    })
+}
+
 /// `lower-button-unlabelled`: a `button` with no text anywhere in it, no
 /// `aria-label` or `aria-labelledby`, and no image with an `alt` (LLP
 /// 1116.004 D4). It is blank: water-tracker's `button press=drink(500)`
@@ -296,11 +296,7 @@ fn unlabelled_button(
         .iter()
         .rev()
         .find(|a| a.name == "aria-hidden")
-        .is_some_and(|a| match &a.value {
-            Expr::Bool(b, _) => *b,
-            Expr::Str(v, _) => v != "false",
-            _ => true,
-        });
+        .is_some_and(|a| aria_hidden_expr(&a.value));
     if named(attrs, guards) || hidden {
         return None;
     }

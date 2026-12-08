@@ -23,7 +23,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     #if os(iOS)
     /// The presentation's navigation controller (or root route controller), used by `ModalFittedIOS`.
     weak var sheetNavigation: UIViewController?
-    /// Fitted-sheet transaction state when `usesOwnerLayout && SheetDetents.hasFitContent(detentValue)`.
+    /// Fitted-sheet transaction state when `SheetDetents.hasFitContent(detentValue)`.
     var fitted: FittedSheetTransaction?
     /// One-shot clear of kernel unsettled state when `fit-content` is removed from a sheet's detents.
     var clearFittedOnPublish = false
@@ -144,15 +144,13 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         grabberValue = grabber
         choices = next
         var clearedFit = false
-        if usesOwnerLayout {
-            if SheetDetents.hasFitContent(value) {
-                if fitted == nil { fitted = FittedSheetTransaction() }
-                clearFittedOnPublish = false
-            } else if fitted != nil {
-                fitted = nil
-                clearFittedOnPublish = true
-                clearedFit = true
-            }
+        if SheetDetents.hasFitContent(value) {
+            if fitted == nil { fitted = FittedSheetTransaction() }
+            clearFittedOnPublish = false
+        } else if fitted != nil {
+            fitted = nil
+            clearFittedOnPublish = true
+            clearedFit = true
         }
         let configure = {
             var activeCount: Int?
@@ -182,7 +180,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         }
         if viewIfLoaded?.window != nil { sheet.animateChanges(configure) }
         else { configure() }
-        if usesOwnerLayout, viewIfLoaded?.window != nil {
+        if viewIfLoaded?.window != nil {
             if clearedFit {
                 host?.presenter.owners.publish()
             } else if fitted != nil {
@@ -295,7 +293,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         paintSurface()
         registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (controller: ModalController, _: UITraitCollection) in
             controller.paintSurface()
-            if controller.usesOwnerLayout, controller.fitted != nil {
+            if controller.fitted != nil {
                 controller.invalidateMaximumForFit()
             } else {
                 controller.scheduleTerminalSyncIfNeeded()
@@ -359,7 +357,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         #if os(iOS)
-        if usesOwnerLayout, fitted != nil {
+        if fitted != nil {
             if !layingOutMountForFit {
                 layingOutMountForFit = true
                 defer { layingOutMountForFit = false }
@@ -649,14 +647,23 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     private func syncBackground(_ layer: Presentation) {
         let modal = !layer.controller.restsUndimmed, view = layer.background.view!
         let interaction = !modal && layer.backgroundInteraction, hidden = modal || layer.backgroundAccessibility
+        let changed = view.isUserInteractionEnabled != interaction || view.accessibilityElementsHidden != hidden
         if view.isUserInteractionEnabled != interaction { view.isUserInteractionEnabled = interaction }
         if view.accessibilityElementsHidden != hidden { view.accessibilityElementsHidden = hidden }
+        #if os(iOS)
+        if changed, layers.contains(where: { $0 === layer }) { presenter.navigationHost.barHosted.refreshInert() }
+        #endif
     }
 
     private func releaseBackground(_ layer: Presentation) {
         let background = layer.background
+        let changed = background.view.isUserInteractionEnabled != layer.backgroundInteraction
+            || background.view.accessibilityElementsHidden != layer.backgroundAccessibility
         background.view.isUserInteractionEnabled = layer.backgroundInteraction
         background.view.accessibilityElementsHidden = layer.backgroundAccessibility
+        #if os(iOS)
+        if changed { presenter.navigationHost.barHosted.refreshInert() }
+        #endif
     }
 
     func updatePermissions() {
@@ -943,6 +950,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         }
         #if os(iOS)
         controller.settleInitialFit()
+        presenter.navigationHost.barHosted.refreshInert()
         #endif
         fit()
         return true
@@ -963,7 +971,6 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         let controller = layer.controller
         #if os(iOS)
         if !resetting,
-           controller.usesOwnerLayout,
            controller.fitted != nil || controller.clearFittedOnPublish,
            presenter.views[layer.route.id] === layer.route {
             pendingUnsettledClears.insert(layer.route.id)
@@ -974,7 +981,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         layers.removeLast()
         endPress(layer)
         releaseBackground(layer)
-        layer.animated = animated
+        layer.animated = animated && !AppBackground.now
         retiring.append(layer)
         if refit { presenter.session?.view?.fit() }
         closing = false
@@ -982,6 +989,16 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         DispatchQueue.main.async { [weak self, weak presenter = presenterRef] in
             guard let self, presenter != nil else { return }
             drainRetired()
+        }
+    }
+
+    /// Dismiss retiring modal layers without animation before UIKit captures the
+    /// backgrounded scene's snapshot.
+    package func drainRetiredForBackground() {
+        for layer in retiring { layer.animated = false }
+        while dismissing == nil, let layer = retiring.first, !layer.presenting {
+            drainRetired()
+            if retiring.first === layer { break }
         }
     }
 

@@ -183,13 +183,16 @@ impl NodeArena {
         }
     }
 
-    /// Puts the slot in the scrollers or the boxes that can reach, or neither, as its type and
-    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`).
+    /// Puts the slot in the scrollers, boxes that can reach, and boxes that extend, as its type and
+    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`, `Kernel::extending_boxes`).
     pub(crate) fn refresh_reach_sets(&mut self, slot: u32) {
-        let (scrolls, reaches) = crate::kernel::reach_sets(self, slot);
+        let (scrolls, reaches, extends) = crate::kernel::reach_sets(self, slot);
+        let native = self.node_type(slot) == crate::NodeType::NativeView;
         for (set, member) in [
             (&mut self.reach_slots.0, scrolls),
             (&mut self.reach_slots.1, reaches),
+            (&mut self.reach_slots.2, extends),
+            (&mut self.reach_slots.3, native),
         ] {
             if member {
                 set.insert(slot);
@@ -328,8 +331,8 @@ impl NodeArena {
                     && self.props(*child).str(PropId::AccessibilityRole) == Some("tab")
                     && self
                         .props(*child)
-                        .get(PropId::AccessibilityControls)
-                        .is_some()
+                        .str(PropId::AccessibilityControls)
+                        .is_some_and(|s| !s.is_empty())
             })
     }
 
@@ -339,8 +342,8 @@ impl NodeArena {
             && self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
             && self
                 .props(slot)
-                .get(PropId::AccessibilityControls)
-                .is_some()
+                .str(PropId::AccessibilityControls)
+                .is_some_and(|s| !s.is_empty())
             && self.parent(slot).is_some_and(|parent| {
                 self.props(parent).str(PropId::AccessibilityRole) == Some("tablist")
             })

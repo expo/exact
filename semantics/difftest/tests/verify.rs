@@ -2,6 +2,8 @@
 
 use std::process::{Command, Stdio};
 
+mod unanswered;
+
 /// A program with a persisted state (stored variants), two properties its
 /// walks find false (findings to shrink) and an action that refuses.
 const APP: &str = r#"component App
@@ -163,6 +165,51 @@ component App
     assert!(
         bad_stdout.contains("FAIL ") && bad_stdout.contains("(got \"Milk\")"),
         "stdout:\n{bad_stdout}"
+    );
+}
+
+/// Issue #3658: `verify` reads a list's `length` in a state path as the
+/// test drivers do (`scripts/agent-test-state.mjs`): a right count holds and
+/// a wrong one fails.
+#[test]
+fn verify_expect_state_reads_a_list_length() {
+    let app = r#"component App
+  state items: string[] = []
+  action add
+    items = items.concat(["x"])
+  view
+    column
+      button "Add" press=add testId="add"
+      text `${items.length}` testId="count"
+"#;
+    let tests = r#"test "a press adds one item"
+  expect state items.length == 0
+  tap "add"
+  expect text "count" == "1"
+  expect state items.length == 1
+
+test "a wrong count fails"
+  tap "add"
+  expect state items.length == 2
+"#;
+    let dir = TempDir::new("3658");
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    std::fs::write(dir.join("app.test.contract"), tests).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_difftest"))
+        .arg("verify")
+        .arg(dir.join("app.contract"))
+        .args(["--runner-only", "--walks", "0"])
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let fails: Vec<&str> = stdout.lines().filter(|l| l.starts_with("FAIL ")).collect();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert_eq!(fails.len(), 1, "{stdout}");
+    assert!(
+        fails[0].contains(": a wrong count fails: ")
+            && fails[0].contains("State(\"items.length\", Equal, [\"n4000000000000000\"])"),
+        "{stdout}"
     );
 }
 
@@ -695,4 +742,42 @@ fn verify_generated_list_programs(lean: bool) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(unix)]
+#[path = "../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+/// Issue #3584: `difftest verify` under an inherited nonblocking stdout pipe
+/// makes stdout and stderr blocking and delivers a > 64 KiB burst of `SKIP`
+/// lines without panicking with `EAGAIN` (exit 101).
+#[cfg(unix)]
+#[test]
+fn verify_delivers_all_skip_lines_on_a_nonblocking_stdout_pipe() {
+    use std::fmt::Write as _;
+
+    let dir = TempDir::new("3584-nonblocking");
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    text \"hi\"\n",
+    )
+    .unwrap();
+    let mut tests = String::new();
+    for i in 0..400 {
+        let _ = writeln!(tests, "test \"case {i}\"\n  screenshot \"out-{i}.png\"\n");
+    }
+    std::fs::write(dir.join("app.test.contract"), tests).unwrap();
+
+    nonblocking_output::assert_nonblocking_matches_blocking_with(
+        || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_difftest"));
+            cmd.arg("verify")
+                .arg(dir.join("app.contract"))
+                .args(["--runner-only", "--walks", "0"])
+                .env("CARGO_TARGET_DIR", dir.join("target"));
+            cmd
+        },
+        nonblocking_output::Stream::Stdout,
+        |bytes| stable(&String::from_utf8_lossy(bytes), 0).into_bytes(),
+    );
 }

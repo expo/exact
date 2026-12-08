@@ -88,7 +88,8 @@ component App
                         assert_eq!(op["clear"], serde_json::json!([attr]), "{length}: {batch}");
                     }
                 }
-                let document = exact_web::document::project(host.runner()).unwrap();
+                let document =
+                    exact_web::document::project(host.runner(), host.location()).unwrap();
                 assert!(
                     !document.root.contains("env("),
                     "{length}: {}",
@@ -653,7 +654,11 @@ fn explicit_clears_preserve_special_host_row_contracts() {
             "accent-color:unset;--exact-accent:unset;",
             false,
         ),
-        (ControlSize, "--exact-control-font-size:1rem;", false),
+        (
+            ControlSize,
+            "--exact-control-font-size:initial;--exact-touch-floor:initial;",
+            false,
+        ),
         (ExitAnimation, "", false),
         (RotateAxis, "", false),
         (SymbolRendering, "", true),

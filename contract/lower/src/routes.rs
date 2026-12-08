@@ -8,6 +8,8 @@ pub(crate) mod bottom_toolbar;
 pub(crate) mod popover;
 pub(crate) mod split_items;
 pub(crate) mod tab_accessory;
+mod visit;
+pub(crate) use visit::RegionOrigin;
 
 type ExternalRoutePolicy<'a> = (exact_plan::ExternalPolicy, Option<(&'a str, Span)>);
 type RoutePolicy<'a> = (
@@ -143,6 +145,49 @@ impl Lowerer<'_> {
                 span: e.span,
             }
         })
+    }
+
+    /// `path("route", args…)`: the route's text with each parameter's value
+    /// through the roster's `encodeRouteSegment`, called by the roster's
+    /// entry and never by name, so an app's `fn encodeRouteSegment`, which
+    /// shadows only the app's own calls, does not take the encoding over.
+    pub(crate) fn path_call(
+        &mut self,
+        asm: &mut Asm,
+        args: &[Expr],
+        span: Span,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<Ty, LowerError> {
+        use contract_syntax::TemplatePart;
+        let template = self.path_expr(args, span, scope)?;
+        let Expr::Template(parts, _) = &template else {
+            unreachable!("expand_path builds a template");
+        };
+        if parts.iter().all(|p| matches!(p, TemplatePart::Text(_))) {
+            // No parameter: one constant, as any literal template.
+            return crate::expr::compile(self, asm, &template, scope, locals);
+        }
+        for (i, part) in parts.iter().enumerate() {
+            match part {
+                TemplatePart::Text(text) => {
+                    let id = self.b.str(text);
+                    asm.str(id);
+                }
+                TemplatePart::Expr(Expr::Call(_, value, _)) => {
+                    let [value] = value.as_slice() else {
+                        unreachable!("one value a segment");
+                    };
+                    crate::expr::compile(self, asm, value, scope, locals)?;
+                    asm.call(exact_plan::Stdlib::EncodeRouteSegment);
+                }
+                TemplatePart::Expr(_) => unreachable!("a segment is encoded"),
+            }
+            if i > 0 {
+                asm.simple(exact_plan::Opcode::Concat);
+            }
+        }
+        Ok(Ty::String)
     }
 }
 
@@ -1103,7 +1148,8 @@ fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
                     && list.unconditional
                     && control.unconditional
                     && panel.unconditional
-                    && matches!((control.value, panel.value), (Expr::Str(..), Expr::Str(..)));
+                    && constant_text(control.value).is_some()
+                    && constant_text(panel.value).is_some();
             }
         }
         // A later list can own the stack only while an earlier one's links are uncertain.
@@ -1140,7 +1186,13 @@ fn names_panels(attrs: &[Attr], children: &[Node]) -> Option<bool> {
         _ => false,
     };
     Node::walk(children)
-        .any(|n| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "aria-controls")))
+        .any(|n| {
+            matches!(
+                n,
+                Node::Element { attrs, .. }
+                    if crate::controls::has_nonempty_attr(attrs, "aria-controls")
+            )
+        })
         .then_some(literal)
 }
 
@@ -1188,8 +1240,12 @@ fn conditional_tablist(nodes: &[Node], conditional: bool) -> Option<Span> {
 }
 
 fn may_name(control: &Expr, panel: &Expr) -> bool {
-    match (control, panel) {
-        (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
+    if contract_checking::always_empty_text(control) || contract_checking::always_empty_text(panel)
+    {
+        return false;
+    }
+    match (constant_text(control), constant_text(panel)) {
+        (Some(a), Some(b)) => a == b,
         _ => true,
     }
 }

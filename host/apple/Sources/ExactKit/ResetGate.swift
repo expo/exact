@@ -92,7 +92,7 @@ enum ResetGate {
         "blocks(_:)": "an old sheet's block or placement as it goes; the new tree's owners publish their own",
         "checked(_:_:commit:now:)": "a toggle's state from the old tree",
         "fieldSelect(_:_:_:now:)": "a field's selection from the old tree",
-        "press(_:held:at:splitRow:now:)": "a press on a view going away",
+        "press(_:held:at:input:splitRow:now:)": "a press on a view going away",
         "hover(_:over:now:)": "a pointer leaving views going away",
         "lookMotion(_:states:now:)": "hover or focus state of an old view; the new views report their own states",
         "key(_:_:up:capture:now:)": "a key down on the old tree",
@@ -151,8 +151,6 @@ enum ResetGate {
         "segments(_:)": "the posture and viewport segments: the view's `rebooted` tells them again",
         "listMargins(_:)": "UIKit's cell margins: the presenter's reset clears what was told (`RowCells.reset`), and the new rows report their own",
         "groupedMargins(_:)": "UIKit's grouped-card margins: the new tree's grouped lists measure and report their own",
-        "localInsets(_:)": "content owners' local insets (LLP 1123 D9): the navigation's reset clears what was told, and each route and block reports its own as the new tree lays out",
-        "localInsetsAsync(_:done:)": "content owners' local insets sent to the owner, as `localInsets`'s",
         "resizeBox(_:width:height:)": "a resize grip's drag on the old tree: a restart takes the size back to the plan's, as a reload does the browser's",
         "setTime(epochAtZero:utcOffset:)": "the date, told by a check an input the teardown sets off makes (`followOffset`): forgotten when held, so the next check tells it again (boot and the agent tell it outside the hold)",
         // Never reached while held: their entry points wait for the replay first.

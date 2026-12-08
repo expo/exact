@@ -1,66 +1,154 @@
-//! @ref LLP 1123 D13 — the painted presenter's executor for a box's reach (`crate::safe_area`): tests set it, and
-//! activation (stage 5) sets it from `Kernel::box_reach` after each layout.
+//! @ref LLP 1123 D13 — the painted presenter's executor for a box's reach (`crate::safe_area`), which `sync_reach`
+//! sets from `Kernel::box_reach` after each layout.
 use super::*;
 
-type ScrollClaimUpdate = (ViewId, Option<([f32; 4], [f32; 4])>);
+type ScrollClaimUpdate = (ViewId, Option<crate::safe_area::ScrollClaim>);
 
 impl<D: DataSource> Presenter<D> {
-    /// Under the owner layout (LLP 1123 D13, D14): each box that can reach takes the reach the kernel gives it, and each
-    /// scroller its claim, its reach and D14's content insets, as the last layout leaves them. The painted host has no
-    /// native adjustment (*P* is 0) and no native layout that clears a band, so a scroller's inset on each edge is its
-    /// authored term (`-exact-scroll-content-inset`) and the depth occupied there: the larger of its container term,
-    /// what Exact reserves there or else the band where it reaches the scroller (`Kernel::scroll_band`), and its keyboard
-    /// term, with no container term on an edge whose container region it ignores. Whether anything changed.
+    /// Each box that can reach takes the reach the kernel gives it (LLP 1123 D13, D14), each
+    /// extending box takes its colour-only extension (`Kernel::extension`), and each scroller its claim, its reach and
+    /// D14's content insets, as the last layout leaves them; boxes and scrollers that leave those sets lose their old
+    /// reach, extension or claim. The painted host has no native adjustment (*P* is 0) and no native layout that clears
+    /// a band, so a scroller's inset on each edge is its authored term (`-exact-scroll-content-inset`) and the depth
+    /// occupied there: the larger of its container term, what Exact reserves there or else the band where it reaches
+    /// the scroller (`Kernel::scroll_band`), and its keyboard term, with no container term on an edge whose container
+    /// region it ignores. Whether anything changed.
     pub(crate) fn sync_reach(&mut self) -> bool {
+        // Prune dead keys once before collecting live stale keys and updating maps in O(1) each,
+        // so dead-node eviction always bumps generation and repaints consistently.
+        let mut area = std::mem::take(&mut self.host.safe_area);
+        let pruned = area.prune_dead(self.host.kernel());
+        self.host.safe_area = area;
         let kernel = self.host.kernel();
-        if !kernel.owner_layout() {
-            return false;
-        }
-        let boxes: Vec<(ViewId, Option<[f32; 4]>)> = (kernel.reaching_boxes().into_iter())
+        let reaching = kernel.reaching_boxes();
+        let reaching_set = self.host.safe_area.has_reach().then(|| {
+            reaching
+                .iter()
+                .copied()
+                .collect::<exact_kernel::id::IdSet<exact_kernel::NodeKey>>()
+        });
+        let mut boxes: Vec<(exact_kernel::NodeKey, Option<[f32; 4]>)> = (reaching.into_iter())
             .filter_map(|key| {
+                kernel.node_by_key(key)?;
                 let reach = kernel
                     .box_reach(key)
                     .filter(|r| r.iter().any(|&v| v != 0.0));
-                kernel.node_by_key(key).map(|n| (n.id, reach))
+                Some((key, reach))
             })
             .collect();
-        let all_terms: exact_kernel::id::IdMap<exact_kernel::NodeKey, exact_kernel::ScrollTerms> =
-            kernel.all_scroll_terms().into_iter().collect();
-        let scrollers: Vec<ScrollClaimUpdate> = (kernel.scrollers().into_iter())
+        if let Some(set) = &reaching_set {
+            for key in self.host.safe_area.reach_keys() {
+                if !set.contains(&key) {
+                    boxes.push((key, None));
+                }
+            }
+        }
+        let extending = kernel.extending_boxes();
+        let extending_set = self.host.safe_area.has_extension().then(|| {
+            extending
+                .iter()
+                .copied()
+                .collect::<exact_kernel::id::IdSet<exact_kernel::NodeKey>>()
+        });
+        let mut extensions: Vec<(exact_kernel::NodeKey, Option<[f32; 4]>)> = (extending
+            .into_iter())
+        .filter_map(|key| {
+            let node = kernel.node_by_key(key)?;
+            let ext = (kernel.can_extend(key)
+                && node
+                    .props
+                    .str(exact_kernel::PropId::BackgroundMaterial)
+                    .is_none())
+            .then(|| {
+                kernel
+                    .extension(key)
+                    .filter(|e| e.iter().any(|&v| v != 0.0))
+            })
+            .flatten();
+            Some((key, ext))
+        })
+        .collect();
+        if let Some(set) = &extending_set {
+            for key in self.host.safe_area.extension_keys() {
+                if !set.contains(&key) {
+                    extensions.push((key, None));
+                }
+            }
+        }
+        let all_terms: exact_kernel::id::IdMap<
+            exact_kernel::NodeKey,
+            (exact_kernel::ScrollTerms, [f32; 4]),
+        > = kernel
+            .all_scroll_terms_with_band()
+            .into_iter()
+            .map(|(k, t, band)| (k, (t, band)))
+            .collect();
+        let scroll_nodes = kernel.scrollers();
+        let scroll_set = self.host.safe_area.has_scrollers().then(|| {
+            scroll_nodes
+                .iter()
+                .copied()
+                .collect::<exact_kernel::id::IdSet<exact_kernel::NodeKey>>()
+        });
+        let mut scrollers: Vec<ScrollClaimUpdate> = (scroll_nodes.into_iter())
             .filter_map(|key| {
                 let node = kernel.node_by_key(key)?;
-                let claim =
-                    (all_terms.get(&key).copied().zip(kernel.scroll_band(key))).map(|(t, band)| {
-                        let rare = &node.style.rare;
-                        let points = |d: &exact_kernel::Dimension| match d {
-                            exact_kernel::Dimension::Points(v) => *v,
-                            _ => 0.0,
+                let claim = all_terms.get(&key).copied().map(|(t, band)| {
+                    let rare = &node.style.rare;
+                    let env = kernel.env_of(node.id);
+                    let authored = [
+                        rare.scroll_content_inset_top.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_right.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_bottom.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_left.at_basis(&env, 0.0),
+                    ];
+                    let insets = std::array::from_fn(|e| {
+                        let container = match t.container[e] {
+                            true => t.band_extra[e]
+                                .map(|extra| band[e] + extra)
+                                .or(t.reserved[e])
+                                .or(t.carried[e])
+                                .unwrap_or(band[e]),
+                            false => 0.0,
                         };
-                        let authored = [
-                            points(&rare.scroll_content_inset_top),
-                            points(&rare.scroll_content_inset_right),
-                            points(&rare.scroll_content_inset_bottom),
-                            points(&rare.scroll_content_inset_left),
-                        ];
-                        let insets = std::array::from_fn(|e| {
-                            let container = match t.container[e] {
-                                true => t.reserved[e].unwrap_or(band[e]),
-                                false => 0.0,
-                            };
-                            authored[e] + container.max(t.keyboard[e])
-                        });
-                        (t.reach, insets)
+                        authored[e] + container.max(t.keyboard[e])
                     });
+                    crate::safe_area::ScrollClaim {
+                        reach: t.reach,
+                        insets,
+                        pinned_depth: t.pinned_depth.unwrap_or(0.0),
+                    }
+                });
                 Some((node.id, claim))
             })
             .collect();
+        if let Some(set) = &scroll_set {
+            for key in self.host.safe_area.scroll_keys() {
+                if !set.contains(&key) {
+                    if let Some(node) = kernel.node_by_key(key) {
+                        scrollers.push((node.id, None));
+                    }
+                }
+            }
+        }
         // The whole snapshot is set before a scroll a claim's clamp publishes refreshes the owners, which then runs
         let outer = !std::mem::replace(&mut self.host.safe_area.settling, true);
-        let mut changed = false;
-        for (id, reach) in boxes {
-            changed |= self.set_box_reach(id, reach);
+        let mut changed = pruned;
+        if pruned {
+            self.dirty = true;
+            self.host.flow_damage.repaint();
         }
-        changed |= self.set_scroll_claims(scrollers);
+        for (key, reach) in boxes {
+            let moved = self.host.safe_area.set_reach_live(key, reach);
+            self.repaint_reach(key, moved);
+            changed |= moved;
+        }
+        for (key, ext) in extensions {
+            let moved = self.host.safe_area.set_extension_live(key, ext);
+            self.repaint_reach(key, moved);
+            changed |= moved;
+        }
+        changed |= self.set_scroll_claims_pruned(scrollers, false);
         if outer {
             self.host.safe_area.settling = false;
             if std::mem::take(&mut self.host.safe_area.settle_again) {
@@ -107,6 +195,11 @@ impl<D: DataSource> Presenter<D> {
     /// `ScrollClaim::displacement` gives its CSS offset. The CSS offset stays as it was, clamped to the new range.
     /// Whether it changed; a change is painted in full.
     pub fn set_scroll_claim(&mut self, view: ViewId, claim: Option<([f32; 4], [f32; 4])>) -> bool {
+        let claim = claim.map(|(reach, insets)| crate::safe_area::ScrollClaim {
+            reach,
+            insets,
+            pinned_depth: 0.0,
+        });
         self.set_scroll_claims(vec![(view, claim)])
     }
 
@@ -115,18 +208,32 @@ impl<D: DataSource> Presenter<D> {
     /// and a pending anchor correction against every scroller's. A follower is the one at its end under its claim as
     /// it was. Whether any changed.
     pub(crate) fn set_scroll_claims(&mut self, claims: Vec<ScrollClaimUpdate>) -> bool {
-        // A follower at its end keeps it as the claim moves its range, as UIKit's writer keeps one (`ScrollInsetsIOS`)
+        self.set_scroll_claims_pruned(claims, true)
+    }
+
+    fn set_scroll_claims_pruned(
+        &mut self,
+        claims: Vec<ScrollClaimUpdate>,
+        prune_each: bool,
+    ) -> bool {
+        // A follower at its end keeps it as the claim moves its range, unless the reader is dragging or flinging it
         let claims: Vec<_> = (claims.into_iter())
             .filter_map(|(view, claim)| {
                 let key = self.host.kernel().node(view)?.key;
-                let claim =
-                    claim.map(|(reach, insets)| crate::safe_area::ScrollClaim { reach, insets });
-                Some((view, key, claim, self.rests_at_end(view)))
+                Some((
+                    view,
+                    key,
+                    claim,
+                    !self.scroll_held(view) && self.rests_at_end(view),
+                ))
             })
             .collect();
         let mut area = std::mem::take(&mut self.host.safe_area);
         let changed: Vec<_> = (claims.into_iter())
-            .filter(|(_, key, claim, _)| area.set_scroll_claim(self.host.kernel(), *key, *claim))
+            .filter(|(_, key, claim, _)| match prune_each {
+                true => area.set_scroll_claim(self.host.kernel(), *key, *claim),
+                false => area.set_scroll_claim_live(*key, *claim),
+            })
             .collect();
         self.host.safe_area = area;
         if changed.is_empty() {

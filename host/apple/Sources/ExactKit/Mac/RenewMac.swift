@@ -119,6 +119,8 @@ extension NodeView {
     /// What this view keeps beyond its props and style, as a new view has it.
     fileprivate func renew() {
         renewals &+= 1
+        incarnation = NodeView.issueIncarnation()
+        springLoadingHighlight = .none
         if renewals == 1 { NodeView.mountEpoch &+= 1 } // its row is now kept (`inKeptRow`)
         holdGone()
         lookState(hovered: false, focus: false)
@@ -136,6 +138,8 @@ extension NodeView {
         // pixels land: a fresh row has none, and rasterizes its first ones as
         // it shows (`TextRasterizer.ensure`, urgent).
         if textRaster != nil { dropTextRaster() }
+        if boxExtension != nil { setExtension(NSEdgeInsetsZero) }
+        if hasFrameOutset { setReach(NSEdgeInsetsZero); setCover(NSEdgeInsetsZero) }
         renewScroll()
     }
 

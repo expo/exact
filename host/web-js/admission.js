@@ -1,6 +1,6 @@
 import { rt } from './rt-link.js';
-import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
-import { answeredFetch, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, parkFetch } from '../web/faults.js';
+import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, knownFolderPath, rawGrantText, scopedGrantSet, unionGrantSets, timeoutRefusal } from '../web/grant-admission.js';
+import { answeredFetch, captureSyncRequest, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, nextFetchSeq, parkFetch, recordFetch } from '../web/faults.js';
 import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
 import { loadOnce } from '../web/load-once.js';
 
@@ -92,13 +92,13 @@ export function ownWithout(init, skip) {
 /** Where a request takes the deadline of the `AbortSignal.timeout` it carries (ts-fetch.js sets `arm`): called with
  * the signal the request reads and its `exactTimeout`, `arm` answers the function that ends that deadline once the
  * request is done, or nothing when the request has no such deadline. */
-export const signalDeadline = { arm: null, inspect: null };
+export const signalDeadline = { arm: null, inspect: null, seq: () => AGENT_ADMITTED && !globalThis.__exactRender ? nextFetchSeq() : 0 };
 
 // `read`: how the body is taken before the fetch answers, within the deadline (`exactBodyTo`'s writes it to a file).
 // `origin`: who asked it (LLP 1133.036 D6); a tool's, a wake's or the device's reach to a less public space is checked.
 // `decided`: `fetchOf` has already armed the signal's deadline before the file work, or found the request has none
 // (ts-fetch.js), so it is not weighed again.
-export async function fetchWith(set, input, init = {}, expires = null, redirect = redirectOf(input, init), read = within, origin = 'app', decided = false, forced, wait) {
+export async function fetchWith(set, input, init = {}, expires = null, redirect = redirectOf(input, init), read = within, origin = 'app', decided = false, forced, wait, seq = 0) {
   let value, asset, deadline, signal, own, armed, relay;
   init ??= {};
   const rawDeadline = deadlineOf(init);
@@ -159,7 +159,7 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
       const t = wait?.call?.ticket, o = t?.owner;
       return !!t && (!(o.parallel ? o.tickets?.includes(t) : o.ticket === t) || !!o.gone);
     };
-    let wasHeld = false;
+    let wasHeld = false, issueSeq = seq || 0, heldSnapshot = null;
     if (AGENT_ADMITTED && !asset) {
       for (;;) {
         const holdRule = matchHold(value, normMethod);
@@ -168,6 +168,10 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
           throw Object.assign(new Error('held HTTP fetch'), { renderDeferred: true, unavailable: 'the test clock' });
         }
         wasHeld = true;
+        if (!issueSeq) issueSeq = nextFetchSeq();
+        if (!heldSnapshot && checked.body != null && rest.body != null && typeof rest.body === 'object') {
+          heldSnapshot = captureSyncRequest(checked, rest.body);
+        }
         await parkFetch(
           { clock: rt.clock, drive: rt.drive, LetGo: rt.LetGo },
           wait, holdRule, value, normMethod,
@@ -215,6 +219,9 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     const response = fixture ? answeredFetch(fixture.response, checked) : await (globalThis.__exactRender
       ? browserFetch(checked, liveInit, admits)
       : liveInit ? browserFetch(checked, liveInit) : browserFetch(checked));
+    if (fixture && !(delay && globalThis.__exactRender)) {
+      recordFetch(fixture, heldSnapshot ?? captureSyncRequest(checked, rest.body), issueSeq || nextFetchSeq());
+    }
     // A no-cors response hides its destination; a manual redirect is the browser's opaque-redirect result.
     if (!response.url && response.type !== 'opaqueredirect') {
       response.body?.cancel().catch(() => {});
@@ -295,10 +302,48 @@ export function fetchHostAsset(input, init = {}) {
   return browserFetch(url, { ...init, redirect: 'error' });
 }
 
+const READ_RANGE_LIMIT_BYTES = 12_582_900;
+function renderReadRangeError(payload, admitted) {
+  if (typeof payload !== 'string') return null;
+  if (new TextEncoder().encode(payload).length > (16 << 20)) return 'storage request exceeds its byte limit';
+  let request;
+  try { request = JSON.parse(payload); } catch { return null; }
+  if (!request || request.version !== 1 || request.op !== 'fs.readRange') return null;
+  const args = request.args;
+  if (!args || typeof args !== 'object' || typeof args.path !== 'string') return 'invalid portable storage request';
+  if (knownFolderPath(args.path)) return 'NotSupportedError: well-known folders are unavailable on this host';
+  const nonNeg = n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const safeInt = n => typeof n === 'number' && Number.isSafeInteger(n);
+  if (!nonNeg(args.position)) return 'fs.readRange: position must be a non-negative safe integer';
+  if (!nonNeg(args.length)) return 'fs.readRange: length must be a non-negative safe integer';
+  if (args.expect !== undefined && args.expect !== null) {
+    const expect = args.expect;
+    if (!expect || typeof expect !== 'object' || !safeInt(expect.modifiedMs) || !nonNeg(expect.size)) {
+      return 'fs.readRange: expect must be a stat (modifiedMs and size)';
+    }
+  }
+  if (args.path.startsWith('app:/')) {
+    const parts = args.path.slice(5).split('/').filter(Boolean);
+    if (!['data', 'cache', 'tmp'].includes(parts[0])) return 'filesystem: unknown app directory';
+    if (parts.some(p => p === '.' || p === '..' || p.includes('\0'))) return 'filesystem: app path contains traversal or NUL';
+    const normalized = `app:/${parts.join('/')}`;
+    if (!coversPath(admitted, 'fs.read', normalized)) return `denied: fs.read ${normalized}`;
+  } else if (args.path.startsWith('doc:/')) {
+    if (!coversPath(admitted, 'fs.read', args.path)) return `denied: fs.readRange ${args.path}: needs \`fs.read doc:/\``;
+  } else {
+    return 'invalid portable storage request';
+  }
+  if (args.length > READ_RANGE_LIMIT_BYTES) return 'storage result exceeds its byte limit';
+  return null;
+}
+
 export function createRequestExecutor(appId, sourceSet, readBody = response => response.arrayBuffer()) {
   const loads = {};
 
   return async (req, signal, controller, call) => {
+    const deadlineWhy = timeoutRefusal(req);
+    if (deadlineWhy) return { failed: 2, message: deadlineWhy };
+    if (req.surface) throw new Error('surface work is not carried by the JS target');
     if (req.url === 'exact-share-ack:') {
       let id = null;
       try {
@@ -328,7 +373,11 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
       return { status, headers: [['content-type', 'application/json']], body: new TextEncoder().encode(JSON.stringify(value)) };
     }
     if (req.storage != null) {
-      if (globalThis.__exactRender) return { refused: 'storage request' };
+      if (globalThis.__exactRender) {
+        const renderError = renderReadRangeError(req.storage, admitted);
+        if (renderError) return { storage: new TextEncoder().encode(JSON.stringify({ error: renderError })) };
+        return { refused: 'storage request' };
+      }
       loadOnce(loads, "storage", () => import(new URL('./storage-request.js', import.meta.url).href).then(m => m.createStorageRequests(appId, sourceSet)));
       return { storage: await (await loads.storage).run(req.storage, admitted) };
     }
@@ -336,12 +385,13 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
       // Its ceiling bounds the read inside `fetchWith` too, so an oversized body that never ends is refused, not awaited.
       // It goes out as the asking commit's origin (LLP 1133.036 D6): one it does not carry is not taken for the app's.
       const init = { method: req.method, headers: req.headers, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.raw,
-        signal, ...(req.maxResponseBytes != null ? { exactIndependentHttp: { maxResponseBytes: req.maxResponseBytes } } : {}) };
+        signal, ...(req.maxResponseBytes != null ? { exactIndependentHttp: { maxResponseBytes: req.maxResponseBytes } } : {}), ...(req.timeoutMs != null ? { exactTimeout: req.timeoutMs } : {}) };
       const response = await fetchWith(admitted, req.url, init, null, redirectOf(req.url, init), within, req.origin ?? UNATTRIBUTED, false, undefined, { call, kind: req.held ? 'held' : undefined });
       return { status: response.status, headers: [...response.headers], body: new Uint8Array(await readBody(response, req.maxResponseBytes)) };
     } catch (error) {
       if (globalThis.__exactRender && error?.renderDeferred) return { refused: error.message };
-      return { failed: error?.kind === 'Refused' ? 2 : 1, message: String(error?.message ?? error) };
+      const failed = error?.kind === 'Refused' ? 2 : error?.kind === 'Timeout' ? 9 : 1;
+      return { failed, message: String(error?.message ?? error) };
     }
   };
 }
@@ -381,7 +431,7 @@ const unsupported = name => Object.assign(new Error(`NotSupportedError: ${name} 
 /** `writeCause()`: the cause of the answer the facade is for as it stands at a write: the commit that asked it, with
  * what its ticket was kept under since. What follows a write outside a commit has no more than it (rt.js
  * `Store.set`). */
-export function createSecretFacade(store, admitted, keys, writeCause = null) {
+export function createSecretFacade(store, admitted, keys, writeCause = null, readNames = null, writer = null) {
   const refused = name => {
     const parse = grantError(admitted);
     return `secret ${name} is not granted${parse ? ': ' + parse : ''}`;
@@ -398,6 +448,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       effect('store.get()'); name = String(name);
       if (name.startsWith('exact.kept.')) return null;
       seen.read = true; seen.names.add(name);
+      if (admitsSecret(admitted, name)) readNames?.add(name);
       return !globalThis.__exactRender && admitsSecret(admitted, name) && !mustLock(admitted, name) ? store.get(name) ?? null : null;
     },
     exclusive(name, work) {
@@ -422,7 +473,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       return leased.finally(() => { if (call?.lease === lease) delete call.lease; });
     },
     has(name) { return seen.get(name) !== null; },
-    locked(name) { effect('store.locked()'); seen.read = true; seen.names.add(String(name)); return false; },
+    locked(name) { effect('store.locked()'); name = String(name); seen.read = true; seen.names.add(name); if (admitsSecret(admitted, name)) readNames?.add(name); return false; },
     unlock(name) { try { return Promise.resolve(seen.get(name)); } catch (e) { return Promise.reject(e); } },
     protect(name) { return overlaying.on ? Promise.reject(inOverlay('store.protect()')) : Promise.reject(unsupported(name)); },
     unprotect() { return overlaying.on ? Promise.reject(inOverlay('store.unprotect()')) : Promise.resolve(); },
@@ -431,11 +482,11 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       name = String(name); value = String(value);
       allowed(name);
       if (mustLock(admitted, name)) throw unsupported(name);
-      seen.names.add(name); store.set(name, value, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, value, writeCause?.(), writer); keeping(store).delete(name);
     },
     forget(name) {
       effect('store.forget()'); name = String(name); allowed(name);
-      seen.names.add(name); store.set(name, null, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, null, writeCause?.(), writer); keeping(store).delete(name);
     },
     // The name holds the new handle only once the key service has the pair, so a refused write leaves the key it
     // held; a later keepKey, set or forget of the name while the pair is written supersedes it.
@@ -453,7 +504,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       }
       if (latest.get(key) !== handle) return;
       latest.delete(key);
-      store.set(name, handle, writeCause?.());
+      store.set(name, handle, writeCause?.(), writer);
     },
     key(name) { if (overlaying.on) return Promise.reject(inOverlay('store.key()')); const handle = seen.get(name); return handle == null ? Promise.resolve(null) : keys().then(service => service.get(handle) ?? null); },
   };

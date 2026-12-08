@@ -97,6 +97,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // On an edge whose region it ignores, the consumed depth is none of the writer's either way
         let ignored = ScrollInsetsIOS.Terms(container: [true, false, true, true])
         XCTAssertEqual(ScrollInsetsIOS.insets(terms: ignored, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
+        // A shallower reservation does not write a negative inset to undo what the layout already cleared
+        let shallower = ScrollInsetsIOS.Terms(reserved: [nil, 20, nil, nil])
+        XCTAssertEqual(ScrollInsetsIOS.insets(terms: shallower, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
     }
 
     func testTheIndicatorsTakeTheOccupiedDepthUnlessTheirAdjustmentIsNone() {
@@ -198,6 +201,23 @@ final class ScrollInsetsIOSTests: XCTestCase {
                 exact.removeFromSuperview(); uikit.removeFromSuperview()
             }
         }
+        // Check pure D14 indicator math across signed terms on bare-band edges, large-title inline
+        // collapse, and padding masks shallower and deeper than the obstruction (LLP 1123 D14)
+        var signedRows = ScrollInsetsIOS.Rows()
+        signedRows.verticalIndicator = [0, -10, -8, 0]
+        signedRows.horizontalIndicator = [0, -10, -8, 0]
+        let bareBand = ScrollInsetsIOS.insets(terms: .init(), rows: signedRows, band: [59, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0])
+        XCTAssertEqual(bareBand.verticalIndicator.bottom, -8, "negative authored term on bare band stays signed without adding device band")
+        let titleCollapsed = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [110, 0, 34, 0],
+                                                    platform: [0, 0, 0, 0], device: [59, 0, 34, 0], title: 54)
+        XCTAssertEqual(titleCollapsed.verticalIndicator.top, 0, "collapsed inline title within device band yields bare-band 0")
+        let shallowMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                                 platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [20, 0, 0, 0])
+        XCTAssertEqual(shallowMask.verticalIndicator.top, 96, "mask shallower than obstruction keeps obstruction depth")
+        let deepMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [120, 0, 0, 0])
+        XCTAssertEqual(deepMask.verticalIndicator.top, 120, "mask deeper than obstruction acts as floor")
     }
 
     func testTheTermsAndRowsAreReadAsTheKernelAndTheHostGiveThem() throws {
@@ -557,59 +577,6 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(reacting.seen, [scroll.adjustedContentInset])
     }
 
-    /// A scroll view's indicators take its own safe area while UIKit's adjustment, which adds the top and bottom
-    /// itself, is off: the top and bottom, and the horizontal indicator its sides. The vertical one takes no side:
-    /// UIKit's adjustment adds the side safe area again to a side inset written, and with none the vertical indicator
-    /// lies where UIKit's own scroll view's does, the adjustment on or off, outside the layout margins and never over
-    /// content that keeps to them. They follow the safe area, and D14's writer, which writes them whole, takes none.
-    func testAScrollViewsIndicatorsTakeTheSafeAreaUIKitsAdjustmentLeavesOut() throws {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678)), root = UIViewController()
-        window.rootViewController = root
-        window.isHidden = false
-        defer { window.isHidden = true }
-        let strip = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 84)
-        root.additionalSafeAreaInsets = strip
-        // As Exact's own scrollers are, UIKit adjusting no content inset (`NodeView`), and beside it UIKit's own
-        let scroll = ScrollView(frame: root.view.bounds), uikit = UIScrollView(frame: root.view.bounds)
-        for s in [scroll, uikit] {
-            s.contentInsetAdjustmentBehavior = .never
-            s.contentSize = CGSize(width: root.view.bounds.width, height: 3000)
-            root.view.addSubview(s)
-        }
-        window.layoutIfNeeded()
-        let safe = scroll.safeAreaInsets
-        XCTAssertGreaterThanOrEqual(safe.right, 84)
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, .zero, "UIKit adds the top and bottom itself")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, .zero)
-        /// The vertical indicator as UIKit draws it, shown, in the root view.
-        func vertical(_ s: UIScrollView) throws -> CGRect {
-            s.flashScrollIndicators()
-            window.layoutIfNeeded()
-            let bars = s.subviews.filter { String(describing: type(of: $0)) == "_UIScrollViewScrollIndicator" }
-            for bar in bars { bar.layer.removeAllAnimations(); bar.alpha = 1 }
-            return try XCTUnwrap(bars.map { root.view.convert($0.bounds, from: $0) }.first { $0.height > $0.width }, "\(s.subviews)")
-        }
-        let margin = root.view.bounds.width - root.view.layoutMargins.right
-        for adjusted in [true, false] {
-            for s in [scroll, uikit] { s.automaticallyAdjustsScrollIndicatorInsets = adjusted }
-            let exact = try vertical(scroll), own = try vertical(uikit)
-            XCTAssertEqual(exact.minX, own.minX, accuracy: 0.5, "where UIKit's own lies, adjustment \(adjusted): \(exact), \(own)")
-            XCTAssertGreaterThanOrEqual(exact.minX, margin, "outside the layout margins, adjustment \(adjusted): \(exact)")
-        }
-        uikit.removeFromSuperview()
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, UIEdgeInsets(top: safe.top, left: 0, bottom: safe.bottom, right: 0),
-                       "with UIKit's adjustment off, the safe area's top and bottom")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, safe, "and the horizontal track keeps within its sides")
-        root.additionalSafeAreaInsets = .zero
-        window.layoutIfNeeded()
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, scroll.safeAreaInsets, "it follows the safe area")
-        root.additionalSafeAreaInsets = strip
-        window.layoutIfNeeded()
-        scroll.writtenWhole = true
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, .zero, "D14's writer writes them whole")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, .zero)
-    }
-
     /// LLP 1123 D15: a lent scroll view's layout is told the container clearance it may take, the
     /// writer takes what it cleared from the content inset, held to that allowance, the indicators take
     /// the whole band, and the five borrowed properties come back on release.
@@ -802,6 +769,258 @@ final class ScrollInsetsIOSTests: XCTestCase {
         #endif
     }
 
+    func testRefreshControlRoomPreservedAcrossWritesAndUnwoundOnEnd() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let scroll = ScrollView()
+        let (_, owner) = try scrollView(in: scene, scroll)
+        let root = try XCTUnwrap(window?.rootViewController)
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 50, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        let baseTop = owner.safeAreaInsets.top
+        XCTAssertGreaterThanOrEqual(baseTop, 50)
+
+        let terms = ScrollInsetsIOS.Terms()
+        let rows = ScrollInsetsIOS.Rows()
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.adjustedContentInset.top, baseTop, accuracy: 0.5)
+        let baseWrittenTop = try XCTUnwrap(scroll.written?.content.top)
+
+        // Attach a refresh control and begin refreshing: UIKit adds spinner room (either in
+        // `adjustedContentInset.top` above `safeAreaInsets.top` or in `contentInset.top`).
+        let control = UIRefreshControl()
+        scroll.refreshControl = control
+        control.beginRefreshing()
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - 60), animated: false)
+        owner.layoutIfNeeded()
+        let refreshRoom = scroll.adjustedContentInset.top - scroll.safeAreaInsets.top - baseWrittenTop
+        XCTAssertGreaterThan(refreshRoom, 20, "UIRefreshControl holds visible spinner room while refreshing")
+
+        // Repeated D14 writes while refreshing neither cancel nor double-count UIKit's refresh room.
+        for extra in [CGFloat(0), 20, 0] {
+            root.additionalSafeAreaInsets = UIEdgeInsets(top: 50 + extra, left: 0, bottom: 0, right: 0)
+            owner.layoutIfNeeded()
+            XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+            XCTAssertEqual(scroll.adjustedContentInset.top, owner.safeAreaInsets.top + refreshRoom, accuracy: 0.5,
+                           "refresh room preserved without cancelling or double-counting (extra=\(extra))")
+            XCTAssertEqual(scroll.written?.content.top ?? -1, baseWrittenTop, accuracy: 0.5,
+                           "saved baseline excludes transient refresh room")
+        }
+
+        // Also test the `contentInset.top` refresh-room branch explicitly (e.g. outset scroll view
+        // where UIKit shifts `contentInset.top` directly above `written.content.top`).
+        scroll.contentInset.top = baseWrittenTop + 60
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentInset.top, baseWrittenTop + 60, accuracy: 0.5,
+                       "contentInset refresh room held across write without double-counting")
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentInset.top, baseWrittenTop + 60, accuracy: 0.5,
+                       "second write does not double-count contentInset refresh room")
+        XCTAssertEqual(scroll.written?.content.top ?? -1, baseWrittenTop, accuracy: 0.5)
+
+        // Ending refresh unwinds back to the resting safe-area inset on the next write.
+        control.endRefreshing()
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.adjustedContentInset.top, baseTop, accuracy: 0.5)
+
+        // Unclamped branches (`container[0] == false` for transparent/ignored top, and `reserved[0] != nil`
+        // for ancestor bars/reservations): while `UIRefreshControl` still holds spinner room in UIKit's
+        // system adjustment — both while `isRefreshing == true` AND mid-collapse right after `endRefreshing()`
+        // flips `isRefreshing` to `false` — D14's writer must NOT cancel the spinner room into a permanent
+        // negative `contentInset.top`.
+        let collapsing = CollapsingRefreshScroll()
+        let (_, owner2) = try scrollView(in: scene, collapsing)
+        let root2 = try XCTUnwrap(window?.rootViewController)
+        root2.additionalSafeAreaInsets = UIEdgeInsets(top: 50, left: 0, bottom: 0, right: 0)
+        owner2.layoutIfNeeded()
+        let baseTop2 = owner2.safeAreaInsets.top
+        let control2 = UIRefreshControl()
+        collapsing.refreshControl = control2
+        let ignoredTop = ScrollInsetsIOS.Terms(container: [false, true, true, true])
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: ignoredTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, -baseTop2, accuracy: 0.5)
+
+        // Simulate mid-collapse (`isRefreshing == false` while UIKit still holds 60pt in adjustedContentInset.top).
+        collapsing.residualRefreshTop = 60
+        XCTAssertFalse(control2.isRefreshing)
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: ignoredTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, -baseTop2, accuracy: 0.5,
+                       "unclamped ignored-top write during refresh collapse must not cancel residual refresh room")
+
+        let reservedTop = ScrollInsetsIOS.Terms(reserved: [baseTop2 + 40, nil, nil, nil])
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: reservedTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, 40, accuracy: 0.5,
+                       "unclamped reserved-top write during refresh collapse must not cancel residual refresh room")
+
+        // Once collapse completes (`residualRefreshTop == 0`), contentInset stays exact with no negative stickiness.
+        collapsing.residualRefreshTop = 0
+        XCTAssertEqual(collapsing.adjustedContentInset.top, baseTop2 + 40, accuracy: 0.5)
+    }
+
+    /// A purely additive `bandExtra` term (such as a 58-point bar stacked under a hiding navigation bar) keeps
+    /// `contentInset.top` constant across every live UIKit band value without waiting for an async kernel layout,
+    /// while `inlineTitleDepth` still sets the indicator baseline cleanly.
+    func testBandExtraKeepsContentInsetConstantAcrossLiveBandCollapse() {
+        let rows = ScrollInsetsIOS.Rows()
+        let terms = ScrollInsetsIOS.Terms(reserved: [140, nil, nil, nil], bandExtra: [58, nil, nil, nil])
+        // Hiding navigation bar (82 -> 55 -> 24): contentInset.top stays constant 58 while indicator follows live occupied.
+        for bandTop: CGFloat in [82, 55, 24] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0])
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant at bandTop=\(bandTop)")
+            XCTAssertEqual(result.verticalIndicator.top, bandTop + 58, accuracy: 0.01, "indicator tracks live bar + bandExtra")
+        }
+        // Collapsing large title (134 -> 108 -> 82) with inline title depth 82: indicator pins to inline + bandExtra (140).
+        for bandTop: CGFloat in [134, 108, 82] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0], title: 82)
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant during large-title collapse")
+            XCTAssertEqual(result.verticalIndicator.top, 140, accuracy: 0.01, "title indicator baseline tracks inline + bandExtra")
+        }
+    }
+
+    /// During an active drag (`free == true`), `restoreScrollOffset` leaves `contentOffset` untouched when the
+    /// scrollport's screen origin did not move (e.g. Duo nav bar hide) and shifts it by the exact screen-origin delta
+    /// when the scrollport itself moves on screen so content stays glued under the finger.
+    func testFreeLiveDragMovePreservesVisualPositionAcrossFixedAndShiftedScrollport() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "scrollport screen origin requires a window") }
+        let p = Presenter()
+        presenter = p
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 3000.0],
+        ]))
+        let node = try XCTUnwrap(p.views[1])
+        let dragged = Dragged(frame: node.laidOutBox)
+        dragged.contentSize = CGSize(width: 320, height: 3000)
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        node.addSubview(dragged)
+        root.view.layoutIfNeeded()
+
+        // Case 1: scrollport screen origin stays fixed (reach shrinks top by 58 while node frame moves up by 58,
+        // as on Duo nav bar hide) -> contentOffset stays untouched (no ±58 pt snag/jump).
+        node.setReach(UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeFixed = NodeView.scrollScreenOrigin(dragged)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 24.0, "w": 320.0, "h": 576.0]]))
+        node.setReach(UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 282, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeFixed, free: true)
+        XCTAssertEqual(dragged.contentOffset.y, 200, accuracy: 0.5, "fixed screen origin produces zero offset jump mid-drag")
+
+        // Case 2: scrollport screen origin shifts up by 58 pt (from y=82 to y=24) -> offset shifts by -58 so
+        // the document point at the finger stays at the same window y.
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0]]))
+        node.setReach(.zero)
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeShifted = NodeView.scrollScreenOrigin(dragged)
+        node.setReach(UIEdgeInsets(top: 58, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 200, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeShifted, free: true)
+        XCTAssertEqual(dragged.contentOffset.y, 142, accuracy: 0.5, "shifted screen origin compensates by exact delta")
+    }
+
+    /// While UIKit drives a scroll (`isTracking` or `isDecelerating`), `ScrollInsetsIOS.write`,
+    /// `ScrollInsetsIOS.release`, and `restoreScrollOffset` keep the physical scroll position
+    /// (never shifting by inset deltas or clamping rubber-band overscroll) and do not quantize
+    /// or rewrite fractional deceleration offsets when insets and scrollport origin are unchanged.
+    func testFreeScrollWriteAndRestorePreserveFractionalOffsetWithoutQuantizing() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets write requires a window") }
+        let scroll = RecordingDeceleratingScroll()
+        let (_, owner) = try scrollView(in: scene, scroll)
+        let scale = max(1, scroll.traitCollection.displayScale)
+        let aligned = PixelGrid.round(142.4, scale: scale)
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+
+        let terms = ScrollInsetsIOS.Terms()
+        var rows = ScrollInsetsIOS.Rows()
+        rows.authored = [12, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "write keeps physical deceleration offset across inset change")
+
+        // Preserve exact fractional offset when insets are unchanged
+        let fractional: CGFloat = 142.41
+        scroll.bounds.origin = CGPoint(x: 0, y: fractional)
+        scroll.offsetWrites = 0
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "steady-state write preserves fractional deceleration offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "steady-state write does not rewrite deceleration offset")
+
+        let beforeOrigin = NodeView.scrollScreenOrigin(scroll)
+        let p = Presenter()
+        presenter = p
+        let node = NodeView(id: 1, kind: "view", presenter: p)
+        scroll.offsetWrites = 0
+        node.restoreScrollOffset(scroll, top: fractional, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: fractional), beforeScreenOrigin: beforeOrigin, free: true)
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "restoreScrollOffset preserves fractional offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "restoreScrollOffset skips write when screen origin is unchanged")
+
+        // Preserve negative rubber-band overscroll across inset changes without clamping
+        scroll.contentOffset = CGPoint(x: 0, y: -35)
+        rows.authored = [24, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, -35, accuracy: 0.001, "write preserves rubber-band overscroll")
+
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+        ScrollInsetsIOS.release(scroll)
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "release keeps physical deceleration offset")
+    }
+
+    /// `ScrollView.settlePort()` keeps a scroller resting at its vertical start pinned to `-now.top`
+    /// when a bar inset grows, never yanks a scrolled list back to the top when safe areas change,
+    /// and `UIScrollView.scrollsItself` covers zoom gestures and zoom bounce.
+    func testSettlePortTracksStartRestExplicitlyAndScrollsItselfCoversZoom() throws {
+        guard #available(iOS 17.4, tvOS 17.4, *) else { throw XCTSkip("start-keeping requires iOS 17.4+") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets settlement requires a window") }
+        final class ZoomingScroll: ScrollView {
+            var fakeZooming = false, fakeZoomBouncing = false
+            override var isZooming: Bool { fakeZooming }
+            override var isZoomBouncing: Bool { fakeZoomBouncing }
+        }
+        let scroll = ZoomingScroll()
+        scroll.scrollsY = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        let (_, owner) = try scrollView(in: scene, scroll)
+        scroll.contentInset = UIEdgeInsets(top: 60, left: 0, bottom: 0, right: 0)
+        scroll.contentOffset = CGPoint(x: 0, y: -60)
+        scroll.kept(under: scroll.adjustedContentInset)
+
+        // At rest at start: growing top inset moves offset to `-96`
+        scroll.contentInset = UIEdgeInsets(top: 96, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, -96, accuracy: 0.5, "start rest follows growing top inset")
+
+        // Scrolled away from start: changing top inset never yanks offset back to start
+        scroll.contentOffset = CGPoint(x: 0, y: 120)
+        scroll.contentInset = UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, 120, accuracy: 0.5, "scrolled list is never yanked back to top")
+
+        // Zoom and zoom-bounce states report `scrollsItself == true`
+        XCTAssertFalse(scroll.scrollsItself)
+        scroll.fakeZooming = true
+        XCTAssertTrue(scroll.scrollsItself)
+        scroll.fakeZooming = false
+        scroll.fakeZoomBouncing = true
+        XCTAssertTrue(scroll.scrollsItself)
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {
@@ -852,5 +1071,26 @@ private final class Reacting: UIScrollView {
 private final class Dragged: UIScrollView {
     override var isTracking: Bool { true }
     override var isDragging: Bool { true }
+}
+
+/// A decelerating scroll view that counts direct `contentOffset` writes.
+private final class RecordingDeceleratingScroll: ScrollView {
+    var offsetWrites = 0
+    override var isDecelerating: Bool { true }
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { offsetWrites += 1; super.contentOffset = newValue }
+    }
+}
+
+/// A scroll view that models UIKit's async `UIRefreshControl` collapse animation, where
+/// `adjustedContentInset.top` still holds residual spinner room after `isRefreshing` becomes `false`.
+private final class CollapsingRefreshScroll: ScrollView {
+    var residualRefreshTop: CGFloat = 0
+    override var adjustedContentInset: UIEdgeInsets {
+        var inset = super.adjustedContentInset
+        inset.top += residualRefreshTop
+        return inset
+    }
 }
 #endif

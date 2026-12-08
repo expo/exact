@@ -39,8 +39,8 @@ impl<D: DataSource> Host<D> {
         self.engine.presented_filter(motion_node(key))
     }
 
-    /// A box's `clip-path` while a transition moves it (LLP 1003.003 D7);
-    /// `None` paints the row.
+    /// A box's `clip-path` while a transition or `@keyframes` move it (LLP
+    /// 1003.003 D4, D7); `None` paints the row.
     pub fn presented_clip(&self, id: ViewId) -> Option<exact_kernel::clip::ClipPath> {
         let key = self.runner.kernel().node(id)?.key;
         let clip = self.engine.presented_clip(motion_node(key))?;
@@ -101,17 +101,56 @@ impl<D: DataSource> Host<D> {
     /// Report the session's appearance: first quietly, then transitioning
     /// `light-dark()` targets under their rows (LLP 1062 D4).
     pub fn set_scheme(&mut self, dark: bool) {
-        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
-        if let Some(retired) = self.paint.set_scheme(
-            self.runner.kernel(),
-            &mut self.engine,
-            dark,
-            self.now_ms / 1000.0,
-        ) {
-            self.flow_damage.repaint();
-            self.retire_paint(retired);
-            self.present();
+        if let Some(first) = self.begin_scheme(dark) {
+            self.finish_scheme(first);
         }
+    }
+
+    fn begin_scheme(&mut self, dark: bool) -> Option<bool> {
+        self.paint.set_scheme_target(&mut self.engine, dark)
+    }
+
+    fn finish_scheme(&mut self, first: bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
+        let now = (self.now_ms / 1000.0).max(self.engine.now());
+        let retired = self
+            .paint
+            .resync_scheme(self.runner.kernel(), &mut self.engine, now, first);
+        self.flow_damage.repaint();
+        self.retire_paint(retired);
+        self.present();
+    }
+
+    /// The display preferences (LLP 1061 D5), updating the session appearance
+    /// to `scheme` after the runner accepts them and before the commit starts
+    /// animations or adopts paint targets. When `at_ms` carries a live-clock
+    /// timestamp, a committed change or appearance switch advances the host
+    /// clock before motion starts so transitions begin at the report's time
+    /// rather than an idle earlier frame's.
+    pub(crate) fn set_preferences_with_scheme(
+        &mut self,
+        preferences: exact_runner::Preferences,
+        scheme: Option<bool>,
+        at_ms: Option<f64>,
+    ) -> Option<String> {
+        let was = self.runner.viewport().preferences.reduced_motion;
+        let answer = self.runner.set_preferences(preferences);
+        let first = match (&answer, scheme) {
+            (Ok(_), Some(dark)) => self.begin_scheme(dark),
+            _ => None,
+        };
+        if let Some(at_ms) = at_ms.filter(|t| t.is_finite()) {
+            if matches!(answer, Ok(Some(_))) || first.is_some() {
+                self.now_ms = at_ms.max(self.now_ms);
+            }
+        }
+        debug_assert!(self.now_ms.is_finite() && self.now_ms >= 0.0);
+        let error = self.told(answer, "preferences");
+        if let Some(first) = first {
+            self.finish_scheme(first);
+        }
+        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
+        error
     }
 
     /// The platform's colours resolve differently (the device's shell
@@ -269,8 +308,54 @@ impl<D: DataSource> Host<D> {
         self.present()
     }
 
+    pub(super) fn seek_for_restate(&mut self) {
+        let at = (self.now_ms / 1000.0).max(self.engine.now());
+        if at > self.engine.now() {
+            let seek = self.engine.advance(at);
+            debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+            self.restated_motion = true;
+        }
+    }
+
+    /// Drain viewport-relative `Translate` and `PressTranslate` rows restated outside a commit.
+    pub(super) fn restate_translation(&mut self) {
+        let restated = self.runner.kernel_mut().take_restated();
+        if restated.is_empty() {
+            return;
+        }
+        let sync = self.runner.kernel().motion_sync_restated(&restated);
+        if !sync.changes.is_empty() {
+            self.seek_for_restate();
+            let first_frame = self.before_first_present();
+            let applied = sync.apply_restated(&mut self.engine, first_frame);
+            debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
+            if self.lowering {
+                for change in &sync.changes {
+                    if self.lowered.contains_key(&change.node) {
+                        self.lowered_epoch += 1;
+                        self.lowered_changed.insert(change.node, self.lowered_epoch);
+                    }
+                }
+            }
+            self.restated_motion = true;
+        }
+        let mut press_restated = false;
+        for (key, rows) in restated {
+            self.row_dirty.node(key);
+            press_restated |= rows.has(StyleId::PressTranslate);
+        }
+        if press_restated {
+            self.presented_generation = self.presented_generation.wrapping_add(1);
+        }
+    }
+
     /// Every presentation value the engine changed, kept by node.
     pub(super) fn present(&mut self) -> bool {
+        debug_assert!(
+            self.runner.kernel().restated_is_empty(),
+            "viewport translate restates must be drained before present"
+        );
+        self.restated_motion = false;
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
         self.play_transitions();
@@ -287,9 +372,9 @@ impl<D: DataSource> Host<D> {
             if p.property == Property::Height || self.presents_nothing(view, &p) {
                 continue;
             }
-            // A path's `d` and a `filter` are read from the engine where
-            // they are painted.
-            if Property::TRANSITION_ONLY.contains(&p.property) {
+            // A path's `d`, a `filter`, and a box's `clip-path` are read from
+            // the engine where they are painted.
+            if p.property.is_list() {
                 presented_changed = true;
                 self.row_dirty.moving(key);
                 continue;

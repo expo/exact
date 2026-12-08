@@ -23,10 +23,15 @@ extension ScrollAnchoring.Changes {
 }
 
 extension NodeView {
-    func captureScrollAnchor(_ sv: UIScrollView, focused: NodeView?) {
-        // No anchor at the scroll origin (spec §2.2): content inserted there shows.
+    /// Whether `sv` sits away from its block-axis scroll origin. The spec takes no anchor at the origin (§2.2):
+    /// content inserted there shows.
+    func awayFromScrollOrigin(_ sv: UIScrollView) -> Bool {
         let shiftY = (sv as? ScrollView)?.contentShift.y ?? 0
-        guard hasLayoutBox, shiftY > 0 ? sv.contentOffset.y + scrollTopInset(sv) < -0.5 : sv.contentOffset.y > -sv.adjustedContentInset.top else { return }
+        return shiftY > 0 ? sv.contentOffset.y + scrollTopInset(sv) < -0.5 : sv.contentOffset.y > -sv.adjustedContentInset.top
+    }
+
+    func captureScrollAnchor(_ sv: UIScrollView, focused: NodeView?) {
+        guard hasLayoutBox, awayFromScrollOrigin(sv) else { return }
         // The scrollport: what a bar or the safe area covers is not in view.
         // The children are in its content view, whose coordinates are the scroll view's content's (`ScrollContent`)
         let i = sv.adjustedContentInset, space = (sv as? ScrollView)?.content ?? sv
@@ -41,11 +46,11 @@ extension NodeView {
               shift != 0 else { return }
         // An element reveal heads for where its target now is instead (`IntoView.swift`).
         if presenter?.elementScrolls.revealing(sv) != nil { presenter?.elementScrolls.retarget(sv); return }
-        // While a finger or a fling moves it, move the offset by the shift
-        // only, as UIKit's own content offset adjustment does; at rest, clamp.
-        if sv.isTracking || sv.isDecelerating {
-            ScrollView.writingOffset {
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + shift), in: sv, clamped: false)
+        // Shift directly without quantizing or clamping while a finger, fling, or UIKit scroll animation moves the port
+        if sv.scrollsItself {
+            let target = CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + shift)
+            if !PixelGrid.same(sv.contentOffset, target, in: sv) {
+                ScrollView.writingOffset { sv.contentOffset = target }
             }
             return
         }
@@ -54,7 +59,8 @@ extension NodeView {
         // on a content size change, and a collapsing title may have moved it.
         let y = ScrollAnchoring.adjusted(top: sv.contentOffset.y, before: 0, after: shift, minimum: -i.top,
                                          maximum: sv.contentSize.height + i.bottom - sv.bounds.height)
-        if sv.contentOffset.y != y { sv.setContentOffset(PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: y), in: sv), animated: false) }
+        let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: y), in: sv)
+        if !PixelGrid.same(sv.contentOffset, target, in: sv) { sv.setContentOffset(target, animated: false) }
     }
 }
 #endif

@@ -387,6 +387,8 @@ public final class ExactView: UIView {
         let host = KeyboardGuideHost(frame: bounds)
         keyboardGuideHost = host
         insertSubview(host, at: 0)
+        assert(keyboardGuideHost === host && host.superview === self && subviews.filter { $0 is KeyboardGuideHost }.count == 1,
+               "ExactView must hold one KeyboardGuideHost")
         if window != nil { host.layoutIfNeeded() }
         host.onLayout = { [weak self] in self?.fit(layoutOwner: false) }
     }
@@ -402,7 +404,7 @@ public final class ExactView: UIView {
         let before = host.laidCount
         host.setNeedsLayout()
         host.layoutIfNeeded()
-        if host.laidCount == before { fit(layoutOwner: false) }
+        if host.laidCount == before || host.onLayout == nil { fit(layoutOwner: false) }
         #else
         setNeedsLayout()
         layoutIfNeeded()
@@ -588,6 +590,9 @@ public final class ExactView: UIView {
         presenter.pageMargins = margins
         presenter.fitDocument()
         presenter.reachPageEdges()
+        // Write the page's scrollers again: they moved in the view D14's writer measures their band in, which no change
+        // of their terms tells (LLP 1123 D14)
+        for node in presenter.views.values { node.writeKeptTerms() }
     }
 
     /// Keep the simulated fold in window coordinates so keyboard dismissal
@@ -828,19 +833,26 @@ public final class ExactView: UIView {
             if boot, let pre = session.launchPreboot {
                 // Record the geometry the preboot laid out with; `fitSession()`
                 // immediately below reconciles any difference (regions, fold, resize).
+                let preInsets = UIEdgeInsets(top: pre.insets.top, left: pre.insets.left, bottom: pre.insets.bottom, right: pre.insets.right)
+                let saved = (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry)
                 lastSize = pre.size
                 lastScreen = pre.size
-                lastInsets = .zero
-                presenter.insets = .zero
+                lastInsets = preInsets
+                presenter.insets = preInsets
                 lastRegions = []
                 presenter.regions = nil
                 lastFold = .flat
                 presenter.fold = .flat
                 primedGeometry = true
                 if session.finishPreboot() != nil {
-                    if session.booted { fitSession() }
+                    if session.booted {
+                        fitSession()
+                        return
+                    }
+                    (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry) = saved
                     return
                 }
+                (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry) = saved
             }
             lastSize = size
             lastScreen = screen
@@ -931,11 +943,12 @@ public final class ExactView: UIView {
         if keyboard.changed || resized {
             presenter.menus.rehostPopovers()
             #if os(iOS)
-            if session.ownerLayout { presenter.dialogs.refreshFittedSheets() }
+            presenter.dialogs.refreshFittedSheets()
             #endif
             if session.fillInFlight { presenter.owners.revealOnceTold() }
             if presenter.revealEditorAsTheKeysMove() { presenter.owners.clearDeferredTermsChanged() }
         }
+        presenter.owners.syncEmbeddedSafeAreas()
         paintUnderKeys()
     }
 

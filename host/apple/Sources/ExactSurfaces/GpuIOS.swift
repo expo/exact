@@ -160,6 +160,7 @@ final class CanvasesHost {
         var id: UInt32 = 0
         var presentable = true
         var wants = false
+        var blurring = false
         /// The box (points and scale) its last render drew at.
         var drawnBox: SIMD3<Float>?
         var offscreenBox: SIMD3<Float>?
@@ -380,7 +381,7 @@ final class CanvasesHost {
         let h = UInt32(max(1, (Float(metal.bounds.height) * scale).rounded()))
         let ptr = Unmanaged.passUnretained(layer).toOpaque()
         let bytes = Array(e.name.utf8)
-        AudioSession.prepareForSurface()
+        AudioSession.prepareForOutput()
         e.id = bytes.withUnsafeBufferPointer { m.create($0.baseAddress, bytes.count, ptr, w, h) }
         e.presentable = e.id != 0
         if e.id == 0 { FileHandle.standardError.write(Data("exact gpu: \(m.error())\n".utf8)); return }

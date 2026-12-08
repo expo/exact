@@ -55,7 +55,7 @@ pub(crate) mod reservation;
 pub use measure::{BlockMeasure, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep};
 pub(crate) use placement::{
     bar_slots_at, cleared_at, cleared_taking, cleared_taking_at, own_placement, region_slots_at,
-    root_offset,
+    root_offset, transparent_bar,
 };
 
 /// One axis of a host's containing block.
@@ -241,17 +241,13 @@ fn is_owner(arena: &NodeArena, held: &Held) -> bool {
     held.given.is_some() && !arena.top_layer_slots.contains(held.slot)
 }
 
-/// The blocks in registration order, and the local insets a host can also give
-/// a route with no block of its own (LLP 1123 D2, D9; `owner.rs`).
+/// The blocks in registration order (LLP 1123 D2).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Blocks {
     list: Vec<Held>,
     /// Membership by arena slot so an ancestor walk can find layout roots
     /// without reading the blocks of other subtrees.
     block_slots: crate::sorted::SlotSet,
-    locals: Vec<(u32, [f32; 4])>,
-    /// The owners in `locals`, for a lookup that finds no owner at once.
-    local_slots: crate::sorted::SlotSet,
     /// The window's aspect-fit guide a host fits the first root to (LLP 1123 D16, `root_fit.rs`).
     root_fits: super::root_fit::RootFits,
     /// How each slot's host shows it against its stack's top, where not in its stack; a slot with no block too, as a
@@ -427,10 +423,9 @@ impl Blocks {
         true
     }
 
-    /// `slot` gone: neither block stands, nor its local insets, nor its wait for one.
+    /// `slot` gone: neither block stands, nor its wait for one.
     pub(crate) fn remove(&mut self, slot: u32) {
         self.remove_block(slot);
-        self.set_local(slot, None);
         self.shown.retain(|(s, _)| *s != slot);
         self.pending.remove(slot);
         self.in_place.remove(slot);
@@ -441,31 +436,6 @@ impl Blocks {
     /// Whether `slot` waits for the block its host will present it in (`Kernel::set_pending`).
     pub(crate) fn pending(&self, slot: u32) -> bool {
         self.pending.contains(slot)
-    }
-
-    /// The local insets a host gave the owner whose root is `slot`.
-    pub(crate) fn local(&self, slot: u32) -> Option<[f32; 4]> {
-        if !self.local_slots.contains(slot) {
-            return None;
-        }
-        self.locals
-            .iter()
-            .find(|(s, _)| *s == slot)
-            .map(|(_, l)| *l)
-    }
-
-    pub(crate) fn set_local(&mut self, slot: u32, local: Option<[f32; 4]>) {
-        self.locals.retain(|(s, _)| *s != slot);
-        self.locals.extend(local.map(|l| (slot, l)));
-        match local {
-            Some(_) => self.local_slots.insert(slot),
-            None => self.local_slots.remove(slot),
-        };
-    }
-
-    /// The owners whose hosts set local insets.
-    pub(crate) fn local_slots(&self) -> &crate::sorted::SlotSet {
-        &self.local_slots
     }
 
     pub(crate) fn held(&self, slot: u32) -> Option<&Held> {
@@ -1016,7 +986,9 @@ impl Kernel {
         if queued {
             let mut unmirrored = crate::layout::Unmirrored;
             let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-            crate::txn::relative::resolve_queued(&mut self.arena, layout);
+            let mut touched = Vec::new();
+            crate::txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
+            self.restyled.extend(touched);
         }
     }
 
@@ -1057,8 +1029,10 @@ impl Kernel {
     fn bar_text_changed(&mut self, slot: u32) {
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-        crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot);
-        crate::txn::relative::resolve_queued(&mut self.arena, layout);
+        let mut touched = Vec::new();
+        crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot, &mut touched);
+        crate::txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
+        self.restyled.extend(touched);
     }
 
     /// `slot`'s block root styled again, as its block or what is above it
@@ -1188,9 +1162,12 @@ impl Kernel {
             .computed_source(root, crate::StyleId::Direction)
             .direction
             == crate::generated::Direction::Rtl;
+        let modal_dialog = node.props.str(crate::PropId::SemanticTag) == Some("dialog")
+            && node.props.str(crate::PropId::Popover).is_none();
         // CSS 2 §10.3.7 and §10.6.4: with both insets, an `auto` margin
         // takes the room left and two share it; across, a negative share
         // leaves the start margin zero (the end one in RTL), down it stays.
+        // Center modal dialogs without explicit insets like HTML `inset: 0; margin: auto`
         let axis = |inset: [crate::Dimension; 2],
                     margin: [crate::Dimension; 2],
                     at: f32,
@@ -1221,12 +1198,13 @@ impl Kernel {
                 }
                 (Some(start), None) => start + at,
                 (None, Some(end)) => from_end(end),
+                (None, None) if modal_dialog => ((room - size) / 2.0).max(0.0),
                 (None, None) => at,
             }
         };
         let x = axis(
             [s.left.clone(), s.right.clone()],
-            [s.margin_left.clone(), s.margin_right.clone()],
+            node.physical_sides(crate::style::sides::Pair::Margin),
             f.x,
             f.width,
             ends.0,
@@ -1397,6 +1375,7 @@ impl Kernel {
                 receipt.updated.push(key);
             }
             receipt.flow_changed.extend(part.flow_changed);
+            receipt.restyled.extend(part.restyled);
             receipt.flow_skipped.extend(part.flow_skipped);
             receipt.fragment_skipped = part.fragment_skipped;
             receipt.flow_passes += part.flow_passes;

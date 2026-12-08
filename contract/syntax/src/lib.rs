@@ -54,16 +54,16 @@ pub use ast::*;
 pub use clock::{resolve_clock_timelines, resolve_clock_timelines_in};
 pub use inline::{
     expand, expand_all, expand_checked, expand_mapped, expand_typed, hygiene, inline, Expanded,
-    Instance, OwnedUse, Owner, Repeat,
+    Instance, OwnedUse, Owner, PrunedCaptures, Repeat,
 };
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use notfound::{implicit_notfound, implicit_notfound_view};
 pub use parser::{
-    is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
-    parse_source_with_view_ranges, same_launch, value_match_cases, value_match_site, Partial,
-    SyntaxError,
+    inherited_launch, is_launch, is_reserved, parse, parse_source, parse_source_all,
+    parse_source_partial, parse_source_with_view_ranges, same_launch, value_match_cases,
+    value_match_site, Partial, SyntaxError,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
@@ -212,8 +212,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1070.000 — a virtualized list's row brought into view, by key.
     "scrollIntoView",
     "cancelReorder",
-    // @ref LLP 1101.004 R3 — `Element.scrollBy(x, y)` by the scroller's
-    // `id`, in pixels: a reader's `j` and `k`.
+    // @ref LLP 1010 §6.5 (document), LLP 1101.004 R3 (element).
     "scrollBy",
     // The inverse of a canvas's `message=`: `postMessage(text, "world")` queues
     // text into the surface of that name, delivered in order, never coalesced.

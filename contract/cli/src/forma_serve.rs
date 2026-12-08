@@ -74,7 +74,7 @@ mod walk;
 use answers::{diagnostic, located, modes_of, no_token, refused, temp_name};
 
 /// The protocol this server speaks (D13: minor versions only add).
-pub const PROTOCOL: &str = "forma/1.20";
+pub const PROTOCOL: &str = "forma/1.21";
 
 /// The longest request line it reads; a longer one is refused whole.
 const LINE_LIMIT: usize = 1 << 20;
@@ -221,7 +221,7 @@ struct Server {
     #[allow(clippy::type_complexity)]
     rows: Option<(
         String,
-        Vec<contract_lower::rows::Row>,
+        contract_lower::rows::Rows,
         Vec<PathBuf>,
         contract_lower::rows::Left,
     )>,

@@ -141,6 +141,7 @@ impl Store {
         if !self.is_granted(name) {
             return Ok(false);
         }
+        self.record_secret_read(name);
         if let Some(o) = self.occupancy(name) {
             return Ok(o != Occupancy::Absent);
         }
@@ -167,7 +168,11 @@ impl Store {
     /// it: a device read.
     pub fn locked(&self, name: &str) -> bool {
         self.reads.set(self.reads.get() + 1);
-        self.is_granted(name) && self.occupancy(name).is_some_and(Occupancy::locked)
+        if !self.is_granted(name) {
+            return false;
+        }
+        self.record_secret_read(name);
+        self.occupancy(name).is_some_and(Occupancy::locked)
     }
 
     /// Whether a write of `name` is kept locked: it is locked or pending, or
@@ -196,6 +201,7 @@ impl Store {
                 .insert(key, Occupancy::Locked.word().as_bytes().to_vec());
         }
         self.revision += 1;
+        self.mark_changed(name, self.revision);
         self.writes.push(StoreWrite {
             durable: false,
             name: name.to_string(),
@@ -266,6 +272,7 @@ impl Store {
         let gone = before != Occupancy::Absent && occupancy == Occupancy::Absent;
         if gone {
             self.revision += 1;
+            self.mark_changed(name, self.revision);
         }
         gone
     }
@@ -388,7 +395,7 @@ mod tests {
         });
         // A refresh from the host keeps the occupancy and drops bytes.
         let mut refreshed = Store::new(LINES, store.snapshot());
-        refreshed.refresh_snapshot(vec![("token".into(), b"secret-3".to_vec())]);
+        refreshed.refresh_snapshot(vec![("token".into(), b"secret-3".to_vec())], false);
         holds_no(&refreshed, b"secret");
         assert!(refreshed.locked("token"));
     }
@@ -478,7 +485,7 @@ mod tests {
         let mut store = Store::new(LINES, [(Store::PRESENCE.into(), b"1".to_vec())]);
         assert_eq!(store.occupancy("key"), Some(Occupancy::Absent));
         let rev = store.revision();
-        let change = store.refresh_snapshot(vec![("key".into(), b"peer-secret".to_vec())]);
+        let change = store.refresh_snapshot(vec![("key".into(), b"peer-secret".to_vec())], false);
         assert!(change.any && change.read);
         assert!(store.revision() > rev);
         assert_eq!(store.occupancy("key"), Some(Occupancy::Pending));
@@ -512,12 +519,12 @@ mod tests {
         // Optional name starting Absent receiving peer plain bytes reconciles to Plain.
         let mut opt = Store::new(LINES, [occupancy("token", Occupancy::Absent)]);
         assert!(!opt.has("token"));
-        opt.refresh_snapshot(vec![("token".into(), b"peer-plain".to_vec())]);
+        opt.refresh_snapshot(vec![("token".into(), b"peer-plain".to_vec())], false);
         assert_eq!(opt.occupancy("token"), Some(Occupancy::Plain));
         assert!(opt.has("token") && !opt.locked("token"));
         assert_eq!(opt.get("token"), Some("peer-plain"));
         // Peer forgets optional plain value: reconciles to Absent.
-        opt.refresh_snapshot(vec![]);
+        opt.refresh_snapshot(vec![], false);
         assert_eq!(opt.occupancy("token"), Some(Occupancy::Absent));
         assert!(!opt.has("token") && !opt.locked("token"));
         assert_eq!(opt.get("token"), None);
@@ -526,5 +533,43 @@ mod tests {
         opt.values.insert("key".into(), b"stray-secret".to_vec());
         opt.adopt_occupancy("key", Occupancy::Absent, || None);
         holds_no(&opt, b"stray-secret");
+    }
+
+    #[test]
+    fn per_name_staleness_tracks_changes_prefixes_and_rollback() {
+        use super::super::StoreReadSet;
+        let mut store = Store::new("secret.keep a\nsecret.keep b", []);
+        let (ra, rb) = (
+            StoreReadSet::Names(vec!["a".into()]),
+            StoreReadSet::Names(vec!["b".into()]),
+        );
+        let r0 = store.revision();
+        let cp = store.checkpoint();
+        store.set("a", "1").unwrap();
+        assert!(store.stale(&ra, r0) && store.stale(&StoreReadSet::All, r0));
+        assert!(!store.stale(&rb, r0) && !store.stale(&StoreReadSet::None, r0));
+        store.restore(cp);
+        assert!(!store.stale(&ra, r0) && !store.stale(&StoreReadSet::All, r0));
+        // UNAVAILABLE prefix strips to its secret name; runner-owned kept/state do not.
+        let unavail = format!("{}a", Store::UNAVAILABLE);
+        store.refresh_snapshot(
+            vec![
+                (unavail, b"1".to_vec()),
+                (format!("{}x", Store::KEPT), b"k".to_vec()),
+            ],
+            false,
+        );
+        assert!(store.stale(&ra, r0) && !store.stale(&rb, r0));
+        // External/entropy/native/topic reads add no secret names; granted reads do.
+        store.observe_external_read();
+        store.observe_entropy();
+        store.observe_native_call();
+        store.observe_topic("sqlite:db");
+        let _ = store.get("ungranted");
+        assert_eq!(store.take_secret_reads(), StoreReadSet::None);
+        let _ = store.get("b");
+        assert_eq!(store.take_secret_reads(), rb);
+        store.observe_any_secret_read();
+        assert_eq!(store.take_secret_reads(), StoreReadSet::All);
     }
 }

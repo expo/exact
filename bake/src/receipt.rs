@@ -4,8 +4,8 @@
 
 use crate::compat::Compat;
 use contract::Manifest;
-use exact_update::{gpu_code_digest as code_digest, Baked, Envelope};
-use serde_json::{json, Value};
+use exact_update::{document, gpu_code_digest as code_digest, Baked, Envelope};
+use serde_json::{json, value::RawValue, Value};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod watch;
@@ -70,6 +70,7 @@ pub(crate) fn emit(
         "EXACT_BAKE_OUTPUT",
         "EXACT_BAKE_INPUTS",
         "EXACT_BAKE_ANALYSIS",
+        "EXACT_BAKE_SNAPSHOT",
         "EXACT_RUST_BUNDLE",
         "EXACT_GPU_PRODUCT",
         "EXACT_GPU_MODULES",
@@ -82,7 +83,7 @@ pub(crate) fn emit(
         format!("the app bake must write OUT_DIR/app.plan before compatibility_id: {e}")
     })?;
     let mut plan = exact_plan::Plan::decode(&plan_bytes)
-        .map_err(|e| format!("the baked plan is invalid: {e:?}"))?;
+        .map_err(|e| format!("the baked plan is invalid: {e}"))?;
     if plan.app_id.is_empty() {
         plan.app_id.clone_from(&manifest.id);
         plan_bytes = plan.encode();
@@ -108,9 +109,10 @@ pub(crate) fn emit(
         compat.id = crate::compat::compatibility_digest(&compat.inputs);
     }
     let pictures = asset_islands(app, &assets);
+    let typescript = compat.embedded["typescript"] == true;
     let (widget_assets, plans) = crate::widgets::emit(
         out,
-        matches!(platform, "ios" | "macos" | "android" | "linux") && app.join("app.ts").is_file(),
+        matches!(platform, "ios" | "macos" | "android" | "linux") && typescript,
         entries,
     )?;
     assets.extend(widget_assets);
@@ -170,7 +172,16 @@ pub(crate) fn emit(
         }) else {
             continue;
         };
-        for key in ["appleRasterIcons", "iconFillRules", "atomFace"] {
+        for key in [
+            "appleRasterIcons",
+            "iconFillRules",
+            "atomFace",
+            "viewportFullscreen",
+            "eventRecordFields",
+            "dropAcceptEndings",
+            "listedInput",
+            "forgetState",
+        ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
                 card["requires"][key] = value.clone();
@@ -197,14 +208,23 @@ pub(crate) fn emit(
         }
     };
     graph["contractSources"] = json!(contract_sources.app);
+    if !contract_sources.app_names.is_empty() {
+        graph["contractSourceNames"] = json!(contract_sources.app_names);
+    }
     if !contract_sources.watch.is_empty() {
         graph["watchContractSources"] = json!(contract_sources.watch);
+    }
+    if !contract_sources.watch_names.is_empty() {
+        graph["watchContractSourceNames"] = json!(contract_sources.watch_names);
     }
     std::fs::write(out.join("artifacts.json"), graph.to_string()).map_err(|e| e.to_string())?;
     compat.target = target.into();
     compat.embedded = json!({"seq":0,"plan":plan_card,"assets":assets,"entryDigest":null,
         "genesis":true,"trust":trust,
         "version":compat.embedded["version"],"buildNumber":compat.embedded["buildNumber"]});
+    if typescript {
+        compat.embedded["typescript"] = json!(true);
+    }
     if platform == "linux" {
         compat.embedded["displayName"] = json!(manifest.name);
         if let Some(window) = manifest.json.pointer("/host/linux/window") {
@@ -257,26 +277,30 @@ pub(crate) fn emit(
     }
     // A binary without an updater has no stream or rollback floor.
     // Native L=A artifacts still require authenticated sequence provenance.
-    let development = compat.inputs["trust"] == "development";
-    if development || compat.inputs["store"]["L"] == "0" {
-        // Explicit development artifacts and updater-free hosts have a
-        // local genesis; neither inherits a production stream receipt.
-    } else if std::env::var("EXACT_BAKE_ANALYSIS").as_deref() == Ok("1") {
-        // Classification compiles the real target before publication has a
-        // sequence. This artifact cannot launch: Baked requires a u64 seq.
-        // Only a later authenticated receipt bake may produce a release.
-        compat.embedded["analysis"] = json!(true);
-        compat.embedded["seq"] = Value::Null;
-        compat.embedded["genesis"] = json!(false);
-    } else if let Some(path) = std::env::var_os("EXACT_UPDATE_RECEIPT") {
-        let path = PathBuf::from(path);
-        println!("cargo:rerun-if-changed={}", path.display());
-        let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        apply_release(compat, &raw, &plan_bytes)?;
-    } else if compat.inputs["store"]["L"] != "0"
-        && std::env::var("EXACT_UPDATE_GENESIS").as_deref() != Ok("1")
-    {
-        return Err("production embedding requires EXACT_UPDATE_RECEIPT naming its authenticated publisher receipt; a new stream must explicitly set EXACT_UPDATE_GENESIS=1 (developer builds use EXACT_UPDATE_TRUST=development)".into());
+    if compat.inputs["store"]["L"] != "0" {
+        let trust = compat.inputs["trust"].as_str().unwrap_or(trust);
+        match exact_update_trust::check_production_inputs(
+            Some(std::ffi::OsStr::new(trust)),
+            std::env::var_os("EXACT_BAKE_ANALYSIS").as_deref(),
+            std::env::var_os("EXACT_UPDATE_RECEIPT").as_deref(),
+            std::env::var_os("EXACT_UPDATE_GENESIS").as_deref(),
+        )? {
+            exact_update_trust::ProductionInput::Development
+            | exact_update_trust::ProductionInput::Genesis => {}
+            exact_update_trust::ProductionInput::Analysis => {
+                // Classification compiles the real target before publication has a
+                // sequence. This artifact cannot launch: Baked requires a u64 seq.
+                // Only a later authenticated receipt bake may produce a release.
+                compat.embedded["analysis"] = json!(true);
+                compat.embedded["seq"] = Value::Null;
+                compat.embedded["genesis"] = json!(false);
+            }
+            exact_update_trust::ProductionInput::Receipt(path) => {
+                println!("cargo:rerun-if-changed={}", path.display());
+                let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                apply_release(compat, &raw, &plan_bytes)?;
+            }
+        }
     }
     if let Some(destination) = std::env::var_os("EXACT_BAKE_OUTPUT") {
         let destination = PathBuf::from(destination);
@@ -326,7 +350,7 @@ fn gpu_card(
 // A native platform's roster leaves out the texture families its devices do
 // not read (`scripts/texture-families.mjs`), and its bundle holds the roster;
 // the family it kept, when it left any file out.
-fn asset_cards(
+pub(crate) fn asset_cards(
     app: &Path,
     out: &Path,
     manifest: &Manifest,
@@ -339,31 +363,33 @@ fn asset_cards(
         gate.with_file_name("texture-families.mjs").display()
     );
     let code = r#"
+        import {readFileSync} from 'node:fs';
         import {pathToFileURL} from 'node:url';
         import {resolve} from 'node:path';
         import {createHash} from 'node:crypto';
         const {filesystem} = await import(pathToFileURL(process.argv[1]));
         const {shaderFiles,shaderRoots,shaderPreludeFiles} = await import(pathToFileURL(resolve(process.argv[1],'../app.mjs')));
         const {bundledFamily,unbundledTextures} = await import(pathToFileURL(resolve(process.argv[1],'../texture-families.mjs')));
-        const app={dir:process.argv[2],manifest:JSON.parse(process.argv[3])};
+        const app={dir:process.argv[2],manifest:JSON.parse(readFileSync(0,'utf8'))};
         let cards=[];
         for (const [source,prefix] of [['assets','assets'],['deck','deck']]) {
             const tree=filesystem({op:'inventory',root:resolve(process.argv[2],source),optionalRoot:true});
             for (const [name,card] of Object.entries(tree??{})) cards.push({name:`${prefix}/${name}`,...card});
         }
-        const held=bundledFamily(process.argv[4]), unbundled=unbundledTextures(cards.map(c=>c.name),held);
+        const held=bundledFamily(process.argv[3]), unbundled=unbundledTextures(cards.map(c=>c.name),held);
         cards=cards.filter(c=>!unbundled.has(c.name));
         for (const [name,bytes] of shaderFiles(app)) cards.push({name:`shaders/${name}`,sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});
         process.stdout.write(JSON.stringify({cards:cards.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0),roots:[...shaderRoots(app),...shaderPreludeFiles(app)],
             family:unbundled.size?held:null}));
     "#;
-    let output = crate::bun()
+    let manifest_json = crate::shader_manifest_json(manifest);
+    let mut command = crate::bun();
+    command
         .args(["--input-type=module", "-e", code])
         .arg(gate)
         .arg(app)
-        .arg(manifest.json.to_string())
-        .arg(platform)
-        .output()
+        .arg(platform);
+    let output = crate::bun_output_with_stdin(&mut command, manifest_json.as_bytes())
         .map_err(|e| format!("bake asset gate: {}", crate::bun_error(e)))?;
     if !output.status.success() {
         return Err(format!(
@@ -381,21 +407,7 @@ fn asset_cards(
     // publisher and every client parse refuse the same names.
     exact_update::check_asset_names(cards.iter().filter_map(|c| c["name"].as_str()))
         .map_err(|e| format!("bake asset gate: {e}"))?;
-    // The helper has its own target directory. Other known bake destinations
-    // may also be beneath an external app: never broaden a watch over them.
-    let mut outputs = vec![
-        out.to_path_buf(),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-    ];
-    for name in [
-        "EXACT_BAKE_OUTPUT",
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-    ] {
-        if let Some(path) = std::env::var_os(name) {
-            outputs.push(PathBuf::from(path));
-        }
-    }
+    let outputs = watch::bake_outputs(out);
     println!("cargo:rerun-if-env-changed=EXACT_ASSET_ROOTS");
     let declared = std::env::var("EXACT_ASSET_ROOTS").ok();
     let roots = ["assets", "deck"]
@@ -620,6 +632,17 @@ fn shape(plan: &exact_plan::Plan, ty: exact_plan::TypesId, depth: usize) -> Resu
     })
 }
 
+/// The answer of `@exact/push`'s declared `pushSubscription`, when the plan
+/// uses the package: the shape the binary answers it in (LLP 1133.004 §9 P3).
+pub(crate) fn push_subscription_shape(plan: &exact_plan::Plan) -> Result<Option<Value>, String> {
+    let declared = (plan.modules.iter()).find(|row| {
+        plan.str(row.package) == "@exact/push" && plan.str(row.declared) == "pushSubscription"
+    });
+    declared
+        .map(|row| shape(plan, plan.source(row.source).ty, 0))
+        .transpose()
+}
+
 /// Files that need raster renditions in an Apple asset catalog. Template
 /// paths and SF Symbols keep their vector presentation.
 pub(crate) fn apple_icons(plan: &exact_plan::Plan) -> Result<Vec<Value>, String> {
@@ -641,10 +664,10 @@ fn decode_graph_plan(
 ) -> Result<exact_plan::Plan, String> {
     if let Some(name) = entry {
         if name.is_empty() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         if name == "watch" && manifest.watch()?.is_some() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         let declared = manifest.widgets()?.iter().any(|w| w.kind == name)
             || manifest.live_activities()?.iter().any(|a| a.kind == name);
@@ -652,7 +675,7 @@ fn decode_graph_plan(
             return Err(format!("unknown entry `{name}` in app.json"));
         }
         return exact_plan::Plan::decode_snapshot(plan_bytes, name)
-            .map_err(|e| format!("the plan: {e:?}"));
+            .map_err(|e| format!("the plan: {e}"));
     }
     match exact_plan::Plan::decode(plan_bytes) {
         Ok(plan) => Ok(plan),
@@ -669,7 +692,7 @@ fn decode_graph_plan(
             }
             Err(format!("the plan: {:?}", exact_plan::PlanError::WrongEntry))
         }
-        Err(e) => Err(format!("the plan: {e:?}")),
+        Err(e) => Err(format!("the plan: {e}")),
     }
 }
 
@@ -697,6 +720,12 @@ pub fn plan_graph_entry(
 ) -> Result<Value, String> {
     let manifest = contract::Manifest::read(app)?;
     let plan = decode_graph_plan(plan_bytes, &manifest, entry)?;
+    let p = inputs["platform"].as_str();
+    if let Some(c) = [p, Some("android")][usize::from(target.contains("android"))] {
+        crate::colors::check_plan(app, &plan, c)?;
+        crate::compat::check_control_size(app, c, [&plan])?;
+    }
+    crate::compat::check_web_only(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;
@@ -842,6 +871,15 @@ fn merge_reserved_shape(base: &mut Value, extra: &Value, depth: usize) -> Result
     }
 }
 
+/// The name `plan` ships under, for a refusal with no source file to name: `app.plan`, or an
+/// entry's `plans/<kind>.plan` (`contract::snapshot::entry_files`).
+fn artifact_name(plan: &exact_plan::Plan) -> String {
+    match plan.snapshot_entry.as_str() {
+        "" => "app.plan".into(),
+        kind => format!("plans/{kind}.plan"),
+    }
+}
+
 /// `pictures`: whether an SVG image the app bundles can show an island
 /// (`asset_islands`).
 fn artifact_graph(
@@ -940,6 +978,26 @@ fn artifact_graph(
         requires.insert(
             "atomFace".into(),
             json!(exact_runner::decorations::ATOM_FACE_FIELDS),
+        );
+    }
+    if exact_runner::viewport::plan_reads_fullscreen(plan) {
+        requires.insert("viewportFullscreen".into(), json!(true));
+    }
+    if plan.needs_extended_event_records() {
+        requires.insert("eventRecordFields".into(), json!(true));
+    }
+    if exact_runner::uses::forgets_state(plan) {
+        requires.insert("forgetState".into(), json!(true));
+    }
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::drop_accept_endings::required(plan, platform, target) {
+        requires.insert("dropAcceptEndings".into(), json!(true));
+    }
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::compat::check_listed_input(platform, [(artifact_name(plan), plan)])? {
+        requires.insert(
+            "listedInput".into(),
+            json!(exact_runner::runner::LISTED_INPUT_REVISION),
         );
     }
     // The plan's source table covers resource calls and sends, including
@@ -1191,12 +1249,12 @@ fn literal<'p>(
 /// frozen until the binary-producing build runs again.
 pub fn write_development_artifacts(plan: &exact_plan::Plan) -> Result<(), String> {
     let Some(path) = std::env::var_os("EXACT_DEV_BAKE") else {
+        crate::compat::check_listed_input("web", [(artifact_name(plan), plan)])?;
         return Ok(());
     };
     let path = PathBuf::from(path);
-    let mut receipt: Value =
-        serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+    let mut receipt = document::read(&std::fs::read(&path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
     if receipt["trust"] != "development"
         || receipt["compat"]["inputs"]["app"] != plan.app_id
         || receipt["compat"]["inputs"]["platform"] != "web"
@@ -1225,19 +1283,24 @@ pub fn write_development_artifacts(plan: &exact_plan::Plan) -> Result<(), String
 }
 
 fn apply_release(compat: &mut Compat, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
-    let receipt: Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("publisher receipt is not JSON: {e}"))?;
-    let mut envelope =
-        Envelope::parse(&serde_json::to_vec(&receipt["envelope"]).map_err(|e| e.to_string())?)?;
+    let not_json = |e: serde_json::Error| format!("publisher receipt is not JSON: {e}");
+    let receipt = match document::read(bytes).map_err(not_json)? {
+        Value::Object(_) => document::members(bytes).map_err(not_json)?,
+        _ => document::Members::default(),
+    };
+    // The verifier reads each member as the receipt wrote it; an absent one is `null`.
+    let member = |name| receipt.get(name).map_or("null", RawValue::get);
+    let baked = Baked::from_compat(&compat.to_json(), plan)?;
+    let keys = &baked.embedded.verification_keys;
+    let mut envelope = Envelope::parse_carried(member("envelope").as_bytes(), keys)?;
     if envelope.index.is_some() {
         // The record carries the asset index as JSON; its blob is that
         // value's canonical bytes, which the signed head names by digest.
-        let index = exact_update::canonical_bytes(&receipt["assets"].to_string())
+        let index = exact_update::canonical_bytes(member("assets"))
             .map_err(|e| format!("publisher receipt's asset index: {e}"))?;
         envelope.read_index(&index)?;
     }
-    let baked = Baked::from_compat(&compat.to_json(), plan)?;
-    envelope.verify(&baked.embedded.verification_keys)?;
+    envelope.verify(keys)?;
     if envelope.app_id != baked.embedded.app_id
         || envelope.stream.channel != baked.embedded.channel
         || envelope.stream.compatibility_id != compat.id
@@ -1339,11 +1402,15 @@ fn hash(bytes: &[u8]) -> String {
     exact_update::sha256_hex(bytes)
 }
 
+#[cfg(test)]
+mod drop_accept_tests;
 mod launch;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(all(test, unix))]
 mod plist_tests;
+#[cfg(test)]
+mod release_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

@@ -62,7 +62,7 @@ impl<D: DataSource> Session<D> {
         font_scale: f32,
     ) -> Result<Self, String> {
         let plan = Plan::decode_snapshot(entry.plan, entry.kind)
-            .map_err(|e| format!("widget {}: plan: {e:?}", entry.kind))?;
+            .map_err(|e| format!("widget {}: plan: {e}", entry.kind))?;
         let carried = exact_runner::entry::slots(&plan, entry.props, entry.configuration)?;
         link_grammars();
         let text = TextEngine::shared_for_plan(&plan, assets);
@@ -86,6 +86,7 @@ impl<D: DataSource> Session<D> {
             )
         })
         .map_err(|e| format!("widget {}: boot: {e:?}", entry.kind))?;
+        runner.set_install_id(crate::package_install_id());
         if font_scale.is_finite() && font_scale > 0.0 && font_scale != 1.0 {
             runner
                 .set_root_font_size(ROOT_FONT_SIZE * f64::from(font_scale))
@@ -157,7 +158,7 @@ pub fn timeline<D: DataSource>(
         return Err("widget refresh timed out".into());
     }
     let plan = Plan::decode_snapshot(entry.plan, entry.kind)
-        .map_err(|e| format!("widget {}: plan: {e:?}", entry.kind))?;
+        .map_err(|e| format!("widget {}: plan: {e}", entry.kind))?;
     link_grammars();
     let kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
     let mut runner = Runner::boot(
@@ -169,6 +170,7 @@ pub fn timeline<D: DataSource>(
         "/",
     )
     .map_err(|e| format!("widget {}: boot: {e:?}", entry.kind))?;
+    runner.set_install_id(crate::package_install_id());
     let encoded = runner.plan().encode();
     let kind = runner.plan().snapshot_entry.clone();
     let data = runner.data();

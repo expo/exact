@@ -63,10 +63,10 @@ pub struct Carried {
     /// (`kept::keeps_answers`). A reload keeps only their kept entries.
     pub keepers: Vec<(String, String)>,
     /// Of `store_readers`, those asked in the run that carried them, and
-    /// whether each read what the store holds: one that only drew randomness
-    /// is not asked again by a store change after the reload either
-    /// (LLP 1069.005 D2).
-    pub read_contents: Vec<(String, String, bool)>,
+    /// which secret names each read: one that only drew randomness or read
+    /// external storage is not asked again by a secret change after reload
+    /// (LLP 1069.005 D2, LLP 1146).
+    pub read_contents: Vec<(String, String, crate::StoreReadSet)>,
     /// (Resource name, source name) pairs whose answer read the ambient clock
     /// (LLP 1195.000 D2.2): excluded from carry across a launch whose epoch changed.
     pub clock_readers: Vec<(String, String)>,
@@ -76,6 +76,12 @@ pub struct Carried {
     pub now_ms: f64,
     /// The store's kept values (LLP 1018): what the host has persisted.
     pub store: Vec<(String, Vec<u8>)>,
+    /// Each persisted slot's initial value, by scope and name (LLP 1018 D2).
+    pub persist_initial: Vec<(exact_plan::PersistScope, String, Value)>,
+    /// The value each unstored persisted slot rests at, by scope and name.
+    pub persist_rest: Vec<(exact_plan::PersistScope, String, Value)>,
+    /// Peer values a commit refused, by store name ([`super::Runner::store_changed`]).
+    pub peer_refused: Vec<(String, Option<Vec<u8>>)>,
     /// What waited and is let go: each queue's waiting sends and each send
     /// made before its source could answer, by mutation name, and each
     /// statement waiting for its module, by its name. Never carried, only
@@ -281,7 +287,7 @@ impl<D: super::DataSource> super::Runner<D> {
                     (
                         self.plan.str(resource.name).to_string(),
                         self.plan.str(resource.source).to_string(),
-                        self.resources[i].contents_reader,
+                        self.resources[i].secret_reads.clone(),
                     )
                 })
                 .collect(),
@@ -289,6 +295,9 @@ impl<D: super::DataSource> super::Runner<D> {
             epoch_at_zero: self.time.epoch_at_zero,
             now_ms: self.now_ms,
             store: self.store.snapshot(),
+            persist_initial: self.carried_persisted(|i| self.persist_initial.get(&i)),
+            persist_rest: self.carried_persisted(|i| self.persist_rest.get(&i)),
+            peer_refused: self.peer_refused.clone(),
             forgot_waiting: self.forgot_waiting(),
             faults: (!self.faults.is_empty()).then(|| self.faults.spec()),
             modes: self.modes(),

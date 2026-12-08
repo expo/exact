@@ -263,6 +263,8 @@ impl<D: DataSource> Presenter<D> {
             .then(|| self.host.press_generation());
         self.brush
             .set_drag_row_ancestors(self.host.drag_row_ancestors());
+        self.brush
+            .set_box_transform(self.host.box_transform_enabled());
         let page = if deferred {
             self.model_page()
         } else {
@@ -277,12 +279,10 @@ impl<D: DataSource> Presenter<D> {
         let paint_scroll = override_scroll.unwrap_or(&self.scroll);
         let host = &self.host;
         let presented = |id: ViewId| host.presented(id);
+        let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
         let scene = Scene {
             kernel: host.kernel(),
-            hidden: &|id| match shows.is_empty() {
-                true => host.route_visibility(id).0,
-                false => host.route_hidden_but(id, &shows),
-            },
+            hidden: &|id| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut()),
             roots: &roots,
             presented: &presented,
             scaled_presented: host.scaled_presented(),
@@ -407,6 +407,9 @@ impl<D: DataSource> Presenter<D> {
         for note in notes {
             self.host.log(note);
         }
+        if self.last_frame_succeeded && target != FrameTarget::Geometry {
+            self.frame_absence();
+        }
         self.boxes = boxes;
         self.boxes_serial += 1;
         if self.last_frame_succeeded {
@@ -433,6 +436,16 @@ impl<D: DataSource> Presenter<D> {
                     }
                 }
             }
+        }
+        #[cfg(any(target_os = "android", test))]
+        if self.last_frame_succeeded
+            && !reveal_probe
+            && target != FrameTarget::Geometry
+            && self.brush.backend() == "canvas"
+        {
+            crate::canvas::stream::set_finished_logical_groups(
+                model_scroll.as_ref().unwrap_or(&self.scroll),
+            );
         }
         if !deferred
             && !feedback_before

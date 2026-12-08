@@ -46,6 +46,7 @@ public final class ExactView: NSView {
     private var shortcutMonitor: Any?
     private var windowToolbarObservation: NSKeyValueObservation?
     private var toolbarVisibilityObservation: NSKeyValueObservation?
+    private var windowTitleVisibilityObservation: NSKeyValueObservation?
     private var geometryObservers: [NSObjectProtocol] = []
     private var insetsPending = false
 
@@ -163,8 +164,8 @@ public final class ExactView: NSView {
         session.view = self
         viewport.visibleSizeChanged = { [weak self] in self?.fit() }
         session.presenter.onViewportFit = { [weak self] in
-            self?.syncInsets()
             self?.onViewportFit?()
+            self?.scheduleInsets()
         }
         var names: [Notification.Name] = [NSWindow.didChangeScreenNotification, NSApplication.didChangeScreenParametersNotification,
                                           NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification]
@@ -254,6 +255,8 @@ public final class ExactView: NSView {
     public var viewportFit: String? { session.presenter.viewportFit }
     /// What the window's root route says of full-size content (LLP 1123 D16), `nil` where it says nothing.
     public var fullSizeContent: Bool? { session.presenter.rootFullSizeContent }
+    /// Whether content underlaps the window's title bar and toolbar (`fullSizeContent`, `viewport-fit=cover`, or `controlsOverlay`).
+    public var underlapsChrome: Bool { fullSizeContent ?? (viewportFit == "cover" || controlsOverlay) }
 
     public override func layout() {
         super.layout()
@@ -367,6 +370,7 @@ public final class ExactView: NSView {
         ExactApp.shared.refreshDevPills() // in the window it joined, or another's (DevPill.swift)
         observeEnvironment()
         toolbarVisibilityObservation = nil
+        windowTitleVisibilityObservation = window?.observe(\.titleVisibility, options: [.new]) { [weak self] _, _ in self?.scheduleInsets() }
         windowToolbarObservation = window?.observe(\.toolbar, options: [.initial, .new]) { [weak self] window, _ in
             guard let self else { return }
             self.toolbarVisibilityObservation = window.toolbar?.observe(\.isVisible, options: [.new]) { [weak self] _, _ in self?.scheduleInsets() }
@@ -436,7 +440,7 @@ public final class ExactView: NSView {
                     return event
                 }
                 let presenter = self.session.presenter
-                let deferredEditor = presenter.prepareKeyViewLoop(for: event, in: event.window)
+                let deferredKeyViewLoop = presenter.prepareKeyViewLoop(for: event, in: event.window)
                 let focused = self.ownsShortcutFocus(in: event.window)
                 let code=KeyCodes.mac[Int(event.keyCode)] ?? "Unidentified"
                 if focused, event.modifierFlags.intersection([.command,.control]).isEmpty,
@@ -444,7 +448,7 @@ public final class ExactView: NSView {
                 // Shortcuts, then the `key` handlers (before a field editor can
                 // take the key), then the menus' and dialogs' defaults.
                 guard !presenter.routeKey(event, focused: focused) else { return nil }
-                if let deferredEditor, event.window?.firstResponder !== deferredEditor { presenter.flushKeyViewLoop() }
+                presenter.finishKeyViewLoopPreparation(deferredKeyViewLoop, in: event.window)
                 return presenter.dialogs.appKitEvent(event)
             }
         }
@@ -467,7 +471,7 @@ public final class ExactView: NSView {
         // In CSS px: the view's points over the page zoom, as a browser's `env()` lengths are.
         let zoom = session.presenter.viewport.magnification
         func css(_ points: CGFloat) -> CGFloat { points / zoom }
-        let safe = viewportFit == "cover" ? safeAreaInsets : NSEdgeInsetsZero
+        let safe = (viewportFit == "cover" || fullSizeContent == true) ? safeAreaInsets : NSEdgeInsetsZero
         let next = NSEdgeInsets(top: css(safe.top), left: css(safe.left), bottom: css(safe.bottom), right: css(safe.right))
         let prev = session.presenter.insets
         if next.top != prev.top || next.left != prev.left || next.bottom != prev.bottom || next.right != prev.right {
@@ -475,15 +479,17 @@ public final class ExactView: NSView {
             session.insets(top: next.top, right: next.right, bottom: next.bottom, left: next.left)
         }
         session.presenter.insetScrollersFromChrome()
-        if session.ownerLayout { session.presenter.ownerTerms.rewriteAll() }
+        session.presenter.ownerTerms.rewriteAll()
+        session.presenter.toolbar.fitListSeparator()
         guard session.booted else { return }
+        session.presenter.blocks.publishSession()
         let regions = LayoutRegionsMac.insets(of: self).map(css)
         if !regionsTold || regions != session.presenter.regions {
             regionsTold = true
             session.presenter.regions = regions
             session.regions(regions)
         }
-        let area = TitleBarAreaMac.rect(of: self, cover: viewportFit == "cover" || controlsOverlay, overlay: controlsOverlay)?.map(css)
+        let area = TitleBarAreaMac.rect(of: self, cover: underlapsChrome, overlay: controlsOverlay)?.map(css)
         if !titlebarTold || area != session.presenter.titlebarArea {
             titlebarTold = true
             session.presenter.titlebarArea = area

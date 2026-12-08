@@ -154,6 +154,16 @@ impl<D: DataSource> Runner<D> {
         true
     }
 
+    /// Monotonic counter of request tickets allocated by this runner.
+    pub fn next_ticket(&self) -> u64 {
+        self.next_ticket
+    }
+
+    /// Whether queued commands or a ready pending fragment can change element focus.
+    pub fn has_focus_command(&self) -> bool {
+        self.commands.iter().any(crate::Command::affects_focus) || self.fragment_ready()
+    }
+
     /// Every request in flight: the resource's or mutation's name and its ticket.
     pub fn pending(&self) -> Vec<(String, u64)> {
         let mut out: Vec<(String, u64)> = self
@@ -246,7 +256,7 @@ impl<D: DataSource> Runner<D> {
             .iter()
             .enumerate()
             .any(|(i, t)| self.timer_row(i).once && t.next_ms.is_finite())
-            || self.then_due.iter().any(|due| due.is_finite())
+            || self.then_due.iter().any(Option::is_some)
             || self.queues.next_due.iter().any(|due| due.is_finite())
     }
 
@@ -264,6 +274,16 @@ impl<D: DataSource> Runner<D> {
         self.pending
             .iter()
             .filter(|p| (p.in_flight() && p.held || p.replied) && !self.held_for_agent(p))
+            .map(|p| (self.target_name(p.target), p.ticket))
+            .collect()
+    }
+
+    /// The results kept while their source is held (LLP 1103 D5a): pending,
+    /// but no clock waits on them, nor are they a server's held requests.
+    pub(crate) fn kept_requests(&self) -> Vec<(String, u64)> {
+        self.pending
+            .iter()
+            .filter(|p| p.kept.is_some())
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect()
     }

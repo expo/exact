@@ -6,6 +6,7 @@ use exact_plan::Value;
 use exact_runner::failure::FailureCode;
 use exact_runner::{
     Answer, CacheMode, DataError, HttpScheduling, Outcome, Redirect, Request, Response, Store,
+    StoreReadSet,
 };
 use serde_json::{json, Value as Json};
 
@@ -49,7 +50,23 @@ pub fn encode_optional(
             ])
         })
         .collect();
-    let mut body = json!({"turn": 1, "reads": local.reads(), "draws": local.entropy_draws(), "clocks": local.clock_reads(), "topics": local.take_topics(), "announced": local.take_announced(), "writes": writes, "logs": logs});
+    let secret_reads = match local.take_secret_reads() {
+        StoreReadSet::None => Json::Array(Vec::new()),
+        StoreReadSet::Names(names) => json!(names),
+        StoreReadSet::All => Json::String("*".into()),
+    };
+    let mut body = json!({
+        "turn": 1,
+        "reads": local.reads(),
+        "secret_reads": secret_reads,
+        "draws": local.entropy_draws(),
+        "clocks": local.clock_reads(),
+        "native_calls": local.native_calls(),
+        "topics": local.take_topics(),
+        "announced": local.take_announced(),
+        "writes": writes,
+        "logs": logs
+    });
     match result {
         Ok(Some(Answer::Now(value))) => body["value"] = Json::String(base64(&value.to_bytes())),
         // A long poll no host may run (LLP 1016.000 D8) is refused before it crosses: the envelope carries
@@ -149,7 +166,26 @@ pub fn apply_optional(
     store.observe_entropy_draws(usize::try_from(draws).unwrap_or(usize::MAX));
     let clocks = json["clocks"].as_u64().unwrap_or(0);
     store.observe_clock_reads(usize::try_from(clocks).unwrap_or(usize::MAX));
-    for _ in topics.len() as u64 + draws..json["reads"].as_u64().unwrap_or(0) {
+    // Synchronous native calls cross as native calls (LLP 1069.008.000 D7), each a read too.
+    let native_calls = json["native_calls"].as_u64().unwrap_or(0);
+    store.observe_native_calls(usize::try_from(native_calls).unwrap_or(usize::MAX));
+    let secret_counted: u64 = match &json["secret_reads"] {
+        Json::String(s) if s == "*" => {
+            store.observe_any_secret_read();
+            1
+        }
+        Json::Array(names) => names
+            .iter()
+            .filter_map(|v| v.as_str())
+            .inspect(|name| store.observe_secret_read(name))
+            .count() as u64,
+        _ => 0,
+    };
+    let counted = (topics.len() as u64)
+        .saturating_add(draws)
+        .saturating_add(native_calls)
+        .saturating_add(secret_counted);
+    for _ in counted..json["reads"].as_u64().unwrap_or(0) {
         store.observe_external_read();
     }
     for write in json["writes"].as_array().into_iter().flatten() {
@@ -292,6 +328,7 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
         surface: None,
         // The runner stamps who asked when the request goes out.
         mutation_ticket: None,
+        call: Default::default(),
         reach: Default::default(),
         listen: None,
         continuation: json["continuation"].as_u64(),
@@ -306,6 +343,9 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
                     })?,
             ),
         },
+        // A pull's body stays in process: the worker hands it over beside its
+        // work (`placed::worker::Handoff`).
+        fetch_body_pull: None,
         local: json["local"].as_bool().unwrap_or(false),
         http: match &json["max_response_bytes"] {
             Json::Null => HttpScheduling::Ordered,
@@ -542,6 +582,10 @@ mod tests {
             Answer::Now(v) => assert_eq!(v.to_bytes(), value.to_bytes()),
             _ => panic!("a value"),
         }
+        assert_eq!(
+            live.take_secret_reads(),
+            StoreReadSet::Names(vec!["a".into()])
+        );
         assert_eq!(live.get("a"), Some("2"));
         assert_eq!(live.reads(), 2);
         // A draw crosses as a draw, beside a read of what the store holds
@@ -553,6 +597,46 @@ mod tests {
         apply(outcome, &mut fresh, &mut logs).unwrap();
         assert_eq!((fresh.reads(), fresh.entropy_draws()), (2, 1));
         assert_eq!(logs, vec!["hi".to_string()]);
+
+        // Synchronous native calls cross as native calls without double-counting reads.
+        let mut native = Store::default();
+        native.observe_external_read();
+        native.observe_entropy();
+        native.observe_clock();
+        native.observe_topic("health");
+        native.observe_native_call();
+        native.observe_native_call();
+        let outcome = encode(Ok(Answer::Now(value.clone())), &mut native, vec![]);
+        let mut applied = Store::default();
+        apply(outcome, &mut applied, &mut logs).unwrap();
+        assert_eq!(applied.observations(), (5, 1, 1, 2));
+        assert_eq!(applied.native_calls(), 2);
+        assert_eq!(applied.take_secret_reads(), StoreReadSet::None);
+
+        // Nameless wildcard secret reads round-trip as `All`.
+        let mut wildcard = Store::new("secret.keep a", []);
+        wildcard.observe_any_secret_read();
+        let outcome = encode(Ok(Answer::Now(value.clone())), &mut wildcard, vec![]);
+        let mut applied_all = Store::new("secret.keep a", []);
+        apply(outcome, &mut applied_all, &mut logs).unwrap();
+        assert_eq!(applied_all.take_secret_reads(), StoreReadSet::All);
+
+        // An envelope whose `native_calls` exceeds `reads` saturates without panicking.
+        let malformed = Outcome::Response(Response {
+            status: 200,
+            headers: vec![(HEADER.0.into(), HEADER.1.into())],
+            body: json!({
+                "turn": 1,
+                "reads": 1,
+                "native_calls": 3,
+                "value": base64(&value.to_bytes()),
+            })
+            .to_string()
+            .into_bytes(),
+        });
+        let mut saturated = Store::default();
+        apply(malformed, &mut saturated, &mut logs).unwrap();
+        assert_eq!(saturated.observations(), (3, 0, 0, 3));
 
         let mut request = Request::post_json("https://x.test", "{}").independent_http(4096);
         request.grants = Some("net.fetch https://x.test".into());

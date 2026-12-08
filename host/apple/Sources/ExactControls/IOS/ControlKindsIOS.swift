@@ -33,9 +33,9 @@ class ExactCheckbox: UIControl {
         get { super.accessibilityDragSourceDescriptors ?? owner?.presenter?.dragOut?.descriptors(of: self, isElement: true) }
         set { super.accessibilityDragSourceDescriptors = newValue }
     }
-    // Its node's drop point (DragInLink.swift)
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
     override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
-        get { super.accessibilityDropPointDescriptors ?? owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } }
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
     #endif
@@ -89,7 +89,14 @@ class ExactCheckbox: UIControl {
             return hypot(there.x - other.bounds.midX, there.y - other.bounds.midY) < mine
         }
     }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        liftedInput = touches.first?.pressInput; defer { liftedInput = nil }
+        super.touchesEnded(touches, with: event)
+    }
     #endif
+    /// Click count and device for this touch lift or agent tap; none for VoiceOver, keys or tvOS.
+    fileprivate(set) var liftedInput: PressInput?
+    fileprivate func takeLiftedInput() -> PressInput? { defer { liftedInput = nil }; return liftedInput }
     @objc func activated() {
         isOn.toggle()
         sendActions(for: .valueChanged)
@@ -148,6 +155,7 @@ class ExactCheckbox: UIControl {
 #if os(iOS)
 /// UIKit's switch, whose frame follows a placement.
 final class ExactSwitch: UISwitch {
+    weak var owner: NodeView?
     override var accessibilityFrame: CGRect {
         get { placedAccessibilityFrame ?? super.accessibilityFrame }
         set { super.accessibilityFrame = newValue }
@@ -155,6 +163,11 @@ final class ExactSwitch: UISwitch {
     override var accessibilityActivationPoint: CGPoint {
         get { placedActivationPoint(from: super.accessibilityActivationPoint) ?? super.accessibilityActivationPoint }
         set { super.accessibilityActivationPoint = newValue }
+    }
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
+    override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
+        set { super.accessibilityDropPointDescriptors = newValue }
     }
 }
 #endif
@@ -172,7 +185,10 @@ final class BuiltInControlKinds: ControlKinding {
         // tvOS has no UISwitch; a checkbox stands in.
         case "switch": made = ExactCheckbox(frame: .zero)
         #else
-        case "switch": made = ExactSwitch()
+        case "switch":
+            let sw = ExactSwitch()
+            sw.owner = node
+            made = sw
         #endif
         case "checkbox": made = ExactCheckbox(frame: .zero)
         case "radio":
@@ -190,6 +206,7 @@ final class BuiltInControlKinds: ControlKinding {
     func configure(_ control: UIControl, _ owner: NodeView, checked on: Bool?) {
         #if !os(tvOS)
         if let s = control as? UISwitch {
+            (s as? ExactSwitch)?.owner = owner
             if let on, s.isOn != on { s.setOn(on, animated: s.window != nil) }
             assign(s, \.onTintColor, owner.accentUIColor())
             return
@@ -219,7 +236,12 @@ final class BuiltInControlKinds: ControlKinding {
         else { return host.openValue(control) }
         #else
         if let s = control as? UISwitch { s.setOn(!s.isOn, animated: false); s.sendActions(for: .valueChanged) }
-        else if control is ExactCheckbox { control.sendActions(for: .touchUpInside) }
+        else if let box = control as? ExactCheckbox {
+            // A finger's press: one tap, by touch, as the agent's tap on a node.
+            box.liftedInput = PressInput(detail: 1, pointerType: "touch")
+            defer { box.liftedInput = nil }
+            box.sendActions(for: .touchUpInside)
+        }
         else { return host.openValue(control) }
         #endif
         return true
@@ -257,6 +279,7 @@ final class BuiltInControlKinds: ControlKinding {
 
 extension ControlHost {
     @objc func changed(_ sender: UIControl) {
+        let input = (sender as? ExactCheckbox)?.takeLiftedInput()
         let id = UInt32(sender.tag)
         guard let node = presenter.views[id] else { return }
         // Read first: clearing selection or the press's batch can sync a bound control back to `checked`.
@@ -271,7 +294,7 @@ extension ControlHost {
         #endif
         // A click on a checkbox is heard before its `input` and `change` (HTML
         // dispatches `click`, then fires those as its activation behaviour).
-        if node.handlers.contains("press") { presenter.press(id) }
+        if node.handlers.contains("press") { presenter.press(id, input: input) }
         presenter.checked(id, on)
         // The committed state is authoritative: an action that refused the
         // toggle snaps the control back (D4).

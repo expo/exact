@@ -286,8 +286,11 @@ const ARIA: &[&str] = &[
     "aria-valuetext",
 ];
 
-/// The physical longhands for a CSS logical box property (r37 t1 wrote `padding-block`),
-/// in a left-to-right, top-to-bottom flow.
+/// The physical longhands for a CSS logical box property Contract does not
+/// admit (r37 t1 wrote `padding-block`): a block side, which is the top or
+/// the bottom with no `writing-mode`, and an inline side of `inset`, in a
+/// left-to-right flow. The inline sides of `padding` and `margin` are
+/// admitted (LLP 1001 §1).
 fn logical(name: &str) -> Option<String> {
     let (base, rest) = ["padding", "margin", "inset"]
         .into_iter()
@@ -301,15 +304,11 @@ fn logical(name: &str) -> Option<String> {
     };
     Some(match rest {
         "-block" => format!("{} and {}", side("top"), side("bottom")),
-        "-inline" => format!(
-            "{} and {} in a left-to-right flow",
-            side("left"),
-            side("right")
-        ),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
+        "-inline" if base == "inset" => "`left` and `right` in a left-to-right flow".into(),
+        "-inline-start" if base == "inset" => "`left` in a left-to-right flow".into(),
+        "-inline-end" if base == "inset" => "`right` in a left-to-right flow".into(),
         _ => return None,
     })
 }
@@ -780,7 +779,7 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// rows. The driver runs this when an earlier pass refused, so a misspelled
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
-    let mut out = lint_components(file, |_| true, &Default::default());
+    let mut out = lint_components(file, |_| true, &Default::default(), None);
     for s in &file.styles {
         for a in &s.attrs {
             out.extend(crate::anchor_inset::style(a).err());
@@ -835,49 +834,32 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
     // only what needs no context: a literal value outside SVG (whose
     // attributes lowering renames). An attribute's name, a value read from a
     // prop, and a row whose meaning depends on its element are the caller's.
-    fn literal(nodes: &[Node], out: &mut Vec<Span>) {
-        for n in nodes {
-            match n {
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    ..
-                } if tag != "svg" => {
-                    out.extend(attrs.iter().filter_map(|a| {
-                        matches!(
-                            a.value,
-                            Expr::Str(..) | Expr::Number(..) | Expr::Template(..)
-                        )
-                        .then_some(a.span)
-                    }));
-                    literal(children, out);
-                }
-                Node::Element { .. } => {}
-                node => {
-                    for list in node.child_lists() {
-                        literal(list, out);
-                    }
+    if !(0..file.components.len()).any(&unused) {
+        return Vec::new();
+    }
+    let (mut spans, mut set_errors) = (Vec::new(), Vec::new());
+    let non_svg = |n: &Node, _: &()| {
+        [(!matches!(n, Node::Element { tag, .. } if tag == "svg")).then_some(()); 2]
+    };
+    let lit = |e: &Expr| matches!(e, Expr::Str(..) | Expr::Number(..) | Expr::Template(..));
+    for (i, c) in file.components.iter().enumerate() {
+        if !unused(i) {
+            continue;
+        }
+        for (n, _) in Node::walk_with(&c.view, (), non_svg) {
+            if let Node::Element { tag, attrs, .. } = n {
+                if tag != "svg" {
+                    spans.extend(attrs.iter().filter(|a| lit(&a.value)).map(|a| a.span));
                 }
             }
         }
     }
-    let mut spans = Vec::new();
-    let mut any_unused = false;
-    for (i, c) in file.components.iter().enumerate() {
-        if unused(i) {
-            any_unused = true;
-            literal(&c.view, &mut spans);
-        }
-    }
-    if !any_unused {
-        return Vec::new();
-    }
-    let mut errors = lint_components(file, unused, shapes);
+    let mut errors = lint_components(file, unused, shapes, Some(&mut set_errors));
     errors.retain(|e| {
-        (e.id == "lower-attr-value" && spans.contains(&e.span)) || e.id == "lower-anchor-inset"
+        e.id == "lower-anchor-inset" || (e.id == "lower-attr-value" && spans.contains(&e.span))
     });
-    errors
+    errors.extend(set_errors);
+    error::shown_distinct(errors, MAX_REFUSALS, |_| {})
 }
 
 fn is_substituted(e: &Expr, names: &Substituted) -> bool {
@@ -947,18 +929,23 @@ fn lint_components(
     file: &File,
     checked: impl Fn(usize) -> bool,
     shapes: &contract_types::Shapes,
+    mut set: Option<&mut Vec<LowerError>>,
 ) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
     crate::theme::bind_axes(file);
     let _theme = crate::theme::lint_scope(file);
+    type Ctx<'a> = (
+        &'a [contract_syntax::StyleDecl],
+        &'a crate::keyframes::Context<'a>,
+    );
     fn walk(
         nodes: &[Node],
         parent: crate::anchor_inset::Parent<'_>,
-        styles: &[contract_syntax::StyleDecl],
+        ctx: Ctx<'_>,
         names: &Substituted,
         errors: &mut Vec<LowerError>,
-        constants: &crate::keyframes::Context,
+        set: &mut Option<&mut Vec<LowerError>>,
     ) {
         for n in nodes {
             match n {
@@ -971,7 +958,7 @@ fn lint_components(
                 } => {
                     let mut folded = std::borrow::Cow::Borrowed(attrs.as_slice());
                     values::fold_attr_templates(&mut folded, &|e, string_only| {
-                        constants.template_constant(e, string_only)
+                        ctx.1.template_constant(e, string_only)
                     });
                     errors.extend(crate::anchor_inset::filter_folded(
                         attrs,
@@ -986,7 +973,7 @@ fn lint_components(
                         let attrs = coerced.as_deref().unwrap_or(attrs);
                         let anchor = crate::anchor_inset::check_lint(
                             attrs,
-                            styles,
+                            ctx.0,
                             parent,
                             |e| is_substituted(e, names),
                             |e| expr_mentions_substituted(e, names),
@@ -1045,15 +1032,10 @@ fn lint_components(
                             } else if let Some((query, name)) =
                                 contract_syntax::media::media_of(&a.name)
                             {
-                                if !crate::media_rules::is_admitted_style(name, &a.value) {
-                                    errors.push(LowerError {
-                                        id: "lower-media-attr",
-                                        message: format!(
-                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only{}",
-                                            css_hint(name).unwrap_or_default()
-                                        ),
-                                        span: a.span,
-                                    });
+                                if let Some(e) = crate::media_rules::refuse_attr(
+                                    name, query, &a.value, a.span, None,
+                                ) {
+                                    errors.push(e);
                                     continue;
                                 }
                                 row = contract_syntax::Attr {
@@ -1064,10 +1046,21 @@ fn lint_components(
                             } else {
                                 a
                             };
+                            if let Some(tags::AttrTarget::Prop(p)) = tags::attr(&a.name) {
+                                let out = set.as_deref_mut().unwrap_or(errors);
+                                out.extend(crate::roles::check_set_number_value(p, a).err());
+                                continue;
+                            }
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(
                                 &a.name, &a.value,
                             ) {
                                 None => Err(unknown_attr(tag, a)),
+                                // A custom property is one declaration of its node's row (LLP 1123 D5)
+                                Some(tags::AttrTarget::Styles([StyleId::SafeAreaProperties])) => {
+                                    let mut value = a.value.clone();
+                                    crate::values::call_tokens(&mut value, &mut None);
+                                    crate::nodes::custom_props::refusal(&a.name, &value).map_or(Ok(()), Err)
+                                }
                                 // A family is resolved against declared fonts.
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
@@ -1125,14 +1118,8 @@ fn lint_components(
                             }
                         }
                     }
-                    walk(
-                        children,
-                        crate::anchor_inset::Parent::Tag(tag),
-                        styles,
-                        names,
-                        errors,
-                        constants,
-                    );
+                    let tag_parent = crate::anchor_inset::Parent::Tag(tag);
+                    walk(children, tag_parent, ctx, names, errors, set);
                 }
                 node => {
                     let child_parent = if matches!(node, Node::Use { .. }) {
@@ -1141,18 +1128,14 @@ fn lint_components(
                         parent
                     };
                     for (list, binds) in node.scoped_child_lists() {
-                        if binds.is_empty() {
-                            walk(list, child_parent, styles, names, errors, constants);
+                        let hidden;
+                        let scoped = if binds.is_empty() {
+                            names
                         } else {
-                            walk(
-                                list,
-                                child_parent,
-                                styles,
-                                &names.hiding(binds.iter()),
-                                errors,
-                                constants,
-                            );
-                        }
+                            hidden = names.hiding(binds.iter());
+                            &hidden
+                        };
+                        walk(list, child_parent, ctx, scoped, errors, set);
                     }
                 }
             }
@@ -1197,14 +1180,8 @@ fn lint_components(
         } else {
             crate::anchor_inset::Parent::Unknown
         };
-        walk(
-            &c.view,
-            root_parent,
-            &file.styles,
-            &names,
-            &mut errors,
-            &constants,
-        );
+        let ctx = (&file.styles[..], &constants);
+        walk(&c.view, root_parent, ctx, &names, &mut errors, &mut set);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).
     for (_, c) in
@@ -1241,6 +1218,14 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
             "; leave it off: {}",
             crate::edits::MARKER_POSITION
         )),
+        "-exact-safe-area" => Some(
+            "; `-exact-safe-area` was retired in favour of `-exact-safe-area-ignore`: `none` is `-exact-safe-area-ignore=\"container\"`, edges are `-exact-safe-area-ignore=\"container <edges>\"`, and `auto` is the default, as `contract migrate` rewrites them. A bar is `-exact-safe-area-bar=\"<edge>\"`"
+                .into(),
+        ),
+        "-exact-scroll-edge-effect" => Some(
+            "; `-exact-scroll-edge-effect` was split per edge: `soft` is `-exact-scroll-edge-effect-style=\"top right bottom left soft\"` (or `hard`), `none` is `-exact-scroll-edge-effect-hidden=\"top right bottom left\"`, and `automatic` is the default. `contract migrate` rewrites them"
+                .into(),
+        ),
         _ => None,
     }
 }

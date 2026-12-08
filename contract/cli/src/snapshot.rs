@@ -21,6 +21,8 @@ mod activity_tests;
 mod entity_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod viewport_tests;
 
 /// The reserved inject a component reads the family's size from
 /// (`inject` with `snapshot_viewport: <shape>`): the entry's wrapper answers
@@ -31,7 +33,10 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub use entry::{compile, compile_entries, write_entries, Declaration, Entry};
+pub use entry::{
+    check_entry_trees, compile, compile_entries, entry_files, is_entry_file, write_entries,
+    Declaration, Entry,
+};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
@@ -116,9 +121,12 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
             Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => values::attribute(a, errors, false),
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata) => errors.push(fail("snapshot-request", "render only supplied props; move this work into the refresh function and use an image")),
             Some(AttrTarget::DataTransfer) => errors.push(fail("snapshot-request", "a widget lifts nothing to drag; remove `dataTransfer` from the entry")),
-            Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p))
-                if !admits_prop(p) => {
-                errors.push(fail("snapshot-prop", "this prop requires a running host; remove it from the entry"));
+            Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p)) if !admits_prop(p) => {
+                let why = p.aria_set_number().map_or(
+                    "this prop requires a running host; remove it from the entry",
+                    |_| exact_kernel::props::ARIA_SET_NATIVE_REFUSAL,
+                );
+                errors.push(fail("snapshot-prop", why));
             }
             _ => {}
         }
@@ -143,7 +151,13 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         if !c.mutations.is_empty() || !c.sequences.is_empty() || !c.persist.is_empty() {
             errors.push(refusal("snapshot-effect", "a snapshot render is read-only; move mutations, sequences and persisted writes into the refresh function", c.span));
         }
-        for b in c.states.iter().chain(&c.derives).chain(&c.provides) {
+        for b in c
+            .states
+            .iter()
+            .chain(&c.derives)
+            .chain(&c.provides)
+            .chain(&c.exposes)
+        {
             if b.name == PROPS_SLOT || b.name == STATE_SLOT || b.name == CONFIGURATION_SLOT {
                 errors.push(refusal(
                     "snapshot-props-name",
@@ -309,4 +323,29 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
         });
     }
     (styles, errors)
+}
+
+#[cfg(test)]
+mod set_position_tests {
+    use super::{compile, tests};
+
+    #[test]
+    fn set_positions_are_refused_with_native_panel_message() {
+        let src = tests::source(
+            "    text title role=\"option\" aria-posinset=5 aria-setsize=100",
+            "",
+            "",
+        );
+        let errs = compile(&src, &tests::widget()).unwrap_err();
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        for (e, name) in errs.iter().zip(["aria-posinset", "aria-setsize"]) {
+            assert!(
+                e.id == "snapshot-prop"
+                    && e.message.contains(name)
+                    && e.message.contains("expo/exact#2779")
+                    && e.message.contains("label text"),
+                "{e}"
+            );
+        }
+    }
 }

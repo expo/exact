@@ -406,12 +406,12 @@ pub fn attr_valued(name: &str, value: &contract_syntax::Expr) -> Option<AttrTarg
     }
     attr(name)
 }
-/// The style rows an attribute writes: its own, a shorthand's longhands,
-/// none for a prop or a handler.
+/// The style rows an attribute writes: its own, a shorthand's longhands, none for a prop or handler.
 pub fn rows(a: &contract_syntax::Attr) -> Vec<StyleId> {
-    match attr_valued(&a.name, &a.value) {
+    let name = crate::states::row_name(&a.name);
+    match attr_valued(name, &a.value) {
         Some(AttrTarget::Styles(ids)) => crate::anchor_inset::rows_or(a, ids),
-        Some(AttrTarget::Shorthand) => crate::shorthands::rows(&a.name).to_vec(),
+        Some(AttrTarget::Shorthand) => crate::shorthands::rows(name).to_vec(),
         Some(AttrTarget::Flex) => vec![StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis],
         _ => Vec::new(),
     }
@@ -537,6 +537,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => AttrTarget::Handler("cut"),
         "paste" => AttrTarget::Handler("paste"),
         "beforeinput" => AttrTarget::Handler("beforeinput"),
+        "compositionstart" => AttrTarget::Handler("compositionstart"),
+        "compositionend" => AttrTarget::Handler("compositionend"),
         "selectionchange" => AttrTarget::Handler("selectionchange"),
         "reachstart" => AttrTarget::Handler("reachstart"),
         "intersect" => AttrTarget::Handler("intersect"),
@@ -788,6 +790,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "rel" => AttrTarget::Prop(p("rel")),
         "aria-activedescendant" => AttrTarget::Prop(p("accessibilityActiveDescendant")),
         "aria-selected" => AttrTarget::Prop(p("accessibilitySelected")),
+        "aria-posinset" => AttrTarget::Prop(PropId::AccessibilityPosInSet),
+        "aria-setsize" => AttrTarget::Prop(PropId::AccessibilitySetSize),
         "aria-expanded" => AttrTarget::Prop(p("accessibilityExpanded")),
         "aria-pressed" => AttrTarget::Prop(p("accessibilityPressed")),
         "aria-disabled" => AttrTarget::Prop(p("accessibilityDisabled")),
@@ -895,10 +899,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "textY" => AttrTarget::Prop(p("textY")),
         "textDx" => AttrTarget::Prop(p("textDx")),
         "textDy" => AttrTarget::Prop(p("textDy")),
-        "x1" => AttrTarget::Prop(p("x1")),
-        "y1" => AttrTarget::Prop(p("y1")),
-        "x2" => AttrTarget::Prop(p("x2")),
-        "y2" => AttrTarget::Prop(p("y2")),
+        "x1" | "y1" | "x2" | "y2" => AttrTarget::Prop(p(name)),
         _ => return None,
     })
 }
@@ -1037,7 +1038,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         }
         "-exact-press-color" | "press-color" => ":active color",
         "content-transition" => "-exact-content-transition",
-        "scroll-edge-effect" => "-exact-scroll-edge-effect",
+        "scroll-edge-effect" => "-exact-scroll-edge-effect-style",
         "hover-effect" => "-exact-hover-effect",
         "smart-invert" => "-exact-smart-invert",
         // React Native's `hitSlop` (Charlie, 2026-11-10).

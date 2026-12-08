@@ -72,7 +72,18 @@ final class NativeButtonCellMac: NSButtonCell {
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         selector == #selector(accessibilityPerformShowMenu) ? owner?.isAccessibilitySelectorAllowed(selector) == true : super.isAccessibilitySelectorAllowed(selector)
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
         return super.accessibilityAttributeValue(attribute)
     }
@@ -97,7 +108,24 @@ final class NativeButtonMac: NSButton {
         guard let cell = cell as? NativeButtonCellMac, cell.borderlessImage else { return uncovered(super.focusRingMaskBounds) }
         return uncovered(cell.focusRingMaskBounds(forFrame: bounds, in: self))
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    /// AppKit ignores the button and exposes its cell, so accessibility
+    /// notifications target the cell when present.
+    var exposedAccessibilityElement: NSObject {
+        if let cell { return cell }
+        return self
+    }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
         return super.accessibilityAttributeValue(attribute)
     }
@@ -140,7 +168,7 @@ final class NativeButtonMac: NSButton {
         var label: String?
         var testId: String?
         var selected: Bool
-        var expanded: String?
+        var expanded: Bool?
         var pressed: String?
         var role: NSAccessibility.Role
         var appearance: String
@@ -310,10 +338,10 @@ final class NativeButtonMac: NSButton {
         refusesFirstResponder = true
         defer { refusesFirstResponder = false }
         clicked = false
-        tracked = event
+        tracked = (event, NSApp.currentEvent)
+        defer { tracked = nil }
         super.mouseDown(with: event)
         owner?.holdPresenter?.mouseLayoutPan.trackingEnded(event)
-        tracked = nil
         owner?.pointerReleased(nil)
         // The loop ends a click with the action; the second of two is then
         // a double click, heard from the node up after its press, the web's
@@ -322,26 +350,43 @@ final class NativeButtonMac: NSButton {
     }
     /// The tracking loop sent the action: the click landed.
     private var clicked = false
-    /// The press AppKit is tracking: the click an action sent inside the
-    /// loop is, its release the current event (VoiceOver's press, with no
-    /// loop, has none, whatever click is still current).
-    private var tracked: NSEvent?
-    var trackedClick: NSEvent? { tracked.map { NSApp.currentEvent?.type == .leftMouseUp ? NSApp.currentEvent ?? $0 : $0 } }
+    /// The press AppKit is tracking and the event current as it began: the
+    /// action the loop sends at its release carries that click (VoiceOver's
+    /// press, with no loop, has none, whatever click is still current).
+    private var tracked: (down: NSEvent, before: NSEvent?)?
+    private var pendingClick: NSEvent?
+    func takePendingClick() -> NSEvent? { defer { pendingClick = nil }; return pendingClick }
     /// AppKit has no cancelled mouse-up; an agent's cancellation withdraws its action.
     private var heldContact = false
     private var cancelsHeldContact = false
     func beginHeldContact() { heldContact = true }
     func cancelHeldContact() { if heldContact || tracked != nil { cancelsHeldContact = true } }
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked) }
+        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked.down) }
         // This guards cancellation, independent of re-entry. AppKit has no cancelled mouse-up.
         guard !cancelsHeldContact else { return false }
+        let release = tracked.flatMap { trackedRelease(of: $0.down, after: $0.before) }
         // A release AppKit tracked to its laid-out frame, where a move no longer shows the face, is no click, as one off
         // the face is: neither its press nor its double click
-        if let release = trackedClick, let owner, !owner.pressInside(release.locationInWindow) { return false }
+        if let click = release ?? tracked?.down, let owner, !owner.pressInside(click.locationInWindow) { return false }
+        // Only the release's action takes the click, once: one sent earlier in the loop, or inside this one, has none.
+        if release != nil { tracked = nil }
         clicked = true
         owner?.pointerReleased(nil)
+        pendingClick = release
+        defer { pendingClick = nil }
         return super.sendAction(action, to: target)
+    }
+}
+
+extension NSControl {
+    /// The release of `down` in which AppKit's tracking loop sends the control's action: the current event, a left
+    /// mouse-up in its window with `down`'s event number (a mouse-up carries its mouse-down's, `CGEventField.mouseEventNumber`)
+    /// other than `before`, the event current as tracking began. An action sent at any other time carries no click.
+    package func trackedRelease(of down: NSEvent, after before: NSEvent?) -> NSEvent? {
+        guard let current = NSApp.currentEvent, current.type == .leftMouseUp, current !== before,
+              current.eventNumber == down.eventNumber, current.windowNumber == window?.windowNumber else { return nil }
+        return current
     }
 }
 
@@ -412,8 +457,7 @@ extension NodeView {
         }
         guard presenter.views[target.id] === target else { return }
         presenter.menus.activating(from: self, pressing: target) {
-            presenter.nativeClick = mouse; defer { presenter.nativeClick = nil }
-            presenter.press(target.id, bubbled: bubbled)
+            presenter.press(target.id, bubbled: bubbled, nativeClick: mouse, input: $0)
         }
         if !bubbled { target.finishPointerPress() }
     }
@@ -447,7 +491,7 @@ extension ControlHost {
 
     @objc func nativePressed(_ sender: NSControl) {
         guard let button = sender as? NativeButtonMac else { return }
-        button.owner?.activateNative(mouse: button.trackedClick)
+        button.owner?.activateNative(mouse: button.takePendingClick())
     }
 
     /// Its look, face, accent, enabled state and accessibility, written only
@@ -467,18 +511,19 @@ extension ControlHost {
             face: face, active: NativeButtonState(owner), accent: accent, destructive: destructive, red: red, disabled: owner.props["disabled"],
             label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
             selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.checked } == true,
-            expanded: owner.props["accessibilityExpanded"],
+            expanded: owner.props["accessibilityExpanded"].map { $0 == "true" },
             pressed: owner.pressedState, role: owner.isMenuItem ? .menuItem : .button, appearance: owner.effectiveAppearance.name.rawValue,
             interactive: owner.style["pointer_events"]?.string != "none",
             // HTML's `title`, else an icon-only button's label: AppKit's help
             // tag, as a toolbar item's label is (LLP 1115 wave 1).
             toolTip: owner.props["title"] ?? (face.title == nil ? owner.authoredLabel : nil))
         guard button.written != written else { return }
-        if !face.known, button.written?.face.style != face.style {
+        let previous = button.written
+        if !face.known, previous?.face.style != face.style {
             presenter.session?.log("buttonStyle `\(face.style ?? "")` is not a button style; drawing bordered")
         }
-        let redraw = button.written.map { !$0.draws(as: written) } ?? true
-        let disables = button.written?.disabled != written.disabled
+        let redraw = previous.map { !$0.draws(as: written) } ?? true
+        let disables = previous?.disabled != written.disabled
         button.written = written
         if redraw {
             let (look, glass) = button.configureBase {
@@ -496,11 +541,13 @@ extension ControlHost {
         button.setAccessibilityIdentifier(written.testId)
         if button.toolTip != written.toolTip { button.toolTip = written.toolTip }
         button.setAccessibilitySelected(written.selected)
-        if let expanded = written.expanded { button.setAccessibilityExpanded(expanded == "true") }
         // A menu's row is AppKit's menu item, as a custom button's is (`NodeView.buttonRole`).
         button.setAccessibilityToggle(written.pressed, else: written.role)
         // A `radio` is AXRadioButton, its value whether it is checked (a radio group's segment kept as authored).
         if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.checked) }
+        if let previous, previous.expanded != written.expanded {
+            NodeView.postAccessibility(button.exposedAccessibilityElement, .valueChanged)
+        }
     }
 
     /// What the agent's `layout` says of a native button (D10).
@@ -523,12 +570,18 @@ extension ControlHost {
     }
 }
 extension Presenter {
-    func dispatchButtonAncestor(_ source: NodeView, click: NSEvent?) {
+    /// Dispatches `onPress` with isolated press state so nested eventless presses stay neutral.
+    package func dispatchPress(_ id: UInt32, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let saved = (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput)
+        pressHeld = held; pressClick = click; self.nativeClick = nativeClick; pressWindowPoint = at; pressGivenInput = input
+        defer { (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput) = saved }
+        onPress?(id)
+    }
+
+    func dispatchButtonAncestor(_ source: NodeView, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
         let point = click.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.locationInWindow : nil }
         guard let listener = buttonPressListener(above: source, at: point) else { return }
-        pressClick = click
-        defer { pressClick = nil }
-        onPress?(listener.id)
+        dispatchPress(listener.id, held: held, click: click, nativeClick: nativeClick, at: at, input: input)
     }
 }
 #endif

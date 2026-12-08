@@ -249,8 +249,8 @@ theorem nextCommit_frame {p o c m c' out}
 
 /-- A `then`'s commit refuses with the configuration unchanged, or runs
 its action. -/
-theorem thenCommit_cases {p o c a args rows ls c' out}
-    (h : thenCommit p o c a args rows ls = (c', out)) :
+theorem thenCommit_cases {p o c a args rows ls reply c' out}
+    (h : thenCommit p o c a args rows ls reply = (c', out)) :
     c' = c ∨ ∃ vs, runAction p o c a vs rows = (c', out) := by
   simp only [thenCommit] at h
   split at h
@@ -258,7 +258,7 @@ theorem thenCommit_cases {p o c a args rows ls c' out}
   all_goals exact .inl (Prod.mk.inj h).1.symm
 
 /-- So does the `then` of an instance's send row, in some rows. -/
-theorem ownedThen_cases {p o c i a c' out} (h : ownedThen p o c i a = (c', out)) :
+theorem ownedThen_cases {p o c i a reply c' out} (h : ownedThen p o c i a reply = (c', out)) :
     c' = c ∨ ∃ vs rows, runAction p o c a vs rows = (c', out) := by
   simp only [ownedThen] at h
   split at h
@@ -342,7 +342,7 @@ theorem advance_go {p o applyChanges due pick finish} (J : Config → Prop) (A T
       dsimp only
       generalize hr : thenCommit p o
         { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        a (thenArgsOf p m) [] [] = r
+        a (thenArgsOf p m) [] [] (armedReply c.armed m) = r
       have hJ' := hclock c c.timers (if c.now < w then w else c.now) (c.armed.filter (·.1 != m))
         c.nexts c.sendRows hJ hA
       obtain ⟨c₂, out₂⟩ := r
@@ -364,7 +364,8 @@ theorem advance_go {p o applyChanges due pick finish} (J : Config → Prop) (A T
     next i w a hp =>
       dsimp only
       generalize hr : ownedThen p o
-        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now } i a = r
+        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
+        i a (ownedReply c.sendRows i) = r
       have hJ' := hclock c c.timers (if c.now < w then w else c.now) c.armed c.nexts
         (disarm c.sendRows i) hJ hA
       obtain ⟨c₂, out₂⟩ := r
@@ -463,6 +464,7 @@ theorem dueThen_mem {p : Program} {armed t m w a} (h : dueThen p armed t = .some
   split at hr
   next a' _ _ ha' _ =>
     have hmem : a' ∈ thenActions p := List.mem_filterMap.mpr ⟨x, hx, ha'⟩
+    dsimp only at hr
     split at hr
     · split at hr
       · cases hr; exact hmem
@@ -642,30 +644,29 @@ theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
     · obtain ⟨x, hx, hfx⟩ := mapM_mem hbs y hy
       exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
 
-/-- Every timer is a task's: its action, its gate and its key. -/
+/-- Every timer is a task's: its action, gate, key, owner and computed delay. -/
 theorem startTimers_tasks {p slots timers} (h : startTimers p slots = .ok timers) :
-    ∀ tm ∈ timers, ∃ t ∈ p.tasks, tm.action = t.action ∧ tm.gate = t.gate ∧ tm.key = t.key ∧ tm.owner = t.owner := by
+    ∀ tm ∈ timers, ∃ t ∈ p.tasks, tm.action = t.action ∧ tm.gate = t.gate ∧ tm.key = t.key ∧
+      tm.owner = t.owner ∧ (∀ d, tm.delay = .some d → d = t.ms) := by
   intro tm htm
   obtain ⟨t, ht, hf⟩ := mapM_mem h tm htm
   dsimp only at hf
   split at hf
   · simp only [Except.pure_ok_iff] at hf
-    subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl⟩
-  · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
-    obtain ⟨_, _, _, _, rfl⟩ := hf
-    exact ⟨t, ht, rfl, rfl, rfl, rfl⟩
+    subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => nomatch h⟩
+  · split at hf
+    · simp only [Except.pure_ok_iff] at hf
+      subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => by cases h; rfl⟩
+    · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
+      obtain ⟨_, _, _, _, rfl⟩ := hf
+      exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => nomatch h⟩
 
 /-- Every timer runs a task's action. -/
 theorem startTimers_actions {p slots timers} (h : startTimers p slots = .ok timers) :
     ∀ tm ∈ timers, tm.action ∈ p.tasks.map (·.action) := by
   intro tm htm
-  obtain ⟨t, ht, hf⟩ := mapM_mem h tm htm
-  split at hf
-  · simp only [Except.pure_ok_iff] at hf
-    subst hf; exact List.mem_map_of_mem ht
-  · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
-    obtain ⟨_, _, _, _, rfl⟩ := hf
-    exact List.mem_map_of_mem ht
+  obtain ⟨t, ht, ha, -⟩ := startTimers_tasks h tm htm
+  rw [ha]; exact List.mem_map_of_mem ht
 
 /-- Where a slot's value at boot comes from: a root state's initializer
 (or `()`, for a late slot before boot settlement, or the device's stored

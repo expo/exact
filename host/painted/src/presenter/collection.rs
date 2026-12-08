@@ -389,6 +389,7 @@ fn geometry(
     snapshot: &CollectionSnapshot,
     viewport: f64,
     claim: Option<crate::safe_area::ScrollClaim>,
+    box_transform: bool,
 ) -> Option<Geometry> {
     let node = kernel.node(snapshot.view)?;
     let [top, right, bottom, left] = node.style.border_widths();
@@ -407,6 +408,7 @@ fn geometry(
         length(kernel, snapshot.view, d, basis)
     };
     let s = node.style;
+    let [left, right] = node.physical_sides(exact_kernel::style::sides::Pair::Padding);
     let axis = snapshot.axis;
     let c = claim.unwrap_or_default();
     let (lead, trail, before, after) = match axis {
@@ -423,13 +425,13 @@ fn geometry(
         ListAxis::Vertical => (
             pad(s.padding_top.clone()) + f64::from(before),
             pad(s.padding_bottom.clone()) + f64::from(after),
-            pad(s.padding_left.clone()) + pad(s.padding_right.clone()),
+            pad(left.clone()) + pad(right.clone()),
             height,
             width,
         ),
         ListAxis::Horizontal => (
-            pad(s.padding_left.clone()) + f64::from(before),
-            pad(s.padding_right.clone()) + f64::from(after),
+            pad(left) + f64::from(before),
+            pad(right) + f64::from(after),
             pad(s.padding_top.clone()) + pad(s.padding_bottom.clone()),
             width,
             height,
@@ -448,7 +450,7 @@ fn geometry(
                 ListAxis::Horizontal => wrapper.frame.height as f64,
             },
         );
-    let content = content_size(&node, kernel);
+    let content = crate::paint::space::content_size_for(&node, kernel, box_transform);
     let (content, frame) = match axis {
         ListAxis::Vertical => (content.1, node.frame.height),
         ListAxis::Horizontal => (content.0, node.frame.width),
@@ -588,13 +590,14 @@ impl<D: DataSource> Presenter<D> {
                 let kernel = self.host.kernel();
                 let basis = containing_width(kernel, view, self.viewport.0 as f64);
                 let style = node.style;
+                let [left, right] = node.physical_sides(exact_kernel::style::sides::Pair::Padding);
                 ScrollPort {
                     size: (node.frame.width, node.frame.height),
                     padding: [
                         style.padding_top.clone(),
-                        style.padding_right.clone(),
+                        right,
                         style.padding_bottom.clone(),
-                        style.padding_left.clone(),
+                        left,
                     ]
                     .map(|d| length(kernel, view, d, basis)),
                     borders: style.border_widths(),
@@ -810,6 +813,7 @@ impl<D: DataSource> Presenter<D> {
             snapshot,
             self.viewport.0 as f64,
             self.list_claim(snapshot),
+            self.host.box_transform_enabled(),
         ) else {
             return false;
         };
@@ -871,6 +875,7 @@ impl<D: DataSource> Presenter<D> {
                     snapshot,
                     self.viewport.0 as f64,
                     self.list_claim(snapshot),
+                    self.host.box_transform_enabled(),
                 )
                 .map(|g| (snapshot.view, g.max))
             })
@@ -1043,6 +1048,7 @@ impl<D: DataSource> Presenter<D> {
             &snapshot,
             self.viewport.0 as f64,
             self.list_claim(&snapshot),
+            self.host.box_transform_enabled(),
         ) else {
             return;
         };
@@ -1177,8 +1183,13 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             let claim = self.host.safe_area.scroll_claim(key);
-            let Some(g) = geometry(self.host.kernel(), snapshot, self.viewport.0 as f64, claim)
-            else {
+            let Some(g) = geometry(
+                self.host.kernel(),
+                snapshot,
+                self.viewport.0 as f64,
+                claim,
+                self.host.box_transform_enabled(),
+            ) else {
                 continue;
             };
             let planned = cursor.sequence;

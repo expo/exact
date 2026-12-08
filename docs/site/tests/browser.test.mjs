@@ -10,6 +10,7 @@ import { serveBuildTree } from '../../../host/web/serve.mjs';
 import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
+import { registerFragmentLinkTests } from './fragment-links.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -55,6 +56,8 @@ test('a table-of-contents link scrolls the article to its heading', () => withPa
   await headingInView(page);
   expect(new URL(page.url()).hash).toBe('#a-deep-link');
 }));
+
+registerFragmentLinkTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();
@@ -468,19 +471,49 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).not.toContain('# Start here: building an app with Exact');
 }));
 
-test('the canonical link and og:url name the page a link opens, and the page Back returns to', () => withPage({}, async page => {
-  const head = () => page.evaluate(() => [
-    [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
-    [...document.querySelectorAll('meta[property="og:url"]')].map(meta => meta.getAttribute('content')),
-  ]);
-  await visit(page, '/');
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
-  await page.getByTestId('nav-recipeWebsite').click();
-  await page.waitForFunction(() => document.title.startsWith('Recipe: a website'));
-  expect(await head()).toEqual([[`${site.origin}/recipes/website`], [`${site.origin}/recipes/website`]]);
+const headTags = page => page.evaluate(() => [...document.head.children].filter(tag => tag.localName !== 'style').map(tag => tag.outerHTML).sort());
+const headBecomes = (page, expected) => pollUntil(() => headTags(page), found => Bun.deepEquals(found, expected), { bound: 5000 });
+
+test('after a link opens another page, also from the 404 page, and after Back, every head tag but the style sheets is the one a direct load of that page has', () => withPage({}, async page => {
+  const openWebsiteFrom = async path => {
+    await visit(page, path);
+    const direct = await headTags(page);
+    await page.getByTestId('nav-recipeWebsite').click();
+    await page.waitForURL('**/recipes/website');
+    return direct;
+  };
+  await visit(page, '/recipes/website');
+  const website = await headTags(page);
+  const home = await openWebsiteFrom('/');
+  expect(await headBecomes(page, website)).toEqual(website);
   await page.goBack();
-  await page.waitForFunction(title => document.title === title, site.homeTitle);
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+  await page.waitForURL(url => new URL(url).pathname === '/');
+  expect(await headBecomes(page, home)).toEqual(home);
+  await openWebsiteFrom('/no-such-page');
+  expect(await headBecomes(page, website)).toEqual(website);
+}));
+
+test('a late failed answer for a page the reader left and opened again does not take its head tags away', () => withPage({}, async page => {
+  await visit(page, '/recipes/website');
+  const website = await headTags(page);
+  let answerFirst, firstAnswered;
+  const released = new Promise(resolve => { answerFirst = resolve; });
+  const answered = new Promise(resolve => { firstAnswered = resolve; });
+  await page.route('**/assets/head/recipes/website.json', async route => {
+    await released;
+    await route.fulfill({ status: 503 });
+    firstAnswered();
+  }, { times: 1 });
+  await visit(page, '/');
+  for (const [testId, path] of [['nav-recipeWebsite', '/recipes/website'], ['nav-startHere', '/start'], ['nav-recipeWebsite', '/recipes/website']]) {
+    await page.getByTestId(testId).click();
+    await page.waitForURL(`**${path}`);
+  }
+  expect(await headBecomes(page, website)).toEqual(website);
+  answerFirst();
+  await answered;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await headTags(page)).toEqual(website);
 }));
 
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
@@ -789,21 +822,256 @@ for (const path of ['/start?from=https%3A%2F%2Fevil.example%2Flogin', '/recipes/
   }));
 }
 
-test('a page whose module fails to download offers to try again, not a 404', () => withPage({}, async page => {
+test('a page module is fetched when opened, and a failed download offers to try again, not a 404', () => withPage({}, async page => {
   await visit(page, '/no-such-page');
   await page.getByTestId('not-found').waitFor();
-  // Every page preloads every page's module, so the request fails from the start.
-  const chunk = /\/recipeWebsite-[\w-]+\.js$/;
-  await page.route(chunk, route => route.abort('internetdisconnected'));
+  const chunk = /\/recipeWebsite-[\w-]+\.js$/, requested = [];
+  page.on('request', request => { if (chunk.test(request.url())) requested.push(request.url()); });
+  // A page's authored `import()` module is fetched when opened, not prepared on visit.
   await visit(page, '/start');
+  expect(await page.evaluate(() => [...document.querySelectorAll('link[rel=modulepreload]')].some(l => /\/recipeWebsite-[\w-]+\.js$/.test(l.href)))).toBe(false);
+  expect(requested).toEqual([]);
+  await page.route(chunk, route => route.abort('internetdisconnected'));
   await page.getByTestId('nav-recipeWebsite').click();
   await page.getByTestId('load-failed').waitFor();
+  expect(requested.length).toBeGreaterThan(0);
   expect(await page.getByTestId('not-found').count()).toBe(0);
   expect(new URL(page.url()).pathname).toBe('/recipes/website');
   await page.unroute(chunk);
   await page.getByTestId('load-retry').click();
   await page.getByTestId('h-a-deep-link').waitFor();
   expect(await page.getByTestId('load-failed').count()).toBe(0);
+}));
+
+test('navigating to another page keeps the mounted outgoing page until the incoming page lands, without remounting stale blocks or carrying its canonical link', () => withPage({}, async page => {
+  await visit(page, '/start');
+  await page.evaluate(() => scrollTo(0, 420));
+  const startTitle = await page.title();
+  const release = Promise.withResolvers();
+  await page.route(websiteChunk, async route => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    window.__startH1 = document.querySelector('main h1');
+    window.__addedBlocks = 0;
+    const count = node => {
+      if (node.nodeType !== 1) return;
+      if (node.dataset?.testid?.startsWith('block-')) window.__addedBlocks++;
+      window.__addedBlocks += node.querySelectorAll('[data-testid^="block-"]').length;
+    };
+    window.__blockObserver = new MutationObserver(records => {
+      for (const r of records) for (const n of r.addedNodes) count(n);
+    });
+    window.__blockObserver.observe(document.getElementById('exact-root'), { childList: true, subtree: true });
+  });
+  try {
+    await page.getByTestId('nav-recipeWebsite').click();
+    await page.waitForURL('**/recipes/website');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => ({
+      title: document.title,
+      canonical: [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+      sameH1: document.querySelector('main h1') === window.__startH1,
+      scrollY,
+      addedBlocks: window.__addedBlocks,
+    }))).toEqual({
+      title: startTitle,
+      canonical: [],
+      sameH1: true,
+      scrollY: 420,
+      addedBlocks: 0,
+    });
+    release.resolve();
+    await page.getByTestId('h-a-deep-link').waitFor();
+    const afterForward = await page.evaluate(() => ({
+      title: document.title,
+      canonical: [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+      scrollY,
+      blocks: document.querySelectorAll('[data-testid^="block-"]').length,
+      addedBlocks: window.__addedBlocks,
+    }));
+    expect(afterForward.title).toStartWith('Recipe: a website');
+    expect(afterForward.canonical).toEqual([`${site.origin}/recipes/website`]);
+    expect(afterForward.scrollY).toBe(0);
+    expect(afterForward.blocks).toBeGreaterThan(0);
+    expect(afterForward.addedBlocks).toBe(afterForward.blocks);
+
+    // Cached Back navigation also mounts only the returning page's blocks, never the outgoing page's.
+    await page.evaluate(() => { window.__addedBlocks = 0; });
+    await page.goBack();
+    await page.getByRole('heading', { level: 1, name: 'Start here: building an app with Exact', exact: true }).waitFor();
+    const afterBack = await page.evaluate(() => ({
+      blocks: document.querySelectorAll('[data-testid^="block-"]').length,
+      addedBlocks: window.__addedBlocks,
+    }));
+    expect(afterBack.blocks).toBeGreaterThan(0);
+    expect(afterBack.addedBlocks).toBe(afterBack.blocks);
+  } finally {
+    release.resolve();
+  }
+}));
+
+test('the Back and Forward buttons swap directly without blank frames, restore scroll and head, and handle in-flight navigations', () => withPage({}, async page => {
+  const installCounters = () => page.evaluate(() => {
+    window.__addedBlocks = 0;
+    window.__blankFrames = 0;
+    const count = node => {
+      if (node.nodeType !== 1) return;
+      if (node.dataset?.testid?.startsWith('block-')) window.__addedBlocks++;
+      window.__addedBlocks += node.querySelectorAll('[data-testid^="block-"]').length;
+    };
+    window.__blockObserver?.disconnect();
+    window.__blockObserver = new MutationObserver(records => {
+      for (const r of records) for (const n of r.addedNodes) count(n);
+    });
+    window.__blockObserver.observe(document.getElementById('exact-root'), { childList: true, subtree: true });
+    window.__watchBlank = true;
+    const tick = () => {
+      if (!document.querySelector('main h1')) window.__blankFrames++;
+      if (window.__watchBlank) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const resetCounters = () => page.evaluate(() => { window.__addedBlocks = 0; window.__blankFrames = 0; });
+  const readState = () => page.evaluate(() => ({
+    pathname: location.pathname,
+    title: document.title,
+    canonical: [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+    scrollY,
+    blocks: document.querySelectorAll('[data-testid^="block-"]').length,
+    addedBlocks: window.__addedBlocks,
+    blankFrames: window.__blankFrames,
+  }));
+
+  await visit(page, '/start');
+  await page.evaluate(() => scrollTo(0, 420));
+  await page.waitForFunction(() => scrollY === 420);
+  await page.getByTestId('nav-recipeWebsite').click();
+  await page.getByTestId('h-a-deep-link').waitFor();
+  await page.evaluate(() => scrollTo(0, 260));
+  await page.waitForFunction(() => scrollY === 260);
+  await page.getByTestId('nav-agents').click();
+  await page.getByRole('heading', { level: 1, name: 'Agent resources', exact: true }).waitFor();
+  await page.evaluate(() => scrollTo(0, 180));
+  await page.waitForFunction(() => scrollY === 180);
+
+  await installCounters();
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === '/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
+  const backToWebsite = await readState();
+  expect(backToWebsite).toMatchObject({
+    pathname: '/recipes/website',
+    canonical: [`${site.origin}/recipes/website`],
+    scrollY: 260,
+    addedBlocks: backToWebsite.blocks,
+    blankFrames: 0,
+  });
+  expect(backToWebsite.title).toStartWith('Recipe: a website');
+
+  await resetCounters();
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === '/start' && document.querySelector('main h1')?.textContent === 'Start here: building an app with Exact' && scrollY === 420);
+  const backToStart = await readState();
+  expect(backToStart).toMatchObject({
+    pathname: '/start',
+    canonical: [`${site.origin}/start`],
+    scrollY: 420,
+    addedBlocks: backToStart.blocks,
+    blankFrames: 0,
+  });
+  expect(backToStart.title).toStartWith('Start here');
+
+  await resetCounters();
+  await page.goForward();
+  await page.waitForFunction(() => location.pathname === '/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
+  const forwardToWebsite = await readState();
+  expect(forwardToWebsite).toMatchObject({
+    pathname: '/recipes/website',
+    canonical: [`${site.origin}/recipes/website`],
+    scrollY: 260,
+    addedBlocks: forwardToWebsite.blocks,
+    blankFrames: 0,
+  });
+
+  // Pressing Back while an uncached forward chunk is still in flight keeps the mounted page untouched.
+  const holdForward = Promise.withResolvers(), forwardDone = Promise.withResolvers();
+  const startSiteChunk = /\/startHereSite-[\w-]+\.js$/;
+  await page.route(startSiteChunk, async route => {
+    await holdForward.promise;
+    await route.continue().catch(() => {});
+    forwardDone.resolve();
+  });
+  try {
+    await page.evaluate(() => { window.__websiteH1 = document.querySelector('main h1'); window.__addedBlocks = 0; window.__blankFrames = 0; });
+    await page.getByTestId('nav-startHereSite').click();
+    await page.waitForURL('**/start-site');
+    await page.goBack();
+    await page.waitForURL('**/recipes/website');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => ({
+      sameH1: document.querySelector('main h1') === window.__websiteH1,
+      canonical: [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+      scrollY,
+      addedBlocks: window.__addedBlocks,
+      blankFrames: window.__blankFrames,
+    }))).toEqual({
+      sameH1: true,
+      canonical: [`${site.origin}/recipes/website`],
+      scrollY: 260,
+      addedBlocks: 0,
+      blankFrames: 0,
+    });
+  } finally {
+    holdForward.resolve();
+    await forwardDone.promise;
+    await page.unroute(startSiteChunk);
+  }
+
+  // Pressing Back after a reload when the earlier page's module is not cached holds the current page until it lands.
+  await page.reload();
+  await page.waitForSelector('#exact-root[data-boot-ms]');
+  await page.getByTestId('h-a-deep-link').waitFor();
+  const holdBack = Promise.withResolvers(), backDone = Promise.withResolvers();
+  const startChunk = /\/startHere-[\w-]+\.js$/;
+  await page.route(startChunk, async route => {
+    await holdBack.promise;
+    await route.continue().catch(() => {});
+    backDone.resolve();
+  });
+  try {
+    await installCounters();
+    await page.evaluate(() => { window.__reloadedH1 = document.querySelector('main h1'); });
+    const back = page.goBack();
+    await page.waitForURL('**/start');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => ({
+      sameH1: document.querySelector('main h1') === window.__reloadedH1,
+      canonical: [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+      addedBlocks: window.__addedBlocks,
+      blankFrames: window.__blankFrames,
+    }))).toEqual({
+      sameH1: true,
+      canonical: [],
+      addedBlocks: 0,
+      blankFrames: 0,
+    });
+    holdBack.resolve();
+    await back;
+    await page.getByRole('heading', { level: 1, name: 'Start here: building an app with Exact', exact: true }).waitFor();
+    const afterReloadBack = await readState();
+    expect(afterReloadBack).toMatchObject({
+      pathname: '/start',
+      canonical: [`${site.origin}/start`],
+      addedBlocks: afterReloadBack.blocks,
+      blankFrames: 0,
+    });
+  } finally {
+    holdBack.resolve();
+    await backDone.promise;
+    await page.unroute(startChunk);
+    await page.evaluate(() => { window.__watchBlank = false; });
+  }
 }));
 
 test('a known moved page keeps its redirect banner', () => withPage({}, async page => {
@@ -931,7 +1199,10 @@ test('a WebMCP search retries the same request after a transient failure', () =>
   const input = { query: ' deep link ', limit: 3 };
   expect(await call('search_docs', input)).toMatchObject({ outcome: 'failed', value: 'Search answered 503.' });
   expect(await call('search_docs', input)).toMatchObject({ outcome: 'ok', value: searchAnswer });
-  expect(requests).toEqual(Array(2).fill({ query: 'deep link', hitsPerPage: 3 }));
+  expect(requests).toEqual(Array(2).fill({
+    query: 'deep link', hitsPerPage: 3, removeWordsIfNoResults: 'lastWords', removeStopWords: ['en'], queryLanguages: ['en'],
+    analyticsTags: ['search_docs'],
+  }));
 }));
 
 test('a table-of-contents link scrolls to its heading while a WebMCP search waits for its answer', () => withPage({}, async page => {

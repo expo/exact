@@ -204,7 +204,7 @@ impl<D: DataSource> Presenter<D> {
     /// delivered it, before any routing; the system's predictive Back; a
     /// reader's scroll drag or fling; or a row the keys lifted, which holds no
     /// button (LLP 1094 D9).
-    pub(super) fn interaction_hold(&self) -> Option<&'static str> {
+    pub(crate) fn interaction_hold(&self) -> Option<&'static str> {
         if self.composing_field().is_some() || self.hosted_composing() {
             Some("composition")
         } else if self.pressed != 0 || self.touching || self.surface_pressed() {
@@ -230,6 +230,10 @@ impl<D: DataSource> Presenter<D> {
     /// releases went to another window, and the hardware says so.
     pub fn buttons_released(&mut self, bits: u32) {
         self.pressed &= !bits;
+        self.pointers.cancelled &= !bits;
+        if bits & 1 != 0 {
+            self.agent_contact = crate::agent::contact::AgentContact::None;
+        }
     }
 
     /// A touch as Android's reader says it: 0 down, 1 up, 2 move, 3 its
@@ -245,6 +249,17 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now: f64,
         at: f64,
+    ) -> Result<(), String> {
+        self.reader_touch_with_crossing(action, x, y, (now, at), None)
+    }
+
+    pub(crate) fn reader_touch_with_crossing(
+        &mut self,
+        action: i32,
+        x: f32,
+        y: f32,
+        (now, at): (f64, f64),
+        crossing: Option<i32>,
     ) -> Result<(), String> {
         if action != 2 {
             self.top.lift = None;
@@ -263,13 +278,14 @@ impl<D: DataSource> Presenter<D> {
             1 => {
                 self.reader.lifting_touch = true;
                 self.reader.height_scroll_release = None;
+                if crossing.is_some_and(|word| word != 0) {
+                    self.disarm_plain_press();
+                }
                 let result = self.pointer_up_at(x, y, now, at);
                 self.reader.lifting_touch = false;
                 result.map(|_| ())
             }
-            // Drag-out hands the contact to the shell and closes its menu at presentation time.
-            2 if self.lift_moved(x, y, now) => Ok(()),
-            2 => self.pointer_move_at(x, y, now, at).map(|_| ()),
+            2 => self.reader_move(x, y, now, at, crossing),
             4 => {
                 self.long_press(x, y, now);
                 Ok(())
@@ -279,6 +295,23 @@ impl<D: DataSource> Presenter<D> {
                 self.pointer_cancel(now)
             }
         }
+    }
+
+    pub(crate) fn reader_move(
+        &mut self,
+        x: f32,
+        y: f32,
+        now: f64,
+        at: f64,
+        crossing: Option<i32>,
+    ) -> Result<(), String> {
+        // Drag-out hands the contact to the shell and closes its menu at presentation time.
+        if self.lift_moved(x, y, now) {
+            return Ok(());
+        }
+        use super::contact::crossing::Slop;
+        let slop = crossing.map_or(Slop::Local, Slop::from_reader);
+        self.pointer_move_with_slop(x, y, now, at, slop).map(|_| ())
     }
 
     /// Whether a touch is down on the shell's view, for a shell that routes
@@ -445,6 +478,7 @@ impl<D: DataSource> Presenter<D> {
         self.content_region_refuses()?;
         let module = module.or_else(|| self.module.clone());
         let decoded = Plan::decode(plan).map_err(HostError::Plan)?;
+        crate::delivery::within_ceiling(&decoded, &self.compat).map_err(HostError::Asset)?;
         // Preserve live font state until the candidate runner boots successfully.
         let candidate_text = (self.make_text)(&decoded, &self.assets);
         if let Some(reason) = self.assets.take_refusal() {

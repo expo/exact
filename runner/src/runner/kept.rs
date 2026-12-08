@@ -13,7 +13,7 @@ use super::provenance::Cause;
 use super::{DataSource, ResourceState, Runner, RunnerError};
 use crate::store::Store;
 use exact_kernel::CommitReceipt;
-use exact_plan::Value;
+use exact_plan::{PersistScope, Value};
 
 /// The largest kept answer: its identifying arguments' and its value's
 /// canonical bytes together. Reading, decoding and shape-checking one this
@@ -101,7 +101,7 @@ pub(super) fn kept_module(plan: &exact_plan::Plan, i: usize) -> bool {
 /// nor a declared source's, which the launch asks at boot, as it never waits
 /// for the module (LLP 1162.001 D4).
 pub(super) fn waits_for_module(plan: &exact_plan::Plan, source: &str) -> bool {
-    !exact_plan::runner_owned_source(source) && plan.fetch_named(source).is_none()
+    exact_plan::data_module_source(source) && plan.fetch_named(source).is_none()
 }
 
 /// The kept entries in `names` that no resource of `plan` seeds. A cold
@@ -405,7 +405,9 @@ impl<D: DataSource> Runner<D> {
             }
             if kept_surface(&self.plan, i) {
                 let surface = crate::surface_record::surface_name(&self.plan, &row)?;
-                if args.pop() != Some(crate::surface_record::keep_signature(&self.plan, row.ty)?)
+                let saved = args.pop()?;
+                let current = crate::surface_record::keep_signature(&self.plan, row.ty)?;
+                if !crate::surface_record::keep_signature_matches(&saved, &current)
                     || args.as_slice() != [Value::str(surface)]
                 {
                     return None;
@@ -526,6 +528,25 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// The host holds a stream for resource `i` (LLP 1016.000 D1), whose
+    /// answers describe this launch's connection. Without `keep`, none is
+    /// kept from now on ([`Runner::keep_answer`]), and the answer kept for it
+    /// before, by this build or an earlier one, is forgotten once: the next
+    /// launch starts from its placeholder. Only a ticket still pending at the
+    /// handoff comes here, so a stream request settlement let go changes
+    /// nothing.
+    pub(super) fn stream_handed_off(&mut self, i: usize) {
+        if std::mem::replace(&mut self.resources[i].streamed, true)
+            || self.resource_row(i).keep
+            || self.member(i).is_some()
+            || self.owned_row(i).is_some()
+        {
+            return;
+        }
+        let name = kept_name(self.plan.str(self.resource_row(i).name));
+        self.store.forget_kept(&name);
+    }
+
     /// Keep a store-reading resource's fresh answer for the next boot's
     /// first frame (LLP 1027 D4), when this source may not be ready then.
     pub(super) fn keep_answer(&mut self, i: usize, args: &[Value], value: &Value) {
@@ -535,6 +556,10 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         self.answered_waiting(i, args, false);
+        // @ref LLP 1016.000 D1 — a stream's answer is kept only with `keep`.
+        if self.resources[i].streamed && !self.resource_row(i).keep {
+            return;
+        }
         let surface = kept_surface(&self.plan, i)
             && crate::surface_record::surface_name(&self.plan, self.resource_row(i))
                 .is_some_and(|name| self.surface_records.contains_key(name));
@@ -736,21 +761,58 @@ impl<D: DataSource> Runner<D> {
         false
     }
 
-    /// A peer committed to the app's store (LLP 1126.001 WP12). The host
-    /// supplies a fresh snapshot; only store readers and persisted slots
-    /// are refreshed. Ordinary window state and pure resources stay local.
+    /// A peer committed to `scope`'s store, now `snapshot` (LLP 1126.001
+    /// WP12; a web tab's frames share its window scope). Only store readers
+    /// and persisted slots are refreshed, the one whose key the notification
+    /// `named` even when the bytes match: the peer may have stored and
+    /// removed it before this window heard. Two values one writer changes
+    /// can arrive apart and stand only together, so a value refused before
+    /// is tried with the later ones, then they alone, as JS `reconcile` does.
+    /// The named key's value always counts as a later one: it is the news.
     pub fn store_changed(
         &mut self,
         snapshot: Vec<(String, Vec<u8>)>,
+        scope: PersistScope,
+        named: Option<&str>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let changes = self.persisted_changes(&snapshot, scope, named);
+        let (earlier, later): (Vec<_>, Vec<_>) = (changes.iter().cloned())
+            .partition(|c| named != Some(&c.0) && self.peer_refused.contains(c));
+        let retry = (!earlier.is_empty()).then(|| snapshot.clone());
+        let mut result = self.peer_commit(snapshot, scope, &changes);
+        let mut refused = if result.is_ok() { Vec::new() } else { changes };
+        if let Some(mut snapshot) = retry.filter(|_| result.is_err() && !self.poisoned) {
+            // The refused commit left the store holding this window's values.
+            for (key, _) in &earlier {
+                snapshot.retain(|(name, _)| name != key);
+                snapshot.extend(self.store.kept(key).map(|b| (key.clone(), b.to_vec())));
+            }
+            result = self.peer_commit(snapshot, scope, &later);
+            refused = if result.is_ok() { earlier } else { refused };
+        }
+        // This scope's record is what did not stand; the other scope's stays.
+        let window = scope == PersistScope::Window;
+        self.peer_refused
+            .retain(|(key, _)| key.starts_with(Store::WINDOW_STATE) != window);
+        self.peer_refused.extend(refused);
+        result
+    }
+
+    fn peer_commit(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        scope: PersistScope,
+        changes: &[(String, Option<Vec<u8>>)],
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
-        let result = self.restore_store(snapshot).and_then(|change| {
+        let since_rev = self.store.revision();
+        let result = Ok(self.restore_store(snapshot, scope, changes)).and_then(|change| {
             if !change.any {
                 return Ok(None);
             }
             if change.read {
-                let readers = self.store_readers();
+                let readers = self.stale_store_readers(Some(since_rev));
                 self.owe(&readers);
                 self.refresh_next.extend(readers);
             }
@@ -787,7 +849,8 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<crate::StoreChange, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
-        let result = self.restore_store(snapshot);
+        let changes = self.persisted_changes(&snapshot, PersistScope::App, None);
+        let result = Ok(self.restore_store(snapshot, PersistScope::App, &changes));
         self.conclude(checkpoint, &result, was_poisoned);
         result
     }
@@ -807,40 +870,37 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Adopt `snapshot` as `scope`'s store and refresh the slots `changes` names.
     fn restore_store(
         &mut self,
         snapshot: Vec<(String, Vec<u8>)>,
-    ) -> Result<crate::StoreChange, RunnerError> {
+        scope: PersistScope,
+        changes: &[(String, Option<Vec<u8>>)],
+    ) -> crate::StoreChange {
         // Another writer (an older build of the app) may have kept one again.
         let transient = transient(&self.plan, snapshot.iter().map(|(name, _)| name));
-        let change = self.store.refresh_snapshot(snapshot);
+        let window = scope == PersistScope::Window;
+        let mut change = self.store.refresh_snapshot(snapshot, window);
         for name in &transient {
             self.store.forget_kept(name);
         }
-        if !change.any {
-            return Ok(change);
-        }
-        for i in 0..self.slots.len() {
-            if self.plan.slots[i].persist == exact_plan::PersistScope::App {
-                let initial = self.eval(self.plan.slots[i].init, &[], &[]).map_err(|e| {
-                    e.evaluated(|| {
-                        crate::RunnerError::state_initializer(
-                            self.plan.str(self.plan.slots[i].name),
-                        )
-                    })
-                })?;
-                self.slots[i] = self.restore_persisted(i, initial);
-            }
-        }
-        Ok(change)
+        change.any |= self.refresh_persisted(changes);
+        change
     }
 
-    /// The resources a change to the store asks again.
-    pub(super) fn store_readers(&self) -> Vec<usize> {
+    /// The resources whose read secrets changed after `since_rev` (or after each
+    /// resource's own settled revision when `since_rev` is `None`).
+    pub(super) fn stale_store_readers(&self, since_rev: Option<u64>) -> Vec<usize> {
         (0..self.resources.len())
             .filter(|&i| {
-                self.asks_on_store_change(i)
-                    && !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
+                let rev = since_rev.unwrap_or_else(|| {
+                    self.resources[i]
+                        .state
+                        .as_ref()
+                        .map_or(0, |s| s.store_revision)
+                });
+                !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
+                    && self.store_stale(i, rev)
             })
             .collect()
     }
@@ -905,7 +965,7 @@ impl<D: DataSource> Runner<D> {
         // 1133.010 D4), so the store's readers see it from this commit on.
         self.presence_ready();
         let readers = if change.read {
-            self.store_readers()
+            self.stale_store_readers(None)
         } else {
             Vec::new()
         };
@@ -1069,11 +1129,11 @@ impl<D: DataSource> Runner<D> {
                 }
                 // As a reply lands (`reply.rs`): in the instance that sent
                 // it, and only as the latest send to conclude.
+                self.record_landing(m, &value);
                 if !superseded {
                     self.failed_mut[m] = None;
-                    self.land_send(m, slot, value);
+                    self.land_send(m, slot, Value::some(value));
                 }
-                self.landed.push((m, self.cause()));
                 for r in self.declared_refreshes(m) {
                     self.force_refresh(r);
                     self.note_reasked(r);

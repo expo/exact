@@ -28,7 +28,8 @@ extension NodeView {
     /// An `input` or a `textarea`: its overflow is its editor's, which scrolls
     /// its own text, as a web `<textarea>`'s inner editor does. A scroll view
     /// of the node's would lie over the editor and take its touches and clicks.
-    var isTextControl: Bool { kind == "input" || kind == "textarea" }
+    var isTextControl: Bool { Self.isTextControl(kind) }
+    static func isTextControl(_ kind: String) -> Bool { kind == "input" || kind == "textarea" }
 
     // A walk of the node tree says what it walks (LLP 1072 T13). A reader
     // (names, focus, the agent, derived reads of a header or a menu) walks the
@@ -198,8 +199,12 @@ extension NodeView {
         return paragraph
     }
 
+    /// Bumped whenever ancestor text decoration or document language changes invalidate plain-text `Spec` templates.
+    static var textTemplateEpoch: UInt64 = 0
+
     // @ref LLP 1043.000 §3 D4 — invalidate this view, including cached layer ink.
     func applyFlow(_ wire: [[String: Any]]) {
+        textStyleEpoch &+= 1
         // Worker surfaces encode ordinary lines only. Clear their key before
         // changing eligibility, including when an exclusion is removed.
         dropTextRaster()
@@ -210,7 +215,7 @@ extension NodeView {
         #if os(macOS)
         needsDisplay = true
         layer?.setNeedsDisplay()
-        if hasInlineLinkCursorRects { presenter?.noteInlineCursorRects(self) }
+        if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         setNeedsDisplay()
         layer.setNeedsDisplay()
@@ -233,7 +238,7 @@ extension NodeView {
         textRasterKey = nil
         #if os(macOS)
         textRasterPending = false
-        if hasInlineLinkCursorRects { presenter?.noteInlineCursorRects(self) }
+        if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         presenter?.requestTextPublication()
         #endif
@@ -285,11 +290,37 @@ extension NodeView {
         // and it was removed from any superview — so it has no appearance of
         // its own to read. It inherits the paragraph's, which is the one
         // actually on screen. @ref LLP 1034 D2
+        #if os(iOS) || os(tvOS)
+        let traits = traitCollection
+        let night = traits.userInterfaceStyle == .dark
+        let contrast: Bool? = switch traits.accessibilityContrast {
+        case .high: true
+        case .normal: false
+        default: nil
+        }
+        #if os(iOS)
+        let elevated = traits.userInterfaceLevel == .elevated
+        #else
+        let elevated = false
+        #endif
+        #else
         let night = drawsDark, contrast = drawsHighContrast, elevated = drawsElevated
+        #endif
         // The view's own tint, read once, where anything here names it (LLP 1095 D8).
         let tint = textNeedsTint() ? viewTint : nil
         let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
+        let plainText: String? = (props["markup"] == nil && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
+        if let value = plainText, let t = cachedSpecTemplate,
+           t.epoch == textStyleEpoch, t.global == Self.textTemplateEpoch, t.key == specKey {
+            var spec = t.spec
+            spec.runs[0].text = value
+            spec.runs[0].decorationSpec.own.boxId = id
+            spec.strut?.decorationSpec.own.boxId = id
+            cachedTextSpec = spec
+            cachedTextSpecKey = specKey
+            return spec
+        }
         #if os(macOS)
         // In a table's selected row that AppKit draws emphasized, a role's ink is the selected item's (TableInkMac.swift).
         let outer = SystemColor.selectedItem
@@ -397,10 +428,17 @@ extension NodeView {
             if stroke.color == nil { stroke.color = ink }
             for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
         }
-        var strut = InlineText.run("", style: style, href: props["href"] ?? "", dark: night,
+        var strut: Run
+        if props["text"] != nil && props["markup"] != "markdown", var base = runs.first {
+            base.text = ""
+            strut = base
+        } else {
+            strut = InlineText.run("", style: style, href: props["href"] ?? "", dark: night,
                                    contrast: contrast, elevated: elevated, tint: tint, boxId: id)
+        }
         // So do the lines of the boxes it stands in, each in that box's stroke.
-        for (lines, raw) in decoratingAncestors(dark: night) {
+        let ancestors = decoratingAncestors(dark: night)
+        for (lines, raw) in ancestors {
             var stroke = raw
             if stroke.color == nil { stroke.color = ink }
             for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
@@ -415,6 +453,11 @@ extension NodeView {
         spec.gatherShadows()
         cachedTextSpec = spec
         cachedTextSpecKey = specKey
+        if plainText != nil, ancestors.isEmpty, !spec.automaticHyphens, spec.runs.count == 1 {
+            var template = spec
+            template.runs[0].text = ""
+            cachedSpecTemplate = (template, specKey, textStyleEpoch, Self.textTemplateEpoch)
+        }
         return spec
     }
 

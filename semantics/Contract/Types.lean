@@ -77,7 +77,7 @@ def Ty.lePrefix : List Ty → List Ty → Bool
 arguments (the formats and `t`), and those the semantics refuses as
 unsupported (geometry), at the types the roster spells. `t` is typed as
 `contract lean` writes it: the locale slot, the key, then each
-placeholder's name and its value as `toString` prints it. A localized
+placeholder's name and its value as a one-part template prints it. A localized
 format takes the format locale last, as `contract lean` writes it (LLP
 1054.000.003 D6). -/
 def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
@@ -149,7 +149,7 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "toString" then
     match ts with | [t] => if t.displayable then .some .string else .none | _ => .none
   else if name = "floor" then match ts with | [.number] => .some .number | _ => .none
-  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" then match ts with | [.number] => .some .number | _ => .none
+  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "cbrt" then match ts with | [.number] => .some .number | _ => .none
   else if name = "sum" then
     match ts with | [.list .number] | [.list .unknown] => .some .number | _ => .none
   else if name = "range" then match ts with | [.number] => .some (.list .number) | _ => .none
@@ -158,7 +158,7 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "parseNumber" then match ts with | [.string] => .some (.option .number) | _ => .none
   else if name = "calendarDiff" then
     match ts with | [.string, .string, .string] => .some (.option .number) | _ => .none
-  else if name = "max" ∨ name = "min" then
+  else if name = "max" ∨ name = "min" ∨ name = "atan2" then
     match ts with | [.number, .number] => .some .number | _ => .none
   else if name = "first" then match ts with | [.list a] => .some (.option a) | _ => .none
   else if name = "at" then match ts with | [.list a, .number] => .some (.option a) | _ => .none
@@ -400,9 +400,19 @@ def StmtsTy (p : Program) (G : Scope) : Scope → List Stmt → Prop
 
 /-! ## Views -/
 
-/-- The states an arm instance owns are initialized in the arm's scope. -/
+/-- Every region arm `(tag, arm)` declared in a view: arms 0 and 1 for
+`when` and `matchN`, arm 0 for `each`. -/
+def viewArms : List Node → List (Nat × Nat)
+  | [] => []
+  | .element _ _ _ _ children :: rest => viewArms children ++ viewArms rest
+  | .when tag _ thn els :: rest => (tag, 0) :: (tag, 1) :: viewArms thn ++ viewArms els ++ viewArms rest
+  | .each tag _ _ _ _ body :: rest => (tag, 0) :: viewArms body ++ viewArms rest
+  | .matchN tag _ _ sm nn :: rest => (tag, 0) :: (tag, 1) :: viewArms sm ++ viewArms nn ++ viewArms rest
+
+/-- The states and task delays an arm instance owns are typed in the arm's scope. -/
 def ArmInits (p : Program) (G Γ : Scope) (owner : Nat × Nat) : Prop :=
-  ∀ st ∈ p.states, st.owner = .some owner → ∃ t, HasTy p G Γ st.init t ∧ t.le st.ty = true
+  (∀ st ∈ p.states, st.owner = .some owner → ∃ t, HasTy p G Γ st.init t ∧ t.le st.ty = true) ∧
+  (∀ tk ∈ p.tasks, tk.owner = .some owner → ∃ t, HasTy p G Γ tk.ms t ∧ t.le .number = true)
 
 /-- What a rendered element evaluates: a `text`'s text and a `testId`
 are displayable; navigation attributes are typed; a handler names an action, its curried arguments at most
@@ -481,6 +491,14 @@ def compNames (p : Program) : List String :=
   p.states.map (·.name) ++ p.derives.map (·.name) ++ p.resources.map (·.name) ++
   p.mutations.map (·.name)
 
+/-- A `then` takes its captured props, optionally followed by the answer type. -/
+def ThenSignature (m : MutationDecl) (a : ActionDecl) : Prop :=
+  a.params.length = m.thenArgs.length ∨
+    (a.params.length = m.thenArgs.length + 1 ∧ a.params.getLast?.map Prod.snd = some m.ty)
+
+instance (m : MutationDecl) (a : ActionDecl) : Decidable (ThenSignature m a) :=
+  inferInstanceAs (Decidable (_ ∨ _))
+
 /-- A well-typed program. Every declared type is complete (no `?`: the
 checker refuses a type it cannot infer), component names are distinct,
 and every body has its declared type in the scope it is evaluated in. -/
@@ -507,23 +525,26 @@ structure WellTyped (p : Program) : Prop where
   resources : ∀ r ∈ p.resources, ∃ ts, ResTy p (settleScope p) r ts ∧
     sourceOk p r.source ts r.answer = true
   actions : ∀ a ∈ p.actions, StmtsTy p (compScope p) a.params.reverse a.body
-  tasks : ∀ t ∈ p.tasks, ∃ u, HasTy p (compScope p) [] t.ms u ∧ u.le .number = true
+  tasks : ∀ t ∈ p.tasks, t.owner = .none → ∃ u, HasTy p (compScope p) [] t.ms u ∧ u.le .number = true
   /-- A task names an action, which takes no parameters (the analyzer's
   `analyze-unknown-action`, `analyze-handler-arity`): a timer passes none. -/
   taskActions : ∀ t ∈ p.tasks, ∃ a, p.actions.find? (·.name == t.action) = .some a ∧ a.params.length = t.args.length
-  /-- A task's interval is a number literal (the compiler's
-  `lower-timer-literal`). -/
-  taskLiterals : ∀ t ∈ p.tasks, ∃ b, t.ms = .num b
+  /-- Every non-computed task carries a numeric literal interval
+  (`lower-timer-literal`; LLP 1092 D8), and an `after` or `every` one is a
+  whole number of milliseconds from 1 to 4294967295 (`lower-timer-interval`). -/
+  taskLiterals : ∀ t ∈ p.tasks, t.hasComputedDelay = false → ∃ ms, t.ms.numLiteral? = .some ms ∧
+    (t.kind = .after ∨ t.kind = .every → validDelayMs ms = true)
   /-- A gated task's gate and key are well typed (the compiler's
   `type-task-gate`, `type-task-key`; LLP 1092 D9). -/
   taskGates : ∀ t ∈ p.tasks, t.owner = .none → ∀ e ∈ t.gate.toList ++ t.key.toList, ∃ u, HasTy p (compScope p) [] e u
+  /-- An owned task names an arm declared in the view. -/
+  taskOwners : ∀ t ∈ p.tasks, ∀ o, t.owner = .some o → o ∈ viewArms p.view
   /-- A resource's `when` is well typed where its arguments are (the
   compiler's `type-when-not-bool`; LLP 1161.002 D1). -/
   resourceGates : ∀ r ∈ p.resources, ∀ g, r.gate = .some g → ∃ u, HasTy p (settleScope p) [] g u
-  /-- A mutation's `then` names an action that takes as many parameters as
-  the clock passes it: none, or a child's captured props (`thenArgs`). -/
+  /-- A mutation's `then` takes the captured props and may also take its reply. -/
   thenActions : ∀ m ∈ p.mutations, ∀ a, m.andThen = .some a →
-    ∃ ad, p.actions.find? (·.name == a) = .some ad ∧ ad.params.length = m.thenArgs.length
+    ∃ ad, p.actions.find? (·.name == a) = .some ad ∧ ThenSignature m ad
   view : NodesTy p (compScope p) [] p.view
 
 end Contract

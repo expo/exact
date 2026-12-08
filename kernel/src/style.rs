@@ -59,6 +59,7 @@ mod viewport;
 pub use row_value::RowValue;
 pub use viewport::ViewportUnit;
 pub mod cells;
+pub mod color_mix;
 mod color_parse;
 mod features;
 pub mod metrics;
@@ -104,8 +105,6 @@ pub enum Dimension {
     Calc(f32, f32),
     /// The viewport's safe-area inset at an edge, plus points (zero for a bare `env()`).
     Env(Edge, f32),
-    /// A layout region's inset at an edge plus points (LLP 1123 D10; [`env`]).
-    Region(Region, Edge, f32),
     /// A viewport segment's length (LLP 1078 D3): `env(viewport-segment-<var>
     /// <x> <y>)`, plus points. Undefined on a viewport with one segment, or
     /// past its grid: the row's initial value then (CSS-ENV-1 §2.3).
@@ -130,7 +129,6 @@ impl Dimension {
             | Dimension::Percent(v)
             | Dimension::Viewport(_, v)
             | Dimension::Env(_, v)
-            | Dimension::Region(_, _, v)
             | Dimension::Segment(_, _, _, v) => v.is_finite(),
             Dimension::Calc(p, v) => p.is_finite() && v.is_finite(),
         }
@@ -170,7 +168,7 @@ impl Dimension {
     /// [`StyleProps::to_taffy`] substitutes exactly before lowering.
     pub fn resolve(&self, env: &Env) -> Dimension {
         match self.clone() {
-            Dimension::Env(..) | Dimension::Region(..) => env::resolve_inset(self.clone(), env),
+            Dimension::Env(..) => env::resolve_inset(self.clone(), env),
             Dimension::Viewport(unit, n) => Dimension::Points(calc::narrow(
                 f64::from(unit.basis(env)) * f64::from(n) / 100.0,
             )),
@@ -436,6 +434,13 @@ impl StyleValue<'_> {
                 style, expected: "nonnegative finite length in points/px (percentage shape-margin is not implemented in exact2 v1)",
             });
         }
+        // CSS Text 3 §7.2: `letter-spacing: normal` computes to zero.
+        if style == StyleId::LetterSpacing
+            && matches!(self, StyleValue::Text(t)
+                if t.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']).eq_ignore_ascii_case("normal"))
+        {
+            return Ok(0.0);
+        }
         // @ref LLP 1053 G3 — a row CSS gives no negative value refuses a
         // negative number, as it refuses a negative length written as text.
         if calc::nonnegative_row(style) {
@@ -451,7 +456,11 @@ impl StyleValue<'_> {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(*n as f32),
             _ => Err(StyleValueError::WrongKind {
                 style,
-                expected: "number",
+                expected: if style == StyleId::LetterSpacing {
+                    "number, length, or normal"
+                } else {
+                    "number"
+                },
             }),
         }
     }
@@ -599,14 +608,6 @@ impl StyleValue<'_> {
             return Err(StyleValueError::WrongKind {
                 style,
                 expected: calc::without_percent(style),
-            });
-        }
-        // An inset override resolves where the subtree's insets are made, which
-        // knows no box's query containers (LLP 1123 D16)
-        if value.reads_container() && crate::kernel::owner::OVERRIDES.contains(&style) {
-            return Err(StyleValueError::WrongKind {
-                style,
-                expected: "a length here: a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in an inset override; write a viewport unit, px, rem or env()",
             });
         }
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
@@ -781,7 +782,7 @@ pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {
 }
 
 /// A finite CSS number token, before a property's unit conversion and range check.
-pub(crate) fn parse_css_number(number: &str) -> Option<f64> {
+pub fn parse_css_number(number: &str) -> Option<f64> {
     // Rust floats accept spellings outside CSS number tokens. Check the
     // decimal/exponent grammar before the range-preserving conversion.
     let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
@@ -1423,16 +1424,14 @@ pub(crate) fn style_in_block(
     arena.mac_menu_layout(slot, &style, &env, &mut s);
     crate::segmented::apply(arena, slot, &mut s);
     crate::replaced::apply_zoom(arena, slot, &mut s);
-    if direction == Direction::Rtl {
-        sides::mirror_unsaid(arena.style(slot), &mut s);
-    }
+    sides::place_pairs(arena.style(slot), direction, &mut s);
     crate::grouped::apply_card_margins(arena, slot, &mut s);
     // After the mirror: a table's sides are what they cancel, physically.
     prose::apply(arena, slot, &mut s);
     table::apply(arena, slot, &mut s);
     // After the mirror and a table's padding: a reservation is physical
     let reserved = crate::kernel::block::reservation::lay_out(arena, slot, &style, &env, &mut s);
-    crate::kernel::bar::lay_out(arena, slot, reserved, &mut s);
+    crate::kernel::bar::lay_out(arena, slot, &style, &env, reserved, &mut s);
     crate::kernel::ignore::lay_out(arena, slot, &mut s);
     crate::kernel::apply_block(arena, slot, block, &mut s);
     fixed::apply(arena, slot, block, &mut s);

@@ -10,6 +10,46 @@ pub(super) struct AskAgain {
     pub(super) untraced: bool,
 }
 
+/// How a replacement ask treats an equal ticket in flight and the HTTP cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Enqueue {
+    /// Ordinary ask: keeps an equal ticket when arguments move; uses the cache.
+    Ordinary,
+    /// Marked waiting member on a source change with no independent
+    /// invalidation: keeps an equal ticket and its refresh mark; bypasses the
+    /// cache if the request changed.
+    Waiting,
+    /// Forced ask: joins nothing (LLP 1162 D2) and bypasses the cache.
+    Forced,
+}
+
+/// `ty`'s zero (LLP 1054.000.002 D1): `0`, `""`, `false`, `()`, `none`, `[]`,
+/// and a record's fields' zeros in order — the compiler's
+/// `contract_types::placeholder::zero`, over the plan's tables.
+pub(crate) fn zero(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<Value> {
+    let row = plan.types.get(ty.0 as usize)?;
+    Some(match row.kind {
+        exact_plan::TypeKind::Number => Value::Number(0.0),
+        exact_plan::TypeKind::String => Value::str(
+            row.fields
+                .iter()
+                .next()
+                .map_or("", |f| plan.str(plan.field(f).name)),
+        ),
+        exact_plan::TypeKind::Bool => Value::Bool(false),
+        exact_plan::TypeKind::Unit => Value::Unit,
+        exact_plan::TypeKind::Option => Value::NONE,
+        exact_plan::TypeKind::List => Value::list(Vec::new()),
+        exact_plan::TypeKind::Record => Value::record(
+            plan.fields
+                .get(row.fields.start as usize..(row.fields.start + row.fields.len) as usize)?
+                .iter()
+                .map(|f| zero(plan, f.ty))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+    })
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ResourceRow {
     pub(super) state: Option<ResourceState>,
@@ -33,10 +73,11 @@ pub(crate) struct ResourceRow {
     /// to `exact-native:`), so an app whose grants keep no answers keeps
     /// none for it (LLP 1069.008.000 D7).
     pub(super) native_caller: bool,
-    /// Its own ask read what the store holds (a secret, a file, a
-    /// database), not only randomness.
-    pub(super) contents_reader: bool,
-    /// `contents_reader` is known: it was asked in this run, or a reload
+    /// The host has been handed a stream for this resource in this runner.
+    pub(super) streamed: bool,
+    /// Granted secret names read by this resource's asks in this run.
+    pub(super) secret_reads: crate::StoreReadSet,
+    /// `secret_reads` is known: it was asked in this run, or a reload
     /// carried, or a rendered page says, what its last ask read.
     pub(super) reads_known: bool,
     /// Topics watched by this answer; an announcement asks this row again.
@@ -86,6 +127,18 @@ impl<D: DataSource> Runner<D> {
         (0..self.resources.len()).map(|i| self.resource_row(i))
     }
 
+    /// The plan's `i`th resource answer, without writes laid over it.
+    pub fn resource_at(&self, i: usize) -> Option<&Value> {
+        if i >= self.plan.resources.len() {
+            return None;
+        }
+        self.resources
+            .get(i)?
+            .state
+            .as_ref()
+            .map(|r| r.value.get(&self.plan))
+    }
+
     /// How many of resource `i`'s arguments identify its answer: the call's
     /// own, before its `with` context (LLP 1027.005 D1, D6).
     pub(super) fn identity_len(&self, i: usize) -> usize {
@@ -93,15 +146,43 @@ impl<D: DataSource> Runner<D> {
         row.args.len as usize - usize::from(row.context)
     }
 
-    /// Whether a change to the store asks resource `i` again: its own ask
-    /// read what the store holds, not only randomness, since a draw asks
-    /// nothing again (LLP 1069.005 D2). A reader the plan marked, whose reads
-    /// are not yet known, counts as one that read. A resource whose
-    /// arguments read such a reader is asked when they change, as any
-    /// resource is: a store change gives it nothing new to read.
-    pub(super) fn asks_on_store_change(&self, i: usize) -> bool {
+    /// Secret names whose changes ask resource `i` again (LLP 1146 / 1069.005).
+    /// A plan-marked or page-checkpoint reader whose names this run has not
+    /// recorded yet counts as reading every name (`StoreReadSet::All`).
+    pub(super) fn effective_secret_reads(&self, i: usize) -> &crate::StoreReadSet {
         let row = &self.resources[i];
-        row.store_reader && (row.contents_reader || !row.reads_known)
+        if row.store_reader && !row.reads_known {
+            &crate::StoreReadSet::All
+        } else {
+            &row.secret_reads
+        }
+    }
+
+    /// Whether any secret resource `i` reads changed after `since_rev`.
+    pub(super) fn store_stale(&self, i: usize, since_rev: u64) -> bool {
+        self.store.stale(self.effective_secret_reads(i), since_rev)
+    }
+
+    /// Whether any secret change could ask resource `i` again.
+    pub(super) fn asks_on_store_change(&self, i: usize) -> bool {
+        !matches!(self.effective_secret_reads(i), crate::StoreReadSet::None)
+    }
+
+    /// Whether settlement detected an invalidation of waiting member `i`
+    /// beyond its family's source change. On any such invalidation, its
+    /// replacement ask is forced as on `origin/main` rather than keeping the
+    /// pre-invalidation ticket.
+    pub(super) fn waiting_invalidated(
+        &self,
+        i: usize,
+        row: &exact_plan::ResourcesRow,
+        secrets_unseen: bool,
+    ) -> bool {
+        exact_plan::runner_owned_source(self.plan.str(row.source))
+            || self.resources[i].state.as_ref().is_none_or(|s| {
+                (self.store_stale(i, s.store_revision) && !self.asks_again_after_reply(i))
+                    || (s.value.is_compiled() && secrets_unseen)
+            })
     }
 
     /// Push both elapsed `clock_ms` and launch `epoch_at_zero` onto the store
@@ -109,6 +190,47 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn sync_store_clock(&mut self) {
         self.store.set_clock_ms(self.now_ms);
         self.store.set_epoch_at_zero(self.time.epoch_at_zero);
+    }
+
+    /// Run one call into the data source with the store's clock and `call` set,
+    /// clearing `call` after it.
+    pub(super) fn with_source_store<T>(
+        &mut self,
+        call: Option<u64>,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        debug_assert_eq!(self.store.call(), None);
+        self.sync_store_clock();
+        self.store.set_call(call);
+        let out = run(self);
+        self.store.set_call(None);
+        out
+    }
+
+    /// Ask for `target` as a new call, whose id the request it answers with
+    /// carries to its ticket.
+    pub(super) fn answer_call(
+        &mut self,
+        target: Target,
+        source: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        let call = self.next_call;
+        self.next_call = call.checked_add(1).expect("call id counter exhausted");
+        let mut answer = self.with_source_store(Some(call), |r| {
+            r.data.answer_for(target, &mut r.store, source, args)
+        })?;
+        if let Answer::Later(request) = &mut answer {
+            request.call = crate::CallId(Some(call));
+        }
+        Ok(answer)
+    }
+
+    pub(super) fn keepable(target: Target, request: &Request) -> bool {
+        matches!(target, Target::Resource(_))
+            && request.continuation.is_none()
+            && request.storage.is_none()
+            && request.surface.is_none()
     }
 
     /// Effective `(clock, entropy)` taint for resource `i`, combining its own
@@ -124,12 +246,16 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// What an ask of resource `i` read, from the store's counts before it:
-    /// any read makes it the device's, one beyond its draws of randomness a
-    /// reader of what the store holds, and an ambient clock read sets
-    /// `clock_reader` without making it a store-contents reader (LLP 1195.000 D2.2).
-    /// Returns whether this ask read what the store holds.
-    pub(super) fn note_reads(&mut self, i: usize, before: (usize, usize, usize, usize)) -> bool {
+    /// any read makes it the device's, only secret reads enter `secret_reads`,
+    /// and an ambient clock read sets `clock_reader` (LLP 1195.000 D2.2).
+    /// Returns the secret names read during this ask.
+    pub(super) fn note_reads(
+        &mut self,
+        i: usize,
+        before: (usize, usize, usize, usize),
+    ) -> crate::StoreReadSet {
         let (reads, draws, clocks, natives) = self.store.observations();
+        let secrets = self.store.take_secret_reads();
         let reads = reads - before.0;
         let draws = draws - before.1;
         let clocks = clocks - before.2;
@@ -139,8 +265,11 @@ impl<D: DataSource> Runner<D> {
         row.entropy_reader |= draws > 0;
         row.clock_reader |= clocks > 0;
         row.native_caller |= natives > before.3;
-        row.contents_reader |= reads > draws;
+        row.secret_reads.merge(&secrets);
         row.reads_known = true;
+        if let crate::StoreReadSet::Names(names) = &row.secret_reads {
+            debug_assert!(names.len() <= self.store.granted().len());
+        }
         if first_clock {
             let source = self.plan.str(self.resource_row(i).source);
             if !exact_plan::runner_owned_source(source) {
@@ -154,17 +283,17 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
-        reads > draws
+        secrets
     }
 
     /// What resource `i`'s answer from a rendered page read, which the render
-    /// knew: what the store holds when the page lists it in `readers` (LLP
-    /// 1048.000 D6), else nothing a store change asks it again for.
+    /// knew: secret names are not carried in `Checkpoint`, so a page reader
+    /// stays conservative (`reads_known = false`) until this run asks it.
     pub(super) fn seed_reads(&mut self, i: usize, contents: bool) {
         let row = &mut self.resources[i];
         row.store_reader |= contents;
-        row.contents_reader = contents;
-        row.reads_known = true;
+        row.secret_reads = crate::StoreReadSet::None;
+        row.reads_known = !contents;
     }
 
     /// The names the store holds a value for — never the values (LLP 1018
@@ -247,5 +376,43 @@ impl<D: DataSource> Runner<D> {
                 tree.release_resource(i, &released);
             }
         }
+    }
+
+    /// Hand each source the compiled value its resource just took, with the
+    /// arguments the bake answered it for (LLP 1027 D11): the one decoded
+    /// copy, shared.
+    pub(super) fn adopt(&mut self, adopted: &[bool]) {
+        for (i, _) in adopted.iter().enumerate().filter(|(_, a)| **a) {
+            let row = self.resource_row(i);
+            let (Ok(Value::List(args)), Some(state)) = (
+                Value::from_bytes(self.plan.bytes(row.initial_args)),
+                self.resources[i].state.as_ref(),
+            ) else {
+                continue;
+            };
+            self.data.adopt(
+                self.plan.str(row.source),
+                &args,
+                state.value.get(&self.plan),
+            );
+        }
+    }
+
+    /// Resource `i`'s answer now. Outside its shape it fails the resource
+    /// with `shape`, as a TypeScript source's answer does: the commit that
+    /// asked stands, and the resource keeps what it showed, whose shape was
+    /// checked when it was taken. A runner-owned source's answer outside its
+    /// shape is the runner's own fault and refuses the commit.
+    pub(super) fn shaped_answer(&self, i: usize, value: Value) -> Result<Answer, RunnerError> {
+        let Err(refusal) = self.check_shape(i, &value) else {
+            return Ok(Answer::Now(value));
+        };
+        if exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source)) {
+            return Err(refusal);
+        }
+        Err(RunnerError::Data {
+            resource: self.plan.str(self.resource_row(i).name).to_string(),
+            error: crate::failure::Failure::of(&refusal).into(),
+        })
     }
 }

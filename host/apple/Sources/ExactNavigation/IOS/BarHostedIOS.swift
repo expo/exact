@@ -97,18 +97,27 @@ final class HostedItemView: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
+    /// Follow `inert` and `aria-hidden` on the element's logical ancestors,
+    /// which UIKit does not see past the lift. Returns whether it changed.
+    @discardableResult
+    func syncHidden() -> Bool {
+        let hidden = node.inert || node.authoredAriaHidden
+        guard accessibilityElementsHidden != hidden else { return false }
+        accessibilityElementsHidden = hidden
+        return true
+    }
+
     /// Follow the element's laid-out size, and `aria-hidden` and `inert` on
     /// its logical ancestors, which UIKit does not see past the lift.
-    /// Returns whether the size changed.
-    func refit() -> Bool {
-        let hidden = node.inert || node.authoredAriaHidden
-        if accessibilityElementsHidden != hidden { accessibilityElementsHidden = hidden }
+    /// Returns whether the size and hidden state changed.
+    func refit() -> (sized: Bool, hiddenChanged: Bool) {
+        let hiddenChanged = syncHidden()
         let laid = CGSize(width: max(0, node.frame.maxX), height: max(0, node.frame.maxY))
-        guard laid != size else { return false }
+        guard laid != size else { return (false, hiddenChanged) }
         size = laid
         // An element that loses its size leaves the bar at the size it had.
         if laid != .zero { resize() }
-        return true
+        return (true, hiddenChanged)
     }
 
     /// Whether the element has a size: its item is in the bar only then. A new
@@ -195,6 +204,9 @@ final class HostedItemView: UIView {
         set { super.accessibilityElements = newValue }
     }
 
+    /// Whether a view this faint holds no stop of its own: its controls' words are the readout's (`readoutControls`).
+    static func hidesStops(alpha: CGFloat) -> Bool { alpha <= 0.01 }
+
     /// What keeps a stop of its own (`readoutControls`), by id: an inline link's run, a button's node,
     /// or the node a native control is in. A Markdown atom's element answers its paragraph's id, which
     /// is not taken: the words around the atom are the readout's. Nor is the readout's own id for a
@@ -216,7 +228,7 @@ final class HostedItemView: UIView {
     /// own stops, in the order their UIKit containers expose them.
     private static func readoutControls(in object: NSObject) -> [NSObject] {
         let view = object as? UIView
-        if let view, view.isHidden || view.alpha <= 0.01 || view.accessibilityElementsHidden { return [] }
+        if let view, view.isHidden || hidesStops(alpha: view.alpha) || view.accessibilityElementsHidden { return [] }
         // UIKit's own control or text view is an element only once its accessibility code has loaded, and
         // one made of parts (a segmented control) holds its elements: it is kept whole, so a readout is
         // named the same before VoiceOver is on.
@@ -278,6 +290,13 @@ final class BarHosted: LiftedNodes {
         var room: CGSize
         /// The name the overflow menu's entry was made from (`name`).
         var menu = ""
+        /// Set when `refit` sees `inert` or `aria-hidden` flip before `refreshNames` runs.
+        var nameOwed = false
+        /// Whether it is a button that acts, with the press and spring loading below (LLP 1094.002 D5)
+        var actionable = false
+        var press: BarPress?
+        var springInteraction: UISpringLoadedInteraction?
+        var springIncarnation: UInt64 = 0
     }
     private var hosted: [UInt32: Hosted] = [:]
     /// The routes `projectAgain` projects once the batch is applied.
@@ -309,18 +328,120 @@ final class BarHosted: LiftedNodes {
         let entry = Hosted(item: UIBarButtonItem(customView: view), view: view, parentID: parent.id, route: c, room: room(in: c))
         hosted[i.id] = entry
         style(i)
+        presenter.dragIn?.sync()
         _ = view.refit()
         presenter.owners.publish()
         return entry.item
     }
 
-    private func style(_ i: HeaderShape.Item) {
+    func style(_ i: HeaderShape.Item) {
         guard let entry = hosted[i.id] else { return }
         entry.item.accessibilityIdentifier = i.testId
+        // Leave spring loading to the hosted view's own interaction, which a `springload="true"` button carries (LLP 1094.002 D5)
+        entry.item.isSpringLoaded = false
+        hosted[i.id]?.actionable = i.actionable
+        if i.actionable {
+            // A hosted button that acts keeps what a bar button has: its `BarPress`, its pull-down
+            // menu, the bar's glass (`hidesSharedBackground` stays false), its accessibility, and an
+            // overflow `menuRepresentation` that acts (LLP 1094.002 D5).
+            let label = i.label ?? (i.title.isEmpty ? nil : i.title)
+            entry.item.accessibilityLabel = label
+            entry.item.isEnabled = !i.disabled
+            if i.disabled || i.accessibilityDisabled { entry.item.accessibilityTraits.insert(.notEnabled) }
+            else { entry.item.accessibilityTraits.remove(.notEnabled) }
+            entry.item.accessibilityTraits.insert(.button)
+            if #available(iOS 26.0, *) { entry.item.hidesSharedBackground = false }
+            let press = entry.press ?? BarPress(i.id, navigation)
+            hosted[i.id]?.press = press
+            if i.menu, let node = presenter.views[i.id] {
+                let route = entry.route
+                let menu = presenter.menus.pullDown(of: node, titled: i.menuTitle, bar: { [weak navigation = self.navigation, weak route] in
+                    route?.navigationController.flatMap { navigation?.shownBar(of: $0) }
+                })
+                entry.item.menuRepresentation = menu
+                entry.item.preferredMenuElementOrder = MenuHost.order(i.menuOrder)
+            } else {
+                let title = label ?? i.title
+                let attrs: UIMenuElement.Attributes = i.disabled ? .disabled : []
+                entry.item.menuRepresentation = title.isEmpty ? nil : UIAction(title: title, attributes: attrs) { _ in
+                    press.press()
+                }
+            }
+            syncHostedSpringLoad(i)
+            return
+        }
+        detachHostedSpringLoad(i.id)
         // A readout presses nothing: it is content on the bar, with no glass
         // (D4); a material it writes is its own.
         if #available(iOS 26.0, *) { entry.item.hidesSharedBackground = true }
         name(i.id)
+    }
+
+    private func syncHostedSpringLoad(_ i: HeaderShape.Item) {
+        guard let entry = hosted[i.id], let node = presenter.views[i.id], i.springload else {
+            detachHostedSpringLoad(i.id)
+            return
+        }
+        if entry.springInteraction != nil, entry.springIncarnation != node.incarnation {
+            // Recreate the interaction for another incarnation of the node (LLP 1094.002 D5)
+            detachHostedSpringLoad(i.id)
+        }
+        hosted[i.id]?.springIncarnation = node.incarnation
+        if hosted[i.id]?.springInteraction == nil {
+            let behavior = HostedSpringLoadBehavior(host: self, id: i.id)
+            let interaction = UISpringLoadedInteraction(interactionBehavior: behavior, interactionEffect: nil) { [weak self] interaction, context in
+                self?.activateHostedSpringLoad(id: i.id, context: context, interaction: interaction)
+            }
+            entry.view.addInteraction(interaction)
+            hosted[i.id]?.springInteraction = interaction
+        }
+    }
+
+    private func detachHostedSpringLoad(_ id: UInt32) {
+        guard let entry = hosted[id], let interaction = entry.springInteraction else { return }
+        entry.view.removeInteraction(interaction)
+        hosted[id]?.springInteraction = nil
+    }
+
+    /// Whether spring loading can open what the hosted button opens. A button whose one command is a pull-down menu
+    /// does not spring: UIKit opens a bar item's pull-down only from a touch on an item carrying the menu, which a hosted
+    /// button's item does not, and Exact paints no copy in its place (LLP 1094.002 D5)
+    private func springsOpen(_ node: NodeView) -> Bool {
+        guard !node.handlers.contains("press"), node.defaultLink == nil, let invocation = presenter.invocation(of: node) else { return true }
+        return !(invocation.opensPopover && presenter.menus.opensMenu(invocation.target))
+    }
+
+    func shouldAllowHostedSpringLoad(id: UInt32, context: UISpringLoadedInteractionContext? = nil, interaction: UISpringLoadedInteraction? = nil) -> Bool {
+        guard let entry = hosted[id],
+              (interaction == nil || entry.springInteraction === interaction),
+              let node = presenter.views[id],
+              node === entry.view.node,
+              node.incarnation == entry.springIncarnation,
+              node.props["springload"] == "true",
+              !node.disabled, !node.formDisabled, !node.inert, springsOpen(node) else { return false }
+        let point = context.flatMap { ctx in entry.view.window.map { ctx.location(in: $0) } }
+        if let point {
+            if let dragIn = presenter.dragIn {
+                return dragIn.canSpringLoad(node, at: point)
+            }
+            return !node.handlers.contains("drop")
+        }
+        if node.handlers.contains("drop"), presenter.dragIn?.acceptsActiveDrag(on: node) != true { return false }
+        return true
+    }
+
+    func activateHostedSpringLoad(id: UInt32, context: UISpringLoadedInteractionContext? = nil, interaction: UISpringLoadedInteraction? = nil) {
+        guard shouldAllowHostedSpringLoad(id: id, context: context, interaction: interaction),
+              let entry = hosted[id],
+              let node = presenter.views[id] else { return }
+        ExactSession.personAct(at: entry.view) {
+            if !node.handlers.contains("press"), node.defaultLink == nil,
+               presenter.invocation(of: node)?.opensPopover == true {
+                _ = presenter.menus.openHostedBarMenu(node)
+                return
+            }
+            if let press = entry.press { press.press() } else { presenter.press(id) }
+        }
     }
 
     /// Name the readout again: its stop in the bar, and its entry in UIKit's
@@ -330,6 +451,7 @@ final class BarHosted: LiftedNodes {
     /// no entry: UIKit's menu has no row VoiceOver passes over.
     private func name(_ id: UInt32) {
         guard let entry = hosted[id] else { return }
+        hosted[id]?.nameOwed = false
         let name = entry.view.updateReadout() ?? ""
         guard name != entry.menu else { return }
         hosted[id]?.menu = name
@@ -359,7 +481,7 @@ final class BarHosted: LiftedNodes {
         }
         refit(ids.compactMap { hosted[$0] })
         // The projection has made the native controls of what it lifted (`ControlHost.syncShown`).
-        for id in ids { name(id) }
+        for id in ids where hosted[id]?.actionable != true { name(id) }
         if moved { presenter.owners.publish() }
     }
 
@@ -370,7 +492,9 @@ final class BarHosted: LiftedNodes {
     private func refit(_ entries: [Hosted]) {
         for entry in entries {
             let showed = entry.view.shows
-            guard entry.view.refit() else { continue }
+            let (sized, hiddenChanged) = entry.view.refit()
+            if hiddenChanged, !entry.actionable { hosted[entry.view.node.id]?.nameOwed = true }
+            guard sized else { continue }
             guard entry.view.shows != showed else {
                 entry.route?.navigationController?.navigationBar.setNeedsLayout()
                 continue
@@ -410,6 +534,7 @@ final class BarHosted: LiftedNodes {
     /// The element of `id` back in its parent, at its place, and its item gone.
     private func release(_ id: UInt32) {
         guard let entry = hosted.removeValue(forKey: id) else { return }
+        if let interaction = entry.springInteraction { entry.view.removeInteraction(interaction) }
         let node = entry.view.node, parent = entry.view.stand.parent
         if node.superview === entry.view.stand {
             if let parent, presenter.views[parent.id] === parent, presenter.views[node.id] === node {
@@ -477,9 +602,39 @@ final class BarHosted: LiftedNodes {
     /// After a batch: each item follows its element's laid-out size.
     func place() { refit(Array(hosted.values)) }
 
-    /// Name each readout again once the batch is applied and its controls are made.
-    func refreshNames() {
-        for id in hosted.keys { name(id) }
+    /// A presented opacity carried `node` across the alpha below which it holds no stop of its own
+    /// (`HostedItemView.hidesStops`), which moves its words into or out of the readout the bar hosts it in, if
+    /// any: that readout is named again now, as a batch of presented values alone (`applyPresentOnly`) or of
+    /// a list's rows (`refreshNames`) names none.
+    func faded(_ node: NodeView, alphaBefore: CGFloat) {
+        guard !hosted.isEmpty, HostedItemView.hidesStops(alpha: alphaBefore) != HostedItemView.hidesStops(alpha: node.alpha),
+              let view = sequence(first: node as UIView, next: \.superview).lazy.compactMap({ $0 as? HostedItemView }).first,
+              let entry = hosted[view.node.id], entry.view === view, !entry.actionable else { return }
+        name(view.node.id)
+    }
+
+    /// Refresh hosted items whose `inert` or `aria-hidden` state changed outside a batch
+    /// (a sheet crossing its undimmed detent, presenting or closing).
+    func refreshInert() {
+        for id in hosted.keys {
+            guard let entry = hosted[id], entry.view.syncHidden() else { continue }
+            hosted[id]?.nameOwed = false
+            if !entry.actionable { name(id) }
+        }
+    }
+
+    /// Name each readout again once the batch is applied and its controls are made. A rows-only batch
+    /// (`onlyListRows`) skips naming unless an `aria-labelledby` reads words from elsewhere or a
+    /// readout's inert/hidden state changed since the last pass; fades name directly (`faded`).
+    func refreshNames(rowsOnly: Bool) {
+        let all = !rowsOnly || !presenter.chrome.ids("accessibilityLabelledBy").isEmpty
+        for id in hosted.keys {
+            guard let entry = hosted[id] else { continue }
+            let hiddenChanged = entry.view.syncHidden()
+            let owed = entry.nameOwed
+            if owed { hosted[id]?.nameOwed = false }
+            if !entry.actionable, all || owed || hiddenChanged { name(id) }
+        }
     }
 
     func focusChildren(of view: UIView) -> [UIView] { view.subviews }
@@ -507,5 +662,14 @@ final class LiftedPair: LiftedNodes {
     func focusChildren(of view: UIView) -> [UIView] { first.focusChildren(of: view) }
     func accessibilityElements(of view: UIView) -> [Any]? { first.accessibilityElements(of: view) ?? second.accessibilityElements(of: view) }
     func absoluteNodes(after view: UIView, in parent: UIView) -> [NodeView] { first.absoluteNodes(after: view, in: parent) + second.absoluteNodes(after: view, in: parent) }
+}
+
+private final class HostedSpringLoadBehavior: NSObject, UISpringLoadedInteractionBehavior {
+    weak var host: BarHosted?
+    let id: UInt32
+    init(host: BarHosted, id: UInt32) { self.host = host; self.id = id }
+    func shouldAllow(_ interaction: UISpringLoadedInteraction, with context: UISpringLoadedInteractionContext) -> Bool {
+        host?.shouldAllowHostedSpringLoad(id: id, context: context, interaction: interaction) == true
+    }
 }
 #endif

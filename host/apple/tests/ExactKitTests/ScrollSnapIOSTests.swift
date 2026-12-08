@@ -505,7 +505,7 @@ final class ScrollSnapIOSTests: XCTestCase {
         let (centred, centredScroll) = try strip(pages.map { ("center", $0.1, $0.2) }, stop: "always")
         XCTAssertTrue(centred.pagesByViewport(centredScroll), "centred pages snap at the multiples UIKit pages to")
         let (down, downScroll) = try strip(pages, vertical: true, stop: "always")
-        down.setSideReach(UIEdgeInsets(top: 0, left: 30, bottom: 0, right: 20))
+        down.setReach(UIEdgeInsets(top: 0, left: 30, bottom: 0, right: 20))
         XCTAssertTrue(down.pagesByViewport(downScroll), "a vertical pager reaches past its sides")
         downScroll.contentInset.top = 20
         XCTAssertFalse(down.pagesByViewport(downScroll), "an inset along its axis moves its pages")
@@ -562,6 +562,24 @@ final class ScrollSnapIOSTests: XCTestCase {
         XCTAssertEqual(rest.x, 290, accuracy: 0.01)
         // y: its end (500) at the 290 snapport's end, which starts 10 in.
         XCTAssertEqual(rest.y, 200, accuracy: 0.01)
+    }
+
+    /// Layout-triggered `resnap(layout: true)` skips snapping while authored scroll animation or end-follow holds the scroll view.
+    func testLayoutResnapSkipsAuthoredAnimationAndZoom() throws {
+        let p = Presenter()
+        let (node, scroll) = try strip((0..<3).map { ("start", Double($0) * 300, 300) }, presenter: p)
+        scroll.contentOffset.x = rest(node, scroll, from: 300)
+        XCTAssertEqual(scroll.contentOffset.x, 300, accuracy: 0.01)
+        node.authoredScrollAnimating = true
+        p.apply(wireBatch([["op": "frame", "id": 11, "x": 400, "y": 0, "w": 300, "h": 100]]))
+        XCTAssertEqual(scroll.contentOffset.x, 300, accuracy: 0.01, "authored scroll animation suppresses layout resnap")
+        node.authoredScrollAnimating = false
+        node.followingEndAnimated = true
+        node.resnap(layout: true)
+        XCTAssertEqual(scroll.contentOffset.x, 300, accuracy: 0.01, "end-follow animation suppresses layout resnap")
+        node.followingEndAnimated = false
+        node.resnap(layout: true)
+        XCTAssertEqual(scroll.contentOffset.x, 400, accuracy: 0.01, "layout resnap moves to the shifted card once at rest")
     }
 }
 #endif

@@ -15,8 +15,9 @@ mod record;
 pub mod refusal;
 
 use crate::envelope::{safe_name, Card, Envelope, FileCard};
+use crate::signing::TrustRoot;
 use disk::{
-    hold_entry, lock_entry, read_bounded, read_card, regular_file, remove_entry,
+    copier, hold_entry, lock_entry, read_bounded, read_card, regular_file, remove_entry,
     replace_entry_in_place, swap_entry, sweep, sync_dir, temporary_name, write_atomic, write_file,
     Blobs,
 };
@@ -54,9 +55,8 @@ pub struct Embedded {
     /// checks is `(channel, compatibility id)`, and a head for another
     /// channel — signed for it, replayed here — is refused.
     pub channel: String,
-    /// The developer's verification keys, by key id — raw Ed25519 public keys.
-    /// Empty never grants unsigned admission. Rotation is a new binary.
-    pub verification_keys: Vec<(String, [u8; 32])>,
+    /// Embedded trust root: keys of one algorithm kind. Empty never admits unsigned heads.
+    pub verification_keys: TrustRoot,
     /// Whether unsigned development heads are permitted by this artifact.
     pub trust: Trust,
     /// The SHA-256 of the plan the binary embeds — what a binary can actually
@@ -76,10 +76,10 @@ pub struct Embedded {
 }
 
 impl Embedded {
-    /// Admit an unsigned head only under an explicit development policy.
+    /// Admit an unsigned head only under development trust without a composite root.
     /// Supplied signatures are always verified, including in development.
     pub fn verify(&self, envelope: &Envelope) -> Result<(), String> {
-        if self.trust == Trust::Development && envelope.signature.is_none() {
+        if self.verification_keys.admits_unsigned(self.trust) && envelope.signature.is_none() {
             Ok(())
         } else {
             envelope.verify(&self.verification_keys)
@@ -164,6 +164,16 @@ impl AssetSet {
     /// The directory the names resolve under (`entries/<entry>/assets`).
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// A copier for a reader that keeps files of its own (LLP 1067.001 D5): given a listed name
+    /// and a directory, it answers `<directory>/<entry>/<name>`, a copy of the bytes that match
+    /// the name's signed card. It answers a copy of its own again while that file is unchanged,
+    /// and never another file found there. It holds the roster and its copies' stamps, none of
+    /// the bytes or refusals `resolve` keeps. `Ok(None)`: the roster omits the name.
+    pub fn copier(&self) -> impl Fn(&str, &Path) -> Result<Option<PathBuf>, String> + Send + Sync {
+        let entry = self.generation.entry.clone().expect("an entry's roster");
+        copier(entry, self.root.clone(), Arc::clone(&self.cards))
     }
 
     /// Read every asset and check it against its signed card, for a reader
@@ -762,8 +772,8 @@ impl Store {
             return Err((why.into(), refusal::Refusal::new("storage", 0)));
         }
         let raw = fetch(head_url).map_err(|why| (why, refusal::Refusal::new("network", 0)))?;
-        let mut envelope =
-            Envelope::parse(&raw).map_err(|why| (why, refusal::Refusal::new("corrupt", 0)))?;
+        let mut envelope = Envelope::parse_for(&raw, &self.embedded.verification_keys)
+            .map_err(|why| (why, refusal::Refusal::new("corrupt", 0)))?;
         let seq = envelope.stream.seq;
         // The signature first: an unauthenticated head names nothing to fetch.
         self.embedded
@@ -1185,7 +1195,7 @@ impl Store {
             ));
         }
         let raw = read_bounded(&envelope_path, crate::MAX_ENVELOPE_BYTES as u64)?;
-        let envelope = Envelope::parse(&raw)?;
+        let envelope = Envelope::parse_for(&raw, &self.embedded.verification_keys)?;
         if envelope.digest != sha
             || envelope.app_id != self.embedded.app_id
             || envelope.stream.compatibility_id != self.embedded.compatibility_id
@@ -1441,7 +1451,7 @@ impl Store {
                 &item.path().join("exact.json"),
                 crate::MAX_ENVELOPE_BYTES as u64,
             )
-            .and_then(|raw| Envelope::parse(&raw))
+            .and_then(|raw| Envelope::parse_stored(&raw))
             {
                 digests.insert(envelope.plan.sha256.clone());
                 if let Some(receipt) = &envelope.cohort_receipt {

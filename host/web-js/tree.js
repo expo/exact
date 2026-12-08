@@ -1,9 +1,8 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
 import { Refusal } from './shape.js';
-import { regions } from './regions.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
@@ -16,8 +15,10 @@ const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : 
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
     const e = adopt(p, tag, cls, attrs);
-    // A literal `draggable` is the app's too (drag.js `writeDraggable`)
+    // Literal `draggable` and drop-policy/springload attributes hook into their runtime owners on adoption too.
     if (attrs?.draggable !== undefined) PropHooks.draggable?.(e, attrs.draggable);
+    for (const k of ['data-dropaccept', 'data-dropreject', 'data-springload'])
+      if (attrs?.[k] !== undefined) PropHooks[k]?.(e, attrs[k]);
     if (tag === 'video' || tag === 'audio') Media.media(e, attrs);
     if (tag === 'iframe') Hooks.frame(e, attrs?.['data-app-src']);
     if (tag === 'button') oneActivation(e);
@@ -27,6 +28,7 @@ export function h(p, tag, cls, attrs, text, ns) {
     owner = listOwner(p);
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
   // `bits`, below: the paint facts the compiler wrote, kept as paint.js `facts` reads them rather than read back from
   // the attribute names; a bound fact's `Pf` clears them (LLP 1071.001 A6)
   if (cls !== 0) e.setAttribute('class', 'c' + cls);
@@ -35,7 +37,8 @@ export function h(p, tag, cls, attrs, text, ns) {
     for (const k in attrs)
       if (NOT_DOM.test(k)) e['$' + k] = attrs[k];
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
-      else if (k === 'draggable' && PropHooks.draggable) PropHooks.draggable(e, attrs[k]);
+      else if (LINK_HREFS && k === 'href' && htmlAnchor(e)) writeLinkHref(e, attrs[k], linkHref(attrs[k]));
+      else if ((k === 'draggable' || k === 'data-dropaccept' || k === 'data-dropreject' || k === 'data-springload') && PropHooks[k]) PropHooks[k](e, attrs[k]);
       else {
         e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
@@ -96,6 +99,7 @@ function adopt(p, tag, cls, attrs) {
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
   // The served paint summary (`data-exact-paint`) stays: only a waiting row's is read (paint.js `paintWait`), and
   // taking it off every element restyled each one.
   e.$paintWaiting = false;
@@ -125,7 +129,8 @@ function adopt(p, tag, cls, attrs) {
       const v = assetUrl(tag, k, propURL(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
+      else if (LINK_HREFS && k === 'href' && htmlAnchor(e)) writeLinkHref(e, attrs[k], v);
+      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
     if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
@@ -135,16 +140,14 @@ function adopt(p, tag, cls, attrs) {
   return e;
 }
 // A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
-// served without.
+// served without. The cursor ends after the anchor either way, so a region's two ends are two comments.
 export function mark(p) {
-  const n = at(p);
-  if (n?.nodeType === 8) {
-    p.$n = n.nextSibling;
-    return n;
-  }
-  const c = document.createComment('');
-  p.insertBefore(c, n);
-  return c;
+  let n = at(p);
+  // A served text's own value comes before the regions it holds.
+  while (n?.nodeType === 3) n = n.nextSibling;
+  const served = n?.nodeType === 8;
+  p.$n = served ? n.nextSibling : n;
+  return served ? n : p.insertBefore(document.createComment(''), n);
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).
 const BOOL =
@@ -246,10 +249,33 @@ export function Pf(e, k, f) {
     Paint?.facts(e);
   });
 }
+/** Active `@media` paint facts (src/paint.rs `media_facts`): each entry is
+ * `[query, bits]` or `[query, bits, zi]` for a disjoint width interval where
+ * static paint facts differ from the base template. */
+export function Pm(e, rules, baseZi) {
+  if (!Paint || typeof matchMedia !== 'function') return;
+  const hasZi = baseZi !== undefined;
+  if (hasZi) e.$paintZi = baseZi;
+  const queries = rules.map(r => [matchMedia(r[0]), r[1], r[2]]);
+  const sync = () => {
+    let bits, zi = baseZi;
+    for (const [m, b, z] of queries) if (m.matches) { bits = b; zi = z; break; }
+    if (e.$paintBase === bits && (!hasZi || e.$paintZi === zi)) return false;
+    e.$paintBase = bits;
+    if (hasZi) e.$paintZi = zi;
+    Paint.facts(e);
+    return true;
+  };
+  sync();
+  const onChange = () => { if (sync()) Paint.flush(); };
+  for (const [m] of queries) m.addEventListener?.('change', onChange);
+  onEnd(() => { for (const [m] of queries) m.removeEventListener?.('change', onChange); });
+}
 /** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
- * when adoption reuses a served element from another branch. */
+ * or omitted set-position props when adoption reuses a served element from
+ * another branch, keeping positions owned by virtualized lists. */
 export function Po(e, names) {
-  if (Adopt) for (const name of names) if (e.hasAttribute(name)) e.removeAttribute(name);
+  if (Adopt) for (const name of names) if (e.hasAttribute(name) && !(e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
 }
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`).
  * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
@@ -261,11 +287,17 @@ export function P(e, name, f, fallback) {
   const fx = effect(() => {
     let v = f();
     if (fallback === 1 && v === '') v = null;
-    const raw = propURL(name, v == null ? null : String(v));
+    const authored = v == null ? null : String(v);
+    const raw = propURL(name, authored);
     v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') {
       e.exactAuthoredTabIndex = v;
       if (v == null && fallback != null) v = fallback;
+    }
+    let prevLabel;
+    if (name === 'aria-labelledby') {
+      prevLabel = e.exactAuthoredLabelledBy;
+      e.exactAuthoredLabelledBy = v;
     }
     if (name === 'decoding' && e.localName === 'img') {
       v = v === 'sync' || v === 'auto' ? v : 'async';
@@ -286,14 +318,21 @@ export function P(e, name, f, fallback) {
     if (PropHooks[name]?.(e, v)) return;
     // links.js writes a link's `href`, and its `rel` and `target` with what the three need. `fallback` is the `role`
     // its author wrote, which links.js writes while the link has no `href`.
-    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
+    if (LINK_HREFS && name === 'href' && htmlAnchor(e)) {
+      if (Links) return Links.prop(e, name, v, fallback, v == null ? null : authored);
+      return writeLinkHref(e, v == null ? null : authored, v);
+    }
+    if (Links && htmlAnchor(e) && /^(rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;
     // `$unset`: no text, as the runner's cleared row, not an empty one (difftest's drive.mjs)
     if (name === 'text') {
       e.$unset = v == null;
-      if (!e.childElementCount && e.textContent !== (v ?? '')) e.textContent = v ?? '';
+      // Its value is its first text node; the runs and the anchors of the regions it holds follow it and stay.
+      const t = v ?? '', n = e.firstChild;
+      if (n?.nodeType !== 3) t && e.prepend(t);
+      else if (n.data !== t) n.data = t;
     } else if (name === 'value') {
       if (e.localName === 'select') {
         onMount(() => Selects.add(e), (e.$selectMountKey ??= {}));
@@ -322,7 +361,7 @@ export function P(e, name, f, fallback) {
       if (name === 'checked') e.checked = e.$checked = v === 'true';
       if (name === 'muted') e.muted = v === 'true';
     } else if (v == null) {
-      if (e.hasAttribute(name) || suppressedInvocation(e, name)) {
+      if ((e.hasAttribute(name) || suppressedInvocation(e, name)) && !(name === 'aria-labelledby' && prevLabel == null && e.getAttribute('data-exact-dialog') === 'named')) {
         e.removeAttribute(name);
         if (name.startsWith('data-exact-')) Paint?.facts(e);
       }
@@ -356,7 +395,7 @@ export function controlValue(e, f) {
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {
-  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup });
+  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup, refreshLinkHrefs });
 }
 /** Views by id, one id space for the agent and the GPU module (the web
  * host's `exact.views`): an element gets an id when either first asks. */
@@ -616,8 +655,7 @@ export function normal(prop, t) {
 }
 // A row's CSS text: authored blanks explicitly clear (LLP 1115.000 D2); internal custom properties may carry an empty
 // token (text-style presence); `auto` on a maximum is CSS's unbounded `none` (LLP 1102 §3.11); a bound
-// `-exact-hairline` is the sheet's one device pixel, as css.rs writes a literal one (LLP 1115.000 D10.3); a layout
-// region is its safe area (LLP 1123 D10).
+// `-exact-hairline` is the sheet's one device pixel, as css.rs writes a literal one (LLP 1115.000 D10.3).
 export const cssText = (prop, unit, v) => {
   const t =
     v == null
@@ -628,7 +666,7 @@ export const cssText = (prop, unit, v) => {
           ? 'unset'
           : /^\s*-exact-hairline\s*$/i.test(v)
             ? 'var(--exact-hairline, 1px)'
-            : regions(String(v));
+            : String(v);
   return t === 'auto' && (prop === 'max-width' || prop === 'max-height') ? 'none' : t;
 };
 export const GPU_PLACEMENT = true; // The build clears this for apps without a GPU module.
@@ -755,6 +793,8 @@ export const backdropValue = (v, report = true) =>
 /** Loaded pieces' hooks: `style(e, prop, value)` takes a dynamic row's write on a node the motion piece holds
  * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
  * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
+ * `said(e, words)` whether an adopted element keeps the `data-exact-said` it was served, where its template's is
+ * `words` (button-fill.js);
  * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
  * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
  * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */

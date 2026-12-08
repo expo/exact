@@ -108,8 +108,10 @@ export function devSignal(name, initial, type, declared, router = false) {
   // The launch locale must reach newly added initializers before language().
   Slots.set(name, { type: declared, router });
   const cp = dev(), kept = name === '#locale' ? null : cp?.slots?.find(s => s[0] === name);
-  const value = kept && (router || shape(kept[1], declared)) ? (router ? carryRouter(decode(kept[2]), launchLocation()) : decode(kept[2])) : initial;
+  const carried = !!(kept && (router || shape(kept[1], declared)));
+  const value = carried ? (router ? carryRouter(decode(kept[2]), launchLocation()) : decode(kept[2])) : initial;
   const out = sig(value, type, stringSlotName(type, name)); out.n.devName = name; out.n.devType = declared;
+  if (carried && kept.length > 3) out.n.devPersistCarried = kept[3];
   if (name.includes('@')) { Panels.live.add(out); Panels.used.add(name); }
   return out;
 }
@@ -514,7 +516,10 @@ export function prepareDev() {
     function restoreScroll(s, el, waiting) {
       const targets = Object.entries(s.axes).map(([name, axis]) => [name, axisTarget(el, axis, waiting, listPending)]);
       reader.delete(el);
-      el.scrollTo({ ...Object.fromEntries(targets.filter(([, a]) => a.target !== undefined).map(([name, a]) => [name, a.target])), behavior: 'instant' });
+      const wanted = targets.filter(([, a]) => a.target !== undefined);
+      if (wanted.some(([name, a]) => Math.abs(el[offsets[name]] - a.target) > 0.5)) {
+        el.scrollTo({ ...Object.fromEntries(wanted.map(([name, a]) => [name, a.target])), behavior: 'instant' });
+      }
       // Include clamping in the baseline so restoration never cancels itself.
       const at = positionOf(el);
       positions.set(el, at);

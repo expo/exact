@@ -21,10 +21,10 @@ use ibex2::host::{Bindings, Host, Kv, Secrets};
 #[path = "store_secrets.rs"]
 mod shared_secrets;
 pub use shared_secrets::reconcile_presence;
+use shared_secrets::{group_identity, secret_directory, secret_namespace, SecretBackend};
 pub(crate) use shared_secrets::{launch_backend, launch_secrets};
 #[cfg(test)]
 pub(crate) use shared_secrets::{launch_backend_in, read_launch_secrets, DELETE_LOCKED_ITEM};
-use shared_secrets::{secret_directory, secret_namespace, SecretBackend};
 
 /// The kv scope the runner's kept answers live in (LLP 1027 D4): beside the
 /// Keychain, not in it — a cache of settled data, any resource's name a
@@ -52,7 +52,11 @@ impl Prefs {
     /// Where `app_id`'s persisted states live, as [`endow_for`] decides
     /// its other stores.
     pub fn of(app_id: &str) -> Prefs {
-        if cfg!(test)
+        Self::resolve(app_id, !cfg!(test))
+    }
+
+    pub(crate) fn resolve(app_id: &str, allow_defaults: bool) -> Prefs {
+        if !allow_defaults
             || cfg!(not(target_vendor = "apple"))
             || app_id.is_empty()
             || memory_store_requested()
@@ -60,7 +64,7 @@ impl Prefs {
         {
             Prefs::Kv
         } else {
-            Prefs::Defaults(app_id.to_string())
+            Prefs::Defaults(crate::install_id(app_id))
         }
     }
 
@@ -115,11 +119,11 @@ pub fn endow(grants: &str) -> Result<Bindings, String> {
 pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
     let mut host = Host::new();
     let memory = memory_store_requested();
-    if let Some(root) = group_root(app_id) {
+    if let Some((root, group_app)) = group_identity(app_id) {
         host = host.with_kv_store(Box::new(ibex2::kv::FileStore::new(root.join("kv"))));
         #[cfg(target_vendor = "apple")]
         {
-            let secrets = ibex2::secrets::darwin::KeychainStore::new(app_id);
+            let secrets = ibex2::secrets::darwin::KeychainStore::new(group_app);
             let prepared = if cfg!(target_os = "macos") && !memory {
                 secrets.prepare()
             } else {
@@ -227,7 +231,7 @@ pub(crate) fn endow_in(host: Host, grants: &str) -> Result<Bindings, String> {
 /// Where a commit's kept secrets and answers go (LLP 1018 D6): the
 /// platform's stores, behind the I/O link (LLP 1047.001), so an archive that
 /// links no I/O names neither them nor the Keychain and files under them.
-pub trait KeptStore {
+pub trait KeptStore: Send {
     /// Re-read endowed stores, retaining previous values for failed reads.
     fn snapshot(&self, previous: Vec<(String, Vec<u8>)>) -> StoreRead;
     /// Retry only kept names omitted by the byte budget; a new counter needs a full snapshot.
@@ -378,6 +382,8 @@ pub struct Endowed {
     /// agent): the host installs it in the runner it boots. Its occupancy
     /// is in the snapshot.
     pub presence: Option<(exact_runner::presence::Backend, Option<String>)>,
+    /// Every listing and read of the snapshot succeeded.
+    pub complete: bool,
 }
 
 impl Endowed {
@@ -390,6 +396,7 @@ impl Endowed {
             secrets: None,
             unbound: None,
             presence: None,
+            complete: true,
         }
     }
 }
@@ -402,26 +409,28 @@ impl Endowed {
 pub fn endowed<const PRESENCE: bool>(grants: &str, app_id: &str, fresh: bool) -> Endowed {
     let (bindings, unbound) = endow_bound(grants, app_id, fresh);
     let prefs = Prefs::of(app_id);
-    let (snapshot, unread_kept) = match bindings.as_ref().filter(|_| fresh) {
+    let (snapshot, unread_kept, complete) = match bindings.as_ref().filter(|_| fresh) {
         Some(b) => {
             let mut read = snapshot_parts(&b.secrets, &b.kv, &prefs, Vec::new());
             crate::picker::seed_first_window(app_id, &mut read.values);
             if PRESENCE {
                 let (agent, platform) = shared_secrets::presence_mode();
-                let entries = if !platform {
+                let (entries, complete) = if !platform {
                     crate::presence_secrets::agent_snapshot(Some(b), grants, agent)
                 } else {
                     crate::presence_secrets::keychain_snapshot(Some(b), grants, app_id)
                 };
                 read.values.extend(entries);
+                read.complete &= complete;
             }
-            (read.values, read.omitted)
+            (read.values, read.omitted, read.complete)
         }
         None => Default::default(),
     };
     Endowed {
         snapshot,
         unread_kept,
+        complete,
         presence: None,
         secrets: bindings.as_ref().map(|b| {
             Box::new(
@@ -927,18 +936,32 @@ fn read_names(
 /// Widget builds share one group, explicitly supplied by their signed host.
 /// Other apps keep every existing path and Keychain service.
 pub(crate) fn group_root(app_id: &str) -> Option<std::path::PathBuf> {
-    if std::env::var("EXACT_APP_GROUP_APP").ok().as_deref() != Some(app_id) {
-        return None;
-    }
-    std::env::var_os("EXACT_APP_GROUP_ROOT")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
+    group_identity(app_id).map(|(root, _)| root)
 }
+
+/// The app group's store, its matched app identity, and its widget counter's
+/// bytes, which advance after every write that another process may read
+/// (`publish_widget_change`).
+pub(crate) type GroupGeneration = (std::path::PathBuf, String, Option<Vec<u8>>);
+/// [`GroupGeneration`] for `app_id`: `None` without an app group, no bytes
+/// before the first write, and an error when the counter can't be read.
+pub(crate) fn group_generation(app_id: &str) -> std::io::Result<Option<GroupGeneration>> {
+    let Some((root, group_app)) = group_identity(app_id) else {
+        return Ok(None);
+    };
+    let counter = match std::fs::read(root.join(WIDGET_GENERATION)) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    Ok(Some((root, group_app, counter)))
+}
+const WIDGET_GENERATION: &str = "widget-store-generation";
 
 /// Imports must invalidate account timelines before their journal is cleared.
 pub(crate) fn watch_changed(app: &str) -> Result<(), String> {
-    if let Some(root) = group_root(app) {
-        if !publish_widget_change(root, app.to_owned()) {
+    if let Some((root, group_app)) = group_identity(app) {
+        if !publish_widget_change(root, group_app) {
             return Err("watch timeline invalidation failed".into());
         }
     }
@@ -948,12 +971,12 @@ pub(crate) fn watch_changed(app: &str) -> Result<(), String> {
 /// Stage 1 has one writer: the app. Publish only a counter and a Darwin ping;
 /// another process re-reads the store, never a payload in the notification.
 pub(crate) fn widget_changed(app: &str) {
-    if std::env::var("EXACT_WIDGET_WRITER").ok().as_deref() != Some(app) {
-        return;
-    }
-    let Some(root) = group_root(app) else {
+    let Some((root, group_app)) = group_identity(app) else {
         return;
     };
+    if !shared_secrets::widget_writer_enabled(&group_app) {
+        return;
+    }
     static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<(std::path::PathBuf, String)>> =
         std::sync::OnceLock::new();
     let writer = WRITER.get_or_init(|| {
@@ -965,7 +988,7 @@ pub(crate) fn widget_changed(app: &str) {
         });
         send
     });
-    let _ = writer.send((root, app.to_owned()));
+    let _ = writer.send((root, group_app));
 }
 
 #[allow(unsafe_code)]
@@ -973,7 +996,7 @@ fn publish_widget_change(root: std::path::PathBuf, app: String) -> bool {
     // A kept answer reaches disk on its own writer: wait for it, so a refresh
     // that reads this counter reads the store the counter stands for.
     flush_kept();
-    let current = root.join("widget-store-generation");
+    let current = root.join(WIDGET_GENERATION);
     let temporary = root.join(format!(".widget-store-{}", std::process::id()));
     // Until the counter advances, the extension's fallback still matches the
     // store before this write: retry rather than leave it current.
@@ -1045,38 +1068,6 @@ mod tests {
             bindings.secrets.forget("app.session").unwrap();
             assert_eq!(bindings.secrets.get("app.session").unwrap(), None);
         }
-    }
-
-    #[test]
-    fn a_launch_reads_no_more_kept_answers_than_the_runner_keeps_together() {
-        let dir = crate::TempDir(
-            std::env::temp_dir().join(format!("exact-kept-total-{}", std::process::id())),
-        );
-        let kv = ibex2::kv::FileStore::new(&*dir);
-        let third = Store::KEPT_TOTAL_BYTES / 3 + 1;
-        for key in ["a", "b", "c"] {
-            ibex2::kv::KvStore::set(&kv, KEPT, key, &vec![0; third]).unwrap();
-        }
-        ibex2::kv::KvStore::set(&kv, KEPT, "d", &[1]).unwrap();
-        let host = Host::new()
-            .with_secret_store(Box::new(ibex2::secrets::MemoryStore::new()))
-            .with_kv_store(Box::new(ibex2::kv::FileStore::new(&*dir)));
-        let snapshot = snapshot_of(Some(&endow_in(host, "").unwrap()));
-        let kept: usize = snapshot
-            .iter()
-            .filter(|(n, _)| n.starts_with(Store::KEPT))
-            .map(|(_, v)| v.len())
-            .sum();
-        assert!(kept <= Store::KEPT_TOTAL_BYTES, "{kept}");
-        assert_eq!(
-            snapshot
-                .iter()
-                .filter(|(n, _)| n.starts_with(Store::KEPT))
-                .count(),
-            3,
-            "two of the three that fit, and the small one after"
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

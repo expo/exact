@@ -32,7 +32,7 @@ extension Presenter {
                 if NSCursor.current === NSCursor.iBeam { NSCursor.arrow.set() }
             }
             keyCommand = nil; pressSplitRow = nil; lastWheel = nil; composedChord = nil
-            pressClick = nil; nativeClick = nil; pressWindowPoint = nil; pressHeld = ""
+            pressClick = nil; nativeClick = nil; pressWindowPoint = nil; pressGivenInput = nil; pressHeld = ""
             defaultPrevented = false; propagationStopped = false
             mouseChain.bubbledPress?.cancel()
             mouseChain.early = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false
@@ -56,6 +56,13 @@ extension Presenter {
             autofocusProcessed.removeAll()
             menus.reset()
             dialogs.reset()
+            (viewport.contentView as? DropClipView)?.registeredTypes = []
+            sidebar.syncDragTypes([])
+            dragDestinations = false
+            registeredDragTypes = []
+            planDragTypes = nil
+            loggedDropRuleProps.removeAll()
+            SpringLoadMac.reset(of: self)
             toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
             navigation.reset()
             inputGates.reset()
@@ -86,7 +93,7 @@ extension Presenter {
             AriaCarriers.forget(presenter: self)
             scrollers.removeAll()
             subsystemTracked.removeAll()
-            pendingScrolls.removeAll(); snapOwed.removeAll()
+            pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); oneAxisClips.removeAll()
             pendingTips.removeAll()
             regionsUntold.removeAll()
             regionMeasures = PositionArea.MeasureCache()
@@ -105,6 +112,14 @@ extension Presenter {
             textPending = false; dirtyCursorRects.removeAll()
             waiting.removeAll(); afterBatchWork.removeAll(); intrinsicSizes.removeAll()
         }
+    }
+
+    /// Fits any scroller whose frame or content changed during a batch once covers and reaches stand.
+    func flushScrollFits() {
+        guard !scrollFitOwed.isEmpty else { return }
+        let ids = scrollFitOwed
+        scrollFitOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.fitScroll() }
     }
 }
 #endif

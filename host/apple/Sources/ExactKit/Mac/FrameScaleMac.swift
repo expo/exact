@@ -29,12 +29,17 @@ extension NodeView {
     /// `owner`, as AppKit gives that view (`ScrollInsetsMac.band`), so WebKit keeps the page's fixed and sticky content
     /// clear of the title bar, toolbar and band its reach draws it under, and the range that has moved through in the
     /// owner's `configuration` (`OwnerUpdateMac.configuration`), which WebKit's small and large viewports take. Out of a
-    /// window, or out of `owner`, nothing is written. Activation calls it as reach and the band move (stage 5); tests
-    /// call it directly.
+    /// window, or out of `owner`, nothing is written. Called as its reach and the band move.
     package func writeObscured(in owner: NSView, configuration: UInt64?) {
         guard let web, web.window != nil, web.isDescendant(of: owner), let presenter else { return }
         let b = ScrollInsetsMac.band(of: web, in: owner)
         presenter.session?.webviews.obscure(self, top: b[0], left: b[3], bottom: b[2], right: b[1], configuration: configuration)
+    }
+
+    /// Syncs an iframe's obscured insets against its enclosing owner view (LLP 1123 D15).
+    package func syncWebObscured() {
+        guard web != nil, let owner = presenter?.ownerTerms.ownerView(of: self) else { return }
+        writeObscured(in: owner, configuration: owner.window.map { OwnerUpdateMac.configuration(of: $0) })
     }
 
     /// The web view placed in the box: in a holder once the frame has been
@@ -45,22 +50,28 @@ extension NodeView {
             for case let holder as FrameScaleHolder in subviews { holder.removeFromSuperview() }
             return
         }
+        let box = ownBox
         let s = frameGeometryScale
         var holder = web.superview as? FrameScaleHolder
         if holder == nil, s != CGPoint(x: 1, y: 1) {
             // An empty holder stays from a web view a new partition replaced.
-            let made = subviews.lazy.compactMap { $0 as? FrameScaleHolder }.first ?? FrameScaleHolder(frame: bounds)
+            let made = subviews.lazy.compactMap { $0 as? FrameScaleHolder }.first ?? FrameScaleHolder(frame: box)
             made.wantsLayer = true
             if made.superview !== self { addSubview(made, positioned: .below, relativeTo: web) }
             made.addSubview(web)
             holder = made
         }
-        guard let holder else { web.frame = bounds; return }
+        guard let holder else {
+            web.frame = box
+            syncWebObscured()
+            return
+        }
         let o = transformOriginPoint
-        holder.frame = NSRect(x: o.x - (o.x - bounds.minX) * s.x, y: o.y - (o.y - bounds.minY) * s.y,
-                              width: bounds.width * s.x, height: bounds.height * s.y)
-        holder.bounds = NSRect(origin: .zero, size: bounds.size)
+        holder.frame = NSRect(x: o.x - (o.x - box.minX) * s.x, y: o.y - (o.y - box.minY) * s.y,
+                              width: box.width * s.x, height: box.height * s.y)
+        holder.bounds = NSRect(origin: .zero, size: box.size)
         web.frame = holder.bounds
+        syncWebObscured()
     }
 }
 #endif

@@ -148,7 +148,9 @@ app-wide, like CSS's `@font-face`.
 A `use` names one of three things:
 
 - a file of the app: `./parts.contract`, or `../lib/row.contract`, as long as
-  it stays inside the app's directory;
+  it stays inside the app's directory (or, when the entry is a symlink whose
+  real path lies outside it, inside either that directory or the directory the
+  entry's real file is in);
 - a built-in: `use Activity from "exact:motion"` is the one app-wide timeline
   for loading indicators, so every spinner keeps one rhythm;
 - a package: `use Card from "@acme/ui"` reads an installed package's
@@ -613,11 +615,13 @@ component Items
 The `refreshes items` clause asks `items` again when the reply lands. To show the
 save before then, the data module exports an `overlay` for `loadItems` (the [agent
 guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
-`then afterSave` runs a parameterless action in its own commit at the
-host's next clock advance, once for every answer that landed before it, so it
-reads the latest answer (the agent driver lands it at the end of the input
-that settled the answer). It does not run for a failure that brought no answer,
-and it must not send its own mutation. Do not use `then` as a general event queue.
+`then afterSave` runs an action in its own commit at the host's next clock
+advance. The agent driver runs it at the end of the input that settled the
+answer. The action may take one parameter of the mutation's answer type. It
+receives the last reply admitted before it runs, even if the slot has changed.
+A parameterless action can read the slot and is the form the web JS target
+supports. A failure without an answer runs no `then`. The action cannot send
+its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed
@@ -1024,15 +1028,18 @@ strings: `width="50%"`, `height="auto"`, `padding-top="env(safe-area-inset-top)"
 percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(15px,
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
-screen's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the one where the box is: inside a route, its bars included, so
-`margin-top="calc(-1 * var(--exact-safe-area-inset-top))"` takes a background up
-under the navigation bar (LLP 1123 D9). A route is cleared of its bars by itself, the
-clearance added to its padding unless that padding reads the inset; `-exact-safe-area`
-on the route turns it off per edge (D3, D4). Supported values
-are property-specific; this is not
-an unrestricted browser stylesheet. The compiler and kernel reject unsupported
-names or values. `line-height=1.5` is a ratio; `line-height="24px"` is fixed.
+document's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
+`-left`, `-start`, `-end`) is the part of the safe area that reaches the box on a native
+host (LLP 1123 D9). A route and any child whose border-box edge stays clear of the band
+read 0 there.
+`-exact-safe-area-ignore="container bottom"` lets the route or an edge box extend into the
+bottom band and read its depth (D3, D4). On Apple hosts
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` from inside the route. Other hosts use the fallback (D17). On native hosts
+a margin that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`).
+A browser resolves the inset by CSS inheritance. See the [safe-area recipe](recipes/safe-areas.md).
+The compiler and kernel check supported values for each property. `line-height=1.5` is a ratio
+and `line-height="24px"` is fixed.
 
 A reusable `style` contains literal style values:
 
@@ -1328,9 +1335,12 @@ column), sets image-to-title spacing. Leave it absent for the platform's
 spacing. Title-to-subtitle spacing stays the platform's. `align-items` and
 `justify-content` accept only `center`. `-exact-control-size` takes `mini`,
 `small`, `medium`, `large`; `-exact-corner-style` takes `dynamic`, `small`,
-`medium`, `large`, `capsule`. These are styleable rows for native buttons only,
-but a segmented control (a `tablist` or `radiogroup`) also takes
-`-exact-control-size`, which makes it the platform's segmented control of that size.
+`medium`, `large`, `capsule`. `-exact-corner-style` is for native buttons only;
+`-exact-control-size` also works on native `select` and single-line `input`
+controls on the web (directly or in a `control` part alongside `accent-color`;
+native bakes, terminal, and watchOS refuse it on `select` and `input` by name
+until their host mappings land) and on segmented controls (a `tablist` or
+`radiogroup`), while `textarea` and `appearance="none"` controls refuse it.
 With explicit `appearance="auto"`, `border-radius` sets a radius and wins over
 the named corner style. Under the default, a radius makes the button bare. `padding`
 and its longhands set content insets; leave them absent for the style's own.
@@ -1399,6 +1409,18 @@ section takes no `class`. Another colour is refused because the system draws the
 computed value is refused even when it comes to `"transparent"`, because whether a section
 has a card is fixed when the app is built. A section that gains and loses its card is two
 sections under `if`.
+
+On a plain horizontal `row` with no class, control, accessory, or other layout properties,
+literal `justify-content` (such as `"center"`) lays out its text and images in a full-width
+inner row, which appears in `tree` as an anonymous view. Write `color` on the row to set
+its inherited ink. A symbol in that box uses its authored font and inherits that ink unless
+it writes `color` or `-exact-symbol-rendering` (with `-exact-symbol-palette`
+for `palette`). A value text keeps the secondary label
+colour unless it writes its own. On iOS a title and value speak as one cell while the title
+has text. With an empty title, a named image stays available to VoiceOver unless it sets
+`aria-hidden=true`. A standard cell tints its leading symbol unless the image writes `color`.
+For controls, accessories, or conditional alignment, write an inner `row width="100%"` with
+its own `justify-content`.
 
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1
@@ -1559,7 +1581,10 @@ fields are strings; absent fields for another route are the empty string.
 the result to `nav`. `select` selects a tab by name. `top`, `stack`, and `depth`
 read the router; `params(nav, name)` lists one parameter across the stack, and
 `searchParam(entry, name)` reads an entry's query. Pushing the same URL already on
-top does not add a duplicate visit. The [router corpus](../contract/corpus/routes.contract)
+top does not add a duplicate visit. On the web, `go` outside a Back or Forward
+traversal adds a visit even for a URL already beneath on the stack so browser history
+records every link followed, while Back and Forward return to each entry's visit and
+`back` still pops; native hosts keep `go`'s pop. The [router corpus](../contract/corpus/routes.contract)
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,
@@ -1606,7 +1631,10 @@ component Clock
 ```
 
 `every(ms, action)` first fires one interval after its instance mounts, and
-`after(ms, action)` fires once, `ms` after that mount. Intervals are whole-number literals of at least 1.
+`after(ms, action)` fires once, `ms` after that mount. `every` and `mount` intervals are
+whole-number literals of at least 1; a gated or keyed `after(expr, action)` may compute its
+delay (a whole number from 1 to 4,294,967,295), read when the gate turns true or `key=`
+changes (`key=` is how the delay is read again).
 `every(frame, action)` runs once per presented frame without catching up missed
 frames. Each task body contains one schedule. A child at a bounded use owns the
 same forms for its instance's lifetime; each firing runs in that instance's frame.
@@ -1635,7 +1663,7 @@ The timer exists while `toast != ""` holds, as an `if` arm's nodes do, and a new
 `toastUntil` restarts it, as a new key makes a new `for` row: a replaced toast
 gets its whole five seconds. Nothing runs when the gate changes, and an idle task
 keeps no host awake. The action runs at the deadline exactly, so it clears the
-toast without testing the time again. Gates and keys read state, never `performanceNow()`
+toast without testing the time again. Gates, keys and computed delays read state, never `performanceNow()`
 (LLP 1092).
 
 `performanceNow()` reads milliseconds since this launch of the app on the runner's clock (it
@@ -1741,7 +1769,13 @@ Use `object-fit` for replaced media; distinguish text content from markup.
 (`text markup="markdown"`) renders on every host. The Markdown editor and
 `format()` run on the web, macOS and iOS; on Linux, Windows and Android a
 `textarea markup="markdown"` is a plain textarea of the source. Linux has no
-`iframe` or `video`.
+`video`. Windows shows an `iframe` in WebView2, a window above the app's own
+drawing: painted content that overlaps the frame is hidden behind it. Linux shows
+an `iframe` in the system's WPE WebKit 2.54 or later and draws its picture as part
+of the app's own paint, on every display and headless; where WPE WebKit is not
+installed (Debian testing and unstable package it; Debian 13 has 2.48, and Ubuntu
+and Fedora do not package it yet) the frame keeps its box and
+draws nothing, and the journal says why.
 
 A hyphenated tag can address the app's native module: the bake checks the tag
 against `app.json`'s `modules` list, and its unknown attributes pass to the

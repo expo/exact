@@ -14,7 +14,7 @@
 use super::*;
 use crate::generated::StyleProps;
 use crate::style::env::root_font_readers;
-use crate::style::relative::{LengthSpec, MEDIUM};
+use crate::style::relative::{LengthSpec, Relative, MEDIUM};
 use crate::StyleId;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -22,6 +22,8 @@ use std::collections::BinaryHeap;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Slots {
     pub(crate) all: crate::sorted::SlotSet,
+    /// Live slots whose style retains a viewport-relative `Translate` or `PressTranslate`.
+    pub(crate) translates: crate::sorted::SlotSet,
     pending: IdSet<u32>,
     // A sparse queue avoids scanning arena-sized bitsets for a small edit.
     queue: Vec<u32>,
@@ -30,18 +32,28 @@ pub(crate) struct Slots {
     pub(crate) restated: IdMap<NodeKey, StyleMask>,
 }
 
+/// Whether `relative` retains a viewport-relative `Translate` or `PressTranslate`.
+pub(crate) fn retains_viewport_translate(relative: &Relative) -> bool {
+    (relative.iter_specs()).any(|(_, spec)| matches!(spec, LengthSpec::Translate(_)))
+}
+
 impl Slots {
-    pub(crate) fn update(&mut self, slot: u32, relative: bool) {
-        if relative {
-            self.all.insert(slot);
-            self.invalidate(slot);
+    pub(crate) fn update(&mut self, slot: u32, relative: &Relative) {
+        if relative.is_empty() {
+            return self.forget(slot, None);
+        }
+        self.all.insert(slot);
+        self.invalidate(slot);
+        if retains_viewport_translate(relative) {
+            self.translates.insert(slot);
         } else {
-            self.forget(slot, None);
+            self.translates.remove(slot);
         }
     }
 
     pub(crate) fn forget(&mut self, slot: u32, key: Option<NodeKey>) {
         self.all.remove(slot);
+        self.translates.remove(slot);
         self.pending.remove(&slot);
         if let Some(key) = key {
             self.restated.remove(&key);
@@ -52,6 +64,20 @@ impl Slots {
         if self.all.contains(slot) && self.pending.insert(slot) {
             self.queue.push(slot);
         }
+    }
+
+    pub(crate) fn record_restated(&mut self, key: NodeKey, rows: StyleMask, live_count: usize) {
+        let allowed =
+            StyleMask::of(StyleId::Translate).union(StyleMask::of(StyleId::PressTranslate));
+        debug_assert!(!rows.is_empty() && rows.minus(allowed).is_empty());
+        self.restated
+            .entry(key)
+            .and_modify(|m| *m = m.union(rows))
+            .or_insert(rows);
+        debug_assert!(
+            self.restated.len() <= live_count,
+            "restated map must stay bounded by live nodes"
+        );
     }
 
     fn invalidate_all(&mut self) {
@@ -132,9 +158,13 @@ pub(crate) fn resolve(
 /// a bar item or the environment they read, and returns whether layout is
 /// owed. The root font size, display scale and Bold Text the host set wait
 /// for the next commit, whose receipt names the nodes they change.
-pub(crate) fn resolve_queued(arena: &mut NodeArena, layout: &mut dyn LayoutMirror) -> bool {
+pub(crate) fn resolve_queued(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+) -> bool {
     let mut receipt = CommitReceipt::default();
-    queued(arena, layout, &mut Vec::new(), &mut receipt, true);
+    queued(arena, layout, touched, &mut receipt, true);
     receipt.layout_invalidated
 }
 
@@ -168,9 +198,8 @@ fn host_facts(
                     || arena.neutral_alert(slot)
                     || arena.neutral_content_popover(slot)
                 {
-                    control_env_changed(arena, layout, slot);
+                    control_env_changed(arena, layout, slot, touched, receipt);
                     receipt.layout_invalidated = true;
-                    touched.push(arena.key(slot));
                 }
                 let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
                     && !arena
@@ -208,12 +237,12 @@ fn host_facts(
                 }
             }
             for (slot, rows) in readers {
-                style_changed(arena, layout, slot, rows, receipt);
+                style_changed(arena, layout, slot, rows, touched, receipt);
                 if let Some(node) = arena.taffy(slot) {
                     layout.mark_dirty(node);
                 }
                 touched.push(arena.key(slot));
-                crate::kernel::owner::resolved_again(arena, layout, slot, rows, touched, receipt);
+                propagate_inherited(arena, layout, slot, rows, touched, receipt);
             }
         }
     }
@@ -241,7 +270,7 @@ fn host_facts(
                 .union(StyleMask::of(StyleId::BorderWidthBottom))
                 .union(StyleMask::of(StyleId::BorderWidthLeft));
             for slot in slots {
-                style_changed(arena, layout, slot, rows, receipt);
+                style_changed(arena, layout, slot, rows, touched, receipt);
                 touched.push(arena.key(slot));
             }
         }
@@ -333,13 +362,15 @@ fn queued(
         if next.mask.has(StyleId::FontSize) {
             font = next.font_size;
         }
+        let mut tr_env = None;
         for (id, spec) in relative {
             if id == StyleId::FontSize {
                 continue;
             }
             let row_changed = match spec {
                 LengthSpec::Translate(_) => {
-                    let v = spec.vec2(&env).expect("Translate resolves to Vec2");
+                    let tenv = tr_env.get_or_insert_with(|| arena.translate_env());
+                    let v = spec.vec2(tenv).expect("Translate resolves to Vec2");
                     next.set_resolved_vec2(id, v)
                 }
                 _ => {
@@ -364,20 +395,11 @@ fn queued(
                 StyleMask::of(StyleId::Translate).union(StyleMask::of(StyleId::PressTranslate)),
             );
             if !translate_rows.is_empty() {
-                let key = arena.key(slot);
-                arena
-                    .relative
-                    .restated
-                    .entry(key)
-                    .and_modify(|m| *m = m.union(translate_rows))
-                    .or_insert(translate_rows);
-                debug_assert!(
-                    arena.relative.restated.len() <= arena.live_count(),
-                    "restated map must stay bounded by live nodes"
-                );
+                let (key, live) = (arena.key(slot), arena.live_count());
+                arena.relative.record_restated(key, translate_rows, live);
             }
         }
-        style_changed(arena, layout, slot, changed, receipt);
+        style_changed(arena, layout, slot, changed, touched, receipt);
         touched.push(arena.key(slot));
         propagate_inherited(arena, layout, slot, changed, touched, receipt);
         crate::kernel::owner::after_style(arena, layout, slot, before, touched, receipt);

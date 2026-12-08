@@ -1,5 +1,6 @@
 //! Native Windows carrier over the shared native Contract/game presenter.
-//! A native executable and lazily loaded GPU DLL; no browser or dev server.
+//! A native executable with two DLLs it loads when first needed, the GPU
+//! module and an iframe's web view (`web.rs`); no dev server.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -60,6 +61,8 @@ mod touch;
 mod tray;
 #[cfg(windows)]
 mod url;
+#[cfg(windows)]
+mod web;
 #[cfg(any(windows, test))]
 mod wheel;
 #[cfg(windows)]
@@ -67,6 +70,9 @@ mod window;
 #[cfg(all(test, not(windows)))]
 #[path = "window/agent.rs"]
 mod window_agent;
+#[cfg(all(test, not(windows)))]
+#[path = "window/wake.rs"]
+mod window_wake;
 
 #[cfg(windows)]
 fn shell_path(path: &std::path::Path) -> windows::core::Result<windows::core::HSTRING> {

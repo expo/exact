@@ -37,6 +37,13 @@ pub(super) fn editor_input_with<D: DataSource + 'static>(
         }
         let consumed = editor(message);
         handled.set(handled.get() || consumed);
+        if consumed {
+            if let Some(app) = owner.get().and_then(Weak::upgrade) {
+                if let Ok(app) = app.try_borrow() {
+                    app.ask_for_overdue_results();
+                }
+            }
+        }
         consumed
     })
 }
@@ -68,6 +75,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         let _span = crate::probe::Span::new("user event", 0);
         if self.ended {
             return;
+        }
+        if let crate::accessibility::Event::RevealSettled(generation) = event {
+            crate::clipboard::settle_reveal_generation(generation);
         }
         if !matches!(event, crate::accessibility::Event::ModalWake) {
             self.flush_wheel_and_sync();
@@ -129,9 +139,19 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active());
             return;
         }
-        if matches!(event, crate::accessibility::Event::ModalWake) {
+        // A native modal loop's frame comes from its timer, whose `WM_TIMER`
+        // Windows retrieves after every posted message. A run of worker
+        // wakes forwarded to winit (`wake.rs`) would hold it off, so a wake
+        // past the timer's deadline does what the timer would.
+        let modal_due =
+            matches!(event, crate::accessibility::Event::Wake) && self.modal.due(Instant::now());
+        if modal_due || matches!(event, crate::accessibility::Event::ModalWake) {
             if counters::enabled() {
-                self.service_causes |= counters::TIMER;
+                self.service_causes |= if modal_due {
+                    counters::WORKER
+                } else {
+                    counters::TIMER
+                };
             }
             if self.wheel.waiting() && self.reconcile_wheel_wait(events, None) {
                 self.serve::<DEVELOPMENT>(events, false);
@@ -156,7 +176,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active() && !modal_served);
             return;
         }
-        // Service executor, image, tray, appearance and hatch wakes before the next input.
+        // Service a wake before the next input. A worker's result comes here
+        // only from a native modal loop, which sends no `AboutToWait`.
         if matches!(event, crate::accessibility::Event::Wake) && counters::enabled() {
             self.service_causes |= counters::WORKER;
         }
@@ -499,14 +520,72 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
     }
 
-    /// Once the app starts to end, its timers and commands can no longer run.
+    /// A service turn, whichever way it ends, then the web views
+    /// ([`Self::reconcile_web`]).
     pub(super) fn serve<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        before_sleep: bool,
+    ) {
+        self.serve_turn::<DEVELOPMENT>(events, before_sleep);
+        self.reconcile_web();
+        self.wakes.served(Instant::now());
+    }
+
+    /// Worker results wait for the turn before the loop waits (`wake.rs`).
+    /// Input that arrives faster than it is handled holds that turn off, so
+    /// input serves them once no turn has ended for a frame period. A wheel
+    /// run waiting for its frame is delivered by that turn, at most once a
+    /// frame period. Returns whether the app ended.
+    pub(super) fn serve_overdue<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+    ) -> bool {
+        if self.wakes.overdue(Instant::now()) {
+            self.serve::<DEVELOPMENT>(events, false);
+        }
+        self.ended
+    }
+
+    /// The iframes' web views follow what the presenter commits, which it
+    /// does outside a paint too: in window events (input), service events
+    /// (timers, worker and image wakes, the agent's operations), a turn's
+    /// commands, idle work and presentation acknowledgements, and the paint.
+    /// The invariant: after anything that can commit a change to the tree or
+    /// a node's props, and before the loop sleeps, the web views match the
+    /// tree (which frames exist and what each shows), are hidden while the
+    /// window cannot be seen, and only then take the app's posts. It holds
+    /// because this runs at the end of every service turn (`serve`, also
+    /// inside native modal loops, where winit sends no `AboutToWait`) and at
+    /// the end of `about_to_wait`, which winit's loop calls whenever its
+    /// queue empties, after every event of any kind, before it blocks.
+    /// What this does can commit in turn (a web view's event, a refused
+    /// partition): it follows such commits itself, and when the tree still
+    /// moved it wakes the loop for another turn, whose work and schedule
+    /// follow from it. Only placement waits for a paint (`sync`).
+    pub(super) fn reconcile_web(&mut self) {
+        let seen = !self.unseen();
+        let Some(p) = &mut self.presenter else { return };
+        if self.web.reconcile(p, seen, self.scale, self.ended) {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            let _ = self.proxy.send_event(crate::accessibility::Event::Wake);
+        }
+    }
+
+    /// Once the app starts to end, its timers and commands can no longer run.
+    fn serve_turn<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         before_sleep: bool,
     ) {
         if self.ended {
             return;
+        }
+        // A result published from here on posts another wake.
+        if self.wakes.drain() && counters::enabled() {
+            self.service_causes |= counters::WORKER;
         }
         self.flush_wheel_and_sync();
         self.drain_cancels();
@@ -711,6 +790,20 @@ impl<D: DataSource> App<D> {
     pub(super) fn flush_wheel_and_sync(&mut self) {
         self.flush_wheel();
         self.sync_wheel_input();
+    }
+
+    /// Input the windowless editor takes never reaches `window_event`, which
+    /// serves overdue results (`serve_overdue`). So the editor's hook asks
+    /// for that turn as a winit user event, which Windows retrieves ahead of
+    /// input. A request counts as a turn for `Wakes::overdue`, so a refused
+    /// post is asked again a frame period later, not at every message.
+    fn ask_for_overdue_results(&self) {
+        let now = Instant::now();
+        if self.wakes.overdue(now) {
+            self.wakes.served(now);
+            // Only a closed loop refuses, and it has no turn to ask for.
+            let _ = self.proxy.send_event(Event::Wake);
+        }
     }
 
     fn deliver_wheel(&mut self, run: Run) {

@@ -1,5 +1,6 @@
 //! Lowering's refusals.
 
+use crate::media_rules::{AUTHORED_VALUE_DETAIL, CLASS_VALUE_DETAIL};
 use contract_syntax::Span;
 
 /// A typed rejection.
@@ -57,25 +58,27 @@ impl<S: Eq + std::hash::Hash> DistinctSet<S> {
 
 type SiteKey = (&'static str, u32, u32, u32);
 
-fn site_key(error: &LowerError) -> SiteKey {
-    (
-        error.id,
-        error.span.source_id,
-        error.span.line,
-        error.span.col,
-    )
-}
-
-/// Deduplicates [`LowerError`]s by displayed `(id, file, line, column, message)`
-/// without allocating a key string on duplicate hits.
+/// Deduplicates displayed refusals in first-occurrence order.
 #[derive(Default)]
 pub(crate) struct ShownSet(DistinctSet<SiteKey>);
 
 impl ShownSet {
     pub(crate) fn admit(&mut self, error: &LowerError) -> bool {
-        crate::theme::with_shown_message(&error.message, |message| {
-            self.0.admit(site_key(error), message)
-        })
+        crate::theme::with_shown_message(&error.message, |message| self.admit_shown(error, message))
+    }
+
+    fn admit_shown(&mut self, error: &LowerError, message: &str) -> bool {
+        // Different class expansions can refuse the same property and query at one style row.
+        let (id, detail) = match error.id {
+            "lower-media-class" => ("lower-media-value", CLASS_VALUE_DETAIL),
+            "lower-media-value" => ("lower-media-value", AUTHORED_VALUE_DETAIL),
+            id => (id, ""),
+        };
+        let key = message
+            .strip_suffix(detail)
+            .expect("refusal has its detail");
+        let span = error.span;
+        self.0.admit((id, span.source_id, span.line, span.col), key)
     }
 
     fn len(&self) -> usize {
@@ -93,11 +96,11 @@ pub(crate) fn shown_distinct(
     if limit == 0 {
         return Vec::new();
     }
-    let mut seen = DistinctSet::default();
+    let mut seen = ShownSet::default();
     let mut out = Vec::with_capacity(errors.len().min(limit));
     for mut error in errors {
         rewrite(&mut error.message);
-        if seen.admit(site_key(&error), &error.message) {
+        if seen.admit_shown(&error, &error.message) {
             out.push(error);
             if out.len() >= limit {
                 break;
@@ -184,6 +187,57 @@ pub(crate) fn err<T>(
         message: message.into(),
         span,
     })
+}
+
+/// Map a plan validation failure at the end of lowering to its diagnostic.
+/// Over-limit counts take `lower-plan-too-large` with actionable advice; any
+/// other failure stays `lower-invalid-plan`.
+pub(crate) fn plan_error(error: exact_plan::PlanError, span: Span) -> LowerError {
+    match &error {
+        exact_plan::PlanError::BadCount { table, count }
+            if *count > exact_plan::bytes::MAX_COUNT =>
+        {
+            LowerError {
+                id: "lower-plan-too-large",
+                message: format!("{error}. {}", plan_too_large_advice(table)),
+                span,
+            }
+        }
+        _ => LowerError {
+            id: "lower-invalid-plan",
+            message: error.to_string(),
+            span,
+        },
+    }
+}
+
+fn plan_too_large_advice(table: &str) -> &'static str {
+    match table {
+        "code" => {
+            "Each use of a component expands its view expressions into the plan's code pool; split the app (or gallery) into smaller entries, or reduce how many places expand the largest components and `fn` calls"
+        }
+        "data" => {
+            "Split the app into smaller entries, or move large static data out of compiled plan values"
+        }
+        "member_name" => {
+            "Expanding a component qualifies each member name with its instance namespace; shorten that declaration's name"
+        }
+        "declaration_name" => {
+            "Shorten that declaration's name so it stays under the plan format's limit"
+        }
+        "string" => {
+            "Shorten the string literal or load large text from a data source or asset instead of embedding it in the plan"
+        }
+        "strings" | "member_names" => {
+            "Each use of a component expands its members' names; split the app (or gallery) into smaller entries, or reduce how many places expand the largest components"
+        }
+        _ if table.starts_with("header.") => {
+            "Shorten this header value so it stays under the plan format's limit"
+        }
+        _ => {
+            "Each use of a component expands its nodes, bindings and members into the plan; split the app (or gallery) into smaller entries, or reduce how many places expand the largest components"
+        }
+    }
 }
 
 #[cfg(test)]
@@ -416,5 +470,150 @@ mod tests {
             );
             assert_eq!(actual, expected, "case {case}");
         }
+    }
+
+    #[test]
+    fn plan_error_maps_over_limit_counts_to_lower_plan_too_large() {
+        use exact_plan::{bytes::MAX_COUNT, PlanError};
+        let span = Span {
+            source_id: 0,
+            line: 1,
+            col: 1,
+            end_col: 10,
+        };
+
+        let member = plan_error(
+            PlanError::BadCount {
+                table: "member_names",
+                count: MAX_COUNT + 37,
+            },
+            span,
+        );
+        assert_eq!(member.id, "lower-plan-too-large");
+        assert_eq!(member.span, span);
+        assert!(member.message.contains("expanded member names"), "{member}");
+        assert!(member.message.contains("67,108,901"), "{member}");
+        assert!(member.message.contains("67,108,864"), "{member}");
+        assert!(member.message.contains("MAX_COUNT"), "{member}");
+        assert!(member.message.contains("split the app"), "{member}");
+
+        let code = plan_error(
+            PlanError::BadCount {
+                table: "code",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(code.id, "lower-plan-too-large");
+        assert!(code.message.contains("code pool"), "{code}");
+        assert!(code.message.contains("67,108,865"), "{code}");
+        assert!(code.message.contains("`fn` calls"), "{code}");
+
+        let data = plan_error(
+            PlanError::BadCount {
+                table: "data",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(data.id, "lower-plan-too-large");
+        assert!(data.message.contains("data pool"), "{data}");
+
+        let member_name = plan_error(
+            PlanError::BadCount {
+                table: "member_name",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(member_name.id, "lower-plan-too-large");
+        assert!(
+            member_name.message.contains("generated member name"),
+            "{member_name}"
+        );
+        assert!(
+            member_name
+                .message
+                .contains("shorten that declaration's name"),
+            "{member_name}"
+        );
+
+        let decl_name = plan_error(
+            PlanError::BadCount {
+                table: "declaration_name",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(decl_name.id, "lower-plan-too-large");
+        assert!(
+            decl_name.message.contains("declaration name"),
+            "{decl_name}"
+        );
+        assert!(
+            decl_name
+                .message
+                .contains("Shorten that declaration's name"),
+            "{decl_name}"
+        );
+
+        let string = plan_error(
+            PlanError::BadCount {
+                table: "string",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(string.id, "lower-plan-too-large");
+        assert!(
+            string.message.contains("Shorten the string literal"),
+            "{string}"
+        );
+
+        let table = plan_error(
+            PlanError::BadCount {
+                table: "nodes",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(table.id, "lower-plan-too-large");
+        assert!(table.message.contains("`nodes` table"), "{table}");
+
+        let header = plan_error(
+            PlanError::BadCount {
+                table: "header.app_id",
+                count: MAX_COUNT + 1,
+            },
+            span,
+        );
+        assert_eq!(header.id, "lower-plan-too-large");
+        assert!(header.message.contains("`app_id` field"), "{header}");
+
+        // A count within MAX_COUNT (wire shortfall) and non-BadCount errors stay lower-invalid-plan.
+        let truncated = plan_error(
+            PlanError::BadCount {
+                table: "strings",
+                count: 100,
+            },
+            span,
+        );
+        assert_eq!(truncated.id, "lower-invalid-plan");
+        assert!(
+            truncated
+                .message
+                .contains("exceeding the remaining input bytes"),
+            "{truncated}"
+        );
+
+        let other = plan_error(
+            PlanError::SiteTooDeep {
+                table: "nodes",
+                row: 256,
+            },
+            span,
+        );
+        assert_eq!(other.id, "lower-invalid-plan");
+        assert!(other.message.contains("SiteTooDeep"), "{other}");
     }
 }

@@ -126,6 +126,9 @@ extension NavigationHost {
         }
         if list.cssVisibilityHidden || list.alpha < 1 { return nil }
         let members = list.container.subviews.compactMap { $0 as? NodeView }.filter { $0.style["display"]?.string != "none" }
+        // One that hears a drag or springs stays the page's: a scope bar or subtitle segments reach no single tab (LLP 1094.002 D5)
+        let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+        guard ([list] + members).allSatisfy({ $0.handlers.isDisjoint(with: dragEvents) && $0.props["springload"] == nil }) else { return nil }
         guard (2...5).contains(members.count), members.filter({ $0.props["accessibilitySelected"] == "true" }).count == 1,
               members.allSatisfy({ tab in
                   guard tab.isButton, tab.props["accessibilityRole"] == "tab", tab.handlers.contains("press"), !tab.handlers.contains("contextmenu"), !tab.disabled, !tab.ariaUnavailable,
@@ -329,6 +332,8 @@ struct SearchLayout: Equatable {
     var width: UIUserInterfaceSizeClass
     /// Whether a vertical bar holds the bar's items (`RouteController.inVerticalBar`).
     var verticalBar: Bool
+    /// Whether the route is a split's sidebar (`NavigationHost.showsAsSidebar`).
+    var sidebar: Bool
 }
 
 private var subtitleSegmentsKey: UInt8 = 0
@@ -364,17 +369,19 @@ extension RouteController {
         if host?.presenter.session?.view?.window?.windowScene?.activationState == .background, let held = foregroundSearchLayout {
             return held
         }
-        let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar)
+        let sidebar = host?.showsAsSidebar(node) == true
+        let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar, sidebar: sidebar)
         foregroundSearchLayout = now
         return now
     }
     /// Whether a search's filter can be its scope bar (LLP 1134, amended 2026-11-25). Not at regular width where UIKit
     /// sets the field in the bar's row, as on an open iPhone Duo: it draws no scope bar there. Nor under a vertical
-    /// bar (an iPhone Duo, open or closed): a scope bar shown at rest counts in no bar height there, so the list lay
-    /// under it after a fold, and as the field collapsed on a scroll it hung over the rows with nothing behind it.
+    /// bar (an iPhone Duo, open or closed) or in a split's sidebar: a scope bar shown at rest counts in no bar height
+    /// there, so the list lay under it, the search field stayed partly open on scroll, and the scope bar hung over the
+    /// rows outside the bar's background and border.
     var scopeBarFits: Bool {
         let layout = searchLayout
-        return !(layout.placement != .stacked && layout.width == .regular) && !layout.verticalBar
+        return !(layout.placement != .stacked && layout.width == .regular) && !layout.verticalBar && !layout.sidebar
     }
     /// Whether UIKit sets a large title in one row with the bar's items: at regular width, and under a vertical bar.
     /// A filter under the title is a bar item there (LLP 1135, amended 2026-11-25).

@@ -75,6 +75,56 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// The safe-area insets (top, right, bottom, left; points) that
+    /// `env(safe-area-inset-*)` and the session band resolve to, laid out again
+    /// when a node reads them. Whether anything changed.
+    pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
+        let before = self.runner.kernel().env();
+        let before_band = self.runner.kernel().session_band();
+        let band = [top, right, bottom, left];
+        let env = before.with_insets(top, right, bottom, left);
+        let mut restyled = self
+            .runner
+            .kernel_mut()
+            .set_env(env)
+            .map_err(|e| format!("safe area: {e:?}"))?;
+        restyled |= self
+            .runner
+            .kernel_mut()
+            .set_session_band(band)
+            .map_err(|e| {
+                let _ = self.runner.kernel_mut().set_env(before.clone());
+                format!("safe area: {e:?}")
+            })?;
+        if band != [before.top, before.right, before.bottom, before.left] || band != before_band {
+            self.safe_area.owner_snapshot = None;
+            if self.navigation.bars.room.is_some() {
+                restyled |= self.project_bars();
+            }
+        }
+        match self
+            .runner
+            .refresh_geometry()
+            .map_err(|e| format!("safe area: {e:?}"))?
+        {
+            Some(receipt) => {
+                self.presence.unauthored |= restyled;
+                match self.commit(
+                    &[Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }],
+                    None,
+                ) {
+                    Some(error) => Err(error),
+                    None => Ok(true),
+                }
+            }
+            None if restyled => self.layout_unauthored().map(|_| true),
+            None => Ok(false),
+        }
+    }
+
     /// What a window's change brings at once, each part when given: the
     /// viewport, the safe-area insets `env(safe-area-inset-*)` resolves to
     /// and the software keyboard's overlap, answered to `exactViewport()`'s
@@ -97,21 +147,23 @@ impl<D: DataSource> Host<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: Option<[f32; 4]>,
-        root_local: Option<[f32; 4]>,
+        session_band: Option<[f32; 4]>,
         bar_safe: Option<([f32; 4], bool)>,
         keyboard: Option<f32>,
         segments: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
     ) -> Result<bool, String> {
         let before = self.runner.kernel().env();
+        let before_session_band = self.runner.kernel().session_band();
         let mut restyled = false;
         if let Some([top, right, bottom, left]) = insets {
             let env = before.with_insets(top, right, bottom, left);
             restyled =
                 (self.runner.kernel_mut().set_env(env)).map_err(|e| format!("safe area: {e:?}"))?;
+            let band = session_band.unwrap_or([top, right, bottom, left]);
             restyled |= self
                 .runner
                 .kernel_mut()
-                .set_root_local_insets(root_local)
+                .set_session_band(band)
                 .map_err(|e| {
                     let _ = self.runner.kernel_mut().set_env(before.clone());
                     format!("safe area: {e:?}")
@@ -152,7 +204,7 @@ impl<D: DataSource> Host<D> {
                     self.runner.kernel_mut().set_env(before.clone()).ok();
                     self.runner
                         .kernel_mut()
-                        .set_root_local_insets(before.root_local)
+                        .set_session_band(before_session_band)
                         .ok();
                     (
                         self.navigation.bars.window_safe,
@@ -163,17 +215,16 @@ impl<D: DataSource> Host<D> {
             }
         }
         let told = size.map(|(w, h)| (f64::from(w), f64::from(h)));
-        let receipt = match self
-            .runner
-            .set_view(told, keyboard.map(f64::from), fold, None)
-        {
+        let receipt = match self.commit_viewport_basis(size, |r| {
+            r.set_view(told, keyboard.map(f64::from), fold, None, None)
+        }) {
             Ok(receipt) => receipt,
             Err(e) => {
                 let _ = self.runner.kernel_mut().set_env(before.clone());
                 let _ = self
                     .runner
                     .kernel_mut()
-                    .set_root_local_insets(before.root_local);
+                    .set_session_band(before_session_band);
                 let _ = self.runner.kernel_mut().set_segments(
                     before.cols,
                     before.rows,
@@ -195,7 +246,7 @@ impl<D: DataSource> Host<D> {
         }
         if size.is_some()
             || insets.is_some()
-            || root_local.is_some()
+            || session_band.is_some()
             || bar_safe.is_some()
             || keyboard.is_some()
             || fold.is_some()
@@ -241,6 +292,9 @@ impl<D: DataSource> Host<D> {
                 }
             }
             self.observe_layout();
+            if self.restated_motion {
+                self.present();
+            }
             return laid_out.map_or(Ok(true), Err);
         }
         match restyled {
@@ -273,12 +327,16 @@ impl<D: DataSource> Host<D> {
                 return Some(format!("title bar: {error:?}"));
             }
         }
-        let receipt = self.runner.set_view(
-            Some((f64::from(width), f64::from(height))),
-            None,
-            None,
-            Some((mode, scale)),
-        );
+        let size = (scale.is_finite() && scale > 0.0).then_some((width, height));
+        let receipt = self.commit_viewport_basis(size, |r| {
+            r.set_view(
+                Some((f64::from(width), f64::from(height))),
+                None,
+                None,
+                Some((mode, scale)),
+                None,
+            )
+        });
         if receipt.is_err() && before != area {
             let kernel = self.runner.kernel_mut();
             kernel
@@ -287,6 +345,38 @@ impl<D: DataSource> Host<D> {
             let _ = self.layout_unauthored();
         }
         self.fit_viewport(width, height, receipt)
+    }
+
+    pub(super) fn commit_viewport_basis<R, E>(
+        &mut self,
+        size: Option<(f32, f32)>,
+        commit: impl FnOnce(&mut Runner<D>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let before = self.runner.kernel().viewport_basis();
+        let had_restated = !self.runner.kernel().restated_is_empty();
+        let next = size.filter(|&(w, h)| {
+            w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && before != (w, h)
+        });
+        if let Some((w, h)) = next {
+            let owed = self
+                .runner
+                .kernel_mut()
+                .set_viewport_basis(w, h)
+                .expect("finite positive viewport basis is valid");
+            debug_assert!(!owed, "set_viewport_basis must not owe layout");
+        }
+        let out = commit(&mut self.runner);
+        if out.is_err() && next.is_some() {
+            let k = self.runner.kernel_mut();
+            let owed = k
+                .set_viewport_basis(before.0, before.1)
+                .expect("the previous viewport basis was valid");
+            debug_assert!(!owed, "set_viewport_basis rollback must not owe layout");
+            if !had_restated {
+                let _ = k.take_restated();
+            }
+        }
+        out
     }
 
     pub(super) fn fit_viewport(
@@ -314,6 +404,9 @@ impl<D: DataSource> Host<D> {
         }
         let error = self.layout().err();
         self.observe_layout();
+        if self.restated_motion {
+            self.present();
+        }
         error
     }
 

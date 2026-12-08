@@ -327,11 +327,11 @@ chromeTest('scroll document automatically locks behind modal dialogs, modal shee
 component App
   state drawerOpen = false
 
-  action openDialog
-    showModal("dlg")
+  action openDialog(id: string)
+    showModal(id)
 
-  action closeDialog
-    close("dlg")
+  action closeDialog(id: string)
+    close(id)
 
   action openSheet
     nav = push(nav, path("sheet"))
@@ -352,15 +352,15 @@ component App
           column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column"
             column inert=drawerOpen flex=1 min-height=0 display="flex" flex-direction="column" testId="page-wrap"
               row height=48 gap=8 position="sticky" top=0 z-index=2
-                button "Dialog" press=openDialog testId="open-dialog"
+                button "Dialog" press=openDialog(\`dlg-\${e.id}\`) testId="open-dialog"
                 button "Sheet" press=openSheet testId="open-sheet"
                 button "Drawer" press=toggleDrawer testId="open-drawer"
               scroll document flex=1 min-height=0 testId="home-scroll"
                 column height=3200
-            dialog id="dlg" width=300 height=280 display="flex" flex-direction="column" testId="dlg"
+            dialog id=\`dlg-\${e.id}\` width=300 height=280 display="flex" flex-direction="column" testId="dlg"
               row height=44 testId="dlg-header"
                 text "Modal title"
-                button "Close" press=closeDialog testId="close-dialog"
+                button "Close" press=closeDialog(\`dlg-\${e.id}\`) testId="close-dialog"
               scroll flex=1 min-height=0 testId="dlg-scroll"
                 column height=1000
             if drawerOpen
@@ -594,6 +594,93 @@ chromeTest('a page with no routes marks its scroll document and follows a bound 
       await marked(false);
       await page.click('[data-testid="toggle"]');
       await marked(true);
+    } finally {
+      await browser.close();
+      await server.stop();
+    }
+  }, {}, {}, 'js');
+}, 120000);
+
+// #2785 item 6: `scrollBy(x, y)` scrolls the document viewport, clamps at both ends,
+// accepts zero travel with no refusal, and leaves scrollable children put.
+chromeTest('scrollBy(x, y) scrolls the document, clamps, and leaves inner scrollers put', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+    short "/short" render=build activate=idle
+
+component App
+  action down
+    scrollBy(0, 200)
+  action toEnd
+    scrollBy(0, 99999)
+  action toStart
+    scrollBy(0, -99999)
+  action childDown
+    scrollBy("child", 0, 80)
+  action openShort
+    nav = push(nav, path("short"))
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav).slice(-1) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\`
+            button "Down" press=down testId="down"
+            button "End" press=toEnd testId="end"
+            button "Start" press=toStart testId="start"
+            button "Child" press=childDown testId="child-down"
+            button "Short" press=openShort testId="open-short"
+            scroll id="child" testId="child" height=100
+              column height=500
+                text "inner"
+            column height=2000
+              text "spacer"
+        if e.name == "short"
+          column navigationKey=\`\${e.id}\`
+            button "Down" press=down testId="short-down"
+            button "Back" press=back testId="short-back"
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = await serve(dist), browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 400, height: 600 } });
+      const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const scroll = () => page.evaluate(() => ({
+        y: Math.round(window.scrollY),
+        max: Math.round(document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight),
+        child: Math.round(document.getElementById('child')?.scrollTop ?? -1),
+      }));
+
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+
+      // 1. Page moves by the amount while a scrollable child's offset stays put; 3-arg moves child only.
+      await page.getByTestId('child-down').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 0, child: 80 });
+      await page.getByTestId('down').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 200, child: 80 });
+
+      // 2. Clamped at both ends.
+      await page.getByTestId('end').evaluate(button => button.click());
+      await settle();
+      const atEnd = await scroll();
+      expect(atEnd.y).toBe(atEnd.max);
+      expect(atEnd.max).toBeGreaterThan(1000);
+      await page.getByTestId('start').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 0, child: 80 });
+
+      // 3. Zero travel moves zero with no refusal.
+      await page.click('[data-testid="open-short"]');
+      await page.waitForFunction(() => location.pathname === '/short', null, { timeout: 5000 });
+      await settle();
+      const beforeJournal = await page.evaluate(() => globalThis.exact.journal.length);
+      await page.click('[data-testid="short-down"]');
+      await settle();
+      expect(await page.evaluate(n => [Math.round(window.scrollY), globalThis.exact.journal.slice(n).filter(l => l.includes('refused'))], beforeJournal)).toEqual([0, []]);
     } finally {
       await browser.close();
       await server.stop();

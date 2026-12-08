@@ -43,6 +43,7 @@ pub(super) struct Open {
 #[derive(PartialEq)]
 struct Inputs {
     epoch: u64,
+    document_direction: exact_kernel::Direction,
     env: exact_kernel::Env,
     frame: exact_kernel::Frame,
     viewport: (f32, f32),
@@ -138,6 +139,39 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn top_inert(&self, id: ViewId) -> bool {
         self.shape_surface_open() || !self.alert_allows(id)
     }
+    /// Whether an alert or modal dialog is open, in the window slot or page.
+    pub(super) fn alert_or_modal_open(&self) -> bool {
+        let slot = self.top.open.as_ref();
+        self.alert_inert() || slot.is_some_and(|o| o.kind == top::SurfaceKind::Alert || o.modal)
+    }
+    /// Dialog or popover with a written background surface (LLP 1035.001 D11, #1020, #3179).
+    pub(super) fn painted_surface(&self, id: Option<ViewId>, modal: bool) -> bool {
+        use exact_kernel::StyleId::{BackgroundColor, BackgroundImage};
+        id.and_then(|id| self.host.kernel().node(id))
+            .is_some_and(|n| {
+                let s = n.style.written;
+                (modal || n.props.str(PropId::Popover).is_some())
+                    && (s.has(BackgroundColor) || s.has(BackgroundImage))
+            })
+    }
+    /// Menu-roled popovers may mount rows on their opening `toggle` (#1877).
+    pub(super) fn menu_role(&self, id: Option<ViewId>) -> bool {
+        id.and_then(|id| self.host.kernel().node(id))
+            .and_then(|n| n.props.str(PropId::AccessibilityRole))
+            .is_some_and(|r| matches!(r, "menu" | "listbox"))
+    }
+    /// Refuse a painted non-menu popover when an alert or modal dialog blocks it.
+    pub(super) fn block_painted(&mut self, id: Option<ViewId>, name: &str, was: bool) -> bool {
+        let modal_open = was || self.alert_or_modal_open();
+        let windowed = self.has_windows() && !self.desktop_overlays();
+        if !modal_open || !windowed || !self.painted_surface(id, false) {
+            return false;
+        }
+        self.host.log(format!(
+            "popover \"{name}\" refused: an alert or a modal dialog is open"
+        ));
+        true
+    }
     pub(super) fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
         let mut at = self.host.kernel().node(id);
         while let Some(node) = at {
@@ -217,9 +251,13 @@ impl<D: DataSource> Presenter<D> {
         else {
             if !modal && self.neutral_alerts() {
                 self.host.log(crate::navigation::POPOVER_UNSUPPORTED);
-            } else {
+            } else if modal {
                 self.host.log(format!(
                     "showModal {name:?} refused: no available dialog has that id"
+                ));
+            } else {
+                self.host.log(format!(
+                    "popover {name:?} refused: no available popover has that id"
                 ));
             }
             return false;
@@ -490,6 +528,10 @@ impl<D: DataSource> Presenter<D> {
         self.back_changed();
     }
     pub(super) fn alert_close_request(&mut self, now: f64) -> bool {
+        self.defer_role_recovery(|p| p.alert_close_request_inner(now))
+    }
+
+    fn alert_close_request_inner(&mut self, now: f64) -> bool {
         let Some(open) = self.dismissible_alert() else {
             return false;
         };
@@ -617,10 +659,11 @@ impl<D: DataSource> Presenter<D> {
         self.host.layout()?;
         let placement = if let Some(anchor) = anchor {
             let k = self.host.kernel();
+            // The placement reads its margins as physical.
             let style = k
                 .node(id)
                 .ok_or("popover removed during layout")?
-                .computed_style(exact_kernel::StyleMask::INHERITED);
+                .placed_style(exact_kernel::StyleMask::INHERITED);
             let env = k.env_of(id);
             let frame = k.node(id).unwrap().frame;
             let scroll = self
@@ -638,6 +681,7 @@ impl<D: DataSource> Presenter<D> {
                     origin: top::area::origin(
                         &style,
                         &env,
+                        k.document_direction(),
                         anchor,
                         (frame.width, frame.height),
                         self.viewport,
@@ -649,6 +693,7 @@ impl<D: DataSource> Presenter<D> {
                 top::area::place(
                     &style,
                     &env,
+                    k.document_direction(),
                     anchor,
                     self.viewport,
                     scroll,
@@ -807,6 +852,7 @@ impl<D: DataSource> Presenter<D> {
         let k = self.host.kernel();
         Some(Inputs {
             epoch: k.epoch(),
+            document_direction: k.document_direction(),
             env: k.env_of(id),
             frame: k.node(id)?.frame,
             viewport: self.viewport,
@@ -1131,7 +1177,8 @@ impl<D: DataSource> Presenter<D> {
         let Some(open) = self.active_alert() else {
             return serde_json::Value::Null;
         };
-        let Some(id) = self.host.kernel().node_by_key(open.key).map(|n| n.id) else {
+        let k = self.host.kernel();
+        let Some(id) = k.node_by_key(open.key).map(|n| n.id) else {
             return serde_json::Value::Null;
         };
         let title = open
@@ -1144,7 +1191,23 @@ impl<D: DataSource> Presenter<D> {
             .filter(|b| self.open_holds_key(open.key, b.id))
             .map(|b| serde_json::json!({"id":b.id,"rect":b.rect}))
             .collect();
-        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows})
+        // Every painted surface open, as `access_tree` walks them: a modal one alone, else each in order.
+        let entry = |kind: &str, node: ViewId, serial: u32, modal: bool| serde_json::json!({"kind": kind, "modal": modal, "node": node, "serial": serial});
+        let open_surfaces: Vec<_> = if open.modal {
+            vec![entry(open.kind.name(), id, open.serial, true)]
+        } else {
+            (self.alerts.iter())
+                .filter_map(|a| {
+                    Some(entry(
+                        a.kind.name(),
+                        k.node_by_key(a.key)?.id,
+                        a.serial,
+                        a.modal,
+                    ))
+                })
+                .collect()
+        };
+        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows, "open":open_surfaces})
     }
 }
 
@@ -1159,3 +1222,7 @@ mod popover_tests;
 #[cfg(test)]
 #[path = "press_point_tests.rs"]
 mod press_point_tests;
+
+#[cfg(test)]
+#[path = "painted_popover_tests.rs"]
+mod painted_popover_tests;

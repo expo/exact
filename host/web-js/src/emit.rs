@@ -9,7 +9,7 @@
 //! last. Everything reactive is lazy, so declaration order is free.
 
 use crate::code::{self, Scope, Uses};
-use crate::style;
+use crate::{style, svg_lengths};
 use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, Plan, Value};
 use exact_web::host::template::{omits_empty, Parts};
@@ -59,7 +59,7 @@ mod resources;
 #[path = "rows.rs"]
 mod rows;
 #[path = "said.rs"]
-mod said;
+pub(crate) mod said;
 #[path = "sides.rs"]
 mod sides;
 #[path = "sites.rs"]
@@ -149,6 +149,8 @@ struct Em<'a> {
     looks: Vec<Vec<(u8, String)>>,
     /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
     media_rules: crate::media::Table,
+    /// Per-node active `@media` paint-fact overrides for `paint.js` (`Pm`).
+    media_paint: crate::paint::MediaPaintMap,
     nodes: crate::node_table::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
@@ -191,6 +193,7 @@ struct Em<'a> {
     /// Whether a dynamic row can reference an element (`url(#…)`): nodes
     /// with an `id` then name it (`data-exact-id`, rt.js `Sr`).
     refs: bool,
+    use_targets: crate::svg_use::UseTargets,
     /// A development build's `data-site`, each element's plan node (LLP 1012.001.000 D6).
     site_attrs: bool,
     /// The JS dev loop's state checkpoint. Ordinary builds emit none of it.
@@ -204,6 +207,7 @@ struct Em<'a> {
     path_arms: Vec<bool>,
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
     shared: motion::SharedPlan,
+    set_positions: Vec<(PropId, Option<String>)>,
 }
 
 /// The runner's reserved sources the JS runtime answers itself: the page's
@@ -239,11 +243,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
     let mut modes = crate::modes::Modes::new(plan);
-    let parts = match modes.as_mut() {
+    let (mut parts, media_paint) = match modes.as_mut() {
         Some(m) => m.project(plan, &sites, &mut warnings)?,
-        None => style::project(plan, &sites, &mut warnings)?,
+        None => style::project_with_media(plan, &sites, &mut warnings)?,
     };
+    crate::media::mark(plan, &mut parts);
     let paint = crate::paint::needed(plan, &parts);
+    debug_assert!(paint || media_paint.is_empty());
     // A look's colour needs rules for the boundaries below only where one
     // takes a colour (`data-x-b` without its colour bit; an accent-only part
     // sets every bit).
@@ -251,7 +257,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         (p.props.get("data-x-b"))
             .is_some_and(|own| own.parse::<u32>().is_ok_and(|own| own & 1 == 0))
     });
-    let mut parts = parts;
     if !paint {
         for p in parts.iter_mut().flatten() {
             let bits: u32 = p.props.remove("data-exact-f").unwrap().parse().unwrap();
@@ -272,11 +277,11 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // scroller: a `scroll document`, or a root, whose projection offers a
     // route's scroller (LLP 1047.002 D1).
     let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
-    let shared = motion::SharedPlan::new(plan, &sites, &parts);
     let mut em = Em {
         plan,
         sites: &sites,
         answers: answers::Answers::new(plan, &sites),
+        shared: motion::SharedPlan::new(plan, &sites, &parts),
         parts,
         uses: Uses::default(),
         out: String::new(),
@@ -286,6 +291,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
+        media_paint,
         nodes: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
@@ -312,12 +318,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         drag_timelines: crate::timelines::drag_timelines(plan),
         press_keyframes: rows::press_keyframes(plan),
         refs: rows::can_refer(plan),
+        use_targets: crate::svg_use::UseTargets::new(plan),
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
         routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
-        shared,
+        set_positions: said::plan_set_positions(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
@@ -588,6 +595,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     if !root_canvas.is_empty() {
         let _ = write!(body, "{}();", em.uses.rt("syncThemeColor"));
     }
+    if motion::has_clip_keyframes(plan) {
+        let _ = write!(body, "{}();", em.uses.rt("clipPrecedence"));
+    }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     viewport::bound(plan, sites.root)?;
@@ -674,31 +684,19 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             )
         })
         .collect();
-    // Each route's render and activation policy, for the renderers (LLP 1048.003 D5).
-    let pages: Vec<String> = plan
-        .routes
-        .iter()
-        .map(|r| {
-            format!(
-                "[\"{}\",\"{}\",{}]",
-                r.render.name(),
-                r.activate.name(),
-                r.notfound as u8
-            )
-        })
-        .collect();
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const commitTraps={};\n",
         source_types.join(","),
-        pages.join(","),
+        pages::route_policies(plan),
         crate::facts::viewport_media(plan),
         crate::facts::activation(plan),
         markdown::paths_json(&em.uses.markdown_paths),
-        commands.iter().any(|name| name == "setScheme")
+        commands.iter().any(|name| name == "setScheme"),
+        em.uses.commit_trap
     );
+    let action_names = em.action_names();
     let imports: Vec<String> = em.uses.names.iter().cloned().collect();
     let commands_import = commands::import(&commands);
-    let budget: Vec<String> = em.uses.budget.iter().cloned().collect();
     // What many sites share, built once (LLP 1071 §7, generated code at
     // scale): after `sources`, which build.mjs reads as the first match.
     let consts: String = em
@@ -720,13 +718,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     };
     let (fetch_import, prepare, prepared) = crate::facts::prepared_sources(plan);
     let js = format!(
-        "// Generated by exact-web-js from the app's plan. Do not edit.\nimport{{{}}}from\"./rt.js\";{}{}{}{}{fetch_import}\nexport const sources={{{}}};export const wait={};{consts}{prepare}export default function(){{{prepared}{body}return $state}}\n",
+        "// Generated by exact-web-js from the app's plan. Do not edit.\nimport{{{}}}from\"./rt.js\";{}{}{}{}{fetch_import}\nexport const sources={{{}}};export const wait={};{consts}{prepare}export default function(){{{prepared}{action_names}{body}return $state}}\n",
         imports.join(","),
-        if budget.is_empty() {
-            String::new()
-        } else {
-            format!("import{{{}}}from\"./budget.js\";", budget.join(","))
-        },
+        rows::text_style::extra_imports(&em.uses),
         if roots { "import{navigation as $navigation}from\"./navigation.js\";" } else { "" },
         if dev_reload { "import{devResource as $devRes,devSignal as $devSig,devLate as $devLate}from\"./checkpoint.js\";" } else { "" },
         // Loaded pieces, imported only where the plan uses them.
@@ -749,6 +743,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (!facts.is_empty(), facts.as_str()),
             (symbols.is_some(), symbols.as_ref().map_or("", |s| s.0.as_str())),
             (modes.is_some() && crate::modes::runtime(plan), "import{modes as $modes,Sx}from\"./modes.js\";"),
+            (em.uses.commands.contains("@forget"), "import{forget as $forget}from\"./persist.js\";"),
             (plan.slots.iter().any(|s| s.is_persisted()), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
             (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
             (plan.format.is_some(), "import{formats as $formats,formatSlot as $formatSlot}from\"./format-locale.js\";"),
@@ -776,11 +771,14 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&(exact_kernel::style::roles::theme_css() + &crate::base_scale::css(plan)));
     css.push_str("#exact-root#exact-root{");
     for (i, c) in em.classes.iter().enumerate() {
-        let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        if !em.use_targets.is_inline_class(i) {
+            let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        }
     }
     css.push('}');
+    em.use_targets.write_classes(&mut css, &em.classes);
     css.push_str(&root_canvas);
-    css.push_str(&em.media_rules.css());
+    css.push_str(&em.media_rules.css(&em.use_targets));
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));
@@ -798,23 +796,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&modes.as_ref().map_or(String::new(), |m| m.css(plan)));
     // The plan's `@keyframes` (LLP 1055 D5, D7), as the document's head
     // carries them: the browser runs `animation` rows.
-    for row in &plan.keyframes {
-        if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
-            let text = exact_web::css::rotation_keyframes_css(&frames);
-            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
-            let _ = write!(css, "@keyframes {name}{{{text}}}");
-            // A pressable node plays the copy that also animates
-            // `--exact-scale` (exact_web::css::keyframes_name).
-            if text.contains("scale:") || text.contains("translate:") {
-                let press = exact_web::css::press_keyframes_css(&text);
-                let _ = write!(
-                    css,
-                    "@keyframes {}-exact-press{{{press}}}",
-                    plan.str(row.name)
-                );
-            }
-        }
-    }
+    motion::keyframes_css(plan, &mut css);
     Ok(Output {
         js,
         paint: crate::paint::runtime(plan),
@@ -968,10 +950,10 @@ impl Em<'_> {
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
         }
-        if let Some(id) = self
+        let media_id = self
             .media_rules
-            .intern(i, &parts.media, i == self.sites.root)
-        {
+            .intern(i, &parts.media, i == self.sites.root);
+        if let Some(id) = media_id {
             attrs.push(("data-exact-media".into(), id.to_string()));
         }
         if let Some(id) = self.exact_id(i) {
@@ -1000,25 +982,10 @@ impl Em<'_> {
         } else if default_tab_stop && !attrs.iter().any(|(k, _)| k == "tabindex") {
             attrs.push(("tabindex".into(), "0".into()));
         }
-        // A `symbol`'s content is drawn as `use`'s clones, which Chrome styles from their own attributes, not the page's
-        // class rules: its static rows go inline too (the live host writes every row inline).
-        if !css.is_empty() && self.in_symbol(i) {
-            attrs.push(("style".into(), format!("{css}{presence}")));
-        } else if !presence.is_empty() {
-            attrs.push(("style".into(), presence.clone()));
-        }
+        let class = self.static_style(i, &css, &presence, media_id, &mut attrs);
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        let class = if css.is_empty() {
-            "0".to_string()
-        } else {
-            let at = self.class(&css);
-            if i == self.sites.root {
-                self.root_class = Some(at);
-            }
-            format!("{}", at + 1)
-        };
         self.nodes.record(i, &class, &attrs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content
@@ -1088,6 +1055,7 @@ impl Em<'_> {
                 "const {e}={h}({parent},\"{element}\",{style_class},{attrs_js},{text});"
             );
         }
+        self.control_site(scope, i, &e);
         // Its children go in the zoom's layer.
         let zoomable = exact_runner::uses::zoomable(plan, NodesId(i));
         let parent_of_children = if zoomable {
@@ -1105,6 +1073,12 @@ impl Em<'_> {
             let _ = write!(self.out, "{register}({e});");
         }
         self.element_extras(i, node_type, &parts.tag, &e, &attrs, &parts.props);
+        if self.paint {
+            if let Some(mp) = self.media_paint.get(&i) {
+                let pm = self.uses.rt("Pm");
+                self.out.push_str(&mp.emit_js(&pm, &e));
+            }
+        }
         if !virtualized {
             self.end_follow(i, &e, parts.props.get("scrollFollowEnd"));
         }
@@ -1183,8 +1157,8 @@ impl Em<'_> {
                         && b.id == PropId::AccessibilityKeyShortcuts as u16
                         && v.as_str().is_some_and(exact_plan::shortcut::portable))
                     && (b.kind != BindingKind::Prop
-                        || !exact_runner::bridge::prop_value(b.id, &v)
-                            .is_err_and(|e| crate::svg_lengths::refused(&e)))
+                        || !exact_runner::bridge::prop_value(node_type, b.id, &v)
+                            .is_err_and(|e| said::deferred_prop_refusal(&e)))
                 {
                     continue;
                 }
@@ -1230,9 +1204,7 @@ impl Em<'_> {
                         format!("()=>{{const v=({f})();return v==null?v:!v}}")
                     } else if prop == PropId::GlassGroup {
                         format!("()=>{{const v=({f})();return v===-1?\"auto\":v}}")
-                    } else if let Some(value) =
-                        crate::svg_lengths::binding(&mut self.uses, prop, &f, &e)
-                    {
+                    } else if let Some(value) = svg_lengths::binding(&mut self.uses, prop, &f, &e) {
                         value
                     } else if matches!(prop, PropId::Wakelock | PropId::Orientationlock) {
                         // The value as computed, which wakelock.js and orientationlock.js journal.
@@ -1249,7 +1221,7 @@ impl Em<'_> {
                         ",\"lazy\""
                     } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
                         ",\"link\""
-                    } else if omits_empty(prop, &name) {
+                    } else if omits_empty(prop, node_type) {
                         ",1"
                     } else {
                         ""
@@ -1344,6 +1316,8 @@ impl Em<'_> {
                 | EventKind::Paste
                 | EventKind::Selectionchange
                 | EventKind::Beforeinput
+                | EventKind::Compositionstart
+                | EventKind::Compositionend
                 | EventKind::Beforeunload
                 // @ref LLP 1125 D8 — midi.js's listeners, through `onMIDI`.
                 | EventKind::Midimessage
@@ -1456,14 +1430,18 @@ impl Em<'_> {
                 continue;
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
-            let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
+            let bind = crate::events::binder_for(plan, h).map(|b| format!(",{}", self.uses.rt(b)));
             let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
                 format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
             } else {
                 handler
             };
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
-            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind});");
+            let prefix = plan
+                .event_record_prefix(h)
+                .map(|len| format!(",{len}"))
+                .unwrap_or_default();
+            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind}{prefix});");
         }
         if panel || route {
             let wrap = self.uses.rt(if panel { "tp" } else { "rc" });
