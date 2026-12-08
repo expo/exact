@@ -25,30 +25,6 @@
 import UIKit
 import ExactKit
 
-/// Transient state for cold-launch `tabContainer` handoff, re-entrancy serialization,
-/// and retired `UITabBarItem` protection (`NavigationTabsIOS.swift`, `TabsIOS.swift`).
-struct TabHandoffState {
-    var replaying = false
-    var replayPending = false
-    var asking = false
-    var generation: UInt64 = 0
-    var pendingAppContainer = false
-    var suppressingSelection = false
-    weak var detachingOwner: UIViewController?
-    var redetachOwner = false
-    /// Latest `(tabOwnerTerm, index)` already delivered to an app-owned container via `tabContainer`
-    /// initial selection or `tabs` event 2 so `replayTabsOnce` never duplicates a selection already sent.
-    var lastDeliveredTab: (term: Int, index: Int)?
-    /// Non-nil while Exact's `UITab`s are transiently released during cold-launch handoff;
-    /// holds the prior `builtSearch` index so re-entrant `sync()`/`checkTabs()`/`syncItems()`
-    /// continue treating the container as `UITab`-backed.
-    var detachedBuiltSearch: Int??
-    /// Pre-handoff `UITabBarItem`s (including displaced originals) protected if handoff aborts via `retireTabs()`.
-    var priorItems: [UITabBarItem] = []
-    /// Stack controllers temporarily swapped out because a retained `UITab` kept `UIViewController.tab != nil`.
-    var replacedPinnedStacks: [(panel: UInt32, original: UIViewController, replacement: UIViewController)] = []
-}
-
 /// A hidden tab bar's UIKit wrappers can remain visible to accessibility.
 /// Hide only the wrappers that hold the bar alone.
 final class TabController: UITabBarController {
@@ -163,13 +139,15 @@ extension NavigationHost {
     func makeTabs(_ navs: [UIViewController], _ tabs: NavigationTabs) -> [UITab] {
         let search = Self.searchTab(tabs)
         var usedIDs = Set<String>()
+        var searchTab: UISearchTab?
+        if let search, navs.indices.contains(search) {
+            let made = UISearchTab { _ in navs[search] }
+            usedIDs.insert(made.identifier)
+            searchTab = made
+        }
         return zip(tabs.panels, navs).enumerated().map { index, pair in
             let (panel, nav) = pair
-            if index == search {
-                let tab = UISearchTab { _ in nav }
-                usedIDs.insert(tab.identifier)
-                return tab
-            }
+            if index == search, let searchTab { return searchTab }
             let id = Self.uniqueTabIdentifier(panel.props["id"] ?? "panel-\(panel.id)", panelID: panel.id, used: &usedIDs)
             return UITab(title: "", image: nil, identifier: id) { _ in nav }
         }
@@ -283,7 +261,7 @@ extension NavigationHost {
         return nil
     }
 
-    private static func findFirstResponderInScene(of window: UIWindow?) -> UIView? {
+    static func findFirstResponderInScene(of window: UIWindow?) -> UIView? {
         guard let window else { return nil }
         if let found = findFirstResponder(in: window) { return found }
         for other in window.windowScene?.windows ?? [] where other !== window {
@@ -460,6 +438,9 @@ extension NavigationHost {
             // a temporary standalone `UITabBar` that has since deallocated; reclaim items into
             // `container.tabBar` without `setViewControllers` so there are zero window leaves.
             Self.reclaimTabBarItems(order, in: container)
+            #if os(iOS)
+            Self.reclaimMoreTabBarItem(in: container)
+            #endif
         }
         if !replayingHatches {
             for newNav in unpinnedNewNavs {
@@ -534,7 +515,13 @@ extension NavigationHost {
             return nil
         }
         guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
-            if let nav = fresh as? UINavigationController { release(nav) }
+            if let nav = fresh as? UINavigationController {
+                release(nav)
+            } else if let plain = fresh as? PlainTab {
+                plain.show(nil)
+            } else if let pending = fresh as? PendingTab, let child = pending.children.first {
+                detachFromParent(child)
+            }
             return nil
         }
         if let oldNav = old as? UINavigationController, let newNav = fresh as? UINavigationController, primaryNavigation === oldNav {
@@ -758,14 +745,31 @@ extension NavigationHost {
         var made: [UITab] = []
         made.reserveCapacity(tabs.panels.count)
         var usedIDs = Set<String>()
+        var reusable: [Int: UITab] = [:]
+        // Pre-reserve UISearchTab's fixed identifier and any reusable retained UITabs' identifiers
+        // before allocating ordinary rebuilt identifiers so no earlier tab can steal a fixed ID.
+        if let search, tabs.panels.indices.contains(search) {
+            if snapshots.indices.contains(search), let existingSearch = snapshots[search].existing as? UISearchTab {
+                usedIDs.insert(existingSearch.identifier)
+            } else {
+                usedIDs.insert(UISearchTab(viewControllerProvider: nil).identifier)
+            }
+        }
+        for (index, (_, nav)) in zip(tabs.panels, navs).enumerated() {
+            guard snapshots.indices.contains(index), let reused = snapshots[index].existing,
+                  reused.parent == nil,
+                  reused.tabBarController == nil || reused.tabBarController === container,
+                  nav.tab == nil || nav.tab === reused,
+                  reused.viewController === nav else { continue }
+            if index == search {
+                if reused is UISearchTab { reusable[index] = reused }
+            } else if usedIDs.insert(reused.identifier).inserted {
+                reusable[index] = reused
+            }
+        }
         for (index, (panel, initialNav)) in zip(tabs.panels, navs).enumerated() {
             var nav = initialNav
-            if snapshots.indices.contains(index), let reused = snapshots[index].existing,
-               reused.parent == nil,
-               reused.tabBarController == nil || reused.tabBarController === container,
-               nav.tab == nil || nav.tab === reused,
-               reused.viewController === nav,
-               usedIDs.insert(reused.identifier).inserted {
+            if let reused = reusable[index] {
                 // Keep live app mutations made on a retained `UITab` during the offer rather than overwriting them.
                 made.append(reused)
                 continue
@@ -1113,6 +1117,8 @@ extension NavigationHost {
             return nil
         }
         tabHandoff.pendingAppContainer = true
+        // Guard any bars already loaded on `owned` before retirement/mount callbacks (e.g. `didMove(toParent:)`) can remove them.
+        Self.protectDisplayedTabBars(in: owned, stacks: tabPanels.compactMap { tabStacks[$0] })
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
             abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil

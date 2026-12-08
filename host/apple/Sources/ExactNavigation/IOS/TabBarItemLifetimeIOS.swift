@@ -59,7 +59,7 @@ private final class RetiredTabBarDeallocGuard {
         } else {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: dyingID)
+                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: nil)
                 }
             }
         }
@@ -140,6 +140,9 @@ extension NavigationHost {
         var pending: [UIViewController] = [owner]
         for stack in stacks {
             if let tbc = stack.tabBarController { pending.append(tbc) }
+            if #available(iOS 18.0, tvOS 18.0, *), let tbc = stack.tab?.tabBarController {
+                pending.append(tbc)
+            }
         }
         while let vc = pending.popLast() {
             guard seenControllers.insert(ObjectIdentifier(vc)).inserted else { continue }
@@ -178,30 +181,49 @@ extension NavigationHost {
         }
     }
 
+    private static func isEffectivelyVisible(_ bar: UITabBar) -> Bool {
+        guard let window = bar.window, !window.isHidden, window.alpha > 0.01 else { return false }
+        var current: UIView? = bar
+        while let view = current {
+            if view.isHidden || view.alpha <= 0.01 { return false }
+            if view === window { return true }
+            current = view.superview
+        }
+        return false
+    }
+
     /// Reconcile still-live `items` after a guarded `UITabBar` (`excluding`) deallocates or an
-    /// offer aborts/declines: onscreen window bars take priority over offscreen candidate bars
-    /// (most recent first), each item is reclaimed at most once onto its surviving live bar (and
-    /// that bar is guarded), and any remaining items are rebound onto a fresh plain empty bar.
+    /// offer aborts/declines: candidate bars run in ascending visibility priority (offscreen first,
+    /// hidden window bars second, effectively visible onscreen bars last) so the highest-priority
+    /// surviving owner always wins any shared or collateral item; unreclaimed target items are
+    /// rebound onto a fresh plain empty bar.
     static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier? = nil) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
         let targetIDs = Set(unique.map(ObjectIdentifier.init))
-        // Collect onscreen window bars and candidate bars; reclaim offscreen bars first (oldest to
-        // newest) and onscreen bars last so an onscreen bar's `setItems` always wins for any shared
-        // item even when an offscreen bar also holds another item from the same dying bar.
-        var onscreenCandidates: [UITabBar] = []
+        var reclaimIDs = targetIDs
         var offscreenCandidates: [UITabBar] = []
+        var hiddenWindowCandidates: [UITabBar] = []
+        var visibleCandidates: [UITabBar] = []
         var seenBars = Set<ObjectIdentifier>()
         if let dyingBarID { seenBars.insert(dyingBarID) }
+        func classify(_ bar: UITabBar) {
+            guard seenBars.insert(ObjectIdentifier(bar)).inserted else { return }
+            if bar.window == nil {
+                offscreenCandidates.append(bar)
+            } else if isEffectivelyVisible(bar) {
+                visibleCandidates.append(bar)
+            } else {
+                hiddenWindowCandidates.append(bar)
+            }
+        }
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
                 var views: [UIView] = [window]
                 while let view = views.popLast() {
-                    if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
-                        onscreenCandidates.append(bar)
-                    }
+                    if let bar = view as? UITabBar { classify(bar) }
                     views += view.subviews
                 }
             }
@@ -210,39 +232,48 @@ extension NavigationHost {
             guard let box = objc_getAssociatedObject(item, &candidateTabBarsKey) as? CandidateTabBarsBox else { continue }
             box.bars.removeAll { $0.bar == nil }
             for entry in box.bars {
-                guard let bar = entry.bar, seenBars.insert(ObjectIdentifier(bar)).inserted else { continue }
-                if bar.window != nil {
-                    onscreenCandidates.append(bar)
-                } else {
-                    offscreenCandidates.append(bar)
-                }
+                if let bar = entry.bar { classify(bar) }
             }
         }
-        let candidates = offscreenCandidates + onscreenCandidates
+        let candidates = offscreenCandidates + hiddenWindowCandidates + visibleCandidates
         var reclaimed = Set<ObjectIdentifier>()
         for bar in candidates {
             guard let barItems = bar.items, !barItems.isEmpty else { continue }
-            let hitItems = barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
+            let hitItems = barItems.filter { reclaimIDs.contains(ObjectIdentifier($0)) }
             guard !hitItems.isEmpty else { continue }
             if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar {
                 var hasModernTabs = false
                 if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !tbc.tabs.isEmpty }
                 if hasModernTabs {
                     if #available(iOS 18.0, tvOS 18.0, *) {
-                        withReboundTabBarItems(hitItems) {
-                            UIView.performWithoutAnimation {
-                                let savedTabs = tbc.tabs
-                                let savedSelectedTab = tbc.selectedTab
-                                tbc.setTabs([], animated: false)
-                                tbc.setTabs(savedTabs, animated: false)
-                                if let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
-                                    tbc.selectedTab = savedSelectedTab
+                        let savedResponder = findFirstResponderInScene(of: tbc.viewIfLoaded?.window)
+                        let cycle = {
+                            withReboundTabBarItems(hitItems) {
+                                UIView.performWithoutAnimation {
+                                    let savedTabs = tbc.tabs
+                                    let savedSelectedTab = tbc.selectedTab
+                                    tbc.setTabs([], animated: false)
+                                    tbc.setTabs(savedTabs, animated: false)
+                                    if let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
+                                        tbc.selectedTab = savedSelectedTab
+                                    }
+                                    tbc.tabBar.layoutIfNeeded()
                                 }
-                                tbc.tabBar.layoutIfNeeded()
                             }
                         }
+                        if let exactTabs = tbc as? TabController, let host = exactTabs.host {
+                            host.withMutedTabProxy(cycle)
+                        } else {
+                            cycle()
+                        }
+                        if let responder = savedResponder, !responder.isFirstResponder,
+                           responder.window != nil, responder.canBecomeFirstResponder {
+                            responder.becomeFirstResponder()
+                        }
                         for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
-                        protectTabBarItems(hitItems, bar: bar)
+                        let currentBarItems = bar.items ?? barItems
+                        for item in currentBarItems { reclaimIDs.insert(ObjectIdentifier(item)) }
+                        protectTabBarItems(currentBarItems, bar: bar)
                     }
                 } else {
                     let hitIDs = Set(hitItems.map(ObjectIdentifier.init))
@@ -257,11 +288,20 @@ extension NavigationHost {
                         }
                         protectTabBarItems(reclaimedItems, bar: bar)
                     }
+                    #if os(iOS)
+                    if (tbc.viewControllers?.count ?? 0) > 5,
+                       let moreItem = tbc.moreNavigationController.tabBarItem,
+                       hitIDs.contains(ObjectIdentifier(moreItem)) {
+                        reclaimMoreTabBarItem(in: tbc)
+                        reclaimed.insert(ObjectIdentifier(moreItem))
+                        protectTabBarItems([moreItem], bar: bar)
+                    }
+                    #endif
                 }
             } else {
+                let savedItems = bar.items ?? []
                 withReboundTabBarItems(hitItems) {
                     UIView.performWithoutAnimation {
-                        let savedItems = bar.items
                         let savedSelected = bar.selectedItem
                         bar.setItems(nil, animated: false)
                         bar.layoutIfNeeded()
@@ -271,7 +311,8 @@ extension NavigationHost {
                     }
                 }
                 for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
-                protectTabBarItems(hitItems, bar: bar)
+                for item in savedItems { reclaimIDs.insert(ObjectIdentifier(item)) }
+                protectTabBarItems(savedItems.isEmpty ? hitItems : savedItems, bar: bar)
             }
         }
         let unreclaimed = unique.filter { !reclaimed.contains(ObjectIdentifier($0)) }
@@ -288,12 +329,33 @@ extension NavigationHost {
             UIView.performWithoutAnimation {
                 let saved = navs.map(\.tabBarItem)
                 for nav in navs { nav.tabBarItem = UITabBarItem() }
+                container.tabBar.setNeedsLayout()
                 container.tabBar.layoutIfNeeded()
                 for (nav, item) in zip(navs, saved) { nav.tabBarItem = item }
+                container.tabBar.setNeedsLayout()
                 container.tabBar.layoutIfNeeded()
             }
         }
     }
+
+    #if os(iOS)
+    /// Reclaim UIKit's `moreNavigationController.tabBarItem` back into `container.tabBar` while
+    /// preserving object identity and live badge updates with zero `setViewControllers` leaves.
+    static func reclaimMoreTabBarItem(in container: UITabBarController) {
+        guard (container.viewControllers?.count ?? 0) > 5,
+              let savedMore = container.moreNavigationController.tabBarItem else { return }
+        withReboundTabBarItems([savedMore]) {
+            UIView.performWithoutAnimation {
+                container.moreNavigationController.tabBarItem = UITabBarItem(tabBarSystemItem: .more, tag: savedMore.tag)
+                container.tabBar.setNeedsLayout()
+                container.tabBar.layoutIfNeeded()
+                container.moreNavigationController.tabBarItem = savedMore
+                container.tabBar.setNeedsLayout()
+                container.tabBar.layoutIfNeeded()
+            }
+        }
+    }
+    #endif
 
     /// Protect `items` against `bar` deallocating before `items` do by associating a non-retaining
     /// deallocation guard directly on `bar`. Never strongly anchors a scene-backed `UITabBar` onto

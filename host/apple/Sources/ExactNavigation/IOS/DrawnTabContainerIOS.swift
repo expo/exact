@@ -242,6 +242,7 @@ extension NavigationHost {
             return nil
         }
         tabHandoff.pendingAppContainer = true
+        Self.protectDisplayedTabBars(in: owned, stacks: tabPanels.compactMap { tabStacks[$0] })
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil

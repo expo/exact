@@ -67,10 +67,12 @@ final class PlainTab: UIViewController {
             if old.parent === self {
                 old.willMove(toParent: nil)
                 if old.parent === self {
-                    if old.viewIfLoaded?.superview === view { old.viewIfLoaded?.removeFromSuperview() }
+                    if let rootView = viewIfLoaded, old.viewIfLoaded?.superview === rootView {
+                        old.viewIfLoaded?.removeFromSuperview()
+                    }
                     if old.parent === self { old.removeFromParent() }
                 }
-            } else if old.viewIfLoaded?.superview === view {
+            } else if let rootView = viewIfLoaded, old.viewIfLoaded?.superview === rootView {
                 old.viewIfLoaded?.removeFromSuperview()
             }
         }
