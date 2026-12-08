@@ -118,12 +118,13 @@ export const answer: Answer = async (_s, [name]) => (await notes[String(name)]()
 }
 
 // Runs `test` with the files of an app whose answer fetches each route's note from a server of its own, which answers
-// with the route's name, and with that server's `hold()`, which holds home's answers until `release()`
+// with the route's name, and with that server's `hold(name)`, which holds that route's answers (home's by default)
+// until `release()`
 async function withHeldData(test) {
-  let gate = null, open = null;
+  let gate = null, open = null, held = 'home';
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     const name = new URL(req.url).pathname.slice(1);
-    if (name === 'home' && gate) await gate;
+    if (name === held && gate) await gate;
     return new Response(name, { headers: { 'access-control-allow-origin': '*' } });
   } });
   const files = { 'app.ts': `import type { Answer } from './app.contract.d.ts';
@@ -132,7 +133,7 @@ export const answer: Answer = async (_s, [name]) => (await fetch('${server.url.o
 ` };
   try {
     await test(files, {
-      hold: () => { gate = new Promise(resolve => { open = resolve; }); },
+      hold: (name = 'home') => { held = name; gate = new Promise(resolve => { open = resolve; }); },
       release: () => { gate = null; open(); },
     });
   } finally {
@@ -931,6 +932,38 @@ for (const [kind, follow, expectUrl, check] of [
     }
   });
 }, 120000);
+
+// A `replace` at another path keeps the visit's id, so its route keeps its `navigationKey` and its scroller. The page
+// still starts over at its `scrollTop` (or its start) in the tree update that shows it, with its data still held: the
+// fragment module's start-over waits for the data. One that changes only the query keeps the page's place, as does
+// `scroll-restoration="manual"`.
+for (const [kind, restoration, to, want] of [
+  ['another path', '', 'path("after")', ['/after', 450]],
+  ['another path, back to its start', '', 'path("plain")', ['/plain', 0]],
+  ['the query only', '', '"/?q=2"', ['/', 900]],
+  ['manual restoration', ' scroll-restoration="manual"', 'path("after")', ['/after', 900]],
+]) chromeTest(`a replace places the page it shows, before its data arrives (${kind})`, () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('after', 'plain'),
+    members: `resource note = note(top(nav).name) as shape string else empty()
+action renew
+  nav = replace(nav, ${to})`,
+    content: `scroll document${restoration} flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+  text note testId="note"
+  column height=3000`,
+    fixed: 'button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"',
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note"]')?.textContent === 'home' }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(900);
+    data.hold(want[0].slice(1) || 'home');
+    await press('replace');
+    await page.waitForFunction(want => location.pathname === want, want[0], { timeout: 5000 });
+    const held = await settled();
+    data.release();
+    await page.waitForFunction(() => document.querySelector('[data-testid="note"]')?.textContent !== '', null, { timeout: 5000 });
+    expect([engine, held, await settled()]).toEqual([engine, want, want]);
+  });
+}), 120000);
 
 // Replacing a page with another path and pushing over it in one action discards the old page's place and starts the
 // replacement at its own scrollTop (or reveals its fragment) on first display across rebuilt and retained stacks,
