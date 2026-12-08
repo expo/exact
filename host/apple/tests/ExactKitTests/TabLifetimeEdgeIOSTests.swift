@@ -522,20 +522,19 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
                     builtEvents.append((nav.tabPanels.count, nav.tabController == nil))
                 }
             }
-            weak var hostSession: ExactSession? = session
             var triggered = false
             var offerCount = 0
             var sawCleanAbortBeforeRetry = false
             let extBar = CallbackTabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
             extRoot.view.addSubview(extBar)
-            extBar.onSetItemsNil = {
+            extBar.onSetItemsNil = { [weak session] in
                 // Re-entry from our own retireTabs/destroy is ignored once triggered.
                 guard !triggered else { return }
                 triggered = true
                 if destroySession {
-                    hostSession?.destroy()
+                    session?.destroy()
                 } else {
-                    hostSession?.presenter.navigationHost.retireTabs()
+                    session?.presenter.navigationHost.retireTabs()
                 }
             }
             stub.makeContainer = { stacks in
@@ -734,6 +733,202 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
         XCTAssertTrue(labels.contains("LiveExt") && labels.contains("63"),
                       "pre-offer UITab reconciliation must preserve live updates on surviving external window bar (\(labels))")
         stub.makeContainer = nil
+    }
+
+    func testRebindAdoptedTabBarControllerDoesNotOverwriteReacceptedSuccessor() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "legacy rebind successor test requires a hosted window scene")
+        }
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-reaccept-same-tbc", natives: stub)
+        let nav = session.presenter.navigationHost
+        let dest = PlaceholderCallbackTabBarController()
+        var initialStacks: [UIViewController] = []
+        var successorStacks: [UIViewController] = []
+        var offerCount = 0
+        var placeholderFired = false
+        dest.onPlaceholderSetViewControllers = { [weak nav] in
+            guard !placeholderFired else { return }
+            placeholderFired = true
+            nav?.retireTabs()
+            nav?.resync()
+        }
+        stub.makeContainer = { stacks in
+            offerCount += 1
+            if offerCount == 1 {
+                initialStacks = stacks
+            } else {
+                successorStacks = stacks
+            }
+            dest.setViewControllers(stacks, animated: false)
+            return dest
+        }
+        stub.connect()
+        XCTAssertTrue(placeholderFired, "placeholder setViewControllers callback must have fired")
+        XCTAssertEqual(offerCount, 2, "resync during placeholder callback must deliver successor offer")
+        XCTAssertEqual(initialStacks.count, 2)
+        XCTAssertEqual(successorStacks.count, 2)
+        XCTAssertTrue(nav.tabOwner === dest, "tabOwner must point to the reaccepted destination controller")
+        let finalVCs = dest.viewControllers ?? []
+        XCTAssertEqual(finalVCs.count, successorStacks.count)
+        for (actual, expected) in zip(finalVCs, successorStacks) {
+            XCTAssertTrue(actual === expected, "outer rebind must not restore retired stacks over reaccepted successor")
+        }
+        for (actual, retired) in zip(finalVCs, initialStacks) {
+            XCTAssertFalse(actual === retired, "retired stacks must not overwrite successor viewControllers")
+        }
+        successorStacks[0].tabBarItem.title = "FreshLive"
+        successorStacks[0].tabBarItem.badgeValue = "88"
+        dest.tabBar.setNeedsLayout()
+        dest.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: dest.tabBar)
+        XCTAssertTrue(labels.contains("FreshLive") && labels.contains("88"),
+                      "successor stacks must retain live tabBarItem updates (\(labels))")
+        dest.onPlaceholderSetViewControllers = nil
+        stub.makeContainer = nil
+    }
+
+    func testReconcileRetiredTabBarItemsPreservesSynchronousExternalBarReplacement() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "external bar callback replacement test requires a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        let extBar = CallbackTabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+        extRoot.view.addSubview(extBar)
+        defer {
+            extBar.onSetItemsNil = nil
+            extBar.removeFromSuperview()
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "reconcile-ext-bar-replace", natives: stub)
+        let replacement = UITabBarItem(title: "KeepMe", image: nil, tag: 91)
+        var displacedItem: UITabBarItem?
+        var callbackFired = false
+        extBar.onSetItemsNil = { [weak session, weak extBar] in
+            guard !callbackFired, let extBar else { return }
+            callbackFired = true
+            session?.destroy()
+            extBar.setItems([replacement], animated: false)
+            extBar.selectedItem = replacement
+            extBar.layoutIfNeeded()
+        }
+        stub.makeContainer = { stacks in
+            let displaced = stacks[0].tabBarItem!
+            displacedItem = displaced
+            stacks[0].tabBarItem = UITabBarItem(title: "Fresh0", image: nil, tag: 92)
+            extBar.items = [displaced]
+            extBar.selectedItem = displaced
+            extBar.layoutIfNeeded()
+            return nil
+        }
+        stub.connect()
+        XCTAssertTrue(callbackFired, "external bar setItems(nil) callback must have fired")
+        XCTAssertEqual(extBar.items?.count, 1)
+        XCTAssertTrue(extBar.items?.first === replacement, "reconcile must not overwrite replacement items installed during setItems(nil)")
+        XCTAssertTrue(extBar.selectedItem === replacement, "reconcile must not overwrite replacement selection installed during setItems(nil)")
+        let displaced = try XCTUnwrap(displacedItem)
+        displaced.title = "AfterUnreclaimed"
+        displaced.badgeValue = "4"
+        replacement.title = "StillLive"
+        replacement.badgeValue = "5"
+        extBar.setNeedsLayout()
+        extBar.layoutIfNeeded()
+        let labels = renderedLabels(in: extBar)
+        XCTAssertTrue(labels.contains("StillLive") && labels.contains("5"),
+                      "replacement item must stay live on surviving external bar (\(labels))")
+        stub.makeContainer = nil
+    }
+
+    @available(iOS 18.0, *)
+    func testUITabDeclinesPreserveLiveUpdatesOnSurvivingExternalWindowBar() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "external window bar preservation requires a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        defer {
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        enum Variant: CaseIterable { case coldPlain, coldRetainedUITab, warm }
+        for variant in Variant.allCases {
+            let extBar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+            extRoot.view.addSubview(extBar)
+            defer { extBar.removeFromSuperview() }
+
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch(
+                "EXACT_SEARCH_TAB_FORMS_PLAN",
+                label: "uitab-decline-ext-\(variant)",
+                natives: stub,
+                connected: variant == .warm
+            )
+            let nav = session.presenter.navigationHost
+            var mirroredItem: UITabBarItem?
+            var retainedTab: UITab?
+            if variant == .warm {
+                nav.retireTabs()
+                stub.makeContainer = { stacks in
+                    let item = stacks[0].tabBarItem!
+                    mirroredItem = item
+                    extBar.items = [item]
+                    extBar.layoutIfNeeded()
+                    return nil
+                }
+                nav.resync()
+            } else {
+                stub.onTabs = { controller, event in
+                    guard event == 0, let firstPanel = nav.tabPanels.first,
+                          let item = nav.tabStacks[firstPanel]?.tabBarItem else { return }
+                    if variant == .coldRetainedUITab {
+                        retainedTab = (controller as? UITabBarController)?.tabs.first
+                    }
+                    mirroredItem = item
+                    extBar.items = [item]
+                    extBar.layoutIfNeeded()
+                }
+                stub.makeContainer = { _ in nil }
+                stub.connect()
+                if variant == .coldRetainedUITab {
+                    XCTAssertNotNil(retainedTab, "coldRetainedUITab variant must have retained an initial UITab")
+                }
+            }
+            XCTAssertFalse(nav.hasAppTabContainer, "decline must keep Exact's tab container (\(variant))")
+            XCTAssertNotNil(nav.tabController, "decline must retain Exact's UITabBarController (\(variant))")
+            let item = try XCTUnwrap(mirroredItem)
+            item.title = "LiveDecline"
+            item.badgeValue = "74"
+            extBar.setNeedsLayout()
+            extBar.layoutIfNeeded()
+            let labels = renderedLabels(in: extBar)
+            XCTAssertTrue(labels.contains("LiveDecline") && labels.contains("74"),
+                          "UITab decline (\(variant)) must preserve live updates on surviving external window bar (\(labels))")
+            _ = retainedTab
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+}
+
+private final class PlaceholderCallbackTabBarController: UITabBarController {
+    var onPlaceholderSetViewControllers: (() -> Void)?
+    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        super.setViewControllers(viewControllers, animated: animated)
+        if viewControllers?.count == 1 { onPlaceholderSetViewControllers?() }
     }
 }
 
