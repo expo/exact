@@ -36,6 +36,17 @@ extension Presenter {
         guard fixedGradients.count > 0 else { return false }
         return gradientScrolls.contains(scroll, members: fixedGradients.allObjects)
     }
+    func noteIntersectNode(_ node: NodeView, listening: Bool) {
+        guard intersectNodes.contains(node) != listening else { return }
+        if listening { intersectNodes.add(node) } else { intersectNodes.remove(node) }
+        ScrollMembership.epoch &+= 1
+    }
+    func intersectionsMove(in id: UInt32?) -> Bool {
+        guard intersectNodes.count > 0 else { return false }
+        guard let id else { return !intersectNodes.allObjects.isEmpty }
+        guard let scroll = views[id]?.scrollView else { return false }
+        return intersectScrolls.contains(scroll, members: intersectNodes.allObjects)
+    }
 }
 
 extension ScrollView {

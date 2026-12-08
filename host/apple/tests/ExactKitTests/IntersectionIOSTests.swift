@@ -1,4 +1,5 @@
 import XCTest
+@testable import ExactCore
 @testable import ExactKit
 @testable import ExactNavigation
 #if os(macOS)
@@ -135,6 +136,67 @@ final class IntersectionIOSTests: IntersectionFixture {
         waitFor("a preloaded list row enters as the first leaves") { facts("list-facts") == "false:true" }
         list.setContentOffset(.zero, animated: false)
         waitFor("list rows return to their initial visibility") { facts("list-facts") == "true:false" }
+    }
+
+    func testUnrelatedScrollerCoalescesInMailboxWhileAnotherScrollerHasIntersectHandler() throws {
+        let session = ExactApp.shared.makeSession(label: "intersect-scoped-mailbox")
+        defer { session.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        defer { window.isHidden = true }
+        let p = session.presenter
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": [:]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 4, "kind": "view", "handlers": ["intersect"], "style": [:]],
+            ["op": "create", "id": 5, "kind": "view", "style": [:]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 2, "ids": [4]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 200.0, "y": 0.0, "w": 200.0, "h": 400.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 200.0, "h": 800.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 200.0, "h": 800.0],
+        ]))
+        XCTAssertTrue(p.intersectionsMove(in: 2), "scroller containing an intersect target observes")
+        XCTAssertFalse(p.intersectionsMove(in: 3), "sibling scroller without intersect targets stays coalesced")
+        XCTAssertTrue(p.intersectionsMove(in: nil), "page scroll still observes while any intersect target exists")
+
+        Owner.shared.sync {
+            Owner.shared.callMain {
+                let postsBefore = Owner.shared.postedJobsForTests
+                for step in 1...60 {
+                    p.onScrolled?(3, 0, Double(step))
+                }
+                XCTAssertEqual(Owner.shared.postedJobsForTests, postsBefore, "unrelated scroller wakes no owner job")
+                XCTAssertEqual(Owner.shared.pendingScrollsForTests, 1, "unrelated scroller offsets coalesce in one mailbox slot")
+
+                p.onScrolled?(2, 0, 10)
+                XCTAssertEqual(Owner.shared.postedJobsForTests, postsBefore + 1, "scroller containing an intersect target posts immediately")
+            }
+        }
+        Owner.shared.sync {}
+
+        // Reparenting the intersect target invalidates ScrollMembership and transfers observation.
+        p.apply(wireBatch([
+            ["op": "children", "id": 2, "ids": []],
+            ["op": "children", "id": 3, "ids": [4, 5]],
+        ]))
+        XCTAssertFalse(p.intersectionsMove(in: 2))
+        XCTAssertTrue(p.intersectionsMove(in: 3))
+
+        // Destroying the intersect target restores coalescing for every scroller and page scroll.
+        p.apply(wireBatch([
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "destroy", "id": 4],
+        ]))
+        XCTAssertFalse(p.intersectionsMove(in: 3))
+        XCTAssertFalse(p.intersectionsMove(in: nil))
     }
 }
 #endif
