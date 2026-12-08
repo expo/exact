@@ -753,24 +753,31 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
                                         "xctest.mjs builds EXACT_PACKAGE_REGISTRATION_MODULE")
         let overridePath = try XCTUnwrap(env["EXACT_FIXTURE_MODULE"],
                                          "build.mjs builds EXACT_FIXTURE_MODULE")
-        func readSlots(_ path: String) throws -> (tabs: UnsafeRawPointer?, tabContainer: UnsafeRawPointer?) {
+        func readABI(_ path: String) throws -> (tabs: UnsafeRawPointer?, tabContainer: UnsafeRawPointer?, declaresTabContainer: Bool?) {
             guard let lib = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
                 XCTFail(String(cString: dlerror()))
                 throw missing("dylib", path)
             }
             let sym = try XCTUnwrap(dlsym(lib, "exact_native_abi"))
             let abi = unsafeBitCast(sym, to: (@convention(c) () -> UnsafeRawPointer).self)()
+            let rosterPtr = abi.load(fromByteOffset: 8, as: UnsafeRawPointer?.self)
+            let rosterText = try XCTUnwrap(rosterPtr).assumingMemoryBound(to: CChar.self)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(String(cString: rosterText).utf8)) as? [String: Any])
+            let hatches = json["hatches"] as? [String: Any]
             return (
                 abi.load(fromByteOffset: 144, as: UnsafeRawPointer?.self),
-                abi.load(fromByteOffset: 152, as: UnsafeRawPointer?.self)
+                abi.load(fromByteOffset: 152, as: UnsafeRawPointer?.self),
+                hatches?["tabContainer"] as? Bool
             )
         }
-        let defaultSlots = try readSlots(defaultPath)
-        XCTAssertNotNil(defaultSlots.tabs, "default ExactModule must still export tabs slot (144)")
-        XCTAssertNil(defaultSlots.tabContainer, "default ExactModule must export nil tabContainer slot (152)")
-        let overrideSlots = try readSlots(overridePath)
-        XCTAssertNotNil(overrideSlots.tabs, "overriding ExactModule must export tabs slot (144)")
-        XCTAssertNotNil(overrideSlots.tabContainer, "overriding ExactModule must export non-nil tabContainer slot (152)")
+        let defaultABI = try readABI(defaultPath)
+        XCTAssertNotNil(defaultABI.tabs, "default ExactModule must export tabs slot (144)")
+        XCTAssertNotNil(defaultABI.tabContainer, "default ExactModule keeps slot (152) populated for ABI 4 compatibility")
+        XCTAssertEqual(defaultABI.declaresTabContainer, false, "default ExactModule must advertise hatches.tabContainer = false")
+        let overrideABI = try readABI(overridePath)
+        XCTAssertNotNil(overrideABI.tabs, "overriding ExactModule must export tabs slot (144)")
+        XCTAssertNotNil(overrideABI.tabContainer, "overriding ExactModule must export tabContainer slot (152)")
+        XCTAssertEqual(overrideABI.declaresTabContainer, true, "overriding ExactModule must advertise hatches.tabContainer = true")
 
         // End-to-end: loading the default module on a UITab-backed cold launch must cause zero window leaves.
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env["EXACT_SEARCH_TAB_FORMS_PLAN"])))
@@ -980,6 +987,338 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
             session.destroy()
             sessions.removeAll { $0 === session }
         }
+    }
+
+    func testStandaloneBarDiscoveryHandlesWideSiblingsVisiblePriorityAndOffscreenLegacyTBC() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "standalone bar discovery regressions require a hosted window scene")
+        }
+
+        // 1. Direct standalone bar after 260 ordinary siblings, nested sibling container after 260-view container,
+        //    and sibling child VC after 260-view child VC are all discovered cleanly.
+        do {
+            let win = UIWindow(windowScene: scene)
+            win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            let owner = UIViewController()
+            owner.loadViewIfNeeded()
+            for _ in 0..<260 { owner.view.addSubview(UIView()) }
+            let directBar = UITabBar(frame: CGRect(x: 0, y: 780, width: 390, height: 58))
+            let directItem = UITabBarItem(title: "Before", image: nil, tag: 0)
+            directBar.items = [directItem]
+            owner.view.addSubview(directBar)
+            win.rootViewController = owner
+            win.makeKeyAndVisible()
+            directBar.layoutIfNeeded()
+            NavigationHost.reconcileAcceptedHandoffItems([directItem], in: owner)
+            directItem.title = "After"
+            directItem.badgeValue = "9"
+            directBar.setNeedsLayout()
+            directBar.layoutIfNeeded()
+            let directLabels = renderedLabels(in: directBar)
+            XCTAssertTrue(directLabels.contains("After") && directLabels.contains("9"),
+                          "direct standalone bar past 260 ordinary siblings must keep live updates (\(directLabels))")
+
+            let ownerB1 = UIViewController()
+            ownerB1.loadViewIfNeeded()
+            let heavy = UIView()
+            for _ in 0..<260 { heavy.addSubview(UIView()) }
+            let footer = UIView()
+            let footerBar = UITabBar()
+            footer.addSubview(footerBar)
+            ownerB1.view.addSubview(heavy)
+            ownerB1.view.addSubview(footer)
+            let resB1 = NavigationHost.discoverTabBars(in: ownerB1)
+            XCTAssertTrue(resB1.bars.contains(where: { $0 === footerBar }),
+                          "per-parent fanout cap must let sibling footerContainer bar be discovered")
+
+            let ownerB2 = UIViewController()
+            ownerB2.loadViewIfNeeded()
+            let heavyVC = UIViewController()
+            heavyVC.loadViewIfNeeded()
+            for _ in 0..<260 { heavyVC.view.addSubview(UIView()) }
+            let barVC = UIViewController()
+            barVC.loadViewIfNeeded()
+            let siblingBar = UITabBar()
+            barVC.view.addSubview(siblingBar)
+            ownerB2.addChild(heavyVC); ownerB2.view.addSubview(heavyVC.view); heavyVC.didMove(toParent: ownerB2)
+            ownerB2.addChild(barVC); ownerB2.view.addSubview(barVC.view); barVC.didMove(toParent: ownerB2)
+            let resB2 = NavigationHost.discoverTabBars(in: ownerB2)
+            XCTAssertTrue(resB2.bars.contains(where: { $0 === siblingBar }),
+                          "shared multi-VC BFS must discover sibling child VC bar before heavyVC consumes budget")
+            win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+        }
+
+        // 2. Shared item between visible and hidden standalone bars binds visible bar last so live edits show visibly.
+        do {
+            let win = UIWindow(windowScene: scene)
+            win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            let owner = UIViewController()
+            owner.loadViewIfNeeded()
+            let visibleBar = UITabBar(frame: CGRect(x: 0, y: 780, width: 390, height: 58))
+            let hiddenBar = UITabBar(frame: CGRect(x: 0, y: 700, width: 390, height: 58))
+            hiddenBar.isHidden = true
+            let item = UITabBarItem(title: "Prior", image: nil, tag: 0)
+            hiddenBar.items = [item]
+            visibleBar.items = [item]
+            owner.view.addSubview(visibleBar)
+            owner.view.addSubview(hiddenBar)
+            win.rootViewController = owner
+            win.makeKeyAndVisible()
+            visibleBar.layoutIfNeeded()
+            NavigationHost.reconcileAcceptedHandoffItems([item], in: owner)
+            item.title = "Renamed"
+            item.badgeValue = "7"
+            visibleBar.setNeedsLayout()
+            visibleBar.layoutIfNeeded()
+            let visibleLabels = renderedLabels(in: visibleBar)
+            XCTAssertTrue(visibleLabels.contains("Renamed") && visibleLabels.contains("7"),
+                          "visible standalone bar must keep final live binding over hidden sibling bar (\(visibleLabels))")
+            win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+        }
+
+        // 3. Offscreen legacy UITabBarController accepted after scratch bar dealloc repairs dangling item safely.
+        do {
+            let offscreenTBC = UITabBarController()
+            let stack0 = UINavigationController(rootViewController: UIViewController())
+            let stack1 = UINavigationController(rootViewController: UIViewController())
+            stack0.tabBarItem = UITabBarItem(title: "Zero", image: nil, tag: 0)
+            stack1.tabBarItem = UITabBarItem(title: "One", image: nil, tag: 1)
+            offscreenTBC.setViewControllers([stack0, stack1], animated: false)
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratch.items = [stack0.tabBarItem!]
+                scratch.layoutIfNeeded()
+            }
+            NavigationHost.reconcileAcceptedHandoffItems([stack0.tabBarItem!, stack1.tabBarItem!],
+                                                         in: offscreenTBC, stacks: [stack0, stack1])
+            stack0.tabBarItem.title = "SafeAfterOffscreenReconcile"
+            stack0.tabBarItem.badgeValue = "4"
+            XCTAssertEqual(stack0.tabBarItem.title, "SafeAfterOffscreenReconcile")
+        }
+    }
+
+    func testLegacyRebindPlaceholderExpansionForeignGroupPreservationAndPlaceholderCleanupSelection() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITabGroup requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+
+        // 1. Legacy setViewControllers override appending Account during placeholder swap keeps [A, B, Account].
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "legacy-append-override", natives: stub)
+            let extraAccount = UIViewController()
+            extraAccount.title = "Account"
+            var destRef: AppendingLegacyTabBarController?
+            var offeredStacks: [UIViewController] = []
+            stub.makeContainer = { stacks in
+                offeredStacks = stacks
+                let dest = AppendingLegacyTabBarController(extra: extraAccount)
+                dest.setViewControllers(stacks, animated: false)
+                dest.enableAppending = true
+                destRef = dest
+                return dest
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            let dest = try XCTUnwrap(destRef)
+            let vcs = dest.viewControllers ?? []
+            XCTAssertTrue(offeredStacks.allSatisfy { s in vcs.contains(where: { $0 === s }) },
+                          "legacy rebind must expand placeholder in place without dropping offered stacks")
+            XCTAssertTrue(vcs.contains(where: { $0 === extraAccount }),
+                          "legacy rebind must preserve app-appended Account controller")
+            XCTAssertEqual(vcs.count, offeredStacks.count + 1)
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Foreign UITabGroup providing an offered stack plus an unrelated Account child stays intact on decline.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-group-keep-account", natives: stub)
+            let foreignTBC = UITabBarController()
+            let accountTab = UITab(title: "Account", image: nil, identifier: "foreign.account") { _ in UIViewController() }
+            var groupRef: UITabGroup?
+            stub.makeContainer = { stacks in
+                let group = UITabGroup(title: "Group", image: nil, identifier: "foreign.group", children: [accountTab]) { _ in stacks[0] }
+                groupRef = group
+                foreignTBC.setTabs([group], animated: false)
+                _ = group.viewController
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            XCTAssertEqual(foreignTBC.tabs.count, 1)
+            XCTAssertTrue(foreignTBC.tabs.first === groupRef, "foreign group holding unrelated Account must not be removed")
+            XCTAssertTrue(accountTab.tabBarController === foreignTBC, "unrelated Account tab must keep foreign tabBarController")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 3. clearTabsWithPlaceholder respects selection chosen by setTabs override during final cleanup.
+        do {
+            let homeTab = UITab(title: "Home", image: nil, identifier: "cleanup.home") { _ in UIViewController() }
+            let accountTab = UITab(title: "Account", image: nil, identifier: "cleanup.account") { _ in UIViewController() }
+            let tbc = CleanupSelectingTabBarController(home: homeTab, account: accountTab)
+            let initial = UITab(title: "Initial", image: nil, identifier: "cleanup.initial") { _ in UIViewController() }
+            tbc.setTabs([initial], animated: false)
+            tbc.armed = true
+            NavigationHost.clearTabsWithPlaceholder(tbc)
+            XCTAssertTrue(tbc.selectedTab === accountTab,
+                          "clearTabsWithPlaceholder must not overwrite Account selected by setTabs override")
+        }
+    }
+
+    func testDrawnTabContainerReentryGuardsWillMoveDidMoveToSuperviewAndNestedSelect() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "DrawnTabContainer tests require a hosted window scene")
+        }
+        let win = UIWindow(windowScene: scene)
+        win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIViewController()
+        let drawn = DrawnTabContainer()
+        host.addChild(drawn)
+        drawn.view.frame = host.view.bounds
+        host.view.addSubview(drawn.view)
+        drawn.didMove(toParent: host)
+        win.rootViewController = host
+        win.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+
+        // 1. Nested select(1) from outgoing viewWillDisappear during setViewControllers([X, Y]) still installs [X, Y].
+        let a = ReentryChildVC()
+        let b = ReentryChildVC()
+        let x = ReentryChildVC()
+        let y = ReentryChildVC()
+        drawn.setViewControllers([a, b], selected: 0)
+        var nestedRan = false
+        a.onWillDisappear = {
+            guard !nestedRan else { return }
+            nestedRan = true
+            drawn.select(1)
+        }
+        drawn.setViewControllers([x, y], selected: 0)
+        XCTAssertTrue(nestedRan)
+        XCTAssertEqual(drawn.controllers.count, 2)
+        XCTAssertTrue(drawn.controllers[0] === x && drawn.controllers[1] === y)
+        XCTAssertTrue(drawn.selectedViewController === x)
+        XCTAssertEqual(drawn.view.subviews.count, 1)
+        XCTAssertTrue(drawn.view.subviews.first === x.view)
+
+        // 2. B.view.didMoveToSuperview calling select(C) mounts only C, then select(A) mounts only A.
+        let mA = ReentryChildVC()
+        let mB = ReentryChildVC()
+        let mC = ReentryChildVC()
+        var superviewSwitched = false
+        mB.onDidMoveToSuperview = {
+            guard !superviewSwitched, mB.view.superview != nil else { return }
+            superviewSwitched = true
+            drawn.select(2)
+        }
+        drawn.setViewControllers([mA, mB, mC], selected: 0)
+        drawn.select(1)
+        XCTAssertTrue(superviewSwitched)
+        XCTAssertTrue(drawn.selectedViewController === mC)
+        XCTAssertEqual(drawn.view.subviews.count, 1)
+        XCTAssertTrue(drawn.view.subviews.first === mC.view)
+        drawn.select(0)
+        XCTAssertEqual(drawn.view.subviews.count, 1)
+        XCTAssertTrue(drawn.view.subviews.first === mA.view)
+        XCTAssertTrue(mA.sawSuperviewInWillAppear, "viewWillAppear must run after view is mounted in superview")
+
+        // 3. willMove(toParent: nil) re-installing [wA, wC] keeps wA parented and mounted.
+        let wA = ReentryChildVC()
+        let wB = ReentryChildVC()
+        let wC = ReentryChildVC()
+        drawn.setViewControllers([wA, wB], selected: 0)
+        var readopted = false
+        wA.onWillMoveNil = {
+            guard !readopted else { return }
+            readopted = true
+            drawn.setViewControllers([wA, wC], selected: 0)
+        }
+        drawn.setViewControllers([wB], selected: 0)
+        XCTAssertTrue(readopted)
+        XCTAssertTrue(wA.parent === drawn && wA.view.superview === drawn.view)
+        XCTAssertEqual(drawn.controllers.count, 2)
+        XCTAssertEqual(drawn.children.count, 2)
+
+        // 4. Unappeared DrawnTabContainer.viewWillDisappear emits zero spurious disappearance.
+        let offscreen = DrawnTabContainer()
+        let child = ReentryChildVC()
+        offscreen.setViewControllers([child], selected: 0)
+        var spuriousDisappear = 0
+        child.onWillDisappear = { spuriousDisappear += 1 }
+        offscreen.beginAppearanceTransition(false, animated: false)
+        offscreen.endAppearanceTransition()
+        XCTAssertEqual(spuriousDisappear, 0)
+        win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+    }
+}
+
+private final class AppendingLegacyTabBarController: UITabBarController {
+    let extra: UIViewController
+    var enableAppending = false
+    init(extra: UIViewController) { self.extra = extra; super.init(nibName: nil, bundle: nil) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        if enableAppending, let vcs = viewControllers, !vcs.contains(where: { $0 === extra }) {
+            super.setViewControllers(vcs + [extra], animated: animated)
+        } else {
+            super.setViewControllers(viewControllers, animated: animated)
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private final class CleanupSelectingTabBarController: UITabBarController {
+    let home: UITab
+    let account: UITab
+    var armed = false
+    init(home: UITab, account: UITab) { self.home = home; self.account = account; super.init(nibName: nil, bundle: nil) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func setTabs(_ tabs: [UITab], animated: Bool) {
+        if armed, tabs.count == 1, tabs[0].identifier == "exact.handoff" {
+            super.setTabs([tabs[0], home, account], animated: animated)
+            selectedTab = home
+            return
+        }
+        super.setTabs(tabs, animated: animated)
+        if armed, tabs.contains(where: { $0 === account }) {
+            selectedTab = account
+        }
+    }
+}
+
+private final class ReentryChildView: UIView {
+    var onDidMoveToSuperview: (() -> Void)?
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        onDidMoveToSuperview?()
+    }
+}
+
+private final class ReentryChildVC: UIViewController {
+    var onWillDisappear: (() -> Void)?
+    var onWillMoveNil: (() -> Void)?
+    var onDidMoveToSuperview: (() -> Void)?
+    var sawSuperviewInWillAppear = false
+    override func loadView() {
+        let v = ReentryChildView()
+        v.onDidMoveToSuperview = { [weak self] in self?.onDidMoveToSuperview?() }
+        view = v
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        sawSuperviewInWillAppear = view.superview != nil
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        onWillDisappear?()
+    }
+    override func willMove(toParent parent: UIViewController?) {
+        super.willMove(toParent: parent)
+        if parent == nil { onWillMoveNil?() }
     }
 }
 

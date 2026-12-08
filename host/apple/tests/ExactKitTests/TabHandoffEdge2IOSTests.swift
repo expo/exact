@@ -500,13 +500,13 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
         }
     }
 
-    func testDeferredStandaloneWatcherBoundsCrossTurnScansAndDisarmsForLazyUITabBarController() throws {
+    func testTabBarDiscoveryBoundsReconciliationVisitsAndPerformsZeroPostHandoffScans() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
-        // 1. Plain custom container with no UITabBar reads zero `subviews` and stops deep layer scans after 2 turns.
+        // 1. Reconciliation bounds view visits on a wide container and post-handoff item writes trigger zero scans.
         do {
             let stub = TabContainerStub()
-            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "bounded-crossturn-plain", natives: stub)
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "bounded-discovery-plain", natives: stub)
             let owner = UIViewController()
             let wrapper = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
             let nested = UIView(frame: wrapper.bounds)
@@ -524,27 +524,21 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             autoreleasepool { stub.connect() }
             window.layoutIfNeeded()
             waitForMainQueue()
+            let discovery = NavigationHost.discoverTabBars(in: owner)
+            XCTAssertLessThanOrEqual(discovery.visitedViews, 256,
+                                     "bounded discovery must respect the 256-view budget (\(discovery.visitedViews))")
+            XCTAssertTrue(discovery.exhausted, "wide container exceeding fanout/visit budget must report exhausted")
             let item = try XCTUnwrap(offeredItem)
             for v in probes { v.subviewsReads = 0 }
             for v in layerProbes { v.countingLayer.sublayersReads = 0 }
-            for turn in 1...2 {
+            for turn in 1...5 {
                 item.badgeValue = "\(turn)"
                 waitForMainQueue()
             }
-            let viewReadsTwoTurns = probes.reduce(0) { $0 + $1.subviewsReads }
-            let layerReadsTwoTurns = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
-            XCTAssertEqual(viewReadsTwoTurns, 0, "deferred watcher must not read UIView.subviews (\(viewReadsTwoTurns))")
-            XCTAssertLessThanOrEqual(layerReadsTwoTurns, 400, "first two turns must full-scan at most once per turn (\(layerReadsTwoTurns))")
-            for v in probes { v.subviewsReads = 0 }
-            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
-            for turn in 3...5 {
-                item.badgeValue = "\(turn)"
-                waitForMainQueue()
-            }
-            let afterCapViews = probes.reduce(0) { $0 + $1.subviewsReads }
-            let afterCapLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
-            XCTAssertEqual(afterCapViews, 0, "turns 3..5 must not read UIView.subviews")
-            XCTAssertEqual(afterCapLayers, 0, "turns 3..5 must stop deep layer scans (\(afterCapLayers))")
+            let postViews = probes.reduce(0) { $0 + $1.subviewsReads }
+            let postLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
+            XCTAssertEqual(postViews, 0, "post-handoff item edits must not trigger subview scans (\(postViews))")
+            XCTAssertEqual(postLayers, 0, "post-handoff item edits must not trigger sublayer scans (\(postLayers))")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
