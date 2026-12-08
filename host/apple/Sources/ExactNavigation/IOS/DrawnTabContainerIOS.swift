@@ -9,8 +9,10 @@ final class DrawnTabContainer: UIViewController {
     private(set) var controllers: [UIViewController] = []
     private(set) var selectedIndex: Int = 0
     private var visible = false
-    /// Monotonic epoch incremented on each container transition so re-entrant callbacks supersede outer calls.
-    private var transitionEpoch: UInt64 = 0
+    /// Monotonic epoch incremented on controller-list mutations (`setViewControllers`, `detachRemainingControllers`).
+    private var contentsEpoch: UInt64 = 0
+    /// Monotonic epoch incremented on every selection or visibility transition so re-entrant callbacks supersede outer work.
+    private var selectionEpoch: UInt64 = 0
     /// The child whose view is currently mounted in `self.view` (whether visible or offscreen).
     private weak var mountedChild: UIViewController?
     /// The child currently shown (has completed or begun its appearance transition while visible).
@@ -36,7 +38,7 @@ final class DrawnTabContainer: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        mountSelected()
+        mountSelected(epoch: selectionEpoch)
     }
 
     override func viewDidLayoutSubviews() {
@@ -73,10 +75,10 @@ final class DrawnTabContainer: UIViewController {
         finishDisappearing()
         finishAppearing()
         visible = true
-        transitionEpoch &+= 1
-        let epoch = transitionEpoch
-        mountSelected()
-        guard transitionEpoch == epoch else { return }
+        selectionEpoch &+= 1
+        let epoch = selectionEpoch
+        mountSelected(epoch: epoch)
+        guard selectionEpoch == epoch else { return }
         if let child = selectedViewController, child.parent === self, presentedChild !== child {
             presentedChild = child
             appearingChild = child
@@ -94,8 +96,8 @@ final class DrawnTabContainer: UIViewController {
         finishAppearing()
         finishDisappearing()
         visible = false
-        transitionEpoch &+= 1
-        if let child = presentedChild ?? selectedViewController, child.parent === self {
+        selectionEpoch &+= 1
+        if let child = presentedChild, child.parent === self {
             presentedChild = nil
             disappearingChild = child
             child.beginAppearanceTransition(false, animated: animated)
@@ -109,55 +111,81 @@ final class DrawnTabContainer: UIViewController {
 
     func setViewControllers(_ next: [UIViewController], selected: Int) {
         let clamped = next.isEmpty ? 0 : max(0, min(selected, next.count - 1))
-        let previous = presentedChild ?? mountedChild
-        let previousWasVisible = presentedChild != nil && previous?.parent === self
-        transitionEpoch &+= 1
-        let epoch = transitionEpoch
+        contentsEpoch &+= 1
+        let cEpoch = contentsEpoch
+        selectionEpoch &+= 1
+        let initialSEpoch = selectionEpoch
         for old in controllers where !next.contains(where: { $0 === old }) {
             finishAppearing(for: old)
-            guard transitionEpoch == epoch else { return }
+            guard contentsEpoch == cEpoch else { return }
             let alreadyDisappearing = disappearingChild === old
             let wasShowing = !alreadyDisappearing && visible && old === presentedChild && old.parent === self
             if old === presentedChild { presentedChild = nil }
             if wasShowing {
                 disappearingChild = old
                 old.beginAppearanceTransition(false, animated: false)
-                guard transitionEpoch == epoch else { return }
+                guard contentsEpoch == cEpoch else { return }
             }
             if old.parent === self {
                 old.willMove(toParent: nil)
+                guard contentsEpoch == cEpoch else { return }
                 if old.parent === self {
-                    if old.viewIfLoaded?.superview === viewIfLoaded { old.viewIfLoaded?.removeFromSuperview() }
+                    if old.viewIfLoaded?.superview === viewIfLoaded {
+                        old.viewIfLoaded?.removeFromSuperview()
+                        guard contentsEpoch == cEpoch else { return }
+                    }
                     if mountedChild === old { mountedChild = nil }
-                    if old.parent === self { old.removeFromParent() }
+                    if old.parent === self {
+                        old.removeFromParent()
+                        guard contentsEpoch == cEpoch else { return }
+                    }
                 }
             } else if let rootView = viewIfLoaded, old.viewIfLoaded?.superview === rootView {
                 old.viewIfLoaded?.removeFromSuperview()
+                guard contentsEpoch == cEpoch else { return }
                 if mountedChild === old { mountedChild = nil }
             }
             if disappearingChild === old {
                 disappearingChild = nil
                 old.endAppearanceTransition()
-                guard transitionEpoch == epoch else { return }
+                guard contentsEpoch == cEpoch else { return }
             }
         }
+        guard contentsEpoch == cEpoch else { return }
         for child in next where child.parent !== self {
             addChild(child)
-            child.didMove(toParent: self)
-            guard transitionEpoch == epoch else { return }
+            guard contentsEpoch == cEpoch else { return }
+            if child.parent === self {
+                child.didMove(toParent: self)
+                guard contentsEpoch == cEpoch else { return }
+            }
         }
+        let nestedSelected = selectionEpoch != initialSEpoch ? selectedViewController : nil
         controllers = next
-        selectedIndex = clamped
-        let outgoing = previous.flatMap { prev in next.contains(where: { $0 === prev }) ? prev : nil }
-        transitionSelection(from: outgoing, outgoingWasVisible: previousWasVisible, to: selectedViewController, epoch: epoch)
+        if let nestedSelected, let idx = next.firstIndex(where: { $0 === nestedSelected }) {
+            selectedIndex = idx
+        } else {
+            selectedIndex = clamped
+        }
+        if let mounted = mountedChild, !next.contains(where: { $0 === mounted }),
+           let rootView = viewIfLoaded, mounted.viewIfLoaded?.superview === rootView {
+            mounted.viewIfLoaded?.removeFromSuperview()
+            guard contentsEpoch == cEpoch else { return }
+            if mountedChild === mounted { mountedChild = nil }
+        }
+        let outgoing = (presentedChild ?? mountedChild).flatMap { prev in next.contains(where: { $0 === prev }) ? prev : nil }
+        let outgoingWasVisible = presentedChild != nil && outgoing === presentedChild && outgoing?.parent === self
+        selectionEpoch &+= 1
+        let finalSEpoch = selectionEpoch
+        transitionSelection(from: outgoing, outgoingWasVisible: outgoingWasVisible, to: selectedViewController, epoch: finalSEpoch)
     }
 
     func select(_ index: Int) {
-        guard controllers.indices.contains(index), index != selectedIndex else { return }
+        guard controllers.indices.contains(index), index != selectedIndex, controllers[index].parent === self else { return }
         let outgoing = presentedChild ?? mountedChild
         let outgoingWasVisible = presentedChild != nil && outgoing?.parent === self
-        transitionEpoch &+= 1
-        let epoch = transitionEpoch
+        selectionEpoch &+= 1
+        let epoch = selectionEpoch
         selectedIndex = index
         transitionSelection(from: outgoing, outgoingWasVisible: outgoingWasVisible, to: selectedViewController, epoch: epoch)
     }
@@ -166,82 +194,112 @@ final class DrawnTabContainer: UIViewController {
                                      to current: UIViewController?, epoch: UInt64) {
         if let outgoing, outgoing !== current {
             finishAppearing(for: outgoing)
-            guard transitionEpoch == epoch else { return }
+            guard selectionEpoch == epoch else { return }
             if presentedChild === outgoing { presentedChild = nil }
             let wasShowing = visible && outgoingWasVisible && outgoing.parent === self
             if wasShowing {
                 disappearingChild = outgoing
                 outgoing.beginAppearanceTransition(false, animated: false)
-                guard transitionEpoch == epoch else { return }
+                guard selectionEpoch == epoch else { return }
             }
             if disappearingChild === outgoing {
                 finishDisappearing(for: outgoing, keepViewIfSelected: true)
-                guard transitionEpoch == epoch else { return }
+                guard selectionEpoch == epoch else { return }
             } else if !wasShowing, selectedViewController !== outgoing,
                       let rootView = viewIfLoaded, outgoing.viewIfLoaded?.superview === rootView {
                 outgoing.viewIfLoaded?.removeFromSuperview()
                 if mountedChild === outgoing { mountedChild = nil }
+                guard selectionEpoch == epoch else { return }
             }
         } else if let pendingOut = disappearingChild {
             // A nested `select(_:)` triggered inside `outgoing.viewWillDisappear` closes the
             // already-begun disappearance before beginning any incoming appearance transition.
             finishDisappearing(for: pendingOut, keepViewIfSelected: true)
-            guard transitionEpoch == epoch else { return }
+            guard selectionEpoch == epoch else { return }
         }
         if isViewLoaded, selectedViewController === current, let current, current.parent === self {
+            mountSelected(epoch: epoch)
+            guard selectionEpoch == epoch, selectedViewController === current, current.parent === self else { return }
             let showCurrent = visible && presentedChild !== current
             if showCurrent {
                 finishAppearing()
-                guard transitionEpoch == epoch else { return }
+                guard selectionEpoch == epoch, selectedViewController === current, current.parent === self else { return }
                 presentedChild = current
                 appearingChild = current
                 current.beginAppearanceTransition(true, animated: false)
-                guard transitionEpoch == epoch else { return }
-            }
-            mountSelected()
-            guard transitionEpoch == epoch else { return }
-            if showCurrent {
+                guard selectionEpoch == epoch else { return }
                 finishAppearing(for: current)
             }
         }
         refreshSystemChrome()
     }
 
-    private func mountSelected() {
+    private func mountSelected(epoch: UInt64) {
         guard isViewLoaded, let child = selectedViewController, child.parent === self else { return }
         let childView = child.view!
         // Re-check selection and containment after loading `child.view` because `viewDidLoad`
         // may synchronously select another tab or reparent `child` into an app container.
-        guard isViewLoaded, selectedViewController === child, child.parent === self else { return }
+        guard selectionEpoch == epoch, isViewLoaded, selectedViewController === child, child.parent === self else { return }
         if let previous = mountedChild, previous !== child, disappearingChild !== previous,
            previous.viewIfLoaded?.superview === view {
             previous.viewIfLoaded?.removeFromSuperview()
+            guard selectionEpoch == epoch, isViewLoaded, selectedViewController === child, child.parent === self else { return }
         }
+        // Record `mountedChild` before insertion so re-entrant `didMoveToSuperview()` callbacks see
+        // `child` as the active mounted view and clean it up cleanly.
+        mountedChild = child
         if childView.superview !== view {
             childView.frame = view.bounds
             childView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(childView)
+            if selectionEpoch != epoch || selectedViewController !== child || child.parent !== self {
+                if selectedViewController !== child, disappearingChild !== child, childView.superview === view {
+                    childView.removeFromSuperview()
+                    if mountedChild === child { mountedChild = nil }
+                }
+                return
+            }
         } else if childView.frame != view.bounds {
             childView.frame = view.bounds
         }
-        mountedChild = child
+        if childView.superview === view, selectedViewController === child, child.parent === self {
+            mountedChild = child
+        } else if mountedChild === child {
+            mountedChild = nil
+        }
     }
 
     func detachRemainingControllers() {
-        transitionEpoch &+= 1
+        contentsEpoch &+= 1
+        let cEpoch = contentsEpoch
+        selectionEpoch &+= 1
         finishAppearing()
+        guard contentsEpoch == cEpoch else { return }
         finishDisappearing(keepViewIfSelected: false)
+        guard contentsEpoch == cEpoch else { return }
         presentedChild = nil
         mountedChild = nil
         let remaining = controllers
         controllers = []
         selectedIndex = 0
         let rootView = viewIfLoaded
-        for child in remaining where child.parent === self {
-            child.willMove(toParent: nil)
-            guard child.parent === self else { continue }
-            if let rootView, child.viewIfLoaded?.superview === rootView { child.viewIfLoaded?.removeFromSuperview() }
-            if child.parent === self { child.removeFromParent() }
+        for child in remaining {
+            if child.parent === self {
+                child.willMove(toParent: nil)
+                guard contentsEpoch == cEpoch else { return }
+                guard child.parent === self else { continue }
+                if let rootView, child.viewIfLoaded?.superview === rootView {
+                    child.viewIfLoaded?.removeFromSuperview()
+                    guard contentsEpoch == cEpoch else { return }
+                }
+                if child.parent === self {
+                    child.removeFromParent()
+                    guard contentsEpoch == cEpoch else { return }
+                }
+            } else if let rootView, child.viewIfLoaded?.superview === rootView {
+                child.viewIfLoaded?.removeFromSuperview()
+                guard contentsEpoch == cEpoch else { return }
+            }
         }
     }
 
