@@ -3,7 +3,7 @@
 import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, launchVisits, Origin, Answering, Delivered } from "./rt.js";
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
-import { sampleBefore, putBack, waitFor, projected, fragmentPlaced } from "./document-scroll.js";
+import { sampleBefore, putBack, waitFor, projected, fragmentPlaced, moveDone } from "./document-scroll.js";
 import { canonical, fragmentOf, cleanURL, dec, matchPattern, segmentOf } from "./route-pattern.js";
 import { loadOnce } from '../web/load-once.js';
 import { linkDestination } from "./navigation.js";
@@ -338,6 +338,7 @@ function project(r) {
  * published already, scrolls again (a Back or Forward to it restores its place, fragment.js). The check waits a
  * microtask, for the commit's requests to go out and its commands to run. */
 function afterCommit() {
+  moveDone();
   project(RouterSlot?.n?.v);
   const op = Again ?? again(); Again = null;
   if (op) wantScroll(op);

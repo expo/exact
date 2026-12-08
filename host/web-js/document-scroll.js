@@ -44,7 +44,9 @@ const Kept = new Map();
  *   a retained scroller starts at its authored position instead of the replaced page's scroll.
  * - `Projected`: the visit on top and its location as the last tree update showed them (router.js).
  * - `Moved`: the visit on top that the tree update under way shows at another path, outside a Back or Forward: one
- *   `replace` gave a new page, which keeps the visit's id and so its route's key (`sampleBefore`).
+ *   `replace` gave a new page, which keeps the visit's id and so its route's key (`sampleBefore`): `{ id, url, placed }`,
+ *   `placed` the scroller started over for it. It lasts until the projection after the tree update has run
+ *   (`moveDone`), which may offer the route's scroller only then.
  * - `Arrived`: whether the route's data has arrived (router.js). */
 let Sampled = null, Return = null, Own = null, Hold = null, Replaced = null, Fresh = null, Projected = null, Moved = null, Arrived = () => true;
 export const waitFor = arrived => { Arrived = arrived; };
@@ -90,8 +92,10 @@ export function sampleBefore(top, url) {
   const was = Projected?.id ?? PageRoute;
   top = String(top);
   if (was !== null && top !== was && top !== PageRoute && !Navigation?.traversing) Sampled = sample();
-  Moved = top === Projected?.id && pathOf(url) !== pathOf(Projected.url) && !Navigation?.traversing ? top : null;
+  Moved = top === Projected?.id && pathOf(url) !== pathOf(Projected.url) && !Navigation?.traversing ? { id: top, url, placed: null } : null;
 }
+/** The tree update and the projection after it have run (router.js `afterCommit`). */
+export const moveDone = () => { Moved = null; };
 /** What the history owner (navigation.js) tells the runtime, and asks it. */
 const Places = {
   /** The page's place as a Back or Forward begins, before the router hears it and before the browser restores the next
@@ -200,7 +204,7 @@ export function markDocument() {
   // runs the marks once the last is (mount.js `lazyDone`).
   if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
   const offer = pageOffer(ownsScroll);
-  if (!Docs.size && !Marked && !Page && !offer) { Moved = null; return; }
+  if (!Docs.size && !Marked && !Page && !offer) return;
   const live = [];
   for (const e of Docs) {
     if (!e.isConnected) {
@@ -253,14 +257,17 @@ export function markDocument() {
   };
   const route = page && routeOf(page);
   // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
-  // the page shows. A Back whose tree update a view transition held is no longer under way here, but is no replace.
+  // the page shows. A Back whose tree update a view transition held is no longer under way here, but is no replace;
+  // a replace queued behind the echo of the app's own `back` shows another path than that entry's, and is one.
   const brought = Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id);
-  let fresh = Fresh != null && route === Fresh.id, moved = Moved !== null && route === Moved && !brought;
+  let fresh = Fresh != null && route === Fresh.id;
+  let moved = Moved !== null && route === Moved.id && page !== Moved.placed && !(brought && (Navigation?.returning || pathOf(Navigation.entry?.url ?? "") === pathOf(Moved.url)));
   if (offered !== Offered || page && Page !== page || fresh || moved) syncDocumentScrollLock([], { restore: false });
   if (offered !== Offered) {
     if (carried?.left?.isConnected) { moveTo(carried.left, carried.from[0], carried.from[1]); keepPlace(carried.left, carried.from); }
     if ((fresh || moved) && offered) {
       if (fresh) Fresh = null;
+      if (moved) Moved.placed = offered;
       fresh = moved = false;
       Scrolled.delete(offered);
       keepPlace(offered, [0, 0]);
@@ -298,7 +305,8 @@ export function markDocument() {
   }
   else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = PageRoute = null;
   if (Page) WasPage.add(Page), Shown = true;
-  Sampled = Moved = null;
+  if (moved && page) Moved.placed = page;
+  Sampled = null;
   const padded = Marked && Page?.isConnected ? Page : null;
   if (padded !== Padded) padViewport(padded);
   syncDocumentScrollLock(offered ? [offered] : live);
