@@ -1312,21 +1312,33 @@ final class TabContainerHandoffIOSTests: XCTestCase {
     func testDeclinedUITabRestorePreservesRetainedSubtitleAndUnretainedCustomActions() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         let stub = TabContainerStub()
-        let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-restore-attrs", natives: stub)
-        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+        var session: ExactSession!
         var retained0: UITab?
-        stub.onTabs = { controller, event in
-            guard event == 0, let tbc = controller as? UITabBarController, tbc.tabs.count >= 2 else { return }
-            retained0 = tbc.tabs[0]
-            tbc.tabs[1].accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Pin") { _ in true }]
+        weak var originalTab1: UITab?
+        try autoreleasepool {
+            (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-restore-attrs", natives: stub)
+            let initialTabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            XCTAssertGreaterThanOrEqual(initialTabs.tabs.count, 2)
+            retained0 = initialTabs.tabs[0]
+            let unretained = initialTabs.tabs[1]
+            originalTab1 = unretained
+            unretained.accessibilityLanguage = "fr-FR"
+            unretained.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Pin") { _ in true }]
         }
+        var tab1AliveInAsk: Bool?
         stub.makeContainer = { _ in
+            tab1AliveInAsk = (originalTab1 != nil)
             retained0?.subtitle = "LiveSubtitle"
             return nil
         }
         stub.connect()
+        XCTAssertEqual(tab1AliveInAsk, false, "unretained second UITab must deallocate before askTabContainer")
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         XCTAssertTrue(tabs.tabs[0] === retained0)
         XCTAssertEqual(tabs.tabs[0].subtitle, "LiveSubtitle", "reused retained UITab must keep live subtitle")
+        XCTAssertNil(originalTab1, "unretained second UITab must have deallocated and been rebuilt")
+        XCTAssertEqual(tabs.tabs[1].accessibilityLanguage, "fr-FR",
+                       "rebuilt unretained UITab must preserve accessibilityLanguage")
         XCTAssertEqual(tabs.tabs[1].accessibilityCustomActions?.map(\.name), ["Pin"],
                        "rebuilt unretained UITab must preserve accessibilityCustomActions")
         withExtendedLifetime(retained0) {}

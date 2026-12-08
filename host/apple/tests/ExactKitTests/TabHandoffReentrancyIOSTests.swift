@@ -1,0 +1,376 @@
+#if os(iOS)
+import UIKit
+import XCTest
+@testable import ExactKit
+@testable import ExactNavigation
+@testable import ExactNativeViews
+
+/// Additional regression tests for declined scratch-bar recovery, warm-install foreign UITabs,
+/// DrawnTabContainer containment/lifetime, detached reusable standalone UITabBar lifetime,
+/// split-tab re-entrancy, and balanced tab lifecycle events.
+final class TabHandoffReentrancyIOSTests: XCTestCase {
+    private var window: UIWindow?
+    private var sessions: [ExactSession] = []
+    private var wasAnimationsEnabled = true
+
+    override func setUp() {
+        super.setUp()
+        wasAnimationsEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+    }
+
+    override func tearDown() {
+        for session in sessions { session.destroy() }
+        sessions = []
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window?.windowScene = nil
+        window = nil
+        NativeViews.uninstallTable()
+        UIView.setAnimationsEnabled(wasAnimationsEnabled)
+        super.tearDown()
+    }
+
+    private func bootColdLaunch(_ key: String, label: String, natives: TabContainerStub,
+                                size: CGSize = CGSize(width: 402, height: 874)) throws -> (ExactSession, UIWindow) {
+        let env = ProcessInfo.processInfo.environment
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
+        let previousMake = NativeModuleLink.make
+        NativeModuleLink.make = { natives }
+        let session = ExactApp.shared.makeSession(label: label)
+        NativeModuleLink.make = previousMake
+        sessions.append(session)
+        let view = ExactView(session: session)
+        let host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let frame = CGRect(origin: .zero, size: size)
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: frame)
+        window.frame = frame
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        self.window?.isHidden = true
+        self.window?.rootViewController = nil
+        self.window?.windowScene = nil
+        self.window = window
+        XCTAssertNil(session.boot(plan: plan, size: frame.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let navigation = session.presenter.navigationHost
+        waitFor("\(key): Exact tab controller mounted at cold launch") {
+            navigation.tabController?.viewIfLoaded?.window != nil
+        }
+        return (session, window)
+    }
+
+    private func renderedLabels(in view: UIView) -> [String] {
+        ((view as? UILabel)?.text.map { [$0] } ?? []) + view.subviews.flatMap(renderedLabels)
+    }
+
+    func testDeclinedLegacyStandaloneScratchBarReclaimsItemsWithoutWindowLeave() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "legacy-scratch-bar", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        let selected = try XCTUnwrap(tabs.selectedViewController)
+        let origItem = try XCTUnwrap(selected.tabBarItem)
+        let probe = ReentryWindowLeaveProbe()
+        selected.view.addSubview(probe)
+        var leaves = 0
+        probe.onLeave = { leaves += 1 }
+        stub.makeContainer = { stacks in
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratch.items = [stacks[0].tabBarItem!]
+                scratch.layoutIfNeeded()
+            }
+            return nil
+        }
+        stub.connect()
+        XCTAssertEqual(leaves, 0, "untouched legacy decline with scratch UITabBar must not detach selected view")
+        XCTAssertTrue(selected.tabBarItem === origItem, "reclaim must keep original UITabBarItem identity")
+        origItem.title = "AfterScratchBar"
+        origItem.badgeValue = "12"
+        tabs.tabBar.setNeedsLayout()
+        tabs.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: tabs.tabBar)
+        XCTAssertTrue(labels.contains("AfterScratchBar"), "Exact tabBar must live-update reclaimed item (\(labels))")
+        XCTAssertTrue(labels.contains("12"), "Exact tabBar must render badge after reclaim (\(labels))")
+        stub.makeContainer = nil
+    }
+
+    func testDeclinedSixTabLegacyScratchBarKeepsMoreTabItemsSafe() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "six-tab-scratch-bar", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
+        XCTAssertEqual(stacks.count, 6)
+        let moreItem = try XCTUnwrap(stacks[5].tabBarItem)
+        stub.makeContainer = { offered in
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratch.items = [offered[5].tabBarItem!]
+                scratch.layoutIfNeeded()
+            }
+            return nil
+        }
+        stub.connect()
+        XCTAssertTrue(nav.tabController === tabs)
+        moreItem.title = "MoreItemSafe"
+        moreItem.badgeValue = "9"
+        XCTAssertEqual(moreItem.title, "MoreItemSafe")
+        stub.makeContainer = nil
+    }
+
+    func testDeclinedDrawnContainerRecoversScratchBarForeignUITabAndOrphanedChild() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "drawn-decline-recovery", natives: stub)
+        let p = session.presenter
+        let nav = p.navigationHost
+        let tablist = try XCTUnwrap(nav.adoptedTablist.flatMap { p.views[$0] })
+        var asks = 0
+        var retainedForeign: AnyObject?
+        stub.makeContainer = { stacks in
+            asks += 1
+            if asks == 1 {
+                p.apply(wireBatch([["op": "style", "id": Int(tablist.id),
+                                    "style": ["appearance": "none", "written": ["appearance"]]]]))
+                return nil
+            }
+            // Deferred retry against DrawnTabContainer:
+            // 1. Lay out item 0 in a local standalone UITabBar that deallocates.
+            // 2. Temporarily parent inactive stack 1 to a local UIViewController that deallocates.
+            // 3. Pin stack 2 with a retained foreign UITab on iOS 18+.
+            autoreleasepool {
+                let scratchBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratchBar.items = [stacks[0].tabBarItem!]
+                scratchBar.layoutIfNeeded()
+                let tempParent = UIViewController()
+                tempParent.addChild(stacks[1])
+                stacks[1].didMove(toParent: tempParent)
+            }
+            if #available(iOS 18.0, *), stacks.count > 2 {
+                let foreign = UITab(title: "Foreign", image: nil, identifier: "drawn-foreign") { _ in stacks[2] }
+                _ = foreign.viewController
+                retainedForeign = foreign
+            }
+            return nil
+        }
+        stub.connect()
+        waitFor("deferred DrawnTabContainer offer ran") { asks == 2 }
+        let drawn = try XCTUnwrap(nav.tabOwner as? DrawnTabContainer)
+        let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
+        XCTAssertEqual(stacks.count, 6)
+        XCTAssertTrue(stacks.allSatisfy { $0.parent === drawn },
+                      "every offered stack including orphaned inactive children must remain parented to DrawnTabContainer")
+        if #available(iOS 18.0, *) {
+            XCTAssertNil(stacks[2].tab, "foreign-pinned stack on DrawnTabContainer must be unpinned cleanly")
+        }
+        stacks[0].tabBarItem.title = "DrawnScratchSafe"
+        stacks[0].tabBarItem.badgeValue = "7"
+        XCTAssertEqual(stacks[0].tabBarItem.title, "DrawnScratchSafe")
+        withExtendedLifetime(retainedForeign) {}
+        stub.makeContainer = nil
+    }
+
+    func testWarmInstallDeclineWithRetainedForeignUITabDoesNotThrow() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "warm-foreign-uitab", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        nav.retireTabs()
+        var retainedForeign: UITab?
+        stub.makeContainer = { stacks in
+            let foreign = UITab(title: "WarmForeign", image: nil, identifier: "warm-foreign-id") { _ in stacks[0] }
+            _ = foreign.viewController
+            retainedForeign = foreign
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratch.items = [stacks[1].tabBarItem!]
+                scratch.layoutIfNeeded()
+            }
+            return nil
+        }
+        nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        let tabs = try XCTUnwrap(nav.tabController)
+        XCTAssertEqual(tabs.tabs.count, nav.tabPanels.count)
+        XCTAssertNotNil(tabs.selectedViewController?.view.window)
+        let stack1 = try XCTUnwrap(nav.tabStack(1))
+        stack1.tabBarItem.title = "WarmScratchSafe"
+        XCTAssertEqual(stack1.tabBarItem.title, "WarmScratchSafe")
+        withExtendedLifetime(retainedForeign) {}
+        stub.makeContainer = nil
+    }
+
+    func testDetachedAppRetainedStandaloneBarPreservesNewItemsAndSelection() throws {
+        var retainedItem: UITabBarItem?
+        var keptBar: UITabBar?
+        weak var weakOwner: UIViewController?
+        weak var weakBar: UITabBar?
+        weak var weakItem: UITabBarItem?
+        let fresh = UITabBarItem(title: "Reused", image: nil, tag: 5)
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "detached-reused-bar", natives: stub)
+            let owner = UIViewController()
+            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            weakOwner = owner
+            weakBar = bar
+            keptBar = bar
+            stub.makeContainer = { stacks in
+                let first = stacks[0].tabBarItem!
+                retainedItem = first
+                weakItem = first
+                bar.items = [first]
+                owner.view.addSubview(bar)
+                bar.layoutIfNeeded()
+                return owner
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            session.presenter.navigationHost.retireTabs()
+            // App detaches bar from hierarchy, keeps it strongly outside any view hierarchy, and reconfigures it.
+            bar.removeFromSuperview()
+            bar.items = [fresh]
+            bar.selectedItem = fresh
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        waitFor("old owner deallocated while app retains detached bar") { weakOwner == nil }
+        waitForMainQueue()
+        XCTAssertTrue(keptBar?.items?.first === fresh, "guard must never clear items on a still-live detached bar")
+        XCTAssertTrue(keptBar?.selectedItem === fresh, "guard must never clear selection on a still-live detached bar")
+        autoreleasepool { keptBar = nil }
+        XCTAssertNil(weakBar, "bar must deallocate as soon as app drops its reference")
+        try autoreleasepool {
+            let held = try XCTUnwrap(retainedItem)
+            held.title = "SafeAfterBarDealloc"
+            held.badgeValue = "3"
+            XCTAssertEqual(held.title, "SafeAfterBarDealloc")
+            retainedItem = nil
+        }
+        XCTAssertNil(weakItem, "retained item must deallocate cleanly")
+    }
+
+    func testWarmInstallRetireInAskTabContainerClearsPrimaryNavigation() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "warm-ask-retire", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        nav.retireTabs()
+        var retiredInAsk = false
+        var retiredStack: UIViewController?
+        var primaryNavAfterRetire: UINavigationController? = UINavigationController()
+        var primaryOwnerAfterRetire: UIViewController? = UIViewController()
+        var tabOwnerAfterRetire: UIViewController? = UIViewController()
+        stub.makeContainer = { stacks in
+            if !retiredInAsk {
+                retiredInAsk = true
+                retiredStack = stacks.first
+                XCTAssertNotNil(nav.primaryNavigation, "warm install must have assigned primaryNavigation before askTabContainer")
+                nav.retireTabs()
+                primaryNavAfterRetire = nav.primaryNavigation
+                primaryOwnerAfterRetire = nav.primaryOwner
+                tabOwnerAfterRetire = nav.tabOwner
+            }
+            return nil
+        }
+        nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        XCTAssertTrue(retiredInAsk)
+        XCTAssertNil(primaryNavAfterRetire, "retireTabs inside warm askTabContainer must clear primaryNavigation")
+        XCTAssertNil(primaryOwnerAfterRetire, "retireTabs inside warm askTabContainer must clear primaryOwner")
+        XCTAssertNil(tabOwnerAfterRetire, "retireTabs inside warm askTabContainer must leave tabOwner nil")
+        if let liveNav = nav.primaryNavigation {
+            XCTAssertTrue(liveNav !== retiredStack, "any reinstalled primaryNavigation must not leak the retired stack")
+            XCTAssertNotNil(nav.tabOwner, "a non-nil primaryNavigation after recovery must belong to a live tabOwner")
+        }
+        stub.makeContainer = nil
+    }
+
+    func testSplitTabRouteHatchNestedReinstallPreservesNewSplitEntry() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_SPLIT_TABS_PLAN", label: "split-tab-reentry",
+                                              natives: stub, size: CGSize(width: 1100, height: 800))
+        let nav = session.presenter.navigationHost
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        nav.retireTabs()
+        var reentered = false
+        stub.onRoute = { _, _, _ in
+            guard !reentered else { return }
+            reentered = true
+            nav.retireTabs()
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        }
+        nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        XCTAssertTrue(reentered, "split tab startSplit prepareRoutes routeHatch must have run")
+        let firstPanel = try XCTUnwrap(nav.tabPanels.first)
+        let liveSplit = try XCTUnwrap(nav.tabSplits[firstPanel],
+                                      "stale outer installTabs cleanup must not delete the newer install's tabSplits entry")
+        XCTAssertTrue(nav.tabStack(0) === liveSplit.controller)
+        stub.onRoute = nil
+        stub.makeContainer = nil
+    }
+
+    func testRetireTabsNavigationHatchInstallingSuccessorExactControllerEmitsBalancedEvent1() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "retire-exact-successor", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        let firstTBC = try XCTUnwrap(nav.tabController)
+        var installedSuccessor = false
+        var retiredControllers: [ObjectIdentifier] = []
+        stub.onTabs = { obj, event in
+            if event == 1, let vc = obj as? UIViewController {
+                retiredControllers.append(ObjectIdentifier(vc))
+            }
+        }
+        stub.onNavigation = { _, built in
+            if !built, !installedSuccessor {
+                installedSuccessor = true
+                nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            }
+        }
+        nav.retireTabs()
+        XCTAssertTrue(installedSuccessor)
+        let successorTBC = try XCTUnwrap(nav.tabController)
+        XCTAssertTrue(successorTBC !== firstTBC)
+        XCTAssertEqual(retiredControllers, [ObjectIdentifier(firstTBC)],
+                       "outgoing Exact TabController must still emit event 1 when a successor Exact TabController installs")
+        stub.onNavigation = nil
+        stub.onTabs = nil
+        stub.makeContainer = nil
+    }
+
+    func testUnchangedColdLaunchAcceptedHandoffDoesNotEmitRedundantTabNodesChanged() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "no-redundant-tabnodes", natives: stub)
+        let appOwner = UIViewController()
+        stub.makeContainer = { _ in appOwner }
+        stub.connect()
+        XCTAssertTrue(session.presenter.navigationHost.tabOwner === appOwner)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
+        XCTAssertTrue(stub.refreshedTabNodes.isEmpty,
+                      "unchanged cold-launch accepted handoff must not call tabNodesChanged (\(stub.refreshedTabNodes))")
+        stub.makeContainer = nil
+    }
+}
+
+private final class ReentryWindowLeaveProbe: UIView {
+    var onLeave: (() -> Void)?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            let callback = onLeave
+            onLeave = nil
+            callback?()
+        }
+    }
+}
+#endif
