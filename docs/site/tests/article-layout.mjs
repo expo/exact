@@ -44,15 +44,17 @@ export function registerArticleLayoutTests({ visit, withPage }) {
             return 'rgb(255, 255, 255)';
           };
           let worst = [Infinity, ''];
+          let measured = 0;
           for (const token of document.querySelectorAll('span[style*="light-dark("]')) {
             if (!token.textContent.trim()) continue;
+            measured += 1;
             const [a, b] = [luminance(rgb(getComputedStyle(token).color)), luminance(rgb(backdrop(token)))].sort((x, y) => y - x);
             const ratio = (a + 0.05) / (b + 0.05);
             if (ratio < worst[0]) worst = [ratio, getComputedStyle(token).color];
           }
-          return worst;
+          return [...worst, measured];
         });
-        expect([colorScheme, path, lowest[0] >= 4.5, lowest[1]]).toEqual([colorScheme, path, true, expect.any(String)]);
+        expect([colorScheme, path, lowest[2] > 0, lowest[0] >= 4.5, /^rgb/.test(lowest[1])]).toEqual([colorScheme, path, true, true, true]);
       }
     });
   });
