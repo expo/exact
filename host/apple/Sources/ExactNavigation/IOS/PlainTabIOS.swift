@@ -1,5 +1,7 @@
 // @ref LLP 1075.003 §3.7 — each tab's controller, made with the tab container
-// and never replaced. "You can use navigation controllers or custom view
+// and kept across route changes (only replaced when an externally retained
+// `UITab` pins the original controller during handoff or decline recovery).
+// "You can use navigation controllers or custom view
 // controllers as the root view controller for a tab" (UITabBarController): a
 // tab whose panel can hold more than one route, or whose route can show a
 // header, is a navigation controller, which shows that header as the
@@ -66,7 +68,7 @@ final class PlainTab: UIViewController {
                 old.willMove(toParent: nil)
                 if old.parent === self {
                     if old.viewIfLoaded?.superview === view { old.viewIfLoaded?.removeFromSuperview() }
-                    old.removeFromParent()
+                    if old.parent === self { old.removeFromParent() }
                 }
             } else if old.viewIfLoaded?.superview === view {
                 old.viewIfLoaded?.removeFromSuperview()

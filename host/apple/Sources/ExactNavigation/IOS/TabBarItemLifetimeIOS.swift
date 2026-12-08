@@ -137,8 +137,9 @@ extension NavigationHost {
     }
 
     /// Track `bar` weakly on each `item` so if a sibling guarded bar later deallocates while `bar`
-    /// is still alive (even offscreen), `reconcileRetiredTabBarItems` keeps `item` bound to `bar`.
-    private static func recordCandidateTabBar(_ bar: UITabBar, for items: [UITabBarItem]) {
+    /// is still alive (even offscreen or without a `UIWindowScene`), `reconcileRetiredTabBarItems`
+    /// keeps `item` bound to `bar`.
+    static func recordCandidateTabBar(_ bar: UITabBar, for items: [UITabBarItem]) {
         for item in items {
             let box = (objc_getAssociatedObject(item, &candidateTabBarsKey) as? CandidateTabBarsBox) ?? {
                 let made = CandidateTabBarsBox()
@@ -152,17 +153,56 @@ extension NavigationHost {
         }
     }
 
-    /// Reconcile still-live `items` after a guarded `UITabBar` (`excluding`) deallocates:
-    /// any item currently held by a surviving live `UITabBar` (either a known offscreen/sibling bar
-    /// or one mounted in an active window) is reclaimed onto that live bar without losing its items,
-    /// selection, or live label updates; all remaining items are rebound onto a fresh plain empty bar.
-    static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier) {
+    /// Record every `UITabBar` currently held by `owner` (or any `UITabBarController` already
+    /// adopting `stacks`) as a weak candidate bar for the items it displays, without retaining or
+    /// mutating the bar.
+    static func recordCandidateTabBars(in owner: UIViewController, stacks: [UIViewController] = []) {
+        var controllers: [UIViewController] = []
+        var seenControllers = Set<ObjectIdentifier>()
+        var pending: [UIViewController] = [owner]
+        for stack in stacks {
+            if let tbc = stack.tabBarController { pending.append(tbc) }
+        }
+        while let vc = pending.popLast() {
+            guard seenControllers.insert(ObjectIdentifier(vc)).inserted else { continue }
+            controllers.append(vc)
+            pending += vc.children
+        }
+        var seenBars = Set<ObjectIdentifier>()
+        for vc in controllers {
+            guard let tbc = vc as? UITabBarController else { continue }
+            let bar = tbc.tabBar
+            seenBars.insert(ObjectIdentifier(bar))
+            var barItems = bar.items ?? []
+            mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &barItems)
+            if !barItems.isEmpty { recordCandidateTabBar(bar, for: barItems) }
+        }
+        for vc in controllers.reversed() {
+            guard let rootView = vc.viewIfLoaded else { continue }
+            var views = [rootView]
+            while let view = views.popLast() {
+                if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted,
+                   let barItems = bar.items, !barItems.isEmpty {
+                    recordCandidateTabBar(bar, for: barItems)
+                }
+                views += view.subviews
+            }
+        }
+    }
+
+    /// Reconcile still-live `items` after a guarded `UITabBar` (`excluding`) deallocates or a
+    /// declined offer aborts: any item currently held by a surviving live `UITabBar` (either a
+    /// known offscreen/sibling bar or one mounted in an active window) is reclaimed onto that live
+    /// bar and guarded without losing its items, selection, or live label updates; all remaining
+    /// items are rebound onto a fresh plain empty bar.
+    static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier? = nil) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
         let targetIDs = Set(unique.map(ObjectIdentifier.init))
         var candidates: [UITabBar] = []
-        var seenBars = Set<ObjectIdentifier>([dyingBarID])
+        var seenBars = Set<ObjectIdentifier>()
+        if let dyingBarID { seenBars.insert(dyingBarID) }
         for item in unique {
             guard let box = objc_getAssociatedObject(item, &candidateTabBarsKey) as? CandidateTabBarsBox else { continue }
             box.bars.removeAll { $0.bar == nil }
@@ -189,15 +229,38 @@ extension NavigationHost {
             guard let barItems = bar.items, !barItems.isEmpty else { continue }
             let hitItems = barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
             guard !hitItems.isEmpty else { continue }
-            if let tbc = bar.delegate as? UITabBarController {
-                let hitIDs = Set(hitItems.map(ObjectIdentifier.init))
-                let matching = (tbc.viewControllers ?? []).filter { vc in
-                    vc.tabBarItem.map { hitIDs.contains(ObjectIdentifier($0)) } == true
-                }
-                if !matching.isEmpty {
-                    reclaimTabBarItems(matching, in: tbc)
-                    for item in matching.compactMap(\.tabBarItem) {
-                        reclaimed.insert(ObjectIdentifier(item))
+            if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar {
+                var hasModernTabs = false
+                if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !tbc.tabs.isEmpty }
+                if hasModernTabs {
+                    if #available(iOS 18.0, tvOS 18.0, *) {
+                        withReboundTabBarItems(hitItems) {
+                            UIView.performWithoutAnimation {
+                                let savedTabs = tbc.tabs
+                                let savedSelectedTab = tbc.selectedTab
+                                tbc.setTabs([], animated: false)
+                                tbc.setTabs(savedTabs, animated: false)
+                                if let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
+                                    tbc.selectedTab = savedSelectedTab
+                                }
+                                tbc.tabBar.layoutIfNeeded()
+                            }
+                        }
+                        for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
+                        protectTabBarItems(hitItems, bar: bar)
+                    }
+                } else {
+                    let hitIDs = Set(hitItems.map(ObjectIdentifier.init))
+                    let matching = (tbc.viewControllers ?? []).filter { vc in
+                        vc.tabBarItem.map { hitIDs.contains(ObjectIdentifier($0)) } == true
+                    }
+                    if !matching.isEmpty {
+                        reclaimTabBarItems(matching, in: tbc)
+                        let reclaimedItems = matching.compactMap(\.tabBarItem)
+                        for item in reclaimedItems {
+                            reclaimed.insert(ObjectIdentifier(item))
+                        }
+                        protectTabBarItems(reclaimedItems, bar: bar)
                     }
                 }
             } else {
@@ -213,6 +276,7 @@ extension NavigationHost {
                     }
                 }
                 for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
+                protectTabBarItems(hitItems, bar: bar)
             }
             if reclaimed.count == targetIDs.count { break }
         }
@@ -237,26 +301,15 @@ extension NavigationHost {
         }
     }
 
-    /// Protect `items` against `bar` deallocating before `items` do. Anchors `bar`
-    /// immediately only when `permanentlyCleared` is true (Exact's own cleared `TabController`, which
-    /// is never reused) and `bar` already holds neither items nor a selection. For all other bars
-    /// (including app-owned `UITabBarController.tabBar` and standalone `UITabBar`s), associates a
-    /// non-retaining deallocation guard directly on `bar`.
-    static func protectTabBarItems(_ items: [UITabBarItem], of controller: UITabBarController, permanentlyCleared: Bool = false) {
-        protectTabBarItems(items, bar: controller.tabBar, permanentlyCleared: permanentlyCleared)
+    /// Protect `items` against `bar` deallocating before `items` do by associating a non-retaining
+    /// deallocation guard directly on `bar`. Never strongly anchors a scene-backed `UITabBar` onto
+    /// `items` so UIKit's visual provider cannot form a `UITabBar <-> UITabBarItem` retain cycle.
+    static func protectTabBarItems(_ items: [UITabBarItem], of controller: UITabBarController) {
+        protectTabBarItems(items, bar: controller.tabBar)
     }
 
-    static func protectTabBarItems(_ items: [UITabBarItem], bar: UITabBar, permanentlyCleared: Bool = false) {
+    static func protectTabBarItems(_ items: [UITabBarItem], bar: UITabBar) {
         guard !items.isEmpty else { return }
-        if permanentlyCleared {
-            let ids = Set(items.map(ObjectIdentifier.init))
-            let holdsSelected = bar.selectedItem.map { ids.contains(ObjectIdentifier($0)) } == true
-            let holdsItem = bar.items?.contains { ids.contains(ObjectIdentifier($0)) } == true
-            if !holdsSelected && !holdsItem {
-                anchorRetiredTabBar(bar, to: items)
-                return
-            }
-        }
         recordCandidateTabBar(bar, for: items)
         if let existing = objc_getAssociatedObject(bar, &retiredTabBarGuardKey) as? RetiredTabBarDeallocGuard {
             existing.merge(items)
@@ -267,11 +320,17 @@ extension NavigationHost {
     }
 
     /// Protect `items` across every `UITabBarController` and standalone `UITabBar` subview
-    /// in `owner`'s controller and view hierarchy.
-    static func protectTabBarItems(_ items: [UITabBarItem], in owner: UIViewController) {
+    /// in `owner`'s controller and view hierarchy, plus any `UITabBarController` already
+    /// adopting `stacks` inside an unloaded wrapper whose `children` are not yet populated.
+    static func protectTabBarItems(_ items: [UITabBarItem], in owner: UIViewController, stacks: [UIViewController] = []) {
         var controllers: [UIViewController] = []
-        var pending = [owner]
+        var seenControllers = Set<ObjectIdentifier>()
+        var pending: [UIViewController] = [owner]
+        for stack in stacks {
+            if let tbc = stack.tabBarController { pending.append(tbc) }
+        }
         while let vc = pending.popLast() {
+            guard seenControllers.insert(ObjectIdentifier(vc)).inserted else { continue }
             controllers.append(vc)
             pending += vc.children
         }

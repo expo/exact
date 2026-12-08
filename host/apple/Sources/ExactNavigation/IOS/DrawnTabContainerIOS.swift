@@ -65,9 +65,15 @@ final class DrawnTabContainer: UIViewController {
         for old in controllers where !next.contains(where: { $0 === old }) {
             let wasShowing = visible && old === previous
             if wasShowing { old.beginAppearanceTransition(false, animated: false) }
-            old.willMove(toParent: nil)
-            old.viewIfLoaded?.removeFromSuperview()
-            old.removeFromParent()
+            if old.parent === self {
+                old.willMove(toParent: nil)
+                if old.parent === self {
+                    if old.viewIfLoaded?.superview === viewIfLoaded { old.viewIfLoaded?.removeFromSuperview() }
+                    if old.parent === self { old.removeFromParent() }
+                }
+            } else if let rootView = viewIfLoaded, old.viewIfLoaded?.superview === rootView {
+                old.viewIfLoaded?.removeFromSuperview()
+            }
             if wasShowing { old.endAppearanceTransition() }
         }
         for child in next where child.parent !== self {
@@ -126,8 +132,9 @@ final class DrawnTabContainer: UIViewController {
         let rootView = viewIfLoaded
         for child in remaining where child.parent === self {
             child.willMove(toParent: nil)
+            guard child.parent === self else { continue }
             if let rootView, child.viewIfLoaded?.superview === rootView { child.viewIfLoaded?.removeFromSuperview() }
-            child.removeFromParent()
+            if child.parent === self { child.removeFromParent() }
         }
     }
 
@@ -149,7 +156,8 @@ extension NavigationHost {
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let parent = retiring.parent else { return nil }
         let installGen = tabHandoff.generation
-        var priorItems = tabPanels.compactMap { tabStacks[$0]?.tabBarItem }
+        let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
+        var priorItems = offeredNavs.compactMap(\.tabBarItem)
         tabHandoff.priorItems = priorItems
         tabContainerAsked = true
         releaseRowStacks()
@@ -164,26 +172,47 @@ extension NavigationHost {
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
         }
+        func mergeOfferedItems() -> [UITabBarItem] {
+            var all = priorItems
+            Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &all)
+            Self.mergeTabBarItems(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }, into: &all)
+            return all
+        }
         guard let owned else {
             siblings.rowStacksHeld = false
             tabHandoff.priorItems = []
-            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                return nil
+            }
             var navs = tabPanels.compactMap { tabStacks[$0] }
             let hadStolen = detachStolenStacks(navs, in: retiring)
-            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                return nil
+            }
             var hadUnpinned = false
             var unpinnedNewNavs: [UINavigationController] = []
             if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
                 detachForeignTabAssociations(navs, excluding: nil)
-                guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+                guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                    return nil
+                }
                 for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
                     guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
-                        if tabHandoff.generation != installGen || tabOwner !== retiring { return nil }
+                        if tabHandoff.generation != installGen || tabOwner !== retiring {
+                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                            return nil
+                        }
                         continue
                     }
                     if let oldNav = nav as? UINavigationController {
                         retireStack(oldNav)
-                        guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+                        guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                            return nil
+                        }
                     }
                     if let newNav = fresh as? UINavigationController { unpinnedNewNavs.append(newNav) }
                     hadUnpinned = true
@@ -191,6 +220,7 @@ extension NavigationHost {
                 if hadUnpinned { navs = tabPanels.compactMap { tabStacks[$0] } }
             }
             var rebindItems = priorItems
+            Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &rebindItems)
             Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &rebindItems)
             Self.rebindRetiredTabBarItems(rebindItems)
             let selectedMissing = navs.indices.contains(routerTab)
@@ -209,14 +239,14 @@ extension NavigationHost {
         }
         tabHandoff.pendingAppContainer = true
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
-        Self.mergeTabBarItems(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }, into: &priorItems)
+        priorItems = mergeOfferedItems()
         tabHandoff.priorItems = priorItems
         detachFromParent(retiring)
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         tabHandoff.priorItems = []

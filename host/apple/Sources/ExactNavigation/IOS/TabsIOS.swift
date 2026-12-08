@@ -277,6 +277,15 @@ extension NavigationHost {
         return nil
     }
 
+    private static func findFirstResponderInScene(of window: UIWindow?) -> UIView? {
+        guard let window else { return nil }
+        if let found = findFirstResponder(in: window) { return found }
+        for other in window.windowScene?.windows ?? [] where other !== window {
+            if let found = findFirstResponder(in: other) { return found }
+        }
+        return nil
+    }
+
     /// Swap in a disposable placeholder `UITab` before calling `setTabs([])`. Measured on iOS 27.2:
     /// `setTabs([])` alone leaves the previously selected tab's stack retained inside UIKit's
     /// selection state until replaced by another tab, keeping `UIViewController.tab` non-nil and
@@ -315,10 +324,12 @@ extension NavigationHost {
 
     /// Restore Exact's tab bar controller after `tabContainer` returned `nil`.
     func restoreAfterDeclinedTabContainer(_ container: UITabBarController, tabs: NavigationTabs,
-                                          snapshot: DeclinedTabSnapshot, expectedGen: UInt64) {
+                                          snapshot: DeclinedTabSnapshot, expectedGen: UInt64,
+                                          callbackResponder: UIView? = nil) {
         var navs = tabPanels.compactMap { tabStacks[$0] }
         if let builtState = snapshot.builtState {
-            restoreBuiltTabs(container, navs, tabs: tabs, snapshot: snapshot, state: builtState, expectedGen: expectedGen)
+            restoreBuiltTabs(container, navs, tabs: tabs, snapshot: snapshot, state: builtState,
+                             expectedGen: expectedGen, callbackResponder: callbackResponder)
             return
         }
         var unpinnedForeign = false
@@ -810,7 +821,8 @@ extension NavigationHost {
     /// any stack still bound to a foreign retained `UITab` so Exact never adopts foreign identifiers
     /// or shares a controller across two `UITab`s.
     func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], tabs: NavigationTabs,
-                          snapshot: DeclinedTabSnapshot, state: BuiltTabsState, expectedGen: UInt64) {
+                          snapshot: DeclinedTabSnapshot, state: BuiltTabsState, expectedGen: UInt64,
+                          callbackResponder: UIView? = nil) {
         defer {
             if tabHandoff.generation == expectedGen {
                 tabHandoff.detachedBuiltSearch = nil
@@ -918,9 +930,10 @@ extension NavigationHost {
             container.viewIfLoaded?.layoutIfNeeded()
         }
         guard tabHandoff.generation == expectedGen, tabController === container else { return }
-        if let responder = snapshot.firstResponder, !responder.isFirstResponder,
+        let responderToRestore = callbackResponder ?? snapshot.firstResponder
+        if let responder = responderToRestore, !responder.isFirstResponder,
            responder.window != nil, responder.canBecomeFirstResponder,
-           responder.isDescendant(of: container.view) {
+           callbackResponder != nil || responder.isDescendant(of: container.view) {
             responder.becomeFirstResponder()
         }
         #if os(iOS)
@@ -1079,6 +1092,13 @@ extension NavigationHost {
                 builtState: builtState
             )
         }
+        if snapshot.builtState != nil {
+            // Exact's `UITab`-backed container is already empty after `detachBuiltTabsForHandoff`.
+            // Rebind pre-offer items now (before `askTabContainer`) so any accepted app container
+            // (including deferred/offscreen standalone `UITabBar`s) takes clean ownership and
+            // unadopted items never point at the retiring `initialContainer.tabBar`.
+            Self.rebindRetiredTabBarItems(priorItems)
+        }
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
             tabHandoff.detachedBuiltSearch = nil
             tabHandoff.priorItems = []
@@ -1117,41 +1137,58 @@ extension NavigationHost {
         // adoption never hits UIKit's shared-controller exception.
         let offeredSelected = routerTab
         let offeredTabNodes = tabs.tabs.map(\.id)
+        let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
         var owned: UIViewController?
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
         }
+        func mergeOfferedItems() -> [UITabBarItem] {
+            var all = priorItems
+            Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &all)
+            Self.mergeTabBarItems(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }, into: &all)
+            return all
+        }
         guard let owned else {
             siblings.rowStacksHeld = false
             if let container = retiring, isStillRetiring(container, root: root), tabHandoff.generation == installGen {
+                let callbackResponder = Self.findFirstResponderInScene(of: container.viewIfLoaded?.window)
                 let replaced = tabHandoff.replacedPinnedStacks
                 tabHandoff.replacedPinnedStacks = []
                 restoreUnpinnedTabsAfterDecline(replaced, in: container, expectedGen: installGen)
                 if isStillRetiring(container, root: root), tabHandoff.generation == installGen {
-                    restoreAfterDeclinedTabContainer(container, tabs: tabs, snapshot: snapshot, expectedGen: installGen)
+                    restoreAfterDeclinedTabContainer(container, tabs: tabs, snapshot: snapshot,
+                                                     expectedGen: installGen, callbackResponder: callbackResponder)
                 } else {
                     tabHandoff.detachedBuiltSearch = nil
                 }
                 if isStillRetiring(container, root: root), tabHandoff.generation == installGen {
                     // Rebind any pre-offer items displaced by `stack.tabBarItem = ...` during the declined
-                    // offer (and laid out in a temporary bar) without disturbing currently active bar items.
-                    let activeIDs = Set(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }.map(ObjectIdentifier.init))
+                    // offer without disturbing active bar items (including UIKit's More item and reused `UITab` items).
+                    var activeItems = Self.collectTabBarItems(tabPanels.compactMap { tabStacks[$0] }, in: container)
+                    #if os(iOS)
+                    if tabPanels.count > 5, let moreItem = container.moreNavigationController.tabBarItem {
+                        activeItems.append(moreItem)
+                    }
+                    #endif
+                    let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
                     let displaced = priorItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
                     Self.rebindRetiredTabBarItems(displaced)
+                } else {
+                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                 }
             } else {
                 let replaced = tabHandoff.replacedPinnedStacks
                 tabHandoff.replacedPinnedStacks = []
                 retireUnpinnedOriginalStacks(replaced)
                 tabHandoff.detachedBuiltSearch = nil
-                Self.rebindRetiredTabBarItems(priorItems)
+                Self.reconcileRetiredTabBarItems(mergeOfferedItems())
             }
             tabHandoff.priorItems = []
             return nil
         }
         tabHandoff.pendingAppContainer = true
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         if let container = retiring {
@@ -1167,7 +1204,7 @@ extension NavigationHost {
         releaseTabAccessory(animated: false, publish: false)
         #endif
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         if let container = retiring, tabsHatched {
@@ -1175,7 +1212,7 @@ extension NavigationHost {
             natives.tabsHatch(container, event: 1)
         }
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         // Release More with Exact's container. The routes UIKit moved into it go first to their tab's own controller,
@@ -1184,14 +1221,14 @@ extension NavigationHost {
         if let more, let tab = moreTab, let own = tabStack(tab) as? UINavigationController {
             setRoutes(more.stackRoutes.compactMap { $0 as? RouteController }, in: own)
             guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-                abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+                abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
                 return nil
             }
         }
         if let more, primaryNavigation === more { primaryNavigation = tabStack(routerTab) as? UINavigationController }
         releaseMore()
         guard let container = retiring, isStillRetiring(container, root: root), tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         tablistRoot = nil
@@ -1204,7 +1241,7 @@ extension NavigationHost {
         // before ownership transfers to `owned`.
         detachFromParent(container)
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-            abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
+            abortTabContainerHandoff(natives, discarding: owned, items: mergeOfferedItems(), stacks: offeredNavs)
             return nil
         }
         let (term, unpinnedFreshNavs) = retireExactTabControllerForHandoff(
@@ -1214,7 +1251,8 @@ extension NavigationHost {
                                    offeredTabNodes: offeredTabNodes, unpinnedFreshNavs: unpinnedFreshNavs, term: term)
     }
 
-    func abortTabContainerHandoff(_ natives: any NativeModuleHosting, discarding owned: UIViewController? = nil, items: [UITabBarItem] = []) {
+    func abortTabContainerHandoff(_ natives: any NativeModuleHosting, discarding owned: UIViewController? = nil,
+                                  items: [UITabBarItem] = [], stacks: [UIViewController] = []) {
         #if os(iOS)
         tabAccessoryHandingOff = false
         #endif
@@ -1224,7 +1262,7 @@ extension NavigationHost {
         Self.mergeTabBarItems(tabHandoff.priorItems, into: &protected)
         tabHandoff.priorItems = []
         if let owned {
-            Self.protectTabBarItems(protected, in: owned)
+            Self.protectTabBarItems(protected, in: owned, stacks: stacks)
         }
         if !tabHandoff.replacedPinnedStacks.isEmpty {
             let replaced = tabHandoff.replacedPinnedStacks
@@ -1331,9 +1369,9 @@ extension NavigationHost {
         builtTabs = []
         clearExactTabController(container)
         detachStacks(navs, inside: container)
-        Self.protectTabBarItems(items, of: container, permanentlyCleared: true)
         if wasLegacy {
-            Self.rebindAdoptedTabBarControllers(in: owned, owning: navs)
+            Self.protectTabBarItems(items, of: container)
+            Self.rebindAdoptedTabBarControllers(in: owned, owning: navs, excluding: container)
         }
         retireUnpinnedOriginalStacks(replaced)
         return (term, unpinnedFreshNavs)
@@ -1344,12 +1382,20 @@ extension NavigationHost {
     /// cleared. Measured on hosted iOS 27.2: clearing Exact's retiring `TabController` can leave the
     /// destination bar holding the original items while ignoring subsequent `title`/`badgeValue` edits
     /// until its `viewControllers` are cycled through a placeholder.
-    private static func rebindAdoptedTabBarControllers(in owned: UIViewController, owning navs: [UIViewController]) {
+    private static func rebindAdoptedTabBarControllers(in owned: UIViewController, owning navs: [UIViewController],
+                                                       excluding retiring: UITabBarController) {
         let navIDs = Set(navs.map(ObjectIdentifier.init))
         guard !navIDs.isEmpty else { return }
-        var pending = [owned]
+        var pending: [UIViewController] = [owned]
+        for nav in navs {
+            if let tbc = nav.tabBarController, tbc !== retiring {
+                pending.append(tbc)
+            }
+        }
+        var seen = Set<ObjectIdentifier>()
         while let vc = pending.popLast() {
-            if let dest = vc as? UITabBarController {
+            guard seen.insert(ObjectIdentifier(vc)).inserted else { continue }
+            if let dest = vc as? UITabBarController, dest !== retiring {
                 var hasModernTabs = false
                 if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !dest.tabs.isEmpty }
                 if !hasModernTabs,
@@ -1357,6 +1403,7 @@ extension NavigationHost {
                    destVCs.contains(where: { navIDs.contains(ObjectIdentifier($0)) }) {
                     let destSelected = dest.selectedViewController
                     #if os(iOS)
+                    let selectedMore = destSelected === dest.moreNavigationController
                     let destCustomizable = dest.customizableViewControllers
                     #endif
                     UIView.performWithoutAnimation {
@@ -1364,21 +1411,20 @@ extension NavigationHost {
                         dest.setViewControllers(destVCs, animated: false)
                         #if os(iOS)
                         dest.customizableViewControllers = destCustomizable
-                        #endif
-                        if let destSelected,
-                           destVCs.contains(where: { $0 === destSelected })
-                           || ({
-                               #if os(iOS)
-                               return destSelected === dest.moreNavigationController
-                               #else
-                               return false
-                               #endif
-                           }()) {
+                        if selectedMore {
+                            dest.selectedViewController = dest.moreNavigationController
+                        } else if let destSelected, destVCs.contains(where: { $0 === destSelected }) {
                             dest.selectedViewController = destSelected
                         }
+                        #else
+                        if let destSelected, destVCs.contains(where: { $0 === destSelected }) {
+                            dest.selectedViewController = destSelected
+                        }
+                        #endif
                         dest.tabBar.setNeedsLayout()
                         dest.tabBar.layoutIfNeeded()
                     }
+                    Self.recordCandidateTabBar(dest.tabBar, for: destVCs.compactMap(\.tabBarItem))
                 }
             }
             pending += vc.children

@@ -164,7 +164,8 @@ extension NavigationHost {
             && presenter.session?.natives.hatchesConnected == true
             && presenter.session?.natives.hasTabHatches == true
         let offeredSelected = p.at
-        let priorItems = askedTabContainer ? navs.compactMap(\.tabBarItem) : []
+        let offeredNavs = navs
+        let priorItems = askedTabContainer ? offeredNavs.compactMap(\.tabBarItem) : []
         if askedTabContainer { tabHandoff.priorItems = priorItems }
         var owned: UIViewController?
         if !deferredAsk {
@@ -172,15 +173,21 @@ extension NavigationHost {
                 owned = askTabContainer(tabs, selected: offeredSelected)
             }
         }
+        func mergeOfferedItems() -> [UITabBarItem] {
+            var all = priorItems
+            Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &all)
+            Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &all)
+            return all
+        }
         guard tabHandoff.generation == installGen else {
             tabHandoff.priorItems = []
             if let owned {
-                var protected = priorItems
-                Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &protected)
-                Self.protectTabBarItems(protected, in: owned)
+                Self.protectTabBarItems(mergeOfferedItems(), in: owned, stacks: offeredNavs)
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
                 }
+            } else if askedTabContainer {
+                Self.reconcileRetiredTabBarItems(mergeOfferedItems())
             }
             if (tabController != nil || tabOwner is DrawnTabContainer), !tabContainerAsked {
                 if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
@@ -192,27 +199,42 @@ extension NavigationHost {
         if owned == nil, askedTabContainer {
             for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
                 detachFromParent(nav)
-                guard tabHandoff.generation == installGen else { return }
+                guard tabHandoff.generation == installGen else {
+                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                    return
+                }
             }
             if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
                 detachForeignTabAssociations(navs, excluding: nil)
-                guard tabHandoff.generation == installGen else { return }
+                guard tabHandoff.generation == installGen else {
+                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                    return
+                }
                 var unpinnedAny = false
                 for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
                     guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
-                        if tabHandoff.generation != installGen { return }
+                        if tabHandoff.generation != installGen {
+                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                            return
+                        }
                         continue
                     }
                     if let oldNav = nav as? UINavigationController {
                         retireStack(oldNav)
-                        guard tabHandoff.generation == installGen else { return }
+                        guard tabHandoff.generation == installGen else {
+                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                            return
+                        }
                     }
                     if let newNav = fresh as? UINavigationController { unpinnedWarmNavs.append(newNav) }
                     unpinnedAny = true
                 }
                 if unpinnedAny {
                     navs = tabPanels.compactMap { tabStacks[$0] }
-                    guard tabPanels.indices.contains(p.at), navs.indices.contains(p.at) else { return }
+                    guard tabPanels.indices.contains(p.at), navs.indices.contains(p.at) else {
+                        Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                        return
+                    }
                     split = tabSplits[tabPanels[p.at]]
                     primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
                 }
@@ -222,8 +244,7 @@ extension NavigationHost {
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
         tablistAppearanceNone = authored
         let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
-            var declinedItems = priorItems
-            Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &declinedItems)
+            let declinedItems = mergeOfferedItems()
             if authored && navs.count > 5 {
                 if askedTabContainer {
                     Self.rebindRetiredTabBarItems(declinedItems)
@@ -419,6 +440,7 @@ extension NavigationHost {
             }
             siblings.rowStacksHeld = false
             mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term)
+            Self.recordCandidateTabBars(in: handoff.owned, stacks: tabPanels.compactMap { tabStacks[$0] })
             #if os(iOS)
             tabAccessoryHandingOff = false
             #endif
@@ -1247,7 +1269,7 @@ extension NavigationHost {
             Self.protectTabBarItems(retiringItems, of: retiring)
         }
         if let holder = retiringOwner, holder !== retiringTabController {
-            Self.protectTabBarItems(retiringItems, in: holder)
+            Self.protectTabBarItems(retiringItems, in: holder, stacks: retiringStacks)
         }
 
         for columns in retiringSplits {
@@ -1272,7 +1294,7 @@ extension NavigationHost {
         }
         if let holder = retiringOwner, holder !== retiringTabController {
             // Re-scan after event 1 / event 3 / detach callbacks to catch any UITabBar added there.
-            Self.protectTabBarItems(retiringItems, in: holder)
+            Self.protectTabBarItems(retiringItems, in: holder, stacks: retiringStacks)
         }
     }
 
