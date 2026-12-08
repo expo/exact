@@ -156,10 +156,12 @@ extension NavigationHost {
             let bar = tbc.tabBar
             if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
         }
+        var visitedViews = Set<ObjectIdentifier>()
         for vc in controllers.reversed() {
             guard let rootView = vc.viewIfLoaded else { continue }
             var views = [rootView]
             while let view = views.popLast() {
+                guard visitedViews.insert(ObjectIdentifier(view)).inserted else { continue }
                 if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
                     bars.append(bar)
                 }
@@ -194,10 +196,11 @@ extension NavigationHost {
 
     /// Reconcile still-live `items` after a guarded `UITabBar` (`excluding`) deallocates or an
     /// offer aborts/declines: candidate bars run in ascending visibility priority (offscreen first,
-    /// hidden window bars second, effectively visible onscreen bars last) so the highest-priority
-    /// surviving owner always wins any shared or collateral item; unreclaimed target items are
-    /// rebound onto a fresh plain empty bar.
-    static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier? = nil) {
+    /// hidden window bars second, effectively visible onscreen bars third, and `preferredBar` last
+    /// when supplied) so the highest-priority surviving owner always wins any shared or collateral
+    /// item; unreclaimed target items are rebound onto a fresh plain empty bar.
+    static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier? = nil,
+                                            preferredBar: UITabBar? = nil) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
@@ -208,6 +211,8 @@ extension NavigationHost {
         var visibleCandidates: [UITabBar] = []
         var seenBars = Set<ObjectIdentifier>()
         if let dyingBarID { seenBars.insert(dyingBarID) }
+        let preferredID = preferredBar.map(ObjectIdentifier.init)
+        if let preferredID { seenBars.insert(preferredID) }
         func classify(_ bar: UITabBar) {
             guard seenBars.insert(ObjectIdentifier(bar)).inserted else { return }
             if bar.window == nil {
@@ -235,7 +240,10 @@ extension NavigationHost {
                 if let bar = entry.bar { classify(bar) }
             }
         }
-        let candidates = offscreenCandidates + hiddenWindowCandidates + visibleCandidates
+        var candidates = offscreenCandidates + hiddenWindowCandidates + visibleCandidates
+        if let preferredBar, dyingBarID != preferredID {
+            candidates.append(preferredBar)
+        }
         var reclaimed = Set<ObjectIdentifier>()
         for bar in candidates {
             guard let barItems = bar.items, !barItems.isEmpty else { continue }

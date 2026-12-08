@@ -141,7 +141,8 @@ extension NavigationHost {
         var usedIDs = Set<String>()
         var searchTab: UISearchTab?
         if let search, navs.indices.contains(search) {
-            let made = UISearchTab { _ in navs[search] }
+            let searchController = navs[search]
+            let made = UISearchTab { _ in searchController }
             usedIDs.insert(made.identifier)
             searchTab = made
         }
@@ -369,7 +370,13 @@ extension NavigationHost {
         if selectedDetached || unpinnedForeign || container.viewControllers?.count != order.count || navs.contains(where: { !isHeldByExact($0, in: container) }) {
             detachStolenStacks(navs, in: container)
             guard tabHandoff.generation == expectedGen, tabController === container else { return }
-            Self.withReboundTabBarItems(order.compactMap(\.tabBarItem)) {
+            var reboundItems = order.compactMap(\.tabBarItem)
+            #if os(iOS)
+            let savedMoreItem: UITabBarItem? = (container.viewControllers?.count ?? 0) > 5
+                ? container.moreNavigationController.tabBarItem : nil
+            if let savedMoreItem { reboundItems.append(savedMoreItem) }
+            #endif
+            Self.withReboundTabBarItems(reboundItems) {
                 withMutedTabProxy {
                     // Measured on iOS 27.2: setting `setViewControllers(order)` directly when `order`
                     // equals `container.viewControllers` is a UIKit no-op that leaves a stolen selected
@@ -392,6 +399,11 @@ extension NavigationHost {
                         }
                     }
                     if order.count > 5 {
+                        if let savedMoreItem {
+                            container.moreNavigationController.tabBarItem = savedMoreItem
+                            container.tabBar.setNeedsLayout()
+                            container.tabBar.layoutIfNeeded()
+                        }
                         let oldMore = adoptedMore
                         adoptMore(container.moreNavigationController)
                         if primaryNavigation === oldMore {
@@ -1102,7 +1114,7 @@ extension NavigationHost {
                     #endif
                     let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
                     let displaced = priorItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
-                    Self.reconcileRetiredTabBarItems(displaced, excluding: ObjectIdentifier(container.tabBar))
+                    Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
                 } else {
                     Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                 }

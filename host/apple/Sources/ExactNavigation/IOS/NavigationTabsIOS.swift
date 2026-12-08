@@ -274,7 +274,7 @@ extension NavigationHost {
                 let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
                 let displaced = declinedItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
                 Self.withReboundTabBarItems(activeItems, installInContainer)
-                Self.reconcileRetiredTabBarItems(displaced, excluding: ObjectIdentifier(container.tabBar))
+                Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
             } else {
                 installInContainer()
             }
@@ -363,6 +363,9 @@ extension NavigationHost {
             }
             return
         }
+        if hasAppTabContainer && tabOwner === holder {
+            Self.protectDisplayedTabBars(in: holder, stacks: tabPanels.compactMap { tabStacks[$0] })
+        }
         if view.accessibilityIdentifier == nil {
             view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
         }
@@ -374,6 +377,9 @@ extension NavigationHost {
         if stale() {
             if tabOwner !== holder { detachFromParent(holder) }
             return
+        }
+        if hasAppTabContainer && tabOwner === holder {
+            Self.protectDisplayedTabBars(in: holder, stacks: tabPanels.compactMap { tabStacks[$0] })
         }
         view.setPaintForeground(aboveAuthored: false)
         fitOwner()
@@ -400,7 +406,13 @@ extension NavigationHost {
         tabHandoff.asking = true
         defer { tabHandoff.asking = false }
         let names = tabs.panels.map { $0.props["id"] ?? "" }
-        return natives.tabContainerHatch(names: names, nodes: tabs.tabs.map(\.id), selected: selected, controllers: tabPanels.compactMap { tabStacks[$0] }) as? UIViewController
+        let offered = tabPanels.compactMap { tabStacks[$0] }
+        let returned = natives.tabContainerHatch(names: names, nodes: tabs.tabs.map(\.id), selected: selected, controllers: offered) as? UIViewController
+        if let returned {
+            // Guard any already-loaded bars immediately before the caller's autoreleasepool drains.
+            Self.protectDisplayedTabBars(in: returned, stacks: offered)
+        }
+        return returned
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab
