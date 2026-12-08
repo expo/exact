@@ -388,15 +388,14 @@ open class ExactModule {
     /// the app sets in code is followed too (LLP 1075.003 §3.7): a tab under
     /// More at More's `willShow`; where the tabs are `UITab`s, at
     /// `didSelectTab`; otherwise as the tab's route appears or as a pop UIKit
-    /// runs there reaches Exact, whichever is first, so a tab not built yet,
-    /// which has no route to show, is followed only once it has one. Each
-    /// tab's controller is made with the container and kept for the tab's
-    /// life (`ExactTab.controller`).
+    /// runs there reaches Exact, whichever is first, so a tab not built yet
+    /// is followed once it has a route. Each tab keeps its controller unless
+    /// a retained iOS 18+ `UITab` pins it at `tabContainer(_:)` handoff.
     open func tabs(_ tabs: ExactTabs) {}
-    /// Own the tabs yourself: return a container holding each tab's
-    /// controller (`contents.tabs`), which Exact keeps current, or nil to
-    /// keep Exact's. Selecting is the app's container's: `contents.select`
-    /// presses the authored tab; `contents.onSelect` hears the router's.
+    /// Own the tabs yourself: return a container holding the controllers
+    /// delivered in `contents.tabs` (not cached from `tabs(_:)`), which Exact
+    /// keeps current, or nil to keep Exact's. `contents.select` presses the
+    /// authored tab; `contents.onSelect` hears the router's.
     open func tabContainer(_ contents: ExactTabContents) -> UIViewController? { nil }
     #endif
 }

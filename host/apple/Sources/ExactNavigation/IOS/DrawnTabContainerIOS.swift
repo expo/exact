@@ -227,6 +227,8 @@ extension NavigationHost {
             Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &rebindItems)
             Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &rebindItems)
             Self.reconcileRetiredTabBarItems(rebindItems)
+            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen,
+                  presenter.session != nil else { return nil }
             let selectedMissing = navs.indices.contains(routerTab)
                 && navs[routerTab].viewIfLoaded?.isDescendant(of: retiring.view) != true
             let missingChild = navs.contains { $0.parent !== retiring }

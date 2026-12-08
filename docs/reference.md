@@ -8210,7 +8210,12 @@ Exact keeps it until another or nil is given, or the container goes. A
 `controller.delegate` written directly takes the slot from Exact, which then
 hears none of the container's calls, and a development build journals it. An
 app that needs the tab container's slot itself owns the container
-(`tabContainer`).
+(`tabContainer`). Always adopt the controllers delivered in `ExactTabContents`
+rather than caching controllers from `tabs(_:)`: if app code still retains one
+of Exact's iOS 18+ `UITab` instances at handoff, Exact supplies a fresh
+controller carrying the same live routes so UIKit never shares a controller
+across two `UITab`s. On iOS 18+ `UITab`-backed cold launches, linked Swift
+modules undergo one `UITab` detach/restore cycle if `tabContainer` returns `nil`.
 
 An `iframe` marked `hatch="word"` hands `element.platform` its `WKWebView` on
 macOS and iOS, or the `PDFView` of a local PDF it shows, after the arm set its

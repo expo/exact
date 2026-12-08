@@ -179,7 +179,7 @@ extension NavigationHost {
             Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &all)
             return all
         }
-        guard tabHandoff.generation == installGen else {
+        guard tabHandoff.generation == installGen, presenter.session != nil else {
             tabHandoff.priorItems = []
             if let owned {
                 let offeredItems = mergeOfferedItems()
@@ -249,14 +249,23 @@ extension NavigationHost {
         tabContainerAsked = !deferredAsk && presenter.session?.natives.hatchesConnected == true
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
         tablistAppearanceNone = authored
-        let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
+        let expectedPanels = tabs.panels.map(\.id)
+        func stillInstalling() -> Bool {
+            tabHandoff.generation == installGen && presenter.session != nil && tabPanels == expectedPanels
+        }
+        let holder: UIViewController? = ApplyProfile.time("nav.tabs.container") { owned ?? {
             let declinedItems = mergeOfferedItems()
             if authored && navs.count > 5 {
                 if askedTabContainer {
                     Self.reconcileRetiredTabBarItems(declinedItems)
+                    guard stillInstalling() else { return nil }
                 }
                 let drawn = DrawnTabContainer()
                 drawn.setViewControllers(navs, selected: p.at)
+                guard stillInstalling() else {
+                    drawn.setViewControllers([], selected: 0)
+                    return nil
+                }
                 return drawn
             }
             let container = TabController()
@@ -277,6 +286,12 @@ extension NavigationHost {
                 Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
             } else {
                 installInContainer()
+            }
+            guard stillInstalling() else {
+                clearExactTabController(container)
+                detachStacks(navs, inside: container)
+                Self.protectTabBarItems(mergeOfferedItems(), of: container)
+                return nil
             }
             tabController = container
             if ExactEnv.authoredChrome || tablistAppearanceNone { hideTabBar(container) }
@@ -305,14 +320,24 @@ extension NavigationHost {
             #endif
             return container
         }() }
+        guard let holder, stillInstalling() else {
+            if let owned, tabOwner !== owned {
+                let offeredItems = mergeOfferedItems()
+                Self.protectTabBarItems(offeredItems, in: owned, stacks: offeredNavs)
+                Self.reconcileRetiredTabBarItems(offeredItems)
+                if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
+                    presenter.session?.natives.tabsHatch(nil, event: 3)
+                }
+            }
+            return
+        }
         tabOwner = holder
         let term = tabOwnerTerm
         if owned != nil { tabHandoff.lastDeliveredTab = (term, offeredSelected) }
-        ApplyProfile.time("nav.tabs.mount") { mount(holder, in: parent, at: p.root, term: term) }
-        guard tabOwner === holder, tabOwnerTerm == term else { return }
-        if owned != nil {
-            Self.protectDisplayedTabBars(in: holder, stacks: navs)
+        ApplyProfile.time("nav.tabs.mount") {
+            mount(holder, in: parent, at: p.root, term: term, isAppContainer: owned != nil, offeredStacks: navs)
         }
+        guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
         let liveTabs = NavigationTabs.of(p.root, presenter) ?? tabs
         if owned != nil, hasAppTabContainer {
             if liveTabs.tabs.map(\.id) != tabs.tabs.map(\.id) {
@@ -342,12 +367,17 @@ extension NavigationHost {
         presenter.session?.log("navigation: \(navs.count) tabs in \(ownerKind)\(ExactEnv.authoredChrome ? " (the authored tablist shows)" : "")")
     }
 
-    private func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView, term: Int? = nil) {
+    private func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView,
+                       term: Int? = nil, isAppContainer: Bool = false, offeredStacks: [UIViewController] = []) {
         func stale() -> Bool {
             guard let term else { return false }
-            return !(tabOwner === holder && tabOwnerTerm == term && self.container === root)
+            return !(tabOwner === holder && tabOwnerTerm == term && self.container === root && presenter.session != nil)
+        }
+        func guardAcceptedBars() {
+            if isAppContainer { Self.protectDisplayedTabBars(in: holder, stacks: offeredStacks) }
         }
         parent.addChild(holder)
+        guardAcceptedBars()
         if stale() {
             if tabOwner !== holder, holder.parent === parent {
                 holder.willMove(toParent: nil)
@@ -356,15 +386,13 @@ extension NavigationHost {
             return
         }
         let view = holder.view!
+        guardAcceptedBars()
         if stale() {
             if tabOwner !== holder, holder.parent === parent {
                 holder.willMove(toParent: nil)
                 holder.removeFromParent()
             }
             return
-        }
-        if hasAppTabContainer && tabOwner === holder {
-            Self.protectDisplayedTabBars(in: holder, stacks: tabPanels.compactMap { tabStacks[$0] })
         }
         if view.accessibilityIdentifier == nil {
             view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
@@ -374,20 +402,20 @@ extension NavigationHost {
         view.frame = ownerFrame(holder, in: mount)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mount.addSubview(view)
+        guardAcceptedBars()
         if stale() {
             if tabOwner !== holder { detachFromParent(holder) }
             return
         }
-        if hasAppTabContainer && tabOwner === holder {
-            Self.protectDisplayedTabBars(in: holder, stacks: tabPanels.compactMap { tabStacks[$0] })
-        }
         view.setPaintForeground(aboveAuthored: false)
         fitOwner()
+        guardAcceptedBars()
         if stale() {
             if tabOwner !== holder { detachFromParent(holder) }
             return
         }
         holder.didMove(toParent: parent)
+        guardAcceptedBars()
     }
 
     func notifyAppTabSelection(_ index: Int) {
@@ -395,24 +423,6 @@ extension NavigationHost {
         if tabHandoff.lastDeliveredTab?.term == tabOwnerTerm && tabHandoff.lastDeliveredTab?.index == index { return }
         tabHandoff.lastDeliveredTab = (tabOwnerTerm, index)
         presenter.session?.natives.tabsHatch(nil, event: 2, index: index)
-    }
-
-    /// The module's `tabContainer`, when it is connected: the app's own
-    /// container for these tabs' controllers, or nil.
-    func askTabContainer(_ tabs: NavigationTabs, selected: Int) -> UIViewController? {
-        // Re-entry: nested `installTabs` or `replayTabs` during `tabContainer` defers asking until this call returns.
-        guard !tabHandoff.asking else { return nil }
-        guard let natives = presenter.session?.natives, natives.hatchesConnected, natives.hasTabHatches else { return nil }
-        tabHandoff.asking = true
-        defer { tabHandoff.asking = false }
-        let names = tabs.panels.map { $0.props["id"] ?? "" }
-        let offered = tabPanels.compactMap { tabStacks[$0] }
-        let returned = natives.tabContainerHatch(names: names, nodes: tabs.tabs.map(\.id), selected: selected, controllers: offered) as? UIViewController
-        if let returned {
-            // Guard any already-loaded bars immediately before the caller's autoreleasepool drains.
-            Self.protectDisplayedTabBars(in: returned, stacks: offered)
-        }
-        return returned
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab
@@ -464,15 +474,15 @@ extension NavigationHost {
                 return
             }
             siblings.rowStacksHeld = false
-            Self.protectDisplayedTabBars(in: handoff.owned, stacks: tabPanels.compactMap { tabStacks[$0] })
-            mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term)
-            if tabOwner === handoff.owned, tabOwnerTerm == handoff.term {
-                Self.protectDisplayedTabBars(in: handoff.owned, stacks: tabPanels.compactMap { tabStacks[$0] })
-            }
+            let mountStacks = tabPanels.compactMap { tabStacks[$0] }
+            Self.protectDisplayedTabBars(in: handoff.owned, stacks: mountStacks)
+            mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term,
+                  isAppContainer: true, offeredStacks: mountStacks)
             #if os(iOS)
             tabAccessoryHandingOff = false
             #endif
-            guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+            guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root,
+                  presenter.session != nil else { return }
             if !replayingHatches {
                 for (panel, freshNav) in handoff.unpinnedFreshNavs where tabStacks[panel] === freshNav {
                     prepareRoutes(freshNav.stackRoutes.compactMap { $0 as? RouteController }, in: freshNav)
