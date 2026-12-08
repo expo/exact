@@ -575,17 +575,21 @@ fn autocomplete_names_a_field_to_autofill() {
     column
       input type="email" autocomplete="username" testId="user" aria-label="User"
       input autocomplete=kind testId="code" aria-label="Code"
+      input type="tel" autocomplete="tel" keyboardDoneButton=false testId="phone" aria-label="Phone"
       textarea autocomplete="shipping street-address" testId="addr" aria-label="Address"
 "#,
     );
     for (id, want) in [
         ("user", "username"),
         ("code", "one-time-code"),
+        ("phone", "tel"),
         ("addr", "shipping street-address"),
     ] {
         let node = r.kernel().node(view_of(&r, id)).unwrap();
         assert_eq!(node.props.str(PropId::Autocomplete), Some(want), "{id}");
     }
+    let phone = r.kernel().node(view_of(&r, "phone")).unwrap();
+    assert_eq!(phone.props.bool(PropId::KeyboardDoneButton), Some(false));
     // React Native's names point at it.
     for name in ["textContentType", "autoComplete", "autoCompleteType"] {
         let src = format!("component App\n  view\n    input {name}=\"email\"\n");

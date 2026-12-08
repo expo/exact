@@ -320,7 +320,23 @@ final class PadBarIOSTests: XCTestCase {
         XCTAssertEqual(bar.tintColor, .systemGreen, "the bar follows the tint")
     }
 
-    func testDoneIsOnEveryPadAndDoesWhatReturnDoes() throws {
+    func testAFormCanProvideItsOwnDoneActionWithoutLosingThePadOrSignKey() throws {
+        let (_, node, window) = field(["inputMode": "tel", "autocomplete": "tel"], handlers: ["input", "submit"])
+        defer { window.isHidden = true }
+        let field = try XCTUnwrap(node.field)
+        XCTAssertEqual(keys(node), ["padDone"])
+        node.applyProps(set: ["keyboardDoneButton": "false"], clear: [])
+        XCTAssertNil(field.inputAccessoryView)
+        XCTAssertEqual(field.keyboardType, .phonePad)
+        XCTAssertEqual(field.textContentType, .telephoneNumber)
+
+        node.applyProps(set: ["inputMode": "decimal", "min": "-1"], clear: [])
+        XCTAssertEqual(keys(node), ["toggleSign"])
+        node.applyProps(set: [:], clear: ["keyboardDoneButton"])
+        XCTAssertEqual(keys(node), ["toggleSign", "padDone"])
+    }
+
+    func testDoneIsOnEveryPadByDefaultAndDoesWhatReturnDoes() throws {
         // number-field's converter: a negative min and enterkeyhint="done", ± and Done.
         let (p, node, window) = field(["inputMode": "decimal", "min": "-273.15", "enterKeyHint": "done", "value": "-40"], handlers: ["input", "change"])
         defer { window.isHidden = true }
