@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { pollUntil, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 
 export function registerScrollbarLayoutTests({ visit }) {
   test('the sidebar list ends its items where the tabs end while its scrollbar takes space', async () => {
@@ -41,6 +41,7 @@ export function registerScrollbarLayoutTests({ visit }) {
       const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
       const edges = () => page.evaluate(() => ({
         scrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+        gutter: innerWidth - document.documentElement.getBoundingClientRect().right,
         frame: document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().right,
         title: document.querySelector('h1').getBoundingClientRect().left,
       }));
@@ -48,11 +49,51 @@ export function registerScrollbarLayoutTests({ visit }) {
       const short = await edges();
       await visit(page, '/reference/contract-grammar/built-in-tags');
       const long = await edges();
-      expect([short.scrolls, long.scrolls]).toEqual([false, true]);
-      expect([long.frame, long.title]).toEqual([short.frame, short.title]);
+      expect([short.scrolls, long.scrolls, short.gutter > 0]).toEqual([false, true, true]);
+      expect([long.gutter, long.frame, long.title]).toEqual([short.gutter, short.frame, short.title]);
       await page.click('[data-testid="search-open"]');
       await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'));
       expect(await edges()).toEqual(long);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'));
+      expect(await edges()).toEqual(long);
+    } finally {
+      await chrome.close();
+    }
+  });
+
+  test('each breakpoint shows and enables the same chrome where a reserved gutter narrows 100vw', async () => {
+    const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
+    try {
+      for (const width of [840, 1280]) {
+        const context = await chrome.newContext({ viewport: { width, height: 900 } });
+        await context.route('**/assets/scrollbar.css', async route => {
+          const response = await route.fetch();
+          await route.fulfill({ response, body: (await response.text()).replaceAll('::-webkit-scrollbar', '.unstyled::-webkit-scrollbar') });
+        });
+        const page = await context.newPage();
+        await visit(page, '/reference/contract-grammar/built-in-tags');
+        const read = () => page.evaluate(() => {
+          const units = document.createElement('div');
+          units.style.width = '100vw';
+          document.body.append(units);
+          const narrowed = units.getBoundingClientRect().width < innerWidth;
+          units.remove();
+          const usable = (selector, drawn) => {
+            const element = document.querySelector(selector);
+            return drawn(element.getBoundingClientRect()) !== Boolean(element.closest('[inert]'));
+          };
+          return {
+            narrowed,
+            header: usable('header', box => box.height > 1),
+            sidebar: usable('[data-testid="sidebar-shown"]', box => box.width > 0),
+            toc: usable('[data-testid="toc"]', box => box.width > 0),
+          };
+        });
+        const parts = await pollUntil(read, ({ header, sidebar, toc }) => header && sidebar && toc, { bound: 3000 });
+        expect([width, parts]).toEqual([width, { narrowed: true, header: true, sidebar: true, toc: true }]);
+        await context.close();
+      }
     } finally {
       await chrome.close();
     }
