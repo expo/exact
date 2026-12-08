@@ -217,7 +217,7 @@ fn a_hidden_tablist_takes_space_only_with_a_room() {
 }
 
 #[test]
-fn root_tabs_rows_above_includes_accessory_and_skips_unlinked_tabpanels() {
+fn root_tabs_rows_above_includes_accessory_and_names_none_after_an_unlinked_tabpanel() {
     use exact_kernel::{Kernel, PropId, PropValue};
     let mut k = Kernel::with_monospace();
     let prop = |id: u32, prop: PropId, value: &str| Op::SetProp {

@@ -1,14 +1,6 @@
 use super::*;
 
-fn cover_of(p: &Presenter<Nothing>, name: &str) -> Option<HostCover> {
-    let view = id(p, name);
-    let arena = p.host().kernel().arena();
-    arena.slot_of(view).and_then(|slot| arena.cover(slot))
-}
-
-#[test]
-fn a_tab_accessory_and_rows_above_the_tablist_rest_on_the_navigation_bar() {
-    let source = r#"routes nav
+const MINI_PLAYER_APP: &str = r#"routes nav
   tab library "/"
   tab search "/search"
 
@@ -51,20 +43,23 @@ component App
           button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name) testId=`tab-${t.name}`
             text (t.name == "library" ? "Library" : "Search")
 "#;
-    let (mut p, _) = barred(source);
-    let bar = p.bars().1.expect("navigation bar shows").frame;
-    let bar_top = bar[1];
+
+fn cover_of(p: &Presenter<Nothing>, name: &str) -> Option<HostCover> {
+    let view = id(p, name);
+    let arena = p.host().kernel().arena();
+    arena.slot_of(view).and_then(|slot| arena.cover(slot))
+}
+
+#[test]
+fn tab_accessory_rests_on_navigation_bar_and_takes_pointer_input() {
+    let (mut p, _) = barred(MINI_PLAYER_APP);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
 
     let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
     assert!(
-        near(mini.1 + mini.3, bar_top),
-        "mini-player should rest on the navigation bar (bar_top={bar_top}), got {mini:?}"
+        near(mini.1 + mini.3, bar_top) && near(mini.3, 56.0),
+        "mini-player should rest flush on bar_top={bar_top} with height 56, got {mini:?}"
     );
-    assert!(
-        near(mini.3, 56.0),
-        "mini-player keeps authored height 56, got {mini:?}"
-    );
-
     let scroller = p.rect_of(id(&p, "scroll-library")).expect("scroller box");
     assert!(
         near(scroller.1 + scroller.3, mini.1),
@@ -80,6 +75,12 @@ component App
     p.pointer_up(px, py, t + 20.).unwrap();
     p.run_commands(|| Nothing);
     assert_eq!(text(&p, "toggle-play"), "Play");
+}
+
+#[test]
+fn tab_switch_and_keyboard_preserve_and_collapse_accessory_room() {
+    let (mut p, _) = barred(MINI_PLAYER_APP);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
 
     touch(&mut p, BOTTOM, Some("tab-search"));
     p.tick(p.host().now() + 1000.0);
@@ -109,28 +110,31 @@ component App
         near(mini_restored.1 + mini_restored.3, bar_top),
         "after keyboard closes, mini-player returns to bar_top ({bar_top}), got {mini_restored:?}"
     );
-    touch(&mut p, BOTTOM, Some("tab-library"));
-    p.tick(p.host().now() + 2000.0);
+}
+
+#[test]
+fn plain_rows_and_removal_restore_whole_cover_and_full_route_height() {
+    let (mut p, _) = barred(MINI_PLAYER_APP);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
 
     tap(&mut p, "toggle-playing-library").unwrap();
     tap(&mut p, "toggle-banner-library").unwrap();
     let banner = p.rect_of(id(&p, "extra-banner")).expect("banner box");
     assert!(
         near(banner.1 + banner.3, bar_top),
-        "plain row above tablist should rest on the navigation bar (bar_top={bar_top}), got {banner:?}"
+        "plain row above tablist should rest on bar_top={bar_top}, got {banner:?}"
     );
 
     tap(&mut p, "toggle-banner-library").unwrap();
     assert_eq!(
         cover_of(&p, "tabs"),
         Some(HostCover::Whole),
-        "tablist reverts to Whole cover once no visible rows sit above it"
+        "tablist reverts to Whole once no visible rows sit above it"
     );
-    let route_id = id(&p, "route-library");
     let block = p
         .host()
         .kernel()
-        .host_block_size(route_id)
+        .host_block_size(id(&p, "route-library"))
         .expect("route owner block");
     assert!(
         near(block.1, WINDOW.size.1),
@@ -183,7 +187,164 @@ component App
 }
 
 #[test]
-fn empty_hidden_metadata_and_safe_area_bar_siblings_keep_full_bleed_routes() {
+fn rotation_and_padding_growth_release_room_back_to_whole() {
+    for (main_extra, tablist_extra) in [(r#"gap=12"#, ""), ("", r#"margin-top=12"#)] {
+        let source = format!(
+            r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" display="flex" flex-direction="column" width="100%" height=640 {main_extra}
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${{t.name}}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${{e.id}}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row id="now-playing" display="flex" align-items="center" height=56 testId="mini-player"
+        text "Song title" flex=1
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs" {tablist_extra}
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${{t.name}}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#
+        );
+        let (mut p, _) = barred(&source);
+        let landscape = Window {
+            size: (916.0, 680.0),
+            ..WINDOW
+        };
+        assert_eq!(p.set_window(landscape), None);
+        let land_bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+        let land_mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+        assert!(
+            near(land_mini.1 + land_mini.3, land_bar_top),
+            "in landscape, mini-player clears bar_top={land_bar_top}, got {land_mini:?}"
+        );
+
+        assert_eq!(p.set_window(WINDOW), None);
+        assert_eq!(
+            cover_of(&p, "tabs"),
+            Some(HostCover::Whole),
+            "returning to portrait releases Room back to Whole for main={main_extra:?} tablist={tablist_extra:?}"
+        );
+        let port_mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+        assert!(
+            near(port_mini.1 + port_mini.3, 640.0),
+            "short root keeps full 640 bottom after rotation, got {port_mini:?}"
+        );
+    }
+
+    let pad_source = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  state deepPad = false
+  action pick(name: string)
+    nav = select(nav, name)
+  action growPad
+    deepPad = true
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%" box-sizing="border-box" gap=12 padding-bottom=(deepPad ? 120 : 24)
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+                button press=growPad testId=`grow-${t.name}`
+                  text "Grow"
+      row id="now-playing" display="flex" align-items="center" height=56 testId="mini-player"
+        text "Song title" flex=1
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(pad_source);
+    tap(&mut p, "grow-library").unwrap();
+    assert_eq!(cover_of(&p, "tabs"), Some(HostCover::Whole));
+    let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini.1 + mini.3, WINDOW.size.1 - 120.0),
+        "padding-bottom=120 releases Room to Whole without stealing gap, got {mini:?}"
+    );
+
+    let big_gap_source = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%" gap=120
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row id="now-playing" display="flex" align-items="center" height=56 testId="mini-player"
+        text "Song title" flex=1
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(big_gap_source);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+    let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        mini.1 + mini.3 <= bar_top + 0.5,
+        "gap larger than bar height settles above bar_top={bar_top} without oscillating, got {mini:?}"
+    );
+}
+
+#[test]
+fn transformed_accessory_clears_navigation_bar() {
+    let source = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height=800
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row id="now-playing" display="flex" align-items="center" height=56 translate="0 32px" testId="mini-player"
+        text "Song title" flex=1
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(source);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+    let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini.1 + mini.3, bar_top),
+        "translated accessory clears bar_top={bar_top}, got {mini:?}"
+    );
+}
+
+#[test]
+fn clipped_zero_width_fixed_and_metadata_siblings_keep_full_bleed_routes() {
     let cases = [
         (r#"column testId="slot" flex-shrink=0"#, WINDOW.size.1),
         (
@@ -194,6 +355,22 @@ fn empty_hidden_metadata_and_safe_area_bar_siblings_keep_full_bleed_routes() {
         (
             r#"box -exact-safe-area-bar="bottom" height=48 testId="slot""#,
             WINDOW.size.1 - 48.0,
+        ),
+        (
+            "row width=0 height=56 overflow=\"hidden\" testId=\"slot\"\n        box width=100 height=56 background-color=\"red\"",
+            WINDOW.size.1 - 56.0,
+        ),
+        (
+            "scroll height=0 testId=\"slot\"\n        box width=100 height=100 background-color=\"red\"",
+            WINDOW.size.1,
+        ),
+        (
+            "box height=0 clip-path=\"inset(0)\" testId=\"slot\"\n        box width=100 height=56 background-color=\"red\"",
+            WINDOW.size.1,
+        ),
+        (
+            "column testId=\"slot\" flex-shrink=0\n        box position=\"fixed\" bottom=0 width=100 height=48 background-color=\"red\"",
+            WINDOW.size.1,
         ),
     ];
     for (sibling, expected_height) in cases {
@@ -237,6 +414,75 @@ component App
             "sibling {sibling:?} must keep route height {expected_height}, got {block:?}",
         );
     }
+
+    let clipped_tall_child = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height=680
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-${t.name}`
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row visibility="hidden" height=40 overflow="hidden" testId="clipped-wrap"
+        box visibility="visible" width=100 height=200 background-color="red"
+      row role="tablist" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (p, _) = barred(clipped_tall_child);
+    assert_eq!(cover_of(&p, "tabs"), Some(HostCover::Whole));
+    let block = p
+        .host()
+        .kernel()
+        .host_block_size(id(&p, "route-library"))
+        .expect("route owner block");
+    assert!(
+        near(block.1, 640.0),
+        "clipped tall descendant must not reserve room past ancestor clip, got {block:?}"
+    );
+}
+
+#[test]
+fn visible_safe_area_bar_inside_hidden_row_rests_on_navigation_bar() {
+    let source = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row visibility="hidden" height=56
+        box visibility="visible" -exact-safe-area-bar="bottom" width="100%" height=48 testId="inner-bar"
+      row role="tablist" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(source);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+    let inner = p.rect_of(id(&p, "inner-bar")).expect("inner bar box");
+    assert!(
+        inner.1 + inner.3 <= bar_top + 0.5,
+        "visible bar inside hidden row should clear bar_top={bar_top}, got {inner:?}"
+    );
 }
 
 #[test]

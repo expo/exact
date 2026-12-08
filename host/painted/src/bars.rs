@@ -36,8 +36,8 @@
 use super::Host;
 use crate::navigation::{sheet_of, Presented, RouteBar};
 use exact_kernel::{
-    Appearance, Bar, Display, HeaderShape, HostCover, Kernel, NodeRef, Overflow, PropId, StyleId,
-    ViewId, Visibility,
+    Appearance, Bar, Dimension, Display, HeaderShape, HostCover, Kernel, NodeRef, Overflow,
+    PositionType, PropId, RootTabs, StyleId, ViewId, Visibility,
 };
 use exact_plan::EventKind;
 use exact_runner::DataSource;
@@ -68,70 +68,159 @@ fn lifted(kernel: &Kernel, shape: &HeaderShape<ViewId>) -> Vec<ViewId> {
     covered(kernel, shape.header, &kept)
 }
 
-/// The bottom edge in page coordinates of `id`'s visible painted box, or `None`
-/// if `id` is metadata, a safe-area bar, hidden with no visible painted child,
-/// or empty (matching `TabBarRoomIOS.rowBox`, LLP 1083.000 D4).
-fn row_bottom(kernel: &Kernel, id: ViewId) -> Option<f32> {
+fn map_rect(ts: tiny_skia::Transform, [l, t, r, b]: [f32; 4]) -> [f32; 4] {
+    if ts.is_identity() {
+        return [l, t, r, b];
+    }
+    let mut pts = [
+        tiny_skia::Point::from_xy(l, t),
+        tiny_skia::Point::from_xy(r, t),
+        tiny_skia::Point::from_xy(r, b),
+        tiny_skia::Point::from_xy(l, b),
+    ];
+    ts.map_points(&mut pts);
+    let mut min_x = pts[0].x;
+    let mut max_x = pts[0].x;
+    let mut min_y = pts[0].y;
+    let mut max_y = pts[0].y;
+    for p in &pts[1..] {
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
+fn intersect_rect(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let l = a[0].max(b[0]);
+    let t = a[1].max(b[1]);
+    let r = a[2].min(b[2]);
+    let bt = a[3].min(b[3]);
+    (r > l && bt > t).then_some([l, t, r, bt])
+}
+
+/// The lowest visible painted bottom edge of `id` in page coordinates, clipped
+/// by ancestor overflow and clip-path bounds and accounting for box transforms,
+/// or `None` when nothing visible paints.
+fn row_bottom(
+    kernel: &Kernel,
+    id: ViewId,
+    ts: tiny_skia::Transform,
+    clip: Option<[f32; 4]>,
+    descendant: bool,
+) -> Option<f32> {
     let node = kernel.node(id)?;
+    let arena = kernel.arena();
     if node.node_type.is_metadata()
         || node.style.display == Display::None
-        || node.style.rare.safe_area_bar != 0
+        || arena
+            .slot_of(id)
+            .and_then(|s| arena.cover(s))
+            .is_some_and(HostCover::hides_content)
     {
         return None;
     }
-    let visible_box = |n: &NodeRef<'_>| {
-        n.frame.width > 0.0
-            && n.frame.height > 0.0
-            && n.computed_row(StyleId::Visibility, |s| s.visibility) == Visibility::Visible
-    };
-    if visible_box(&node) {
-        return Some(node.frame.y + node.frame.height);
-    }
-    if node.children().is_empty()
-        || (node.frame.height <= 0.0 && node.style.overflow_y != Overflow::Visible)
+    if descendant
+        && (node.layout_position() == PositionType::Fixed || kernel.host_block(id).is_some())
     {
         return None;
     }
-    let mut stack = node.children();
-    let mut max_y: Option<f32> = None;
-    while let Some(child_id) = stack.pop() {
-        let Some(child) = kernel.node(child_id) else {
-            continue;
+    let rect = (
+        node.frame.x,
+        node.frame.y,
+        node.frame.width,
+        node.frame.height,
+    );
+    let local_ts = crate::paint::Presented::from_node(&node).node_transform(&node, rect);
+    let world_ts = ts.pre_concat(local_ts);
+    let raw = [
+        node.frame.x,
+        node.frame.y,
+        node.frame.x + node.frame.width,
+        node.frame.y + node.frame.height,
+    ];
+    let mapped = map_rect(world_ts, raw);
+    let visible = node.computed_row(StyleId::Visibility, |s| s.visibility) == Visibility::Visible;
+    if visible && node.frame.width > 0.0 && node.frame.height > 0.0 {
+        let clipped = match clip {
+            Some(c) => intersect_rect(mapped, c)?,
+            None => mapped,
         };
-        if child.node_type.is_metadata()
-            || child.style.display == Display::None
-            || child.style.rare.safe_area_bar != 0
-        {
-            continue;
-        }
-        if visible_box(&child) {
-            let end = child.frame.y + child.frame.height;
-            max_y = Some(max_y.map_or(end, |m| m.max(end)));
-        }
-        if child.frame.height > 0.0 || child.style.overflow_y == Overflow::Visible {
-            stack.extend(child.children());
-        }
+        return Some(clipped[3]);
     }
-    max_y
+    let cp = &node.style.rare.clip_path;
+    let (ox, oy) = crate::paint::effective_overflow(&node);
+    let clips_x = ox != Overflow::Visible || cp.has_path() || cp.url().is_some();
+    let clips_y = oy != Overflow::Visible || cp.has_path() || cp.url().is_some();
+    let next_clip = if clips_x || clips_y {
+        let own = [
+            if clips_x {
+                mapped[0]
+            } else {
+                f32::NEG_INFINITY
+            },
+            if clips_y {
+                mapped[1]
+            } else {
+                f32::NEG_INFINITY
+            },
+            if clips_x { mapped[2] } else { f32::INFINITY },
+            if clips_y { mapped[3] } else { f32::INFINITY },
+        ];
+        match clip {
+            Some(c) => Some(intersect_rect(own, c)?),
+            None => {
+                if own[2] <= own[0] || own[3] <= own[1] {
+                    return None;
+                }
+                Some(own)
+            }
+        }
+    } else {
+        clip
+    };
+    node.children()
+        .into_iter()
+        .filter_map(|child| row_bottom(kernel, child, world_ts, next_clip, true))
+        .reduce(f32::max)
+}
+
+/// The vertical spacing removed if `list` switches from an in-flow `Room` back
+/// to `display: none` under `Whole`: its non-auto resolved vertical margins
+/// plus one column `row_gap` from its flex parent.
+fn removable_tablist_spacing(kernel: &Kernel, list: &NodeRef<'_>) -> f32 {
+    let margins = kernel.resolved_margins(list.key).unwrap_or([0.0; 4]);
+    let top = if matches!(list.style.margin_top, Dimension::Auto) {
+        0.0
+    } else {
+        margins[0]
+    };
+    let bottom = if matches!(list.style.margin_bottom, Dimension::Auto) {
+        0.0
+    } else {
+        margins[2]
+    };
+    let gap = list
+        .parent
+        .and_then(|p| kernel.node(p))
+        .map_or(0.0, |p| p.style.row_gap.max(0.0));
+    (top + bottom + gap).max(0.0)
 }
 
 /// The room `tabs.tablist` keeps (`HostCover::Room`) so visible rows written
-/// between the panels and the tablist—including `navigationTabAccessory`, which
-/// Android renders in the page—rest flush on the navigation bar instead of
-/// behind it, or `None` when `HostCover::Whole` applies (LLP 1083.000 D4).
-fn bar_room(
-    kernel: &Kernel,
-    tabs: &exact_kernel::RootTabs,
-    below: f32,
-    viewport_height: f32,
-) -> Option<f32> {
+/// between the panels and the tablist (including `navigationTabAccessory`,
+/// which painted hosts render in the page) rest flush on the navigation bar
+/// instead of behind it, or `None` when `HostCover::Whole` applies
+/// (LLP 1083.000 D4).
+fn bar_room(kernel: &Kernel, tabs: &RootTabs, below: f32, viewport_height: f32) -> Option<f32> {
     if below <= 0.0 || tabs.rows_above.is_empty() {
         return None;
     }
     let end = tabs
         .rows_above
         .iter()
-        .filter_map(|&id| row_bottom(kernel, id))
+        .filter_map(|&id| row_bottom(kernel, id, tiny_skia::Transform::identity(), None, false))
         .reduce(f32::max)?;
     let arena = kernel.arena();
     let current = arena
@@ -149,7 +238,7 @@ fn bar_room(
     };
     let bar_top = viewport_height - below;
     let needed = (room + end - bar_top).clamp(0.0, below);
-    if needed > 0.0 {
+    if needed >= 0.01 {
         if matches!(current, Some(HostCover::Room(_))) && (needed - room).abs() < 0.01 {
             return Some(room);
         }
@@ -157,9 +246,8 @@ fn bar_room(
     }
     if matches!(current, Some(HostCover::Room(_))) {
         let list = kernel.node(tabs.tablist)?;
-        let extra = (list.frame.y - end).max(0.0)
-            + (viewport_height - (list.frame.y + list.frame.height)).max(0.0);
-        if extra > 0.0 && end + room + extra > bar_top + 0.5 {
+        let removable = removable_tablist_spacing(kernel, &list);
+        if removable > 0.0 && end + room + removable > bar_top + 0.5 {
             return Some(0.0);
         }
     }
@@ -375,9 +463,7 @@ impl<D: DataSource> Host<D> {
             let below = if found.is_some() { below } else { 0.0 };
             let (width, height) = self.viewport();
             // A tablist may hold the root's panels: those, and their routes,
-            // stay in the page. Where visible rows or an in-page tab accessory
-            // between the panels and the tablist overlap the navigation bar,
-            // keep only that room (`HostCover::Room`) so they rest flush on it.
+            // stay in the page.
             if let Some(tabs) = &found {
                 if let Some(room) = bar_room(kernel, tabs, below, height) {
                     wanted.insert(tabs.tablist, HostCover::Room(room));
