@@ -274,11 +274,11 @@ public final class ExactReply: @unchecked Sendable {
 }
 
 /// An app's one module: its views, its long calls, one instance a session.
-open class ExactModule {
+open class ExactModule: NSObject {
     /// The roster: each tag's factory, read once per process.
     open class var views: [String: ExactNativeFactory] { [:] }
     public let context: ExactModuleContext
-    public required init(context: ExactModuleContext) { self.context = context }
+    public required init(context: ExactModuleContext) { self.context = context; super.init() }
     /// A long call (`native.later`): start the work and return; reply once.
     open func later(_ request: [String: Any], reply: ExactReply) {
         reply.fail("\(type(of: self)) answers no native.later")
@@ -395,9 +395,8 @@ open class ExactModule {
     /// Own the tabs yourself: return a container holding the controllers
     /// delivered in `contents.tabs` (not cached from `tabs(_:)`), which Exact
     /// keeps current, or nil to keep Exact's. `contents.select` presses the
-    /// authored tab; `contents.onSelect` hears the router's. On iOS 18+ `UITab`
-    /// cold launches, returning nil runs one `UITab` detach/restore cycle.
-    open func tabContainer(_ contents: ExactTabContents) -> UIViewController? { nil }
+    /// authored tab; `contents.onSelect` hears the router's.
+    @objc open func tabContainer(_ contents: ExactTabContents) -> UIViewController? { nil }
     #endif
 }
 
@@ -1476,7 +1475,9 @@ private let table: UnsafeMutableRawPointer = {
     t.storeBytes(of: unsafeBitCast(moduleNavigation, to: UnsafeRawPointer.self), toByteOffset: 128, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleRoute, to: UnsafeRawPointer.self), toByteOffset: 136, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleTabs, to: UnsafeRawPointer.self), toByteOffset: 144, as: UnsafeRawPointer.self)
-    t.storeBytes(of: unsafeBitCast(moduleTabContainer, to: UnsafeRawPointer.self), toByteOffset: 152, as: UnsafeRawPointer.self)
+    #if os(iOS) || os(tvOS)
+    if exactModule.overridesTabContainer { t.storeBytes(of: unsafeBitCast(moduleTabContainer, to: UnsafeRawPointer.self), toByteOffset: 152, as: UnsafeRawPointer.self) }
+    #endif
     t.storeBytes(of: unsafeBitCast(ExactNativeViewABI.platformController, to: UnsafeRawPointer.self), toByteOffset: 160, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleElement, to: UnsafeRawPointer.self), toByteOffset: 168, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleToolbar, to: UnsafeRawPointer.self), toByteOffset: 176, as: UnsafeRawPointer.self)

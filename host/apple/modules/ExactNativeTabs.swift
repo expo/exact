@@ -45,7 +45,7 @@ public struct ExactTab {
 
 /// What a container the app owns holds (LLP 1075.003 §3.6): each tab's
 /// stack, which tab the router selects, and the way to select one.
-public final class ExactTabContents {
+public final class ExactTabContents: NSObject {
     public let tabs: [ExactTab]
     /// The tab the router selects.
     public internal(set) var selected: Int
@@ -57,6 +57,7 @@ public final class ExactTabContents {
     weak var hatches: ExactHatches?
     init(tabs: [ExactTab], selected: Int, tabNodes: [UInt32], hatches: ExactHatches) {
         self.tabs = tabs; self.selected = selected; self.tabNodes = tabNodes; self.hatches = hatches
+        super.init()
     }
     /// The container selected a tab: Exact presses its authored tab, queued
     /// and on a later turn, and the router decides (its history, its pop to
@@ -98,6 +99,14 @@ public final class ExactTabContents {
         guard let hatches else { return false }
         guard isLive, hatches.tabIntent(kind, text) else { hatches.log("tabs: \(call) refused"); return false }
         return true
+    }
+}
+
+extension ExactModule {
+    /// True when the app's `ExactModule` subclass overrides `tabContainer(_:)`.
+    static var overridesTabContainer: Bool {
+        instanceMethod(for: #selector(ExactModule.tabContainer(_:)))
+            != ExactModule.instanceMethod(for: #selector(ExactModule.tabContainer(_:)))
     }
 }
 #endif
