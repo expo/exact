@@ -179,15 +179,13 @@ extension NavigationHost {
         }
         guard tabHandoff.generation == installGen, presenter.session != nil else {
             tabHandoff.priorItems = []
-            if let owned {
-                let offeredItems = mergeOfferedItems()
-                Self.protectTabBarItems(offeredItems, in: owned, stacks: offeredNavs)
-                Self.reconcileRetiredTabBarItems(offeredItems)
+            if owned != nil {
+                Self.rebindRetiredTabBarItems(mergeOfferedItems())
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
                 }
             } else if askedTabContainer {
-                Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                Self.rebindRetiredTabBarItems(mergeOfferedItems())
             }
             if (tabController != nil || tabOwner is DrawnTabContainer), !tabContainerAsked {
                 if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
@@ -195,9 +193,9 @@ extension NavigationHost {
             return
         }
         tabHandoff.priorItems = []
+        var warmReconciledBarIDs = Set<ObjectIdentifier>()
         if let owned {
-            // Reconcile and guard bars on `owned` and external scene windows before `mount` / `didMove(toParent:)`.
-            Self.reconcileAcceptedHandoffItems(mergeOfferedItems(), in: owned, stacks: navs)
+            warmReconciledBarIDs = Self.reconcileAcceptedHandoffItems(mergeOfferedItems(), in: owned, stacks: navs)
             guard tabHandoff.generation == installGen, presenter.session != nil else {
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
@@ -210,28 +208,28 @@ extension NavigationHost {
             for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
                 detachFromParent(nav)
                 guard tabHandoff.generation == installGen else {
-                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                    Self.rebindRetiredTabBarItems(mergeOfferedItems())
                     return
                 }
             }
             if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
                 detachForeignTabAssociations(navs, excluding: nil)
                 guard tabHandoff.generation == installGen else {
-                    Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                    Self.rebindRetiredTabBarItems(mergeOfferedItems())
                     return
                 }
                 var unpinnedAny = false
                 for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
                     guard let entry = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
                         if tabHandoff.generation != installGen {
-                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                            Self.rebindRetiredTabBarItems(mergeOfferedItems())
                             return
                         }
                         continue
                     }
                     retireUnpinnedOriginal(entry)
                     guard tabHandoff.generation == installGen else {
-                        Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                        Self.rebindRetiredTabBarItems(mergeOfferedItems())
                         return
                     }
                     unpinnedWarmNavs.append(contentsOf: entry.replacementNavs)
@@ -240,7 +238,7 @@ extension NavigationHost {
                 if unpinnedAny {
                     navs = tabPanels.compactMap { tabStacks[$0] }
                     guard tabPanels.indices.contains(p.at), navs.indices.contains(p.at) else {
-                        Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                        Self.rebindRetiredTabBarItems(mergeOfferedItems())
                         return
                     }
                     split = tabSplits[tabPanels[p.at]]
@@ -261,7 +259,7 @@ extension NavigationHost {
             let declinedItems = mergeOfferedItems()
             if authored && navs.count > 5 {
                 if askedTabContainer {
-                    Self.reconcileRetiredTabBarItems(declinedItems)
+                    Self.rebindRetiredTabBarItems(declinedItems)
                     guard stillInstalling() else { return nil }
                 }
                 let drawn = DrawnTabContainer()
@@ -284,7 +282,7 @@ extension NavigationHost {
             }
             if askedTabContainer {
                 if isBuiltTabs {
-                    Self.reconcileRetiredTabBarItems(declinedItems, excluding: ObjectIdentifier(container.tabBar))
+                    Self.rebindRetiredTabBarItems(declinedItems)
                     guard stillInstalling() else { return nil }
                     installInContainer()
                 } else {
@@ -292,7 +290,7 @@ extension NavigationHost {
                     let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
                     let displaced = declinedItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
                     Self.withReboundTabBarItems(activeItems, installInContainer)
-                    Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
+                    Self.rebindRetiredTabBarItems(displaced)
                 }
             } else {
                 installInContainer()
@@ -332,9 +330,7 @@ extension NavigationHost {
         }() }
         guard let holder, stillInstalling() else {
             if let owned, tabOwner !== owned {
-                let offeredItems = mergeOfferedItems()
-                Self.protectTabBarItems(offeredItems, in: owned, stacks: offeredNavs)
-                Self.reconcileRetiredTabBarItems(offeredItems)
+                Self.rebindRetiredTabBarItems(mergeOfferedItems())
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
                 }
@@ -345,14 +341,12 @@ extension NavigationHost {
         let term = tabOwnerTerm
         if owned != nil { tabHandoff.lastDeliveredTab = (term, offeredSelected) }
         ApplyProfile.time("nav.tabs.mount") {
-            mount(holder, in: parent, at: p.root, term: term, isAppContainer: owned != nil, offeredStacks: navs)
+            mount(holder, in: parent, at: p.root, term: term, isAppContainer: owned != nil,
+                  offeredStacks: navs, reconciledBarIDs: warmReconciledBarIDs)
         }
         guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
         if owned == nil, askedTabContainer, isBuiltTabs, let container = tabController {
             container.viewIfLoaded?.layoutIfNeeded()
-            guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
-            Self.reconcileRetiredTabBarItems(mergeOfferedItems(), excluding: ObjectIdentifier(container.tabBar),
-                                             rebindUnreclaimed: false)
             guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
         }
         let liveTabs = NavigationTabs.of(p.root, presenter) ?? tabs
@@ -386,25 +380,33 @@ extension NavigationHost {
     }
 
     func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView,
-                       term: Int? = nil, isAppContainer: Bool = false, offeredStacks: [UIViewController] = []) {
+                       term: Int? = nil, isAppContainer: Bool = false, offeredStacks: [UIViewController] = [],
+                       reconciledBarIDs initialReconciledBarIDs: Set<ObjectIdentifier> = []) {
+        var reconciledBarIDs = initialReconciledBarIDs
         func stale() -> Bool {
             guard let term else { return false }
             return !(tabOwner === holder && tabOwnerTerm == term && self.container === root && presenter.session != nil)
         }
-        func guardAcceptedBars() {
-            if isAppContainer { Self.protectDisplayedTabBars(in: holder, stacks: offeredStacks) }
-        }
         func abortIfStale() -> Bool {
             guard stale() else { return false }
+            if isAppContainer {
+                let items = offeredStacks.compactMap(\.tabBarItem)
+                Self.protectOwnedStandaloneTabBars(in: holder, stacks: offeredStacks, extraItems: items)
+                Self.rebindRetiredTabBarItems(items)
+            }
             if tabOwner !== holder { detachFromParent(holder) }
             return true
         }
         parent.addChild(holder)
-        guardAcceptedBars()
         if abortIfStale() { return }
         let view = holder.view!
-        guardAcceptedBars()
         if abortIfStale() { return }
+        if isAppContainer {
+            reconciledBarIDs = Self.reconcileAcceptedHandoffItems(
+                offeredStacks.compactMap(\.tabBarItem), in: holder, stacks: offeredStacks,
+                excludingBarIDs: reconciledBarIDs)
+            if abortIfStale() { return }
+        }
         if view.accessibilityIdentifier == nil {
             view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
         }
@@ -413,18 +415,27 @@ extension NavigationHost {
         view.frame = ownerFrame(holder, in: mount)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mount.addSubview(view)
-        guardAcceptedBars()
         if abortIfStale() { return }
         view.setPaintForeground(aboveAuthored: false)
         fitOwner()
-        guardAcceptedBars()
         if abortIfStale() { return }
         if isAppContainer {
-            Self.reconcileMountedStandaloneTabBars(in: holder, items: offeredStacks.compactMap(\.tabBarItem))
+            reconciledBarIDs = Self.reconcileAcceptedHandoffItems(
+                offeredStacks.compactMap(\.tabBarItem), in: holder, stacks: offeredStacks,
+                excludingBarIDs: reconciledBarIDs)
             if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
-        if isAppContainer, !stale() { Self.reconcilePostMountAppTabBars(in: holder, stacks: offeredStacks) }
+        if isAppContainer {
+            let items = offeredStacks.compactMap(\.tabBarItem)
+            if !stale() {
+                Self.reconcileAcceptedHandoffItems(items, in: holder, stacks: offeredStacks,
+                                                   excludingBarIDs: reconciledBarIDs)
+            } else {
+                Self.protectOwnedStandaloneTabBars(in: holder, stacks: offeredStacks, extraItems: items)
+                Self.rebindRetiredTabBarItems(items)
+            }
+        }
     }
 
     /// An intent of a tab container the app owns (`ExactTabContents.back`,
@@ -687,8 +698,19 @@ extension NavigationHost {
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
         let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.title)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
+        var changedItems: [UITabBarItem] = []
+        for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
+            changedItems.append(nav.tabBarItem)
+        }
+        if !changedItems.isEmpty, hasAppTabContainer, let owned = tabOwner {
+            let adoptedIDs = Self.adoptedTabBarControllerItemIDs(in: owned, stacks: navs)
+            let toRebind = changedItems.filter { !adoptedIDs.contains(ObjectIdentifier($0)) }
+            Self.rebindRetiredTabBarItems(toRebind)
+        }
+        var updatedItems: [UITabBarItem] = []
         for (index, (nav, face)) in zip(navs, faces).enumerated() where !tabItems.indices.contains(index) || tabItems[index] != signature[index] {
             let item: UITabBarItem = nav.tabBarItem
+            updatedItems.append(item)
             // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
             // a bundled raster the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
@@ -716,6 +738,9 @@ extension NavigationHost {
             writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
         }
         tabItems = signature
+        if !updatedItems.isEmpty, hasAppTabContainer, let owned = tabOwner {
+            Self.refreshOwnedStandaloneTabBars(in: owned, items: updatedItems, stacks: navs)
+        }
         tint(tabs.tablist)
         followSearchTab()
     }
@@ -1239,14 +1264,12 @@ extension NavigationHost {
         tablistAppearanceNone = false
         measuredTablist = nil
 
-        // Attach deallocation guards before callbacks or detaching `holder` so a custom container
-        // that removes its standalone `UITabBar` or child `UITabBarController` in `didMoveToWindow`
-        // or `event: 3` still has its items protected.
+        // Guard Exact's retiring `TabController.tabBar` (and rebind retiring app-container items
+        // onto an offscreen anchor bar) without scanning other scenes or mutating unrelated controllers.
         if let retiring = retiringTabController {
             Self.protectTabBarItems(retiringItems, of: retiring)
-        }
-        if let holder = retiringOwner, holder !== retiringTabController {
-            Self.protectTabBarItems(retiringItems, in: holder, stacks: retiringStacks)
+        } else {
+            Self.rebindRetiredTabBarItems(retiringItems)
         }
 
         // Detach and empty all outgoing navigation stacks (flushing their navigation bars) before
@@ -1265,11 +1288,6 @@ extension NavigationHost {
         }
         if let holder = retiringOwner, !(tabOwner === holder && tabOwnerTerm != retiringTerm) {
             detachFromParent(holder)
-        }
-        if let holder = retiringOwner, holder !== retiringTabController,
-           !(tabOwner === holder && tabOwnerTerm != retiringTerm) {
-            // Re-scan after event 1 / event 3 / detach callbacks to catch any UITabBar added there.
-            Self.protectTabBarItems(retiringItems, in: holder, stacks: retiringStacks)
         }
     }
 

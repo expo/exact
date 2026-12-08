@@ -342,6 +342,7 @@ extension NavigationHost {
         let hidden = !barShows(columns.detail)
         columns.detail.setNavigationBarHidden(hidden, animated: false)
         stacks[ObjectIdentifier(columns.detail)]?.hidBar = hidden
+        columns.applyControls(from: routes.first?.node)
         columns.show(routes, animated: false)
         if let inspector, columns.inspects, !columns.controller.isCollapsed, columns.settlesExpanded {
             let created = columns.inspector == nil
@@ -511,8 +512,7 @@ extension NavigationHost {
                                          expectedGen: UInt64) -> (keptNavs: [UINavigationController], replacements: [ObjectIdentifier: UIViewController]) {
         guard !replaced.isEmpty else { return ([], [:]) }
         detachForeignTabAssociations(replaced.map(\.replacement), excluding: container)
-        Self.reconcileRetiredTabBarItems(replaced.compactMap { $0.replacement.tabBarItem },
-                                         excluding: ObjectIdentifier(container.tabBar))
+        Self.rebindRetiredTabBarItems(replaced.compactMap { $0.replacement.tabBarItem })
         func stillRestoring() -> Bool {
             tabHandoff.generation == expectedGen && tabController === container && presenter.session != nil
         }
@@ -676,9 +676,8 @@ extension NavigationHost {
             }
             siblings.rowStacksHeld = false
             let mountStacks = tabPanels.compactMap { tabStacks[$0] }
-            Self.protectDisplayedTabBars(in: handoff.owned, stacks: mountStacks)
             mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term,
-                  isAppContainer: true, offeredStacks: mountStacks)
+                  isAppContainer: true, offeredStacks: mountStacks, reconciledBarIDs: handoff.reconciledBarIDs)
             #if os(iOS)
             tabAccessoryHandingOff = false
             #endif
