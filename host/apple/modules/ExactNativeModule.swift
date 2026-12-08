@@ -1231,7 +1231,7 @@ private let moduleTabs: @convention(c) (UnsafeMutableRawPointer?, UInt32, Unsafe
         hatches.tabs = tabs
         m.tabs(tabs)
     case 1:
-        hatches.tabs = nil
+        if controller == nil || hatches.tabs?.controller === Unmanaged<UITabBarController>.fromOpaque(controller!).takeUnretainedValue() { hatches.tabs = nil }
     case 3:
         hatches.contents?.isLive = false
         hatches.contents = nil
@@ -1260,10 +1260,9 @@ private let moduleTabContainer: @convention(c) (UnsafeMutableRawPointer?, Unsafe
     let shown = (0..<Int(count)).compactMap { controllers[$0].map { Unmanaged<UIViewController>.fromOpaque($0).takeUnretainedValue() } }
     guard shown.count == names.count else { return nil }
     let tabs = zip(names, shown).map { ExactTab(name: $0, controller: $1) }
-    let contents = ExactTabContents(tabs: tabs, selected: object["selected"] as? Int ?? 0, tabNodes: nodes.map(\.uint32Value), hatches: hatches)
-    // Contents the app declined to show are retired at once, so a saved one never acts on a later container
+    let contents = ExactTabContents(tabs: tabs, selected: object["selected"] as? Int ?? 0, tabNodes: nodes.map(\.uint32Value), hatches: hatches), prior = hatches.contents
     guard let container = m.tabContainer(contents) else { contents.isLive = false; return nil }
-    hatches.contents = contents
+    if hatches.contents === prior { prior?.isLive = false; hatches.contents = contents } else { contents.isLive = false }
     return Unmanaged.passRetained(container).toOpaque()
     #else
     return nil

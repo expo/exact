@@ -118,8 +118,10 @@ extension NavigationHost {
         // assume one where the plan gives no answer
         let kernel = presenter.rootTabs[p.root.id]
         let needsNavigation = Dictionary(zip(kernel?.panels ?? [], kernel?.navigation ?? []), uniquingKeysWith: { $1 })
-        let navs = ApplyProfile.time("nav.tabs.stacks") {
-            tabs.panels.enumerated().map { index, panel in
+        var navs: [UIViewController] = []
+        navs.reserveCapacity(tabs.panels.count)
+        let abortedStacks = ApplyProfile.time("nav.tabs.stacks") { () -> Bool in
+            for (index, panel) in tabs.panels.enumerated() {
                 let routes = index == p.at ? first : base(p.wanted[index])
                 let navigation = needsNavigation[panel.id] ?? true
                 let owner: UIViewController
@@ -132,20 +134,31 @@ extension NavigationHost {
                     owner = PendingTab(navigation: navigation)
                 } else {
                     owner = makeTabStack(panel.id, routes, navigation: navigation)
+                    guard tabHandoff.generation == installGen else {
+                        let stack = (owner as? PendingTab)?.children.first ?? owner
+                        if let nav = stack as? UINavigationController { release(nav) } else { (stack as? PlainTab)?.show(nil) }
+                        return true
+                    }
                 }
                 tabStacks[panel.id] = owner
-                return owner
+                navs.append(owner)
             }
+            return false
         }
+        guard !abortedStacks, tabHandoff.generation == installGen,
+              tabPanels.indices.contains(p.at), navs.indices.contains(p.at) else { return }
         split = tabSplits[tabPanels[p.at]]
         primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
         ApplyProfile.time("nav.tabs.items") { syncItems(tabs) }
         let deferredAsk = tabHandoff.asking
-        let owned = deferredAsk ? nil : askTabContainer(tabs, selected: p.at)
+        let offeredSelected = p.at
+        let owned = deferredAsk ? nil : askTabContainer(tabs, selected: offeredSelected)
         guard tabHandoff.generation == installGen else {
             if let owned {
                 Self.protectTabBarItems(navs.compactMap(\.tabBarItem), in: owned)
-                presenter.session?.natives.tabsHatch(nil, event: 3)
+                if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
+                    presenter.session?.natives.tabsHatch(nil, event: 3)
+                }
             }
             if tabController != nil, !tabContainerAsked {
                 if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
@@ -200,6 +213,10 @@ extension NavigationHost {
         let term = tabOwnerTerm
         ApplyProfile.time("nav.tabs.mount") { mount(holder, in: parent, at: p.root, term: term) }
         guard tabOwner === holder, tabOwnerTerm == term else { return }
+        if owned != nil, hasAppTabContainer, routerTab != offeredSelected, tabPanels.indices.contains(routerTab) {
+            presenter.session?.natives.tabsHatch(nil, event: 2, index: routerTab)
+            guard tabOwner === holder, tabOwnerTerm == term else { return }
+        }
         tint(tabs.tablist)
         // Kept under the agent too, where the authored tablist shows in the
         // bar's place: a real touch refuses it (LLP 1080.000 D7).
@@ -216,6 +233,13 @@ extension NavigationHost {
 
     private func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView, term: Int? = nil) {
         parent.addChild(holder)
+        if let term, !(tabOwner === holder && tabOwnerTerm == term && self.container === root) {
+            if tabOwner !== holder, holder.parent === parent {
+                holder.willMove(toParent: nil)
+                holder.removeFromParent()
+            }
+            return
+        }
         let view = holder.view!
         if let term, !(tabOwner === holder && tabOwnerTerm == term && self.container === root) {
             if tabOwner !== holder, holder.parent === parent {
@@ -309,6 +333,19 @@ extension NavigationHost {
             tabAccessoryHandingOff = false
             #endif
             guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+            if !replayingHatches {
+                for (panel, freshNav) in handoff.unpinnedFreshNavs where tabStacks[panel] === freshNav {
+                    prepareRoutes(freshNav.stackRoutes.compactMap { $0 as? RouteController }, in: freshNav)
+                    guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+                }
+            }
+            if let liveTabs = NavigationTabs.of(handoff.root, presenter) {
+                presenter.session?.natives.tabNodesChanged(liveTabs.tabs.map(\.id))
+            }
+            if routerTab != handoff.offeredSelected, tabPanels.indices.contains(routerTab) {
+                presenter.session?.natives.tabsHatch(nil, event: 2, index: routerTab)
+                guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+            }
             presenter.owners.publish()
             if handoff.heldInMore { syncNextTurn() }
             presenter.session?.log("hatch: the app's \(type(of: handoff.owned)) holds the tabs; the content moved after the first frame")
@@ -1051,6 +1088,7 @@ extension NavigationHost {
     /// tablist paints again.
     func retireTabs() {
         tabHandoff.generation &+= 1
+        let retireGen = tabHandoff.generation
         projectSidebarFooter(nil)
         // The stacks leave without Exact's clearance for the rows above the tablist's room, and get none back while they go
         releaseRowStacks()
@@ -1060,6 +1098,7 @@ extension NavigationHost {
         releaseTabAccessory(animated: false)
         #endif
         siblings.putAllBack()
+        guard tabHandoff.generation == retireGen else { return }
 
         // Snapshot and clear all host tab state before firing app callbacks or detaching the
         // container so re-entrant `retireTabs()` / `sync()` during `event: 1`, `event: 3`, or
@@ -1118,10 +1157,10 @@ extension NavigationHost {
         }
         retireUnpinnedOriginalStacks(replacedPinned)
         if let retiringMore { release(retiringMore) }
-        if hadTabsHatched, let retiring = retiringTabController {
+        if hadTabsHatched, let retiring = retiringTabController, !tabsHatched {
             presenter.session?.natives.tabsHatch(retiring, event: 1)
         }
-        if hadAppContainer {
+        if hadAppContainer, !hasAppTabContainer, !tabHandoff.pendingAppContainer {
             presenter.session?.natives.tabsHatch(nil, event: 3)
         }
         if let holder = retiringOwner, !(tabOwner === holder && tabOwnerTerm != retiringTerm) {

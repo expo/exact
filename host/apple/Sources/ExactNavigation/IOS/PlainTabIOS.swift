@@ -165,11 +165,18 @@ extension NavigationHost {
 
     /// Make the controller the tab's root asks for, even before UIKit shows it.
     func makeTabStack(_ panel: UInt32, _ routes: [RouteController], navigation: Bool) -> UIViewController {
+        let gen = tabHandoff.generation
         if tabWantsSplit(routes.first) {
             // The tab's first route asked (LLP 1127 D19), whatever the runner has yet answered
             let requested = StackSplit(asked: true, list: nil, width: Self.tabSplitWidth(routes.first?.node.props["navigationSplit"]), rows: [:])
             let rule = splitRule(routes.first) ?? nil
             let columns = makeSplit(first: routes, rule: rule ?? requested)
+            guard tabHandoff.generation == gen else {
+                columns.empty.releasePlaceholder()
+                release(columns.list)
+                release(columns.detail)
+                return columns.controller
+            }
             tabSplits[panel] = columns
             // More pushes a tab's controller. UIKit forbids pushing a split view controller.
             // A tab that can move under More contains its split as a child.
@@ -197,8 +204,16 @@ extension NavigationHost {
             return plain
         }
         let nav = makeNavigation(first: routes.first?.node, lazy: routes.isEmpty)
+        guard tabHandoff.generation == gen else {
+            release(nav)
+            return nav
+        }
         if !routes.isEmpty {
             prepareRoutes(routes, in: nav)
+            guard tabHandoff.generation == gen else {
+                release(nav)
+                return nav
+            }
             nav.setViewControllers(routes, animated: false)
             watchPops(nav)
         }
