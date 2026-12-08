@@ -957,13 +957,87 @@ action renew
     await scrolled(900);
     data.hold(want[0].slice(1) || 'home');
     await press('replace');
-    await page.waitForFunction(want => location.pathname === want, want[0], { timeout: 5000 });
+    await page.waitForFunction(want => location.pathname + location.search === want, want[0] + (kind === 'the query only' ? '?q=2' : ''), { timeout: 5000 });
     const held = await settled();
     data.release();
     await page.waitForFunction(() => document.querySelector('[data-testid="note"]')?.textContent !== '', null, { timeout: 5000 });
     expect([engine, held, await settled()]).toEqual([engine, want, want]);
   });
 }), 120000);
+
+// A replace at another path that also lets go of what locked the page (an `inert` overlay closed in the same action)
+// starts the page over too: the lock's let-go does not put back the place the page had under it.
+chromeTest('a replace that closes an overlay locking the page starts the page over', () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('after'),
+    members: `resource note = note(top(nav).name) as shape string else empty()
+state covered = false
+action cover
+  covered = true
+action renew
+  covered = false
+  nav = replace(nav, path("after"))`,
+    content: `column inert=covered flex=1 min-height=0 display="flex" flex-direction="column"
+  scroll document flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+    text note testId="note"
+    column height=3000`,
+    fixed: `button "Cover" press=cover position="fixed" top=0 left=0 testId="cover"
+button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"`,
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note"]')?.textContent === 'home' }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(900);
+    await press('cover');
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+    // The new route's data held, so only the tree update that shows it places the page
+    data.hold('after');
+    await press('replace');
+    await page.waitForURL('**/after');
+    const held = await settled();
+    data.release();
+    expect([engine, held]).toEqual([engine, ['/after', 450]]);
+  });
+}), 120000);
+
+// A Back to an entry of the visit shown, which a replace has since moved to another path, goes back to that entry's
+// place, also where a view transition holds its tree update past the Back's dispatch: it is no replace.
+chromeTest('a held Back to an earlier entry of the visit shown goes back to its place', async () => {
+  const source = app({
+    routes: under('after'),
+    members: `action mark
+  nav = push(nav, "/#marker")
+action renew
+  nav = replace(nav, path("after"))`,
+    follow: 'nav = go(nav, url)\nstartViewTransition()',
+    content: `scroll document flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+  text e.name testId="page"
+  column height=1250
+  text "Marker" id="marker"
+  column height=1700`,
+    fixed: `button "Mark" press=mark position="fixed" top=0 left=0 testId="mark"
+button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"`,
+  });
+  await drive(source, { engines: ['chromium'], scripts: [HOLD] }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(300);
+    await press('mark');
+    await page.waitForFunction(() => location.hash === '#marker', null, { timeout: 5000 });
+    await settled();
+    await press('replace');
+    await page.waitForURL('**/after');
+    await settled();
+    await page.evaluate(() => { globalThis.holdUpdate = true; history.back(); });
+    await page.waitForFunction(() => typeof globalThis.releaseUpdate === 'function', null, { timeout: 5000 });
+    // Every place the page takes from the held update on, up to where it settles
+    const places = await page.evaluate(async () => {
+      const seen = [], to = window.scrollTo;
+      window.scrollTo = function (...args) { seen.push(typeof args[0] === 'object' ? args[0].top : args[1]); return to.apply(this, args); };
+      globalThis.releaseUpdate();
+      for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+      window.scrollTo = to;
+      return seen.filter(y => y !== 300);
+    });
+    expect([engine, places, await settled()]).toEqual([engine, [], ['/', 300]]);
+  });
+}, 120000);
 
 // Replacing a page with another path and pushing over it in one action discards the old page's place and starts the
 // replacement at its own scrollTop (or reveals its fragment) on first display across rebuilt and retained stacks,

@@ -252,8 +252,11 @@ export function markDocument() {
     if (Math.abs(curX - x) > 0.5 || Math.abs(curY - y) > 0.5) target.scrollTo(x, y);
   };
   const route = page && routeOf(page);
-  let fresh = Fresh != null && route === Fresh.id, moved = Moved !== null && route === Moved;
-  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([], { restore: false });
+  // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
+  // the page shows. A Back whose tree update a view transition held is no longer under way here, but is no replace.
+  const brought = Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id);
+  let fresh = Fresh != null && route === Fresh.id, moved = Moved !== null && route === Moved && !brought;
+  if (offered !== Offered || page && Page !== page || fresh || moved) syncDocumentScrollLock([], { restore: false });
   if (offered !== Offered) {
     if (carried?.left?.isConnected) { moveTo(carried.left, carried.from[0], carried.from[1]); keepPlace(carried.left, carried.from); }
     if ((fresh || moved) && offered) {
@@ -283,9 +286,7 @@ export function markDocument() {
   if (page && (Page !== page || route !== PageRoute || renew)) {
     if (fresh) Fresh = null;
     if (renew) Scrolled.delete(page);
-    // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
-    // the page shows
-    const back = !renew && (Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id));
+    const back = !renew && brought;
     const kept = !renew && Page !== page && Scrolled.has(page);
     if (scrolls && !manual(page)) {
       if (kept) { const to = Scrolled.get(page); moveTo(globalThis, to[0], to[1]); }
