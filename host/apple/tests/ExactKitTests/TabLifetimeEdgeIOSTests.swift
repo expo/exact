@@ -142,7 +142,7 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
             visibleBar.items = [itemB]
             visibleBar.layoutIfNeeded()
             var offscreenBar: UITabBar? = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
-            weak var weakOffscreen = offscreenBar
+            weak let weakOffscreen = offscreenBar
             offscreenBar?.items = [itemA, itemB]
             offscreenBar?.layoutIfNeeded()
             NavigationHost.protectTabBarItems([itemA], bar: try XCTUnwrap(offscreenBar))
@@ -325,23 +325,203 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
         let searchID = UISearchTab(viewControllerProvider: nil).identifier
         tabsModel.panels[ordinaryIndex].props["id"] = searchID
 
-        // 1. Direct makeTabs construction must reserve UISearchTab's identifier before ordinary panels.
-        let built = nav.makeTabs(tabsModel.panels.map { _ in UIViewController() }, tabsModel)
-        XCTAssertEqual(Set(built.map(\.identifier)).count, built.count,
-                       "makeTabs must never emit duplicate UITab identifiers (\(built.map(\.identifier)))")
-        XCTAssertTrue(built[searchIndex] is UISearchTab)
-        XCTAssertEqual(built[searchIndex].identifier, searchID)
-        XCTAssertNotEqual(built[ordinaryIndex].identifier, searchID)
+        // 1. Direct makeTabs construction must reserve UISearchTab's identifier before ordinary panels
+        // AND retaining only the UISearchTab must not keep sibling UIViewControllers alive.
+        weak var weakSibling: UIViewController?
+        var retainedSearchTab: UITab?
+        autoreleasepool {
+            let vcs = tabsModel.panels.map { _ in UIViewController() }
+            weakSibling = vcs[ordinaryIndex]
+            let built = nav.makeTabs(vcs, tabsModel)
+            XCTAssertEqual(Set(built.map(\.identifier)).count, built.count,
+                           "makeTabs must never emit duplicate UITab identifiers (\(built.map(\.identifier)))")
+            XCTAssertTrue(built[searchIndex] is UISearchTab)
+            XCTAssertEqual(built[searchIndex].identifier, searchID)
+            XCTAssertNotEqual(built[ordinaryIndex].identifier, searchID)
+            retainedSearchTab = built[searchIndex]
+        }
+        XCTAssertNil(weakSibling, "retaining only UISearchTab must not retain unrelated sibling controllers")
+        withExtendedLifetime(retainedSearchTab) {}
 
-        // 2. Cold decline rebuild (restoreBuiltTabs) must also keep all UITab identifiers unique and search lookup accurate.
+        // 2. Rebuild tabs with the colliding panel ID before cold decline so restoreBuiltTabs actually
+        // exercises disambiguation around UISearchTab's fixed identifier.
+        nav.retireTabs()
+        nav.resync()
+        waitFor("rebuilt tabs after colliding panel ID") { nav.tabController?.viewIfLoaded?.window != nil }
         stub.makeContainer = { _ in nil }
         stub.connect()
         let tbc = try XCTUnwrap(nav.tabController)
         XCTAssertEqual(Set(tbc.tabs.map(\.identifier)).count, tbc.tabs.count,
                        "restoreBuiltTabs must keep all UITab identifiers unique (\(tbc.tabs.map(\.identifier)))")
-        XCTAssertTrue(tbc.tab(forIdentifier: searchID) is UISearchTab,
+        XCTAssertNotEqual(tbc.tabs[ordinaryIndex].identifier, searchID)
+        XCTAssertTrue(tbc.tab(forIdentifier: searchID) === tbc.tabs[searchIndex],
                       "tab(forIdentifier:) for search ID must resolve to the UISearchTab")
         stub.makeContainer = nil
+    }
+
+    func testLazyAcceptedContainerCreatingBarInViewDidLoadAndRemovingInDidMoveKeepsItemCrashFree() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "lazy accepted container bar removal requires a hosted window scene")
+        }
+        for warm in [false, true] {
+            if !warm, #unavailable(iOS 18.0) { continue }
+            let stub = TabContainerStub()
+            weak var deadBar: UITabBar?
+            var capturedItem: UITabBarItem?
+            let makeOwner: ([UIViewController]) -> UIViewController? = { stacks in
+                let item = stacks[0].tabBarItem!
+                capturedItem = item
+                let owner = LazyViewDidLoadBarOwner(item: item) { bar in deadBar = bar }
+                XCTAssertNil(owner.viewIfLoaded, "lazy accepted owner must not have loaded view at return")
+                return owner
+            }
+            if warm { stub.makeContainer = makeOwner }
+            let session: ExactSession = try autoreleasepool {
+                let (s, _) = try bootLaunch(
+                    warm ? "EXACT_FIXTURE_PLAN" : "EXACT_SEARCH_TAB_FORMS_PLAN",
+                    label: warm ? "warm-lazy-vdl-bar" : "cold-lazy-vdl-bar",
+                    natives: stub,
+                    connected: warm
+                )
+                return s
+            }
+            if !warm {
+                stub.makeContainer = makeOwner
+                autoreleasepool { stub.connect() }
+            }
+            XCTAssertTrue(session.presenter.navigationHost.tabOwner is LazyViewDidLoadBarOwner)
+            waitFor("lazy viewDidLoad bar released during didMove(toParent:) (warm=\(warm))") { deadBar == nil }
+            let held = try XCTUnwrap(capturedItem)
+            held.badgeValue = "91"
+            held.title = "AfterLazyRemove"
+            XCTAssertEqual(held.title, "AfterLazyRemove")
+            XCTAssertEqual(held.badgeValue, "91")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testDeclineHiddenExternalBarWithDisplacedAndActiveSiblingPreservesExactBarUpdates() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "hidden external bar collateral active item test requires a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        defer {
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        for warm in [false, true] {
+            let hiddenBar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+            hiddenBar.isHidden = true
+            extRoot.view.addSubview(hiddenBar)
+            let stub = TabContainerStub()
+            var activeSibling: UITabBarItem?
+            let decline: ([UIViewController]) -> UIViewController? = { stacks in
+                let displaced = stacks[0].tabBarItem!
+                let sibling = stacks[1].tabBarItem!
+                activeSibling = sibling
+                stacks[0].tabBarItem = UITabBarItem(title: "Fresh0", image: nil, tag: 61)
+                hiddenBar.items = [displaced, sibling]
+                hiddenBar.layoutIfNeeded()
+                return nil
+            }
+            if warm { stub.makeContainer = decline }
+            let (session, _) = try bootLaunch(
+                "EXACT_FIXTURE_PLAN",
+                label: warm ? "warm-hidden-collateral" : "cold-hidden-collateral",
+                natives: stub,
+                connected: warm
+            )
+            if !warm {
+                stub.makeContainer = decline
+                stub.connect()
+            }
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let sibling = try XCTUnwrap(activeSibling)
+            sibling.badgeValue = "94"
+            tabs.tabBar.setNeedsLayout()
+            tabs.tabBar.layoutIfNeeded()
+            let labels = renderedLabels(in: tabs.tabBar)
+            XCTAssertTrue(labels.contains("94"),
+                          "Exact tabBar must keep live badge updates for active sibling after hidden bar reset (warm=\(warm), labels=\(labels))")
+            hiddenBar.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testSixTabLegacyForcedRemountDeclinePreservesMoreTabBarItemIdentityAndBadge() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "6-tab forced remount More recovery requires a hosted window scene")
+        }
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-forced-remount", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        let moreItem = try XCTUnwrap(tabs.moreNavigationController.tabBarItem)
+        moreItem.badgeValue = "9"
+        stub.makeContainer = { stacks in
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                scratch.items = [moreItem]
+                scratch.layoutIfNeeded()
+            }
+            // Force the remount branch in restoreAfterDeclinedTabContainer.
+            stacks[0].view.removeFromSuperview()
+            return nil
+        }
+        stub.connect()
+        XCTAssertTrue(tabs.moreNavigationController.tabBarItem === moreItem,
+                      "forced remount must preserve moreNavigationController.tabBarItem identity")
+        XCTAssertEqual(tabs.moreNavigationController.tabBarItem?.badgeValue, "9")
+        moreItem.badgeValue = "44"
+        tabs.tabBar.setNeedsLayout()
+        tabs.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: tabs.tabBar)
+        XCTAssertTrue(labels.contains("44"),
+                      "More item must continue rendering live badge updates after forced remount (\(labels))")
+        stub.makeContainer = nil
+    }
+}
+
+private final class LazyViewDidLoadBarOwner: UIViewController {
+    let item: UITabBarItem
+    let onBarCreated: (UITabBar) -> Void
+    private var bar: UITabBar?
+
+    init(item: UITabBarItem, onBarCreated: @escaping (UITabBar) -> Void) {
+        self.item = item
+        self.onBarCreated = onBarCreated
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+        self.bar = bar
+        onBarCreated(bar)
+        view.addSubview(bar)
+        bar.items = [item]
+        bar.layoutIfNeeded()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent != nil, let bar {
+            self.bar = nil
+            bar.removeFromSuperview()
+        }
     }
 }
 
