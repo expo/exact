@@ -56,7 +56,7 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     @MainActor
     func watchForDeferredStandaloneBar(on item: UITabBarItem, owner: UIViewController? = nil) {
         invalidate()
-        self.owner = owner
+        if let owner { self.owner = owner }
         let onPrior: @Sendable () -> Void = { [weak self, weak item] in
             guard let self, let item, Thread.isMainThread else { return }
             MainActor.assumeIsolated { self.prepareBeforeWrite(item) }
@@ -87,10 +87,12 @@ private final class RetiredTabBarBox: @unchecked Sendable {
 
     @MainActor
     private func rebindAnchor(_ item: UITabBarItem) {
-        bar.items = [item]
-        bar.layoutIfNeeded()
-        bar.selectedItem = nil
-        bar.setItems(nil, animated: false)
+        autoreleasepool {
+            bar.items = [item]
+            bar.layoutIfNeeded()
+            bar.selectedItem = nil
+            bar.setItems(nil, animated: false)
+        }
     }
 
     @MainActor
@@ -112,17 +114,19 @@ private final class RetiredTabBarBox: @unchecked Sendable {
         }
         func scanLayersBounded(_ root: CALayer, allowTrailingFallback: Bool) {
             var visits = 0
+            let visitBudget = allowTrailingFallback ? 256 : 64
             var stack: [(CALayer, Int)] = [(root, 0)]
-            while let (layer, depth) = stack.popLast(), visits < 64 {
+            while let (layer, depth) = stack.popLast(), visits < visitBudget {
                 visits += 1
                 if let candidate = layer.delegate as? UITabBar { visit(candidate) }
                 guard depth < 16, let children = layer.sublayers, !children.isEmpty else { continue }
                 if children.count <= 16 {
                     for child in children { stack.append((child, depth + 1)) }
-                } else if allowTrailingFallback, depth == 0, let last = children.last {
-                    // On the accepted owner's root view with >16 sibling subviews, check only the
-                    // trailing layer in O(1) without enumerating unrelated window roots or large lists.
-                    if let candidate = last.delegate as? UITabBar { visit(candidate) }
+                } else if allowTrailingFallback {
+                    // Within the accepted owner's subtree, probe only the trailing window of wide
+                    // sibling lists so late `addSubview` bars under 18+ child views are discovered
+                    // while earlier deep subtrees and unrelated windows stay O(1) with zero reads.
+                    for child in children.suffix(4) { stack.append((child, depth + 1)) }
                 }
             }
         }
@@ -345,13 +349,16 @@ private final class RetiredTabBarBox: @unchecked Sendable {
 private final class RetiredTabBarDeallocGuard {
     let barID: ObjectIdentifier
     var items: [WeakTabBarItemBox]
+    weak var owner: UIViewController?
 
-    init(bar: UITabBar, items: [UITabBarItem]) {
+    init(bar: UITabBar, items: [UITabBarItem], owner: UIViewController? = nil) {
         self.barID = ObjectIdentifier(bar)
         self.items = items.map(WeakTabBarItemBox.init)
+        self.owner = owner
     }
 
-    func merge(_ additions: [UITabBarItem]) {
+    func merge(_ additions: [UITabBarItem], owner: UIViewController? = nil) {
+        if let owner { self.owner = owner }
         items.removeAll { $0.item == nil }
         var seen = Set(items.compactMap(\.item).map(ObjectIdentifier.init))
         for item in additions where seen.insert(ObjectIdentifier(item)).inserted {
@@ -362,17 +369,18 @@ private final class RetiredTabBarDeallocGuard {
     deinit {
         let live = items.compactMap(\.item)
         let dyingID = barID
+        let savedOwner = owner
         guard !live.isEmpty else { return }
         // Runs synchronously on the main thread when a bar deallocates so immediate subsequent
         // `title`/`badgeValue` edits never dereference the freed bar; off-main dealloc defers to main.
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                NavigationHost.reconcileRetiredTabBarItems(live, excluding: dyingID, watchForDeferred: true)
+                NavigationHost.reconcileRetiredTabBarItems(live, excluding: dyingID, watchForDeferred: true, owner: savedOwner)
             }
         } else {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: nil, watchForDeferred: true)
+                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: nil, watchForDeferred: true, owner: savedOwner)
                 }
             }
         }
@@ -689,11 +697,11 @@ extension NavigationHost {
                 if !hasModernTabs {
                     mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &barItems)
                 }
-                if !barItems.isEmpty { protectTabBarItems(barItems, bar: bar) }
+                if !barItems.isEmpty { protectTabBarItems(barItems, bar: bar, owner: owner) }
             } else {
                 let matched = barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
                 guard !matched.isEmpty else { continue }
-                protectTabBarItems(barItems, bar: bar)
+                protectTabBarItems(barItems, bar: bar, owner: owner)
                 attachStandaloneLiveSync(for: matched, to: bar)
             }
         }
@@ -960,13 +968,13 @@ extension NavigationHost {
         protectTabBarItems(items, bar: controller.tabBar)
     }
 
-    static func protectTabBarItems(_ items: [UITabBarItem], bar: UITabBar) {
+    static func protectTabBarItems(_ items: [UITabBarItem], bar: UITabBar, owner: UIViewController? = nil) {
         guard !items.isEmpty else { return }
         recordCandidateTabBar(bar, for: items)
         if let existing = objc_getAssociatedObject(bar, &retiredTabBarGuardKey) as? RetiredTabBarDeallocGuard {
-            existing.merge(items)
+            existing.merge(items, owner: owner)
         } else {
-            let guardObj = RetiredTabBarDeallocGuard(bar: bar, items: items)
+            let guardObj = RetiredTabBarDeallocGuard(bar: bar, items: items, owner: owner)
             objc_setAssociatedObject(bar, &retiredTabBarGuardKey, guardObj, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
     }
@@ -987,7 +995,7 @@ extension NavigationHost {
         for bar in discoveredTabBars(in: owner, stacks: stacks) {
             var all = items
             if let barItems = bar.items { mergeTabBarItems(barItems, into: &all) }
-            protectTabBarItems(all, bar: bar)
+            protectTabBarItems(all, bar: bar, owner: owner)
         }
     }
 
@@ -1148,7 +1156,8 @@ extension NavigationHost {
             return false
         }
         #if os(iOS)
-        var explicitResignObserved = false
+        var tabControllerExplicitQuery = false
+        var nodeAncestorExplicitQuery = false
         var involuntaryRebase = false
         var leavingWindow = false
         func isStillOwnedByContainer() -> Bool {
@@ -1182,22 +1191,23 @@ extension NavigationHost {
         collectMounts(from: selected)
         let prevHook = container?.onFirstResponderRebaseQuery
         let prevNodeHook = NodeView.onFirstResponderRebaseQuery
-        let handleRebaseQuery: @MainActor () -> Void = { [weak responder] in
-            if !explicitResignObserved && !involuntaryRebase {
-                if !leavingWindow && responder?.isFirstResponder == true && isStillOwnedByContainer() {
-                    explicitResignObserved = true
-                } else {
-                    involuntaryRebase = true
-                }
+        container?.onFirstResponderRebaseQuery = { [weak responder] in
+            if !leavingWindow && responder?.isFirstResponder == true && isStillOwnedByContainer() {
+                if !involuntaryRebase { tabControllerExplicitQuery = true }
+            } else if !nodeAncestorExplicitQuery {
+                // An earlier direct read of `tabController.canBecomeFirstResponder` while focused
+                // must not mask a subsequent involuntary resign during `removeFromSuperview()`.
+                involuntaryRebase = true
             }
-        }
-        container?.onFirstResponderRebaseQuery = {
-            handleRebaseQuery()
             prevHook?()
         }
         NodeView.onFirstResponderRebaseQuery = { [weak responder] queried in
             if let responder, queried !== responder, responderIsDescendant(responder, of: queried) {
-                handleRebaseQuery()
+                if !leavingWindow && responder.isFirstResponder && isStillOwnedByContainer() {
+                    if !involuntaryRebase { nodeAncestorExplicitQuery = true }
+                } else if !nodeAncestorExplicitQuery {
+                    involuntaryRebase = true
+                }
             }
             prevNodeHook?(queried)
         }
@@ -1208,7 +1218,7 @@ extension NavigationHost {
         }
         body()
         if responder.isFirstResponder { return false }
-        if explicitResignObserved && !involuntaryRebase { return true }
+        if (tabControllerExplicitQuery || nodeAncestorExplicitQuery) && !involuntaryRebase { return true }
         // If neither `selected` nor `responder` left `container` during `body()`, losing first responder
         // was explicit (including under a custom non-Exact focusable ancestor) rather than view detachment.
         return !leavingWindow && !involuntaryRebase && isStillOwnedByContainer()

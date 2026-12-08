@@ -206,7 +206,10 @@ extension NavigationHost {
             guard tabHandoff.generation == gen else {
                 if tabSplits[panel] === columns { tabSplits.removeValue(forKey: panel) }
                 if split === columns { split = nil }
-                if primaryNavigation === columns.list || primaryNavigation === columns.detail { primaryNavigation = nil }
+                if primaryNavigation === columns.list || primaryNavigation === columns.detail
+                    || (columns.inspector != nil && primaryNavigation === columns.inspector) {
+                    primaryNavigation = nil
+                }
                 releaseSplitColumns(columns)
                 return owner
             }

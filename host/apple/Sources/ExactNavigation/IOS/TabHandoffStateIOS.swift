@@ -41,6 +41,10 @@ struct TabHandoffState {
     var priorItems: [UITabBarItem] = []
     /// Stack controllers temporarily swapped out because a retained `UITab` kept `UIViewController.tab != nil`.
     var replacedPinnedStacks: [ReplacedPinnedStack] = []
+    /// Suppresses premature `routeHatch` dispatch while migrating routes across temporary unpinned
+    /// split/stack controllers before `tabContainer` resolves; suppressed hatches run in `replayHatches`
+    /// or `prepareUnpinnedNav` once the surviving stack owns them.
+    var deferRouteHatches = false
 }
 
 extension NavigationHost {
@@ -317,7 +321,12 @@ extension NavigationHost {
     }
 
     private func installMigratedRoutes(_ routes: [RouteController], inspector: RouteController? = nil,
-                                       into columns: SplitIOS, copiedFrom source: SplitIOS) {
+                                       into columns: SplitIOS, copiedFrom source: SplitIOS, expectedGen: UInt64) {
+        // Suppress premature `routeHatch` calls while moving routes into temporary unpinned columns;
+        // `replayHatches` or `prepareUnpinnedNav` delivers `routeHatch` once the final owner is known.
+        let prevDefer = tabHandoff.deferRouteHatches
+        tabHandoff.deferRouteHatches = true
+        defer { tabHandoff.deferRouteHatches = prevDefer }
         columns.startDetailUnchosen = source.startDetailUnchosen
         columns.sidebarRow = source.sidebarRow
         columns.pressedRows = source.pressedRows
@@ -325,20 +334,31 @@ extension NavigationHost {
         columns.syncedRevision = source.syncedRevision
         columns.revealOwed = source.revealOwed
         #if os(iOS)
+        if source.controller.traitOverrides.contains(UITraitHorizontalSizeClass.self) {
+            columns.controller.traitOverrides.horizontalSizeClass = source.controller.traitOverrides.horizontalSizeClass
+        }
         if let root = routes.first { columns.setSearchOwner(root, children: searchChildIDs(of: root.node)) }
         #endif
         let hidden = !barShows(columns.detail)
         columns.detail.setNavigationBarHidden(hidden, animated: false)
         stacks[ObjectIdentifier(columns.detail)]?.hidBar = hidden
         columns.show(routes, animated: false)
-        if let inspector {
+        if let inspector, columns.inspects, !columns.controller.isCollapsed, columns.settlesExpanded {
+            let created = columns.inspector == nil
             let inspectorNav = columns.inspector ?? makeNavigation(first: inspector.node)
-            prepareRoutes([inspector], in: inspectorNav)
+            if created, tabHandoff.generation != expectedGen {
+                release(inspectorNav)
+                return
+            }
             columns.inspect(inspector, in: inspectorNav, animated: false)
-            watchPops(inspectorNav)
+            if created, columns.inspector !== inspectorNav {
+                release(inspectorNav)
+            } else if columns.inspector === inspectorNav {
+                watchPops(inspectorNav)
+            }
         }
         syncSplitPlaceholder(columns)
-        syncSplitBack(columns)
+        if !replayingHatches { syncSplitBack(columns) }
         for nav in [columns.list, columns.detail] { watchPops(nav) }
     }
 
@@ -412,7 +432,7 @@ extension NavigationHost {
             fresh = newPending
         } else if let oldColumns = tabSplits[panel], oldColumns.controller === old {
             let routes = oldColumns.held
-            let inspectorRoute = oldColumns.inspecting ?? (oldColumns.inspector?.stackRoutes.first as? RouteController)
+            let inspectorRoute = oldColumns.inspecting
             let rule = oldColumns.rule ?? StackSplit(
                 asked: true, list: oldColumns.listNode,
                 width: Self.tabSplitWidth(routes.first?.node.props["navigationSplit"]), rows: [:]
@@ -429,7 +449,11 @@ extension NavigationHost {
             }
             nextColumns.controller.title = oldColumns.controller.title
             Self.transferTabBarItem(from: oldColumns.controller, to: nextColumns.controller)
-            installMigratedRoutes(routes, inspector: inspectorRoute, into: nextColumns, copiedFrom: oldColumns)
+            installMigratedRoutes(routes, inspector: inspectorRoute, into: nextColumns, copiedFrom: oldColumns, expectedGen: expectedGen)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old, tabSplits[panel] === oldColumns else {
+                releaseSplitColumns(nextColumns)
+                return nil
+            }
             origSplit = oldColumns
             freshSplit = nextColumns
             fresh = nextColumns.controller
@@ -564,14 +588,14 @@ extension NavigationHost {
                 tabStacks[panel] = original
             } else if let origSplit = entry.originalSplit, let freshSplit = entry.replacementSplit {
                 let routes = freshSplit.held
-                let inspectorRoute = freshSplit.inspecting ?? (freshSplit.inspector?.stackRoutes.first as? RouteController)
+                let inspectorRoute = freshSplit.inspecting
                 emptySplitColumns(freshSplit)
                 guard stillRestoring() else {
                     releaseSplitColumns(freshSplit)
                     retireSplitStacks(origSplit)
                     continue
                 }
-                installMigratedRoutes(routes, inspector: inspectorRoute, into: origSplit, copiedFrom: freshSplit)
+                installMigratedRoutes(routes, inspector: inspectorRoute, into: origSplit, copiedFrom: freshSplit, expectedGen: expectedGen)
                 guard stillRestoring() else {
                     releaseSplitColumns(freshSplit)
                     releaseSplitColumns(origSplit)

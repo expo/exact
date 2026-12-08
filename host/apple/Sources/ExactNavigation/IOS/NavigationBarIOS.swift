@@ -1067,6 +1067,9 @@ extension NavigationHost {
     #endif
 
     func hatchRoute(_ c: RouteController, in stack: UIViewController, source: BarSource, scroll: UIScrollView?, afterHatch: () -> Void = {}) {
+        // Temporary stack migration during `unpinSingleStack` / decline restoration defers `routeHatch`
+        // until the surviving stack runs `replayHatches` or `prepareUnpinnedNav`.
+        guard !tabHandoff.deferRouteHatches else { return }
         let dataset = c.node.props["dataset"]
         let nav = stack as? UINavigationController
         let signature = HatchSource(bar: source, navigation: ObjectIdentifier(stack), dataset: dataset ?? "",

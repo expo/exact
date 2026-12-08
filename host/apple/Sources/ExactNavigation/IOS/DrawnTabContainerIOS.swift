@@ -104,10 +104,12 @@ final class DrawnTabContainer: UIViewController {
             finishPendingAppearance(for: previous)
             let wasShowing = visible && previousOwned
             if wasShowing { previous.beginAppearanceTransition(false, animated: false) }
-            if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
-                previous.viewIfLoaded?.removeFromSuperview()
+            if selectedViewController !== previous {
+                if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
+                    previous.viewIfLoaded?.removeFromSuperview()
+                }
+                if wasShowing { previous.endAppearanceTransition() }
             }
-            if wasShowing { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
             // Re-check selection after `previous`'s disappearance callbacks because `viewWillDisappear`
@@ -137,10 +139,12 @@ final class DrawnTabContainer: UIViewController {
             finishPendingAppearance(for: previous)
             let wasShowing = visible && previousOwned
             if wasShowing { previous.beginAppearanceTransition(false, animated: false) }
-            if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
-                previous.viewIfLoaded?.removeFromSuperview()
+            if selectedViewController !== previous {
+                if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
+                    previous.viewIfLoaded?.removeFromSuperview()
+                }
+                if wasShowing { previous.endAppearanceTransition() }
             }
-            if wasShowing { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
             if selectedViewController === current {
@@ -241,6 +245,7 @@ extension NavigationHost {
                 && postAskResponder !== preAskSceneResponder
                 && !(postAskResponder is ExactView)) ? postAskResponder : nil
             let responderStolen = savedFirstResponder.map { !Self.responderIsDescendant($0, of: retiring.view) } == true
+            let responderStillFocused = savedFirstResponder?.isFirstResponder == true
             var navs = tabPanels.compactMap { tabStacks[$0] }
             let hadStolen = detachStolenStacks(navs, in: retiring)
             guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
@@ -284,7 +289,7 @@ extension NavigationHost {
             let missingChild = navs.contains { $0.parent !== retiring }
             if hadStolen || hadUnpinned || selectedMissing || missingChild || retiring.controllers.count != navs.count {
                 retiring.setViewControllers(navs, selected: routerTab)
-                let responderToRestore = callbackResponder ?? (responderStolen ? savedFirstResponder : nil)
+                let responderToRestore = callbackResponder ?? ((responderStolen || responderStillFocused) ? savedFirstResponder : nil)
                 if let responder = responderToRestore, !responder.isFirstResponder,
                    Self.responderWindow(responder) != nil, responder.canBecomeFirstResponder,
                    callbackResponder != nil || Self.responderIsDescendant(responder, of: retiring.view) {
