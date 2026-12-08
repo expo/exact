@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 
-export function registerSidebarWidthTests({ visit }) {
+export function registerScrollbarLayoutTests({ visit }) {
   test('the sidebar list ends its items where the tabs end while its scrollbar takes space', async () => {
     const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
     try {
@@ -30,6 +30,29 @@ export function registerSidebarWidthTests({ visit }) {
         expect([path, edges.scrollbar > 0]).toEqual([path, true]);
         expect([path, edges.item, edges.scrollLeft]).toEqual([path, edges.tabs, 0]);
       }
+    } finally {
+      await chrome.close();
+    }
+  });
+
+  test('a page keeps its frame and text in place whether it scrolls and while a dialog locks its scroll', async () => {
+    const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
+    try {
+      const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
+      const edges = () => page.evaluate(() => ({
+        scrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+        frame: document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().right,
+        title: document.querySelector('h1').getBoundingClientRect().left,
+      }));
+      await visit(page, '/reference/contract-grammar');
+      const short = await edges();
+      await visit(page, '/reference/contract-grammar/built-in-tags');
+      const long = await edges();
+      expect([short.scrolls, long.scrolls]).toEqual([false, true]);
+      expect([long.frame, long.title]).toEqual([short.frame, short.title]);
+      await page.click('[data-testid="search-open"]');
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'));
+      expect(await edges()).toEqual(long);
     } finally {
       await chrome.close();
     }
