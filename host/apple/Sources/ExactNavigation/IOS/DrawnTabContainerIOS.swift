@@ -190,7 +190,9 @@ extension NavigationHost {
                 }
                 if hadUnpinned { navs = tabPanels.compactMap { tabStacks[$0] } }
             }
-            Self.rebindRetiredTabBarItems(navs.compactMap(\.tabBarItem))
+            var rebindItems = priorItems
+            Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &rebindItems)
+            Self.rebindRetiredTabBarItems(rebindItems)
             let selectedMissing = navs.indices.contains(routerTab)
                 && navs[routerTab].viewIfLoaded?.isDescendant(of: retiring.view) != true
             let missingChild = navs.contains { $0.parent !== retiring }

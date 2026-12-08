@@ -432,8 +432,10 @@ extension NavigationHost {
         }
         prepareBar(nav)
         if hatches {
-            stack.showsBar = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
             stack.hatched = true
+            let nextShows = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
+            guard stacks[ObjectIdentifier(nav)] === stack else { return nav }
+            stack.showsBar = nextShows
         }
         // Hidden for a first route that shows none, before UIKit shows it;
         // `showBar` follows every route from `willShow` on.
@@ -475,8 +477,10 @@ extension NavigationHost {
               let stack = stacks[ObjectIdentifier(nav)], !stack.hatched else { return }
         prepareBar(nav)
         let before = barShows(nav)
-        stack.showsBar = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
         stack.hatched = true
+        let nextShows = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
+        guard stacks[ObjectIdentifier(nav)] === stack else { return }
+        stack.showsBar = nextShows
         guard barShows(nav) != before else { return }
         showBar(nav, animated: false)
         for case let c as RouteController in nav.viewControllers { c.projectedSource = nil; c.projectedFaces = nil }

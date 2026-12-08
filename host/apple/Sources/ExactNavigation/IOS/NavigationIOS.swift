@@ -671,7 +671,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                         } else {
                             (made as? PlainTab)?.show(nil)
                         }
-                        break
+                        syncNextTurn()
+                        return
                     }
                     tab.install(made)
                 }

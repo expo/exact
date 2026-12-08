@@ -246,7 +246,9 @@ extension NavigationHost {
     /// handoff restores `tabs`-hatch configuration, order, selection, compact order, and prominent tab state.
     struct BuiltTabsState {
         let tabs: [Any]
+        let selectedIndex: Int?
         let selectedIdentifier: String?
+        let displayIndices: [Int]
         let displayOrder: [String]
         let compactIdentifiers: [String]?
         let prominentIdentifier: String?
@@ -715,14 +717,9 @@ extension NavigationHost {
     }
 
     /// Retire original pinned stacks after `tabContainer` accepted their unpinned replacements.
-    func retireUnpinnedOriginalStacks(_ replaced: [(panel: UInt32, original: UIViewController, replacement: UIViewController)],
-                                      prepareFresh: Bool = true) {
-        for (panel, original, replacement) in replaced {
+    func retireUnpinnedOriginalStacks(_ replaced: [(panel: UInt32, original: UIViewController, replacement: UIViewController)]) {
+        for (_, original, _) in replaced {
             if let origNav = original as? UINavigationController { retireStack(origNav) }
-            if prepareFresh, !replayingHatches, tabStacks[panel] === replacement,
-               let freshNav = replacement as? UINavigationController {
-                prepareRoutes(freshNav.stackRoutes.compactMap { $0 as? RouteController }, in: freshNav)
-            }
         }
     }
 
@@ -786,9 +783,12 @@ extension NavigationHost {
             #if os(iOS)
             if #available(iOS 27.0, *) { prominent = container.prominentTabIdentifier }
             #endif
+            let selectedTab = container.selectedTab
             let state = BuiltTabsState(
                 tabs: existing.map(BuiltTabSnapshot.init),
-                selectedIdentifier: container.selectedTab?.identifier,
+                selectedIndex: selectedTab.flatMap { sel in existing.firstIndex { $0 === sel } },
+                selectedIdentifier: selectedTab?.identifier,
+                displayIndices: container.tabs.compactMap { tab in existing.firstIndex { $0 === tab } },
                 displayOrder: container.tabs.map(\.identifier),
                 compactIdentifiers: container.compactTabIdentifiers,
                 prominentIdentifier: prominent
@@ -836,8 +836,8 @@ extension NavigationHost {
             if snapshots.indices.contains(index), let reused = snapshots[index].existing,
                reused.parent == nil,
                reused.tabBarController == nil || reused.tabBarController === container,
-               reused.viewController === nav,
-               nav.tab == nil || nav.tab === reused {
+               nav.tab == nil || nav.tab === reused,
+               reused.viewController === nav {
                 // Keep live app mutations made on a retained `UITab` during the offer rather than overwriting them.
                 made.append(reused)
                 continue
@@ -871,9 +871,16 @@ extension NavigationHost {
         tabHandoff.detachedBuiltSearch = nil
         let restoredItems = tabs.panels.compactMap { tabStacks[$0.id]?.tabBarItem }
         let byID = Dictionary(made.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = state.displayOrder.compactMap { byID[$0] }
-        let finalTabs = byID.count == made.count && ordered.count == made.count
-            && Set(ordered.map(ObjectIdentifier.init)).count == made.count ? ordered : made
+        let finalTabs: [UITab]
+        if state.displayIndices.count == made.count,
+           Set(state.displayIndices).count == made.count,
+           state.displayIndices.allSatisfy({ made.indices.contains($0) }) {
+            finalTabs = state.displayIndices.map { made[$0] }
+        } else {
+            let ordered = state.displayOrder.compactMap { byID[$0] }
+            finalTabs = byID.count == made.count && ordered.count == made.count
+                && Set(ordered.map(ObjectIdentifier.init)).count == made.count ? ordered : made
+        }
         let changedFaceIndices = tabItems.indices.filter {
             !snapshot.preAskTabItems.indices.contains($0) || snapshot.preAskTabItems[$0] != tabItems[$0]
         }
@@ -895,7 +902,9 @@ extension NavigationHost {
                     container.compactTabIdentifiers = state.compactIdentifiers
                     if routerMoved, made.indices.contains(routerTab) {
                         container.selectedTab = made[routerTab]
-                    } else if let id = state.selectedIdentifier, let chosen = byID[id] {
+                    } else if let idx = state.selectedIndex, made.indices.contains(idx) {
+                        container.selectedTab = made[idx]
+                    } else if byID.count == made.count, let id = state.selectedIdentifier, let chosen = byID[id] {
                         container.selectedTab = chosen
                     } else if made.indices.contains(routerTab) {
                         container.selectedTab = made[routerTab]
@@ -1123,11 +1132,19 @@ extension NavigationHost {
                 } else {
                     tabHandoff.detachedBuiltSearch = nil
                 }
+                if isStillRetiring(container, root: root), tabHandoff.generation == installGen {
+                    // Rebind any pre-offer items displaced by `stack.tabBarItem = ...` during the declined
+                    // offer (and laid out in a temporary bar) without disturbing currently active bar items.
+                    let activeIDs = Set(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }.map(ObjectIdentifier.init))
+                    let displaced = priorItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
+                    Self.rebindRetiredTabBarItems(displaced)
+                }
             } else {
                 let replaced = tabHandoff.replacedPinnedStacks
                 tabHandoff.replacedPinnedStacks = []
                 retireUnpinnedOriginalStacks(replaced)
                 tabHandoff.detachedBuiltSearch = nil
+                Self.rebindRetiredTabBarItems(priorItems)
             }
             tabHandoff.priorItems = []
             return nil
@@ -1304,6 +1321,7 @@ extension NavigationHost {
             guard let freshNav = $0.replacement as? UINavigationController else { return nil }
             return ($0.panel, freshNav)
         }
+        let wasLegacy = builtTabs.isEmpty && tabHandoff.detachedBuiltSearch == nil
         tabController = nil
         tabOwner = owned
         tabHandoff.pendingAppContainer = false
@@ -1314,8 +1332,57 @@ extension NavigationHost {
         clearExactTabController(container)
         detachStacks(navs, inside: container)
         Self.protectTabBarItems(items, of: container, permanentlyCleared: true)
-        retireUnpinnedOriginalStacks(replaced, prepareFresh: false)
+        if wasLegacy {
+            Self.rebindAdoptedTabBarControllers(in: owned, owning: navs)
+        }
+        retireUnpinnedOriginalStacks(replaced)
         return (term, unpinnedFreshNavs)
+    }
+
+    /// Re-bind `UITabBarItem` live updates on a destination `UITabBarController` that synchronously
+    /// adopted Exact's legacy `viewControllers` stacks before Exact's retiring `TabController` was
+    /// cleared. Measured on hosted iOS 27.2: clearing Exact's retiring `TabController` can leave the
+    /// destination bar holding the original items while ignoring subsequent `title`/`badgeValue` edits
+    /// until its `viewControllers` are cycled through a placeholder.
+    private static func rebindAdoptedTabBarControllers(in owned: UIViewController, owning navs: [UIViewController]) {
+        let navIDs = Set(navs.map(ObjectIdentifier.init))
+        guard !navIDs.isEmpty else { return }
+        var pending = [owned]
+        while let vc = pending.popLast() {
+            if let dest = vc as? UITabBarController {
+                var hasModernTabs = false
+                if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !dest.tabs.isEmpty }
+                if !hasModernTabs,
+                   let destVCs = dest.viewControllers,
+                   destVCs.contains(where: { navIDs.contains(ObjectIdentifier($0)) }) {
+                    let destSelected = dest.selectedViewController
+                    #if os(iOS)
+                    let destCustomizable = dest.customizableViewControllers
+                    #endif
+                    UIView.performWithoutAnimation {
+                        dest.setViewControllers([UIViewController()], animated: false)
+                        dest.setViewControllers(destVCs, animated: false)
+                        #if os(iOS)
+                        dest.customizableViewControllers = destCustomizable
+                        #endif
+                        if let destSelected,
+                           destVCs.contains(where: { $0 === destSelected })
+                           || ({
+                               #if os(iOS)
+                               return destSelected === dest.moreNavigationController
+                               #else
+                               return false
+                               #endif
+                           }()) {
+                            dest.selectedViewController = destSelected
+                        }
+                        dest.tabBar.setNeedsLayout()
+                        dest.tabBar.layoutIfNeeded()
+                    }
+                }
+            }
+            pending += vc.children
+        }
     }
 }
 

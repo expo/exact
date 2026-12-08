@@ -61,10 +61,16 @@ final class PlainTab: UIViewController {
             old.bootSurface = nil
         }
         if let old = route {
-            old.willMove(toParent: nil)
-            old.view.removeFromSuperview()
-            old.removeFromParent()
             route = nil
+            if old.parent === self {
+                old.willMove(toParent: nil)
+                if old.parent === self {
+                    if old.viewIfLoaded?.superview === view { old.viewIfLoaded?.removeFromSuperview() }
+                    old.removeFromParent()
+                }
+            } else if old.viewIfLoaded?.superview === view {
+                old.viewIfLoaded?.removeFromSuperview()
+            }
         }
         guard let next else {
             for edge in [NSDirectionalRectEdge.top, .bottom] { setContentScrollView(nil, for: edge) }

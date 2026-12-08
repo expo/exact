@@ -164,6 +164,8 @@ extension NavigationHost {
             && presenter.session?.natives.hatchesConnected == true
             && presenter.session?.natives.hasTabHatches == true
         let offeredSelected = p.at
+        let priorItems = askedTabContainer ? navs.compactMap(\.tabBarItem) : []
+        if askedTabContainer { tabHandoff.priorItems = priorItems }
         var owned: UIViewController?
         if !deferredAsk {
             autoreleasepool {
@@ -171,8 +173,11 @@ extension NavigationHost {
             }
         }
         guard tabHandoff.generation == installGen else {
+            tabHandoff.priorItems = []
             if let owned {
-                Self.protectTabBarItems(navs.compactMap(\.tabBarItem), in: owned)
+                var protected = priorItems
+                Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &protected)
+                Self.protectTabBarItems(protected, in: owned)
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
                 }
@@ -182,6 +187,7 @@ extension NavigationHost {
             }
             return
         }
+        tabHandoff.priorItems = []
         var unpinnedWarmNavs: [UINavigationController] = []
         if owned == nil, askedTabContainer {
             for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
@@ -216,9 +222,11 @@ extension NavigationHost {
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
         tablistAppearanceNone = authored
         let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
+            var declinedItems = priorItems
+            Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &declinedItems)
             if authored && navs.count > 5 {
                 if askedTabContainer {
-                    Self.rebindRetiredTabBarItems(navs.compactMap(\.tabBarItem))
+                    Self.rebindRetiredTabBarItems(declinedItems)
                 }
                 let drawn = DrawnTabContainer()
                 drawn.setViewControllers(navs, selected: p.at)
@@ -235,7 +243,7 @@ extension NavigationHost {
                 }
             }
             if askedTabContainer {
-                Self.withReboundTabBarItems(navs.compactMap(\.tabBarItem), installInContainer)
+                Self.withReboundTabBarItems(declinedItems, installInContainer)
             } else {
                 installInContainer()
             }
