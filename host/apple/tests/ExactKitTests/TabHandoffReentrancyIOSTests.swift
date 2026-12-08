@@ -479,8 +479,8 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. Duplicate tab identifiers in displayOrder must not pass duplicate UITab instances to setTabs
-        // and must preserve selection when the second colliding tab is selected.
+        // 2. Colliding authored panel IDs must receive distinct, stable native UITab identifiers
+        // (UITab.h uniqueness) and preserve selection when the second tab is selected across decline.
         do {
             let stub = TabContainerStub()
             let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-dup-ids", natives: stub)
@@ -496,16 +496,21 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             let tabs = try XCTUnwrap(nav.tabController)
             let beforeCount = tabs.tabs.count
             XCTAssertGreaterThanOrEqual(beforeCount, 2)
-            XCTAssertEqual(tabs.tabs[0].identifier, tabs.tabs[1].identifier)
+            let beforeIDs = tabs.tabs.map(\.identifier)
+            XCTAssertEqual(Set(beforeIDs).count, beforeCount,
+                           "makeTabs must assign unique native UITab identifiers when authored panel IDs collide")
+            XCTAssertNotEqual(tabs.tabs[0].identifier, tabs.tabs[1].identifier)
             tabs.selectedTab = tabs.tabs[1]
             XCTAssertTrue(tabs.selectedTab === tabs.tabs[1])
             stub.makeContainer = { _ in nil }
             stub.connect()
             XCTAssertEqual(tabs.tabs.count, beforeCount)
+            XCTAssertEqual(tabs.tabs.map(\.identifier), beforeIDs,
+                           "restoreBuiltTabs must preserve stable unique native identifiers across decline")
             XCTAssertEqual(Set(tabs.tabs.map(ObjectIdentifier.init)).count, beforeCount,
-                           "restoreBuiltTabs must never pass duplicate UITab instances when identifiers collide")
+                           "restoreBuiltTabs must never pass duplicate UITab instances")
             XCTAssertTrue(tabs.selectedTab === tabs.tabs[1],
-                          "declined offer with colliding identifiers must keep the second tab selected")
+                          "declined offer with colliding authored IDs must keep the second tab selected")
             stub.makeContainer = nil
         }
     }
@@ -1038,6 +1043,260 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             win.isHidden = true
             win.rootViewController = nil
             win.windowScene = nil
+        }
+    }
+
+    func testAcceptedUITabAndWarmContainerRemovingVisibleStandaloneBarKeepsItemSafe() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "visible standalone UITabBar removal requires a hosted window scene")
+        }
+        // 1. Cold UITab-backed accepted owner mounts a visible standalone UITabBar, then removes it while staying installed.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "cold-uitab-remove-visible-bar", natives: stub)
+            let owner = UIViewController()
+            weak var weakBar: UITabBar?
+            var retainedItem: UITabBarItem?
+            try autoreleasepool {
+                stub.makeContainer = { stacks in
+                    let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    weakBar = bar
+                    let item = stacks[0].tabBarItem!
+                    retainedItem = item
+                    bar.items = [item]
+                    owner.view.addSubview(bar)
+                    owner.addChild(stacks[0])
+                    owner.view.addSubview(stacks[0].view)
+                    stacks[0].didMove(toParent: owner)
+                    return owner
+                }
+                stub.connect()
+                window.layoutIfNeeded()
+                let held = try XCTUnwrap(retainedItem)
+                held.title = "VisibleBeforeRemoval"
+                let bar = try XCTUnwrap(weakBar)
+                bar.layoutIfNeeded()
+                XCTAssertTrue(renderedLabels(in: bar).contains("VisibleBeforeRemoval"))
+                bar.removeFromSuperview()
+                window.layoutIfNeeded()
+                stub.makeContainer = nil
+            }
+            waitFor("removed visible standalone bar deallocated") { weakBar == nil }
+            let held = try XCTUnwrap(retainedItem)
+            held.badgeValue = "3"
+            held.title = "SafeAfterVisibleBarRemoval"
+            XCTAssertEqual(held.title, "SafeAfterVisibleBarRemoval")
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Warm installTabs accepted owner mounts a visible standalone UITabBar, then removes it while staying installed.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "warm-accept-remove-visible-bar", natives: stub)
+            let nav = session.presenter.navigationHost
+            stub.makeContainer = { _ in nil }
+            stub.connect()
+            let owner = UIViewController()
+            weak var weakBar: UITabBar?
+            var retainedItem: UITabBarItem?
+            try autoreleasepool {
+                stub.makeContainer = { stacks in
+                    let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    weakBar = bar
+                    let item = stacks[0].tabBarItem!
+                    retainedItem = item
+                    bar.items = [item]
+                    owner.view.addSubview(bar)
+                    owner.addChild(stacks[0])
+                    owner.view.addSubview(stacks[0].view)
+                    stacks[0].didMove(toParent: owner)
+                    return owner
+                }
+                nav.retireTabs()
+                nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+                window.layoutIfNeeded()
+                let bar = try XCTUnwrap(weakBar)
+                bar.removeFromSuperview()
+                window.layoutIfNeeded()
+                stub.makeContainer = nil
+            }
+            waitFor("warm accepted standalone bar deallocated") { weakBar == nil }
+            let held = try XCTUnwrap(retainedItem)
+            held.badgeValue = "4"
+            held.title = "WarmSafeAfterBarRemoval"
+            XCTAssertEqual(held.title, "WarmSafeAfterBarRemoval")
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testAbortedScratchBarOfferReconcilesItemsWithoutTrapping() throws {
+        // Warm installTabs abort returning plain UIViewController after local scratch bar already deallocated.
+        var retainedItem: UITabBarItem?
+        weak var weakScratch: UITabBar?
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "warm-abort-scratch-bar", natives: stub)
+            let nav = session.presenter.navigationHost
+            stub.makeContainer = { _ in nil }
+            stub.connect()
+            var hitWarm = false
+            stub.makeContainer = { stacks in
+                guard !hitWarm else { return nil }
+                hitWarm = true
+                let item = stacks[0].tabBarItem!
+                retainedItem = item
+                autoreleasepool {
+                    let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    weakScratch = scratch
+                    scratch.items = [item]
+                    scratch.layoutIfNeeded()
+                }
+                nav.retireTabs()
+                return UIViewController()
+            }
+            nav.retireTabs()
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            XCTAssertTrue(hitWarm)
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        waitFor("scratch bar deallocated") { weakScratch == nil }
+        let held = try XCTUnwrap(retainedItem)
+        held.title = "SafeAfterWarmAbortScratchBar"
+        held.badgeValue = "5"
+        XCTAssertEqual(held.title, "SafeAfterWarmAbortScratchBar")
+    }
+
+    func testReconcilePrioritizesOnscreenWindowBarOverOffscreenCandidateAndReclaimsOnce() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "onscreen vs offscreen bar priority requires a hosted window scene")
+        }
+        let item0 = UITabBarItem(title: "Start", image: nil, tag: 1)
+        let item1 = UITabBarItem(title: "Other", image: nil, tag: 2)
+        let offscreenBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+        offscreenBar.items = [item0, item1]
+        offscreenBar.layoutIfNeeded()
+        NavigationHost.protectTabBarItems([item0, item1], bar: offscreenBar)
+
+        let liveBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+        let host = UIViewController()
+        let win = UIWindow(windowScene: scene)
+        win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        win.rootViewController = host
+        win.makeKeyAndVisible()
+        host.view.addSubview(liveBar)
+        liveBar.items = [item0]
+        liveBar.layoutIfNeeded()
+
+        weak var weakDying: UITabBar?
+        autoreleasepool {
+            let dying = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            weakDying = dying
+            dying.items = [item0, item1]
+            dying.layoutIfNeeded()
+            NavigationHost.protectTabBarItems([item0, item1], bar: dying)
+        }
+        waitFor("dying third bar deallocated") { weakDying == nil }
+        item0.title = "OnscreenUpdated"
+        item0.badgeValue = "99"
+        item1.title = "OffscreenStillLive"
+        liveBar.setNeedsLayout()
+        liveBar.layoutIfNeeded()
+        offscreenBar.setNeedsLayout()
+        offscreenBar.layoutIfNeeded()
+        let liveLabels = renderedLabels(in: liveBar)
+        let offLabels = renderedLabels(in: offscreenBar)
+        XCTAssertTrue(liveLabels.contains("OnscreenUpdated"), "onscreen bar must beat offscreen candidate (\(liveLabels))")
+        XCTAssertTrue(liveLabels.contains("99"), "onscreen bar must render badge without offscreen steal (\(liveLabels))")
+        XCTAssertTrue(offLabels.contains("OffscreenStillLive"), "offscreen bar must keep non-shared item live (\(offLabels))")
+        liveBar.removeFromSuperview()
+        win.isHidden = true
+        win.rootViewController = nil
+        win.windowScene = nil
+    }
+
+    func testDeclinedOfferDisplacedItemInLiveWindowBarKeepsLiveUpdates() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "displaced item live window bar requires a hosted window scene")
+        }
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "declined-displaced-live-bar", natives: stub)
+        let externalBar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+        window.addSubview(externalBar)
+        var displaced: UITabBarItem?
+        stub.makeContainer = { stacks in
+            let original = stacks[0].tabBarItem!
+            displaced = original
+            stacks[0].tabBarItem = UITabBarItem(title: "Fresh", image: nil, tag: 44)
+            externalBar.items = [original]
+            externalBar.layoutIfNeeded()
+            return nil
+        }
+        stub.connect()
+        window.layoutIfNeeded()
+        let held = try XCTUnwrap(displaced)
+        held.title = "ExternalLive"
+        held.badgeValue = "12"
+        externalBar.setNeedsLayout()
+        externalBar.layoutIfNeeded()
+        let labels = renderedLabels(in: externalBar)
+        XCTAssertTrue(labels.contains("ExternalLive"), "displaced item on live window bar must render title (\(labels))")
+        XCTAssertTrue(labels.contains("12"), "displaced item on live window bar must render badge (\(labels))")
+        externalBar.removeFromSuperview()
+        stub.makeContainer = nil
+    }
+
+    func testLegacyDeclinedForcedRemountRestoresPreOfferFocusAndUITabDeclinePreservesCustomRotors() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "keyboard focus and custom rotor restoration require a hosted window scene")
+        }
+        // 1. Legacy decline removing selected stack's view restores pre-offer UITextField focus after forced remount.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "legacy-remount-focus", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let selected = try XCTUnwrap(tabs.selectedViewController)
+            let field = UITextField(frame: CGRect(x: 16, y: 120, width: 200, height: 36))
+            selected.view.addSubview(field)
+            XCTAssertTrue(field.becomeFirstResponder())
+            XCTAssertTrue(field.isFirstResponder)
+            stub.makeContainer = { stacks in
+                stacks[0].view.removeFromSuperview()
+                return nil
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.isFirstResponder, "forced legacy remount must restore pre-offer text field focus")
+            field.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Unretained UITab rebuilt on decline preserves accessibilityCustomRotors.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            var session: ExactSession!
+            try autoreleasepool {
+                (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-custom-rotors", natives: stub)
+                stub.onTabs = { vc, event in
+                    guard event == 0, let tabs = vc as? UITabBarController, tabs.tabs.count >= 2 else { return }
+                    let rotor = UIAccessibilityCustomRotor(name: "Unread") { _ in nil }
+                    tabs.tabs[1].accessibilityCustomRotors = [rotor]
+                }
+                stub.makeContainer = { _ in nil }
+                stub.connect()
+            }
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let names = tabs.tabs[1].accessibilityCustomRotors?.map(\.name) ?? []
+            XCTAssertEqual(names, ["Unread"], "rebuilt unretained UITab must preserve accessibilityCustomRotors")
+            stub.onTabs = nil
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
         }
     }
 }

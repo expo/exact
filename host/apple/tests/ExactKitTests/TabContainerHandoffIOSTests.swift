@@ -1290,13 +1290,17 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         let tablist = try XCTUnwrap(nav.adoptedTablist.flatMap { p.views[$0] })
         let appOwner = UIViewController()
         var asks = 0
-        stub.makeContainer = { _ in
+        weak var retiredDrawn: DrawnTabContainer?
+        var offeredStacks: [UIViewController] = []
+        stub.makeContainer = { stacks in
             asks += 1
             if asks == 1 {
                 p.apply(wireBatch([["op": "style", "id": Int(tablist.id),
                                     "style": ["appearance": "none", "written": ["appearance"]]]]))
                 return nil
             }
+            retiredDrawn = nav.tabOwner as? DrawnTabContainer
+            offeredStacks = stacks
             return appOwner
         }
         stub.connect()
@@ -1305,6 +1309,10 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         }
         XCTAssertNil(nav.tabController)
         XCTAssertNotNil(appOwner.viewIfLoaded?.window)
+        XCTAssertFalse(offeredStacks.isEmpty)
+        XCTAssertTrue(offeredStacks.allSatisfy { $0.parent == nil || $0.parent !== retiredDrawn },
+                      "accepted DrawnTabContainer handoff must detach all stacks from retired DrawnTabContainer")
+        waitFor("retired DrawnTabContainer deallocated") { retiredDrawn == nil }
         stub.makeContainer = nil
     }
 
