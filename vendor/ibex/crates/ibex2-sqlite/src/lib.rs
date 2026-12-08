@@ -25,6 +25,7 @@ mod held;
 pub use held::{reserve, Refused, Reservation};
 
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SQL_BYTES: usize = 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 const MAX_COMMANDS: usize = 10_000;
 const STATEMENT_CACHE_CAPACITY: usize = 64;
@@ -190,7 +191,7 @@ impl sqlite::Provider for SqliteProvider {
             .set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_RESULT_BYTES as i32)
             .map_err(sql_error)?;
         connection
-            .set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, 1024 * 1024)
+            .set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES as i32)
             .map_err(sql_error)?;
         connection
             .set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
@@ -354,6 +355,9 @@ fn prepare_statement<'a>(
     sql: &str,
 ) -> Result<(Prepared<'a>, bool), HostError> {
     reject_nul(sql)?;
+    if sql.len() > MAX_SQL_BYTES {
+        return Err(error("SQL exceeds 1 MiB limit"));
+    }
     let key = sql.trim();
     if key.is_empty() {
         return Err(error("expected one SQL statement"));
@@ -373,7 +377,8 @@ fn prepare_statement<'a>(
     let needs_batch = body.is_empty()
         || body.as_bytes().contains(&b';')
         || body.starts_with("--")
-        || body.starts_with("/*");
+        || body.starts_with("/*")
+        || body.starts_with('\u{feff}');
     let may_change_schema = if needs_batch {
         validate_single_statement(conn, key)?
     } else {

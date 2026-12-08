@@ -920,4 +920,28 @@ fn noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate() {
         assert!(db.execute(bad, &[]).is_err(), "{bad:?}");
         assert!(db.query(bad, &[]).is_err(), "{bad:?}");
     }
+
+    // UTF-8 BOM-only or BOM+comment SQL must be rejected rather than slipping past `trim()`.
+    for empty in ["\u{feff}", "\u{feff}   ", "\u{feff}-- comment"] {
+        for err in [
+            format!("{:?}", db.prepare(empty).err().unwrap()),
+            format!("{:?}", db.execute(empty, &[]).unwrap_err()),
+            format!("{:?}", db.query(empty, &[]).unwrap_err()),
+        ] {
+            assert!(
+                err.contains("expected one SQL statement"),
+                "{empty:?}: {err}"
+            );
+        }
+    }
+    assert_eq!(
+        db.query("\u{feff}SELECT 1", &[]).unwrap().rows,
+        vec![vec![Value::Integer(1)]]
+    );
+
+    // Leading/trailing whitespace must not bypass the 1 MiB SQL length limit.
+    let padded = format!("{}SELECT 1", " ".repeat(MAX_SQL_BYTES));
+    assert!(db.prepare(&padded).is_err());
+    assert!(db.execute(&padded, &[]).is_err());
+    assert!(db.query(&padded, &[]).is_err());
 }
