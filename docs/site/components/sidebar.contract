@@ -1,8 +1,5 @@
 use Nav, NavItem from "./shapes.contract"
 
-keyframes raise
-  to opacity=1
-
 style Item
   padding-top=8 padding-bottom=8 padding-right=12 border-radius="var(--radius-lg)"
 
@@ -23,16 +20,13 @@ component Tabs
     raised: bool
   view
     nav aria-label="Sections" flex=1 min-width=0
-      view margin="0 16px" position="relative" z-index=1
-        column gap=2 padding-bottom=10 border-bottom="0.5px solid var(--color-border-default)"
-          for t in nav.tabs key=t.id
-            link href=t.href id=`${prefix}tab-${t.id}` testId=`${prefix}tab-${t.id}` aria-current=(t.id == tab ? "true" : "false") padding="8px 12px" border-radius="var(--radius-lg)" background-color=(t.id == tab ? "var(--color-background-selected)" : "transparent")
-              row align-items="center" gap=8
-                image t.icon aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-default)"
-                text t.title font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)"
-        if raised
-          view position="absolute" inset=0 pointer-events="none" box-shadow="0 4px 4px -4px rgba(0, 0, 0, 0.14)" opacity=0 testId=`${prefix}tabs-shadow`
-            animation="raise 1s linear both" animation-timeline="--sidebar-list" animation-range="0px 4px"
+      column gap=2 margin="0 16px" padding-bottom=10 border-bottom="0.5px solid var(--color-border-default)"
+        position="relative" z-index=1 box-shadow=(raised ? "0 4px 4px -4px rgba(0, 0, 0, 0.14)" : "none")
+        for t in nav.tabs key=t.id
+          link href=t.href id=`${prefix}tab-${t.id}` testId=`${prefix}tab-${t.id}` aria-current=(t.id == tab ? "true" : "false") padding="8px 12px" border-radius="var(--radius-lg)" background-color=(t.id == tab ? "var(--color-background-selected)" : "transparent")
+            row align-items="center" gap=8
+              image t.icon aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-default)"
+              text t.title font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)"
 
 component NavLink
   props
