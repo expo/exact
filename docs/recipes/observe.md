@@ -14,7 +14,8 @@ built into Exact, so `bun exact.mjs add` does not install it.
    ```
 
    A development build sends nothing unless `moduleConfig.observe` also has
-   `"dispatchInDebug": true`.
+   `"dispatchInDebug": true`. Observe has no Windows part, so an app that
+   targets Windows fails to build with it.
 
 2. **Give each build its version.** Observe groups the data by app version and
    build number. An iOS or Android build sends the `EXACT_VERSION` and
@@ -52,17 +53,21 @@ built into Exact, so `bun exact.mjs add` does not install it.
    Declare feedback text in the iOS privacy manifest, the App Store privacy
    label and the Google Play Data safety form.
 
-5. **Check the data.** On iOS and Android, Exact sends when the app goes to the
-   background, and a few seconds after each event. Then run:
+5. **Check the data.** Exact sends 5 seconds after the first queued row, and at
+   once when the app is hidden or goes to the background, except on Linux.
+   Then run, with step 1's `projectId`:
 
    ```sh
-   npx eas-cli observe:metrics-summary --days 1
-   npx eas-cli observe:events --days 1
+   npx eas-cli observe:metrics-summary --days 1 --project-id <ID>
+   npx eas-cli observe:events --days 1 --project-id <ID>
+   npx eas-cli observe:events checkout.completed --days 1 --project-id <ID>
    ```
 
-   Each platform must show a row `<version> (<build>)`. Observe drops a record
-   that breaks its rules and still answers 200, so only the data shows what
-   arrived. Feedback is on the dashboard's Feedback page.
+   The summary shows Android and iOS rows `<version> (<build>)`, and macOS and
+   tvOS with `--platform apple`; it has no Linux or web rows. `observe:events`
+   counts each event name, and with a name lists its records. Observe drops a
+   record that breaks its rules and still answers 200, so only the data shows
+   what arrived. Feedback is on the dashboard's Feedback page.
 
 The settings, the metrics, the rules and how the hosts differ are in the
 guide's [Expo Observe section](../contract-for-agents.md#expo-observe).

@@ -8417,10 +8417,15 @@ these bounds do not substitute for measuring whole-hook overhead on real devices
 An app turns Expo Observe on in `app.json` with `"launch": ["observe"]` and
 `moduleConfig.observe`, as the [Expo Observe recipe](recipes/observe.md)
 shows. `projectId` is the app's EAS project ID, the ID that
-`extra.eas.projectId` holds for EAS builds. These settings are optional:
+`extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
+platforms, Android, Linux and the web, and none for Windows: an app that
+declares Windows or builds for it stops with `app.json launch: observe has no
+windows launch part`. These settings are optional:
 
 - `endpoint`: the server that receives the data. The default is
   `https://o.expo.dev`.
+- `environment`: the environment that Observe files the data under. The
+  default is `development` in a development build and `production` otherwise.
 - `sampleRate`: the part of installs that send data, from 0 to 1. Each install
   is in the sample or out of it. An install out of the sample sends only
   feedback.
@@ -8432,10 +8437,20 @@ build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with
 (`0.1.0` and `1` when they are not set).
 Linux and the web report `app.json`'s `version` and no build number.
 
-Exact keeps the data on the device and sends it a few seconds after each event.
-On iOS and Android it also sends when the app goes to the background. Observe
-drops a record that breaks its rules and still answers 200, so check what
-arrived with `eas observe:metrics-summary` and `eas observe:events`.
+Exact keeps the data on the device and sends it 5 seconds after the first row
+it queues. It also sends at once when the app leaves the foreground: when it
+resigns active or goes to the background on iOS and tvOS, when it hides on
+macOS, and when the page hides on Android and the web. Linux has no such
+trigger.
+
+Observe drops a record that breaks its rules and still answers 200, so check
+what arrived with `npx eas-cli observe:metrics-summary` and
+`npx eas-cli observe:events`. Pass each one `--project-id` with the
+`projectId` above; without it, they read `extra.eas.projectId` from the app's
+Expo config (`app.config.js`, else `app.json`). `observe:metrics-summary`
+shows Android and iOS, and the other Apple platforms with `--platform apple`;
+it has no Linux or web rows. Bare `observe:events` lists each event name with
+its count; `observe:events <name>` lists that event's records.
 
 Exact sends these metrics:
 
@@ -8443,7 +8458,7 @@ Exact sends these metrics:
 | --- | --- | --- |
 | `expo.app_startup.cold_launch_time`, `expo.app_startup.warm_launch_time` | process start | the end of launch: `didFinishLaunching` on Apple platforms, the host's start on Android, the display's opening on Linux |
 | `expo.app_startup.ttr` | the end of launch (on the web, the page's activation) | the first frame on screen |
-| `expo.app_startup.tti` | the end of launch | the first frame where nothing on screen is loading |
+| `expo.app_startup.tti` | the end of launch (on the web, the page's activation) | the first frame where nothing on screen is loading |
 | `expo.navigation.cold_ttr`, `expo.navigation.warm_ttr`, `expo.navigation.tti` | the input or the commit that changed the route | the new screen's first frame (`ttr`), or its first frame where nothing is loading (`tti`) |
 | `expo.updates.download_time` (Apple platforms) | the first file request | the staged update |
 
@@ -8465,13 +8480,16 @@ interactive, and neither does a mutation that the app sends.
 
 An action sends the app's own data with these commands:
 
-- `observe(name, Attributes(...), severity)` sends an event. Only the name is
-  necessary. The severity is `trace`, `debug`, `info` (the default), `warn`,
-  `error` or `fatal`.
-- `observeAttributes(Attributes(...))` adds attributes to each event that
-  follows.
+- `observe(name)`, `observe(name, Attributes(...))` or
+  `observe(name, Attributes(...), severity)` sends an event. A severity needs
+  the attributes before it. The severity is `trace`, `debug`, `info` (the
+  default), `warn`, `error` or `fatal`.
+- `observeAttributes(Attributes(...))` sets the attributes that each later
+  event, feedback and metric carries. Each call replaces the whole set; it
+  does not add to it.
 - `observeError(message, type)` reports an error. Only the message is
-  necessary.
+  necessary. An error does not carry the attributes that `observeAttributes`
+  set.
 - `observeFeedback(id, message, rating, min, max, Attributes(...))` sends
   feedback that the person wrote. The `id` says where the app asked for it.
   The rating, its scale and the attributes are optional. The app draws the
@@ -8497,8 +8515,15 @@ The hosts differ in these ways:
 
 - Android and Linux send no navigation metrics.
 - Android does not report battery or connectivity data.
-- On Apple platforms, crash capture records fatal signals. On Android and
-  Linux, it records Rust panics only.
+- Crash capture records:
+  - on iOS and macOS, fatal signals, Rust panics and MetricKit's crash
+    diagnostics;
+  - on tvOS and the iOS simulator, fatal signals and Rust panics;
+  - on Android, Rust panics, uncaught Kotlin and Java exceptions and, on
+    Android 11 and later, fatal native signals;
+  - on Linux, Rust panics only.
+- The web sends no crashes. It reports an uncaught error or an unhandled
+  promise rejection as an error whose `expo.error.source` is `global`.
 
 `modules/observe/README.md` tells how each host stores, samples and sends the
 data.
