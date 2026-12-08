@@ -428,9 +428,11 @@ impl Painter {
         clip: Option<Rect4>,
         pane: Option<Pane>,
     ) {
+        let prev_field_clip = walk.field_clip;
         let clip = match pane {
             Some(pane) => {
                 let clip = self.split_clip(pane.rect, pane.ts, clip);
+                walk.field_clip = grid::clip_rect_x(walk.field_clip, pane.rect, pane.ts);
                 if let Some(ground) = pane.ground {
                     self.backend.fill(&Shape::rect(pane.rect), ground, pane.ts);
                 }
@@ -445,6 +447,7 @@ impl Painter {
                 None => self.node_at_in_scheme(walk, id, ts, offset, clip),
             }
         }
+        walk.field_clip = prev_field_clip;
         if pane.is_some() {
             self.backend.pop_clip();
         }
@@ -540,7 +543,7 @@ impl Painter {
     }
 
     /// The crossing clip/ground rectangle for `node` in its border box's space: its full owner
-    /// block when `node` is a content owner under the owner layout so rounded crossings include
+    /// block when `node` is a content owner so rounded crossings include
     /// its D3 canvas bands, else `(0, 0, rect.2, rect.3)`.
     fn owner_extent(
         &self,
@@ -907,10 +910,21 @@ impl Painter {
         }
         self.row_refuse();
         self.damage.unsupported = true;
+        let prev_field_clip = walk.field_clip.take();
+        let mut field_clips = Vec::new();
         for item in items {
             match item {
-                Item::Clip(shape, ts) => self.backend.push_clip(shape, *ts),
-                Item::PopClip => self.backend.pop_clip(),
+                Item::Clip(shape, ts) => {
+                    self.backend.push_clip(shape, *ts);
+                    field_clips.push(walk.field_clip);
+                    walk.field_clip = grid::clip_rect_x(walk.field_clip, shape.rect, *ts);
+                }
+                Item::PopClip => {
+                    self.backend.pop_clip();
+                    if let Some(prev) = field_clips.pop() {
+                        walk.field_clip = prev;
+                    }
+                }
                 Item::Opacity(a) => self.backend.push_opacity(a.clamp(0.0, 1.0)),
                 Item::PopOpacity => self.backend.pop_opacity(),
                 Item::Fill(shape, color, ts) => self.backend.fill(shape, *color, *ts),
@@ -939,11 +953,14 @@ impl Painter {
                 Item::Hit(id, rect) => walk.boxes.push(PaintedBox {
                     baseline: None,
                     text_origin: None,
+                    editing: None,
+                    editing_fit: None,
                     rounded_border: None,
                     shape_clips: Vec::new(),
                     id: *id,
                     pointer_hit: true,
                     visible: true,
+                    masked: false,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
                     unpress: None,
@@ -955,6 +972,7 @@ impl Painter {
                 }),
             }
         }
+        walk.field_clip = prev_field_clip;
     }
 
     fn stage_rect(
@@ -1058,7 +1076,7 @@ impl Painter {
             .filter(|_| self.backend.name() == "tape")
     }
 
-    pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
+    pub(crate) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
         let boxless_native = self.boxless_native.take();
@@ -1273,7 +1291,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,
@@ -1360,7 +1378,7 @@ mod tests {
             };
             let scene = Scene {
                 presented: &presented,
-                scaled_presented: &Default::default(),
+                transformed_presented: &Default::default(),
                 ..scene
             };
             painter.stage = Stage {

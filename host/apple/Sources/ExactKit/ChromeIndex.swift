@@ -8,8 +8,8 @@ package struct ChromeIndex {
     static let keys = ["navigationBack", "inert", "popover", "popovertarget",
                        "contextTarget", "contextPopover", "href", "toolbarPlacement", "accessibilityKeyShortcuts", "menuPlacement",
                        "commandfor", "swipeContent", "id", "accessibilityLive", "autofocus", "listStyle",
-                       "accessibilityModal", "accessibilityDescribedBy", "accessibilityActions", "accessibilityLabelledBy", "focusGuide", "statusBarStyle",
-                       "systemBarsHidden", "tip", "draggable", "arrangement"]
+                       "accessibilityModal", "accessibilityDescribedBy", "accessibilityActions", "accessibilityLabelledBy", "accessibilityControls", "focusGuide", "statusBarStyle",
+                       "systemBarsHidden", "tip", "draggable", "arrangement", "rowDisclosure"]
     /// Props a pass reads for one value. Every list row has a role and every
     /// `main` or `header` a tag, so these are indexed by that value, never by
     /// presence.
@@ -19,7 +19,8 @@ package struct ChromeIndex {
                          ("type:checkbox", "type", "checkbox"), ("type:radio", "type", "radio"), ("type:select", "type", "select"),
                          ("type:range", "type", "range"), ("type:date", "type", "date"),
                          ("type:time", "type", "time"), ("type:datetime-local", "type", "datetime-local"),
-                         ("type:button", "type", "button"), ("type:progress", "type", "progress")]
+                         ("type:button", "type", "button"), ("type:progress", "type", "progress"),
+                         ("navigationSplit:placeholder", "navigationSplit", "placeholder")]
     private enum Rule {
         case presence(String)
         case values([String: String])
@@ -50,6 +51,41 @@ package struct ChromeIndex {
         named[name]?.min() ?? inlineNamed[name]?.min()
     }
     var inlineActionOwners = Set<UInt32>()
+    /// Each parent's children and the roots as the batch's `children` and
+    /// `roots` ops last stated them: the authored order, which UIKit and
+    /// AppKit lose where a sheet, a tab or a lifted popover takes a view out
+    /// of its place. It orders the carriers of one `id` (`Presenter.named`).
+    private var children: [UInt32: [UInt32]] = [:]
+    private var roots: [UInt32] = []
+    /// The places `children` and `roots` hold: a walk visits no more.
+    private var placed = 0
+    mutating func place(_ parent: UInt32, _ ids: [UInt32]) {
+        placed += ids.count - (children[parent]?.count ?? 0)
+        children[parent] = ids.isEmpty ? nil : ids
+    }
+    mutating func place(roots ids: [UInt32]) {
+        placed += ids.count - roots.count
+        roots = ids
+    }
+    mutating func unplace(_ id: UInt32) {
+        if let gone = children.removeValue(forKey: id) { placed -= gone.count }
+    }
+    /// Visits the nodes under the roots in tree order (preorder) until `done` answers true.
+    func walk(until done: (UInt32) -> Bool) {
+        var stack = Array(roots.reversed()), visited = 0
+        while let id = stack.popLast() {
+            if done(id) { return }
+            visited += 1
+            // A batch's commands follow its `children` ops, so no lookup sees a move half made.
+            guard visited <= placed else { assertionFailure("a node's children hold its ancestor"); return }
+            if let kids = children[id] { stack.append(contentsOf: kids.reversed()) }
+        }
+    }
+    /// The views and paragraph runs carrying `name` as their `id`. An image in
+    /// a paragraph's text is both, one id (LLP 1011.002).
+    func carriers(_ name: String) -> Set<UInt32> {
+        (named[name] ?? []).union(inlineNamed[name] ?? [])
+    }
     private var nameOf: [UInt32: String] = [:]
     private var changedNames = Set<String>()
     mutating func takeChangedNames() -> Set<String> {

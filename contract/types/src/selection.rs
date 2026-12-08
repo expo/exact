@@ -20,12 +20,14 @@ pub(super) fn range_text_args(
         .iter()
         .map(|a| infer(a, scope, shapes))
         .collect::<Result<_, _>>()?;
-    if matches!(
-        types.as_slice(),
-        [Ty::String, Ty::String]
-            | [Ty::String, Ty::String, Ty::Number, Ty::Number]
-            | [Ty::String, Ty::String, Ty::Number, Ty::Number, Ty::String]
-    ) {
+    let fits = match types.as_slice() {
+        [id, text] | [id, text, Ty::Number, Ty::Number] => id.is_string() && text.is_string(),
+        [id, text, Ty::Number, Ty::Number, mode] => {
+            id.is_string() && text.is_string() && mode.is_string()
+        }
+        _ => false,
+    };
+    if fits {
         return Ok(());
     }
     err(
@@ -321,15 +323,18 @@ pub(super) fn declare(shapes: &mut Shapes) {
         ],
     );
     // DOM's `ClipboardEvent`, its data as plain text (`getData("text/plain")`)
-    // and its `clipboardData.files` as the `doc:` handles the host minted for
-    // them (LLP 1069.010 D1), image data with no file among them as a PNG:
+    // and its `clipboardData.files` as `Picked` records (`path` is the `doc:`
+    // handle, LLP 1069.010 D1), image data with no file among them as a PNG:
     // what a paste carries; empty on copy and cut, as the DOM's is until a
     // listener sets it — the action writes the clipboard with `copyText`.
     shapes.map.insert(
         "ClipboardEvent".into(),
         vec![
             ("text".into(), Ty::String),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
         ],
     );
     // The part of the reader's selection inside one `text` (the reader
@@ -372,6 +377,7 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            ("isPrimary".into(), Ty::Bool),
         ],
     );
     // What a `reorderdrop` action hears after the row's key and the key it
@@ -395,6 +401,8 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("metaKey".into(), Ty::Bool),
             ("clientX".into(), Ty::Number),
             ("clientY".into(), Ty::Number),
+            ("detail".into(), Ty::Number),
+            ("pointerType".into(), Ty::String),
         ],
     );
     // DOM's `WheelEvent` (studio diary R3), in the order
@@ -411,21 +419,33 @@ pub(super) fn declare(shapes: &mut Shapes) {
             .chain(modifiers.clone())
             .collect(),
     );
+    // @ref LLP 1094.002 D1 — one custom typed item delivered on `DragEvent.items`.
+    shapes.map.insert(
+        "DragDataItem".into(),
+        vec![
+            ("index".into(), Ty::Number),
+            ("type".into(), Ty::String),
+            ("data".into(), Ty::String),
+        ],
+    );
     // DOM's `DragEvent` at a `drop`, its
-    // `dataTransfer.files` as the `doc:` handles the host minted for them
-    // (LLP 1069.010 D1, as a picker's), then its plain text and its link
+    // `dataTransfer.files` as `Picked` records (`path` is the `doc:` handle,
+    // LLP 1094.001 D1, LLP 1069.010 D1), then its plain text and its link
     // (LLP 1094.001 D1), and its `dataTransfer.dropEffect` (LLP 1094.000
     // D16), then the modifiers and the point from the viewport (LLP 1094.000
-    // D18), in `exact_runner::DropEvent`'s order. A `dragenter`, `dragover` or
-    // `dragleave` has no data, as the DOM keeps a drag's data until it drops,
-    // and nor do the source's `dragstart` and `dragend`, whose data is the
-    // node's own.
+    // D18), then `types` and `items` (LLP 1094.002 D1), in
+    // `exact_runner::DropEvent`'s order. A `dragenter`, `dragover` or
+    // `dragleave` carries `types` with empty `items`, and a source's
+    // `dragstart` and `dragend` carry empty `types` and `items`.
     shapes.map.insert(
         "DragEvent".into(),
         [
             ("offsetX".into(), Ty::Number),
             ("offsetY".into(), Ty::Number),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
             ("text".into(), Ty::String),
             ("url".into(), Ty::String),
             ("dropEffect".into(), Ty::String),
@@ -435,6 +455,11 @@ pub(super) fn declare(shapes: &mut Shapes) {
         .chain([
             ("clientX".into(), Ty::Number),
             ("clientY".into(), Ty::Number),
+            ("types".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "items".into(),
+                Ty::List(Box::new(Ty::Record("DragDataItem".into()))),
+            ),
         ])
         .collect(),
     );
@@ -499,9 +524,9 @@ pub(super) fn declare(shapes: &mut Shapes) {
         ],
     );
     // One picked file, in the order `exact_runner::Picked` writes it: the
-    // `app:/tmp/picked/…` path, the original name, the MIME type and size
-    // of what is at the path, and for media the pixel size (orientation
-    // applied) and a video's duration in seconds, `none` when unread.
+    // `app:/tmp/picked/…` (or dropped/pasted `doc:`) path, the name, MIME type
+    // and byte size, and for media the pixel size (orientation applied) and a
+    // video's duration in seconds, `none` when unread (always `none` on a drop or paste).
     let maybe = || Ty::Option(Box::new(Ty::Number));
     shapes.map.insert(
         "Picked".into(),
@@ -526,9 +551,9 @@ pub(super) fn popover_args(
     span: Span,
 ) -> Result<(), TypeError> {
     let valid = match args {
-        [id] => infer(id, scope, shapes)? == Ty::String,
+        [id] => infer(id, scope, shapes)?.is_string(),
         [id, Expr::NamedArg(option, source, _)] if name != "hidePopover" && option == "source" => {
-            infer(id, scope, shapes)? == Ty::String && infer(source, scope, shapes)? == Ty::String
+            infer(id, scope, shapes)?.is_string() && infer(source, scope, shapes)?.is_string()
         }
         _ => false,
     };
@@ -536,4 +561,72 @@ pub(super) fn popover_args(
         return Ok(());
     }
     err("type-popover-command", "popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string", span)
+}
+impl Shapes {
+    /// A field's position and borrowed type in a shape.
+    pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
+        self.map
+            .get(shape)?
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| n == name)
+            .map(|(index, (_, ty))| (index, ty))
+    }
+}
+
+/// Which built-in event records a plan needs in their expanded shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventRecordFields(u8);
+
+impl EventRecordFields {
+    pub(crate) const ALL: Self = Self(u8::MAX);
+
+    /// Include the full record when emitted code or a value uses an appended field.
+    pub fn include(&mut self, shape: &str, index: usize) {
+        for (i, &(event, len)) in exact_plan::EVENT_RECORD_PREFIXES.iter().enumerate() {
+            if index >= len && shape == event {
+                self.0 |= 1 << i;
+            }
+        }
+    }
+
+    /// Keep the installed record's prefix when the plan needs no appended field.
+    pub fn select<'a>(self, shape: &str, fields: &'a [(String, Ty)]) -> &'a [(String, Ty)] {
+        for (i, &(name, len)) in exact_plan::EVENT_RECORD_PREFIXES.iter().enumerate() {
+            if shape == name && self.0 & (1 << i) == 0 {
+                return &fields[..len];
+            }
+        }
+        fields
+    }
+}
+
+/// `focus()` (window), `focus(id)` or `focus(id, preventScroll=bool)` (element).
+pub(super) fn focus_args(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    span: Span,
+) -> Result<(), TypeError> {
+    let valid = match args {
+        [] => true,
+        [id] if !matches!(id, Expr::NamedArg(..)) => {
+            Ty::String.unify(&infer(id, scope, shapes)?).is_some()
+        }
+        [id, Expr::NamedArg(option, flag, _)]
+            if !matches!(id, Expr::NamedArg(..)) && option == "preventScroll" =>
+        {
+            Ty::String.unify(&infer(id, scope, shapes)?).is_some()
+                && Ty::Bool.unify(&infer(flag, scope, shapes)?).is_some()
+        }
+        _ => false,
+    };
+    if valid {
+        return Ok(());
+    }
+    err(
+        "type-focus",
+        "`focus()` brings the window forward; `focus(id)` or `focus(id, preventScroll=true)` focuses an element (`id` is a string and `preventScroll` is a boolean)",
+        span,
+    )
 }

@@ -29,7 +29,8 @@ mod defaults;
 mod inherited;
 mod receipt;
 mod staged;
-use inherited::{inherited_changed, propagate_inherited, written_direction};
+pub(crate) use inherited::propagate_inherited;
+use inherited::{inherited_changed, written_direction};
 use receipt::rendered;
 pub use receipt::{CommitReceipt, Exit};
 use staged::{Staged, State, Walk};
@@ -89,12 +90,12 @@ fn validate(arena: &NodeArena, ops: &[Op]) -> Result<capacity::Batch, ApplyError
             }
             Op::SetLooks { id, looks } => {
                 staged.require(op_index, *id)?;
-                let rows = crate::look_rows();
                 let mut last = None;
                 for (state, patch) in looks {
-                    // Each state once, ascending; only the look rows, set
-                    // or cleared.
-                    if !(crate::LOOK_HOVER..=crate::LOOK_FOCUS_VISIBLE).contains(state)
+                    // Each state once, ascending; only the rows `schema.json` admits for
+                    // that state, set or cleared.
+                    let rows = crate::look_rows_for(*state);
+                    if rows.is_empty()
                         || last.is_some_and(|l| l >= *state)
                         || !patch.mask.union(patch.written).minus(rows).is_empty()
                         || patch.validate_domain().is_err()
@@ -109,6 +110,15 @@ fn validate(arena: &NodeArena, ops: &[Op]) -> Result<capacity::Batch, ApplyError
             }
             Op::SetStyle { id, patch } => {
                 staged.require(op_index, *id)?;
+                // `outline-style: solid` is admitted in `:focus-visible` looks alone (LLP 1104 D6).
+                if patch.mask.has(crate::StyleId::OutlineStyle)
+                    && patch.outline_style == crate::OutlineStyle::Solid
+                {
+                    return Err(ApplyError::KeywordNotAdmitted {
+                        op_index,
+                        style: crate::StyleId::OutlineStyle,
+                    });
+                }
                 if let Err(error) = patch.validate_domain() {
                     return Err(match error {
                         StyleDomainError::InvalidLineHeight => {
@@ -325,6 +335,7 @@ pub(crate) struct DocumentCommit {
     created: IdSet<u32>,
     left: IdMap<NodeKey, NodeKey>,
     leavers: Vec<crate::handoff::Leaver>,
+    pub(crate) removed_focus: Option<crate::kernel::document::CapturedFocus>,
     pub(crate) failed: bool,
 }
 
@@ -341,6 +352,7 @@ impl DocumentCommit {
             created: IdSet::default(),
             left: IdMap::default(),
             leavers: Vec::new(),
+            removed_focus: None,
             failed: false,
         }
     }
@@ -530,6 +542,13 @@ pub(crate) fn continue_document(
                         crate::rows::prop_changed(arena, layout, slot, changed, touched);
                     receipt.layout_invalidated |=
                         segmented::prop_changed(arena, layout, slot, *prop, touched);
+                    if *prop == PropId::NavigationBar
+                        && (old.as_ref().and_then(|v| v.as_str()) == Some("transparent"))
+                            != (value.as_str() == Some("transparent"))
+                    {
+                        arena.observations.invalidate_band(Some(slot));
+                        receipt.layout_invalidated = true;
+                    }
                     touched.push(arena.key(slot));
                 }
                 Op::ClearProp { id, prop } => {
@@ -576,6 +595,10 @@ pub(crate) fn continue_document(
                             crate::rows::prop_changed(arena, layout, slot, changed, touched);
                         receipt.layout_invalidated |=
                             segmented::prop_changed(arena, layout, slot, *prop, touched);
+                        if *prop == PropId::NavigationBar && old.as_str() == Some("transparent") {
+                            arena.observations.invalidate_band(Some(slot));
+                            receipt.layout_invalidated = true;
+                        }
                         touched.push(arena.key(slot));
                     }
                 }
@@ -603,7 +626,7 @@ pub(crate) fn continue_document(
                     }
                     // A text style's weight and leading move with its size.
                     let changed = text_style::with_style_rows(arena, slot, changed, named);
-                    style_changed(arena, layout, slot, changed, receipt);
+                    style_changed(arena, layout, slot, changed, touched, receipt);
                     receipt.layout_invalidated |=
                         segmented::style_changed(arena, layout, slot, changed, touched);
                     if changed.intersects(StyleMask::LAYOUT) {
@@ -632,7 +655,7 @@ pub(crate) fn continue_document(
                         receipt.display_changed.push(arena.key(slot));
                     }
                     let changed = text_style::with_style_rows(arena, slot, changed, named);
-                    style_changed(arena, layout, slot, changed, receipt);
+                    style_changed(arena, layout, slot, changed, touched, receipt);
                     receipt.layout_invalidated |=
                         segmented::style_changed(arena, layout, slot, changed, touched);
                     touched.push(arena.key(slot));
@@ -881,6 +904,12 @@ pub(crate) fn continue_document(
                     invalidate_text(arena, layout, slot);
                     receipt.layout_invalidated = true;
                     touched.push(arena.key(slot));
+                } else if turned {
+                    use crate::{position_try::area::resolve, Direction};
+                    let area = arena.style(slot).position_area;
+                    if resolve(area, Direction::Ltr) != resolve(area, Direction::Rtl) {
+                        touched.push(arena.key(slot));
+                    }
                 }
             }
         }
@@ -1216,7 +1245,8 @@ fn inherited_after_move(
         invalidate_text(arena, layout, slot);
     }
     invalidate_text_sources(arena, slot);
-    receipt.layout_invalidated |= crate::kernel::owner::moved(arena, layout, slot);
+    receipt.layout_invalidated |=
+        crate::kernel::owner::moved(arena, layout, slot, touched, receipt);
     let after = arena.computed_inherited(slot);
     let mut changed = before.changed_mask(&after);
     // Natural text turns on whether a `direction` is authored above, which a
@@ -1261,15 +1291,19 @@ pub(crate) fn style_changed(
     layout: &mut dyn LayoutMirror,
     slot: u32,
     mask: StyleMask,
+    touched: &mut Vec<NodeKey>,
     receipt: &mut CommitReceipt,
 ) {
     if mask.has(crate::StyleId::FontSize) {
         arena.relative.invalidate(slot);
     }
-    if (mask.has(crate::StyleId::Appearance) && arena.node_type(slot) == NodeType::TextInput)
-        || (mask.has(crate::StyleId::ControlSize) && arena.is_native_button(slot))
+    if (mask.has(crate::StyleId::Appearance) || mask.has(crate::StyleId::ControlSize))
+        && matches!(
+            arena.node_type(slot),
+            NodeType::TextInput | NodeType::Control
+        )
     {
-        control_env_changed(arena, layout, slot);
+        control_env_changed(arena, layout, slot, touched, receipt);
         receipt.layout_invalidated = true;
     }
     if mask.intersects(StyleMask::LAYOUT)
@@ -1319,7 +1353,13 @@ pub(crate) fn style_changed(
 }
 
 /// A control's computed starting style changed outside an authored commit.
-pub(crate) fn control_env_changed(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: u32) {
+pub(crate) fn control_env_changed(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
     arena.relative.invalidate(slot);
     arena.flags_mut(slot).insert(NodeFlags::STYLE_DIRTY);
     arena.mark_export_dirty(slot, NodeFlags::PAINT_DIRTY);
@@ -1328,14 +1368,14 @@ pub(crate) fn control_env_changed(arena: &mut NodeArena, layout: &mut dyn Layout
         layout.restyle(arena, slot, node);
         layout.mark_dirty(node);
     }
-    let mut receipt = CommitReceipt::default();
+    touched.push(arena.key(slot));
     propagate_inherited(
         arena,
         layout,
         slot,
         crate::arena::control_text::stopped_rows(),
-        &mut Vec::new(),
-        &mut receipt,
+        touched,
+        receipt,
     );
 }
 

@@ -721,8 +721,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         source: source.clone(),
                         args: args.clone(),
                         snapshot: Vec::new(),
-                        clock: 0.0,
-                        epoch: 0.0,
+                        facts: Default::default(),
                         guard: TurnGuard(Arc::new(TurnRecord::default())),
                         reply,
                     };
@@ -826,6 +825,59 @@ fn a_rust_socket_in_a_worker_is_refused_by_name() {
             )
         )
     );
+}
+
+/// Keepalive on a worker's own work or its socket: the rule refuses it before the worker would
+/// run or refuse it, as every host does.
+struct KeptAlive(Request);
+
+impl DataSource for KeptAlive {
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+        Ok(Value::Number(0.0))
+    }
+
+    fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+        Ok(Answer::Later(self.0.clone()))
+    }
+}
+
+#[test]
+fn keepalive_on_a_worker_s_work_or_socket_reaches_parse_refused_on_its_own_lane() {
+    let work = || Request::continuation::<TestWork>(1);
+    for (asked, why) in [
+        (
+            work().independent(4096).keepalive(),
+            "keepalive: only HTTP takes keepalive",
+        ),
+        (
+            work().timeout(5_000).keepalive(),
+            "only HTTP takes a timeout",
+        ),
+        (
+            Request::socket("wss://stream.example/ws").keepalive(),
+            "keepalive: a stream cannot use keepalive",
+        ),
+    ] {
+        let ordered = asked.is_ordered();
+        let mut placed = Placed::new(KeptAlive(asked), Placement::Worker);
+        placed.activate().unwrap();
+        let mut store = Store::new("", []);
+        let token = match placed.answer(&mut store, "kept", &[]).unwrap() {
+            Answer::Later(request) => request.continuation.unwrap(),
+            _ => panic!("a worker answer"),
+        };
+        let outcome = send(placed.dispatch(token, &store))
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let Answer::Later(crossed) =
+            crate::envelope::apply(outcome, &mut store, &mut Vec::new()).unwrap()
+        else {
+            panic!("a request for the host to refuse");
+        };
+        let refusal = crossed.timeout_refusal().or(crossed.keepalive_refusal());
+        assert_eq!(refusal, Some(why));
+        assert_eq!(crossed.is_ordered(), ordered, "{why}");
+    }
 }
 
 #[test]
@@ -1131,13 +1183,15 @@ impl DataSource for Bump {
     fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
         let count: u32 = store.get("count").unwrap_or("0").parse().unwrap();
         store.set("count", &(count + 1).to_string())?;
-        Ok(Answer::Now(Value::Number(f64::from(count + 1))))
+        let out = store.call().map_or(f64::from(count + 1), |c| c as f64);
+        Ok(Answer::Now(Value::Number(out)))
     }
 }
 
 /// Two `bump` turns through a worker, the second dispatched before the
 /// first's reply is parsed (the Apple pump hands out every request before
-/// their replies commit), or after it. Returns the kept count.
+/// their replies commit), or after it. Each turn answers with the call id
+/// it ran under, its own though released with none set. Returns the kept count.
 fn two_bumps(second_after_first_reply: bool) -> String {
     let mut placed = Placed::new(Bump, Placement::Worker);
     placed.activate().unwrap();
@@ -1151,32 +1205,45 @@ fn two_bumps(second_after_first_reply: bool) -> String {
     let parse = |placed: &mut Placed<Bump>,
                  store: &mut Store,
                  target,
-                 rx: std::sync::mpsc::Receiver<Outcome>| {
+                 rx: std::sync::mpsc::Receiver<Outcome>,
+                 want: f64| {
         let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        placed
+        let ans = placed
             .parse_for(target, store, "bump", &[], outcome)
             .unwrap();
+        assert_eq!(ans, Answer::Now(Value::Number(want)));
     };
     let (first, second) = (Target::Mutation(0), Target::Mutation(1));
+    store.set_call(Some(11));
     let a = turn(&mut placed, &mut store, first);
+    store.set_call(None);
     let first_reply = send(placed.dispatch(a, &store));
     if second_after_first_reply {
-        parse(&mut placed, &mut store, first, first_reply);
+        store.set_call(Some(11));
+        parse(&mut placed, &mut store, first, first_reply, 11.0);
+        store.set_call(Some(22));
         let b = turn(&mut placed, &mut store, second);
+        store.set_call(None);
         let second_reply = send(placed.dispatch(b, &store));
-        parse(&mut placed, &mut store, second, second_reply);
+        store.set_call(Some(22));
+        parse(&mut placed, &mut store, second, second_reply, 22.0);
     } else {
         // Dispatched before the first's reply is parsed, the second waits
         // for it, and `release` hands it out once that reply is parsed.
+        store.set_call(Some(22));
         let b = turn(&mut placed, &mut store, second);
+        store.set_call(None);
         assert!(matches!(placed.dispatch(b, &store), Dispatch::Held));
-        parse(&mut placed, &mut store, first, first_reply);
+        store.set_call(Some(11));
+        parse(&mut placed, &mut store, first, first_reply, 11.0);
+        store.set_call(None);
         let mut released = placed.release(&store);
         assert_eq!(released.len(), 1);
         let (token, dispatch) = released.remove(0);
         assert_eq!(token, b);
         let second_reply = send(dispatch);
-        parse(&mut placed, &mut store, second, second_reply);
+        store.set_call(Some(22));
+        parse(&mut placed, &mut store, second, second_reply, 22.0);
     }
     store.get("count").unwrap_or("").to_string()
 }

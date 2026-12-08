@@ -19,29 +19,34 @@ impl<D: DataSource> Runner<D> {
         width: f64,
         height: f64,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        self.set_view(Some((width, height)), None, None, None)
+        self.set_view(Some((width, height)), None, None, None, None)
     }
 
     /// The software keyboard's overlap with the layout viewport, CSS's
-    /// `env(keyboard-inset-height)` (LLP 1039 D9): every viewport reader in
-    /// one commit; the same overlap commits nothing.
+    /// `env(keyboard-inset-height)` (LLP 1039 D9): keep the updated overlap
+    /// and commit only for live, awake viewport readers that declare
+    /// `keyboardHeight` (or whose shape is not a record); the same overlap or
+    /// no matching live reader commits nothing.
     pub fn set_keyboard_height(
         &mut self,
         height: f64,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        self.set_view(None, Some(height), None, None)
+        self.set_view(None, Some(height), None, None, None)
     }
 
-    /// The size, keyboard overlap, fold and display, with the kernel's
-    /// insets and segments as the host has just set them. Readers see a
-    /// window's changed facts together in one commit (LLP 1039 D7, D9).
-    /// Anything invalid is journaled and refused, changing nothing.
+    /// The size, keyboard overlap, fold, display mode (and the display's
+    /// scale, where the host reads it with the mode) and window full-screen
+    /// state, with the kernel's insets and segments as the host has just set them.
+    /// Readers see a window's changed facts together in one commit (LLP 1039
+    /// D7, D9; LLP 1078 D6). Anything invalid is journaled and refused,
+    /// changing nothing.
     pub fn set_view(
         &mut self,
         size: Option<(f64, f64)>,
         keyboard: Option<f64>,
         fold: Option<Fold>,
-        display: Option<(DisplayMode, f32)>,
+        display: Option<(DisplayMode, Option<f32>)>,
+        fullscreen: Option<bool>,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let fold = fold.unwrap_or(self.viewport.fold);
         fold.validate()?;
@@ -53,9 +58,15 @@ impl<D: DataSource> Runner<D> {
             fold,
             ..self.viewport
         };
-        if let Some((mode, scale)) = display {
+        let scale = display.and_then(|(_, scale)| scale);
+        if let Some((mode, _)) = display {
             viewport.preferences.display_mode = mode;
+        }
+        if let Some(scale) = scale {
             viewport.device_pixel_ratio = Some(f64::from(scale));
+        }
+        if let Some(fullscreen) = fullscreen {
+            viewport.preferences.fullscreen = fullscreen;
         }
         if let Err(error) = viewport.validate() {
             let (width, height) = (exact_num::Shortest(width), exact_num::Shortest(height));
@@ -66,14 +77,14 @@ impl<D: DataSource> Runner<D> {
             return Err(error);
         }
         let previous_scale = self.kernel.reported_display_scale();
-        if let Some((_, scale)) = display {
+        if let Some(scale) = scale {
             self.kernel
                 .set_display_scale(scale)
                 .map_err(RunnerError::Kernel)?;
         }
         let shown = !self.page.hidden;
         let result = self.as_shown(shown, |r| r.replace_viewport(viewport, "viewport"));
-        if display.is_some() && result.is_err() {
+        if scale.is_some() && result.is_err() {
             self.kernel
                 .restore_display_scale_report(previous_scale)
                 .expect("the previous display scale was valid");
@@ -82,8 +93,11 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The user's display preferences changed (LLP 1061 D4): re-answer
-    /// every viewport resource in one commit. A Bold Text change also commits
-    /// when no resource reads the preferences, since it changes font metrics.
+    /// every viewport resource in one commit. When only secondary pointing
+    /// capabilities (`extra_input`) changed, keep the updated reading and
+    /// commit only for live viewport readers whose `anyPointer` or `anyHover`
+    /// answer changed. A Bold Text change also commits when no resource reads
+    /// the preferences, since it changes font metrics.
     pub fn set_preferences(
         &mut self,
         preferences: Preferences,
@@ -103,34 +117,29 @@ impl<D: DataSource> Runner<D> {
         preferences: Preferences,
         bold: bool,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let appearance =
-            !self.surface_colors.is_empty() && self.viewport.preferences != preferences;
-        self.replace_fact(
-            |r| &mut r.viewport,
-            viewport,
-            SOURCE,
-            |r, _, readers| {
-                let prev_window = r.ids.theme.window;
-                let contrast_moved = r.sync_contrast_window();
-                let result = r.recommit(readers, "preferences").and_then(|receipt| {
-                    if (bold || appearance || contrast_moved) && receipt.is_none() {
-                        r.commit_again(Vec::new(), "appearance").map(Some)
-                    } else {
-                        Ok(receipt)
-                    }
-                });
-                if result.is_err() {
-                    if bold {
-                        let _ = r.kernel.set_bold_text(!preferences.bold_text);
-                    }
-                    if contrast_moved {
-                        r.ids.theme.window = prev_window;
-                        r.ids.theme.moved = true;
-                    }
+        let prefs_changed = self.viewport.preferences != preferences;
+        self.replace_viewport_fact(viewport, false, |r, only_filtered, readers| {
+            let appearance = !r.surface_colors.is_empty() && prefs_changed && !only_filtered;
+            let prev_window = r.ids.theme.window;
+            let contrast_moved = r.sync_contrast_window();
+            let result = r.recommit(readers, "preferences").and_then(|receipt| {
+                if (bold || appearance || contrast_moved) && receipt.is_none() {
+                    r.commit_again(Vec::new(), "appearance").map(Some)
+                } else {
+                    Ok(receipt)
                 }
-                result
-            },
-        )
+            });
+            if result.is_err() {
+                if bold {
+                    let _ = r.kernel.set_bold_text(!preferences.bold_text);
+                }
+                if contrast_moved {
+                    r.ids.theme.window = prev_window;
+                    r.ids.theme.moved = true;
+                }
+            }
+            result
+        })
     }
 
     /// The device's posture or the segments a fold makes changed (LLP 1078
@@ -159,36 +168,73 @@ impl<D: DataSource> Runner<D> {
             .media_matches_differ(self.viewport.width, viewport.width);
         let pixel_lengths_changed = self.viewport.device_pixel_ratio != viewport.device_pixel_ratio
             && self.kernel.has_display_lengths();
+        let viewport_changed = self.viewport != viewport || changed;
         let previous = std::mem::replace(&mut self.viewport_geometry, geometry);
-        let result = self.replace_fact(
-            |r| &mut r.viewport,
-            viewport,
-            SOURCE,
-            |r, _, mut readers| {
-                if media_changed {
-                    r.ids.media_changed = true;
-                }
-                if changed && readers.is_empty() {
-                    readers = r
-                        .resource_rows()
-                        .enumerate()
-                        .filter_map(|(i, row)| (r.plan.str(row.source) == SOURCE).then_some(i))
-                        .collect();
-                }
-                let receipt = r.recommit(readers, why)?;
-                if (media_changed || pixel_lengths_changed) && receipt.is_none() {
-                    r.commit_again(Vec::new(), why).map(Some)
-                } else {
-                    Ok(receipt)
-                }
-            },
-        );
+        let result = self.replace_viewport_fact(viewport, changed, |r, _, mut readers| {
+            if media_changed {
+                r.ids.media_changed = true;
+            }
+            if changed && readers.is_empty() {
+                readers = r
+                    .resource_rows()
+                    .enumerate()
+                    .filter_map(|(i, row)| (r.plan.str(row.source) == SOURCE).then_some(i))
+                    .collect();
+            }
+            let receipt = r.recommit(readers, why)?;
+            if (media_changed || pixel_lengths_changed) && receipt.is_none() {
+                r.commit_again(Vec::new(), why).map(Some)
+            } else {
+                Ok(receipt)
+            }
+        });
         if result.is_err() {
             self.ids.media_changed = false;
             previous.restore(&mut self.kernel);
             self.viewport_geometry = previous;
+        } else if viewport_changed {
+            self.clear_unmarked_committed();
         }
         result
+    }
+
+    fn replace_viewport_fact(
+        &mut self,
+        viewport: Viewport,
+        geometry_changed: bool,
+        commit: impl FnOnce(&mut Self, bool, Vec<usize>) -> Result<Option<CommitReceipt>, RunnerError>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let mut without = self.viewport;
+        without.preferences.fullscreen = viewport.preferences.fullscreen;
+        without.preferences.extra_input = viewport.preferences.extra_input;
+        without.keyboard_height = viewport.keyboard_height;
+        let only_filtered = !geometry_changed && without == viewport;
+        self.replace_fact(
+            |r| &mut r.viewport,
+            viewport,
+            SOURCE,
+            |r, previous, mut rs| {
+                if only_filtered {
+                    let fs_changed =
+                        previous.preferences.fullscreen != r.viewport.preferences.fullscreen;
+                    let extra_changed = (previous.preferences.bits()
+                        ^ r.viewport.preferences.bits())
+                        & Preferences::EXTRA_INPUT_MASK
+                        != 0;
+                    let kb_changed = previous.keyboard_height != r.viewport.keyboard_height;
+                    rs.retain(|&i| {
+                        r.viewport_reads_filtered(
+                            i,
+                            *previous,
+                            fs_changed,
+                            extra_changed,
+                            kb_changed,
+                        )
+                    });
+                }
+                commit(r, only_filtered, rs)
+            },
+        )
     }
 
     /// Publish what the host's latest update of the kernel environment, or
@@ -208,41 +254,120 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Whether live, awake viewport reader `i` declares a field that changed in
+    /// a single-field update (`fullscreen`, `anyPointer`/`anyHover`, or
+    /// `keyboardHeight`). Gated (`asleep`), unmounted, and gone readers are
+    /// skipped; a non-record shape is kept because its fields are unknown and
+    /// asking it again preserves refusal semantics.
+    fn viewport_reads_filtered(
+        &self,
+        i: usize,
+        previous: Viewport,
+        fs_changed: bool,
+        extra_changed: bool,
+        kb_changed: bool,
+    ) -> bool {
+        if !(fs_changed || extra_changed || kb_changed)
+            || self.settles_to_nothing(i)
+            || self.member(i).is_some_and(|m| m.gone)
+            || self.resources[i].state.as_ref().is_some_and(|s| s.asleep)
+        {
+            return false;
+        }
+        let ty = self.plan.type_(self.resource_row(i).ty);
+        ty.kind != TypeKind::Record
+            || ty.fields.iter().any(|f| {
+                let name = self.plan.str(self.plan.field(f).name);
+                (fs_changed && name == "fullscreen")
+                    || (kb_changed && name == "keyboardHeight")
+                    || (extra_changed
+                        && matches!(name, "anyPointer" | "anyHover")
+                        && previous.field(name) != self.viewport.field(name))
+            })
+    }
+
     pub(super) fn viewport_answer(&self, i: usize) -> Result<Value, DataError> {
-        let row = self.resource_row(i);
-        if row.args.len > 0 {
-            return Err(DataError::BadArguments(format!(
-                "{SOURCE} takes no arguments"
-            )));
+        let (gpu, a11y) = (self.page.gpu_tier(), self.accessibility_text_size());
+        self.viewport_geometry
+            .answer(&self.plan, self.resource_row(i), self.viewport, gpu, a11y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_kernel::{Kernel, NodeType};
+    use exact_plan::{builder::PlanBuilder, Value};
+
+    struct Ready;
+    impl DataSource for Ready {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!("viewport facts never hit app DataSource")
         }
-        let ty = self.plan.type_(row.ty);
-        if ty.kind != TypeKind::Record {
-            return Err(DataError::Unavailable(format!(
-                "{SOURCE} answers a record; this one is declared `{}`",
-                self.plan.str(ty.name)
-            )));
-        }
-        let mut fields = Vec::with_capacity(ty.fields.len as usize);
-        for f in ty.fields.iter() {
-            let name = self.plan.str(self.plan.field(f).name);
-            let value = if name == "gpuTier" {
-                Some(Value::str(self.page.gpu_tier()))
-            } else if name == "accessibilityTextSize" {
-                Some(Value::Bool(self.accessibility_text_size()))
-            } else {
-                self.viewport_geometry
-                    .field(&self.plan, self.plan.field(f).ty, name, self.viewport)?
-                    .or_else(|| self.viewport.field(name))
-            };
-            match value {
-                Some(v) => fields.push(v),
-                None => {
-                    return Err(DataError::Unavailable(format!(
-                        "{SOURCE} has no field `{name}`"
-                    )))
-                }
+    }
+
+    #[test]
+    fn non_record_viewport_reader_is_kept_for_single_field_updates() {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let number = b.primitive(TypeKind::Number);
+        let shape = b.record("WidthOnly", &[("width", number)]);
+        b.resource("vp", SOURCE, &[], shape, None);
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let mut runner = Runner::boot(
+            b.finish().unwrap(),
+            Ready,
+            Kernel::with_monospace(),
+            Viewport::default(),
+            "/",
+        )
+        .unwrap();
+        // Replace the resource's declared shape with a non-record primitive so
+        // the unified filter cannot inspect its fields and must keep it to refuse.
+        runner.plan.resources[0].ty = number;
+
+        let err = runner.set_keyboard_height(280.0).unwrap_err();
+        assert!(matches!(
+            err,
+            RunnerError::Data {
+                error: DataError::Unavailable(_),
+                ..
             }
-        }
-        Ok(Value::record(fields))
+        ));
+        assert_eq!(runner.viewport().keyboard_height, 0.0);
+
+        let enter_fs = Preferences {
+            fullscreen: true,
+            ..runner.viewport().preferences
+        };
+        let err = runner.set_preferences(enter_fs).unwrap_err();
+        assert!(matches!(
+            err,
+            RunnerError::Data {
+                error: DataError::Unavailable(_),
+                ..
+            }
+        ));
+        assert!(!runner.viewport().preferences.fullscreen);
+
+        let add_coarse = Preferences {
+            extra_input: Preferences::EXTRA_COARSE,
+            ..runner.viewport().preferences
+        };
+        let err = runner.set_preferences(add_coarse).unwrap_err();
+        assert!(matches!(
+            err,
+            RunnerError::Data {
+                error: DataError::Unavailable(_),
+                ..
+            }
+        ));
+        assert_eq!(runner.viewport().preferences.extra_input, 0);
+
+        // Redundant extra_input bit that changes no effective field commits nothing.
+        let redundant_fine = Preferences {
+            extra_input: Preferences::EXTRA_FINE,
+            ..runner.viewport().preferences
+        };
+        assert!(runner.set_preferences(redundant_fine).unwrap().is_none());
     }
 }

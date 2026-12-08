@@ -50,10 +50,29 @@ component AgentRow
         row flex=1 min-width=0 flex-wrap="wrap" align-items="baseline" column-gap=10 row-gap=2
           text title font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           text detail font-size="var(--text-sm)" color="var(--color-text-secondary)"
-        image "symbol:back" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
+        image "symbol:icon.chevronleft" aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
 
 style Prompt
   font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.4 letter-spacing="-0.42px" white-space="pre-wrap" color="var(--color-text-default)"
+
+style AgentPill
+  display="flex" align-items="center" justify-content="center" gap=8
+  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px" text-align="left"
+  border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
+  background-color="var(--color-background-subtle)" color="var(--color-icon-default)" cursor="pointer"
+  @media (max-width: 600px)
+    border-radius="var(--radius-lg)" padding="10px 12px"
+  :hover
+    background-color="var(--color-background-element)"
+    border-color="var(--color-icon-tertiary)"
+    color="var(--color-text-default)"
+  :active
+    background-color="var(--color-background-selected)"
+    color="var(--color-text-default)"
+    -exact-press-scale=0.985
+
+style AgentPillBody
+  min-width=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.35 color="var(--color-text-secondary)"
 
 component Setup
   props
@@ -101,15 +120,16 @@ component Home
         h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-2px" line-height=1.1 color="var(--color-text-default)"
           text page.title
         text page.description margin-top=24 max-width=562 text-wrap="balance" font-size="var(--text-base)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
-        row margin-top=24 flex-wrap="wrap" justify-content="center" align-items="center" column-gap=8 row-gap=2 min-height=48 box-sizing="border-box" padding="0 10px 0 16px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-subtle)" max-width="100%" testId="agent-pill"
+        button press=copyBlock("start-prompt", nav.startPrompt) appearance="none" class=AgentPill margin-top=24 aria-label=(copiedId == "start-prompt" ? `Teach your agent how to use Exact: ${nav.startLabel}. Copied` : `Teach your agent how to use Exact: ${nav.startLabel}. Copy prompt`) title=(copiedId == "start-prompt" ? "Copied" : "Copy prompt") testId="agent-pill"
           row flex-shrink=0 aria-hidden=true
             Avatar(icon="symbol:icon.claude", fill="light-dark(#D77655, #D77655)", ink="light-dark(#FFFFFF, #FFFFFF)", first=true)
             Avatar(icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.openai", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.cursor", fill="light-dark(#000000, #000000)", ink="light-dark(#FFFFFF, #FFFFFF)", first=false)
-          text "Teach your agent how to use Exact:" font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-secondary)"
-          text nav.startLabel font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-default)" white-space="nowrap"
-          CopyButton(id="start-prompt", source=nav.startPrompt, copiedId=copiedId, copyBlock=copyBlock)
+          text class=AgentPillBody
+            text "Teach your agent how to use Exact: "
+            text nav.startLabel color="var(--color-text-default)" white-space="nowrap" testId="agent-pill-path"
+          image (copiedId == "start-prompt" ? "symbol:icon.check" : "symbol:icon.copy") flex-shrink=0 aria-hidden=true width="1.05rem" height="1.05rem"
       if nav.principles.length > 0
         column margin-top=72 data-home-section="principles" testId="principles"
           h2 class=SectionTitle
@@ -129,7 +149,7 @@ component Home
           text "Explore the docs"
         view class=Grid
           for g in nav.groups.filter(x => x.card.href != "") key=g.id
-            Card(item=g.card, icon=(g.title == "Learn" ? "symbol:book" : g.title == "Recipes" ? "symbol:layers" : "symbol:home"))
+            Card(item=g.card, icon=(g.title == "Learn" ? "symbol:icon.book" : g.title == "Recipes" ? "symbol:icon.layers" : "symbol:icon.home"))
         column margin-top=64 data-home-section="for-ai-agents" testId="for-agents"
           row flex-wrap="wrap" justify-content="space-between" align-items="baseline" gap=8
             h2 class=SectionTitle
@@ -137,7 +157,7 @@ component Home
             link href="/agents" class=Hit testId="all-agent-resources"
               row align-items="center" gap=6
                 text "See all agent resources" font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
-                image "symbol:back" aria-hidden=true font-size="var(--text-xs)" color="var(--color-icon-default)" transform="rotate(180deg)"
+                image "symbol:icon.chevronleft" aria-hidden=true width="0.9rem" height="0.9rem" color="var(--color-icon-default)" transform="rotate(180deg)"
           text nav.agentIntro margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
           view display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 24rem), 1fr))" column-gap=32 margin-top=8
             for r in nav.agents key=r.id

@@ -160,14 +160,14 @@ pub fn static_tree(
         for b in node.bindings.iter() {
             let row = plan.binding(b);
             match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(row.id, &v) {
+                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
                     Ok((prop, value)) => ops.push(Op::SetProp {
                         id: view(i),
                         prop,
                         value,
                     }),
                     Err(bridge::BridgeError::Unset(_)) => {}
-                    Err(e) if crate::svg_lengths::refused(&e) => {}
+                    Err(e) if crate::emit::said::deferred_prop_refusal(&e) => {}
                     Err(e) => return Err(format!("node {i}: {e:?}")),
                 },
                 (BindingKind::Prop, None) => {
@@ -200,8 +200,8 @@ pub fn static_tree(
             }
         }
         // A side its author binds keeps the other of its pair where the sheet
-        // set it, as css.rs keeps both when the author wrote one (`unsaid_side`;
-        // the kernel's `mirror_unsaid` reads the bound row's written bit too).
+        // set it, as css.rs keeps both when the author wrote one (`inline_side`;
+        // the kernel's `inline_relative` reads the bound row's written bit too).
         for row in node.bindings.iter().map(|b| plan.binding(b)) {
             let bound = row.kind == BindingKind::Style
                 && row.written
@@ -242,7 +242,7 @@ pub fn static_tree(
                     }
                     continue;
                 }
-                bridge::set_binding_style(&mut patch, &row, &v, plan)
+                bridge::set_look_style(&mut patch, look.state, row.id, row.written, &v, plan)
                     .map_err(|e| style_binding_error(i, e))?;
             }
             looks.push((look.state, patch));
@@ -282,11 +282,20 @@ fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
+#[cfg(test)]
 pub fn project(
     plan: &Plan,
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Option<Parts>>, String> {
+    project_with_media(plan, sites, warnings).map(|(parts, _)| parts)
+}
+
+pub(crate) fn project_with_media(
+    plan: &Plan,
+    sites: &crate::emit::Sites,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
     let (kernel, tree) = static_tree(plan, sites)?;
     let view = |i: usize| -> ViewId { i as u32 + 1 };
     // A text folds into its box's content (LLP 1007.001) only when the
@@ -424,10 +433,15 @@ pub fn project(
     let alt = crate::sized::alternates(&sized, &parents);
     // Arms and each copies share templates. Only candidacy is static;
     // paint.js decides isolation from the actual instance's descendants.
+    let mut media_paint = std::collections::BTreeMap::new();
     for (i, parts) in out.iter_mut().enumerate() {
         let Some(parts) = parts else { continue };
         let node = kernel.node(view(i)).expect("template node");
-        crate::paint::attributes(&node.facts(), &mut parts.props);
+        let node_facts = node.facts();
+        crate::paint::attributes(&node_facts, &mut parts.props);
+        if let Some(mp) = crate::paint::media_facts(plan, i, &node_facts) {
+            media_paint.insert(i as u32, mp);
+        }
         // The immediate parent's live display and alignment; bound ones write the same properties
         // through `style_row`. Regions inherit them from their actual element parent without a
         // DOM scan.
@@ -439,7 +453,7 @@ pub fn project(
             crate::sized::own_css(&node, canvas[i], reads_alt, &mut parts.css);
         }
     }
-    Ok(out)
+    Ok((out, media_paint))
 }
 
 /// Every `for` row's roots, through any region at its top.
@@ -731,27 +745,23 @@ pub(super) fn transition_spring() -> String {
 
 fn spring_entries(sampler: &str) -> String {
     use exact_motion::Property;
-    let mut properties: std::collections::BTreeMap<_, Vec<&str>> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| *p != Property::ShadowColor)
-        .map(|p| {
-            (
-                p.name(),
-                if p.springs() {
-                    vec![]
-                } else {
-                    vec![p.css_name()]
-                },
-            )
-        })
-        .collect();
+    let mut properties: std::collections::BTreeMap<_, Vec<&str>> =
+        Property::transitionable_properties()
+            .map(|p| {
+                (
+                    p.name(),
+                    if p.springs() {
+                        vec![]
+                    } else {
+                        vec![p.css_name()]
+                    },
+                )
+            })
+            .collect();
     properties.insert("border-color", vec!["border-color"]);
     properties.insert("all", vec![]);
-    let all: Vec<_> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+    let all: Vec<_> = Property::transitionable_properties()
+        .filter(|p| !p.springs())
         .map(|p| {
             if p == Property::BorderTopColor {
                 "border-color"
@@ -809,7 +819,7 @@ fn platform_css(text: &str) -> String {
 }
 
 mod lengths;
-pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS};
+pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
 /// The custom property a bound `font` shorthand writes its style's
 /// `font-weight` or `line-height` to when that longhand is bound as well
@@ -854,26 +864,7 @@ pub fn corner_list(id: StyleId) -> String {
     )
 }
 
-// A rejected computed declaration uses CSS unset, while null removes it.
-fn invalid_unset(row: &str) -> String {
-    format!("(()=>{{const e=globalThis.exact;e?.journal?.push(`t=${{e.now?.()??0}} invalid {row} value ${{JSON.stringify(v)}}; unset`);return \"unset\"}})()")
-}
-
-static Z_INDEX_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{const z=({})(v);return Number.isNaN(z)?{}:z}}",
-        crate::paint::Z_INDEX,
-        invalid_unset("z-index")
-    )
-});
-
-// The bounded cursor vocabulary is the schema's, including dynamic bindings.
-static CURSOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{if(v==null)return null;if(typeof v===\"string\"){{v=v.trim().toLowerCase();if({:?}.includes(v)||v===\"inherit\"||v===\"unset\")return v}}return {}}}",
-        StyleId::Cursor.enum_names(), invalid_unset("cursor")
-    )
-});
+use bound::{invalid_unset, CORNER_MAP, CURSOR_MAP, OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP};
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
 const BASIC_CLIP: &str = r#"v=>{
@@ -898,28 +889,17 @@ static CLIP_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         invalid_unset("clip-path")
     )
 });
-static SCHEME_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:v==="light"||v==="dark"?v:/^\s*(normal|inherit|unset)\s*$/i.test(v)?"unset":{}"#,
-        invalid_unset("color-scheme")
-    )
-});
-static CORNER_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:typeof v!=="string"||/-apple-continuous/i.test(v)?{}:v.replace(/-exact-continuous/gi,"superellipse(1.6)")"#,
-        invalid_unset("corner-shape")
-    )
-});
 
 /// A bound control size's two properties, as css.rs writes a literal one's
 /// (`css/control_size.rs`): each size's value, then any other value's.
 static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
     use exact_web::css::control_size::{font_size, touch_floor};
     let map = |value: fn(&str) -> Option<String>| {
-        let js = |size| value(size).map_or("null".into(), |v| format!("{v:?}"));
+        let js = |s| value(s).map_or("null".into(), |v| format!("{v:?}"));
         let sizes = StyleId::ControlSize.enum_names();
         let pairs: Vec<_> = sizes.iter().map(|s| format!("{s}:{}", js(s))).collect();
-        format!("v=>v==null?v:({{{}}})[v]??{}", pairs.join(","), js(""))
+        let (p, d) = (pairs.join(","), js(""));
+        format!(r#"v=>v==null?v:/^\s*(unset)?\s*$/i.test(v)?"initial":({{{p}}})[v]??{d}"#)
     };
     [
         map(|s| Some(font_size(s))),
@@ -928,11 +908,7 @@ static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock
 });
 
 static OBJECT_POSITION_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let regions = exact_kernel::style::env::Region::ALL.map(|region| region.prefix());
-    format!(
-        r#"v=>typeof v!=='string'?v:/^\s*(unset|initial)?\s*$/i.test(v)?'50% 50%':v.replace(/(env\(\s*)(?:{})(top|right|bottom|left)(?=\s*[,\)])/g,'$1safe-area-inset-$2')"#,
-        regions.join("|")
-    )
+    r#"v=>typeof v!=='string'?v:/^\s*(unset|initial)?\s*$/i.test(v)?'50% 50%':v"#.into()
 });
 
 static TINT_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -956,11 +932,12 @@ fn one(name: impl Into<String>, unit: impl Into<String>) -> Vec<Write> {
 
 /// A blank's declarations come from the wasm serializer, including companion properties.
 pub(super) fn clear_css(id: StyleId, press: bool, has_press: bool) -> String {
+    use StyleId::{PressOpacity, PressScale, PressTransition, Transition};
     let mut style = exact_kernel::StyleProps::default();
     style.written.set(id);
     if let Some((row, val)) = match (id, press, has_press) {
-        (i, true, _) if i != StyleId::PressScale => Some((StyleId::PressScale, 0.9)),
-        (StyleId::Transition, _, true) => Some((StyleId::PressOpacity, 0.5)),
+        (i, true, _) if i != PressScale => Some((PressScale, 0.9)),
+        (Transition | PressTransition, _, true) => Some((PressOpacity, 0.5)),
         _ => None,
     } {
         let v = exact_kernel::StyleValue::Number(val);
@@ -1065,6 +1042,11 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         }
         StyleId::TextAlign => vec![with("text-align", "v=>v"), with("--exact-button-align", "v=>v==null?v:({left:'start',start:'start',right:'end',end:'end'})[v]??'center'")],
         StyleId::Cursor => vec![with("cursor", &CURSOR_MAP)],
+        StyleId::OutlineStyle => vec![with("outline-style", &OUTLINE_STYLE_MAP)],
+        StyleId::TextDecorationColor => vec![with(
+            "text-decoration-color",
+            r#"v=>v==null?v:/^\s*(?:currentcolor|unset)?\s*$/i.test(String(v))?"var(--exact-decoration-current,currentcolor)":v"#,
+        )],
         StyleId::ZIndex => vec![with("z-index", &Z_INDEX_MAP)],
         // @ref LLP 1055 D5/D7 — the browser runs it; its `@keyframes` are in
         // the stylesheet (emit.rs), under the author's names.
@@ -1083,14 +1065,10 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         | StyleId::SymbolValue
         | StyleId::SymbolEffect
         | StyleId::ContentTransition
-        | StyleId::ScrollEdgeEffect
         | StyleId::HoverEffect
         | StyleId::SmartInvert
         | StyleId::LiftShape
         | StyleId::LiftBackground => vec![],
-        // @ref LLP 1123 §"What it replaces" — main's route clearance opt-out, not CSS, as
-        // css.rs has it: the web host executes no route clearance for it to turn off.
-        StyleId::SafeArea => vec![],
         // @ref LLP 1123 D17 — no browser counterpart, as on the web host (`owner_rows`); rows.rs warns
         id if owner_rows::unwritten(id) => vec![],
         // @ref LLP 1055 D13 — tree.js `css` gives the list's hold rule this value as an attribute.
@@ -1313,7 +1291,7 @@ pub fn style_row(id: u16, written: bool) -> Result<(String, String), String> {
         // Said as its binding says who wrote it: a side its author wrote
         // stays that side right to left; one only the sheet binds (a grouped
         // row's inset beside a conditional symbol) is css.rs's logical one
-        // and mirrors (`unsaid_side`, d19cfb141a).
+        // and mirrors (`inline_side`, d19cfb141a).
         if written {
             p.written.set(row);
         }
@@ -1394,7 +1372,7 @@ pub fn style_marker(id: StyleId) -> (String, String) {
     (css_property(id), String::new())
 }
 
-/// The other side of a padding or margin pair (css.rs `unsaid_side`).
+/// The other side of a padding or margin pair (css.rs `inline_side`).
 pub(crate) fn other_side(id: StyleId) -> Option<StyleId> {
     Some(match id {
         StyleId::PaddingLeft => StyleId::PaddingRight,
@@ -1408,7 +1386,7 @@ pub(crate) fn other_side(id: StyleId) -> Option<StyleId> {
 /// Right to left, a side its author binds keeps the sheet's other side
 /// physical in the class (`static_tree`) while it is declared. Absent, neither
 /// side is the author's and the sheet's pair mirrors, as the kernel's
-/// `mirror_unsaid` has it: inline logical sides, which outrank the class's
+/// `inline_relative` has it: inline logical sides, which outrank the class's
 /// physical ones, say the pair as css.rs would. The writes for the bound side
 /// `id`, given its class's `css`; none when the sheet sets no other side.
 pub(crate) fn unset_mirrors(
@@ -1459,41 +1437,20 @@ pub(super) fn transition_map(entries: &str, press: bool, shift: bool) -> String 
 }
 
 /// The live offset and its CSS axes; `none` removes the composition selector.
-pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)> {
-    let valid = r#"v=>{const t=String(v??'').trim();return /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?)(?:\s+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?))?$/i.test(t)&&(typeof CSS==='undefined'||!CSS.supports||CSS.supports('translate',t))?t:null}"#;
+pub(crate) fn press_translation_writes(parts: &str) -> Vec<(String, String, Option<String>)> {
     let mut writes = vec![(
         "--exact-press-translate".into(),
         String::new(),
-        Some(valid.into()),
+        Some(format!(
+            "v=>{{const p={parts}(v);return p?p.join(' '):null}}"
+        )),
     )];
     for (i, axis) in ["x", "y"].iter().enumerate() {
         writes.push((
             format!("--exact-press-{axis}"),
             String::new(),
-            Some(format!(
-                "v=>{{const t=({valid})(v);return t?.split(/\\s+/)[{i}]??'0px'}}"
-            )),
+            Some(format!("v=>{parts}(v)?.[{i}]??'0px'")),
         ));
     }
     writes
-}
-
-#[cfg(test)]
-mod font_family_error_tests {
-    use super::*;
-
-    #[test]
-    fn computed_font_family_string_error_suggests_style_classes() {
-        let msg = style_binding_error(
-            4,
-            bridge::BridgeError::StyleKind {
-                style: StyleId::FontFamily,
-                value: exact_plan::Value::str("Inter, sans-serif"),
-            },
-        );
-        assert!(
-            msg.contains("computed `font-family`") && msg.contains("`style` classes"),
-            "{msg}"
-        );
-    }
 }

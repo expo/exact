@@ -412,9 +412,9 @@ fn privacy_policy(
     if !health || !matches!(platform, "linux" | "android" | "ios") {
         return Ok(());
     }
-    let manifest: Value = std::fs::read_to_string(app_dir.join("app.json"))
+    let manifest: Value = std::fs::read(app_dir.join("app.json"))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|bytes| exact_update::document::read(&bytes).ok())
         .unwrap_or_default();
     if (manifest["privacy_policy"].as_str()).is_some_and(|u| u.starts_with("https://")) {
         return Ok(());
@@ -642,8 +642,10 @@ fn auth(ceiling: &str, platform: &str, compat: &Compat) -> Result<Value, String>
     {
         return Err("grant-auth: `auth.session`, `auth.apple` or `auth.google` in a worker-placed TypeScript source: on the web the sign-in popup opens in the press's call stack, which a worker is not in (LLP 1069.006, LLP 1133.014 D5); place the source on main (`typescript.placement`)".into());
     }
+    let page = compat.inputs["webAuthCallback"].as_str(); // a web popup's return needs no webcredentials
     let webcredentials: Vec<String> = callbacks
         .iter()
+        .filter(|c| !exact_runner::auth::web_return(c, page))
         .filter_map(|c| c.strip_prefix("https://"))
         .filter_map(|rest| rest.split('/').next())
         .filter(|host| {
@@ -1441,10 +1443,8 @@ mod tests {
         let mut ios = compat(grants);
         derive(&dir.0, "ios", None, &mut ios).unwrap();
         assert_eq!(ios.id, "old", "no purpose, no id move");
-        assert_eq!(
-            ios.reach["auth"]["associatedDomains"],
-            json!(["webcredentials:app.example"])
-        );
+        // A web popup's return is the browser's: the AASA names no webcredentials for it, nor does the build sign one.
+        assert_eq!(ios.reach["auth"]["associatedDomains"], json!([]));
         assert_eq!(ios.reach["auth"]["callbacks"].as_array().unwrap().len(), 3);
         assert!(ios.reach["rows"][0]["enforced"]
             .as_str()

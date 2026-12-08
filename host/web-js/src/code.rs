@@ -166,6 +166,8 @@ pub struct Uses {
     /// How many times generated code named one of budget.js's: a body
     /// that named none cannot trap.
     pub metered: usize,
+    /// Whether any evaluation in this plan can throw a commit-refusing trap.
+    pub commit_trap: bool,
     /// Module-scope constants, by name: JavaScript built once from the plan
     /// that many sites share (LLP 1071 §7, generated code at scale).
     pub consts: BTreeMap<String, String>,
@@ -218,6 +220,7 @@ fn checked(f: Stdlib) -> bool {
             | Stdlib::ReplaceAll
             | Stdlib::ToLowerCase
             | Stdlib::ToUpperCase
+            | Stdlib::FoldAccents
     )
 }
 
@@ -362,6 +365,7 @@ pub fn evaluated(f: String, scope: &Scope, before: usize, uses: &mut Uses) -> St
         return f;
     }
     let guard = uses.budget("$E");
+    uses.commit_trap = true;
     let (head, body) = f.split_once("=>").expect("function");
     let body = if body.starts_with('{') {
         body[1..body.len() - 1].to_string()
@@ -693,7 +697,8 @@ impl<'a> TernaryScan<'a> {
                 | Opcode::Command
                 | Opcode::Refresh
                 | Opcode::Return
-                | Opcode::Send => return None,
+                | Opcode::Send
+                | Opcode::CallFn => return None,
             }
             i += 1;
         }
@@ -1196,11 +1201,12 @@ impl Translator<'_> {
                         .to_string();
                     let args = self.popn(x.args[1] as usize)?;
                     self.flush();
-                    // The app's chosen language lands with the action's
-                    // writes (chosen.js, imported by a plan that runs it).
-                    if name == "setLocale" {
-                        self.out
-                            .push_str(&format!("$setLocale({});", args.join(",")));
+                    // The app's chosen language (chosen.js) and a reset (persist.js)
+                    // land with the action's writes, imported by a plan that runs them.
+                    if name == "setLocale" || name == "@forget" {
+                        let f = name.trim_start_matches('@');
+                        self.out.push_str(&format!("${f}({});", args.join(",")));
+                        self.uses.commands.insert(name);
                     } else {
                         self.uses.commands.insert(name.clone());
                         let c = self.uses.rt("C");
@@ -1284,6 +1290,7 @@ impl Translator<'_> {
                     let np = self.uses.budget("NP");
                     self.push(format!("{np}([{}],{})", f.join(","), x.pc))
                 }
+                Opcode::CallFn => return Err("CallFn is not supported".into()),
             }
             i += 1;
         }
@@ -1409,82 +1416,5 @@ fn primitive(e: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use exact_plan::Stdlib;
-
-    /// Every roster entry an `Opcode::Call` can name has its `x_` export in
-    /// rt.js (or a runtime file it re-exports: clock.js, pieces.js, roster.js
-    /// and router.js; or budget.js, the checked string builders); `at`,
-    /// `formatDate` and `formatNumber` compiled and then failed
-    /// the bundle for want of one (an app's diary, 2026-10-04). `map` and
-    /// `filter` are opcodes with a callback body, never a call.
-    #[test]
-    fn every_called_roster_entry_has_a_runtime_export() {
-        let rt = [
-            include_str!("../rt.js"),
-            include_str!("../clock.js"),
-            include_str!("../pieces.js"),
-            include_str!("../roster.js"),
-            include_str!("../router.js"),
-            include_str!("../format.js"),
-            include_str!("../budget.js"),
-        ]
-        .concat();
-        let exported = |name: &str| {
-            rt.match_indices(name).any(|(at, _)| {
-                !rt[at + name.len()..]
-                    .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            })
-        };
-        let missing: Vec<&str> = Stdlib::ALL
-            .iter()
-            .map(|f| f.name())
-            .filter(|name| !matches!(*name, "map" | "filter"))
-            .filter(|name| !exported(&format!("x_{name}")))
-            .collect();
-        assert!(missing.is_empty(), "rt.js lacks x_ exports for {missing:?}");
-    }
-
-    #[test]
-    fn a_conditional_with_expression_arms_is_a_conditional_expression() {
-        let plan = contract::compile(
-            "component App\n  state a = true\n  state b = false\n  state c = true\n  derive pick = a ? (b ? \"ab\" : \"a\") : \"none\"\n  derive chain = a and not b and c\n  derive pair = (a and b) == (b or c)\n  action step\n    if a\n      b = true\n    else\n      c = false\n  view\n    column\n      text pick\n      text `${chain}`\n      text `${pair}`\n      button press=step\n        text \"step\"\n",
-        )
-        .unwrap();
-        let js = crate::emit::emit(&plan, false, false).unwrap().js;
-        // Nested ternary and chained `and`/`or` emit `(c?a:b)` with no labelled blocks.
-        assert!(js.contains("?(s_1()?\"ab\":\"a\"):\"none\""), "{js}");
-        assert!(js.contains("l0=(l0?!s_1():l0);"), "{js}");
-        assert!(js.contains("return (l0?s_2():l0);"), "{js}");
-        // In `pair`, the second short-circuit binds `l0` again, flushing the first to `s0` first.
-        assert!(js.contains("s0=(l0?s_1():l0);l0=s_1();"), "{js}");
-        // No `l1` is leaked across chained `and`/`or` once both arms drop `l0`.
-        assert!(!js.contains("let l0,l1"), "{js}");
-        // Only the action's `if/else` statement uses labelled blocks (`break L`), never the derives.
-        let derive_part = js.split("const a_0=").next().unwrap_or(&js);
-        assert!(
-            !derive_part.contains("break L"),
-            "derives kept labelled blocks:\n{derive_part}"
-        );
-    }
-
-    #[test]
-    fn deep_ternary_chains_emit_as_conditionals_and_degrade_cleanly_at_statement_leaves() {
-        let chain = (0..50)
-            .map(|i| format!("name == \"k{i}\" ? \"v{i}\""))
-            .collect::<Vec<_>>()
-            .join(" : ");
-        let pure = format!("fn pick(name: string): string = {chain} : \"\"\ncomponent App\n  state k = \"k49\"\n  view\n    text pick(k)\n");
-        let js = crate::emit::emit(&contract::compile(&pure).unwrap(), false, false)
-            .unwrap()
-            .js;
-        assert!(js.contains("((l0===\"k49\")?\"v49\":\"\")"), "{js}");
-        assert!(!js.contains("break L"), "{js}");
-
-        let impure = format!("fn pick(name: string, xs: string[]): string = {chain} : xs.join(\",\")\ncomponent App\n  state k = \"k49\"\n  state xs = [\"a\", \"b\"]\n  view\n    text pick(k, xs)\n");
-        let js = crate::emit::emit(&contract::compile(&impure).unwrap(), false, false)
-            .unwrap()
-            .js;
-        assert!(js.contains("x_join"), "{js}");
-    }
-}
+#[path = "code_tests.rs"]
+mod tests;

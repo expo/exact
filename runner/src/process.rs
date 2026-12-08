@@ -86,7 +86,9 @@ impl Request {
             module: None,
             http: HttpScheduling::Independent { max_response_bytes },
             continuation: None,
+            source_turn: false,
             independent_continuation: None,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -110,6 +112,7 @@ impl Request {
             cache: Default::default(),
             preload: None,
             prefetch: false,
+            keepalive: false,
             held: false,
             listen: None,
             mutation_ticket: None,
@@ -117,6 +120,7 @@ impl Request {
             due_ms: None,
             wake_ms: None,
             fetch: None,
+            call: Default::default(),
         }
     }
 

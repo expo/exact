@@ -104,7 +104,7 @@ pub(crate) enum Refusal {
 /// `touch-action`, `scale`, `transform`, `top` and `left` are in GLUE.
 /// Left inline on purpose, not refused: agent.js and inspect-dev.js read a
 /// lowered node's arm rule (class-aware); dom.js 116 `font-size` is the
-/// render shim's, where lowered rows are written inline; button-fill.js 14
+/// render shim's, where lowered rows are written inline; button-fill.js 15
 /// `background-color` is read on pressable buttons only (R1);
 /// navigation.js 1042 saves and restores `width`/`flex-shrink` around one
 /// synchronous measurement; presence-glue.js 314-318 writes an exiting
@@ -206,7 +206,8 @@ impl Em<'_> {
         let svg =
             exact_kernel::NodeType::from_wire(self.plan.node(exact_plan::NodesId(i)).node_type)
                 .is_none_or(|t| t == exact_kernel::NodeType::Svg || t.is_svg_element());
-        (svg || self.is_motion_node(i) || self.in_symbol(i)).then_some(Refusal::SidePath)
+        (svg || self.is_motion_node(i) || self.use_scope(i) == crate::svg_use::Scope::Symbol)
+            .then_some(Refusal::SidePath)
     }
 
     /// After node `i`'s binding loop: its style rows `seen` become one `Pc`

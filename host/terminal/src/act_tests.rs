@@ -294,3 +294,88 @@ fn a_list_edge_a_correction_reaches_within_the_act_is_not_the_acts() {
         assert_eq!(width(&host), before, "{case}");
     }
 }
+
+#[test]
+fn booting_a_plan_with_document_scroll_by_is_refused_by_name_while_element_form_boots() {
+    let doc = contract::compile(
+        "component A\n  action down\n    scrollBy(0, 16)\n  view\n    button \"Down\" press=down\n",
+    )
+    .unwrap();
+    let err = match Host::boot(doc, (), Mode::Fullscreen, 80, 24) {
+        Ok(_) => panic!("expected terminal boot to refuse scrollBy(x, y)"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("scrollBy(x, y)") && err.contains("terminal"),
+        "{err}"
+    );
+    let elem = contract::compile(
+        "component A\n  action down\n    scrollBy(\"port\", 0, 16)\n  view\n    scroll id=\"port\" height=\"10lh\"\n      button \"Down\" press=down\n",
+    )
+    .unwrap();
+    assert!(Host::boot(elem, (), Mode::Fullscreen, 80, 24).is_ok());
+}
+
+#[test]
+fn interactive_budget_reports_geometry_feedback_without_alerting_before_renewal() {
+    // Interactive boot admits live alerts: spending the budget raises `geometry-feedback` once,
+    // while a person's press or resize that renews a spent budget does not alert before `ActEnd`.
+    let source = app(
+        "  state wide = false
+  action widen
+    wide = true
+",
+        "      button \"Widen\" press=widen testId=\"widen\"\n",
+    )
+    .replace(
+        "derive width = match g.frame { case some(f) => f.width, case none => 80 }",
+        "derive width = match g.frame { case some(f) => f.width, case none => 80 }\n  derive next = width < 144 ? width + 8 : width",
+    )
+    .replace(
+        "width=`${width + 8}px`",
+        "width=`${wide ? 240 : next}px`",
+    );
+    let mut host = boot(
+        &source,
+        Start {
+            marked: true,
+            ..Start::default()
+        },
+    );
+    let alerts = |h: &Host<()>| {
+        h.runner
+            .journal()
+            .filter(|line| line.contains("geometry-feedback"))
+            .count()
+    };
+    assert!(host.runner.geometry_spent());
+    assert_eq!(
+        alerts(&host),
+        0,
+        "settled on the 8th correction without overflowing"
+    );
+    let widen = host.by_test_id("widen").unwrap();
+    host.person(|h| h.press(widen));
+    assert_eq!(
+        alerts(&host),
+        0,
+        "act renewing a spent budget must not alert before ActEnd"
+    );
+    assert_eq!(width(&host), 240.0);
+
+    // Unbounded drift raises `geometry-feedback` once when the budget runs out
+    let mut looping = boot(
+        &app("", ""),
+        Start {
+            marked: true,
+            ..Start::default()
+        },
+    );
+    assert_eq!(
+        alerts(&looping),
+        1,
+        "interactive boot reports geometry-feedback once"
+    );
+    looping.resize(50, 8);
+    assert_eq!(alerts(&looping), 1, "alert fires once per spent budget");
+}

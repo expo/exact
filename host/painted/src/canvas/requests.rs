@@ -231,9 +231,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
             // Launch modules' services send what they hold (`modules/observe`), as on Apple.
             crate::journal::record("background", Default::default());
         }
-        self.force |= self
-            .p
-            .page_execution(hidden, eligible, super::agent::seekable());
+        let seekable = super::agent::seekable();
+        self.force |= if !hidden && was {
+            let now = self.now();
+            self.p
+                .person_changed(now, |p| p.page_execution(hidden, eligible, seekable))
+        } else {
+            self.p.page_execution(hidden, eligible, seekable)
+        };
     }
 
     /// Whether the data module is active (`Native.dataActive`): 1, 0 while
@@ -361,11 +366,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// agent, which answer only an interface that is its own substitute
     /// (LLP 1124 D7, LLP 1133.006 D8).
     pub fn bind_extensions(&mut self, names: &str) {
-        let under_agent = crate::canvas::jni::jni_extensions::under_agent;
-        let (under, real): (Vec<String>, Vec<String>) = (names.lines())
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .partition(|n| under_agent(n));
+        let (real, under) = crate::presenter::requests::packages::partition_extensions(
+            names.lines().filter(|n| !n.is_empty()),
+            crate::canvas::jni::jni_extensions::agent(),
+        );
         // An interface's `owned` and `images.owned` are by target (LLP
         // 1133.019 D11 item 4).
         self.p.say_target("android");

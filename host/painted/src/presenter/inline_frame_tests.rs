@@ -30,6 +30,19 @@ fn app(text: &str, attrs: &str, around: &str, ids: &[&str]) -> String {
 
 fn measure(p: &mut Presenter<()>, i: usize) -> Option<[f64; 4]> {
     tap(p, &format!("m{i}"));
+    read_slot(p, i)
+}
+
+fn measure_now(p: &mut Presenter<()>, i: usize) -> Option<[f64; 4]> {
+    let btn = view(p, &format!("m{i}"));
+    assert!(p
+        .host
+        .dispatch_at(btn, Event::Press, p.host.now())
+        .is_none());
+    read_slot(p, i)
+}
+
+fn read_slot(p: &Presenter<()>, i: usize) -> Option<[f64; 4]> {
     let got = slot(p, &format!("r{i}"));
     let got = got.as_str().unwrap();
     (got != "unavailable").then(|| {
@@ -343,9 +356,11 @@ fn inline_frame_is_unavailable_without_its_painted_paragraph() {
     assert_eq!(measure(&mut hidden, 0), None);
     let source = app(text, "", "perspective=400", &["run"]);
     let projected = app(text, "rotate=\"x 30deg\"", "perspective=400", &["run"]);
-    assert_eq!(measure(&mut boot(&projected), 0), None);
     let mut p = boot(&source);
     let before = measure(&mut p, 0).unwrap();
+    // Under a 3D rotation and perspective, an inline run follows its
+    // paragraph's 2D mapping as an ordinary box does (LLP 1051.000 D1).
+    close(measure(&mut boot(&projected), 0).unwrap(), before, 0.001);
     let id = view(&p, "run");
     p.reload(
         &crate::test_plan(&app(text, "", "padding-top=50", &["run"])),
@@ -353,7 +368,7 @@ fn inline_frame_is_unavailable_without_its_painted_paragraph() {
     )
     .unwrap();
     assert_eq!(view(&p, "run"), id);
-    assert!(p.ranges.frame(id).unavailable);
+    assert_eq!(measure_now(&mut p, 0), None);
     // (the reload took the host's fonts: the fixture's again, so the box compares like with like; it lays out and
     // paints too)
     fixture_fonts(&mut p);
@@ -408,11 +423,9 @@ fn inline_frame_stays_with_the_acknowledged_picture_and_its_fonts() {
     // C's live font and ownership must not be used to answer B after its ACK.
     tap(&mut p, "change");
     assert!(p.display_complete(&pending));
-    let id = view(&p, "run");
-    let b = p.ranges.frame(id);
-    assert!(!b.unavailable);
-    assert!((b.height - before[3] * 3.).abs() < 0.001, "{b:?}");
-    assert!(b.width > before[2] * 3., "{b:?}");
+    let b = measure_now(&mut p, 0).expect("acknowledged picture B has a frame");
+    assert!((b[3] - before[3] * 3.).abs() < 0.001, "{b:?}");
+    assert!(b[2] > before[2] * 3., "{b:?}");
     let latest = p.display_frame().unwrap();
     assert!(p.display_complete(&latest));
     close(measure(&mut p, 0).unwrap(), before, 0.001);
@@ -443,6 +456,146 @@ fn inline_frame_gives_a_cross_run_ligature_to_its_first_character() {
     let i = measure(&mut p, 2).unwrap();
     close(f, all, 0.001);
     close(i, [all[0] + all[2], all[1], 0., all[3]], 0.001);
+
+    // An intrinsically zero-width ligature tail on line 0 must not pull a later
+    // non-empty line up in `frame()`, `local_frame()` / `scrollIntoView()`, or
+    // under a collapsing `scale="0 1"` transform.
+    let multiline = r#"component App
+  state sc = "1 1"
+  state r0 = ""
+  state r1 = ""
+  action m0
+    let f = frame("f")
+    r0 = f.unavailable ? "unavailable" : `${f.x} ${f.y} ${f.width} ${f.height}`
+  action m1
+    let f = frame("run")
+    r1 = f.unavailable ? "unavailable" : `${f.x} ${f.y} ${f.width} ${f.height}`
+  action reveal
+    scrollIntoView("run", block="start")
+  action collapse
+    sc = "0 1"
+  view
+    column
+      button testId="m0" press=m0 height=20
+        text "f"
+      button testId="m1" press=m1 height=20
+        text "r"
+      button testId="reveal" press=reveal height=20
+        text "s"
+      button testId="collapse" press=collapse height=20
+        text "c"
+      scroll testId="port" width=260 height=80
+        column
+          box height=60
+          text testId="paragraph" font-size=16 line-height="20px" width=260 white-space="pre" scale=sc transform-origin="0 0"
+            text "f" id="f"
+            text "i\nNext" id="run"
+          box height=400
+"#;
+    let mut mp = boot(multiline);
+    let para_id = view(&mp, "paragraph");
+    let paragraph = mp.paragraph(para_id).unwrap();
+    let lig: Vec<_> = paragraph
+        .layout_runs()
+        .next()
+        .unwrap()
+        .glyphs
+        .iter()
+        .filter(|g| g.w > 0.)
+        .collect();
+    assert_eq!(lig.len(), 1, "multiline fixture must shape an fi ligature");
+    assert_eq!(lig[0].range(), 0..2);
+
+    let f_line = measure(&mut mp, 0).unwrap();
+    let run_line = measure(&mut mp, 1).unwrap();
+    close(
+        [run_line[1] - f_line[1], run_line[3], 0., 0.],
+        [20.0, f_line[3], 0., 0.],
+        0.01,
+    );
+    assert!(run_line[2] > 0.0, "Next has positive width: {run_line:?}");
+
+    let port = view(&mp, "port");
+    let port_top = f64::from(mp.rect_of(port).unwrap().1);
+    tap(&mut mp, "reveal");
+    mp.frame();
+    let expected_scroll_y = f_line[1] + 20.0 - port_top;
+    assert!(
+        (f64::from(mp.scroll_of(port).1) - expected_scroll_y).abs() < 0.01,
+        "scrollIntoView aligns Next, not the ligature line: got {} expected {expected_scroll_y}",
+        mp.scroll_of(port).1
+    );
+    let scrolled_run = measure(&mut mp, 1).unwrap();
+    assert!(
+        (scrolled_run[1] - port_top).abs() < 0.01,
+        "scrolled Next aligns at port top: {scrolled_run:?} vs {port_top}"
+    );
+
+    let mut cp = boot(&multiline.replace("i\\nNext", "i\\nNext\\nMore"));
+    let f_cp = measure(&mut cp, 0).unwrap();
+    tap(&mut cp, "collapse");
+    let collapsed = measure(&mut cp, 1).unwrap();
+    close(
+        [collapsed[1] - f_cp[1], collapsed[2], collapsed[3], 0.],
+        [20.0, 0.0, f_cp[3] + 20.0, 0.],
+        0.01,
+    );
+
+    // Rotating 45° gives the zero-width ligature tail positive mapped bounds,
+    // so the viewport union includes both lines, matching Chrome.
+    let mut rp = boot(&app(
+        "text \"f\" id=\"f\"\ntext \"i\\nNext\" id=\"run\"",
+        "white-space=\"pre\" rotate=\"45deg\" transform-origin=\"0 0\"",
+        "",
+        &["f", "run"],
+    ));
+    let mut plain = boot(&app(
+        "text \"f\" id=\"f\"\ntext \"i\\nNext\" id=\"run\"",
+        "white-space=\"pre\"",
+        "",
+        &["f", "run"],
+    ));
+    let para = plain.rect_of(view(&plain, "paragraph")).unwrap();
+    let (px, py) = (f64::from(para.0), f64::from(para.1));
+    let pf = measure(&mut plain, 0).unwrap();
+    let pr = measure(&mut plain, 1).unwrap();
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let map45 = |[x, y, w, h]: [f64; 4]| {
+        let (dx, dy) = (x - px, y - py);
+        let xs = [
+            px + dx * s - dy * s,
+            px + (dx + w) * s - dy * s,
+            px + dx * s - (dy + h) * s,
+            px + (dx + w) * s - (dy + h) * s,
+        ];
+        let ys = [
+            py + dx * s + dy * s,
+            py + (dx + w) * s + dy * s,
+            py + dx * s + (dy + h) * s,
+            py + (dx + w) * s + (dy + h) * s,
+        ];
+        [
+            xs.into_iter().fold(f64::INFINITY, f64::min),
+            ys.into_iter().fold(f64::INFINITY, f64::min),
+            xs.into_iter().fold(f64::NEG_INFINITY, f64::max),
+            ys.into_iter().fold(f64::NEG_INFINITY, f64::max),
+        ]
+    };
+    let tail = map45([pf[0] + pf[2], pf[1], 0.0, pf[3]]);
+    let next = map45(pr);
+    let expected = [
+        tail[0].min(next[0]),
+        tail[1].min(next[1]),
+        tail[2].max(next[2]) - tail[0].min(next[0]),
+        tail[3].max(next[3]) - tail[1].min(next[1]),
+    ];
+    let rotated = measure(&mut rp, 1).unwrap();
+    assert!(
+        rotated[1] < next[1] - 1.0,
+        "rotated union starts at the first line, not Next: {rotated:?} vs next.y={}",
+        next[1]
+    );
+    close(rotated, expected, 0.01);
 }
 
 #[test]
@@ -887,4 +1040,85 @@ fn a_roots_copy_handler_hears_one_chord_over_a_selection_once() {
         Some(&exact_plan::Value::str("cx"))
     );
     assert_eq!(*memory.borrow(), "orl");
+}
+
+#[test]
+fn run_link_is_the_front_runs_among_slopped_neighbours() {
+    let src = r#"component App
+  state picked = "none"
+  state paraTaps = 0
+  action pick(w: string)
+    picked = w
+  action onPara
+    paraTaps = paraTaps + 1
+  view
+    column padding=20 gap=16 width=340
+      text testId="para" width=300 font-size=20 line-height=2 press=onPara -exact-press-opacity=0.5
+        text "Plain" testId="plain"
+        text " "
+        text "Btn" testId="btn" press=pick("btn") -exact-hit-slop="16px"
+        text " "
+        text "Docs" testId="docs" href="https://example.com/doc" -exact-hit-slop="12px"
+      text testId="wrap" width=300 font-size=20 line-height=2
+        text href="https://example.com/wrapped"
+          text "Inner" testId="inner" press=pick("inner") -exact-hit-slop="8px"
+"#;
+    let mut p = boot(src);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let log = opened.clone();
+    p.set_url_opener(move |u| {
+        log.borrow_mut().push(u.to_owned());
+        Ok(())
+    });
+    p.frame();
+    let (para, plain, btn, docs) = (
+        view(&p, "para"),
+        view(&p, "plain"),
+        view(&p, "btn"),
+        view(&p, "docs"),
+    );
+    let (pr, br, dr) = (
+        p.rect_of(plain).unwrap(),
+        p.rect_of(btn).unwrap(),
+        p.rect_of(docs).unwrap(),
+    );
+    let plain_pt = (pr.0 + pr.2 * 0.5, pr.1 + pr.3 * 0.5);
+    let btn_pt = (br.0 + br.2 * 0.5, br.1 + br.3 * 0.5);
+    let docs_pt = (dr.0 + dr.2 * 0.5, dr.1 + dr.3 * 0.5);
+
+    assert_eq!(p.run_link(para, btn_pt.0, btn_pt.1), None);
+    // Where Btn's and Docs's slop overlap, Docs, the later run, is in front.
+    assert_eq!(
+        p.run_link(para, br.0 + br.2 + 1.0, br.1 + br.3 + 4.0)
+            .as_deref(),
+        Some("https://example.com/doc")
+    );
+    // Plain, beyond Docs's slop, takes no link though its paragraph has a press.
+    assert_eq!(p.run_link(para, plain_pt.0, plain_pt.1), None);
+    // Mouse down on Docs, drag onto Btn, release: common ancestor para runs onPara, NOT Docs.
+    p.pointer_down(docs_pt.0, docs_pt.1, 1.).unwrap();
+    p.pointer_move(btn_pt.0, btn_pt.1, 2.).unwrap();
+    p.pointer_up(btn_pt.0, btn_pt.1, 3.).unwrap();
+    assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
+    assert_eq!(
+        p.host.runner().slot("paraTaps"),
+        Some(&exact_plan::Value::Number(1.0))
+    );
+    // Touch down on Plain (para press-opacity), lift on Btn: must NOT open Docs or suppress onPara.
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(plain_pt.0, plain_pt.1, 10.).unwrap();
+    p.pointer_up(btn_pt.0, btn_pt.1, 20.).unwrap();
+    assert!(opened.borrow().is_empty());
+    assert_eq!(
+        p.host.runner().slot("paraTaps"),
+        Some(&exact_plan::Value::Number(2.0))
+    );
+    // A pressable child nested inside an enclosing inline href still follows the enclosing href.
+    let (wrap, inner) = (view(&p, "wrap"), view(&p, "inner"));
+    let ir = p.rect_of(inner).unwrap();
+    assert_eq!(
+        p.run_link(wrap, ir.0 + ir.2 * 0.5, ir.1 + ir.3 + 4.0)
+            .as_deref(),
+        Some("https://example.com/wrapped")
+    );
 }

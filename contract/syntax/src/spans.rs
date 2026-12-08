@@ -159,7 +159,7 @@ structs! {
     ShapeDecl { name, fields, span }
     EnumDecl { name, values, span }
     Field { name, ty, span }
-    Component { name, props, injects, provides, slot, states, persist, derives, resources,
+    Component { name, props, injects, provides, exposes, slot, states, persist, derives, resources,
         mutations, actions, tools, tasks, sequences, view, params, anatomy, members, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
         available, span }
@@ -182,7 +182,7 @@ structs! {
     MutationDecl { name, shape, mode, refreshes, then, span }
     Param { name, ty, span }
     Action { name, params, body, span }
-    Task { name, kind, gate, key, timer, options, span }
+    Task { name, kind, gate, key, timer, literal_delay, options, span }
     Attr { name, value, span, written }
 }
 
@@ -202,11 +202,12 @@ record_variants! {
         Scroll { target, span }, Tap { target, form, at, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, modifiers, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Locale { tag, span }, Prefer { name, value, span }, PreferExtension { key, value, span }, PreferPlatform { platform, span }, Seed { seed, span }, SignedIn { key, account, span }, Secret { name, value, span }, Stored { name, value, window, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, times, span }, FailSource { source, message, times, span }, AnswerFetch { prefix, method, response, span }, AnswerStream { prefix, method, stream, span }, AnswerSource { source, value, span }, PassFetch { prefix, span }, HoldFetch { prefix, method, span }, ReleaseFetch { prefix, method, span }, PassSource { source, span }, PassStream { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
+        HoldSource { source, span }, ReleaseSource { source, span },
         DropStream { prefix, span }, Pick { target, paths, span }, Authorize { cancel, span }, Presence { answer, span }, Ticket { target, answer, span }, TapListed { state, key, kind, choice, key_field, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Background { ms, span }, Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span }, Reload { span }, Close { span }, Back { span }, Session { label, span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         ExpectSample { target, x, y, color, tolerance, span }, ExpectScreenshot { target, reference, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
-        ExpectText { target, value, span }, ExpectState { name, comparison, value, span }, ExpectSent { source, path, times, comparison, value, span },
+        ExpectText { target, value, span }, ExpectName { target, value, span }, ExpectState { name, comparison, value, span }, ExpectSent { source, path, times, comparison, value, span }, ExpectFetch { prefix, method, check, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span }, ExpectDrag { target, kind, present, value, name, span },
@@ -215,6 +216,9 @@ record_variants! {
 }
 // MIDI's test steps carry no spans of their own.
 impl VisitSpans for crate::MidiStep {
+    fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
+}
+impl VisitSpans for crate::FetchCheck {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
 }
 impl VisitSpans for crate::DuringOp {
@@ -232,7 +236,7 @@ impl VisitSpans for crate::DragLeg {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, span }, Refresh { target, span },
+        Send { target, source, args, span }, Refresh { target, span }, Forget { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         Call { action, args, body, authored, curried, binding, span },
     }
@@ -369,6 +373,8 @@ impl Step {
             | Step::PassFetch { span, .. }
             | Step::HoldFetch { span, .. }
             | Step::ReleaseFetch { span, .. }
+            | Step::HoldSource { span, .. }
+            | Step::ReleaseSource { span, .. }
             | Step::PassSource { span, .. }
             | Step::PassStream { span, .. }
             | Step::DropStream { span, .. }
@@ -401,8 +407,10 @@ impl Step {
             | Step::ExpectSample { span, .. }
             | Step::ExpectScreenshot { span, .. }
             | Step::ExpectText { span, .. }
+            | Step::ExpectName { span, .. }
             | Step::ExpectState { span, .. }
             | Step::ExpectSent { span, .. }
+            | Step::ExpectFetch { span, .. }
             | Step::ExpectWakelock { span, .. }
             | Step::ExpectDrag { span, .. }
             | Step::ExpectSound { span, .. }

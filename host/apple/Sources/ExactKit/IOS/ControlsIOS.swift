@@ -10,8 +10,14 @@ package final class ControlHost: NSObject {
     package var controls: [UInt32: UIControl] = [:]
     /// Which control each node shows (`ControlKinds`), to remake it when that changes.
     package var kinds: [UInt32: String] = [:]
-    /// The size last reported per control, so each is published once.
-    private var reported: [UInt32: CGSize] = [:]
+    private struct ReportedControlSize: Equatable {
+        let size: CGSize
+        let fontSize: Double?
+    }
+    /// The size and computed fontSize last reported per control, so each is
+    /// published once while kernel mark-key font changes with equal geometry
+    /// still re-report.
+    private var reported: [UInt32: ReportedControlSize] = [:]
     /// Sizes measured and not yet reported (`reportMeasured`).
     private var measured: [(UInt32, CGSize?)] = []
     /// A select's menu as last built, so a batch that leaves it alone does not rebuild it.
@@ -47,10 +53,20 @@ package final class ControlHost: NSObject {
     /// other batch keeps it, so a commit that changes no button waits on
     /// the owner thread for none.
     private var faces: [UInt32: ButtonFace] = [:]
+    private var decodedFaces: [Data: ButtonFace] = [:]
     private var selectMenus: [UInt32: SelectMenu] = [:], radioGroups: [UInt32: RadioGroup] = [:]
     func took(_ reads: [UInt32: ControlRead]) {
         for (id, read) in reads {
-            if let face = read.face { faces[id] = ButtonFace(json: face) }
+            if let face = read.face {
+                if let cached = decodedFaces[face] {
+                    faces[id] = cached
+                } else {
+                    let parsed = ButtonFace(json: face)
+                    if decodedFaces.count >= 128 { decodedFaces.removeAll(keepingCapacity: true) }
+                    decodedFaces[face] = parsed
+                    faces[id] = parsed
+                }
+            }
             if let select = read.select { selectMenus[id] = SelectMenu(json: select) }
             if let radio = read.radio { radioGroups[id] = RadioGroup(json: radio) }
         }
@@ -81,6 +97,12 @@ package final class ControlHost: NSObject {
     }
     #endif
 
+    private func dropControl(_ id: UInt32) {
+        guard let old = controls.removeValue(forKey: id) else { return }
+        old.removeFromSuperview()
+        if old is NativeButtonIOS { presenter.menus.kept.syncOwed = true }
+    }
+
     /// The control the node shows, made (or remade, when its kind changes).
     private func control(for node: NodeView) -> UIControl {
         let kind = ControlKinds.kind(node.props)
@@ -92,16 +114,18 @@ package final class ControlHost: NSObject {
             controls[node.id] = kept
             kinds[node.id] = kind
             #if os(iOS)
-            presenter.menus.adoptNativeMenu(kept, of: node.id)
+            presenter.menus.adoptNativeMenu(kept, of: node)
             #endif
+            presenter.menus.kept.syncOwed = true
             return kept
         }
-        controls.removeValue(forKey: node.id)?.removeFromSuperview()
+        dropControl(node.id)
+        reported.removeValue(forKey: node.id)
         menus.removeValue(forKey: node.id)
         appliedRange.removeValue(forKey: node.id)
         writtenValues.remove(node.id)
         let made: UIControl
-        if kind == "button" { made = makeNativeButton(node) } // LLP 1069.011
+        if kind == "button" { made = makeNativeButton(node); presenter.menus.kept.syncOwed = true } // LLP 1069.011
         else { made = family.make(kind, for: node) }
         made.tag = Int(node.id)
         // Its natural size follows text size, weight and scale, which no batch says.
@@ -121,7 +145,8 @@ package final class ControlHost: NSObject {
     /// reaches whichever node owns it, so nothing of one row reaches the
     /// next. A button leaving the window and a new one configured cost a
     /// list's new row more than the rest of it. A pull-down keeps its menu,
-    /// built again for the next row (`MenuHost.adoptNativeMenu`). One not
+    /// built again for a next row that opens one and ended for one that
+    /// does not (`MenuHost.adoptNativeMenu`). One not
     /// made yet (in a closed popover, `unshown`) parks as its bare node,
     /// the shape the next row's create ops give it (`NodePool.take`).
     func parks(_ node: NodeView) -> Bool {
@@ -156,14 +181,14 @@ package final class ControlHost: NSObject {
     /// items are made from faces too, while the host hides it: the cover
     /// leaves after the box shows again. It gets one when that changes, as
     /// a field in a closed box waits for it to show.
-    private func unshown(_ node: NodeView, hiddenCovers: Set<UInt32>, memo: inout [ObjectIdentifier: Bool]) -> Bool {
+    private func unshown(_ node: NodeView, hiddenCovers: Set<UInt32>, checkClosedBoxes: Bool, memo: inout [ObjectIdentifier: Bool]) -> Bool {
         var at: UIView? = node
         var path: [ObjectIdentifier] = []
-        var checkClosed = true
+        var checkClosed = checkClosedBoxes
         var result = false
         while let view = at {
             let oid = ObjectIdentifier(view)
-            if checkClosed, let cached = memo[oid] { result = cached; break }
+            if view !== node, checkClosed == checkClosedBoxes, let cached = memo[oid] { result = cached; break }
             if let box = view as? NodeView {
                 if checkClosed, let closed = presenter.menus.closedState(box) {
                     if closed { result = true; break }
@@ -172,10 +197,10 @@ package final class ControlHost: NSObject {
                 }
                 if !hiddenCovers.isEmpty, hiddenCovers.contains(box.id), box.hiddenByHost { result = true; break }
             }
-            if checkClosed { path.append(oid) }
+            if view !== node, checkClosed == checkClosedBoxes { path.append(oid) }
             at = view.superview
         }
-        if checkClosed || result { for oid in path { memo[oid] = result } }
+        if !path.isEmpty, checkClosed == checkClosedBoxes || result { for oid in path { memo[oid] = result } }
         return result
     }
 
@@ -193,8 +218,9 @@ package final class ControlHost: NSObject {
     package func syncShown() {
         guard !waiting.isEmpty else { return }
         let hidden = currentHiddenCovers()
+        let hasClosedBoxes = !presenter.chrome.ids("popover").isEmpty || !presenter.chrome.ids("tag:dialog").isEmpty
         var memo: [ObjectIdentifier: Bool] = [:]
-        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, memo: &memo) } ?? false }) {
+        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &memo) } ?? false }) {
             sync(contents: false)
         }
     }
@@ -230,6 +256,8 @@ package final class ControlHost: NSObject {
         // A face read with no control (a tab's, a menu row's) goes with its view.
         for id in faces.keys where controls[id] == nil && presenter.views[id] == nil { faces.removeValue(forKey: id) }
         let hidden = currentHiddenCovers()
+        let hasClosedBoxes = !presenter.chrome.ids("popover").isEmpty || !presenter.chrome.ids("tag:dialog").isEmpty
+        let mayHaveUnshown = !hidden.isEmpty || hasClosedBoxes
         var unshownMemo: [ObjectIdentifier: Bool] = [:]
         var touchedMemo: [ObjectIdentifier: Bool] = [:]
         var owners: [NodeView] = []
@@ -237,7 +265,7 @@ package final class ControlHost: NSObject {
         var nextWaiting: Set<UInt32> = []
         for kind in ControlKinds.indexed {
             for view in presenter.carrying(kind) where view.kind == "control" {
-                if view.isNativeButton && unshown(view, hiddenCovers: hidden, memo: &unshownMemo) {
+                if mayHaveUnshown && view.isNativeButton && unshown(view, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &unshownMemo) {
                     nextWaiting.insert(view.id)
                 } else {
                     owners.append(view)
@@ -248,8 +276,10 @@ package final class ControlHost: NSObject {
         waiting = nextWaiting
         // A leaving control keeps drawing until its exit ends (LLP 1069.011 D9).
         let leaving: Set<UInt32> = presenter.leaving.isEmpty ? [] : Set(presenter.leaving.values.flatMap { $0.members.map(\.id) })
-        for id in Array(controls.keys) where !live.contains(id) && !leaving.contains(id) {
-            controls.removeValue(forKey: id)?.removeFromSuperview()
+        var deadControls: [UInt32] = []
+        for id in controls.keys where !live.contains(id) && !leaving.contains(id) { deadControls.append(id) }
+        for id in deadControls {
+            dropControl(id)
             reported.removeValue(forKey: id)
             faces.removeValue(forKey: id)
             kinds.removeValue(forKey: id)
@@ -324,9 +354,12 @@ package final class ControlHost: NSObject {
                 assign(control, \.frame, CGRect(x: x, y: box.midY - natural.height / 2,
                                                 width: width, height: natural.height))
             }
-            if !(control is NativeButtonIOS), reported[owner.id] != natural {
-                reported[owner.id] = natural
-                sizes.append((owner.id, natural))
+            if !(control is NativeButtonIOS) {
+                let report = ReportedControlSize(size: natural, fontSize: owner.style["font_size"]?.number)
+                if reported[owner.id] != report {
+                    reported[owner.id] = report
+                    sizes.append((owner.id, natural))
+                }
             }
         }
         if !sizes.isEmpty {
@@ -415,6 +448,7 @@ package final class ControlHost: NSObject {
     func reset() {
         for control in controls.values { control.removeFromSuperview() }
         controls.removeAll()
+        decodedFaces.removeAll()
         for spinner in spinners.values { spinner.removeFromSuperview() }
         spinners.removeAll()
         for bar in bars.values { bar.removeFromSuperview() }

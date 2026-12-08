@@ -19,7 +19,7 @@ pub(super) use templates::{
 };
 
 /// The host's names a value reads (LLP 1123 D9, D16), as a refusal lists them.
-pub(crate) const HOST_NAMES: &str = "the observations `var(--exact-<family>-inset-<edge>)`, the edge `top`, `right`, `bottom` or `left`, or `start` or `end` for any family but `safe-area`, the family `safe-area`, `keyboard`, `keyboard-undocked`, `safe-area-corners`, `layout-margins`, `layout-margins-corners`, `readable-content`, `readable-content-corners`, `readable-content-guide` or `system-minimum-layout-margins`, the width of route navigation on an inline side `var(--exact-bar-inset-start)` or `var(--exact-bar-inset-end)`, and a native target's raw safe area `var(--exact-<target>-safe-area-inset-<edge>)`, any of the six edges, the target `native-<n>` for the nth chain entry, from 1 to 255, `owner`, `parent`, `navigation`, `tab`, `split`, `column`, `presenter`, `session`, `root`, `window`, `tab-content`, `window-content`, `screen` or `target-<name>` for one native code registered, a name of lowercase letters, digits and inner hyphens, and a field of the owner's segment `var(--exact-viewport-segment-<field>-<x>-<y>)`, the field `width`, `height`, `top`, `left`, `bottom` or `right`, each index 0 to 15";
+pub(crate) const HOST_NAMES: &str = "the observations `var(--exact-<family>-inset-<edge>)`, the edge `top`, `right`, `bottom`, `left`, `start` or `end`, the family `safe-area`, `keyboard`, `keyboard-undocked`, `safe-area-corners`, `layout-margins`, `layout-margins-corners`, `readable-content`, `readable-content-corners`, `readable-content-guide` or `system-minimum-layout-margins`, the width of route navigation on an inline side `var(--exact-bar-inset-start)` or `var(--exact-bar-inset-end)`, and a native target's raw safe area `var(--exact-<target>-safe-area-inset-<edge>)`, any of the six edges, the target `native-<n>` for the nth chain entry, from 1 to 255, `owner`, `parent`, `navigation`, `tab`, `split`, `column`, `presenter`, `session`, `root`, `window`, `tab-content`, `window-content`, `screen` or `target-<name>` for one native code registered, a name of lowercase letters, digits and inner hyphens, and a field of the owner's segment `var(--exact-viewport-segment-<field>-<x>-<y>)`, the field `width`, `height`, `top`, `left`, `bottom` or `right`, each index 0 to 15";
 
 /// A literal, as an author wrote it, for a message.
 fn literal_text(e: &Expr) -> String {
@@ -54,6 +54,7 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
             format!("`glassGroup` takes a spacing in points or `\"auto\"`; given `\"{s}\"`"),
             *span,
         ),
+        Expr::Typed(inner, ..) => glass_group(inner),
         Expr::Ternary(c, a, b, span) => Ok(Expr::Ternary(
             c.clone(),
             Box::new(glass_group(a)?),
@@ -111,7 +112,7 @@ fn spacing_tree(e: &Expr) -> bool {
         Expr::Str(s, _) => s == "auto",
         Expr::Ternary(_, a, b, _) => spacing_tree(a) && spacing_tree(b),
         Expr::Match { some, none, .. } => spacing_tree(some) && spacing_tree(none),
-        Expr::Let { body, .. } => spacing_tree(body),
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => spacing_tree(body),
         _ => numeric_literal(e).is_some(),
     }
 }
@@ -196,7 +197,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadTransformOrigin { .. } => "`transform-origin` is one or two of left, center, right, top, bottom, a length or a percentage".into(),
         StyleValueError::BadAnimation { .. } => "not a CSS `animation` shorthand: `<name> <duration> [<easing>] [<delay>] [<count>|infinite] [<direction>] [<fill-mode>] [<play-state>]`".into(),
         StyleValueError::Unsupported { .. } => "this row has no dynamic form".into(),
-        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, rem, viewport units, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem, viewport units and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() and container units are not tracks".into(),
+        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, in, cm, mm, q, pt, pc, rem, viewport units, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over those lengths and %, fit-content(px, an absolute length or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() and container units are not tracks".into(),
         StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line through 10,000, or `span N` through 10,000, optionally followed by `/` and a second line".into(),
         StyleValueError::BadTextStroke { reason, .. } => (*reason).into(),
         StyleValueError::BadSymbolPalette { .. } => "expected none, or one to three colours".into(),
@@ -309,6 +310,7 @@ fn refused_keyword(row: StyleId, name: &str, v: &str, span: Span) -> Result<(), 
         // host has text selection (the web, macOS, iOS).
         StyleId::UserSelect => ("lower-css-user-select", "it keeps a selection from leaving its element, and the native presenters' text selection ownership has no such bound"),
         StyleId::WrapFlow => ("lower-attr-value", "CSS Exclusions defines it, and exact2 v1 builds `both` (an exclusion) and `auto` (none)"),
+        StyleId::PositionArea => ("lower-css-position-area", "only admitted physical areas and their logical twins are available, in the order listed. Use explicit block and inline sides in place of bare `start`/`end`. The `self-*` forms and the `x-*`/`y-*` forms requiring `writing-mode` are outside the subset"),
         _ => ("lower-attr-value", "no presenter builds it"),
     };
     err(
@@ -462,7 +464,6 @@ fn style_value(
         }
     }
     scheme_colour(a, rows)?;
-    // Validate every authored literal result, including inactive branches.
     // Only the whole expression is type-checked here: match arms bind their
     // own local names, which the type pass resolves in the proper scope.
     let mut pending: Vec<(&Expr, Span)> = Vec::new();
@@ -478,7 +479,7 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
-            Expr::Let { body, .. } => pending.push((body, body.span())),
+            Expr::Let { body, .. } | Expr::Typed(body, ..) => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
             // metric's name is the compiler's alone (LLP 1115.002 D6).
@@ -549,10 +550,11 @@ fn style_value(
             {
                 return refused_keyword(*row, &a.name, v.trim(), span);
             }
+            crate::states::refuse_bare_outline(a, rows, v, span)?;
             if rows.contains(&StyleId::PositionArea)
-                && !StyleId::PositionArea.enum_names().contains(&v.trim())
+                && exact_kernel::PositionArea::from_css(v).is_none()
             {
-                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact2 places an invoker's popover in a subset of CSS `position-area`: {}. Logical areas and other spellings are not implemented by the native top layers", StyleId::PositionArea.enum_names().join(", ")), span);
+                return refused_keyword(StyleId::PositionArea, &a.name, v, span);
             }
             if let Some(why) = rows
                 .iter()
@@ -560,7 +562,7 @@ fn style_value(
             {
                 return err("lower-attr-value", why, span);
             }
-            if rows.contains(&StyleId::Transition) {
+            if rows.contains(&StyleId::Transition) || rows.contains(&StyleId::PressTransition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
                     let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow, filter, a box's clip-path; font-weight, font-stretch, font-variation-settings; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on supported boxes";
                     let why = match reason {
@@ -571,7 +573,7 @@ fn style_value(
                     };
                     return err(
                         "lower-attr-value",
-                        format!("`transition=\"{v}\"`: {why}"),
+                        format!("`{}=\"{v}\"`: {why}", a.name),
                         span,
                     );
                 }
@@ -688,8 +690,7 @@ fn style_value(
                 Some(StyleValue::Number(numeric_literal(expr).unwrap()))
             }
             Expr::Str(s, _) => Some(
-                // A keyword row's `auto` stays text (as in the runner): an
-                // enum's, or one of a row of keyword bits (`-exact-safe-area`).
+                // A keyword row's `auto` stays text (as in the runner).
                 // Other codecs retain their existing dimension/keyword handling.
                 // A keyword is ASCII case-insensitive, as the runner reads it.
                 if s.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
@@ -737,7 +738,8 @@ fn style_value(
                     }
                     if let Err(e) = probe.set_dynamic(*row, &v) {
                         if matches!(e, StyleValueError::BadAnchorInset { .. }) {
-                            return crate::anchor_inset::refuse_value(a, span);
+                            crate::anchor_inset::refuse_value(a, span)?;
+                            continue;
                         }
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
@@ -1060,8 +1062,16 @@ pub(crate) fn check_prop_value(
         crate::roles::check(value)?;
     }
     let want = tags::prop_ty(prop);
+    if prop == PropId::Popover {
+        popover::check(value, ty)?;
+    }
     if prop == PropId::Popover
         && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))
+    {
+        return Ok(());
+    }
+    if prop.admits_option_bool()
+        && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::Bool | Ty::Unknown))
     {
         return Ok(());
     }
@@ -1197,7 +1207,7 @@ pub(crate) fn check_prop_value(
         PropId::NavigationFullSizeContent => Some((&["true", "false"], "`navigationFullSizeContent` takes \"true\" (content runs under platform chrome: macOS popover arrow, macOS window title bar/toolbar, or Android full-height modal sheet status bar) or \"false\"")),
         PropId::NavigationPopoverOverlapsSource => Some((&["true", "false"], "`navigationPopoverOverlapsSource` takes \"true\" (the popover may cover its anchor where it cannot fit beside it) or \"false\" (the default: it keeps beside its anchor)")),
         PropId::NavigationPopoverAdaptation => Some((&["sheet", "none"], "`navigationPopoverAdaptation` takes \"sheet\" (the default: in a compact-width window, as an iPhone's in portrait, the popover is a sheet, as the platform adapts it) or \"none\" (a popover there too)")),
-        PropId::NavigationSizing => Some((&["page", "form", "automatic"], "`navigationSizing` takes \"automatic\" (the default: the platform's sheet, a form sheet on iPadOS 18 and later and a page sheet before), \"page\" (a page sheet, the window's full width on an iPad) or \"form\" (a form sheet, centred at a standard size in a regular-width window)")),
+        PropId::NavigationSizing => Some((&["page", "form", "automatic", "fitted"], "`navigationSizing` takes \"automatic\" (the default: the platform's sheet, a form sheet on iPadOS 18 and later and a page sheet before), \"page\" (a page sheet, the window's full width on an iPad), \"form\" (a form sheet, centred at a standard size in a regular-width window) or \"fitted\" (fits the sheet's height to its content and refuses explicit detents)")),
         // @ref LLP 1115.000 D5.5 — the ways the navigation root offers now.
         PropId::NavigationHistory => Some((&["back forward", "back", "forward", "none"], "`navigationHistory` takes \"back forward\" (the default: Back and Forward, wherever the router has somewhere to go), \"back\", \"forward\" or \"none\", the ways through history the navigation root offers now")),
         // @ref LLP 1115.000 D7.3 — Return presses a focused pressable under the node, as Chromium's Enter does.
@@ -1243,7 +1253,7 @@ pub(crate) fn check_prop_value(
     if prop == PropId::ImageSource {
         symbols::check(value, span)?;
     }
-    if want == tags::PropTy::Int {
+    if want == tags::PropTy::Int && prop.aria_number().is_none() {
         if let Some(number) = numeric_literal(value) {
             if !whole_i64(number) {
                 return err(
@@ -1261,12 +1271,9 @@ pub(crate) fn check_prop_value(
         let takes_bool = aria_takes_bool(words);
         let omitted = |s: &str| s.is_empty() && prop != PropId::AccessibilityInvalid;
         if matches!(value, Expr::Str(s, _) if !omitted(s) && !words.contains(&s.as_str())) {
-            let (last, rest) = words.split_last().unwrap();
-            let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-            let bool = if takes_bool { "a bool or " } else { "" };
             return err(
                 "lower-attr-value",
-                format!("`{attr}` takes {bool}{} or \"{last}\"", rest.join(", ")),
+                vocab::aria_word_refusal(attr, prop, words, takes_bool),
                 span,
             );
         }
@@ -1297,15 +1304,13 @@ pub(crate) fn check_prop_value(
             format!(
                 "`{}` takes {}; this expression is `{}`{}",
                 name,
-                match want {
-                    tags::PropTy::Str => "a string",
-                    tags::PropTy::Bool => "a bool",
-                    tags::PropTy::Int => "a whole number",
-                    tags::PropTy::Float => "a number",
-                },
+                vocab::prop_expected_type(prop),
                 ty,
                 // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
+                if want == tags::PropTy::Str
+                    && !prop.admits_option_bool()
+                    && matches!(ty, Ty::Number | Ty::Bool)
+                {
                     ": interpolate it in a template, `${…}`, or write `x.toString()`"
                 } else {
                     ""
@@ -1371,6 +1376,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
             **none = flex_component(none, index)?;
         }
         Expr::Let { body, .. } => **body = flex_component(body, index)?,
+        Expr::Typed(inner, ..) => out = flex_component(inner, index)?,
         Expr::Str(text, span) => {
             let number = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
             let (grow, shrink, basis) = match text.trim() {
@@ -1414,7 +1420,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
                     if factors.len() == 3 && factors[2] == 0.0 && basis.is_none() {
                         factors.pop();
                         factor_positions.pop();
-                        basis = Some("0px");
+                        basis = Some("0");
                     }
                     if factors.len() > 2
                         || (factors.is_empty() && basis.is_none())
@@ -1451,7 +1457,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
 /// longhands; `None` for a computed one, which the bake's measured-layout
 /// lint judges.
 pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
-    if !matches!(value, Expr::Str(..)) && numeric_literal(value).is_none() {
+    if !matches!(crate::routes::untyped(value), Expr::Str(..)) && numeric_literal(value).is_none() {
         return None;
     }
     let part = |i| flex_component(value, i).ok();
@@ -1488,6 +1494,7 @@ pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
     !(intrinsic || zero_percent)
 }
 mod multicol;
+mod popover;
 mod sizing;
 #[cfg(test)]
 mod tests;

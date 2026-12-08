@@ -135,6 +135,8 @@ impl<D: DataSource> Host<D> {
             .kernel_mut()
             .invalidate_text_metrics(key, revision)
         {
+            self.presence.unauthored = true;
+            self.height_targets_dirty = true;
             self.layout(&mut batch).err()
         } else {
             None
@@ -508,7 +510,11 @@ impl<D: DataSource> Host<D> {
             self.keys.insert(key, id);
             self.viewless_hatch(id, "an SVG element is its scene's, not a view");
             // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`.
-            self.svg.handlers(id, events.contains(&EventKind::Press));
+            self.svg.handlers(
+                id,
+                events.contains(&EventKind::Press),
+                events.contains(&EventKind::Hover),
+            );
             return;
         }
         if let Some(owner) = self.option_owner(id) {
@@ -559,6 +565,7 @@ impl<D: DataSource> Host<D> {
         }
         let env = self.runner.kernel().env_of(id);
         let (style, _skipped) = style::style_json_for(&node, &env);
+        let overflow_transform = layout::scroll_overflow::has_overflow_transform(&node);
         let handlers: Vec<&str> = events.iter().copied().filter_map(handler_name).collect();
         if let Some(drag) = self.turn.drag {
             if handlers.contains(&"heightrelease") {
@@ -575,7 +582,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         let style = self.style_texts.share(style);
-        let mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
+        let mut mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
             let mut retained = old.clone();
             retained.update_props(id, props, batch);
             if retained.style != style {
@@ -598,12 +605,24 @@ impl<D: DataSource> Host<D> {
                 ..Mirror::default()
             }
         };
+        mirror.overflow_transform = overflow_transform;
         self.mirror.insert(id, Box::new(mirror));
         self.keys.insert(key, id);
     }
 
     pub(super) fn update(&mut self, id: ViewId, batch: &mut Batch) {
-        self.update_node(id, None, batch);
+        self.update_node_inner(id, None, None, batch);
+    }
+
+    /// [`Self::update`] with `press_translate` for the view's `:active
+    /// translate` (`Host::environment_into`).
+    pub(super) fn update_holding_press(
+        &mut self,
+        id: ViewId,
+        press_translate: exact_kernel::Vec2,
+        batch: &mut Batch,
+    ) {
+        self.update_node_inner(id, None, Some(press_translate), batch);
     }
 
     /// Receipt updates can prove an owner's paragraph inputs stayed the same.
@@ -612,6 +631,16 @@ impl<D: DataSource> Host<D> {
         &mut self,
         id: ViewId,
         stamp: Option<exact_kernel::ParagraphStamp>,
+        batch: &mut Batch,
+    ) {
+        self.update_node_inner(id, stamp, None, batch);
+    }
+
+    fn update_node_inner(
+        &mut self,
+        id: ViewId,
+        stamp: Option<exact_kernel::ParagraphStamp>,
+        hold_press: Option<exact_kernel::Vec2>,
         batch: &mut Batch,
     ) {
         if self.svg.element(self.runner.kernel(), id).is_some() {
@@ -625,6 +654,7 @@ impl<D: DataSource> Host<D> {
             return;
         }
         self.queue_layout(id);
+        self.note_overflow_transform(id);
         if self.flat.nodes.contains(&id) {
             return;
         }
@@ -657,7 +687,10 @@ impl<D: DataSource> Host<D> {
             props.insert("faceBoxSize", size);
         }
         let env = self.runner.kernel().env_of(id);
-        let (style, _skipped) = style::style_json_for(&node, &env);
+        let (style, _skipped) = match hold_press {
+            Some(pt) => style::style_json_holding_press(&node, &env, pt),
+            None => style::style_json_for(&node, &env),
+        };
         if self.mirror.get(&id).and_then(|m| m.props.get("spellcheck")) != props.get("spellcheck")
             || self
                 .mirror
@@ -761,6 +794,11 @@ impl<D: DataSource> Host<D> {
                 .flat_map(|m| m.children.iter().copied())
                 .collect();
             self.queue_layout(id);
+            // A child that arrived or left, a `portal`'s included, can carry
+            // a transform's overflow into or out of the scrollers above.
+            if self.runner.kernel().has_overflow_transform() {
+                self.queue_ancestor_scrollers(id);
+            }
             for child in &children {
                 // A child this batch creates was queued at its create, and so
                 // was each node under it: walking its subtree again from every
@@ -829,16 +867,7 @@ impl<D: DataSource> Host<D> {
                 if let Some((owner, _)) = self.inline_runs.get(&child) {
                     runs.push((child, *owner));
                 } else {
-                    // The child's own moving values (its clip, its filter,
-                    // its colours) with the colour it inherits
-                    let mut inherited = self.shown_paint(motion_node(c.key));
-                    if inherited.get(Property::Color).is_none() {
-                        inherited.set(Property::Color, color);
-                    }
-                    restyled.push((
-                        child,
-                        style::style_json_inherited(&c, &env(c.key), &inherited).0,
-                    ));
+                    restyled.push((child, self.inherited_style(&c, color)));
                 }
                 stack.extend(c.children());
             }
@@ -853,19 +882,41 @@ impl<D: DataSource> Host<D> {
             }
         }
         for (id, style) in restyled {
-            if self.svg.touch(self.runner.kernel(), id) {
-                continue;
-            }
-            let Some(m) = self.mirror.get_mut(&id) else {
-                continue;
-            };
-            if *m.style != *style {
-                batch.style(id, &style);
-                m.style = self.style_texts.share(style);
-            }
+            self.restyle_painted(id, style, batch);
         }
         if !self.dirty_paragraphs.is_empty() {
             self.emit_paragraphs(batch);
+        }
+    }
+
+    /// The style of a descendant inheriting `color` from a box whose paint
+    /// is shown: its own moving values (its clip, its filter, its colours)
+    /// with the colour it inherits.
+    pub(super) fn inherited_style(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+        color: Option<exact_motion::Value>,
+    ) -> String {
+        let mut inherited = self.shown_paint(motion_node(node.key));
+        if inherited.get(Property::Color).is_none() {
+            inherited.set(Property::Color, color);
+        }
+        let env = self.runner.kernel().arena().env_of(node.key.index);
+        style::style_json_inherited(node, &env, &inherited).0
+    }
+
+    /// `style` to a view's presenter where it differs from what it shows; an
+    /// `svg` scene paints its own.
+    pub(super) fn restyle_painted(&mut self, id: ViewId, style: String, batch: &mut Batch) {
+        if self.svg.touch(self.runner.kernel(), id) {
+            return;
+        }
+        let Some(m) = self.mirror.get_mut(&id) else {
+            return;
+        };
+        if *m.style != *style {
+            batch.style(id, &style);
+            m.style = self.style_texts.share(style);
         }
     }
 }
@@ -1090,6 +1141,21 @@ impl StyleTexts {
         let shared: std::rc::Rc<str> = text.into();
         self.texts.insert(shared.clone());
         shared
+    }
+}
+
+/// @ref LLP 1116.001 D1.4 — Swift's run-size multiplier for a fitted paragraph; none at full size.
+pub(super) fn fit_scale(node: &NodeRef<'_>) -> Option<String> {
+    let scale = node.fit_scale();
+    (node.node_type == NodeType::Text && scale != 1.0).then(|| style::num(scale))
+}
+
+pub(super) fn handler_name(e: EventKind) -> Option<&'static str> {
+    match e {
+        // The runner raises these itself, after collection feedback and
+        // after layout: nothing for the presenter to listen for.
+        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
+        _ => Some(e.name()),
     }
 }
 

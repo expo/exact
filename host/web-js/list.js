@@ -2,8 +2,9 @@
 // Imported only when a plan has a virtualized list; reorder.js installs Arrange previews on demand.
 import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists } from "./navigation.js";
 import { inactive } from "./document.js";
-import { rt as runtime } from './rt-link.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows, Hooks } from "./rt.js";
+import { rt as runtime, probe } from './rt-link.js';
+import { collectionKey, resolveKey, installReveals } from './list-reveal.js';
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { listKeyText as keyText, servedKeyText } from './served-keys.js';
@@ -287,13 +288,6 @@ function keepIdents(v) {
   } catch { journal.push("invalid keepMounted value; unset"); return []; }
   return out;
 }
-function collectionKey(value, unique) {
-  const text = keyText(value);
-  let occurrence = 0, id = text;
-  while (unique.has(id)) id = "d" + ++occurrence + ":" + text;
-  return [id, occurrence];
-}
-
 // ---------------------------------------------------------------- collections
 /** Every mounted collection by its list's view id. */
 const Lists = new Map(), SelectionLists = new Map();
@@ -347,6 +341,7 @@ function reconcileChildren(el, kids, start, limit) {
 }
 
 const Held = new Set(); // collections whose edge waits for their covered route to show (runner/collection.rs `held_edges`)
+const Holding = new Set(); // collections that keep the extent they had until the tree is in place (`hold`)
 class Collection {
   constructor(el, o, own) {
     this.el = el; this.view = viewId(el); this.axis = o.x ? "x" : "y"; this.own = own; this.o = o;
@@ -362,7 +357,8 @@ class Collection {
     this.bootstrap = o.init ?? Math.max(1, Math.min(BOOTSTRAP_ROWS, Math.min(Math.ceil(BOOTSTRAP_ROWS * ESTIMATED / this.est), o.inRow && this.port ? Math.ceil(this.port / this.est) + 1 : Infinity)));
     Object.assign(this, { items: [], idents: [], keys: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
       zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, alignEnd: !o.x && !!read(o.alignEnd), edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
-      kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [] });
+      kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [],
+      held: null });
     this.edges = [o.start, o.end]; this.reach = reachMargin(o.reach);
   }
   syncFixedAX() {
@@ -431,7 +427,7 @@ class Collection {
     // inputs and equal rows do not (mod.rs `rows_answered`, keys by identity, rows by `eq`). Asked only while one is
     // unanswered.
     const answered = this.startAsked && (keysMoved || items.some((item, i) => !eq(item, this.items[i])));
-    const positions = resetMeasurements ? [] : this.changedPositions(items, idents);
+    const positions = resetMeasurements ? [] : this.changedPositions(items, idents), total = this.index.total;
     if (rekeyed) { this.index.replace(idents); this.idents = idents; this.keys = keys; this.dups = dups; }
     anchor = this.endListAnchor(old, anchor, bottom);
     anchor = this.committedAnchor?.(anchor, dropAnchor) ?? anchor;
@@ -466,10 +462,12 @@ class Collection {
     if (this.edges[0] && this.pageBeforeStart(old)) this.startOwed = true;
     // The request's row left the items: it ends now, where the reader is (into_view.rs `cancel_if_row_left`).
     if (this.target && !this.index.pos.has(this.target.key)) this.end("cancelled");
+    const correction = this.correction;
     if (this.portUnknown) this.correction = null; else this.restore(anchor);
     this.startAtEnd();
+    this.hold(total, correction);
     // Build visible rows now and let the controller fill new overscan within its frame budget
-    try { this.realize(false, { limit: 0 }); } finally { this.instant = false; }
+    try { this.realize(false, { limit: 0 }); } catch (e) { this.unhold(); throw e; } finally { this.instant = false; }
     const now = this.snapshot();
     if (!previous || previous !== JSON.stringify(now)) this.revision++;
     // The rows' own effects have written their roots' styles by then.
@@ -504,13 +502,42 @@ class Collection {
     const estimate = isFinite(e) && e > 0 ? e : this.estimate, gap = listGap(this.axis === "x", g);
     if (estimate === this.estimate && gap === this.gap) return;
     if (this.preview) this.endPreview();
-    const anchor = this.anchor();
+    const anchor = this.anchor(), total = this.index.total, correction = this.correction;
     const kept = new Set(estimate === this.estimate ? this.index.h.keys() : this.mounted.map(m => m.position));
     this.index.resize(estimate + gap, gap, kept);
     Object.assign(this, { estimate, gap, est: estimate + gap });
     if (this.portUnknown) this.correction = null; else this.restore(anchor);
+    this.hold(total, correction);
     this.realize(false, { limit: 0 });
     this.revision++;
+  }
+  /** An update or resize that leaves the list a new correction keeps, past its rows, the extent the list had, until
+   * the tree is in place (`releaseHeld`). Rows that leave can make the list end before the port does, and at the next
+   * layout read, whoever makes it (a leaving row's exit or blur handler, another row's effect), the browser would clamp
+   * the port; a write that lengthens the list again before the glue reads the port (rows mounted at their estimate)
+   * would leave that clamp short of the end, where the glue takes it for the reader's scroll and drops or misplaces
+   * the correction. Through the rows' writes it keeps all of `total`, the list's extent before the change, which no
+   * order of removals and arrivals can undercut; once they are in, what they gave up (`emit`). It moves no box before
+   * the list's end, and it goes before the commit's own reads and writes (portals, authored offsets, presence).
+   * `correction`: the list's correction before the change. */
+  hold(total, correction) {
+    if (!this.held && (!this.geometry || this.correction == null || this.correction === correction)) return;
+    if (!this.held) { this.held = Object.assign(this.makeSpacer(), { total }); this.held.el.style.overflowAnchor = "none"; Holding.add(this); }
+    this.sizeHeld(this.held.total);
+    if (!this.held.el.parentNode) this.el.insertBefore(this.held.el, this.fixed?.b ?? null);
+  }
+  sizeHeld(size) {
+    const s = this.held;
+    if (s.size !== size) { s.el.style.setProperty(MAIN[this.axis], num(size) + "px"); s.size = size; }
+  }
+  /** The tree is in place, or the rows' writes gave nothing up: the extent `hold` kept goes. */
+  unhold() {
+    const s = this.held;
+    if (!s) return;
+    Holding.delete(this);
+    this.held = null;
+    s.el.remove();
+    this.children = this.children.filter(k => k !== s.el);
   }
   anchor() { const g = this.geometry; return g && this.index.anchor(this.anchorOffset(g.offset, g.port_main), g.port_main, this.follows()); }
   // ------------------------------------------------ scroll-start: end (start.rs)
@@ -603,7 +630,7 @@ class Collection {
     return m ? m.key : null;
   }
   // ------------------------------------------------ the window (mod.rs realize_window)
-  realize(update, fill) {
+  realize(update, fill, targetKey) {
     if (this.fixed) {
       const g = this.geometry;
       this.fixed.hidden = this.index.len > 0 && (!g || g.port_main <= 0 || this.index.window(g.offset, g.port_main).overscan[1] < this.index.len);
@@ -621,8 +648,8 @@ class Collection {
       const first = this.atEnd ? Math.max(0, this.index.len - this.bootstrap) : this.index.rowAt(this.startOffset) ?? 0;
       ranges = [[first, Math.min(this.index.len, first + this.bootstrap)]];
     }
-    // The rows it keeps mounted are owed wherever the window is (keep.rs).
-    for (const k of this.keepKeys) {
+    // Kept rows and a newly admitted reveal are owed wherever the window is.
+    for (const k of targetKey === undefined ? this.keepKeys : [targetKey, ...this.keepKeys]) {
       const i = this.index.pos.get(k);
       if (i === undefined) continue;
       owed.push([i, i + 1]);
@@ -804,12 +831,19 @@ class Collection {
     if (!usedLead && this.leadSpacer) { this.leadSpacer.el.remove(); this.leadSpacer = null; }
     if (!usedTrail && this.trailSpacer) { this.trailSpacer.el.remove(); this.trailSpacer = null; }
     for (const s of this.spacers.splice(n)) s.el.remove();
-    if (kids.length === this.children.length && kids.every((k, i) => k === this.children[i])) return;
-    // In place, keeping surviving rows stationary (LIS) and leaving `data-exiting` nodes untouched.
-    const el = this.el;
-    const start = this.fixed ? this.fixed.a.nextSibling : (this.slackSpacer ? this.slackSpacer.el.nextSibling : el.firstChild);
-    reconcileChildren(el, kids, start, this.fixed?.b ?? null);
-    this.children = kids;
+    if (this.held) kids.push(this.held.el);
+    if (kids.length !== this.children.length || kids.some((k, i) => k !== this.children[i])) {
+      // In place, keeping surviving rows stationary (LIS) and leaving `data-exiting` nodes untouched.
+      const el = this.el;
+      const start = this.fixed ? this.fixed.a.nextSibling : (this.slackSpacer ? this.slackSpacer.el.nextSibling : el.firstChild);
+      reconcileChildren(el, kids, start, this.fixed?.b ?? null);
+      this.children = kids;
+    }
+    // The rows are in: `hold` keeps what they gave up, so what follows the list stays where it was.
+    if (this.held) {
+      const given = this.held.total - this.index.total;
+      if (given > 0) this.sizeHeld(given); else this.unhold();
+    }
   }
   // ------------------------------------------------ nesting (nest.rs)
   keep(m) {
@@ -956,6 +990,8 @@ class Collection {
     this.followIntoView(fill);
     // A request that waited lands in the report that ends its wait (into_view.rs, mod.rs `feedback`)
     const landing = waited && !!this.target && !this.requestWaits();
+    const why = landing && this.target.inner?.validate();
+    if (why) this.end(why);
     let measurements = f.measurements;
     if (this.axis === "x" && !changedWidth) {
       const first = [];
@@ -982,12 +1018,10 @@ class Collection {
     for (const r of measurements) if (!changedWidth || this.fixedSide(r.view) >= 0) this.measure(byView, r);
     if (this.preview) this.checkPreviewHeight();
     this.restore(anchor);
-    const doneNested = this.settleIntoView(landing);
-    this.realize(false, fill);
-    // Done where the port stands: its inner part begins in the outer row the port shows, as at rest (into_view.rs).
-    if (doneNested) doneNested();
-    // A nested request whose outer part was admitted: the inner list in its row begins the rest (into_view.rs `begin_inner`).
-    if (landing && this.target?.inner) { const inner = this.target.inner; this.target.inner = null; inner(); }
+    const inner = this.settleIntoView(landing) ?? (landing ? this.target?.inner : null);
+    this.realize(false, fill, landing ? this.target?.key : undefined);
+    // The inner part needs the outer row's realized window (into_view.rs `begin_inner`).
+    if (inner) { if (this.target) this.target.inner = null; inner.begin(); }
     this.settleStart();
     const now = this.snapshot();
     now.scrollSequence = previous.scrollSequence;
@@ -1030,19 +1064,7 @@ class Collection {
     return this.edge(fill.velocity ?? 0);
   }
   // ------------------------------------------------ scrollIntoView (into_view.rs)
-  /** A key's row identity here, or why it is refused (LLP 1070.000 §2.2);
-   * the agent types a key as text, which a list keyed by numbers reads as one. */
-  resolve(key) {
-    const exactly = k => {
-      let text; try { text = keyText(k); } catch { return [null, "the key is not a string, number or bool"]; }
-      if (!this.index.pos.has(text)) return [null, `no row keyed ${text} in the list`];
-      if (this.index.pos.has("d1:" + text)) return [null, `the list holds ${text} more than once`];
-      return [text];
-    };
-    if (typeof key === "string" && key.trim() !== "" && isFinite(Number(key))) { const r = exactly(Number(key)); if (r[0]) return r; }
-    if (key === "true" || key === "false") { const r = exactly(key === "true"); if (r[0]) return r; }
-    return exactly(key);
-  }
+  resolve(key) { return resolveKey(key, this.index.pos); }
   /** Insets from the row wrapper to its border box, expanded by scroll margins. */
   margins(p) {
     const m = this.mounted.find(m => m.position === p), root = m?.wrapper.firstElementChild;
@@ -1099,7 +1121,7 @@ class Collection {
     if (g) { g.offset = offset; this.correction = { scrollSequence: g.scroll_sequence, offset, smooth }; }
     else { this.startOffset = Math.max(0, offset); this.correction = { scrollSequence: 0, offset }; }
     this.target.moved = true;
-    this.realize(false, {});
+    this.realize(false, {}, key);
     this.revision++;
   }
   // One that ends while the host animates leaves the port where the host stops it, which only its next report says.
@@ -1264,7 +1286,7 @@ export function vl(el, subject, key, row, o) {
   }
   el.$n = null;
   el.$jump = (name, at) => { if (el[name] !== at) (jumps ??= []).push([c.view, at, name]); };
-  onEnd(() => { Lists.delete(c.view); SelectionLists.delete(el); });
+  onEnd(() => { c.unhold(); Lists.delete(c.view); SelectionLists.delete(el); });
   let first = true, previousInputs;
   if (o.follow) effect(() => { c.followEnd = !!o.follow(); });
   if (typeof o.alignEnd === "function") effect(() => { c.alignEnd = !o.x && !!o.alignEnd(); if (!first) untracked(() => syncSlack(c)); });
@@ -1334,46 +1356,17 @@ let jumps = null;
 const listGap = (row, g) => row && typeof g === "number" && isFinite(g) && g > 0 ? g : 0;
 /** An option the emitter writes as a function where it is computed and a value where it is literal. */
 const read = v => typeof v === "function" ? v() : v;
-const ALIGN = ["start", "center", "end", "nearest"];
-const Refused = [];
-/** The command (`scrollIntoView("id", key, block=, inline=, behavior=,
- * row=)`) and the agent's `tap <list> into <key>` (`view`), as the runner's
- * `scroll_into_view` (runner/src/runner/into_view.rs). */
-function intoView(list, key, block, inline, row, view, offset, smooth) {
-  // A refusal, journaled as the runner's is: the status `state` shows for it
-  const refusal = why => { journal.push(`scrollIntoView ${list} refused: ${why}`); return "refused: " + why; };
-  const refuse = (why, status = refusal(why)) => { Refused.push({ list, status }); if (Refused.length > 8) Refused.shift(); };
-  if (offset != null && (typeof offset !== "number" || !Number.isFinite(offset))) return refuse("offset must be a finite number of CSS pixels");
-  for (const a of [block, inline]) if (!ALIGN.includes(a)) return refuse(`no alignment ${a}`);
-  const begin = (c, k, within = offset, fail = refuse) => { const [text, why] = c.resolve(k); if (!text) return fail(why); c.intoView(text, c.axis === "y" ? block : inline, within, smooth); return true; };
-  if (view != null) { const c = Lists.get(view); if (!c) return refuse(`view ${view} is not a mounted virtualized list`); begin(c, key); }
-  else if (row == null) { const c = [...Lists.values()].find(c => !c.up && c.el.id === list); if (!c) return refuse(`no virtualized list has id ${list}`); begin(c, key); }
-  else {
-    const outer = [...Lists.values()].find(c => !c.up && c.resolve(row)[0]);
-    if (!outer) { let t = ""; try { t = keyText(row); } catch {} return refuse(`no virtualized list holds a row keyed ${t}`); }
-    if (!begin(outer, row, null)) return;
-    // The inner part, in the outer row: now, or when the outer row lands if the outer list waits for the reader's
-    // scroll (LLP 1070.000 §2.6).
-    const rest = (fail = refuse) => {
-      const m = outer.mounted.find(m => m.key === outer.resolve(row)[0]);
-      if (!m) return fail("the outer row did not mount");
-      const c = m.inner.find(c => c.el.id === list);
-      if (!c) return fail(`the row holds no list with id ${list}`);
-      return begin(c, key, offset, fail);
-    };
-    // What the command refuses for the inner part ends the request, at rest as when the outer list admits it after a
-    // wait; the outer row stays in view.
-    const fail = why => { const refused = refusal(why); refuse(why, refused); if (outer.target) outer.end(refused); };
-    if (outer.requestWaits()) outer.target.inner = () => rest(fail);
-    else if (!rest(fail)) return;
-  }
-  settled();
+const reveals = installReveals(Lists);
+/** The tree is in place (rt.js `settled`), or a list updated since is about to publish: what each list kept through its
+ * update goes (`hold`), the glue reading the ports either side, before anything else reads layout. */
+function releaseHeld(abort) {
+  if (!Holding.size) return;
+  const held = [...Holding], go = () => { for (const c of held) c.unhold(); };
+  if (!abort && Controller) Controller.releasing(held.map(c => c.view), go); else go();
 }
-const element = Hosts.scrollIntoView; // an element's, by id: four arguments, the row form's seven (rt.js)
-Hosts.scrollIntoView = (...a) => a.length !== 7 ? element(...a) : intoView(a[0], a[1], a[2] ?? "start", a[3] ?? "nearest", a[5], null, a[6], a[4] === "smooth");
-/** `state.scrollIntoView`: each list's latest request, then refusals. */
-const intoViewState = () => [...[...Lists.values()].filter(c => c.status).map(c => ({ list: c.view, key: c.status[0], status: c.status[1] })), ...Refused];
+Hooks.treeInPlace = releaseHeld;
 function publish() {
+  releaseHeld();
   // As the web host sends `collections`: only when a snapshot changed.
   for (const c of Lists.values()) c.syncFixedAX();
   const snapshots = [...Lists.values()].sort((a, b) => a.view - b.view).map(c => c.snapshot());
@@ -1430,7 +1423,7 @@ export function load() {
   runtime.collectionScrollPending = () => Controller?.scrollPending() ?? false;
   inflight.n++;
   loadOnce(loads, "Loading", () => new Promise(r => requestAnimationFrame(() => r())).then(() => Promise.all([import("./collection-glue.js"), import("./list-selection.js"), import("./list-text.js")])).then(([{ collectionController }, , { listText, useRuntime }]) => {
-    useRuntime({ scope, end, untracked });
+    useRuntime({ scope, end, untracked, probe: !globalThis.__exactProduction ? probe : undefined, EvaluationTrap: globalThis.__exactCommitTraps !== false ? EvaluationTrap : null });
     Controller = collectionController({ root: document.getElementById("exact-root"), views: Views, report, agent: clock.agent, settled() {} });
     Selection = globalThis.exact.installListSelection({ root: document.getElementById("exact-root"), lists: SelectionLists,
       rowKey: el => el.$listItemKey ?? null,
@@ -1441,15 +1434,13 @@ export function load() {
     Selection.after();
   }), e => console.error("exact: collections:", e)).finally(() => inflight.n--);
   (globalThis.exact ??= {}).lists = { settle: () => Controller?.settle(), pending: () => loads.Loading, fireOwedScrolls: async () => await Controller?.fireOwedScrolls() ?? { fired: false, owed: 0 }, owedScrolls: () => Controller?.owedScrolls() ?? 0, scrollsFired: () => Controller?.scrollsFired() ?? 0,
-    into: (view, key, block = "start", inline = "nearest") => {
-      for (const a of [block, inline]) if (!ALIGN.includes(a)) throw Object.assign(new Error(`no alignment ${a}: start, center, end or nearest`), { malformed: true });
-      return intoView(`#${view}`, key, block, inline, null, view);
-    }, intoView: intoViewState,
+    ...reveals,
     // Arrange's preview, installed by reorder.js (the motion piece's chunk).
     internals: { Collection, SizeIndex, Lists, Views, viewId, noise, find, minEpoch, settled, controller: () => Controller } };
 }
 // A report from the browser half (runner/collection.rs `collection_feedback_filled`).
 function report(bytes, f, fill) {
+  if (runtime.poisoned()) return false;
   f = { ...f, revision: Number(f.revision), scroll_sequence: Number(f.scroll_sequence), focus_view: f.focus_view ?? null, interaction_view: f.interaction_view ?? null };
   fill = { velocity: fill?.velocity ?? 0, limit: Number.isInteger(fill?.limit) ? fill.limit : null, ancestorMoving: !!fill?.ancestorMoving,
     scrolling: !!fill?.scrolling, gesture: !!fill?.gesture, animating: !!fill?.animating, viewOffset: fill?.viewOffset };
@@ -1465,7 +1456,9 @@ function report(bytes, f, fill) {
   const cats = [f.focus_view != null, f.interaction_view != null];
   if (cats[0] || cats[1]) for (const o of Lists.values()) if (o !== c && !o.contains(c)) o.releasePins(cats);
   c.viewOffset = fill?.viewOffset ?? f.offset;
-  const [, edge] = c.feedback(f, byView, fill);
+  let edge;
+  try { [, edge] = c.feedback(f, byView, fill); }
+  catch (e) { poison(e); return false; }
   c.revealAt(c.viewOffset, c.geometry.port_main);
   settled();
   if (edge) edges(c, edge);

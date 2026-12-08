@@ -429,14 +429,15 @@ function keptDetents(said) {
   return kept;
 }
 export function selectedDetent(route) {
-  const said = route.getAttribute("data-navigationdetent") ?? "";
+  const sizing = route.getAttribute("data-navigationsizing") ?? "";
+  const said = sizing === "fitted" ? "fit-content" : (route.getAttribute("data-navigationdetent") ?? "");
   let chosen = sheetDetents.get(route);
-  if (chosen?.said !== said) {
+  if (chosen?.said !== said || chosen?.sizing !== sizing) {
     const kept = keptDetents(said), initial = route.getAttribute("data-navigationinitialdetent");
     const { kind = "large", height = 100, word } = kept.find((d) => d.word === initial) ?? kept[0] ?? {};
     const css = kind === "share" ? `calc(${TALLEST} * ${word === "medium" ? ".5" : height / 100})` : kind === "points" ? `${height}px` : "";
     const kindAttr = kind === "content" ? "fit-content" : kept.length > 1 && kept.at(-1)?.kind === "content" && css ? "fit-capped" : css ? "height" : null;
-    sheetDetents.set(route, chosen = { said, canGrow: word !== kept.at(-1)?.word, kind: kindAttr, css });
+    sheetDetents.set(route, chosen = { said, sizing, canGrow: word !== kept.at(-1)?.word, kind: kindAttr, css });
   }
   return chosen;
 }
@@ -484,8 +485,8 @@ export function watchSheetDismiss(root, api) {
     const rootBack = api.backControl(nav, modal);
     // The covered modal itself is projection-inert while a pushed child is on top; only an inert ancestor inside it is the author's.
     if (rootBack && (rootBack.matches(":disabled") || modal.contains(api.inertAncestor(rootBack)?.parentElement ?? null))) return;
-    const belowUrl = api.beneathUrl(routes[at - 1]);
-    if (belowUrl && api.navigate(belowUrl) !== false) return;
+    const below = api.beneath(routes[at - 1], modal);
+    if (below && api.navigate(...below) !== false) return;
     for (let steps = routes.length; steps > 0; steps--) {
       const cur = api.selectedRoute(nav), curRoutes = api.routesOf(nav);
       if (!cur || api.sheetAt(curRoutes, curRoutes.indexOf(cur)) < 0 || !curRoutes.includes(modal)) break;

@@ -1,23 +1,15 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
+import { notifySettle } from './held.js';
 import { sendRequest } from './request-send.js';
+import { rt as Link } from './rt-link.js';
 import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
-import {
-  conforms,
-  eq,
-  equal,
-  unchangedArguments,
-  failureCode,
-  failureReason,
-  loneSurrogate,
-  Refusal,
-  Failed,
-  checkArguments,
-  finiteArguments,
-} from './shape.js';
+import { conforms, eq, equal, unchangedArguments, failureCode, failureReason, loneSurrogate, Refusal, Failed, checkArguments, finiteArguments } from './shape.js';
 import * as Ov from './overlay.js';
 import {
-  sig,
+  node,
+  read,
+  sampleInitializer,
   memo,
   write,
   onEnd,
@@ -25,6 +17,10 @@ import {
   recommit,
   deferForReplacement,
   say,
+  journal,
+  alert,
+  alertResource,
+  CommitAlerted,
   W,
   R,
   data,
@@ -38,15 +34,17 @@ import {
   Writes,
   Refused,
   Restoring,
+  Poisoned,
   unasked,
   stood,
   Sched,
-  Origin,
-  Invocation,
 } from './rt.js';
+import { clock, armedAt, drive, timerExecution, useMutations, Origin, Invocation } from './clock.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
+import { Sh } from './pieces.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
+const CALL_ID = Symbol.for('exact.call-id');
 const plainRead = req => typeof req?.url === 'string' && !req.stream && !req.socket && req.listen == null && !req.longPoll &&
   req.storage === undefined && !req.canvas && (!req.http || req.http === 'ordered' || req.http === 'ordered held');
 /** A source change during an ordinary request waits for its reply. Several changes
@@ -61,7 +59,7 @@ export function sourceChanged(r, topic) {
   t.again = { ...t.again, refresh: true };
 }
 
-let ResourceIndex = 0;
+let ResourceIndex = 0, MutationIndex = 0;
 export let Ticket = 0;
 export const ticket = () => Ticket,
   nextTicket = () => ++Ticket;
@@ -83,7 +81,7 @@ const again = t => {
         Origin.as(followCause, () => recommit(() => {
           if (refresh) R(r);
           else {
-            r.failed = r.code = r.reason = r.error = undefined;
+            r.failed = r.code = r.reason = r.error = r.overrun = undefined;
             r.revise();
           }
         }, `follow-up ${r.name}`, r));
@@ -98,16 +96,46 @@ const again = t => {
     }
   },
   openEnded = t => !!(t.stream || t.req?.stream || t.req?.longPoll || t.call?.held > 0),
-  reads = r => r.store || !!r.ticket?.call?.seen?.read,
-  // A store write outside a commit asks every store reader again (one whose answer has read the store so far, landed
-  // or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in flight once its
-  // reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose request may never
-  // land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too, the cause of the
-  // app's own write (null for one with no cause, as another tab's), since its next ask reads what was written (the
-  // runner's `note_kept`).
-  lateReaders = (wrote = null) => {
+  callOf = t => t?.madeBy ?? t?.call ?? null,
+  hasMatchingRead = (r, match) => {
+    const c = callOf(r.ticket);
+    if (r.storeReads === true || (r.store && r.storeReads == null) || (c?.seen?.read && !c?.reads)) return match(null);
+    for (const set of [r.storeReads, c?.reads]) if (set instanceof Set) for (const n of set) if (match(n)) return true;
+    return false;
+  },
+  noteReads = (r, read, names) => {
+    r.storeRev = Store.rev;
+    if (read) r.store = true;
+    if (r.storeReads === true) return;
+    if (names) {
+      if (!(r.storeReads instanceof Set)) r.storeReads = new Set();
+      for (const n of names) r.storeReads.add(n);
+    } else if (read) r.storeReads = true;
+    else r.storeReads ??= new Set();
+  },
+  readsWritten = (r, names) => {
+    const own = callOf(r.ticket),
+      same = n => {
+        const w = names.get(n);
+        if (!w) return false;
+        return r.ticket ? w === own : r.lastCall === w && (Store.changedAt.get(n) ?? 0) <= r.storeRev;
+      },
+      other = n => names.has(n) && !same(n);
+    return hasMatchingRead(r, n => (n === null ? [...names.keys()].some(other) : other(n)));
+  },
+  storeStale = (r, changed) => {
+    const since = r.storeRev, moved = n => changed.has(n) && (Store.changedAt.get(n) ?? 0) > since;
+    return Store.rev > since && changed.size > 0 && hasMatchingRead(r, n => (n === null ? [...changed].some(moved) : moved(n)));
+  },
+  // A store write outside a commit asks only readers of the written secrets (one whose answer has read a written name
+  // so far, landed or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in
+  // flight once its reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose
+  // request may never land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too,
+  // the cause of the app's own write (null for one with no cause, as another tab's), since its next ask reads what was
+  // written (the runner's `note_kept`).
+  lateReaders = (names, wrote = null) => {
     for (const r of Resources) {
-      if (!reads(r)) continue;
+      if (!readsWritten(r, names)) continue;
       const t = r.ticket;
       if (t && !openEnded(t)) {
         t.again = { ...t.again, refresh: true };
@@ -123,12 +151,27 @@ const again = t => {
       }
     }
   },
-  // An idle reader is asked under the commit's cause; a commit with none (another tab's write) asks it under its last
-  // ask's.
-  lateIdle = () => {
-    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r);
+  flushLate = (names, cause, what) => {
+    lateReaders(names, cause?.none ? null : cause);
+    const run = () => recommit(() => { for (const r of Resources) if (readsWritten(r, names) && (!r.ticket || openEnded(r.ticket))) R(r); }, what);
+    cause ? Origin.as(cause, run) : Origin.asNone(run);
   };
-export { lateReaders, lateIdle };
+let lateStoreCause = null, lateStoreNames = null;
+const notifyStoreWrite = (k, wrote, writer) => {
+  const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
+  const owed = lateStoreCause;
+  lateStoreCause = Origin.join(owed, cause);
+  lateStoreNames ??= new Map();
+  lateStoreNames.set(k, lateStoreNames.has(k) && lateStoreNames.get(k) !== writer ? null : writer);
+  if (owed) return;
+  queueMicrotask(() => {
+    const cause = lateStoreCause, names = lateStoreNames;
+    lateStoreCause = lateStoreNames = null;
+    Store.persist();
+    flushLate(names, cause, 'a store write outside a commit');
+  });
+};
+const notifyPeerStore = k => flushLate(new Map([[k, null]]), null, "another tab's store write");
 function sameBytes(a, b) {
   if (a === b) return true;
   if (!a || !b || a.byteLength !== b.byteLength) return false;
@@ -141,6 +184,8 @@ const sameReq = (a, b) =>
   b &&
   !a.canvas &&
   !b.canvas &&
+  !a.surface &&
+  !b.surface &&
   a.scope === b.scope &&
   a.storage === b.storage &&
   a.method === b.method &&
@@ -149,14 +194,99 @@ const sameReq = (a, b) =>
   (!(plainRead(a) && plainRead(b)) || sameBytes(a.raw, b.raw)) &&
   JSON.stringify(a.headers) === JSON.stringify(b.headers) &&
   a.http === b.http &&
+  a.timeoutMs === b.timeoutMs &&
+  a.idleTimeoutMs === b.idleTimeoutMs &&
+  !!a.keepalive === !!b.keepalive &&
   a.cache === b.cache &&
   JSON.stringify(a.longPoll) === JSON.stringify(b.longPoll);
+function renderInputs(inputs, owner) {
+  const seen = new Set([owner]), nodes = [...inputs];
+  let pending = false, fact = false, unresolved = false;
+  while (nodes.length) {
+    const node = nodes.pop();
+    if (seen.has(node) || node.gone) continue;
+    seen.add(node);
+    const r = node.resource, t = r?.ticket;
+    unresolved ||= !!(r?.failed || t?.refused || t?.call?.refused);
+    pending ||= !!(t || r?.stale);
+    fact ||= !!(r?.fact || t?.fact || t?.call?.fact);
+    if (node.initializer) {
+      fact ||= node.initializer.fact;
+      for (const input of node.initializer.inputs) nodes.push(input);
+    }
+    for (const input of node.src) nodes.push(input);
+  }
+  return { pending, fact, unresolved };
+}
+// A request with effects can use only settled inputs during a render.
+export function renderHttp(owner, ownFact) {
+  if (ownFact) return 'device facts';
+  const node = owner?.node, inputs = [...(node?.src ?? [])];
+  for (let scope = node?.up; scope; scope = scope.up) {
+    if (scope.renderInputs) inputs.push(...scope.renderInputs);
+  }
+  const { pending, fact, unresolved } = renderInputs(inputs, node);
+  return unresolved ? 'unresolved inputs' : pending ? false : fact ? 'device facts' : true;
+}
+
+function slot(n, t, name) {
+  n.t = t;
+  n.name = name;
+  const get = () => read(n);
+  get.n = n;
+  return get;
+}
+
+function check(v, t) {
+  if (t && !conforms(v, t)) throw new Error(`a slot's initial value does not conform to its type: ${v}`);
+}
+
+export function sig(v, t, name) {
+  check(v, t);
+  return slot(node(null, v), t, name);
+}
+
+function initialValue(init) {
+  const [value, inputs] = sampleInitializer(init);
+  const { pending, fact, unresolved } = renderInputs(inputs);
+  // The slot keeps the fact it read even if its source later answers with
+  // a device-independent value. Unsettled inputs still need to resolve.
+  return [value, pending || unresolved ? { fact, inputs } : fact ? { fact, inputs: [] } : undefined];
+}
+
+export function state(init, t, name) {
+  if (!globalThis.__exactRender) return sig(init(), t, name);
+  const [value, initializer] = initialValue(init);
+  const get = sig(value, t, name);
+  if (initializer) get.n.initializer = initializer;
+  return get;
+}
+
+// A child's state used outside every region starts after its inputs exist
+// (LLP 1017 P4c), during the boot commit.
+const Late = [];
+export function late(init, t, name) {
+  const n = node(null, undefined);
+  Late.push([n, init]);
+  return slot(n, t, name);
+}
+
+export function startLate() {
+  for (const [n, init] of Late) {
+    const initialized = globalThis.__exactRender ? initialValue(init) : null;
+    const value = initialized ? initialized[0] : init();
+    check(value, n.t);
+    if (initialized) n.initializer = initialized[1];
+    write(n, value);
+  }
+}
+
 const send = (t, land) => {
   if (globalThis.__exactRender && !globalThis.__exactProduction && t.r && /^https?:/.test(t.req?.url)) (t.r.renderUrls ??= new Set()).add(t.req.url);
   return sendRequest(t, land, Out, data, inflight, say);
 };
 
-function ask(source, args, name, mutation, forced, owner = mutation) {
+function ask(source, args, name, mutation, forced, owner = mutation, send) {
   checkArguments(name, args);
   if (mutation) {
     mutation.requests++;
@@ -176,8 +306,8 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   let a;
   try {
     a = data.reserved?.[source]
-      ? (v => (v?.then ? v : { v }))(data.reserved[source](source, args, name, forced))
-      : data.answer(source, args, Store, name, !!mutation, forced, owner);
+      ? (v => (v?.then ? v : { v }))(data.reserved[source](source, args, name, forced, owner))
+      : data.answer(source, args, Store, name, !!mutation, forced, owner, send);
   } catch (e) {
     // what a resource's source sent before it threw goes if the commit stands (ts-data.js)
     Out.push(...(data.thrown?.() ?? []));
@@ -254,8 +384,8 @@ function reply(t, name, source, held, f, next, gone) {
     // why, on the line a test failure quotes (sb4 farm wave 6, E3: a mutation's refused reply named nowhere); a
     // development page's console too (LLP 1142 D4)
     const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${Refused?.message ?? Refused}`;
-    say(failed);
-    if (DEVELOPMENT_STORE) console.error(`exact: ${failed}`);
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !CommitAlerted) alert(failed);
+    else say(failed);
     gone(Refused.message, Refused.code, Refused.reason, o.ask?.args);
     recommit(() => {
       if (t.r) again(t);
@@ -291,9 +421,10 @@ export function res(
   carried = false,
   kept = keptAnswer(name, source, type),
 ) {
-  const ver = sig(0),
+  const fault = kept?.[5],
+    ver = sig(0),
     pend = sig(false),
-    fail = sig(null),
+    fail = sig(fault?.fail ?? null),
     // `current(x)` (LLP 1161.001), its own signal: an answer equal to the placeholder changes no value
     cur = sig(false);
   if (kept) [initialArgs, initial] = kept;
@@ -307,7 +438,7 @@ export function res(
     settled: initialArgs,
     pending: pend,
     baked: kept
-      ? READER.has(source) || checkpoint().revalidate || kept[2] || (kept[3] && Store.map.size > 0)
+      ? (fault ? kept[2] : !kept[6] && (READER.has(source) || checkpoint().revalidate || kept[2] || (kept[3] && Store.map.size > 0)))
       : !carried && (initialArgs !== undefined || initial !== undefined),
     // What it shows until it takes an answer: the page's (LLP 1048.000 D6), a build-time one whatever arguments the bake
     // names (a store reader's names none), or neither (a placeholder, a carried value); `stale`: asked again at launch,
@@ -315,14 +446,20 @@ export function res(
     stand: kept ? 'page' : !carried && initial !== undefined ? 'build' : null,
     stale: false,
     ticket: null,
+    lastCall: null,
     forced: false,
     rev: false,
     store: !!kept?.[3],
+    storeReads: null,
+    storeRev: Store.rev,
     origin: 0,
     marks: [],
     context: args.context ?? 0,
+    ...(fault && { fault: true, placeholder: fault.placeholder, asleep: fault.asleep, slept: fault.slept }),
+    ...(fault?.fail && { failed: fault.fail[0], code: fault.fail[1], error: fault.fail[2], reason: fault.fail[3], overrun: !!fault.fail[4] }),
   };
   Inspections.track(r, !kept && !carried, () => pend.n.v);
+  let givingUpAlerted = false;
   const flag = (s, v, undo) => {
       if (!eq(s.n.v, v)) {
         undo?.push([s.n, s.n.v]);
@@ -330,6 +467,7 @@ export function res(
       }
     },
     release = () => {
+      r.lastCall = null;
       if (r.ticket) {
         Invocation.letGo(r.ticket);
         say(`forget ticket ${r.ticket.id} (${name})`);
@@ -342,22 +480,28 @@ export function res(
       r.error = error;
       r.code = code;
       r.reason = reason;
+      r.overrun = false;
       flag(fail, failure());
       release();
-      say(`resource ${name} failed: ${error}`);
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
+      else say(`resource ${name} failed: ${error}`);
       Inspections.fail(r);
       return r.value;
     },
     // `fail` holds the message too: a `failure(x)` reader is asked again when only it changes
-    failure = () => (r.failed ? [r.failed, r.code ?? 'error', r.error ?? 'it failed', r.reason ?? ''] : null);
+    failure = () => (r.failed ? [r.failed, r.code ?? 'error', r.error ?? 'it failed', r.reason ?? '', !!r.overrun] : null);
   const hold = () => {
-    if (r.value !== undefined) return;
-    // a placeholder until an answer lands: what time-to-interactive waits for (marks.js)
-    r.placeholder = true;
-    const v = typeof ph === 'function' ? ph() : ph;
-    if (v === undefined) throw new Failed(`${name} answers later and has nothing to show; give it an \`else\``);
-    r.value = v;
-    Inspections.placeholder(r);
+    if (r.value === undefined) {
+      // a placeholder until an answer lands: what time-to-interactive waits for (marks.js)
+      r.placeholder = true;
+      const v = typeof ph === 'function' ? ph() : ph;
+      if (v === undefined) throw new Failed(`${name} answers later and has nothing to show; give it an \`else\``);
+      r.value = v;
+      Inspections.placeholder(r);
+    } else if (r.placeholder && r.stand !== 'build' && typeof ph === 'function') {
+      const v = ph();
+      if (v !== undefined) r.value = v;
+    }
   };
   // `id`: the call arguments, `with` aside (`current`, LLP 1161.001); `asleep`: a closed `when`, the value kept (but a
   // build-time one never shown, D4) and no answer, a request let go but an upload's (LLP 1161.002 D2)
@@ -372,13 +516,14 @@ export function res(
         r.stand = null;
       }
       r.landing = null;
+      r.lastCall = null;
       r.deferred = null;
       r.asleep = r.slept = true;
       r.forced = r.rev = r.reconciling = r.launch = false;
       if (!r.ticket?.upload) release();
       if (r.failed) {
         r.failed = null;
-        r.error = r.code = r.reason = undefined;
+        r.error = r.code = r.reason = r.overrun = undefined;
       }
       flag(fail, failure());
       hold();
@@ -429,8 +574,11 @@ export function res(
         r,
         t,
         (p, o, a = o.ask?.args ?? t.args) => {
-          if (t.call?.seen?.read || p.store) r.store = t.read = true;
-          if (t.call?.clockRead || p.clock) r.clock = true;
+          const c = o.ask?.call ?? callOf(t);
+          if (c?.seen?.read || p.store) t.read = true;
+          t.fact ||= !!p.fact;
+          noteReads(r, !!(c?.seen?.read || p.store), c?.reads ?? p.reads);
+          if (c?.clockRead || p.clock) r.clock = true;
           if (p.req) {
             // A request its reply asks for is the same answer's, asked by the same origin.
             const req = { ...p.req, forced: t.forced, origin: t.req?.origin };
@@ -447,6 +595,8 @@ export function res(
                 r,
                 origin: t.origin,
                 generation: t.generation,
+                fact: t.fact,
+                replayUnsafe: t.replayUnsafe,
               };
               r.ticket = n;
               send(n, land(n));
@@ -462,10 +612,15 @@ export function res(
           const stood = r.stale && r.stand && [eq(p.v, r.value), r.stand];
           const ask = o.ask;
           take(p.v, a, t.origin, ask ? ask.generation : t.generation, ask?.call ?? t.madeBy);
+          r.fact = t.fact || !!c?.fact;
+          r.replayUnsafe = t.replayUnsafe || !!c?.replayUnsafe;
           if (stood) revalidated(name, ...stood);
           r.failed = null;
-          r.error = r.code = r.reason = undefined;
-          if (!o.more) r.ticket = null;
+          r.error = r.code = r.reason = r.overrun = undefined;
+          if (!o.more) {
+            r.lastCall = c;
+            r.ticket = null;
+          }
           again(t);
           // an upload is pending until its reply
           W(pend, !!(o.more && t.upload));
@@ -474,13 +629,17 @@ export function res(
         },
         'it keeps its last value',
         (error, code, reason, a = t.args) => {
-          if (t.call?.seen?.read || t.read || data.threwRead?.()) r.store = true;
-          if (t.call?.clockRead || data.threwClock?.()) r.clock = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.(), c = callOf(t);
+          noteReads(r, !!(c?.seen?.read || t.read || threwRead), c?.reads ?? (t.read ? null : threwNames));
+          if (c?.clockRead || data.threwClock?.()) r.clock = true;
+          r.lastCall = c;
+          r.replayUnsafe = t.replayUnsafe || !!c?.replayUnsafe;
           r.ticket = null;
           r.failed = a;
           r.error = error;
           r.code = code;
           r.reason = reason;
+          r.overrun = false;
           write(pend.n, false);
           write(fail.n, failure());
           Inspections.fail(r);
@@ -503,7 +662,7 @@ export function res(
         const a = (r.asked = args());
         // A refused commit's settle asks nothing, and the next commit reads this again; one waiting for its source is
         // asked as the source becomes ready (`data.ready`).
-        if (Restoring && !r.waiting) unasked(m.n);
+        if (Restoring && (!r.waiting || Refused?.deferBoot)) unasked(m.n);
         // Hold the landed value during its own reply commit and outside commits
         // (while the tree flushes); a later commit must still evaluate new arguments
         // so refusals roll back immediately.
@@ -526,10 +685,13 @@ export function res(
         // but not an upload's. `fail` follows.
         if (r.failed && ((forced && !mk?.failed) || !unchangedArguments(a, r.failed))) {
           r.failed = null;
-          r.error = r.code = r.reason = undefined;
+          r.error = r.code = r.reason = r.overrun = undefined;
         }
         flag(fail, failure());
-        if (r.failed) return r.value;
+        if (r.failed) {
+          if (r.placeholder) hold();
+          return r.value;
+        }
         try {
           checkArguments(name, a);
         } catch (e) {
@@ -560,13 +722,17 @@ export function res(
             if (root && r.stand === 'build') flag(pend, false);
             return r.value;
           }
-          if (r.ticket && equal(a, r.ticket.args)) return r.value;
+          if (r.ticket && equal(a, r.ticket.args)) {
+            if (r.placeholder) hold();
+            return r.value;
+          }
         }
         // A later commit that asks the resource again supersedes any deferred
         // follow-up while preserving an owed forced refresh policy and cause.
         const pendingRefresh = !!r.landing?.refresh;
         const pendingCause = r.landing?.cause;
         r.landing = null;
+        r.lastCall = null;
         let ans;
         Inspections.begin(r);
         // the launch's own ask is sent as an ordinary one (LLP 1162.000 D1; `Runner::launch` in the runner)
@@ -591,17 +757,19 @@ export function res(
           Out.push(...(ans?.effects ?? []));
         } catch (e) {
           // a failed ask watched what it read, the shown answer's topics kept
-          if (data.threwRead?.()) r.store = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.();
+          noteReads(r, threwRead, threwNames);
           if (data.threwClock?.()) r.clock = true;
           for (const t of data.threwWatches?.() ?? []) (r.watches ??= new Set()).add(t);
           if (e instanceof Refusal && !(reconciling && e instanceof Failed)) throw e;
-          if (e.refuse && !reconciling) throw new Failed(`resource ${name}: ${e.message}`);
-          if (globalThis.__exactRender || e?.sourceFault) hold();
+          if (e.refuse && !reconciling && !r.deferred) throw new Failed(`resource ${name}: ${e.message}`);
+          if (globalThis.__exactRender || e?.sourceFault || r.placeholder) hold();
           // its newest ask failed: an older one in flight is let go
+          r.deferred = null;
           return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
         }
         // a fresh answer's topics replace the last's (LLP 1016.002 D2), a later turn's joining them
-        if (ans && ans.store) r.store = true;
+        if (ans) noteReads(r, !!ans.store, ans.reads ?? callOf(ans)?.reads);
         if (ans && ans.clock) r.clock = true;
         r.watches = ans?.watches;
         if (ans && 'v' in ans) {
@@ -610,6 +778,8 @@ export function res(
           const stood = r.stale && r.stand && [eq(ans.v, r.value), r.stand];
           try {
             take(ans.v, a, Ov.tick(), undefined, ans.madeBy);
+            r.fact = !!(ans.fact || ans.madeBy?.fact);
+            r.replayUnsafe = !!ans.madeBy?.replayUnsafe;
           } catch (e) {
             // outside its shape it fails as a reply does, keeping what it showed (runner `shaped_answer`); with
             // nothing to show, the shape refusal refuses the commit
@@ -654,7 +824,10 @@ export function res(
             };
           }
           r.ticket.args = a;
+          t.fact ||= !!ans.fact;
+          if (ans.req && r.ticket.req && CALL_ID in ans.req) r.ticket.req[CALL_ID] = ans.req[CALL_ID];
           r.ticket.generation = r.inspection?.request;
+          if (r.placeholder) hold();
           return data.uploads.kept(r, a, ans);
         }
         if (ans && (ans.req || ans.promise || ans.stream)) {
@@ -677,6 +850,7 @@ export function res(
             r,
             origin: Ov.tick(),
             generation: r.inspection?.request,
+            fact: !!ans.fact,
           };
           if (t.call) t.call.ticket = t;
           r.askCause = Origin.unowned(cause);
@@ -705,8 +879,12 @@ export function res(
         }
         const shown = (baked || (root && r.stand === 'build')) && eq(a, r.settled);
         r.launch = !forced && waited !== false;
-        if (!shown) hold();
-        flag(pend, !shown);
+        if (!shown) {
+          try { hold(); }
+          catch (e) { if (booting() && data.deferBoot && e instanceof Failed) e.deferBoot = true; throw e; }
+        }
+        // a source rule's row whose ask its render left outstanding stays pending, as rendered (`seed_page_row`)
+        flag(pend, !shown || (baked && !!r.fault));
         // a build-time answer stands in for any arguments until the source answers, as the runner's `stale`
         if (r.stand === 'build') r.stale = true;
         stands();
@@ -716,6 +894,8 @@ export function res(
           r.waiting = true;
           data.ready(() => {
             r.waiting = false;
+            if (globalThis.__exactRender) notifySettle();
+            if (!r.deferred) return;
             const readyCause = r.deferred?.[0] ?? r.askCause ?? Origin.person();
             r.forced = r.reconciling = true;
             r.baked ||= shown;
@@ -777,6 +957,14 @@ export function res(
       r.deferred,
       r.ticket?.cause,
       r.ticket?.madeBy,
+      r.ticket?.req?.[CALL_ID],
+      r.storeReads instanceof Set ? new Set(r.storeReads) : r.storeReads,
+      r.storeRev,
+      r.lastCall,
+      r.fact,
+      r.ticket?.fact,
+      r.ticket?.replayUnsafe,
+      r.overrun,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -786,8 +974,16 @@ export function res(
         r.ticket.generation = x[16];
         if (x[31]) r.ticket.cause = x[31];
         r.ticket.madeBy = x[32];
+        r.ticket.fact = x[38];
+        r.ticket.replayUnsafe = x[39];
+        if (r.ticket.req && x[33] !== undefined) r.ticket.req[CALL_ID] = x[33];
+        else if (r.ticket.req) delete r.ticket.req[CALL_ID];
       }
       r.store = x[4];
+      r.storeReads = x[34];
+      r.storeRev = x[35];
+      r.lastCall = x[36];
+      r.fact = x[37];
       r.failed = x[5];
       r.baked = x[6];
       r.error = x[7];
@@ -811,6 +1007,7 @@ export function res(
       r.asked = x[28];
       r.landing = x[29];
       r.deferred = x[30];
+      r.overrun = x[40];
       write(pend.n, x[19]);
       // and what it shows is read again, from what was put back
       write(ver.n, ver.n.v + 1);
@@ -833,7 +1030,11 @@ export function res(
     // owed by a refused commit (`commit`)
     giveUp: why => {
       r.baked = r.forced = r.reconciling = r.launch = false;
-      fails(r.asked ?? [], why, 'error');
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && CommitAlerted) {
+        givingUpAlerted = true;
+        try { fails(r.asked ?? [], why, 'error'); }
+        finally { givingUpAlerted = false; }
+      } else fails(r.asked ?? [], why, 'error');
     },
   });
   // its region ended: an open stream closes (`Open`)
@@ -841,6 +1042,9 @@ export function res(
     r.gone = true;
     r.landing = null;
   });
+  Store.onWrite = notifyStoreWrite;
+  Store.onPeer = notifyPeerStore;
+  Store.isStale = storeStale;
   Resources.push(r);
   m.p = () => (m(), pend());
   m.c = () => (m(), cur());
@@ -849,7 +1053,7 @@ export function res(
   m.e = () => {
     m();
     const f = fail();
-    return f ? [f[3] || f[1], f[2], f[3]] : null;
+    return f ? [f[4] ? f[1] : f[3] || f[1], f[2], f[3]] : null;
   };
   m.n.resource = r;
   r.node = m.n;
@@ -863,15 +1067,17 @@ export function res(
 export const Mutations = [];
 // The runner's QUEUE_BOUND: a parallel mutation's 65th send in flight refuses its action.
 const BOUND = 64;
-export function mut(name, slot, refreshes, type, mode) {
+export function mut(name, slot, refreshes, type, mode, thenReply) {
+  useMutations(MutOps);
   const pend = sig(false),
     fail = sig(null);
   const m = {
-    index: Mutations.length,
+    index: MutationIndex++,
     name,
     requests: 0,
     ticket: null,
     then: null,
+    thenReply: !!thenReply,
     due: Infinity,
     next: Infinity,
     queue: mode === 1,
@@ -918,7 +1124,7 @@ export function mut(name, slot, refreshes, type, mode) {
         slot.n.landing = 0;
       }
     }
-    Landed.push(m);
+    if (m.then) Landed.push([m, m.thenReply ? v : undefined]);
   };
   // A reply the source cannot take ends it unsent: its slot as it was, its `then` unarmed (`reply`).
   const land = t =>
@@ -957,7 +1163,7 @@ export function mut(name, slot, refreshes, type, mode) {
           slot.n.landing = 1;
           W(slot, p.v);
         }
-        Landed.push(m);
+        if (m.then) Landed.push([m, m.thenReply ? p.v : undefined]);
         for (const r of refreshes) R(r.r);
         queueMicrotask(() => {
           slot.n.landing = 0;
@@ -1048,7 +1254,7 @@ export function mut(name, slot, refreshes, type, mode) {
       const prevSent = !globalThis.__exactProduction ? Mutations.sent?.[source] : undefined;
       let a;
       try {
-        a = ask(source, args, name, m);
+        a = ask(source, args, name, m, undefined, m, at);
         if (a && !('v' in a || a.req || a.promise || a.stream))
           throw new Refusal(`${name}: its source is not ready`);
         if (a && 'v' in a && type && !conforms(a.v, type, [0], m.checked))
@@ -1164,3 +1370,93 @@ export function mut(name, slot, refreshes, type, mode) {
 export function M(m, source, args, own) {
   Sends.push([m, source, args, own]);
 }
+/** Arm only a live handler. The admission commit owns its reply and cause. */
+function armThen(m, reply, seq, at, cause) {
+  if (m.gone || !m.then || seq < (m.armedSeq ?? 0)) return;
+  m.armedSeq = seq;
+  m.due = at;
+  m.thenCause = cause;
+  if (m.thenReply) m.reply = reply;
+}
+
+const isHeld = m => m && (m.running != null || m.arming?.length);
+
+function heldDeadline(m) {
+  if (!isHeld(m)) return;
+  const at = Math.min(m.due, m.running ?? Infinity);
+  return m.arming?.reduce((at, pending) => Math.min(at, pending), at) ?? at;
+}
+
+// Installed by `mut()` so plans without mutations omit continuation scheduling (LLP 1047.002 D1).
+const MutOps = {
+  isHeld,
+  heldDeadline,
+  mutationHeld: to => Mutations.some(m => heldDeadline(m) <= to),
+  refuseHeld() {
+    say('refused advance: a mutation awaits a deferred tree update');
+    return journal.at(-1);
+  },
+  timerBeforeHeld(heldAt, wallNow) {
+    return (timer, wake) => (heldAt > wallNow && wake < heldAt) || timerExecution(timer, true) < heldAt;
+  },
+  // Real `mut()` entries only (skip midi/transport pseudo-mutations); an instance's come and go with it (`ownMut`).
+  save: () =>
+    Mutations.filter(m => m.pend).map(m => [
+      m, m.ticket, m.tickets, m.unsent, m.concluded, m.sends, m.due, m.thenCause, m.reply,
+    ]),
+  restore(held) {
+    for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends, m.due, m.thenCause, m.reply] = h;
+  },
+  holdLanded(landed) {
+    if (!landed.length) return;
+    landed.at = armedAt();
+    for (const entry of landed) {
+      const [m] = entry;
+      entry[2] = m.landSeq = (m.landSeq ?? 0) + 1;
+      // Publication can synchronously dispatch an input before the new reply supersedes the old one.
+      (m.arming ??= []).push(landed.at);
+    }
+  },
+  settleLanded(landed, arm, cause) {
+    if (!landed.length) return;
+    for (const [m, reply, seq] of landed) {
+      if (m.arming) {
+        const index = m.arming.indexOf(landed.at);
+        if (index >= 0) m.arming.splice(index, 1);
+        if (!m.arming.length) m.arming = null;
+      }
+      if (arm) armThen(m, reply, seq, landed.at, cause);
+    }
+    landed.length = 0;
+    Sh?.wakeInputs?.();
+    if (!clock.agent) drive();
+  },
+  fireThen(then, wall, at, run) {
+    const reply = then.reply, cause = then.thenCause;
+    const due = wall ? at : clock.now;
+    const finish = (then.queue || Sh) && ((applied, afterCommands) => {
+      then.running = null;
+      if (then.queue) {
+        // The published tree can receive focus while the next send still waits for the commands.
+        const release = () => Sched.continued(then, due);
+        if (applied) afterCommands(release); else release();
+      }
+      Sh?.wakeInputs?.();
+      if (!clock.agent) drive();
+    });
+    then.reply = undefined;
+    if (finish) then.running = due;
+    if (then.queue) then.finishing = true;
+    try {
+      return run(() => Origin.as(cause ?? Origin.none(), () => commit(
+        then.thenReply ? () => then.then(reply) : then.then,
+        `${then.name} then`,
+        finish,
+      )));
+    } catch (e) {
+      then.running = null;
+      then.finishing = false;
+      throw e;
+    }
+  },
+};

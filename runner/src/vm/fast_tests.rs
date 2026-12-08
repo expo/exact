@@ -35,8 +35,11 @@ fn run_both(
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots,
         derives: &[],
@@ -124,17 +127,35 @@ fn format_number_fast_matches_stdlib_to_string_for_edge_values() {
         1e21,
         1e-7,
     ];
+    let strings = Strings::new(&plan);
+    let env = Env {
+        plan: &plan,
+        strings: &strings,
+        router: None,
+        traversal: None,
+        lists: None,
+        format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
+        geometry: None,
+        slots: &[],
+        derives: &[],
+        resources: (&[][..]).into(),
+        params: &[],
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[][..]).into(),
+        current_resources: (&[][..]).into(),
+        failed_resources: (&[][..]).into(),
+        failed_why: (&[][..]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[][..]).into(),
+    };
     for n in cases {
-        let expected = crate::stdlib::call(
-            Stdlib::ToString,
-            &[Value::Number(n)],
-            0.0,
-            &plan,
-            None,
-            None,
-            None,
-        )
-        .expect("ToString succeeds");
+        let expected =
+            crate::stdlib::call(Stdlib::ToString, &[Value::Number(n)], &env).expect("ToString");
         assert_eq!(format_number_fast(n), expected, "n={n:?}");
     }
 }
@@ -257,8 +278,11 @@ fn owned_slot_bails_out_of_fast_path() {
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[Value::Unit],
         derives: &[],
@@ -372,8 +396,11 @@ fn eval_value_reusing_preserves_exact_trap_pc_on_fast_fallback() {
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -499,8 +526,11 @@ fn a_compiled_binding_that_declines_delivers_the_general_vm_trap() {
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &slots,
         derives: &[],

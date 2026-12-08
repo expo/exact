@@ -289,14 +289,20 @@ extension Agent {
         let bars = drawnBarBoxes()
         var reply = layout(bars: bars)
         guard let id = req["id"] as? Int else { return reply }
-        // A flat leaf (FlatLeavesIOS) is a layer in the view it is drawn in: answered as one, its own id kept.
-        let leaf = presenter.textHost(UInt32(id)) == nil ? presenter.flats.leaves[UInt32(id)] : nil
-        let includePlan = req["plan"] as? Bool == true
+        let detail = layoutNodeDetail(id, includePlan: req["plan"] as? Bool == true, bars: bars, scrolls: PresentedScrolls(presenter.viewport))
+        if let e = detail["error"] { return ["error": e] }
+        reply["node"] = detail
+        return reply
+    }
+
+    func layoutNodeDetail(_ id: Int, includePlan: Bool, bars: [UInt32: BarLayoutBox], scrolls: PresentedScrolls) -> [String: Any] {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
-        if let e = node["error"] { return ["error": e] }
+        if node["error"] != nil { return node }
+        // A flat leaf (FlatLeavesIOS) is a layer in the view it is drawn in: answered as one, its own id kept.
+        let leaf = presenter.textHost(UInt32(id)) == nil ? presenter.flats.leaves[UInt32(id)] : nil
         node = editorValued(node)
-        if let flat = flatLayout(node) { reply["node"] = flat; return reply }
+        if let flat = flatLayout(node, scrolls: scrolls) { return flat }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
             let holder = parent.container, b = box(parent, region: parent.convert(frame, from: holder))
@@ -308,17 +314,15 @@ extension Agent {
                                   hiddenBy: presenter.flats.hiddenBox(of: leaf.id).map { "#\($0)" }).facts) { _, new in new }
             node["native"] = ["view": "CALayer", "flatLeaf": true, "parent": "#\(parent.id)", "sheet": presenter.modals.active]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         // A live node with no view of its own (a button face's svg): its rows, nothing mounted.
-        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
+        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, now: session.now()) }
         if presenter.menus.ownsConfirmationNode(v) {
             node["space"] = ["unavailable": "UIAlertAction exposes no public action geometry"]
             node["native"] = ["presentation": "confirmation"]
             node["visible"] = ["unavailable": "use the native presentation observation and a window capture"]
-            reply["node"] = node
-            return reply
+            return node
         }
         // A bar's segment is answered where UIKit draws it.
         if let scope = presenter.navigation.barSegment(v), let window = scope.control.window {
@@ -330,8 +334,7 @@ extension Agent {
             node["visible"] = ["hidden": false, "inert": v.disabled, "inViewport": true, "clipped": false]
             node["native"] = ["view": "UISegmentedControl segment", "accessibilityLabel": v.accessibleName]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         if presenter.swipeActions.ownsAction(UInt32(id)) {
             let button = presenter.swipeActions.actionView(UInt32(id))
@@ -347,11 +350,10 @@ extension Agent {
             node["visible"] = ["hidden": button == nil, "inert": v.disabled, "inViewport": button != nil]
             node["native"] = ["view": "UIKit swipe action", "accessibilityLabel": button?.accessibilityLabel ?? "", "geometryAvailable": button != nil, "activationEvents": button?.allControlEvents.rawValue ?? 0]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         if presenter.inlineText(UInt32(id)) == nil {
-            node["radii"] = v.effectiveCornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+            node["radii"] = v.effectiveCornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
         }
         let host = v.paragraphOwner
         // @ref LLP 1043.000 §3 D7 — diagnose actual painted fragments, not a replay.
@@ -360,8 +362,9 @@ extension Agent {
         }
         let vp = presenter.viewport
         let rect = { (r: CGRect) -> [String: Any] in ["x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)] }
-        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.bounds
-        let shift = PresentedScrolls(vp).shift(of: host) // a running scroll shows it there (LLP 1012 `layout`)
+        // A box reach draws past its laid-out box keeps that box here (LLP 1123 D13)
+        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.laidOutBox
+        let shift = scrolls.shift(of: host) // a running scroll shows it there (LLP 1012 `layout`)
         let b = (presenter.inlineFrame(UInt32(id)) ?? box(host, region: local)).offsetBy(dx: shift.x, dy: shift.y)
         var space: [String: Any] = ["viewport": rect(b), "local": ["w": Agent.r2(local.width), "h": Agent.r2(local.height)],
                                     "capture": ["scale": Agent.r2(vp.window?.screen.scale ?? vp.traitCollection.displayScale)]]
@@ -376,12 +379,13 @@ extension Agent {
         node["geometry"] = geometry(host, region: local)
         if let scroll = host.scroll { node["scrollGeometry"] = Self.scrollGeometry(scroll) }
         node["space"] = space
-        let visibility = visibility(of: host, region: host.bounds, box: b, hidden: presenter.inlineText(UInt32(id))?.hidden == true)
+        let visibility = visibility(of: host, region: host.laidOutBox, box: b, hidden: presenter.inlineText(UInt32(id))?.hidden == true)
         node.merge(visibility.facts) { _, new in new }
         var native: [String: Any] = ["view": String(describing: Swift.type(of: v)), "sheet": presenter.modals.active]
         if presenter.inlineText(UInt32(id)) != nil { native["inline"] = true }
         if let canvas = visibility.canvas { native["canvas"] = "#\(canvas.id)" }
         if let f = host.field { native["editor"] = String(describing: Swift.type(of: f)); native["firstResponder"] = f.isFirstResponder }
+        if let size = host.fieldControlSizeObservation { native["controlSize"] = size }
         #if os(iOS)
         if let stepper = host.stepperObservation { native["stepper"] = stepper }
         #endif
@@ -415,7 +419,7 @@ extension Agent {
             native["symbol"] = symbol
         }
         if let drawn = bars[UInt32(id)], let window = drawn.view.window {
-            let shift = PresentedScrolls(vp).shift(of: drawn.view)
+            let shift = scrolls.shift(of: drawn.view)
             let from = vp.convert(CGPoint.zero, to: window), to = vp.convert(shift, to: window)
             let frame = drawn.view.convert(drawn.region, to: window).offsetBy(dx: to.x - from.x, dy: to.y - from.y)
             let viewport = box(drawn.view, region: drawn.region).offsetBy(dx: shift.x, dy: shift.y)
@@ -437,13 +441,12 @@ extension Agent {
         }
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-        reply["node"] = node
-        return reply
+        return node
     }
 
     func view(_ req: [String: Any]) -> NodeView? {
-        guard let id = req["id"] as? Int else { return nil }
-        return presenter.textHost(UInt32(id))
+        guard let id = Agent.requestID(req) else { return nil }
+        return presenter.textHost(id)
     }
 
     /// `tap {back:true}` (LLP 1116.006 D4): the platform's Back as a person
@@ -549,14 +552,11 @@ extension Agent {
         // (A canvas's down or one-shot press lets a hold go; its hover, wheel or a contact's later phase does not.)
         if let reply = canvasTap(req) { return req["wheel"] == nil && req["hover"] == nil && (req["phase"] as? String ?? "down") == "down" ? delivered(reply, view(req)) : reply }
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil,
-           let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
+           let id = Agent.requestID(req),
+           let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(req["contextmenu"] as? Bool == true ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
-            if req["hover"] as? Bool == true {
-                presenter.hoverInline(run.handlers.contains("hover") ? id : nil)
-                return ["tapped": Int(id), "hover": true]
-            }
-            if req["contextmenu"] == nil, req["dblclick"] == nil, req["pinch"] == nil,
-               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint)) {
+            if req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["pinch"] == nil,
+               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint), input: agentPressInput(for: node)) {
                 return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node)
             }
         }
@@ -587,7 +587,7 @@ extension Agent {
         // A host activation is a press's: a wheel, a hover, a long press, a double tap or a pinch makes none.
         let pressing = ["wheel", "hover", "contextmenu", "dblclick", "pinch"].allSatisfy { req[$0] == nil }
         if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
-           let activated = presenter.menus.activate(node) {
+           let activated = presenter.menus.activate(node, input: agentPressInput(for: node)) {
             return activated ? delivered(["tapped": id, "delivery": "host-activation", "native": "confirmation"], node)
                 : ["error": "confirmation #\(id) is unavailable, transitioning, or its source is no longer active; `clock settle` first waits out a push or sheet still moving"]
         }
@@ -653,33 +653,35 @@ extension Agent {
         // finger there reaches; without one, the target's own press
         // (`AgentAddressedTap.swift`).
         let plain = plainPress && v.kind != "iframe"
-        // The target's box as it is seen now, or the refusal.
-        func aimed() -> (box: CGRect, refusal: [String: Any]?) {
-            var b = flat.map { box($0.host.container, region: $0.rect) } ?? v.tapBox(box(v))
-            let flatBounds = flat == nil ? nil : b
-            // A run is touched on a fragment it paints (the web's driver taps
-            // the span's), not at its paragraph's middle.
-            if ["at", "x", "y"].allSatisfy({ req[$0] == nil }), (req["id"] as? Int).map({ presenter.inlineText(UInt32($0)) != nil }) == true,
-               let q = tapPoint(req, node: v) { b = CGRect(origin: q, size: .zero) }
-            // A long press or a double tap at a point too: where its word is (LLP 1115.000 D11.6). A pinch's is its midpoint.
-            if req["x"] != nil || req["y"] != nil || req["at"] != nil && (plain || req["contextmenu"] as? Bool == true || req["dblclick"] as? Bool == true || req["pinch"] != nil) {
-                if req["at"] != nil {
-                    guard let at = req["at"] as? [Double], at.count == 2, at.allSatisfy(\.isFinite) else { return (b, ["error": "tap at needs two finite numbers"]) }
-                }
-                guard let point = tapPoint(req, node: v, drawn: flatBounds), point.x.isFinite, point.y.isFinite else { return (b, ["error": "tap needs finite coordinates"]) }
-                let whole = flatBounds ?? box(v)
-                guard whole.contains(point) else { return (b, ["error": "tap #\(v.id) at: (\(Agent.r2(point.x - whole.minX)), \(Agent.r2(point.y - whole.minY))) is outside its \(Agent.r2(whole.width))×\(Agent.r2(whole.height)) box"]) }
-                b = CGRect(x: point.x, y: point.y, width: 0, height: 0)
-            }
-            return (b, nil)
-        }
-        var aim = aimed()
-        if let refusal = aim.refusal { return refusal }
-        var b = aim.box
         // The middle of the box as seen — through a surface's placement when
         // there is one (LLP 1014 D5) — as a point in the window.
         let vp = presenter.viewport
         let window = { (q: CGPoint) in vp.convert(CGPoint(x: q.x + vp.pageOrigin.x, y: q.y + vp.pageOrigin.y), to: nil) }
+        // The target's box as it is seen now, or the refusal.
+        func aimed() -> (box: CGRect, svgOverflow: Bool, refusal: [String: Any]?) {
+            var b = flat.map { box($0.host.container, region: $0.rect) } ?? v.tapBox(box(v))
+            let flatBounds = flat == nil ? nil : b
+            var svgOverflow = false
+            // A run is touched on a fragment it paints (the web's driver taps
+            // the span's), not at its paragraph's middle.
+            if ["at", "x", "y"].allSatisfy({ req[$0] == nil }), Agent.requestID(req).map({ presenter.inlineText($0) != nil }) == true,
+               let q = tapPoint(req, node: v) { b = CGRect(origin: q, size: .zero) }
+            // A long press or a double tap at a point too: where its word is (LLP 1115.000 D11.6). A pinch's is its midpoint.
+            if req["x"] != nil || req["y"] != nil || req["at"] != nil && (plain || req["hover"] as? Bool == true || req["contextmenu"] as? Bool == true || req["dblclick"] as? Bool == true || req["pinch"] != nil) {
+                if req["at"] != nil {
+                    guard let at = req["at"] as? [Double], at.count == 2, at.allSatisfy(\.isFinite) else { return (b, false, ["error": "tap at needs two finite numbers"]) }
+                }
+                guard let point = tapPoint(req, node: v, drawn: flatBounds), point.x.isFinite, point.y.isFinite else { return (b, false, ["error": "tap needs finite coordinates"]) }
+                let whole = flatBounds ?? box(v)
+                svgOverflow = !whole.contains(point) && v.kind == "svg" && v.svgOverflowHits(v.local(window(point)))
+                guard whole.contains(point) || svgOverflow else { return (b, false, ["error": "tap #\(v.id) at: (\(Agent.r2(point.x - whole.minX)), \(Agent.r2(point.y - whole.minY))) is outside its \(Agent.r2(whole.width))×\(Agent.r2(whole.height)) box"]) }
+                b = CGRect(x: point.x, y: point.y, width: 0, height: 0)
+            }
+            return (b, svgOverflow, nil)
+        }
+        var aim = aimed()
+        if let refusal = aim.refusal { return refusal }
+        var b = aim.box
         var p = window(CGPoint(x: b.midX, y: b.midY))
         var at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         // The wait runs the run loop, and what was pending there may move the
@@ -701,6 +703,9 @@ extension Agent {
         if req["wheel"] == nil, let why = offscreen(v, box: b, hit: seen) {
             return ["error": "tap #\(v.id): \(why)"]
         }
+        if aim.svgOverflow, seen !== v, seen?.isDescendant(of: v) != true {
+            return ["error": "tap #\(v.id) at (\(at[0]), \(at[1])): outside its clip or covered"]
+        }
         var hit = seen ?? v
         if req["wheel"] == nil, req["hover"] == nil,
            let why = obscured(v, at: p, hit: hit) ?? flat.flatMap({ flatObscured($0, at: p, hit: hit) }) {
@@ -710,7 +715,7 @@ extension Agent {
         // inside it that its middle happens to reach.
         var avoided: PressReach?
         if let flat, plain, req["at"] == nil, let refusal = flatAddressed(flat, at: p, in: win) { return refusal }
-        if flat == nil, plain, req["at"] == nil, (req["id"] as? Int).map({ presenter.inlineText(UInt32($0)) == nil }) == true {
+        if flat == nil, plain, req["at"] == nil, Agent.requestID(req).map({ presenter.inlineText($0) == nil }) == true {
             switch addressedPoint(v, box: b, in: win) {
             case .refused(let refusal): return refusal.reply
             case .at(let q, let middle):
@@ -732,9 +737,10 @@ extension Agent {
             if event == "contextmenu", let target = hit as? NodeView,
                presenter.menus.eligible(target, contextMenu: true),
                let run = target.inlineContextTarget(at: target.convert(p, from: nil)) {
+                let targetRef = NodeRef(wrappedValue: target)
                 let handled = run.handlers.contains("contextmenu")
                 if handled { target.deliverContext(at: target.convert(p, from: nil), inline: run.id) }
-                let opened = presenter.menus.agentContext(target, inline: run.id)
+                let opened = targetRef.wrappedValue.map { presenter.menus.agentContext($0, inline: run.id) } ?? false
                 if handled || opened {
                     MainActor.assumeIsolated { HeldState.input(at: hit) }
                     return ["tapped": Int(run.id), "event": event, "injected": true, "at": at]
@@ -755,15 +761,17 @@ extension Agent {
                 // node's own action first, then the popover opens painted.
                 if let target = node as? NodeView, !(event == "contextmenu" ? target.formDisabled : target.disabled), target.handlers.contains(event)
                     || (event == "contextmenu" && target.props["contextPopover"]?.isEmpty == false) {
+                    let targetID = target.id
                     if event == "contextmenu" {
-                        let handled = target.handlers.contains(event)
-                        if handled { presenter.contextmenu(target.id) }
+                        let targetRef = NodeRef(wrappedValue: target), handled = target.handlers.contains(event)
+                        if handled { presenter.contextmenu(targetID) }
                         // A node with only a popover that cannot open it is not the target.
                         // One behind a modal hears it, but its popover would open inert.
-                        if target.inert || !presenter.menus.agentContext(target), !handled { next = presenter.pressParent(of: node); continue }
-                    } else { presenter.dblclick(target.id) }
+                        let opened = targetRef.wrappedValue.map { !$0.inert && presenter.menus.agentContext($0) } ?? false
+                        if !opened, !handled { next = presenter.pressParent(of: node); continue }
+                    } else { presenter.dblclick(targetID) }
                     landed()
-                    return ["tapped": Int(target.id), "event": event, "injected": true, "at": at].merging(selection.map { ["selection": $0] } ?? [:]) { a, _ in a }
+                    return ["tapped": Int(targetID), "event": event, "injected": true, "at": at].merging(selection.map { ["selection": $0] } ?? [:]) { a, _ in a }
                 }
                 // What a finger reaches, out of a sheet or a lifted popover too (`MountRelay`)
                 next = presenter.pressParent(of: node)
@@ -794,13 +802,11 @@ extension Agent {
             return delivered(reply, hit)
         }
         if req["hover"] as? Bool == true {
-            // The pointer onto the target: the node with a hover handler at
-            // the hit point enters, whatever was hovered leaves (UIKit
+            // The pointer onto the target: the node or SVG element path with a hover
+            // handler at the hit point enters, whatever was hovered leaves (UIKit
             // offers no pointer synthesis; a real one is the hover recognizer).
-            var n: UIView? = hit
-            while let cur = n, !((cur as? NodeView)?.handlers.contains("hover") ?? false) { n = cur.superview }
-            if let node = n as? NodeView { presenter.hover(node, true) } else if let h = presenter.hovered { presenter.hover(h, false) }
-            return ["tapped": Int(v.id), "hover": true, "at": at]
+            presenter.hoverAt(hit: hit, windowPoint: p, window: win)
+            return ["tapped": Agent.requestID(req).map(Int.init) ?? Int(v.id), "hover": true, "at": at]
         }
         if let wheel = req["wheel"] as? [Double], wheel.count == 2 {
             // The web's sign (a positive dy scrolls down), points.
@@ -880,8 +886,8 @@ extension Agent {
     /// resolves it (`AgentAddressedTap.swift`), nil where it would not land
     /// on `v` (covered, under the keyboard): an SVG
     /// element, an inline run or link, a canvas, a native control, else the
-    /// nearest node from the hit one up that takes a press — or a disabled
-    /// one on the way, which stops it.
+    /// nearest node from the hit one up that takes a press, or on iOS the
+    /// button the touch activates — or a disabled one on the way, which stops it.
     func pressReach(_ v: NodeView, at p: CGPoint, in win: UIWindow) -> PressReach? {
         guard let hit = win.hitTest(p, with: nil), obscured(v, at: p, hit: hit) == nil else { return nil }
         return pressReach(from: hit, at: p)
@@ -905,6 +911,10 @@ extension Agent {
             // A native button's control stands for its node (LLP 1069.011 D4);
             // any other enabled control, or a text editor, takes the touch itself.
             if let button = cur as? NativeButtonIOS, let owner = button.owner { node = owner; break }
+            // An invoker's overlay keeps the touch, and UIKit's menu and `openConfirmation` act on it for an `eligible` invoker alone.
+            if let owner = (cur as? InvokerButton)?.invoker, owner.inert || !presenter.menus.eligible(owner) {
+                return Agent.enclosing(owner).first(where: \.disabled).map(PressReach.blocked) ?? .nothing
+            }
             // tvOS has no editable text view (`isEditable` is unavailable there).
             #if os(tvOS)
             let takes = (cur as? UIControl)?.isEnabled == true
@@ -923,6 +933,12 @@ extension Agent {
         if let run = node.inlineActivationTarget(at: local) { return .part(node, "inline run #\(run.id)", run.id) }
         if let href = node.inlineLink(at: local) { return .part(node, "the link \(href)", nil) }
         if session.canvases.wantsInput(node.id), !node.isSurfaceControl { return .canvas(node) }
+        // The button the touch activates after its press (iOS's `MenuHost.activating`), up the tree it is shown in.
+        #if os(iOS)
+        let activator = presenter.activationButton(from: node).flatMap { presenter.invocation(of: $0) != nil && presenter.menus.eligible($0) ? $0 : nil }
+        #else
+        let activator: NodeView? = nil
+        #endif
         var up: UIView? = node, declared = false
         while let cur = up {
             if let n = cur as? NodeView {
@@ -931,13 +947,18 @@ extension Agent {
                 let box = presenter.pressBox(of: n, from: node)
                 if n.takesPress(bubbled: box !== n) {
                     let inside = (box as? NodeView)?.pressInside(at: p) ?? box.bounds.contains(box.convert(p, from: nil))
-                    return inside ? .node(n) : .nothing
+                    guard let activator, !(box === n && n.isSurfaceControl), !presenter.authored(n, inside: activator) else { return inside ? .node(n) : .nothing }
+                    // The button owns a press n takes from outside it, over its own box too where UIKit overlays it (a menu's, a confirmation's: `MenuHost.sync`).
+                    let overlaid = presenter.invocation(of: activator).map { presenter.menus.pullsDown($0.target) } == true && activator.bounds.contains(activator.convert(p, from: nil))
+                    return (inside || overlaid) && PressPath(from: node, to: n, presenter: presenter, trackOpenings: false).isLive(in: presenter) ? .node(activator) : .nothing
                 }
             }
             declared = declared || presenter.declaredParent(of: cur) != nil
             up = presenter.pressParent(of: cur)
         }
-        return .nothing
+        // With no press, the button owns the touch, unless the agent's `tap` refuses it there (`moduleTouch`, with no pointer listener).
+        guard let button = activator, moduleTouch(hit) == nil || !Agent.fingerPath(from: hit).isEmpty, node.pressInside(at: p) else { return .nothing }
+        return PressPath(from: node, presenter: presenter, trackOpenings: false).isLive(in: presenter) ? .node(button) : .nothing
     }
 
     /// A plain tap's point for `v` (`AgentAddressedTap.swift`): `b` is its
@@ -1189,6 +1210,7 @@ extension Agent {
             // A release focuses nothing: a Tab's down has already moved the
             // focus, which its up must not take back.
             let phase = req["phase"] as? String
+            let vRef = NodeRef(wrappedValue: v), typedID = v.id
             let responder = v.projectedReorderResponder() ?? v
             if phase != "up" {
                 if let f = v.textArea { if !f.isFirstResponder { _ = f.becomeFirstResponder() } }
@@ -1196,7 +1218,10 @@ extension Agent {
                 else if responder.canBecomeFirstResponder, !responder.isFirstResponder { _ = responder.becomeFirstResponder() }
             }
             // With nothing focused the first root hears it, as a keyboard's key reaches it (`ExactView`).
-            let focus = v.field != nil || v.textArea != nil || responder.isFirstResponder || v.handlers.contains("press") ? v : presenter.focusedNode == nil ? presenter.keyRoot : nil
+            let focus = vRef.wrappedValue.flatMap { v in
+                v.field != nil || v.textArea != nil || responder.isFirstResponder || v.handlers.contains("press") ? v : presenter.focusedNode == nil ? presenter.keyRoot : nil
+            }
+            let focusRef = NodeRef(wrappedValue: focus), hadFocus = focus != nil
             // The release's `keyup` handlers at the focus: after the
             // down, or when a held key comes up. A modifier's own keydown
             // holds it and its keyup no longer does, as DOM's.
@@ -1209,29 +1234,29 @@ extension Agent {
             let presses = KeyCodes.modifierPresses(key)
             // Tab's release, its modifiers' too, reaches where its down left
             // the focus, as a keyboard's keyup reaches the focused element.
-            let heardUp = { [weak presenter, weak focus] in
-                let at = name == "Tab" ? presenter?.focusedNode : focus
-                _ = presenter?.keyUp(at: at, name, held: upHeld, code: code)
+            let heardUp = { [weak presenter] in
+                let upRef = name == "Tab" ? NodeRef(wrappedValue: presenter?.focusedNode) : focusRef
+                _ = presenter?.keyUp(at: upRef.wrappedValue, name, held: upHeld, code: code)
                 for (i, m) in presses.enumerated().reversed() {
-                    _ = presenter?.keyUp(at: at, m.key, held: i > 0 ? presses[i - 1].held : "", code: KeyCodes.device(m.key)?.code ?? "")
+                    _ = presenter?.keyUp(at: upRef.wrappedValue, m.key, held: i > 0 ? presses[i - 1].held : "", code: KeyCodes.device(m.key)?.code ?? "")
                 }
             }
             defer {
                 if phase != "down" { heardUp() }
                 if phase == "down", let token = req["releaseKey"] as? String { keyReleases[token] = { heardUp(); return ["phase": "up", "delivery": "recognized"] } }
             }
-            if phase != "up" { presenter.heldKey(at: focus) } // before the shortcuts: a key on a held node lets its hold go (HeldState.swift)
-            if phase != "up", req["repeat"] as? Bool != true { for m in presses { _ = presenter.keyDown(at: focus, m.key, held: m.held, code: KeyCodes.device(m.key)?.code ?? "") } }
+            if phase != "up" { presenter.heldKey(at: focusRef.wrappedValue) } // before the shortcuts: a key on a held node lets its hold go (HeldState.swift)
+            if phase != "up", req["repeat"] as? Bool != true { for m in presses { _ = presenter.keyDown(at: focusRef.wrappedValue, m.key, held: m.held, code: KeyCodes.device(m.key)?.code ?? "") } }
             // The page's shortcuts first, as the web's capture listener and
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
-            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: focus ?? presenter.focusedNode) {
+            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: hadFocus ? focusRef.wrappedValue : presenter.focusedNode) {
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
-                return ["typed": Int(v.id), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
+                return ["typed": Int(typedID), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
             }
             #endif
-            let unprevented = phase != "up" && !presenter.keyDown(at: focus, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
+            let unprevented = phase != "up" && !presenter.keyDown(at: focusRef.wrappedValue, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
             // Tab's default moves the focus through the sequential order, as a
             // hardware keyboard's Tab does (`NodeView.tabCommands`), from a field
             // or textarea too, ending its editing (blur, and change if edited);
@@ -1239,7 +1264,7 @@ extension Agent {
             // Linux do the same (LLP 1088 D7.3); bench t9-profile, 2026-10-08.
             if unprevented, name == "Tab", ["Control+", "Meta+", "Alt+"].allSatisfy({ !held.contains($0) }) {
                 presenter.moveFocus(backward: held.contains("Shift+"))
-            } else if unprevented, let focus {
+            } else if unprevented, let focus = focusRef.wrappedValue {
                 if let f = focus.textArea {
                     if name == "Enter" { f.insertText("\n") } else if name == "Backspace" { f.deleteBackward() }
                     else if Agent.caretKey(name, in: f) {} else if types { f.insertText(name) }
@@ -1266,7 +1291,7 @@ extension Agent {
                     #endif
                 }
             }
-            return ["typed": Int(v.id), "key": key, "value": Agent.shownValue(v.fieldText, of: v), "delivery": "recognized"]
+            return ["typed": Int(typedID), "key": key, "value": vRef.wrappedValue.map { Agent.shownValue($0.fieldText, of: $0) } ?? "", "delivery": "recognized"]
         }
         if let f = v.textArea {
             f.becomeFirstResponder()

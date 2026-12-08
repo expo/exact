@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { withoutBase, withBase, mountedHref } from './route-pattern.js';
 import { readManifest, webAppManifest } from '../../scripts/app.mjs';
@@ -303,6 +303,20 @@ test('unsupported renderers, update bakes and authentication refuse a non-root b
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
+test('a non-root base renders with JS by default even beside a Rust render entry', async () => {
+  const dir = workspace();
+  try {
+    save(dir, 'app.json', JSON.stringify(manifest('/settings/')));
+    save(dir, 'app.contract', 'routes nav\n  home "/" render=build\n\ncomponent Settings\n  state theme = "light" persist\n  action reset\n    forget theme\n  view\n    button theme press=reset\n');
+    mkdirSync(resolve(dir, 'web/src/bin'), { recursive: true });
+    save(dir, `web/src/bin/${basename(dir)}-render.rs`, 'fn main() {}\n');
+    const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist')], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+    const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(status, out + err).toBe(0);
+    expect(out).toContain('renders only a site at /, so its pages under /settings/ render under Bun');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
 test('a mounted build publishes preferred native link claims', async () => {
   const dir = workspace();
   try {
@@ -410,6 +424,54 @@ engineTest.chromium.each(['links', 'parameter push'])('the routes corpus keeps %
       expect(await page.evaluate(() => history.state.url)).toBe(new URL(page.url()).pathname);
       await page.reload(); await page.getByTestId(mode === 'links' ? 'name-overlap' : 'name-post').waitFor();
       await page.goBack(); await page.waitForURL(mode === 'links' ? '**/app/article/two' : '**/app/');
+      expect(errors).toEqual([]);
+    });
+  } finally { await browser?.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+
+// A page with no navigation root: the router returns to an entry's own visit, which the mount's adapter passes on
+// with the entry's address (build.mjs; router.js `hostGo`).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a mounted page with no navigation root goes back to either entry of an address visited twice (${engine})`, async () => {
+  const dir = workspace(); let browser;
+  try {
+    save(dir, 'app.json', JSON.stringify(manifest('/app/')));
+    save(dir, 'app.contract', `routes nav
+  home "/"
+    list "/list"
+
+component App
+  view
+    column
+      text searchParam(top(nav), "q") testId="q"
+      link href="/list?q=a" testId="a"
+        text "A"
+      link href="/list?q=b" testId="b"
+        text "B"
+      link href="/list?q=a#part" testId="part"
+        text "A part"
+`);
+    const made = await build(dir, ['--render', 'none']); expect(made.status, made.output).toBe(0);
+    await serving(resolve(dir, 'dist'), async origin => {
+      browser = await suiteBrowser(engine); const page = await browser.newPage(), errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(origin + '/app/list');
+      for (const q of ['a', 'b', 'a', 'b']) { await page.getByTestId(q).click(); await page.waitForURL(`**/app/list?q=${q}`, { timeout: 5000 }); }
+      // The entry's stamp, the address, what is shown and, where the engine lists its entries, the entry's place.
+      const lands = async (index, q, hash = '') => {
+        await page.waitForFunction(([index, q, hash]) => history.state?.exact === index && location.hash === hash && document.querySelector('[data-testid=q]')?.textContent === q, [index, q, hash], { timeout: 5000 }).catch(() => {});
+        expect(await page.evaluate(listed => [history.state?.exact, location.pathname + location.search + location.hash, document.querySelector('[data-testid=q]')?.textContent, listed ? navigation.currentEntry.index : null], engine === 'chromium'))
+          .toEqual([index, `/app/list?q=${q}${hash}`, q, engine === 'chromium' ? index : null]);
+      };
+      await page.evaluate(() => history.go(-2)); await lands(2, 'b');
+      await page.goBack(); await lands(1, 'a');
+      await page.evaluate(() => history.go(2)); await lands(3, 'a');
+      // A fragment's entry is a second one of its visit, and one Back to it takes the fragment (router.js `hostBack`)
+      await page.getByTestId('part').click(); await lands(4, 'a', '#part');
+      await page.getByTestId('b').click(); await lands(5, 'b');
+      await page.evaluate(() => history.go(-2)); await lands(3, 'a');
+      await page.evaluate(() => history.go(2)); await lands(5, 'b');
+      await page.goBack(); await lands(4, 'a', '#part');
       expect(errors).toEqual([]);
     });
   } finally { await browser?.close(); rmSync(dir, { recursive: true, force: true }); }

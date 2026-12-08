@@ -221,7 +221,11 @@ pub fn check(checked: &Checked<'_>) -> Result<Analysis, AnalyzeError> {
 /// Every independent refusal: each component's actions, tasks and view are
 /// checked whatever the others found.
 pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
-    let Checked { file, expanded, .. } = checked;
+    let Checked {
+        file,
+        expanded,
+        types,
+    } = checked;
     let checking = Checking::new(checked);
     let mut errors = Vec::new();
     if let Err(e) = check_routes_root(file, true) {
@@ -259,10 +263,15 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,
         // D5, D6).
-        errors.extend(check_mutation_then(scoped));
+        errors.extend(check_mutation_then(scoped, &types.components[ci].mutations));
         errors.extend(sends::check(scoped));
         if ci == 0 {
-            errors.extend(gates::check(scoped, &file.fns));
+            errors.extend(gates::check(
+                scoped,
+                &expanded.task_owners,
+                &file.fns,
+                &types.shapes,
+            ));
         }
         let view = View {
             checking: &checking,
@@ -284,11 +293,10 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     }
 }
 
-/// `mutation m as shape T then action` names an action that takes nothing:
-/// it reads the answer from `m`, as the view does (LLP 1016.001).
-fn check_mutation_then(c: &Component) -> Vec<AnalyzeError> {
+/// A mutation's `then` takes nothing or one reply (LLP 1016.001 D2).
+fn check_mutation_then(c: &Component, answers: &[Ty]) -> Vec<AnalyzeError> {
     let mut errors = Vec::new();
-    for m in &c.mutations {
+    for (m, answer) in c.mutations.iter().zip(answers) {
         let result = (|| -> Result<(), AnalyzeError> {
             let Some((name, span)) = &m.then else {
                 return Ok(());
@@ -303,15 +311,10 @@ fn check_mutation_then(c: &Component) -> Vec<AnalyzeError> {
             // A child's lifted action takes its captured props (`@capture:…`),
             // which its `then` passes (LLP 1035.005.004 D6).
             let declared = a.params.iter().filter(|p| !p.name.starts_with('@')).count();
-            if declared > 0 {
+            if declared > 1 {
                 return err(
                     "analyze-handler-arity",
-                    format!(
-                        "`{}` takes {} parameter(s); an answer passes none (read it from `{}`)",
-                        contract_syntax::inline::calls::shown(&a.name),
-                        declared,
-                        contract_syntax::inline::calls::shown(&m.name)
-                    ),
+                    contract_types::mutations::then_arity_message(&a.name, declared, answer),
                     *span,
                 );
             }
@@ -385,7 +388,7 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
 
 /// The handler attributes (the web's events, LLP 1005 §3): `press`,
 /// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 95] = [
+pub const HANDLERS: [&str; 97] = [
     "press",
     "change",
     "input",
@@ -432,6 +435,8 @@ pub const HANDLERS: [&str; 95] = [
     // quitting; an action calling `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionstart",
+    "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
     // `MIDIMessageEvent`.
@@ -439,11 +444,12 @@ pub const HANDLERS: [&str; 95] = [
     // DOM's `wheel` (studio diary R3): a wheel's or a trackpad's scroll, and
     // a pinch as a Control-held wheel; it may hand its action a `WheelEvent`.
     "wheel",
-    // DOM's `drop` of files from outside (studio diary R19): each a `doc:`
-    // handle in the `DragEvent` its action may take. `dragenter` and
-    // `dragleave` bracket a file drag over the node, with the same record,
-    // `dragover` tells it where the drag is (LLP 1094.000 D18), and
-    // `dragstart` and `dragend` bracket a drag of the node itself (D16).
+    // DOM's `drop` of files from outside (studio diary R19): each a `Picked`
+    // whose `path` is a `doc:` handle, in the `DragEvent` its action may take
+    // (LLP 1094.001 D1). `dragenter` and `dragleave` bracket a file drag over
+    // the node, with the same record, `dragover` tells it where the drag is
+    // (LLP 1094.000 D18), and `dragstart` and `dragend` bracket a drag of the
+    // node itself (D16).
     "drop",
     "dragenter",
     "dragover",
@@ -553,6 +559,8 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionstart"
+        | "compositionend"
         | "key"
         | "keycapture"
         | "keyup"
@@ -928,7 +936,7 @@ mod lifted_child_tests {
     #[test]
     fn a_used_childs_refusal_is_reported_once() {
         for (id, body) in [
-            ("analyze-handler-arity", "  state n = 0\n  mutation m as shape string then after\n  action after(x: number)\n    n = x\n"),
+            ("analyze-handler-arity", "  state n = 0\n  mutation m as shape number then after\n  action after(x: number, y: number)\n    n = x + y\n"),
             ("analyze-send-twice", "  mutation m as shape string\n  action go\n    send m = command(\"x\", \"a\")\n    send m = command(\"x\", \"b\")\n"),
             ("analyze-then-self-send", "  mutation m as shape string then after\n  action after\n    send m = command(\"x\", \"a\")\n"),
         ] {

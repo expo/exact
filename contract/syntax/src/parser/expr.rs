@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// them is a refusal, never a stack overflow. No app's deepest expression
 /// is a third of either (21 levels, 2026-09-22).
 const MAX_NESTING: u32 = 64;
-const MAX_TREE_DEPTH: usize = 100;
+pub(crate) const MAX_TREE_DEPTH: usize = 100;
 
 impl Parser {
     pub(super) fn state_literal(&mut self) -> R<Expr> {
@@ -507,6 +507,25 @@ impl Parser {
                     ..Span::point(span.line, col)
                 },
             )?;
+            // `//` starts a comment only outside a string or template, so a
+            // fragment the lexer stopped short of its end at one is refused,
+            // not read without the text after it.
+            let lexed = tokens
+                .iter()
+                .rev()
+                .find(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof))
+                .map_or(col, |t| t.span.end_col);
+            let rest = &inner[(lexed - col) as usize..];
+            if !rest.trim().is_empty() {
+                return Err(SyntaxError {
+                    id: "syntax-template-expr",
+                    message: "`//` in `${…}` is not a comment: a comment starts only outside a string or template".into(),
+                    span: Span {
+                        source_id: span.source_id,
+                        ..Span::point(span.line, lexed + (rest.len() - rest.trim_start().len()) as u32)
+                    },
+                });
+            }
             // A template fragment ends at its closing brace, not the next file
             // line. In particular, `${}` must report that brace's position.
             tokens.last_mut().unwrap().span = Span {

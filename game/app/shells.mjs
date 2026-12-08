@@ -166,13 +166,13 @@ export function renderGraph(metadata, game) {
 }
 
 /** Whether a game without a data crate bakes, for Apple, the entry `exact-game-apple` holds (`SHARED_ENTRY`,
- * game/app/src/lib.rs), given the build's environment. The shared entry registers SQLite and names no preloads, native
- * source or Rust bundle. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs) registers
- * SQLite only if the plan uses it, which is unknown before the bake; `link` naming it settles it. */
+ * game/app/src/lib.rs), given the build's environment. The shared entry links every capability and names no preloads,
+ * native source or Rust bundle. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs)
+ * links only its baked capability set, so it compiles its own entry. */
 export function sharesAppleEntry(app, env = process.env) {
   if (Object.keys(app.preload ?? {}).length || env.EXACT_NATIVE_SOURCE || env.EXACT_RUST_BUNDLE) return false;
   const byPlan = env.EXACT_APPLE_LINK !== undefined ? env.EXACT_APPLE_LINK === 'plan' : env.EXACT_UPDATE_TRUST === 'production';
-  return !byPlan || (app.link ?? []).includes('sqlite');
+  return !byPlan;
 }
 
 function sdkCargo(source) {
@@ -303,10 +303,16 @@ bench = false
 [dependencies]
 exact-game.workspace = true
 game-logic = { package = "${crate}", path = ${JSON.stringify(relative(carrier, logicDir))} }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 `, false);
   writeChanged(resolve(carrier, 'main.rs'), `#[path = ${JSON.stringify(resolve(source, 'bake/src/files.rs'))}]
 mod bake_files;
+#[path = ${JSON.stringify(resolve(source, '../contract/cli/src/output.rs'))}]
+mod output;
 fn main() {
+    output::blocking_output();
     type Logic = game_logic::${type};
     let app = std::env::args_os().nth(1).expect("game directory");
     bake_files::bake_game_level::<Logic>(&app).expect("bake level");
@@ -423,7 +429,7 @@ ${bakeArt ? `    exact_game_bake::bake_art(${JSON.stringify(relative(shell, appD
 }
 `
         : data
-          ? `fn main() {\n    exact_game_app::bake_data_declaration::<app_data::${data.type}>("${kind}", ${JSON.stringify(relative(shell, appDir))}, "app_data::${data.type}");\n}\n`
+          ? `fn main() {\n    let source: app_data::${data.type} = Default::default();\n    let host_work = exact_game_app::hands_out_work!(source);\n    exact_game_app::bake_data_declaration("${kind}", ${JSON.stringify(relative(shell, appDir))}, source, host_work, "app_data::${data.type}");\n}\n`
           : shared ? `fn main() {\n    exact_game_app::bake_shared_declaration(${JSON.stringify(relative(shell, appDir))});\n}\n`
           : `fn main() {\n    exact_game_app::bake_declaration("${kind}", ${JSON.stringify(relative(shell, appDir))});\n}\n`,
     };

@@ -160,6 +160,15 @@ pub struct Launch {
     /// The host's module target at boot (`web`, `ios`, `macos`, `android`, etc.).
     /// `None` uses the runner's build target until `set_module_target`.
     pub module_target: Option<&'static str>,
+    /// The effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    pub page_host: Option<String>,
+    /// Whether the host knows its complete extension roster at boot, even when
+    /// both lists are empty (LLP 1133 D7, "At boot").
+    pub boot_roster: bool,
+    /// Extensions answered in production at boot (LLP 1133 D7, "At boot").
+    pub bound_extensions: Vec<String>,
+    /// Extensions answered under the agent at boot (LLP 1133 D7, "At boot").
+    pub agent_extensions: Vec<String>,
     /// What `exactPage()` says at the first settlement, given the plan the
     /// boot runs, where the host knows it at launch: a resource whose
     /// arguments read a fact is asked with the device's answer, not the
@@ -211,6 +220,10 @@ impl Launch {
         natural_text: false,
         faults: None,
         module_target: None,
+        page_host: None,
+        boot_roster: false,
+        bound_extensions: Vec::new(),
+        agent_extensions: Vec::new(),
         page: None,
     };
 }
@@ -262,6 +275,10 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         natural_text: launch.natural_text,
         faults: launch.faults,
         module_target: launch.module_target,
+        page_host: launch.page_host,
+        boot_roster: launch.boot_roster,
+        bound_extensions: launch.bound_extensions,
+        agent_extensions: launch.agent_extensions,
         page: launch.page,
     };
     let _restore = Restore(Some(LAUNCH.with(|l| l.replace(launch))));
@@ -276,10 +293,18 @@ pub fn without_launch_time<T>(boot: impl FnOnce() -> T) -> T {
         Launch {
             platform: launch_platform(),
             place: launch_place(),
+            faults: launch_faults(),
             ..Launch::NONE
         },
         boot,
     )
+}
+
+/// Runs `boot` under the active launch with only `faults` replaced.
+pub fn with_launch_faults<T>(faults: Option<String>, boot: impl FnOnce() -> T) -> T {
+    let mut launch = LAUNCH.with(|l| l.borrow().clone());
+    launch.faults = faults;
+    launching_with(launch, boot)
 }
 
 /// The date a boot under [`launching`] reads first.
@@ -371,6 +396,27 @@ pub(crate) fn launch_faults() -> Option<String> {
 
 pub(crate) fn launch_module_target() -> Option<String> {
     LAUNCH.with(|l| l.borrow().module_target.map(str::to_owned))
+}
+
+pub(crate) fn launch_page_host() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().page_host.clone())
+}
+
+/// The extension roster a boot under [`launching_with`] was told: `(real, agent)`,
+/// or `None` when the host supplied no boot roster.
+pub(crate) fn launch_extensions() -> Option<(Vec<String>, Vec<String>)> {
+    LAUNCH.with(|l| {
+        let launch = l.borrow();
+        (launch.boot_roster
+            || !launch.bound_extensions.is_empty()
+            || !launch.agent_extensions.is_empty())
+        .then(|| {
+            (
+                launch.bound_extensions.clone(),
+                launch.agent_extensions.clone(),
+            )
+        })
+    })
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.

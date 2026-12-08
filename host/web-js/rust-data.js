@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 12,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 19,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,10 +11,38 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 13, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+const ABI = 19, MAX_MESSAGE = 16 << 20, MAX_OBSERVED_KEYS = 4096, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+// `Request::refused_stand_in_at`'s stand-ins, by index: each refused in one rule's words (`timeoutRefusal`, then
+// `keepaliveRefusal`), as the runner's are.
+const REFUSED = 'https://refused.invalid/', REFUSED_STAND_INS = [
+  { url: REFUSED, idleTimeoutMs: 0 }, { url: REFUSED, idleTimeoutMs: 1 }, { url: REFUSED, timeoutMs: 0 },
+  { url: REFUSED, stream: true, timeoutMs: 1 }, { url: 'exact-native:', timeoutMs: 1 }, { url: 'exact-native:' },
+  { url: REFUSED, stream: true }, { url: REFUSED, method: 'POST', bodyFrom: 'app:/refused' }, { url: REFUSED, bodyTo: 'app:/refused' },
+];
+// The page's call ids (LLP 1029.000 §3), outside every module instance, so a replacement never sees one twice.
+let lastCall = 0n;
+const newCall = () => {
+  if (lastCall === 0xffff_ffff_ffff_ffffn) throw new Error('logic ABI: the page has used every u64 call id');
+  return ++lastCall;
+};
 // shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
+
+// The bytes a storage reply `{"base64":"…"}` carries, when the module can rebuild the reply from them byte for byte;
+// null for any other reply (logic/abi `base64_reply`).
+const BASE64_OPEN = utf8.encode('{"base64":"'), BASE64_CLOSE = utf8.encode('"}');
+function base64Reply(reply) {
+  const end = reply.length - BASE64_CLOSE.length;
+  if (end < BASE64_OPEN.length || BASE64_OPEN.some((b, i) => reply[i] !== b) || BASE64_CLOSE.some((b, i) => reply[end + i] !== b)) return null;
+  const encoded = text.decode(reply.subarray(BASE64_OPEN.length, end));
+  let binary;
+  try { binary = atob(encoded); } catch { return null; }
+  if (btoa(binary) !== encoded) return null;
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 function writer() {
   let buf = new Uint8Array(256), at = 0;
@@ -25,8 +53,10 @@ function writer() {
     u32(v) { room(4); new DataView(buf.buffer).setUint32(at, v, true); at += 4; },
     f64(v) { room(8); new DataView(buf.buffer).setFloat64(at, v, true); at += 8; },
     u64(v) { room(8); new DataView(buf.buffer).setBigUint64(at, BigInt(v), true); at += 8; },
-    bytes(b) { w.u32(b.length); room(b.length); buf.set(b, at); at += b.length; },
+    bytes(b) { w.u32(b.length); w.raw(b); },
+    raw(b) { room(b.length); buf.set(b, at); at += b.length; },
     str(s) { w.bytes(utf8.encode(s)); },
+    size: () => at,
     done: () => buf.subarray(0, at),
   };
   return w;
@@ -135,7 +165,23 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   };
   // A result (`read_result`): now, or an HTTP request for the host to run.
   const result = r => {
-    let tag = r.u8(), cache;
+    let tag = r.u8(), cache, timeoutMs, idleTimeoutMs;
+    // Request and stream idle deadlines (tags 19 and 20, LLP 1016 D4, LLP 1016.000 D11):
+    // bad terms cross to host admission so `parse` sees FailureKind::Refused, as for a linked source.
+    if (tag === 19) {
+      timeoutMs = r.u32(); tag = r.u8();
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21].includes(tag)) throw new Error('invalid timed result');
+    }
+    if (tag === 20) {
+      idleTimeoutMs = r.u32(); tag = r.u8();
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21].includes(tag)) throw new Error('invalid idle-timed result');
+    }
+    // Keepalive wraps HTTP and its markers alone: other work crosses as its stand-in (22).
+    const keepalive = tag === 21;
+    if (keepalive) {
+      tag = r.u8();
+      if (![1, 6, 9, 10, 11, 12, 13, 14, 15, 22].includes(tag)) throw new Error('invalid keepalive result');
+    }
     // A held mark (tag 15, LLP 1016.000 D9) wraps the HTTP result and its other markers.
     const held = tag === 15;
     if (held) { tag = r.u8(); if (![1, 6, 9, 10, 11, 12, 13, 14].includes(tag)) throw new Error('invalid held HTTP result'); }
@@ -162,6 +208,14 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       if (!FAILURE_CLASSES.includes(failure)) throw new Error('invalid failure code');
       throw Object.assign(new Error(message), { [FAILURE_CLASS]: failure, reason, coded: true });
     }
+    const deadlines = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}), ...(keepalive ? { keepalive: true } : {}) };
+    if (tag === 22 && keepalive) {
+      // A keepalive request the seam could not carry, as its stand-in, then whether it is ordered: this runtime
+      // refuses it on no lane. The stand-in's deadlines are its own.
+      const stand = REFUSED_STAND_INS[r.u8()], lane = r.u8();
+      if (!stand || (lane !== 0 && lane !== 1) || timeoutMs !== undefined || idleTimeoutMs !== undefined) throw new Error('invalid keepalive refusal');
+      return { req: { ...stand, keepalive: true } };
+    }
     // A stream (9), a long poll (10, LLP 1016.000 D8), a two-way socket (11, LLP 1016.003).
     if (tag === 1 || tag === 6 || (tag >= 9 && tag <= 11)) {
       if (prefetch && tag !== 1) throw new Error('exactPrefetch requires a plain HTTP read');
@@ -178,9 +232,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       const pollRefusal = longPoll && longPollRefusal({ url, longPoll, stream: true }, method, n ? 'x' : '');
       if (pollRefusal) throw new Error(pollRefusal);
       // `cancel`: a read, which the commit that lets its ticket go aborts (request-send.js); a write runs to its end.
-      // `http` is what resources.js `sameReq` compares beyond the request itself: its scheduling and its held mark, so
-      // an in-flight request is not kept for newer arguments whose request differs only in being held.
-      return { req: { method, url, headers, cache, ...(prefetch ? { prefetch: true } : {}), held, body: text.decode(body), raw: body, http: held ? `${http} held` : http, maxResponseBytes: http === 'ordered' ? undefined : Number(http.split(':')[1]), scope: scoped ? scope : null, stream: tag >= 9, cancel: tag < 9 && /^(GET|HEAD)$/i.test(method), socket: tag === 11, protocols, longPoll } };
+      return { req: { method, url, headers, cache, ...(prefetch ? { prefetch: true } : {}), ...deadlines, held, body: text.decode(body), raw: body, http: held ? `${http} held` : http, maxResponseBytes: http === 'ordered' ? undefined : Number(http.split(':')[1]), scope: scoped ? scope : null, stream: tag >= 9, cancel: tag < 9 && /^(GET|HEAD)$/i.test(method), socket: tag === 11, protocols, longPoll } };
     }
     // A canvas capture; tag 17 adds the type and quality asked for (`toBlob`'s).
     if (tag === 16 || tag === 17) {
@@ -193,11 +245,20 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       }
       const scoped = r.u8(), scope = r.str();
       if (scoped > 1) throw new Error('invalid grant scope tag');
-      return { req: { canvas, scope: scoped ? scope : null } };
+      return { req: { canvas, scope: scoped ? scope : null, ...deadlines } };
+    }
+    // GPU surface capture (7) and restore (8) are not carried on the JS target; a timed one
+    // still decodes far enough to reach admission's deadline refusal so `parse` sees Refused.
+    if ((tag === 7 || tag === 8) && (timeoutMs !== undefined || idleTimeoutMs !== undefined)) {
+      const name = r.str();
+      if (tag === 8) r.bytes(r.u32());
+      const scoped = r.u8(), scope = r.str();
+      if (scoped !== 0 && scoped !== 1) throw new Error('invalid grant scope tag');
+      return { req: { surface: { kind: tag, name }, scope: scoped ? scope : null, ...deadlines } };
     }
     // Storage work (LLP 1027.001 D2): a portable request the host runs
     // through the web host's own `storage-request.js`, under its scope.
-    if (tag === 5) { const payload = r.bytes(r.u32()), scoped = r.u8() === 1, scope = r.str(); return { req: { storage: text.decode(payload), scope: scoped ? scope : null } }; }
+    if (tag === 5) { const payload = r.bytes(r.u32()), scoped = r.u8() === 1, scope = r.str(); return { req: { storage: text.decode(payload), scope: scoped ? scope : null, ...deadlines } }; }
     throw new Error(`a Rust answer of kind ${tag} (surface work) is not carried by the JS target`);
   };
   const op = (code, fill, callPhase = code === 5 ? 'overlay' : code <= 2 ? 'init' : 'call') => { const w = writer(); w.u32(ABI); w.u8(code); fill?.(w); return call(w.done(), callPhase); };
@@ -217,10 +278,14 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // owns it and its stream's ticket, which the module's handles keep: a handle from an earlier ticket is stale.
   const sockets = new Set();
   // List members may share a name. Their owners carry distinct runtime rows;
-  // a parallel send snapshots its sequence before the next send changes it.
-  const targetOf = (mutation, owner) => !owner ? null
-    : [mutation ? owner.parallel ? 3 : 2 : 1, owner.index, owner.sends];
-  const targeted = (out, target) => { if (out.req && target) out.req[TARGET] = target; return out; };
+  // a parallel send passes its own sequence so the row's counter is never rewritten.
+  const targetOf = (mutation, owner, send) => {
+    if (!owner) return null;
+    if (!Number.isInteger(owner.index) || owner.index < 0 || owner.index > 0xffff_ffff)
+      throw new Error(`logic ABI: target index ${owner.index} is out of u32 range`);
+    return [mutation ? owner.parallel ? 3 : 2 : 1, owner.index, send ?? owner.sends];
+  };
+  const targeted = (out, target, callId) => { if (out.req && target) { out.req[TARGET] = target; if (callId != null) out.req[CALL_ID] = callId; } return out; };
   const live = s => sockets.has(s) && s.transport.readyState === 1 && !s.controller.signal.aborted && s.controller.active?.() !== false;
   // What a call staged (`turn`: a mutation's, or `own` socket's mapper), each operation addressed to its socket now,
   // refused whole if one is not open, as natively. The batch goes once the commit stands, checked whole again, as
@@ -300,25 +365,33 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     const invalid = r.u8(), why = r.str();
     return { ops, invalid: invalid === 1 ? why : null };
   };
-  // One call (`call_request`): source, arguments by type, target, admitted secret names, the store's
+  // One call (`call_request`): source, arguments by type, target, call id, admitted secret names, the store's
   // snapshot, its socket turn; its reply (`call_reply`): a store read, the topics it watched, its draws of randomness,
   // writes, socket operations, the result.
   // Whether the module's last call read the store before it failed: its resource is a store reader (LLP 1146 §2.3);
   // and what it watched: its resource watches it too, as the runner's failed ask does.
-  let threwRead = false, threwWatches = null;
-  const callWith = (code, source, args, store, outcome, turn, target) => {
-    threwRead = false; threwWatches = null;
+  let threwRead = false, threwNameless = false, threwWatches = null;
+  const callWith = (code, source, args, store, outcome, turn, target, callId) => {
+    if (!turn?.mutation) { threwRead = false; threwNameless = false; threwWatches = null; }
+    const after = writer();
+    socketTurn(after, turn);
     const r = op(code, w => {
       w.str(source); w.u8(6); w.u32(args.length);
       const t = (sources[source] ?? '').split('|')[0]; let i = 0; for (const a of args) i = encode(w, a, t, i);
       w.u8(target?.[0] ?? 0);
       if (target) { w.u32(target[1]); if (target[0] === 3) w.u64(target[2]); }
+      if (callId == null) w.u8(0); else { w.u8(1); w.u64(callId); }
+      w.u8(0); // no moved web callback: a Rust source on the web names no callback (data/src/auth.rs)
       const names = globalThis.__exactRender ? [] : rustGrantSet.entries.filter(([, , grant]) => grant?.[0] === 'secret-keep').map(([, , grant]) => grant[1]);
       w.u32(names.length); for (const name of names) w.str(name);
       const pairs = globalThis.__exactRender ? [] : [...store.map].filter(([k]) => admitsSecret(rustGrantSet, k));
       w.u32(pairs.length); for (const [k, v] of pairs) { w.str(k); w.str(v); }
       if (outcome) {
-        if (outcome.storage) { w.u8(5); w.bytes(outcome.storage); }
+        // A `{"base64"}` storage reply that would carry its call past the ABI's bound crosses as its bytes, tag 13
+        // (logic/abi `encode_call_outcome`).
+        const read = outcome.storage && w.size() + 1 + 4 + outcome.storage.length + after.size() > MAX_MESSAGE ? base64Reply(outcome.storage) : null;
+        if (read) { w.u8(13); w.bytes(read); }
+        else if (outcome.storage) { w.u8(5); w.bytes(outcome.storage); }
         // One message of a stream (LLP 1016.000), the ABI's tag 8, or 12 for a socket's binary frame; 11 a socket's close.
         else if (outcome.streamed) {
           const m = outcome.streamed, low = m.event === 'bufferedamountlow', binary = !low && typeof m.data !== 'string';
@@ -330,13 +403,16 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
         else if (outcome.failed) { w.u8(outcome.failed); w.str(outcome.message); }
         else { w.u8(0); w.u16(outcome.status); w.u32(outcome.headers.length); for (const [k, v] of outcome.headers) { w.str(k); w.str(v); } w.bytes(outcome.body); }
       }
-      socketTurn(w, turn);
+      w.raw(after.done());
     });
     if (r.u8() !== 2) throw new Error('expected a call reply');
-    const observed = r.u8() === 1, topics = [];
+    const readFlag = r.u8(), topics = [];
+    if (readFlag !== 0 && readFlag !== 1) throw new Error('invalid read flag');
+    const observed = readFlag === 1;
     for (let n = r.u32(); n--;) topics.push(r.str());
     // Draws of randomness, which make a server render's page its reader's alone (render.mjs, LLP 1069.005 D2)
     if (r.u32() > 0) globalThis.__exactDrew?.();
+    const fact = r.u32() > 0;
     host?.tainted();
     const writes = [];
     // A write's tag: bit 0, a value follows; bit 1, written under a lease (the page's store keeps no lease).
@@ -347,16 +423,29 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       if (!admitsSecret(rustGrantSet, k)) throw new Error(`secret ${k} is not granted`);
       writes.push([k, v]);
     }
+    if (r.u8() > 1) throw new Error('invalid read-keys flag');
+    const readKeyCount = r.u32();
+    if (readKeyCount > MAX_OBSERVED_KEYS) throw new Error(`read-keys count ${readKeyCount} exceeds ${MAX_OBSERVED_KEYS}`);
+    for (let n = readKeyCount; n--;) r.str();
+    if (r.u8() > 1) throw new Error('invalid written-keys flag');
+    const writtenKeyCount = r.u32();
+    if (writtenKeyCount > MAX_OBSERVED_KEYS) throw new Error(`written-keys count ${writtenKeyCount} exceeds ${MAX_OBSERVED_KEYS}`);
+    for (let n = writtenKeyCount; n--;) {
+      const k = r.str();
+      if (!admitsSecret(rustGrantSet, k)) throw new Error(`secret ${k} is not granted`);
+    }
     const { ops, invalid } = socketOps(r);
     let out;
     try { out = result(r); } catch (error) {
-      threwRead = observed; threwWatches = topics.length ? new Set(topics) : null; if ((error.refuse || error.coded) && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
+      if (!turn?.mutation) { threwRead = observed; threwNameless = observed; threwWatches = topics.length ? new Set(topics) : null; }
+      if ((error.refuse || error.coded) && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
       if (turn?.mutation && error.refuse && !error.unknown) error.refuse = false;
       if (ops.length) { said(turn, error.message); failDiscarded(ops, error.message); }
       throw error;
     }
     if (!globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
     if (observed) out.store = true;
+    if (fact) out.fact = true;
     if (topics.length) out.watches = new Set(topics);
     if (invalid) { if (ops.length) { said(turn, invalid); failDiscarded(ops, invalid); } throw new Error(invalid); }
     if (!ops.length) return out;
@@ -378,39 +467,42 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     req[CALL] = call;
     return true;
   };
-  const rust = (source, args, store, name, mutation, forced, owner) => {
-    const target = targetOf(mutation, owner);
-    const out = targeted(callWith(3, source, args, store, null, mutation ? { mutation, verb: 'send', name } : null, target), target), call = {};
+  const rust = (source, args, store, name, mutation, forced, owner, send) => {
+    const target = targetOf(mutation, owner, send), callId = target ? newCall() : null;
+    const out = targeted(callWith(3, source, args, store, null, mutation ? { mutation, verb: 'send', name } : null, target, callId), target, callId), call = {};
     if (!globalThis.__exactRender && carry(out.req, call)) out.call = call;
     return out;
   };
-  const ts = data.ts, tsThrewRead = data.threwRead, tsThrewWatches = data.threwWatches;
+  const ts = data.ts, tsThrewRead = data.threwRead, tsThrewReads = data.threwReads, tsThrewWatches = data.threwWatches;
   data.threwRead = () => { const read = [threwRead, !!tsThrewRead?.()]; threwRead = false; return read[0] || read[1]; };
+  data.threwReads = () => { const nameless = threwNameless, names = tsThrewReads?.() ?? null; threwNameless = false; return nameless ? null : names; };
   data.threwWatches = () => { const w = threwWatches ?? tsThrewWatches?.() ?? null; threwWatches = null; return w; };
   // Beside app.ts, each source goes to the module its name gives (ts-data.js `install`): one the crate's RUST_SOURCES
   // lists to Rust, even when Rust calls it unknown, as natively; every other to app.ts.
   const owns = data.rustSources;
-  data.answer = ts ? (source, args, store, target, mutation, forced, owner) => owns.has(source) ? rust(source, args, store, target, mutation, forced, owner) : ts(source, args, store, target, mutation, forced, owner) : rust;
+  data.answer = ts ? (...a) => owns.has(a[0]) ? rust(...a) : (!a[4] && (threwRead = threwNameless = false, threwWatches = null), ts(...a)) : rust;
   // A stream's messages that arrived together (request-send.js): each parsed in order (LLP 1016.000 D4), the last
   // one's answer theirs; one that answers with a request (the stream asked again) ends them there.
   // A two-way socket's `open` or frame is its own mapper's turn (LLP 1016.003 D4): it may send on that socket.
   data.parse = (source, args, outcome, store, req) => {
-    // Locally refused requests never reach data.fetch; their ticket still carries the target.
-    const target = req?.[TARGET];
+    // Locally refused requests never reach data.fetch; their ticket still carries the target and call id.
+    const target = req?.[TARGET], callId = req?.[CALL_ID] ?? null;
     if (!outcome.streamed) {
-      const out = targeted(callWith(4, source, args, store, outcome, undefined, target), target);
+      const out = targeted(callWith(4, source, args, store, outcome, undefined, target, callId), target, callId);
       carry(out.req, outcome[CALL]);
       return out;
     }
-    let out, read = false;
+    let out, read = false, fact = false;
     const effects = [];
     for (const m of outcome.streamed) {
-      out = targeted(callWith(4, source, args, store, { streamed: m }, m.socket && { own: m.socket, verb: 'mapper', name: m.socket.name }, target), target);
+      out = targeted(callWith(4, source, args, store, { streamed: m }, m.socket && { own: m.socket, verb: 'mapper', name: m.socket.name }, target, callId), target, callId);
       read ||= !!out.store;
+      fact ||= !!out.fact;
       effects.push(...(out.effects ?? []));
       if (out.req) break;
     }
     if (read) out.store = true;
+    if (fact) out.fact = true;
     if (effects.length) out.effects = effects;
     return out;
   };
@@ -465,7 +557,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       sockets.delete(socket);
       if (o.refused) return o;
       if (o.close) rt.journal.push(`t=${rt.clock.now} socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
-      return o.close ? { closed: o.close } : o.kind ? { failed: o.kind, message: text.decode(o.body) }
+      return o.close ? { closed: o.close } : o.kind ? { failed: o.kind === 10 ? 9 : o.kind, message: text.decode(o.body) }
         : { status: o.status, headers: o.headers ? o.headers.split('\n').map(l => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)]) : [], body: o.body };
     };
     let endDone = false, endResult;

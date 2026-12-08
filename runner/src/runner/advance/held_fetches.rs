@@ -12,7 +12,7 @@
 //!   fetches in FIFO issue order against the current fault table with remaining
 //!   deadline preserved.
 
-use super::super::faults::check_hold_method;
+use super::super::faults::{check_hold_method, url_starts_with_prefix};
 use super::super::*;
 use crate::{Advanced, DataSource, FailureKind, Outcome, RequestOut, RunnerError, Timed};
 
@@ -80,7 +80,7 @@ impl<D: DataSource> Runner<D> {
             .iter()
             .filter(|h| {
                 self.is_live_held_fetch(h.req.ticket)
-                    && h.rule_prefix == prefix
+                    && exact_grants::same_fault_prefix(&h.rule_prefix, prefix)
                     && h.rule_method.as_deref() == method
             })
             .count() as u32
@@ -119,6 +119,7 @@ impl<D: DataSource> Runner<D> {
             let ms = h.original_timeout_ms.unwrap_or(0);
             self.faults
                 .count_hold_timeout(&h.rule_prefix, h.rule_method.as_deref());
+            self.fault_failed(h.req.ticket);
             self.log(format!(
                 "fetch timed out while held (driver fault): {}",
                 h.req.request.url
@@ -157,7 +158,8 @@ impl<D: DataSource> Runner<D> {
         let mut kept = Vec::with_capacity(held.len());
         let mut released = Vec::new();
         for h in held {
-            let matches = h.req.request.url.starts_with(prefix)
+            let matches = (exact_grants::same_fault_prefix(&h.rule_prefix, prefix)
+                || url_starts_with_prefix(&h.req.request.url, prefix))
                 && method
                     .as_deref()
                     .is_none_or(|m| h.req.request.method.eq_ignore_ascii_case(m));
@@ -196,6 +198,7 @@ impl<D: DataSource> Runner<D> {
                     let ms = h.original_timeout_ms.unwrap_or(0);
                     self.faults
                         .count_hold_timeout(&h.rule_prefix, h.rule_method.as_deref());
+                    self.fault_failed(h.req.ticket);
                     self.log(format!(
                         "fetch timed out while held (driver fault): {}",
                         h.req.request.url

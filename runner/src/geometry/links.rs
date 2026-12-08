@@ -73,12 +73,17 @@ impl GeometryLinks {
     ) -> GeometryLinks {
         GeometryLinks {
             scroll_metrics: |kernel, scrolled, view| {
-                let key = kernel.node(view)?.key;
-                kernel.laid_out_frame(key)?;
+                let node = kernel.node(view)?;
+                kernel.laid_out_frame(node.key)?;
+                if crate::head::hidden_route(kernel, view)
+                    || super::in_closed_top_layer(kernel, scrolled, view)
+                {
+                    return None;
+                }
                 scrolled
                     .inline
                     .as_ref()?
-                    .scroll_metrics(kernel, view, scrolled.offset(key))
+                    .scroll_metrics(kernel, view, scrolled.offset(node.key))
             },
             range_frame: kernel_range_frame,
             frame,
@@ -109,7 +114,7 @@ impl GeometryLinks {
         self
     }
 
-    /// A page that owns layout can read the textarea directly.
+    /// A page that owns layout reads scroll metrics directly from the DOM.
     pub const fn with_scroll_metrics(
         mut self,
         read: fn(&Kernel, &Scrolled, ViewId) -> Option<[f64; 6]>,

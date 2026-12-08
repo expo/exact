@@ -129,11 +129,19 @@ extension Presenter {
         textSelection.remove(node) // its text interaction and selection go with it
         #endif
     }
+    /// Whether `new` hides an inline run that was previously visible in `old`,
+    /// so a kept raster holding its previous glyphs or box paint must retire at once.
+    private static func hidesPreviouslyVisibleInlineRun(old: [InlineText], new: [InlineText]) -> Bool {
+        guard !old.isEmpty, new.contains(where: { $0.hidden && $0.lightRun.box == nil }) else { return false }
+        let wasVisible = Set(old.lazy.filter { !$0.hidden && $0.lightRun.box == nil }.map(\.id))
+        return new.contains { $0.hidden && $0.lightRun.box == nil && wasVisible.contains($0.id) }
+    }
     func applyParagraph(_ id: UInt32, _ runs: [InlineText]) {
         guard let node = views[id] else { return }
         #if os(macOS)
         let hadLinks = node.inlineText.contains(where: \.isLink)
         #endif
+        let newlyHidden = Self.hidesPreviouslyVisibleInlineRun(old: node.inlineText, new: runs)
         forgetParagraph(node)
         var offset = 0
         if runs.contains(where: { $0.props["accessibilityActions"] != nil }) { chrome.inlineActionOwners.insert(id) }
@@ -153,6 +161,7 @@ extension Presenter {
         }
         node.inlineText = rows
         node.invalidateText()
+        if node.cssVisibilityHidden || node.hidesAllParagraphText || newlyHidden { node.retireHiddenText() }
         node.updateInlineInteraction()
         node.updateTextAccessibility()
         #if os(iOS)
@@ -160,7 +169,7 @@ extension Presenter {
         #endif
         #if os(macOS)
         // Its `href` runs' pointing hand (`resetCursorRects`).
-        if hadLinks || rows.contains(where: \.isLink) { noteInlineCursorRects(node) }
+        if hadLinks || rows.contains(where: \.isLink) { noteCursorRects(node) }
         keyViewLoopStale = true
         if !node.inlineKeyViews.isEmpty { _ = node.syncInlineKeyViews() }
         #endif
@@ -267,17 +276,17 @@ extension NodeView {
         return run.handlers.contains("press") || (presenter.session != nil && !(run.props["href"] ?? "").isEmpty)
     }
     /// `at`: the pointer's location in the window, or `nil` for keyboard / assistive activation (0, 0).
-    func activateInline(_ id: UInt32, at: CGPoint? = nil) -> Bool {
+    func activateInline(_ id: UInt32, at: CGPoint? = nil, input: PressInput? = nil) -> Bool {
         guard canActivateInline(id), let presenter, let run = presenter.inlineText(id) else { return false }
         if run.handlers.contains("press") {
             #if os(iOS)
             if presenter.activationButton(from: self, inline: id) != nil {
-                presenter.menus.activating(from: self, pressing: nil) { presenter.press(id, at: at) }
-            } else { presenter.press(id, at: at) }
+                presenter.menus.activating(from: self, pressing: nil) { presenter.press(id, at: at, input: input) }
+            } else { presenter.press(id, at: at, input: input) }
             #elseif os(macOS)
-            presenter.menus.activating(from: self, pressing: nil, inline: id) { presenter.press(id, at: at) }
+            presenter.menus.activating(from: self, pressing: nil, inline: id) { presenter.press(id, at: at, input: $0 ?? input) }
             #else
-            presenter.press(id, at: at)
+            presenter.press(id, at: at, input: input)
             #endif
             return true
         }

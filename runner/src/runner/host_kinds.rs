@@ -160,8 +160,10 @@ impl Event {
     /// 51 (scrollend, none), 52 (field selectionchange), 53/54
     /// (beforeinput/input metadata), 60 (historyswipe), 61 (swipeleft,
     /// none), 62 and 63 (a scroll drag's start, none, and its release,
-    /// `ScrollDrag`), or 66 (swipe, none; 64 is the Apple host's look
-    /// states, which reach no runner event) from its UTF-8 payload.
+    /// `ScrollDrag`), 66 (swipe, none; 64 is the Apple host's look
+    /// states, which reach no runner event), 73 (keyboardgeometrychange), or
+    /// 74 and 75 (`compositionstart` and `compositionend`, the field's full
+    /// text) from its UTF-8 payload.
     pub fn of_host_kind(kind: u32, payload: &str) -> Result<Event, &'static str> {
         match kind {
             // A key's down (6), up (43) or capture (44, #140): the chord, then its code,
@@ -220,8 +222,8 @@ impl Event {
             38 => super::DropEvent::parse(payload)
                 .map(Event::Drop)
                 .ok_or("invalid drop event"),
-            // A file drag's enter (55) and leave (56): the point line alone.
-            55 | 56 => super::DropEvent::parse_point(payload)
+            // A destination's dragenter (55) and dragleave (56): point line + types JSON (LLP 1094.002 D7).
+            55 | 56 => super::DropEvent::parse_hover(payload)
                 .map(if kind == 55 {
                     Event::Dragenter
                 } else {
@@ -229,16 +231,16 @@ impl Event {
                 })
                 .ok_or("invalid drag event"),
             // @ref LLP 1094.000 D16 — a source's `dragstart` (69), the point
-            // line, and its `dragend` (70), the point line and the outcome.
+            // line alone, and its `dragend` (70), the point line and the outcome.
             69 => super::DropEvent::parse_point(payload)
                 .map(Event::Dragstart)
                 .ok_or("invalid dragstart event"),
             70 => super::DropEvent::parse_end(payload)
                 .map(Event::Dragend)
                 .ok_or("invalid dragend event"),
-            // @ref LLP 1094.000 D18 — a drag's `dragover` (71): the point line,
-            // then the host's answer for the node there.
-            71 => super::DropEvent::parse_end(payload)
+            // @ref LLP 1094.000 D18, LLP 1094.002 D7 — a drag's `dragover` (71):
+            // point line, host's answer, and types JSON.
+            71 => super::DropEvent::parse_over(payload)
                 .map(Event::Dragover)
                 .ok_or("invalid dragover event"),
             // @ref LLP 1039 D11 — the keyboard's resting overlap in logical points (73).
@@ -247,6 +249,9 @@ impl Event {
                 .filter(|h| h.is_finite() && *h >= 0.0)
                 .map(Event::KeyboardGeometryChange)
                 .ok_or("invalid keyboard geometry event"),
+            // @ref LLP 1005 — plain text field composition session start (74) and end (75).
+            74 => Ok(Event::Compositionstart(payload.into())),
+            75 => Ok(Event::Compositionend(payload.into())),
             57 => Event::paste_files_payload(payload).ok_or("invalid clipboard event"),
             // @ref LLP 1020.002 D2, D5 — an iframe's guest: its event, then the record.
             58 => super::event::frame_navigation::FrameNavigation::parse(payload)
@@ -430,26 +435,36 @@ impl Event {
         Some(Self::Clipboard(kind, payload.into(), Vec::new()))
     }
 
-    /// Decode ABI kind 57, a `paste` whose clipboard holds files: the count
-    /// of files, a `doc:` handle a line, then the plain text verbatim (it may
-    /// hold newlines). `None` when a line is not a handle.
+    fn parse_paste_files(
+        payload: &str,
+        parse_files: impl FnOnce(&[serde_json::Value]) -> Option<Vec<super::Picked>>,
+    ) -> Option<Option<Self>> {
+        let parsed: serde_json::Value = serde_json::from_str(payload).ok()?;
+        let [files, text] = parsed.as_array()?.as_slice() else {
+            return None;
+        };
+        let entries = files.as_array().filter(|a| !a.is_empty())?;
+        let text = text.as_str()?;
+        let picked = parse_files(entries)?;
+        Some(
+            (!picked.is_empty() || !text.is_empty())
+                .then(|| Self::Clipboard(EventKind::Paste, text.to_owned(), picked)),
+        )
+    }
+
+    /// Decode ABI kind 57 from the wasm web target: JSON `[files, text]` with `[path, name, type, size]` files.
     pub fn paste_files_payload(payload: &str) -> Option<Self> {
-        let (count, mut rest) = payload.split_once('\n')?;
-        let count: usize = count.parse().ok().filter(|&n| n > 0)?;
-        let mut files = Vec::with_capacity(count.min(64));
-        for i in 0..count {
-            let (file, after) = match rest.split_once('\n') {
-                Some(split) => split,
-                None if i + 1 == count => (rest, ""),
-                None => return None,
-            };
-            if !file.starts_with("doc:/") {
-                return None;
-            }
-            files.push(file.to_owned());
-            rest = after;
-        }
-        Some(Self::Clipboard(EventKind::Paste, rest.into(), files))
+        Self::parse_paste_files(payload, super::Picked::from_wire_list).flatten()
+    }
+
+    /// Decode ABI kind 57 from a native host: JSON `[files, text]` whose `files` are `doc:` handles,
+    /// resolving each via `resolve`; `Ok(None)` when every file failed and `text` is empty.
+    pub fn paste_files_handles(
+        payload: &str,
+        resolve: impl FnMut(&str) -> Option<super::Picked>,
+    ) -> Result<Option<Self>, &'static str> {
+        Self::parse_paste_files(payload, |raw| super::Picked::resolve_handles(raw, resolve))
+            .ok_or("invalid clipboard event")
     }
 }
 
@@ -509,29 +524,115 @@ mod tests {
             Event::of_host_kind(34, "a\tb\n1\t2"),
             Ok(Event::Clipboard(exact_plan::EventKind::Paste, text, files)) if text == "a\tb\n1\t2" && files.is_empty()
         ));
-        // A paste with files: their count, a handle a line, then the text.
+        // A paste with files on the web wire: JSON `[files, text]` with `[path, name, type, size]`.
         assert!(matches!(
-            Event::of_host_kind(57, "2\ndoc:/1/a.png\ndoc:/2/b c.txt\nline\nnext"),
+            Event::of_host_kind(
+                57,
+                r#"[[["doc:/1/a.png","a.png","image/png",9],["doc:/2/b c.txt","b c.txt","text/plain",4]],"line\nnext"]"#
+            ),
             Ok(Event::Clipboard(exact_plan::EventKind::Paste, text, files))
-                if text == "line\nnext" && files == ["doc:/1/a.png", "doc:/2/b c.txt"]
+                if text == "line\nnext"
+                    && files.len() == 2
+                    && files[0].path == "doc:/1/a.png"
+                    && files[0].size == 9.0
+                    && files[1].path == "doc:/2/b c.txt"
+                    && files[1].size == 4.0
         ));
         assert!(matches!(
-            Event::of_host_kind(57, "1\ndoc:/3/image.png"),
-            Ok(Event::Clipboard(_, text, files)) if text.is_empty() && files == ["doc:/3/image.png"]
+            Event::of_host_kind(57, r#"[[["doc:/3/image.png","image.png","image/png",12]],""]"#),
+            Ok(Event::Clipboard(_, text, files))
+                if text.is_empty() && files.len() == 1 && files[0].path == "doc:/3/image.png"
         ));
-        for bad in ["0\n", "1\n/tmp/a.png\n", "2\ndoc:/1/a", "x\ndoc:/1/a\n", ""] {
+        for bad in [
+            "0\n",
+            "1\ndoc:/1/a.png\n",
+            "1\n/tmp/a.png\n",
+            r#"[[],""]"#,
+            r#"[["doc:/1/a.png"],""]"#,
+            r#"[[["/tmp/a.png","a.png","image/png",4]],""]"#,
+            r#"[[["doc:/1/a.png","a.png","image/png",-1]],""]"#,
+            r#"[[["doc:/1/a.png","a.png","image/png",1.5]],""]"#,
+            r#"[[["doc:/1/real.txt","other.txt","",7]],""]"#,
+            r#"[[["doc:/1/real.txt","other.txt","text/plain",7]],""]"#,
+            r#"[[["doc:/1/real.txt","real.txt","",7]],""]"#,
+            r#"[[["doc:/1/","","",0]],""]"#,
+            r#"[[["doc:/real.txt","real.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/oops/a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/0/a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/+1/a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1/../a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1/./a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1//a.txt","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1/a.txt//","a.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1/a\u0000b.txt","a\u0000b.txt","text/plain",1]],""]"#,
+            r#"[[["doc:/1/sub/a\\b.txt","a\\b.txt","text/plain",1]],""]"#,
+            "",
+        ] {
             assert_eq!(
                 Event::of_host_kind(57, bad).err(),
                 Some("invalid clipboard event"),
                 "{bad:?}"
             );
         }
+        // Native kind 57 JSON `[handles, text]` preserves newlines in filenames and omits unreadable files.
+        let native_paste = Event::paste_files_handles(
+            r#"[["doc:/1/a\nb.txt","doc:/2/gone.txt"],"line\nnext"]"#,
+            |path| {
+                (path == "doc:/1/a\nb.txt")
+                    .then(|| crate::Picked::from_document(path.into(), 9, false))
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert!(matches!(
-            Event::of_host_kind(55, "3,4,13,14,Shift"),
-            Ok(Event::Dragenter(d)) if d.offset_y == 4.0 && d.client_y == 14.0 && d.held.shift && d.files.is_empty()
+            native_paste,
+            Event::Clipboard(exact_plan::EventKind::Paste, text, files)
+                if text == "line\nnext"
+                    && files.len() == 1
+                    && files[0].name == "a\nb.txt"
+                    && files[0].size == 9.0
+        ));
+        assert_eq!(
+            Event::paste_files_handles(r#"[["doc:/2/gone.txt"],""]"#, |_| None),
+            Ok(None)
+        );
+        assert_eq!(
+            Event::paste_files_handles(r#"[["doc:/1/real.txt"],""]"#, |_| {
+                Some(crate::Picked {
+                    path: "doc:/1/real.txt".into(),
+                    name: "other.txt".into(),
+                    mime: String::new(),
+                    size: 7.0,
+                    width: None,
+                    height: None,
+                    duration: None,
+                })
+            }),
+            Err("invalid clipboard event")
+        );
+        for bad in [
+            "1\ndoc:/1/a.png\n",
+            r#"[[],""]"#,
+            r#"[["/tmp/a.png"],""]"#,
+            r#"[["doc:/oops/a.txt"],""]"#,
+            r#"[["doc:/1/../a.txt"],""]"#,
+            r#"[["doc:/1/"],""]"#,
+            r#"[["doc:/1/a.png"],123]"#,
+            r#"[["doc:/1/a.png"]]"#,
+            "",
+        ] {
+            assert_eq!(
+                Event::paste_files_handles(bad, |_| None),
+                Err("invalid clipboard event"),
+                "{bad:?}"
+            );
+        }
+        assert!(matches!(
+            Event::of_host_kind(55, "3,4,13,14,Shift\n[\"files\"]"),
+            Ok(Event::Dragenter(d)) if d.offset_y == 4.0 && d.client_y == 14.0 && d.held.shift && d.files.is_empty() && d.types == ["files"]
         ));
         assert!(matches!(
-            Event::of_host_kind(56, "0,0,0,0"),
+            Event::of_host_kind(56, "0,0,0,0\n[]"),
             Ok(Event::Dragleave(_))
         ));
         assert!(matches!(
@@ -557,6 +658,8 @@ mod tests {
                 Value::Bool(false),
                 Value::Number(110.0),
                 Value::Number(120.0),
+                Value::list(Vec::new()),
+                Value::list(Vec::new()),
             ]))
         );
         // The record's sixth field is its `dropEffect`
@@ -570,7 +673,7 @@ mod tests {
         assert_eq!(effect(70, "10,20,1,2,\ncopy"), Some(Value::str("copy")));
         assert_eq!(effect(70, "10,20,1,2\nnone"), Some(Value::str("none")));
         assert_eq!(
-            effect(38, "1,2,3,4\n[[],\"a\",\"\"]"),
+            effect(38, "1,2,3,4\n[[],\"a\",\"\",[\"text/plain\"],[]]"),
             Some(Value::str("copy")),
             "a drop takes a copy"
         );
@@ -578,6 +681,7 @@ mod tests {
             "10,20,1,2",
             "10,20,1,2\nmove",
             "10,20,1,2\ncopy\nx",
+            "10,20,1,2\ncopy\n[]",
             "10,20\ncopy",
         ] {
             assert_eq!(
@@ -586,14 +690,20 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // LLP 1094.000 D18: a drag's `dragover`, the point line and the host's answer for the node there
+        // LLP 1094.000 D18, LLP 1094.002 D7: a drag's `dragover`, the point line, host's answer, and types JSON
         assert!(matches!(
-            Event::of_host_kind(71, "3,4,30,40,Shift\ncopy"),
+            Event::of_host_kind(71, "3,4,30,40,Shift\ncopy\n[\"files\"]"),
             Ok(Event::Dragover(d)) if d.offset_x == 3.0 && d.client_y == 40.0 && d.held.shift && d.files.is_empty()
-                && d.drop_effect == DropEffect::Copy
+                && d.drop_effect == DropEffect::Copy && d.types == ["files"]
         ));
-        assert_eq!(effect(71, "3,4,30,40\nnone"), Some(Value::str("none")));
-        for bad in ["3,4,30,40", "3,4\ncopy", "3,4,30,40\nlink"] {
+        assert_eq!(effect(71, "3,4,30,40\nnone\n[]"), Some(Value::str("none")));
+        for bad in [
+            "3,4,30,40",
+            "3,4\ncopy\n[]",
+            "3,4,30,40\ncopy",
+            "3,4,30,40\nlink\n[]",
+            "3,4,30,40\ncopy\n[]\nextra",
+        ] {
             assert_eq!(
                 Event::of_host_kind(71, bad).err(),
                 Some("invalid dragover event"),
@@ -681,8 +791,60 @@ mod tests {
             );
         }
         assert_eq!(
+            Event::of_host_kind(74, "seed\nline"),
+            Ok(Event::Compositionstart("seed\nline".into()))
+        );
+        assert_eq!(
+            Event::of_host_kind(75, "日"),
+            Ok(Event::Compositionend("日".into()))
+        );
+        assert_eq!(
+            Event::of_host_kind(75, ""),
+            Ok(Event::Compositionend(String::new()))
+        );
+        assert_eq!(
             Event::of_host_kind(99, "").err(),
             Some("unknown event kind")
+        );
+    }
+
+    #[test]
+    fn kind_57_parses_files_and_delivers_picked_records() {
+        let payload = r#"[[["doc:/1/photo.png","photo.png","image/png",4096],["doc:/2/photos","photos","",0],["doc:/3/raw.unknown","raw.unknown","application/octet-stream",7]],"line\nnext"]"#;
+        let Event::Clipboard(exact_plan::EventKind::Paste, text, files) =
+            Event::of_host_kind(57, payload).unwrap()
+        else {
+            panic!("paste event")
+        };
+        assert_eq!(text, "line\nnext");
+        assert_eq!(files.len(), 3);
+        let picked_record = |path: &str, name: &str, mime: &str, size: f64| {
+            Value::record(vec![
+                Value::str(path),
+                Value::str(name),
+                Value::str(mime),
+                Value::Number(size),
+                Value::NONE,
+                Value::NONE,
+                Value::NONE,
+            ])
+        };
+        let expected = Value::record(vec![
+            Value::str("line\nnext"),
+            Value::list(vec![
+                picked_record("doc:/1/photo.png", "photo.png", "image/png", 4096.0),
+                picked_record("doc:/2/photos", "photos", "", 0.0),
+                picked_record(
+                    "doc:/3/raw.unknown",
+                    "raw.unknown",
+                    "application/octet-stream",
+                    7.0,
+                ),
+            ]),
+        ]);
+        assert_eq!(
+            Event::Clipboard(exact_plan::EventKind::Paste, text, files).record(),
+            Some(expected)
         );
     }
 }

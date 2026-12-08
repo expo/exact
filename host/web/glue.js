@@ -1,4 +1,4 @@
-import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, keyboardInset, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
+import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, keyboardInset, onKeyboard, preferences, updateCode, orientationCode, anyInputCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, refreshLinkHrefs, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
 import { send, applyBatch } from "./wasm/commit.js";
 import { positionContexts, contextPanel } from "./wasm/context.js";
 import { refreshSymbols, syncViewportFit } from "./wasm/views.js";
@@ -258,8 +258,11 @@ host.fragmentGlue = null;
 host.fragmentTurn = 0;
 host.page = document.querySelector("script[type=\"application/vnd.exact.checkpoint\"]") ? {
   holding: true,
-  early: globalThis.exact?.taps?.() ?? []
+  early: globalThis.exact?.taps?.() || []
 } : null;
+if (host.page && !globalThis.exact?.documentPage) {
+  refreshLinkHrefs(document);
+}
 // a built document (LLP 1048.000 D6), held until the runtime settles; the presses its capture script took before now come first
 export const moduleReady = new Promise((resolve) => {
   host.resolveModuleReady = resolve;
@@ -474,7 +477,12 @@ export const pageFacts = pageReporter(agentMode), pageChanged = () => {
     }
     applyBatch(JSON.parse(readOut(host.wasm.exact_set_page(pageFacts.bits()))));
     if (host.wasm.exact_set_root_font_size) {
-      applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(pageFacts.rootFontSize()))));
+      const nextRoot = pageFacts.rootFontSize();
+      if (!pageFacts.agent && host.wasm.exact_advance && host.toldRoot !== undefined && host.toldRoot !== nextRoot) {
+        applyBatch(JSON.parse(readOut(host.wasm.exact_advance(now(), 0))));
+      }
+      host.toldRoot = nextRoot;
+      applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(nextRoot))));
     }
     if (host.wasm.exact_set_display_scale) {
       applyBatch(JSON.parse(readOut(host.wasm.exact_set_display_scale(pageFacts.displayScale()))));
@@ -509,18 +517,21 @@ export const pageGeometry = () => {
   return JSON.stringify([["top", "right", "bottom", "left"].map(edge => env[`safe-area-inset-${edge}`]), fold().rects, env["keyboard-inset-height"]]);
 };
 // @ref LLP 1069.000 D2, D3 — the size, the preferences and, riding them, the page's geometry: a rotation's insets and size are one commit (LLP 1039 D9)
-const resizeRunner = () => {
+const resizeRunner = (fullscreen = host.reportedFullscreen) => {
   if (host.wasm && host.incarnation && innerWidth > 0 && innerHeight > 0) {
+    if (fullscreen === undefined) host.reportedFullscreen = fullscreen = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
     const told = host.wasm.exact_set_viewport_geometry && document.body ? writeIn(pageGeometry()) : 0;
     host.wasm.exact_set_update?.(updateCode());
     host.wasm.exact_set_orientation?.(orientationCode());
+    host.wasm.exact_set_any_input?.(anyInputCode());
     host.wasm.exact_set_screen_reader(pageFacts.screenReaderCode());
     const size = `${innerWidth}x${innerHeight}`, resized = host.movesSize !== size;
     host.movesSize = size;
-    const batch = JSON.parse(readOut(host.wasm.exact_resize(innerWidth, innerHeight, now(), preferences() | foldBits(), told)));
+    const batch = JSON.parse(readOut(host.wasm.exact_resize(innerWidth, innerHeight, now(), preferences() | foldBits(fullscreen), told)));
     // Only a size the runner took is told: a refused one is asked again, never followed by geometry alone.
     if (!batch.error) {
       host.toldSize = size;
+      host.reportedFullscreen = fullscreen;
     }
     // @ref LLP 1063 D6 — a resize, at a size other than the one the layout moves were laid out at (boot's, until the
     // runner runs at another), takes new boxes without animating and ends the moves under way. Another fact's batch (a
@@ -537,10 +548,18 @@ const mediaChanged = (event) => {
   pageChanged();
   requestAnimationFrame(positionContexts);
 };
+const fullscreenChanged = () => {
+  const next = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
+  if (next === host.reportedFullscreen) return;
+  resizeRunner(next);
+  pageChanged();
+  requestAnimationFrame(positionContexts);
+};
 // The root is fitted before the runner hears a resize, whose batch projects (`onVisualViewport`)
 onVisualViewport(syncViewportFit);
 addEventListener("resize", mediaChanged);
 onPreferences(mediaChanged);
+document.addEventListener("fullscreenchange", fullscreenChanged);
 export const foldChanged = mediaChanged;
 onFold(foldChanged);
 // @ref LLP 1078 D6 — the posture and the segment counts ride the facts word beside the preferences; the browser resolves the `env(viewport-segment-*)` lengths itself
@@ -559,6 +578,14 @@ for (const [type, on] of [["compositionstart", true], ["compositionend", false]]
     e.target.exactComposing = on;
   }, true);
 }
+// A `compositionstart` handler that takes the focus hands the composition, and its end, to the field that took it
+// (Chromium), which hears its composing edits and no start: the field it left composes no more.
+addEventListener("input", (e) => {
+  if (e.isComposing) e.target.exactComposing = true;
+}, true);
+addEventListener("blur", (e) => {
+  if (e.target.exactComposing) e.target.exactComposing = false;
+}, true);
 // which field composes, for a piece loaded later (LLP 1114.007)
 host.markupModule = undefined;
 host.decorationsModule = undefined;
@@ -629,7 +656,9 @@ export function markScrollDocument() {
     addEventListener("scroll", dispatchDocScroll("exactDocScroll", false), { passive: true });
     addEventListener("scrollend", dispatchDocScroll("exactDocScrollEnd", true), { passive: true });
   }
+  const hadScrollDoc = document.documentElement.hasAttribute("data-scrolldocument");
   document.documentElement.toggleAttribute("data-scrolldocument", live.length > 0);
+  if (hadScrollDoc !== (live.length > 0)) syncViewportFit();
   for (let a = live.length === 1 ? live[0].parentElement : null; a && a.id !== "exact-root"; a = a.parentElement) {
     path.push(a);
   }
@@ -674,10 +703,16 @@ export function track(p, ticket) {
   // Its end may be what a replacement waits for (wasm/boot.js).
   p.finally(() => { inflight.delete(p); replacements.changed(); });
 }
-export const holds = (ticket, owner = host.incarnation) => owner === host.incarnation && host.wasm?.exact_request_active(ticket) === 1;
-export const waiting = () => [...inflight].filter((p) => p.ticket == null || holds(p.ticket, p.owner));
+export const holds = (ticket, owner = host.incarnation) => owner === host.incarnation && (host.wasm?.exact_request_active(ticket) ?? 0) > 0;
+// A superseded request with effects returns `2` (transport-only) until settlement
+// decides whether its source keeps it; the browser clock waits only on `1`.
+export const clockWaits = (ticket, owner = host.incarnation) => owner === host.incarnation && host.wasm?.exact_request_active(ticket) === 1;
+export const waiting = () => [...inflight].filter((p) => p.ticket == null || clockWaits(p.ticket, p.owner));
+// Module replacement waits on every request whose transport the runner still owns,
+// including superseded requests with effects (`2`) until settlement decides their fate.
+export const replacementWaiting = () => [...inflight].filter((p) => p.ticket == null || holds(p.ticket, p.owner));
 export const heldNamed = (r) => {
-  const h = [...heldAsks].filter(([ticket, e]) => holds(ticket, e.owner));
+  const h = [...heldAsks].filter(([ticket, e]) => clockWaits(ticket, e.owner));
   return h.length && r && !r.error ? {
     ...r,
     held: h.length,
@@ -841,7 +876,7 @@ globalThis.exact = {
   },
   // the GPU tier's reader and teller (gpu-tier.js); a fetch a realm aborted between batches (module-glue.js door 23); a commit ended, which may settle a request a replacement waits for (wasm/commit.js `applyBatch`); the kept documents' list changed (documents-glue.js, LLP 1069.010.000 D5)
   // @ref LLP 1038 D8/D11 — synchronous for the serialized popstate caller.
-  navigate: (location, external = false) => {
+  navigate: (location, external = false, traversal = null) => {
     const nav = root.firstElementChild;
     if (!host.inputReady || !nav?.hasAttribute("navigationBack")) {
       return {
@@ -849,8 +884,9 @@ globalThis.exact = {
         error: "no navigation root"
       };
     }
-    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), external ? 72 : 14, writeIn(location), now())));
+    const view = Number(nav.dataset.view), batch = traversal ? traversed(view, 14, location, traversal) : JSON.parse(readOut(host.wasm.exact_dispatch(view, external ? 72 : 14, writeIn(location), now())));
     applyBatch(batch);
+    if (traversal && !traversal.done) traversal.held = true; // the runner holds the input behind work due first
     return batch;
   },
   // Queue a dev-plan event behind initial boot when it arrives while wasm is fetching,
@@ -1017,23 +1053,33 @@ host.ready.catch((e) => {
   console.error(e);
   root.dataset.error = String(e);
 });
-function navigate(location) {
-  const batch = globalThis.exact.navigate(location);
+function navigate(location, traversal) {
+  // A root that hears no `navigate` leaves a traversal to the router, known before the input is queued, as a link's is
+  // (input-glue.js): an input held behind due work would tell its lack of a handler only after the history judged it
+  if (!root.firstElementChild?.exactHandlers?.includes("navigate")) return false;
+  const batch = globalThis.exact.navigate(location, false, traversal);
   return /^NoHandler|no navigation root/.test(batch?.error ?? "") ? false : batch;
 }
 // @ref LLP 1038 D7/D8/D11 — the mirror observes the handler's synchronous commit. false: unheard, so Back is the runner's own (LLP 1115 D5)
-const hostGo = (location) => {
+const hostGo = (location, traversal) => {
   if (!host.inputReady) {
     return null;
   }
-  const batch = JSON.parse(readOut(host.wasm.exact_host_go(writeIn(location), now())));
+  const len = encoder.encode(location).length, stamp = traversal ? JSON.stringify(traversal) : "";
+  const batch = JSON.parse(readOut(host.wasm.exact_host_go(len, writeIn(location + stamp) - len, now())));
   applyBatch(batch);
   return batch;
 };
+/** The batch of a press (`kind` 0) or a navigate (14) to view `id` that answers a Back or Forward (LLP 1038 D7): its
+ * stamp follows the payload in the input. A `traversal` op in this batch or a later one says the input ran. */
+export function traversed(id, kind, payload, traversal) {
+  const len = encoder.encode(payload).length;
+  return JSON.parse(readOut(host.wasm.exact_dispatch_traversal(id, kind, len, writeIn(payload + JSON.stringify(traversal)) - len, now())));
+}
 // the runner's own `go` (LLP 1115.000 D4.3): Forward, and a link to a route (input-glue.js)
-navigation.connect(root, navigate, log, (id) => {
+navigation.connect(root, navigate, log, (id, traversal) => {
   if (host.inputReady) {
-    applyBatch(JSON.parse(readOut(host.wasm.exact_host_back(id, now()))));
+    applyBatch(JSON.parse(readOut(host.wasm.exact_host_back(id, traversal?.delivery ?? -1, now()))));
   }
 }, globalThis.exact.go = hostGo, (href) => !!host.wasm && host.wasm.exact_route_match(writeIn(href)) === 1, true,
   (location) => host.wasm ? readOut(host.wasm.exact_location_of(writeIn(location))) : location);

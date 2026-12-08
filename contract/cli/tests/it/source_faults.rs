@@ -149,6 +149,150 @@ component App
     let owned_file = contract_syntax::parse("test \"owned\"\n  fail source exactPage\n").unwrap();
     let errs = contract::check_test_substitutes(&app_path, &owned_file, Some(&plan)).unwrap_err();
     assert!(errs[0].message.contains("runner-owned source"), "{errs:?}");
+
+    // Refuse geometry fact sources too (LLP 1123 D6)
+    let geom_file = contract_syntax::parse("test \"geom\"\n  fail source exactGeometry\n").unwrap();
+    let errs = contract::check_test_substitutes(&app_path, &geom_file, Some(&plan)).unwrap_err();
+    assert!(errs[0].message.contains("geometry fact"), "{errs:?}");
+}
+
+/// `hold source` / `release source` (LLP 1103 D5a, #3073): a leading hold is a
+/// launch line the file's may supply, a later one a step; each emits its own
+/// driver op, and only a source some resource reads may be held.
+#[test]
+fn hold_and_release_source_parse_serialize_inherit_and_validate() {
+    let parsed = contract::tests(
+        "\
+hold source feedWindow
+hold source liveRow
+
+test \"inherits one hold, overrides the other\"
+  hold source \"liveRow\"
+  expect text \"live\" == \"true\"
+  release source feedWindow
+  hold source feedWindow
+  release source \"feedWindow\"
+",
+    )
+    .unwrap();
+    let held = |step: &Step| match step {
+        Step::HoldSource { source, span } => Some(("hold", source.clone(), span.line)),
+        Step::ReleaseSource { source, span } => Some(("release", source.clone(), span.line)),
+        _ => None,
+    };
+    let steps: Vec<_> = parsed[0].steps.iter().filter_map(held).collect();
+    let step = |verb, source: &str, line| (verb, source.to_string(), line);
+    assert_eq!(
+        steps,
+        [
+            step("hold", "feedWindow", 1),
+            step("hold", "liveRow", 5),
+            step("release", "feedWindow", 7),
+            step("hold", "feedWindow", 8),
+            step("release", "feedWindow", 9),
+        ]
+    );
+    let json = contract::tests_json(&parsed);
+    for op in [
+        "{\"op\":\"hold-source\",\"source\":\"feedWindow\",\"line\":1}",
+        "{\"op\":\"hold-source\",\"source\":\"liveRow\",\"line\":5}",
+        "{\"op\":\"release-source\",\"source\":\"feedWindow\",\"line\":7}",
+    ] {
+        assert!(json.contains(op), "{op} in {json}");
+    }
+
+    for (bad, line, why) in [
+        (
+            "test \"t\"\n  hold source a\n  hold source a\n",
+            3,
+            "declared twice",
+        ),
+        (
+            "hold source a\nhold source a\ntest \"t\"\n  clock data\n",
+            2,
+            "declared twice",
+        ),
+        (
+            "test \"t\"\n  clock data\n  release source\n",
+            3,
+            "`release source` takes a source name",
+        ),
+        (
+            "test \"t\"\n  hold \"/api\"\n",
+            2,
+            "`hold` takes `fetch` or `source`",
+        ),
+        (
+            "test \"t\"\n  release items\n",
+            2,
+            "`release` takes `fetch` or `source`",
+        ),
+        (
+            "test \"t\"\n  hold source a extra\n",
+            2,
+            "expected end of line",
+        ),
+        (
+            "release source a\ntest \"t\"\n  clock data\n",
+            1,
+            "expected",
+        ),
+    ] {
+        let e = contract::tests(bad).unwrap_err();
+        assert!(
+            e.span.line == line && e.message.contains(why),
+            "{bad}: {e:?}"
+        );
+    }
+
+    let dir = crate::scratch::Scratch::new("exact-hold-source-test");
+    let app_path = dir.join("app.contract");
+    std::fs::write(
+        &app_path,
+        "\
+shape Line
+  text: string
+
+component App
+  resource items = loadItems() as shape Line else empty()
+  mutation save as shape Line
+  action run
+    send save = saveItem(\"x\")
+  view
+    column
+      text items.text testId=\"items\"
+      button \"Save\" press=run testId=\"save\"
+",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&app_path).unwrap();
+    let check = |steps: &str| {
+        let file = contract_syntax::parse(&format!("test \"t\"\n{steps}")).unwrap();
+        contract::check_test_substitutes(&app_path, &file, Some(&plan))
+            .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>())
+    };
+    check("  hold source loadItems\n  release source loadItems\n").unwrap();
+    for (steps, why) in [
+        (
+            "  hold source saveItem\n",
+            "`hold source saveItem`: no resource reads `saveItem`, and a hold keeps only a resource's result (a mutation's reply is not held); its resources read loadItems",
+        ),
+        (
+            "  clock data\n  release source missing\n",
+            "`release source missing`: unknown source `missing`; declared sources: loadItems, saveItem",
+        ),
+        (
+            "  hold source exactPage\n",
+            "`hold source exactPage`: `exactPage` is a runner-owned source and cannot be held",
+        ),
+        (
+            "  hold source exactGeometry\n",
+            "`hold source exactGeometry`: `exactGeometry` is a geometry fact and cannot be held",
+        ),
+    ] {
+        let errs = check(steps).unwrap_err();
+        assert!(errs.len() == 1 && errs[0].starts_with(why), "{steps}: {errs:?}");
+    }
 }
 
 #[test]
@@ -659,4 +803,127 @@ component App
         after_retry["sent"]["saveDraft"],
         serde_json::json!({"times": 1, "last": [{"path": "screenshots:/shot.png", "quality": 90}]})
     );
+}
+
+#[test]
+fn expect_fetch_parses_emits_json_and_refuses_undeclared_non_answer_and_credential_values() {
+    let valid = "\
+answer fetch \"https://api.example.test/v1/launch\" with 200 \"ok\"
+
+test \"inspect answer fetch\"
+  answer fetch \"https://api.example.test/v1/items\" method POST with 204
+  expect fetch \"https://api.example.test/v1/items\" method POST times == 1
+  expect fetch \"https://api.example.test/v1/items\" method POST times in 1 2
+  expect fetch \"https://api.example.test/v1/items\" method POST body == {\"confirm\":\"DELETE\"}
+  expect fetch \"https://api.example.test/v1/items\" method POST body.items.0.id >= 2
+  expect fetch \"https://api.example.test/v1/items\" method POST body == \"raw=ok\"
+  expect fetch \"https://api.example.test/v1/items\" method POST has header \"Authorization\"
+  expect fetch \"https://api.example.test/v1/items\" method POST missing header \"Cookie\"
+  expect fetch \"https://api.example.test/v1/items\" method POST header \"content-type\" == \"application/json\"
+  expect fetch \"https://api.example.test/v1/items\" method POST header \"x-mode\" in \"a\" \"b\"
+  expect fetch \"https://api.example.test/v1/launch\" times >= 0
+  expect fetch \"https://api.example.test/v1/launch\" method == \"post\"
+  expect fetch \"https://api.example.test/v1/launch\" method in \"PUT\" \"patch\"
+  expect fetch \"https://api.example.test/v1/items\" method POST method != \"GET\"
+  expect fetch \"https://api.example.test/v1/items\" method POST body in \"raw\" null
+";
+    let tests = contract::tests(valid).expect("valid expect fetch test should parse");
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = json[0]["steps"].as_array().unwrap();
+    assert_eq!(steps[2]["op"], "expect-fetch");
+    assert_eq!(steps[2]["prefix"], "https://api.example.test/v1/items");
+    assert_eq!(steps[2]["method"], "POST");
+    assert_eq!(steps[2]["kind"], "times");
+    assert_eq!(steps[2]["comparison"], "equal");
+    assert_eq!(steps[2]["value"], 1);
+    assert_eq!(steps[4]["kind"], "body");
+    assert_eq!(steps[4]["value"], serde_json::json!({"confirm": "DELETE"}));
+    assert!(steps[4].get("raw").is_none());
+    assert_eq!(steps[5]["path"], "items.0.id");
+    assert_eq!(steps[5]["comparison"], "at-least");
+    assert!(steps[6].get("raw").is_none());
+    assert_eq!(steps[6]["value"], "raw=ok");
+    assert_eq!(steps[7]["kind"], "header-presence");
+    assert_eq!(steps[7]["header"], "authorization");
+    assert_eq!(steps[7]["present"], true);
+    assert_eq!(steps[8]["header"], "cookie");
+    assert_eq!(steps[8]["present"], false);
+    assert_eq!(steps[9]["kind"], "header");
+    assert_eq!(steps[9]["header"], "content-type");
+    assert_eq!(steps[9]["value"], "application/json");
+    assert_eq!(steps[10]["comparison"], "in");
+    assert_eq!(steps[10]["value"], serde_json::json!(["a", "b"]));
+    // `method` followed by a comparison reads the last request's method; followed by a token it keys the fixture.
+    assert!(steps[12].get("method").is_none());
+    assert_eq!(steps[12]["kind"], "method");
+    assert_eq!(steps[12]["value"], "POST");
+    assert_eq!(steps[13]["comparison"], "in");
+    assert_eq!(steps[13]["value"], serde_json::json!(["PUT", "PATCH"]));
+    assert_eq!(steps[14]["method"], "POST");
+    assert_eq!(steps[14]["kind"], "method");
+    assert_eq!(steps[14]["comparison"], "not-equal");
+    assert_eq!(steps[15]["value"], serde_json::json!(["raw", null]));
+
+    // File-level fail fetch overridden by test-local answer fetch (or launch fail re-armed later) passes.
+    for ok_src in [
+        "fail fetch \"https://api.example.test/v1/items\"\n\ntest \"override fail with answer\"\n  answer fetch \"https://api.example.test/v1/items\" with 204\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+        "answer fetch \"https://api.example.test/v1/items\" with 204\n\ntest \"override launch then arm answer later\"\n  fail fetch \"https://api.example.test/v1/items\"\n  tap \"go\"\n  answer fetch \"https://api.example.test/v1/items\" with 204\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+    ] {
+        contract::tests(ok_src).expect(ok_src);
+    }
+
+    // Refusals: undeclared prefix, mismatched method, hold/fail-only prefixes, overridden file defaults, and credential values.
+    let refused = [
+        (
+            "test \"no fixture\"\n  expect fetch \"https://api.example.test/x\" times == 0\n",
+            "no `answer fetch` fixture at this prefix",
+        ),
+        (
+            "test \"method mismatch\"\n  answer fetch \"https://api.example.test/x\" method POST with 204\n  expect fetch \"https://api.example.test/x\" times == 1\n",
+            "declared `answer fetch` fixtures: \"https://api.example.test/x\" method POST",
+        ),
+        (
+            "test \"fail only\"\n  fail fetch \"https://api.example.test/down\"\n  expect fetch \"https://api.example.test/down\" times == 1\n",
+            "only `fail fetch` is declared",
+        ),
+        (
+            "answer fetch \"https://api.example.test/v1/items\" with 204\n\ntest \"override file answer with local fail\"\n  fail fetch \"https://api.example.test/v1/items\"\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+            "only `fail fetch` is declared",
+        ),
+        (
+            "test \"hold only\"\n  hold fetch \"https://api.example.test/held\" method POST\n  expect fetch \"https://api.example.test/held\" method POST times == 1\n",
+            "only `hold fetch` is declared",
+        ),
+        (
+            "test \"auth value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"Authorization\" == \"Bearer x\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"proxy auth value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"Proxy-Authorization\" != \"x\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"cookie value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"COOKIE\" in \"a\" \"b\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"header bound\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"x-n\" >= \"1\"\n",
+            "takes `==`, `!=`, or `in`",
+        ),
+        (
+            "test \"method bound\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" method <= \"GET\"\n",
+            "takes `==`, `!=`, or `in`",
+        ),
+        (
+            "test \"method token\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" method == \"GET POST\"\n",
+            "is not an HTTP token",
+        ),
+    ];
+    for (src, needle) in refused {
+        let err = contract::tests(src).expect_err(src);
+        assert!(
+            err.message.contains(needle),
+            "expected `{needle}` in {err:?} for:\n{src}"
+        );
+    }
 }

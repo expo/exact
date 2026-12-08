@@ -112,11 +112,18 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(super) fn finish_collection(&mut self) -> String {
+        // A moved slack spacer lays out, which reads role colours (LLP 1121 stage 5).
+        let _roles = self.runner.bind_roles();
         // Rearming an edge changes its window even without a view receipt.
         let mut batch = Batch::new();
-        let error = self.emit_collections(&mut batch).err();
+        let (laid_out, error) = match self.sync_laid_out_slack(&mut batch) {
+            Ok(true) => (true, self.layout(&mut batch).err()),
+            Ok(false) => (false, self.emit_collections(&mut batch).err()),
+            Err(error) => (false, Some(error)),
+        };
         let deadline = self.runner.collection_timer_due_ms();
-        if error.is_none()
+        if !laid_out
+            && error.is_none()
             && self.finished_deadline == Some(self.route_overflow_due(deadline))
             && !self.presence.unauthored
             && !self.layout_owed
@@ -232,11 +239,12 @@ impl<D: DataSource> Host<D> {
             ..self.runner.viewport()
         };
         if let Err(e) = candidate.validate() {
-            return self.finish(Batch::new(), Some(format!("viewport: {e:?}")));
+            return self.refuse_call(format!("viewport: {e:?}"));
         }
         self.now_ms = now_ms.max(self.now_ms);
         let (batch, error) = self.settle_resize_clock(Batch::new(), None);
-        self.resize_inner(width, height, None, batch, error, None)
+        self.resize_inner((width, height), None, None, true, batch, error, None)
+            .0
     }
 
     pub(super) fn settle_resize_clock(

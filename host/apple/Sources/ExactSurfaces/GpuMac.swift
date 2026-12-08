@@ -42,7 +42,7 @@ final class MetalCanvasView: NSView {
         if changed { resized() }
     }
     /// A canvas at rest draws again at its new size or scale; after a layout nothing else asks for a frame.
-    private func resized() { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }
+    private func resized() { canvasMetalOwner?.canvases?.session?.frames.requestCanvas() }
 }
 
 /// Every canvas on one session's page and its surface in the module — the
@@ -69,6 +69,7 @@ final class CanvasesHost {
         var id: UInt32 = 0
         var presentable = true
         var wants = false
+        var blurring = false
         /// The box (points and scale) its last render drew at.
         var drawnBox: SIMD3<Float>?
         var offscreenBox: SIMD3<Float>?

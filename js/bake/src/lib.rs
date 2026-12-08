@@ -190,12 +190,15 @@ fn build_sources(
     snapback_glue(app)?;
     let stage = Scratch::new(&std::env::temp_dir())?;
     let declared_rust_roster = composer.is_some();
+    let os = std::env::var("CARGO_CFG_TARGET_OS").ok();
+    let triple = std::env::var("TARGET").ok();
+    let bake_target = contract::bake_target(platform, os.as_deref(), triple.as_deref());
     let baked = bake_in(
         app,
         &Tools::default(),
         &stage.0,
         &mut BTreeMap::new(),
-        BakeMode::Production,
+        BakeMode::Production(Some(bake_target)),
         rust.map(|(rust, _)| MixedSource { rust, composer }),
         None,
     )?;
@@ -240,9 +243,7 @@ fn build_sources(
         replace_changed(&out.join(name), bytes)?;
     }
     let native = contract::native::native_slot(app)?;
-    for file in &native.watched {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
+    native.watch_for(outside);
     let manifest = contract::Manifest::read(app)?;
     let target = std::env::var("TARGET").map_err(|e| e.to_string())?;
     let compat = exact_bake::compatibility_id_pinned(
@@ -604,9 +605,9 @@ pub struct Baked {
 }
 
 /// A temporary directory we created, cleaned on every success/refusal path.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Scratch {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..100 {
             let path = parent.join(format!(
@@ -654,7 +655,7 @@ fn mounts(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     if !manifest.exists() {
         return Ok(Vec::new());
     }
-    let json: serde_json::Value = serde_json::from_slice(
+    let json = contract::Manifest::read_json(
         &std::fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?,
     )
     .map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -800,8 +801,8 @@ fn sources(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     let mounts = mounts(root)?;
     let manifest = root.join("app.json");
     let native: Vec<Identity> = if manifest.exists() {
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(manifest).map_err(|e| e.to_string())?)
+        let json =
+            contract::Manifest::read_json(&std::fs::read(manifest).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         // The trees `host.macos.resources` and `host.ios.resources` copy
         // into a bundle are no source (`resourceIdentities` in
@@ -1006,14 +1007,14 @@ pub fn bake(app: &Path, tools: &Tools) -> Result<Baked, String> {
         tools,
         &stage.0,
         &mut BTreeMap::new(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         None,
         None,
     )
 }
 
 enum BakeMode<'a> {
-    Production,
+    Production(Option<&'a str>),
     Development {
         compiler: Option<&'a mut resident::Compiler>,
     },
@@ -1119,8 +1120,14 @@ fn bake_in(
     // Every independent refusal, one after another as `contract build`
     // prints them, in the bake's output and the dev overlay.
     let development = matches!(mode, BakeMode::Development { .. });
-    let (compiled, warned) =
-        contract::compile_path_all_with_warnings(&app.join("app.contract"), development);
+    let (compiled, warned) = match mode {
+        BakeMode::Production(Some(target)) => contract::compile_path_for_target_with_warnings(
+            &app.join("app.contract"),
+            target,
+            false,
+        ),
+        _ => contract::compile_path_all_with_warnings(&app.join("app.contract"), development),
+    };
     // Each from the app's directory, as `contract build app.contract` there names it.
     let mut warnings: Vec<String> = warned
         .into_iter()
@@ -1274,14 +1281,8 @@ fn bake_in(
             contract::snapshot::bake_app_with_warnings(
                 &entries,
                 plan,
-                Seeded {
-                    module,
-                    seed: seed.clone(),
-                },
-                Seeded {
-                    module: refresh_module,
-                    seed,
-                },
+                Seeded::new(module, seed.clone()),
+                Seeded::new(refresh_module, seed),
             )
         }
         (None, None) => {
@@ -1363,7 +1364,7 @@ const RECORDER_TYPES: &str = "export declare function canvasSeam(draw: (...call:
 /// ES6 block scoping: without it Hermes scopes `let` and `const` like `var`,
 /// and every closure made in a loop sees the loop's last binding. `js/build.rs`
 /// compiles the prelude with the same flags.
-fn compile_bytecode(stage: &Path, hermesc: &Path) -> Result<(), String> {
+pub(crate) fn compile_bytecode(stage: &Path, hermesc: &Path) -> Result<(), String> {
     run(
         hermesc,
         &[

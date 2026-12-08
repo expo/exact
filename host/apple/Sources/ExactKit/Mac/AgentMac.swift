@@ -125,7 +125,7 @@ extension Agent {
         guard let window = presenter.viewport.window, let content = window.contentView else {
             return ["error": "no window to resize"]
         }
-        let cover = presenter.viewportFit == "cover" || session.view?.controlsOverlay == true
+        let cover = session.view?.underlapsChrome ?? (presenter.viewportFit == "cover")
         window.setContentSize(size)
         let initial = window.contentRect(forFrameRect: window.frame).size
         let allowance = cover ? 0 : size.height - window.contentLayoutRect.height
@@ -238,9 +238,8 @@ extension Agent {
     /// How far `sv`'s offset travels on each axis from one end to the other (LLP 1012 `rx`/`ry`): its document past its
     /// clip view, the clip view's content insets included.
     static func range(of sv: NSScrollView) -> [String: Any] {
-        let document = sv.documentView?.frame.size ?? .zero, visible = sv.contentView.bounds.size, i = sv.contentView.contentInsets
-        return ["rx": r2(max(0, document.width + i.left + i.right - visible.width)),
-                "ry": r2(max(0, document.height + i.top + i.bottom - visible.height))]
+        let r = sv.scrollRange
+        return ["rx": r2(max(0, r.maxX - r.minX)), "ry": r2(max(0, r.maxY - r.minY))]
     }
 
     /// A zoomable scroller's offsets and ranges in zoomed points, and its
@@ -255,27 +254,27 @@ extension Agent {
 
     /// The same, for a live scroller.
     static func overscroll(of sv: NSScrollView) -> (CGFloat, CGFloat) {
-        overscroll(origin: sv.contentView.bounds.origin,
-                   document: sv.documentView?.frame.size ?? .zero,
-                   visible: sv.contentView.bounds.size)
+        let o = sv.contentView.bounds.origin, r = sv.scrollRange
+        return overscroll(origin: CGPoint(x: o.x - r.minX, y: o.y - r.minY),
+                          document: CGSize(width: r.maxX - r.minX, height: r.maxY - r.minY), visible: .zero)
     }
 
     func layout() -> [String: Any] {
         let clip = presenter.viewport.contentView
         var nodes: [[String: Any]] = []
         for (id, v) in presenter.views.sorted(by: { $0.key < $1.key }) where v.window != nil {
-            let r = box(v)
+            let r = box(v, region: v.laidOutBox) // a box reach draws past is reported by its laid-out box (LLP 1123 D13)
             var n: [String: Any] = ["id": Int(id), "x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)]
-            n["geometry"] = geometry(v)
-            n["radii"] = v.cornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+            n["geometry"] = geometry(v, region: v.laidOutBox)
+            n["radii"] = v.cornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
             if let toolbar = presenter.toolbar.observation(v) {
                 n = ["id": Int(id), "native": toolbar]
             }
             if let sv = v.scroll {
                 n["scrollGeometry"] = Self.scrollGeometry(sv)
-                let o = sv.contentView.bounds.origin
-                n["sx"] = Agent.r2(o.x - sv.contentShift.x)
-                n["sy"] = Agent.r2(o.y - sv.contentShift.y)
+                let o = sv.contentView.bounds.origin, r = sv.scrollRange
+                n["sx"] = Agent.r2(o.x - sv.contentShift.x - r.minX)
+                n["sy"] = Agent.r2(o.y - sv.contentShift.y - r.minY)
                 n.merge(Agent.range(of: sv)) { _, new in new }
                 if sv.zoom != nil { n.merge(Agent.zoomed(v, sv)) { _, new in new } }
                 // How far past its own ends this scroller currently sits.
@@ -316,20 +315,17 @@ extension Agent {
     /// whether it is hidden, in the viewport or clipped away, and what was
     /// mounted for it. Hidden and inert ancestors are observed, never
     /// guessed. A stale id is refused by name.
-    func layout(_ req: [String: Any]) -> [String: Any] {
-        var reply = layout()
-        guard let id = req["id"] as? Int else { return reply }
-        let includePlan = req["plan"] as? Bool == true
+    func layoutNodeDetail(_ id: Int, includePlan: Bool) -> [String: Any] {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
-        if let e = node["error"] { return ["error": e] }
+        if node["error"] != nil { return node }
         node = editorValued(node)
         // A live node with no view of its own (a native button's face draws
         // its svg): the runner's rows, and that nothing was mounted for it.
-        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
+        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, now: session.now()) }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if presenter.inlineText(UInt32(id)) == nil, presenter.toolbar.observation(v) == nil {
-            node["radii"] = v.cornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+            node["radii"] = v.cornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
         }
         let host = v.paragraphOwner
         // @ref LLP 1043.000 §3 D7 — diagnose actual painted fragments, not a replay.
@@ -338,7 +334,7 @@ extension Agent {
         }
         let clipView = presenter.viewport.contentView
         let rect = { (r: NSRect) -> [String: Any] in ["x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)] }
-        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.bounds
+        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.laidOutBox
         let b = presenter.inlineFrame(UInt32(id)) ?? box(host, region: local)
         var space: [String: Any] = ["viewport": rect(b), "local": ["w": Agent.r2(local.width), "h": Agent.r2(local.height)],
                                     "capture": ["scale": Agent.r2(host.pixelScale ?? 1)]]
@@ -362,7 +358,7 @@ extension Agent {
         while let s = above {
             if let n = s as? NodeView {
                 if let sv = n.scroll { let o = sv.contentView.bounds.origin; chain.append(["id": Int(n.id), "sx": Agent.r2(o.x - sv.contentShift.x), "sy": Agent.r2(o.y - sv.contentShift.y)].merging(Agent.range(of: sv)) { a, _ in a }) }
-                if n.clipsToBounds || n.clipBox != nil { clippers.append((n, "overflow")) }
+                if n.clipsToBounds || n.clipBox != nil || n.materialClipsContent { clippers.append((n, "overflow")) }
                 if n.clipPath != nil { clippers.append((n, "clip-path")) }
             }
             above = s.superview
@@ -398,6 +394,7 @@ extension Agent {
         if let row = presenter.dialogs.rowShows(host) { native["sheetRow"] = row }
         if presenter.inlineText(UInt32(id)) != nil { native["inline"] = true }
         if let f = host.field { native["editor"] = String(describing: Swift.type(of: f)); native["firstResponder"] = f.currentEditor() != nil }
+        if let size = host.fieldControlSizeObservation { native["controlSize"] = size }
         if let stepper = host.stepperObservation { native["stepper"] = stepper }
         if let t = host.textArea { native["editor"] = String(describing: Swift.type(of: t)); native["firstResponder"] = host.window?.firstResponder === t }
         if let segment = presenter.segments.observation(host) { native["segmentedControl"] = segment }
@@ -429,13 +426,12 @@ extension Agent {
         v.glassAgentFields(&native)
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-        reply["node"] = node
-        return reply
+        return node
     }
 
     package func view(_ req: [String: Any]) -> NodeView? {
-        guard let id = req["id"] as? Int else { return nil }
-        return presenter.textHost(UInt32(id))
+        guard let id = Agent.requestID(req) else { return nil }
+        return presenter.textHost(id)
     }
 
     /// The agent's `reveal` (ledger F7, shop F11): before a tap or a type, a
@@ -577,7 +573,7 @@ extension Agent {
             guard button == nil || Agent.privateEvents else { return Agent.developmentOnly("tap down on a native button") }
             contactClock = ProcessInfo.processInfo.systemUptime
             // The button is down: the pointer no longer rests where it hovered.
-            presenter.agentPointer = nil
+            presenter.setAgentPointer(nil)
             contactFlags = named
             contactButton = button
             contactButton?.beginHeldContact()
@@ -668,6 +664,17 @@ extension Agent {
         let attached = req["attached"] as? Bool == true
         if attached, presenter.alerts.presented != nil { return ["error": "background: an alert is up in the window", "refused": "background"] }
         if req["holdState"] != nil { return holdTap(req) } // a held state (LLP 1122 D8, HeldState.swift)
+        // A drag from outside the window reaches only what FileDrag routes (LLP 1094.002 D6): never an alert's button, a
+        // status item or a web view's content, which AppKit and WebKit would take it through
+        if req["dragleave"] != nil, let node = view(req) {
+            FileDrag.ended()
+            session.presenter.settlePump()
+            return ["tapped": Int(node.id), "dragleave": true, "delivery": "presenter"]
+        }
+        let externalDrag = req["drop"] != nil || req["dragenter"] != nil
+        if externalDrag, presenter.alerts.presented != nil {
+            return ["error": "unsupported: an alert is up in the window, and the agent's drag reaches nothing while it is", "refused": "unsupported"]
+        }
         // An alert's buttons are AppKit's (LLP 1115.000 D7.6): a tap on an
         // authored button of it presses the alert's, and nothing behind its
         // sheet takes one.
@@ -681,7 +688,7 @@ extension Agent {
             return ["error": "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap"]
         }
         // A status item and the menu its tap opened are AppKit's (LLP 1133.025 §11).
-        if !attached, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
+        if !attached, !externalDrag, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
            let clicked = presenter.statusItems.agentClick(node) ?? presenter.statusItems.agentChoose(node) { return clicked }
         if view(req)?.placedAncestor?.placementHidden == true { return ["error": "placed child is hidden"] }
         if req["phase"] == nil, req["wheel"] == nil,
@@ -697,7 +704,8 @@ extension Agent {
         // platform's at the run (X77), as the web's driver sends it, not its activation.
         let secondary = req["contextmenu"] as? Bool == true || Agent.heldModifiers(req)?.contains(.control) == true
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
-           let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
+           ["drop", "dragenter", "dragleave"].allSatisfy({ req[$0] == nil }),
+           let id = Agent.requestID(req), let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(secondary ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
             if !attached, req["hover"] as? Bool != true, !secondary {
                 let point = tapPoint(req, node: node).map { p -> CGPoint in
@@ -709,11 +717,13 @@ extension Agent {
         }
 
         if let phase = req["phase"] as? String { return contact(phase, req) }
+        // A plain press activates a native control; any other form, a drag from outside the window among them (LLP 1094.002 D6), goes to the point below
+        let pressesOnly = ["wheel", "hover", "contextmenu", "dblclick", "mouse", "auxclick", "clicks", "drop", "dragenter", "dragleave"].allSatisfy { req[$0] == nil }
         // `--chrome platform`: a root tab the window's sidebar stands for is
         // pressed as its row presses it (LLP 1115.002 D3), as iOS's tab bar
         // item is. The tablist's own boxes are nowhere to click.
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.sidebar.activate(node) {
             return activated ? ["tapped": id, "pressed": id, "delivery": "host-activation", "native": "sidebar-row"]
                 : ["error": "sidebar row #\(id) is unavailable (its tab is disabled or inert, or the sidebar is hidden)"]
@@ -722,7 +732,7 @@ extension Agent {
             return ["error": "view \(node.id) is in the authored tablist AppKit's sidebar stands for; only a tab's host activation is supported"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.toolbar.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSToolbarItem"]
                 : ["error": "native toolbar item #\(id) is unavailable"]
@@ -732,19 +742,19 @@ extension Agent {
         }
         // A modal route's Cancel or confirming action in its sheet's own row (LLP 1115.002 D7.4): the row's click.
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.dialogs.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSButton"]
                 : ["error": "sheet button #\(id) is unavailable (it is disabled, or something stands over its sheet)"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.controls.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "control"]
                 : ["error": "control #\(id) is disabled, inert or not shown"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.segments.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "segmented-control"]
                 : ["error": "native segment #\(id) is unavailable"]
@@ -757,22 +767,21 @@ extension Agent {
         // painted fragment of a run (the web's driver clicks the span's), not
         // its paragraph's middle, then let the normal hit test decide who
         // receives it.
-        let inlinePoint = (req["id"] as? UInt32).flatMap(presenter.inlineText) != nil ? tapPoint(req, node: v) : nil
+        let inlinePoint = Agent.requestID(req).flatMap(presenter.inlineText) != nil ? tapPoint(req, node: v) : nil
         let center = inlinePoint ?? CGPoint(x: b.midX, y: b.midY)
         // The middle of the box as seen — through a surface's placement when
         // there is one (LLP 1014 D5) — as a point in the window. `at` is a
         // point in the view (a mouse click, a context menu), the same
         // conversion a pinch uses; the reply names that point, not the middle.
         let clip = presenter.viewport.contentView
-        let localAt: CGPoint? = {
-            guard let raw = req["at"] as? [Double], raw.count == 2, raw.allSatisfy(\.isFinite) else { return nil }
-            return CGPoint(x: raw[0], y: raw[1])
-        }()
+        let localAt = Agent.pointAt(req)
         if req["at"] != nil, localAt == nil { return ["malformed": true, "error": "at needs two finite numbers"] }
         // An inline run's `at` is from its first visible fragment's top left, as
         // `tapPoint` reads it (the run has no view; its paragraph's origin is another run's).
-        let inlineAt = localAt != nil && (req["id"] as? Int).map({ presenter.inlineText(UInt32($0)) != nil }) == true ? tapPoint(req, node: v) : nil
-        var p = inlineAt.map { pointerPoint($0, in: win) } ?? localAt.map { v.convert($0, to: nil) }
+        let inlineAt = localAt != nil && Agent.requestID(req).map({ presenter.inlineText($0) != nil }) == true ? tapPoint(req, node: v) : nil
+        let whole = box(v)
+        let viewportAt = localAt.map { CGPoint(x: whole.minX + $0.x, y: whole.minY + $0.y) }
+        var p = (inlineAt ?? viewportAt).map { pointerPoint($0, in: win) }
             ?? pointerPoint(CGPoint(x: req["x"] as? Double ?? center.x, y: req["y"] as? Double ?? center.y), in: win)
         var at = localAt.map { [Agent.r2($0.x), Agent.r2($0.y)] } ?? [Agent.r2(req["x"] as? Double ?? center.x), Agent.r2(req["y"] as? Double ?? center.y)]
         // A node in a window of its own (a dialog's sheet, AppKit's popover;
@@ -781,14 +790,16 @@ extension Agent {
         let page = clip.window, apart = page != nil && win !== page
         // An authored subtree mounted beside the page is reachable within its own pane.
         let port: NSView = presenter.blocks.pagePane(holding: v) ?? clip
-        if req["wheel"] == nil, !apart,
-           !port.bounds.contains(port.convert(p, from: nil)) {
+        if req["wheel"] == nil, !apart, !port.bounds.contains(port.convert(p, from: nil)) {
             return ["error": "tap #\(v.id): its middle is outside the \(port === clip ? "viewport" : "pane"); scroll it into view first"]
+        }
+        if let localAt, let viewportAt, inlineAt == nil, !v.acceptsAgentPoint(p, in: win, whole: whole, viewportAt: viewportAt) {
+            return ["error": "tap #\(v.id) at: (\(Agent.r2(localAt.x)), \(Agent.r2(localAt.y))) is outside its \(Agent.r2(whole.width))×\(Agent.r2(whole.height)) box"]
         }
         if req["hover"] as? Bool == true {
             // The pointer rests here until the next hover: a layout that moves
             // other content under it is hit-tested again (`followPointer`).
-            presenter.agentPointer = p
+            presenter.setAgentPointer(p, in: win)
             if let event = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
@@ -798,7 +809,7 @@ extension Agent {
             if (win.contentView?.hitTest(p) as? NodeView)?.canvasInput != nil {
                 return ["tapped": Int(v.id), "hover": true, "at": at, "delivery": "platform"]
             }
-            return ["tapped": req["id"] as? Int ?? Int(v.id), "hover": true, "at": at]
+            return ["tapped": Agent.requestID(req).map(Int.init) ?? Int(v.id), "hover": true, "at": at]
         }
         if let wheel = req["wheel"] as? [Double], wheel.count == 2 {
             // The web's sign (a positive dy scrolls down), pixel units. The
@@ -840,7 +851,7 @@ extension Agent {
             guard let flags = Agent.heldModifiers(req) else { return ["malformed": true, "error": "tap: modifiers are Shift, Control, Alt and Meta, joined by +"] }
             // A wheel is the mouse's, where it then rests (CDP's `mouseWheel` moves it there too):
             // the target's middle, or `at` in it.
-            presenter.agentPointer = p
+            presenter.setAgentPointer(p, in: win)
             if req["paced"] as? Bool == true {
                 // A fling played in the app, a frame at a time (`PacedWheel`).
                 let plan = (req["plan"] as? [[Any]])?.map { $0.compactMap { ($0 as? NSNumber)?.doubleValue } }
@@ -875,6 +886,7 @@ extension Agent {
             session.presenter.settlePump()
             return ["tapped": Int(v.id), "pinch": scale, "at": at, "delivery": "platform"]
         }
+        if v.kind == "iframe", externalDrag { return ["error": "unsupported: a web view takes a drag through WebKit, which the agent's drag does not reach", "refused": "unsupported"] }
         if v.kind == "iframe" { return attached ? ["error": "unsupported: a web view's content is not tapped by an attached session", "refused": "unsupported"] : session.webviews.tap(v, request: req, at: at) }
         // Files dragged in from Finder (studio diary R19; FileDragMac.swift).
         if let reply = fileDragTap(req, v, at: p, in: win, reply: at) { return reply }
@@ -1142,7 +1154,7 @@ extension Agent {
             }
             // This driver sends directly to NSWindow, bypassing NSApplication's
             // local monitor. Use the same session command router first.
-            let deferredEditor = phase == "up" ? nil : presenter.prepareKeyViewLoop(for: down, in: win)
+            let deferredKeyViewLoop = phase == "up" ? nil : presenter.prepareKeyViewLoop(for: down, in: win)
             // The monitor's route (`Presenter.routeKey`): shortcuts, the focus's
             // `key` handlers (a prevented key goes no further), then the menus'
             // and dialogs' defaults.
@@ -1172,7 +1184,7 @@ extension Agent {
                 }
                 return ["typed": Int(v.id), "key": chord, "value": Agent.shownValue(v.textArea?.string ?? v.field?.stringValue ?? "", of: v)]
             }
-            if let deferredEditor, win.firstResponder !== deferredEditor { presenter.flushKeyViewLoop() }
+            presenter.finishKeyViewLoopPreparation(deferredKeyViewLoop, in: win)
             // A native view takes the key itself; the chord's modifiers still come up here.
             if v.kind == "native" {
                 let reply = nativeType(v, req, token: nativeToken)

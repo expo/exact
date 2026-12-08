@@ -14,8 +14,8 @@ mod worker;
 use crate::envelope;
 use exact_plan::{Plan, Value};
 use exact_runner::{
-    Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Reply,
-    Request, Store, Target, Work,
+    Answer, CallFacts, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement,
+    Reply, Request, Store, Target, Work,
 };
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,10 +41,8 @@ enum Job {
         source: String,
         args: Vec<Vec<u8>>,
         snapshot: Vec<(String, Vec<u8>)>,
-        /// The runner's clock at dispatch (`Store::clock_ms`).
-        clock: f64,
-        /// The launch wall-clock epoch at `clock == 0` (`Store::epoch_at_zero`).
-        epoch: f64,
+        /// The store's facts at dispatch, with the host's id for the call.
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -57,8 +55,7 @@ enum Job {
         args: Vec<Vec<u8>>,
         outcome: Outcome,
         snapshot: Vec<(String, Vec<u8>)>,
-        clock: f64,
-        epoch: f64,
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -74,8 +71,7 @@ enum Job {
         token: u64,
         outcome: Outcome,
         snapshot: Vec<(String, Vec<u8>)>,
-        clock: f64,
-        epoch: f64,
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -197,12 +193,14 @@ fn decode_args(args: &[Vec<u8>]) -> Result<Vec<Value>, DataError> {
 enum Recorded {
     Answer {
         instance: Option<exact_runner::ModuleInstance>,
+        call: Option<u64>,
         target: Option<Target>,
         source: String,
         args: Vec<Value>,
     },
     Resume {
         instance: Option<exact_runner::ModuleInstance>,
+        call: Option<u64>,
         fetch: Option<u64>,
         continuation: Option<u64>,
         target: Option<Target>,
@@ -312,6 +310,7 @@ pub struct Placed<D> {
     retired: Arc<AtomicBool>,
     recorded: BTreeMap<u64, Recorded>,
     hosted: HashMap<u64, u64>,
+    worker_work: HashMap<u64, Work>,
     sent: HashSet<(Key, u64)>,
     kept: HashMap<u64, Option<u64>>,
     deliveries: HashMap<u64, Arc<Mutex<Option<Outcome>>>>,
@@ -415,6 +414,7 @@ impl<D: DataSource + 'static> Placed<D> {
             retired: Arc::default(),
             recorded: BTreeMap::new(),
             hosted: HashMap::new(),
+            worker_work: HashMap::new(),
             sent: HashSet::new(),
             kept: HashMap::new(),
             deliveries: HashMap::new(),
@@ -533,9 +533,15 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     /// On the template, which an owner's instance is built from.
-    fn render_web(&mut self) {
+    fn rendering_document(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(DataSource::rendering_document)
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
         if let Some(inner) = &mut self.inner {
-            inner.render_web();
+            inner.render_web(render);
         }
     }
 
@@ -929,6 +935,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             recorded_key(call).0.is_none() || tokens.contains(token) || held_live.contains(token)
         });
         self.hosted.retain(|token, _| tokens.contains(token));
+        self.worker_work.retain(|token, _| tokens.contains(token));
         self.let_go(&live);
         let recorded = &self.recorded;
         let newer = |k: &Key| matches!(live.get(k), Some(Some(t)) if matches!(recorded.get(t), Some(Recorded::Answer { .. })));
@@ -987,7 +994,8 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn host_continuation(&self, token: u64) -> bool {
-        self.hosted.contains_key(&token)
+        self.worker_work.contains_key(&token)
+            || self.hosted.contains_key(&token)
             || (self.owner.is_none()
                 && self
                     .inner
@@ -997,6 +1005,9 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
         self.flush_abandoned(store);
+        if let Some(work) = self.worker_work.remove(&token) {
+            return Dispatch::Run(work);
+        }
         if let Some(slot) = self.deliveries.get(&token) {
             let outcome = slot.lock().unwrap().take();
             let Some(outcome) = outcome else {
@@ -1035,15 +1046,17 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         let snapshot = envelope::snapshot(store, &self.grants);
         // Everything the closure carries is `Send`: names, bytes, the
         // outcome, the snapshot. The reply arrives on the host's I/O worker.
-        let (instance, target, source, args, outcome) = match recorded {
+        let (instance, call, target, source, args, outcome) = match recorded {
             Recorded::Answer {
                 instance,
+                call,
                 target,
                 source,
                 args,
-            } => (instance, target, source, encode_args(&args), None),
+            } => (instance, call, target, source, encode_args(&args), None),
             Recorded::Resume {
                 instance,
+                call,
                 fetch,
                 continuation,
                 target,
@@ -1052,14 +1065,17 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 outcome,
             } => (
                 instance,
+                call,
                 target,
                 source,
                 encode_args(&args),
                 Some((fetch, continuation, outcome)),
             ),
         };
-        let clock = store.clock_ms();
-        let epoch = store.epoch_at_zero();
+        let facts = CallFacts {
+            call,
+            ..store.facts()
+        };
         let key = target.map(|target| (target, source.clone(), args.clone()));
         owner.lock().unwrap().unqueued.insert(token, key);
         // An abandoned closure (the host drops it unrun) leaves no entry.
@@ -1076,8 +1092,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     source,
                     args,
                     snapshot,
-                    clock,
-                    epoch,
+                    facts,
                     guard: turn_guard,
                     reply,
                 },
@@ -1090,8 +1105,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     args,
                     outcome,
                     snapshot,
-                    clock,
-                    epoch,
+                    facts,
                     guard: turn_guard,
                     reply,
                 },
@@ -1148,6 +1162,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn discard(&mut self, token: u64) {
+        self.worker_work.remove(&token);
         if let Some(kept) = self.deliveries_of.get(&token).copied() {
             self.delivery_ended(kept);
             self.kept.remove(&kept);
@@ -1325,7 +1340,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         drop(owner);
         // It reads and writes the Store too: it takes its turn (`order.rs`).
         self.deliver_in_turn((token, continuation, child), outcome, reply, store);
-        Ok(Some(Request::continuation::<crate::host_work::WorkerTurn>(
+        Ok(Some(Request::source_turn::<crate::host_work::WorkerTurn>(
             continuation,
         )))
     }
@@ -1394,3 +1409,7 @@ impl<D> Drop for Placed<D> {
 #[cfg(test)]
 #[path = "placed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "placed/facts_tests.rs"]
+mod facts_tests;

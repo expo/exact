@@ -79,7 +79,11 @@ export function markdownText(e, f, prepared, { effect, inflight, adopting, rende
   effect(() => {
     const v = f() ?? '';
     e.$source = v;
-    if (first) { first = false; return; }
+    if (first) {
+      first = false;
+      renderMarkup(e, null, true);
+      return;
+    }
     render(v);
   });
 }

@@ -30,6 +30,7 @@ mod shared_plan_tests;
 pub use errors::RunnerError;
 mod event;
 pub mod faults;
+pub use faults::FaultSnapshot;
 mod fetches;
 mod field;
 mod fonts;
@@ -42,7 +43,9 @@ pub use field::{FieldSelection, InputDetails, SelectionDirection};
 mod host_kinds;
 pub use host_kinds::{HistorySwipe, ScrollDrag};
 mod pointer;
-pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
+pub use pointer::{
+    AtomEvent, DragDataItem, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent,
+};
 mod intersect;
 mod mounted_reorder;
 mod observations;
@@ -53,6 +56,8 @@ pub use intersect::Intersection;
 pub use shown::BlockPlacement;
 mod box_resize;
 mod geometry_facts;
+mod measured;
+pub use measured::Measured;
 mod resize;
 pub use resize::{ResizeRect, UNDELIVERED as RESIZE_UNDELIVERED};
 mod held;
@@ -91,8 +96,8 @@ mod tabs;
 pub use source::{
     names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
     GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
-    QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
-    BACKGROUND,
+    QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
+    BACKGROUND, RENDER_CREDENTIALS_REFUSAL,
 };
 mod delivery;
 mod links;
@@ -106,6 +111,7 @@ pub use device_links::{AuthLinks, DeviceLinks, PickerLinks, ShareLinks};
 pub mod picker;
 pub use picker::{Picked, PickerRequest, PICKED};
 mod dated;
+pub use dated::plan_tainted_for_bake;
 mod each;
 mod facts;
 mod fragments;
@@ -124,11 +130,13 @@ mod lines;
 mod list_seam;
 #[cfg(test)]
 mod list_seam_tests;
+mod listeners;
 mod lists;
 mod media_session;
 pub mod outstanding;
 mod overrun;
 mod owned;
+pub use owned::OwnedLaunch;
 mod owned_sends;
 mod owned_tasks;
 mod page;
@@ -146,7 +154,7 @@ pub mod router;
 pub use crate::list_api::{ListTextPolicy, ListTextPosition};
 mod revalidation;
 mod settlement;
-pub(crate) use settlement::zero;
+pub(crate) use resources::zero;
 mod sockets;
 pub use sockets::{SocketBuffer, SocketPublished, SocketReader, SocketState};
 mod activities;
@@ -155,6 +163,7 @@ mod live_time;
 pub mod midi;
 mod modules;
 pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
+pub use modules::{read_listed, scan_listed, ListedKinds, LISTED_INPUT_REVISION};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -188,11 +197,11 @@ mod writes;
 use crate::instance::{Ids, InstanceError, InstanceStep, SurfaceUpdate, Tree, Update};
 use crate::request::{Answer, Dispatch, Outcome, Request, RequestClass, RequestOut};
 use crate::store::{Store, StoreWrite};
-use crate::vm::{self, Env, Frame, RowSlots};
+use crate::vm::{self, Frame, RowSlots};
 pub use carry::Carried;
-pub use checkpoint::Checkpoint;
+pub use checkpoint::{Checkpoint, FaultRow, RenderHttpPolicy};
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
-use exact_plan::{ActionsId, Code, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
+use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
 pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
@@ -282,9 +291,14 @@ struct PendingReq {
     asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
+    source_turn: bool,
+    /// Store revision supplied to a dispatched worker turn.
+    worker_revision: Option<u64>,
     /// The module's own ticket for the fetch this request is
     /// ([`crate::Request::fetch`]): what an app's abort names it by.
     fetch: Option<u64>,
+    /// The host's id for the call (`Store::call`): the newer call's once kept.
+    call: Option<u64>,
     /// The request itself when a re-ask may keep it: a resource's plain
     /// HTTP request (LLP 1054.000.000 D3).
     keepable: Option<Request>,
@@ -300,12 +314,16 @@ struct PendingReq {
     grant: Option<String>,
     /// Changes owed one ask when this answer lands (LLP 1054.000.000 D3).
     ask_again: resources::AskAgain,
-    /// Module work wrote the store while it was in flight, leaving this store
-    /// revision: until another write, its answer stands (LLP 1146 §2.3).
+    /// The store revision its answer stands at until another write: module
+    /// work left it while it was in flight (LLP 1146 §2.3), or its own turn
+    /// did before its result was kept (LLP 1103 D5a).
     module_again: Option<u64>,
     /// May change its server ([`crate::Request::has_effects`]): kept when let go (LLP 1146 D2).
     effects: bool,
-    /// An earlier round may have changed its server; the answer cannot be replayed.
+    /// A held HTTP write may reach its server after handoff even if let go.
+    held_http_write: bool,
+    /// An earlier round may have changed its server, or left a store write
+    /// standing (`reply.rs`): the answer cannot be replayed.
     replay_unsafe: bool,
     /// The sequence when its answer was first asked; its later rounds keep
     /// it. Only an answer asked after a write landed retires that write.
@@ -324,6 +342,12 @@ struct PendingReq {
     stream_meta: Option<Box<advance::stream_fixtures::StreamReqMeta>>,
     /// Never sent: when a resource an overrun refused is asked again (`overrun.rs`).
     reask_at: Option<f64>,
+    /// Never sent: the result kept while its source is held (`advance/kept.rs`).
+    kept: Option<advance::kept::Kept>,
+    /// A driver fault failed this request or an earlier turn of its ask
+    /// (`Runner::fault_failed`): a failure the ask ends with under a hold
+    /// is then the test's (LLP 1103 D5a).
+    faulted: bool,
     /// The launch's own ask (its target was in `Runner::launch` when asked),
     /// and what its replies ask for next: a wait for it, at the ask or after
     /// its reply's turn over its budget, asks again as the launch's. A refresh
@@ -331,6 +355,9 @@ struct PendingReq {
     launch: bool,
     /// The re-asks after a turn over its budget this ask's streak has made.
     reasks: usize,
+    /// Synthetic placeholder kept across early superseded POST delivery until
+    /// settlement runs the queued source refresh.
+    stand_in: bool,
 }
 
 /// An open stream's committed messages, and those the host coalesced away
@@ -343,31 +370,6 @@ pub struct StreamCount {
     pub coalesced: u64,
     /// A two-way socket's state (LLP 1016.000 D7); `None` for a listener.
     pub socket: Option<SocketState>,
-}
-
-impl PendingReq {
-    /// In flight: every request, a stream until its first value commits, and an
-    /// upload until its reply. What `pending(…)` reads, held requests included.
-    fn in_flight(&self) -> bool {
-        self.upload || self.stream.is_none_or(|s| s.messages == 0)
-    }
-
-    fn unsent(&self) -> bool {
-        self.reask_at.is_some()
-    }
-
-    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
-    /// flight, with a reply the clock still needs (D8, D9).
-    fn waited(&self) -> bool {
-        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
-    }
-
-    /// A sent request with effects that may reach its server: one let go is
-    /// offered to its source to keep, and the app stays open while it is out
-    /// (LLP 1146 D2).
-    fn admitted_effects(&self) -> bool {
-        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
-    }
 }
 
 type FocusPath = Vec<(ViewId, NodesId, Vec<Frame>)>;
@@ -387,6 +389,8 @@ pub struct Runner<D: DataSource> {
     inspection_digest: std::cell::OnceCell<String>,
     /// Panel templates with a route that can request a split.
     split_panel_sites: std::cell::OnceCell<Vec<NodesId>>,
+    /// Three-column split root and middle sites (`instance/tabs.rs` `split_middle_sites`).
+    split_middle_sites: std::cell::OnceCell<crate::instance::tabs::SplitMiddleSites>,
     /// The plan's tab panel sites and whether each needs a navigation controller.
     panel_navigation: std::cell::OnceCell<(Vec<NodesId>, Vec<bool>)>,
     /// [`Runner::keeps_midi`], made at the first agent read.
@@ -396,6 +400,7 @@ pub struct Runner<D: DataSource> {
     drag_leaves: std::collections::BTreeMap<ViewId, event::DragLeave>,
     floating_videos: std::collections::BTreeMap<ViewId, event::FloatingVideo>,
     data: D,
+    install_id: Option<String>,
     bake_warnings: Vec<String>,
     kernel: Kernel,
     generation: u64,
@@ -403,8 +408,9 @@ pub struct Runner<D: DataSource> {
     /// What a waiting replacement waits for ([`Runner::set_replacement_pending`]).
     replacement_pending: Option<&'static str>,
     slots: Vec<Value>,
+    render_initializer_facts: std::collections::BTreeMap<usize, u8>,
     derives: Vec<Option<Value>>,
-    resources: Vec<resources::ResourceRow>,
+    resources: resources::ResourceTable,
     tree: Option<Tree>,
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
@@ -462,8 +468,8 @@ pub struct Runner<D: DataSource> {
         crate::Request,
         std::sync::Weak<std::sync::Mutex<crate::canvas_capture::CaptureState>>,
     )>,
-    /// Requests in flight (LLP 1016): at most one per resource or mutation.
-    pending: Vec<PendingReq>,
+    /// Requests in flight (LLP 1016): indexed by ticket, target, and open sockets.
+    pending: in_flight::PendingTable,
     /// This commit let a request go: `conclude` tells the source what is still in flight.
     forgot: bool,
     /// The fetches the app aborted ([`DataSource::take_aborted`]) that name no
@@ -490,16 +496,24 @@ pub struct Runner<D: DataSource> {
     uploads: uploads::Uploads,
     /// The re-ask being committed, and the reply being landed (`overrun.rs`).
     overrun: overrun::Overrun,
+    /// The kept ask the reply being landed made: its hold counts it, and it
+    /// takes the reply's handles, only once the commit stands (`advance/kept.rs`).
+    kept_landing: Option<u64>,
+    /// Sources whose kept asks settlement created in this commit (`advance/kept.rs`).
+    kept_settled: Vec<String>,
+    /// The handles a reply carried whose result is kept, by kept ticket, until
+    /// it is published or let go: at most one per resource row.
+    kept_handles: Vec<(u64, (String, Vec<String>))>,
     pending_mut: Vec<bool>,
     failed_mut: Vec<Option<crate::failure::Failure>>,
     /// Mutations whose answer landed in the commit being made; their `then` actions are armed once it stands (LLP 1016.001).
-    landed: Vec<(usize, provenance::Cause)>,
+    landed: Vec<owned_sends::LandedSend>,
     /// Sends made before the data source was ready, sent at `data_ready`
     /// (LLP 1027 D4): pending meanwhile, one per mutation but a parallel
     /// one, which keeps each.
     unsent: Vec<Unsent>,
-    /// When each mutation's `then` action is due, as a one-shot timer: infinite until an answer lands.
-    then_due: Vec<f64>,
+    /// Each armed `then` holds its due time and any reply it passes.
+    then_due: Vec<Option<owned_sends::ArmedThen>>,
     /// `queue` mutations' waiting sends, `next`s and stalls (LLP 1092).
     queues: queue::Queues,
     /// Each mutation row's instance: `None` for a declared row, a child's
@@ -512,6 +526,8 @@ pub struct Runner<D: DataSource> {
         Option<Value>,
     )>,
     next_ticket: u64,
+    /// Monotonic host call id (`Store::call`); never reset or restored.
+    next_call: u64,
     completion_identity: std::cell::OnceCell<completion::Identity>,
     /// The module's background work's round, when one is out (LLP 1097 D5).
     background: background::Background,
@@ -520,6 +536,9 @@ pub struct Runner<D: DataSource> {
     mapper_turns: mapper_turns::MapperTurns,
     /// Files picked this run, for `app:/tmp/picked/` names (LLP 1069.002 D3).
     picked_count: u64,
+    /// The live device registrations' numbers the session gave
+    /// (`modules/declared/desktop.rs`), carried across reloads.
+    registrations: modules::Numbers,
     /// Second edges waiting for the first action's async targets to settle,
     /// and lists whose edge waits for their covered route to show (`collection.rs`).
     deferred_edges: Vec<(u32, Vec<Target>)>,
@@ -537,11 +556,22 @@ pub struct Runner<D: DataSource> {
     sent_log: queue::SentLog,
     /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
+    /// Async reply deferred by bake or render: reuse `settle_pass`'s placeholder path.
+    deferred_reply: Option<(usize, Vec<Value>, bool)>,
+    /// Runtime member rows (`>= plan.resources.len()`) mutated since the last
+    /// settlement, so sparse settlement activates only affected members.
+    dirty_members: Vec<usize>,
     /// The `late` slots are initialized: a `late` resource settles from now
     /// on (LLP 1035.005.004 D2).
     late_ready: bool,
     /// The boot render's instances are making their requests (D8).
     owned_launch: bool,
+    /// `build_every_tab` is projecting waiting tab panels after boot.
+    projecting_tabs: bool,
+    /// `Ids::Any` projection boot: keep fault-row pending state without dispatching asks.
+    projecting: bool,
+    /// Resource whose current `query` hit a `FaultFamily::Source` rule.
+    source_fault_ask: Option<usize>,
     /// Resources whose ask in the commit being made is the launch's own,
     /// replacing a stand-in: nobody asked for fresh data, so the request is
     /// not sent as a refresh, and a reply fetched for this launch may answer
@@ -561,6 +591,14 @@ pub struct Runner<D: DataSource> {
     /// Durable client state (LLP 1018 D1): the host's snapshot, and the
     /// writes since for the host to persist.
     store: Store,
+    /// Each persisted slot's initial value, evaluated once (LLP 1018 D2).
+    persist_initial: std::collections::BTreeMap<usize, Value>,
+    /// The value each unstored persisted slot rests at (LLP 1018 D2).
+    persist_rest: std::collections::BTreeMap<usize, Value>,
+    /// The slots the commit in progress forgets, taken in `conclude`.
+    pending_forgets: Vec<u32>,
+    /// Peer changes to persisted keys a commit refused ([`Runner::store_changed`]).
+    peer_refused: Vec<(String, Option<Vec<u8>>)>,
     persist_oversized: std::collections::BTreeMap<usize, String>,
     /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
@@ -575,6 +613,8 @@ pub struct Runner<D: DataSource> {
     churn: query::Churn,
     /// The agent's preferred answers of native modules' sources (LLP 1124 D7).
     extensions: module_seam::ModuleState,
+    /// Boot-validated listed input kinds per `plan.modules` row (`modules/listed.rs`).
+    listed: modules::listed::Listed,
     /// Who each commit, request and armed `then` comes from, and the
     /// invocation each is part of (`provenance.rs`).
     origins: provenance::Origins,
@@ -588,6 +628,8 @@ pub struct Runner<D: DataSource> {
     presence: seams::PresenceState,
     /// The host's target, once it said ([`Runner::set_module_target`]).
     module_target: Option<String>,
+    /// Effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    page_host: Option<String>,
     /// The optional parts this runner links, for its plan.
     seams: ModuleLinks<D>,
     poisoned: bool,
@@ -604,6 +646,8 @@ pub struct Runner<D: DataSource> {
     copied_at_checkpoint: usize,
     /// The inputs the published derives were computed against.
     settled: Option<settlement::Settled>,
+    /// Transactional checkpoint history for `self.settled`.
+    settled_history: settlement::SettledHistory,
     /// Per derive: its value depends on the durable store (bake provenance).
     derive_store_dependent: Vec<bool>,
     activities: activities::Activities,
@@ -621,6 +665,7 @@ pub struct Runner<D: DataSource> {
     // stands, and its formatted text as bound with what it is admitted against.
     drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
     drag_html: std::collections::HashMap<ViewId, drag_html::DragHtml>,
+    drag_custom: std::collections::HashMap<ViewId, drag_files::DragCustom>,
     page: crate::page::Page,
     presented: crate::page::Presented, // `exactPage().presented` (LLP 1069.000 D2)
     window_name: String,               // the page's `name` (LLP 1030.004 D2)
@@ -799,6 +844,7 @@ impl<D: DataSource> Runner<D> {
         {
             return Err(RunnerError::RootRegion);
         }
+        let listed = modules::listed::listed_rows(plan)?;
         let same_logic = carried.is_none_or(|c| c.data_revision.as_deref() == data.revision());
         data.bind(plan);
         // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an app
@@ -810,6 +856,7 @@ impl<D: DataSource> Runner<D> {
             Some(_) => Vec::new(),
         };
         let mut store = Store::new_linked(data.grants(), snapshot, links.grants);
+        store.set_web_callback(delivery.web_callback.clone());
         for name in &obsolete_kept {
             store.forget_kept(name);
         }
@@ -845,20 +892,23 @@ impl<D: DataSource> Runner<D> {
                         }))
             })
             .collect();
-        // What each carried reader's last ask read (LLP 1069.005 D2): whether a store change asks it again.
-        let read_contents: Vec<Option<bool>> = (plan.resources.iter())
+        // What each carried reader's asks read (LLP 1146 / 1069.005 D2).
+        let read_contents: Vec<Option<crate::StoreReadSet>> = (plan.resources.iter())
             .map(|resource| {
                 let (name, source) = (plan.str(resource.name), plan.str(resource.source));
                 (carried.filter(|_| same_logic)?.read_contents.iter())
                     .find(|(reader, origin, _)| reader == name && origin == source)
-                    .map(|(_, _, contents)| *contents)
+                    .map(|(_, _, reads)| reads.clone().retain_granted(store.granted()))
             })
             .collect();
-        let router = match links.router {
+        let platform = crate::page::BootPlatform::resolve()?;
+        let mut router = match links.router {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        let platform = crate::page::BootPlatform::resolve()?;
+        if let Some(router) = router.as_mut() {
+            router.set_web(platform.host == crate::page::Platform::Web);
+        }
         let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
         let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token
@@ -879,6 +929,18 @@ impl<D: DataSource> Runner<D> {
             lists: links.lists.filter(|_| seams.lists.linked()),
             ..links
         };
+        let faults = match seed {
+            Seed::Carried(c) => faults::Faults::for_carried(c),
+            // A development checkpoint's source rules, when its logic answers
+            // this boot, as its answers must (`seed_checkpoint`).
+            Seed::Checkpoint(cp, _) if !delivery.production => faults::Faults::for_checkpoint(
+                (cp.faults.as_deref()).filter(|_| cp.logic.as_deref() == data.revision()),
+                cp.page_fault_bytes,
+            ),
+            _ => faults::Faults::for_boot(None),
+        }
+        .map_err(RunnerError::InvalidFaults)?;
+        let auth = crate::auth::Sessions::declared(data.grants());
         let mut runner = Runner {
             sites,
             strings,
@@ -888,6 +950,7 @@ impl<D: DataSource> Runner<D> {
             plan,
             inspection_digest: std::cell::OnceCell::new(),
             split_panel_sites: std::cell::OnceCell::new(),
+            split_middle_sites: std::cell::OnceCell::new(),
             panel_navigation: std::cell::OnceCell::new(),
             keeps_midi: std::cell::OnceCell::new(),
             action_binding_origin: std::rc::Rc::new(()),
@@ -896,19 +959,23 @@ impl<D: DataSource> Runner<D> {
             drag_leaves: Default::default(),
             floating_videos: Default::default(),
             data,
+            install_id: None,
             kernel,
             slots: Vec::new(),
+            render_initializer_facts: Default::default(),
             derives: Vec::new(),
-            resources: store_readers
-                .into_iter()
-                .zip(read_contents)
-                .map(|(store_reader, contents)| resources::ResourceRow {
-                    store_reader,
-                    contents_reader: contents.unwrap_or(false),
-                    reads_known: contents.is_some(),
-                    ..Default::default()
-                })
-                .collect(),
+            resources: resources::ResourceTable::new(
+                store_readers
+                    .into_iter()
+                    .zip(read_contents)
+                    .map(|(store_reader, reads)| resources::ResourceRow {
+                        store_reader,
+                        reads_known: reads.is_some(),
+                        secret_reads: reads.unwrap_or_default(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
             tree: None,
             bake_warnings: Vec::new(),
             reorder_owner: None,
@@ -947,7 +1014,7 @@ impl<D: DataSource> Runner<D> {
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),
-            pending: Vec::new(),
+            pending: in_flight::PendingTable::default(),
             pending_mut: Vec::new(),
             announced: Default::default(),
             native: Native::default(),
@@ -958,10 +1025,12 @@ impl<D: DataSource> Runner<D> {
             owned_sends: Vec::new(),
             send_undo: Vec::new(),
             next_ticket: 1,
+            next_call: 1,
             background: Default::default(),
             module_work: Default::default(),
             mapper_turns: Default::default(),
             picked_count: carried.map_or(0, |c| c.picked_count),
+            registrations: modules::Numbers::carried(carried),
             forgot: false,
             heard_aborts: Vec::new(),
             module_aborts: Vec::new(),
@@ -970,6 +1039,9 @@ impl<D: DataSource> Runner<D> {
             retired_fetches: Vec::new(),
             uploads: Default::default(),
             overrun: Default::default(),
+            kept_landing: None,
+            kept_settled: Vec::new(),
+            kept_handles: Vec::new(),
             deferred_edges: Vec::new(),
             held_edges: Vec::new(),
             requests: Vec::new(),
@@ -979,18 +1051,28 @@ impl<D: DataSource> Runner<D> {
             retry_reader: None,
             sent_log: Default::default(),
             refresh_next: Vec::new(),
+            deferred_reply: None,
+            dirty_members: Vec::new(),
             late_ready: false,
             owned_launch: false,
+            projecting_tabs: false,
+            projecting: matches!(seed, Seed::Checkpoint(cp, _) if cp.projecting),
+            source_fault_ask: None,
             launch: Vec::new(),
             writes: writes::Writes::default(),
             reconciling: Vec::new(),
             refused_unsent: Vec::new(),
             store,
+            persist_initial: Default::default(),
+            persist_rest: Default::default(),
+            pending_forgets: Vec::new(),
+            peer_refused: carried.map_or_else(Vec::new, |c| c.peer_refused.clone()),
             persist_oversized: Default::default(),
             keeping: Default::default(),
             churn: Default::default(),
             activities: activities::Activities::default(),
             extensions: module_seam::ModuleState(seams.modules.state()),
+            listed,
             // Boot is the app's (LLP 1133.023 D7a), until `booted` below.
             origins: provenance::Origins::booting(),
             processes: Default::default(),
@@ -998,6 +1080,7 @@ impl<D: DataSource> Runner<D> {
             calls: Default::default(),
             presence: seams::PresenceState(seams.presence.state()),
             module_target: crate::time::launch_module_target(),
+            page_host: crate::time::launch_page_host(),
             seams,
             delivery,
             viewport,
@@ -1011,6 +1094,7 @@ impl<D: DataSource> Runner<D> {
             platform,
             drag_refused: Default::default(),
             drag_html: Default::default(),
+            drag_custom: Default::default(),
             window_name: crate::time::launch_window_name(),
             host_direction: crate::time::launch_direction(),
             surface_records: Default::default(),
@@ -1026,6 +1110,7 @@ impl<D: DataSource> Runner<D> {
             derives_evaluated: 0,
             copied_at_checkpoint: 0,
             settled: None,
+            settled_history: Default::default(),
             derive_store_dependent: Vec::new(),
             generation: sequence.map_or(1, |c| {
                 c.generation
@@ -1036,11 +1121,10 @@ impl<D: DataSource> Runner<D> {
             replacement_pending: None,
             journal: std::collections::VecDeque::new(),
             console: Default::default(),
-            faults: faults::Faults::for_boot(carried.and_then(|c| c.faults.as_deref()))
-                .map_err(RunnerError::InvalidFaults)?,
+            faults,
             device_holds: Vec::new(),
             held_replies: Vec::new(),
-            auth: Default::default(),
+            auth,
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
@@ -1052,6 +1136,7 @@ impl<D: DataSource> Runner<D> {
             conformed: Default::default(),
         };
         runner.seams.modules.launch_substitutes(&mut runner)?;
+        runner.seams.modules.launch_roster(&mut runner);
         runner.record_replacement(carried);
         runner.restore_carried_share(carried);
         runner.init_slots(carried, launch)?;
@@ -1092,7 +1177,7 @@ impl<D: DataSource> Runner<D> {
             runner.ask_at_launch(i);
         }
         runner.pending_mut = vec![false; runner.plan.mutations.len()];
-        runner.then_due = vec![f64::INFINITY; runner.plan.mutations.len()];
+        runner.then_due = vec![None; runner.plan.mutations.len()];
         runner.queues = queue::Queues::new(runner.plan.mutations.len());
         runner.owned_sends = vec![None; runner.plan.mutations.len()];
         // A carried boot never takes compiled data: it was baked for the
@@ -1131,6 +1216,7 @@ impl<D: DataSource> Runner<D> {
         // The instances the first frame made ask for what they own.
         runner.boot_owned(&mut receipt)?;
         runner.samples_stood();
+        runner.kept_settled_stood();
         runner.publish_surfaces(surfaces);
         runner.pin_canvas_captures();
         let line = lines::boot(carried.is_some(), runner.kernel.live_count(), receipt.epoch);
@@ -1263,13 +1349,13 @@ impl<D: DataSource> Runner<D> {
             .and_then(|i| self.derives[i].as_ref())
     }
 
-    /// The plan's `i`th slot and derive, for a walk of all of them (the
-    /// agent's `state`): looking each up by name is quadratic in the slots.
-    pub(crate) fn slot_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th slot, for walking all slots without quadratic name lookups.
+    pub fn slot_at(&self, i: usize) -> Option<&Value> {
         self.slots.get(i)
     }
 
-    pub(crate) fn derive_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th derive, for walking all derives without quadratic name lookups.
+    pub fn derive_at(&self, i: usize) -> Option<&Value> {
         self.derives.get(i).and_then(Option::as_ref)
     }
 
@@ -1298,12 +1384,7 @@ impl<D: DataSource> Runner<D> {
     pub fn resource(&self, name: &str) -> Option<&Value> {
         self.resource_rows()
             .position(|r| self.plan.str(r.name) == name)
-            .and_then(|i| {
-                self.resources[i]
-                    .state
-                    .as_ref()
-                    .map(|r| r.value.get(&self.plan))
-            })
+            .and_then(|i| self.resource_at(i))
     }
 
     /// The clock, in milliseconds.
@@ -1320,58 +1401,6 @@ impl<D: DataSource> Runner<D> {
     /// The plan site a view was instantiated from, without its instance path.
     pub fn plan_site_of(&self, view: ViewId) -> Option<NodesId> {
         self.ids.site(view)
-    }
-
-    /// The event kinds a view handles, for a host that attaches listeners.
-    pub fn handlers_of(&self, view: ViewId) -> Vec<EventKind> {
-        let Some(node) = self
-            .ids
-            .site(view)
-            .filter(|_| self.kernel.node(view).is_some())
-        else {
-            return Vec::new();
-        };
-        self.plan
-            .node(node)
-            .handlers
-            .iter()
-            .map(|h| self.plan.handler(h).event)
-            .collect()
-    }
-
-    /// Whether a live view handles any of `kinds`, from the views the runner
-    /// created, without collecting them (LLP 1094.000 D15: a window whose
-    /// nodes hear a drag's events scrolls under a drag).
-    pub fn hears_any(&self, kinds: &[EventKind]) -> bool {
-        self.ids.sites().any(|(view, node)| {
-            let handlers = self.plan.node(node).handlers;
-            handlers.len > 0
-                && handlers
-                    .iter()
-                    .any(|h| kinds.contains(&self.plan.handler(h).event))
-                && self.kernel.node(view).is_some()
-        })
-    }
-
-    /// All live listener declarations (bulk host creation), from the views
-    /// the runner created — no tree walk.
-    pub fn handlers(&self) -> exact_kernel::SortedMap<ViewId, Vec<EventKind>> {
-        self.ids
-            .sites()
-            .filter(|(view, node)| {
-                self.plan.node(*node).handlers.len > 0 && self.kernel.node(*view).is_some()
-            })
-            .map(|(view, node)| {
-                let handlers = self.plan.node(node).handlers;
-                (
-                    view,
-                    handlers
-                        .iter()
-                        .map(|h| self.plan.handler(h).event)
-                        .collect(),
-                )
-            })
-            .collect()
     }
 
     /// The site owning `view` and the frames in force there, found along
@@ -1440,49 +1469,6 @@ impl<D: DataSource> Runner<D> {
     /// [`RunnerError::Poisoned`]).
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
-    }
-    fn env<'a>(&'a self, params: &'a [Value], frames: &'a [Frame]) -> Env<'a> {
-        Env {
-            plan: &self.plan,
-            strings: &self.strings,
-            router: self.router.as_deref(),
-            lists: self.links.lists,
-            format: self.links.format,
-            geometry: None,
-            slots: &self.slots,
-            derives: &self.derives,
-            resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.value,
-            ),
-            params,
-            frames,
-            now_ms: self.now_ms,
-            pending_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.pending,
-            ),
-            current_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.current,
-            ),
-            failed_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.failed_args,
-            ),
-            failed_why: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.failed_why,
-            ),
-            pending_mutations: &self.pending_mut,
-            failed_mutations: &self.failed_mut,
-            store_dependent_derives: &[],
-            store_dependent_resources: (&[]).into(),
-        }
-    }
-    fn eval(&self, code: Code, params: &[Value], frames: &[Frame]) -> Result<Value, RunnerError> {
-        let env = self.env(params, frames);
-        Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
     }
     /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
     pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {

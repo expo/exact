@@ -73,6 +73,38 @@ final class TableRowCell: NSTableCellView {
         return !node.authorsPress || !node.pressed
     }
     private var paintedSelection = true
+    /// The spring-loading highlight AppKit asks for on this row (`SpringLoadMac.swift`, LLP 1094.002 D5)
+    package var springLoadingHighlight: NSSpringLoadingHighlight = .none {
+        didSet {
+            guard springLoadingHighlight != oldValue else { return }
+            updateSpringLoadingHighlight()
+        }
+    }
+    private var springHighlightLayer: CALayer?
+    private func updateSpringLoadingHighlight() {
+        switch springLoadingHighlight {
+        case .none:
+            springHighlightLayer?.removeFromSuperlayer()
+            springHighlightLayer = nil
+        case .standard, .emphasized:
+            wantsLayer = true
+            guard let layer else { return }
+            let highlight = springHighlightLayer ?? {
+                let h = CALayer()
+                h.cornerRadius = 6
+                layer.insertSublayer(h, at: 0)
+                springHighlightLayer = h
+                return h
+            }()
+            highlight.frame = bounds
+            let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                highlight.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+            }
+        @unknown default:
+            break
+        }
+    }
     func syncSelectionPaint() {
         let paints = paintsSelection
         guard paints != paintedSelection else { return }
@@ -100,7 +132,7 @@ final class TableRowCell: NSTableCellView {
     /// Take `node` in. It is placed when the cell is in its row's view
     /// (`place`): a cell the table is still making has no place yet.
     func adopt(_ node: NodeView) {
-        if row !== node { sendHome(); textMoved = true }
+        if row !== node { springLoadingHighlight = .none; sendHome(); textMoved = true }
         row = node
         sectionParent = feed?.sectionParent(of: node)
         if sectionParent != nil { node.hideGroupedSeparator(true) }
@@ -157,6 +189,7 @@ final class TableRowCell: NSTableCellView {
     /// or one whose item moved goes from cell to cell), or in the document
     /// when the table has no cell for it.
     func sendHome() {
+        springLoadingHighlight = .none
         defer { row = nil; sectionParent = nil }
         guard let row, row.superview === self else { return }
         guard let feed, let home = sectionParent?.container ?? feed.home,
@@ -856,23 +889,23 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     /// The list's start or its end, as the runner has them.
     fileprivate func scroll(toEnd: Bool) {
-        guard let scroll = list?.scroll, let home else { table.scrollToVisible(toEnd ? NSRect(x: 0, y: table.bounds.maxY - 1, width: 1, height: 1) : .zero); return }
-        let clip = scroll.contentView
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: toEnd ? max(0, home.frame.height - clip.bounds.height) : 0))
+        guard let scroll = list?.scroll, home != nil else { table.scrollToVisible(toEnd ? NSRect(x: 0, y: table.bounds.maxY - 1, width: 1, height: 1) : .zero); return }
+        let clip = scroll.contentView, r = scroll.scrollRange
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: toEnd ? r.maxY : r.minY))
         scroll.reflectScrolledClipView(clip)
     }
     /// The port moved the least that shows `row` whole; the list's first
     /// row with the padding before it, its last with the padding after.
     package func show(row: Int) {
         guard row >= 0, row < count else { return }
-        guard let scroll = list?.scroll, let home else { table.scrollToVisible(table.rect(ofRow: row)); return }
-        let clip = scroll.contentView, port = clip.bounds
-        let span = span(ofRow: row)
-        let end = max(0, home.frame.height - port.height)
+        guard let scroll = list?.scroll, home != nil else { table.scrollToVisible(table.rect(ofRow: row)); return }
+        let clip = scroll.contentView, port = clip.bounds, visible = scroll.visibleScrollport, r = scroll.scrollRange
+        let span = span(ofRow: row), topInset = visible.minY - port.minY
         var y = port.minY
-        if row == 0 { y = 0 } else if row == count - 1 { y = end }
-        else if span.lowerBound < port.minY { y = span.lowerBound } else if span.upperBound > port.maxY { y = span.upperBound - port.height }
-        y = max(0, min(end, y))
+        if row == 0 { y = r.minY } else if row == count - 1 { y = r.maxY }
+        else if span.lowerBound < visible.minY { y = span.lowerBound - topInset }
+        else if span.upperBound > visible.maxY { y = span.upperBound - visible.height - topInset }
+        y = max(r.minY, min(r.maxY, y))
         guard y != port.minY else { return }
         clip.scroll(to: NSPoint(x: port.minX, y: y))
         scroll.reflectScrolledClipView(clip)
@@ -1050,7 +1083,7 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     @objc private func clicked() {
         if let taken = contextEvent, NSApp.currentEvent?.eventNumber == taken { return }
         contextEvent = nil
-        pressRow(table.clickedRow)
+        pressRow(table.clickedRow, click: presenter?.tables.click(on: table.clickedRow, of: table))
     }
     /// The second click of two on a row whose root hears `dblclick`. A
     /// table sends its action for the first click and this for the second
@@ -1107,10 +1140,11 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     /// The row's press, as a click on its pressing node was.
     @discardableResult
-    func pressRow(_ row: Int) -> Bool {
+    func pressRow(_ row: Int, click: NSEvent? = nil) -> Bool {
         guard let pressing = self.row(at: row).flatMap(pressing), !pressing.disabled, !pressing.inert else { return false }
         // The list of a split (SplitMac.swift): a route this press brings is this row's detail.
-        presenter?.press(pressing.id, splitList: presenter?.navigation.stackSplit.table == id ? id : nil)
+        let held = KeyCodes.held(click?.modifierFlags ?? [])
+        presenter?.press(pressing.id, held: held, click: click, splitList: presenter?.navigation.stackSplit.table == id ? id : nil)
         return true
     }
 

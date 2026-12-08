@@ -74,6 +74,7 @@ extension NavigationHost {
         }
         split.listNode = rule.list
         split.rule = rule
+        split.empty.host = self
         split.keepsOnPop = { [weak self, weak presenter = livePresenter, weak split] in
             guard let self, presenter != nil, let split else { return true }
             return popOnlyShowsList(split)
@@ -82,7 +83,7 @@ extension NavigationHost {
             guard let self, presenter != nil, let split else { return }
             // What UIKit's move shows is projected by the pass after it
             if split.adapting { return requestSplitReconcile() }
-            if self.split === split { splitChanged() } else { paintSidebar(split); runHeldSync() }
+            if self.split === split { splitChanged() } else { syncSplitPlaceholder(split); paintSidebar(split); runHeldSync() }
         }
         split.readPops = { [weak self, weak presenter = livePresenter] in
             guard let self, presenter != nil else { return }
@@ -143,7 +144,9 @@ extension NavigationHost {
         let hidden = !barShows(detail)
         detail.setNavigationBarHidden(hidden, animated: false)
         stacks[ObjectIdentifier(detail)]?.hidBar = hidden
+        split.applyControls(from: first.first?.node)
         split.show(first, animated: false)
+        syncSplitPlaceholder(split)
         syncSplitBack(split)
         for nav in [list, detail] { watchPops(nav) }
     }
@@ -204,7 +207,9 @@ extension NavigationHost {
             // A move that still holds the columns shows the router's stack in the pass after it (`reconcileSplits`)
             return split.adapting
         }
+        let controlsChanged = split.applyControls(from: stack.first?.node)
         split.paintSidebar()
+        syncSplitPlaceholder(split)
         syncSplitBack(split)
         split.topLocation = location
         split.syncedRevision = revision
@@ -222,11 +227,13 @@ extension NavigationHost {
         // Slices published before a press's batch land ahead of it: only the presses' own batches end them
         if !split.presses.isEmpty, split.presses.allSatisfy(\.landed) { endPress(split, poll: false) }
         if !split.laysOutItself { ApplyProfile.time("nav.layout") { split.controller.view.layoutIfNeeded() } }
+        if controlsChanged { presenter.owners.publish() }
         return false
     }
 
     /// An inactive tab keeps its columns and its row. Read its rule without replacing the active tab's subscription.
     func syncInactiveSplit(_ columns: SplitIOS, _ routes: [RouteController], sequence: UInt64) {
+        columns.applyControls(from: routes.first?.node)
         let changed = !columns.held.elementsEqual(routes, by: ===)
         guard changed || !columns.presses.isEmpty else {
             #if os(iOS)
@@ -264,6 +271,7 @@ extension NavigationHost {
         prepareRoutes(Array(routes.dropFirst()), in: columns.detail)
         guard columns.show(routes, animated: false) else { tabsHeld = true; return }
         columns.paintSidebar()
+        syncSplitPlaceholder(columns)
         syncSplitBack(columns)
         columns.pressedRows = columns.pressedRows.filter { id, _ in routes.contains { $0.node.id == id } }
         columns.sidebarRow = detailRow(columns, in: columns.rule, base: routes.dropFirst().first)
@@ -304,6 +312,7 @@ extension NavigationHost {
     /// which routes are live (`routesShown`) and a sync its move held follow.
     func splitChanged() {
         guard let split else { return }
+        syncSplitPlaceholder(split)
         syncSplitBack(split)
         #if os(iOS)
         reconcileBackHistory(in: split.list)
@@ -441,6 +450,7 @@ extension NavigationHost {
                                                       uniquingKeysWith: { first, _ in first })
         // The detail UIKit keeps behind the folded list is out of sight, whatever is presented over it
         for route in split?.kept ?? [] { routes[route.node.id] = .hidden }
+        if let (id, how) = placeholderShownClaim() { routes[id] = how }
         return routes
     }
 
@@ -591,7 +601,7 @@ extension NavigationHost {
         var observation: [String: Any] = ["installed": true, "collapsed": split.controller.isCollapsed, "nested": split.nested, "displayMode": modes[split.controller.displayMode] ?? "automatic",
                 "listWidth": InspectionValue.r2(split.list.view.bounds.width),
                 "list": split.list.stackRoutes.compactMap { ($0 as? RouteController)?.key }, "detail": split.detailRoutes.map(\.key),
-                "empty": split.detail.topViewController === split.empty, "inspector": split.inspecting.map { [$0.key] } ?? [], "beside": shown.beside.map(\.key), "under": shown.under.map(\.key),
+                "empty": split.detail.topViewController === split.empty, "placeholder": split.empty.shown ? split.empty.root.map { Int($0.id) } ?? NSNull() : NSNull(), "inspector": split.inspecting.map { [$0.key] } ?? [], "beside": shown.beside.map(\.key), "under": shown.under.map(\.key),
                 "row": (detailRow ?? nil).map { Int($0) } ?? NSNull()]
         #if os(iOS)
         if let search = split.pairedSearch, let field = search.field, let results = search.results {
@@ -622,6 +632,7 @@ extension NavigationHost {
         split.searchState.showInstalledDetail()
         split.searchOwner?.detachSearch()
         #endif
+        split.empty.releasePlaceholder()
         for nav in [split.list, split.detail] + [split.inspector].compactMap({ $0 }) {
             if releasing { release(nav) } else { retireStack(nav) }
         }

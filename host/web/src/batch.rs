@@ -11,6 +11,7 @@ use exact_num::{push_text, text, Piece, Shortest};
 pub struct Batch {
     ops: Vec<String>,
     package_view_owners: Option<String>,
+    hatch_words: Option<String>,
     collection_accepted: bool,
     seq: Option<(u64, u64)>,
     alerts: Vec<String>,
@@ -74,15 +75,12 @@ pub(crate) fn request_refusal(request: &exact_runner::Request) -> Option<&'stati
     if request.socket && request.listen.is_none() && !request.is_process() {
         return Some("Request::socket is unavailable on the web's wasm host");
     }
-    // This host's sockets carry no idle timeout (LLP 1016.000 D11).
-    if request.idle_timeout_ms.is_some() {
-        return Some("an idle timeout is unavailable on the web's wasm host");
-    }
     request
         .prefetch_refusal()
         .or(request.preload_refusal())
         .or(request.ceiling_refusal())
         .or(request.timeout_refusal())
+        .or(request.keepalive_refusal())
         .or(request.protocols_refusal())
         .or(request.body_from_refusal())
         .or(request.body_to_refusal())
@@ -272,6 +270,13 @@ impl Batch {
             quote(url, &mut s);
             s.push(']');
         }
+        // The visit shown before the change, at its whole location
+        if let Some((id, location)) = &change.previous {
+            s.push_str("],\"previous\":[");
+            id.push_to(&mut s);
+            s.push(',');
+            quote(location, &mut s);
+        }
         s.push_str("],\"roots\":[");
         for (i, id) in change.roots.iter().enumerate() {
             if i > 0 {
@@ -292,8 +297,37 @@ impl Batch {
             quote(tab, &mut s);
             s.push(']');
         }
-        s.push_str("]}");
+        s.push(']');
+        // The receipt of the Back or Forward it answers (LLP 1038 D7)
+        if let Some(t) = &change.traversed {
+            s.push_str(&text!(
+                ",\"traversed\":{{\"delivery\":{},\"top\":{},\"rebound\":[",
+                t.delivery,
+                t.top
+            ));
+            for (i, (stamped, fresh)) in t.rebound.iter().enumerate() {
+                s.push_str(&text!(
+                    "{}[{},{}]",
+                    if i > 0 { "," } else { "" },
+                    stamped,
+                    fresh
+                ));
+            }
+            s.push_str("]}");
+        }
+        // The delivery whose own input made it, which alone settles that traversal
+        if let Some(delivery) = change.delivery {
+            s.push_str(&text!(",\"delivery\":{}", delivery));
+        }
+        s.push('}');
         self.ops.push(s);
+    }
+
+    /// A Back or Forward's delivered input ran: its `router` op, if it made
+    /// one, is in this batch or an earlier one (LLP 1038 D7).
+    pub(crate) fn traversal_ran(&mut self, delivery: u64) {
+        self.ops
+            .push(text!("{{\"op\":\"traversal\",\"delivery\":{}}}", delivery));
     }
 
     /// Full live collection metadata, serialized by the common runner seam.
@@ -338,6 +372,22 @@ impl Batch {
         let mut json = String::new();
         string_map(&owners, &mut json);
         self.package_view_owners = Some(json);
+    }
+
+    /// Web-handled hatch words from the plan, omitted when the plan declares none.
+    pub(crate) fn hatch_words(&mut self, plan: &exact_plan::Plan) {
+        if plan.hatches.is_empty() {
+            return;
+        }
+        let words: Vec<&str> = plan
+            .hatches
+            .iter()
+            .map(|row| plan.str(row.word))
+            .filter(|word| plan.handles_hatch(word, "web"))
+            .collect();
+        let mut json = String::new();
+        string_list(&words, &mut json);
+        self.hatch_words = Some(json);
     }
 
     /// `{"op":"create","id":…,"tag":…,"props":{…},"css":…,"handlers":[…]}`,
@@ -470,20 +520,22 @@ impl Batch {
         self.ops.push(s);
     }
 
-    /// `{"op":"hold","movers":[[id,parent],…]}` — `portal` movers to keep in
-    /// the page's holder until a list shows them; `null` for one hidden.
-    pub fn hold(&mut self, movers: &[(u32, Option<u32>)]) {
+    /// `{"op":"hold","movers":[[id,shown,declared],…]}` — the shown parent
+    /// is null when hidden and the declaration override is null back home.
+    pub fn hold(&mut self, movers: &[(u32, Option<u32>, Option<u32>)]) {
         let mut s = String::from("{\"op\":\"hold\",\"movers\":[");
-        for (i, (id, parent)) in movers.iter().enumerate() {
+        for (i, (id, shown, declared)) in movers.iter().enumerate() {
             if i > 0 {
                 s.push(',');
             }
             s.push('[');
             id.push_to(&mut s);
-            s.push(',');
-            match parent {
-                Some(parent) => parent.push_to(&mut s),
-                None => s.push_str("null"),
+            for parent in [shown, declared] {
+                s.push(',');
+                match parent {
+                    Some(parent) => parent.push_to(&mut s),
+                    None => s.push_str("null"),
+                }
             }
             s.push(']');
         }
@@ -815,6 +867,9 @@ impl Batch {
         if let Some(ms) = r.request.timeout_ms {
             push_text!(&mut s, ",\"timeoutMs\":{}", ms);
         }
+        if let Some(ms) = r.request.idle_timeout_ms {
+            push_text!(&mut s, ",\"idleTimeoutMs\":{}", ms);
+        }
         if !r.request.protocols.is_empty() {
             s.push_str(",\"protocols\":");
             string_list(
@@ -829,6 +884,9 @@ impl Batch {
         // `exactHeld` (LLP 1016.000 D9): the page lists it, and no clock waits on it.
         if r.request.is_held() {
             s.push_str(",\"held\":true");
+        }
+        if r.request.keepalive {
+            s.push_str(",\"keepalive\":true");
         }
         s.push_str(",\"method\":");
         quote(&r.request.method, &mut s);
@@ -1202,6 +1260,10 @@ impl Batch {
             s.push_str(r#","packageViewOwners":"#);
             s.push_str(&owners);
         }
+        if let Some(words) = self.hatch_words {
+            s.push_str(r#","hatchWords":"#);
+            s.push_str(&words);
+        }
         let timers = timer_due_ms.is_some();
         if !self.alerts.is_empty() {
             s.push_str(",\"alerts\":[");
@@ -1356,9 +1418,10 @@ mod store_tests {
             "{out}"
         );
         // An older build's hex is kept empty: never used, and still forgettable
-        let page = "exact.kept.answer\0AP98gAA=\0token\0s3cret\0exact.kept.hex\0!!";
+        let page =
+            r#"[["exact.kept.answer","AP98gAA="],["token","s3cret"],["exact.kept.hex","!!"]]"#;
         assert_eq!(
-            crate::abi::page_snapshot(page.as_bytes()),
+            crate::abi::page_snapshot(page.as_bytes()).unwrap(),
             [
                 ("exact.kept.answer".to_string(), bytes),
                 ("token".to_string(), b"s3cret".to_vec()),

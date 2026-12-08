@@ -22,21 +22,24 @@
 
 use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
-    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, restricts_touch,
-    svg_props_of, tag_of,
+    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, props_of_with_protocol,
+    restricts_touch, svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
-use super::roles::{list_item_role, menu_for_children, virtual_row, RowProjection};
+use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
 use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{plan_digest, unnamed_digest, NodeMarks};
+pub use assets::nodes::{kept_as, plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
 mod document_url;
-pub use document_url::{frame_app_source, frame_navigable, navigable};
+use document_url::anchor_href;
+pub use document_url::{
+    frame_app_source, frame_navigable, leaves_app_for, navigable, scheme_dependent_href,
+};
 
 #[path = "document_bars.rs"]
 mod bars;
@@ -47,8 +50,8 @@ mod page;
 use crate::css;
 #[path = "document_before.rs"]
 mod before;
-pub use before::HeroImage;
 use before::{first_prop, Before};
+pub use before::{tab_routes, HeroImage, TabRoutes};
 use exact_kernel::paint_order::{self, Child, Facts};
 use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, ViewId};
 use exact_plan::EventKind;
@@ -115,34 +118,79 @@ impl std::error::Error for DocumentError {}
 impl<D: DataSource> Host<D> {
     /// This page's document: [`project`] over the host's runner.
     pub fn document(&self) -> Result<Document, DocumentError> {
-        project(&self.runner)
+        project_at_origin(
+            &self.runner,
+            self.location(),
+            self.page_protocol,
+            false,
+            None,
+        )
     }
 }
 
 /// The document of `runner`'s current tree.
-pub fn project<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    walk(runner, None, true, None).map(|(document, _)| document)
+pub fn project<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+) -> Result<Document, DocumentError> {
+    project_at(runner, location, false, None)
 }
 
 /// [`project`], with the JavaScript template's conditional text-style fills
 /// (LLP 1115.000 D12.2), so its static styles can become classes at adoption.
-pub fn project_for_js<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    project_for_js_with(runner, None)
+pub fn project_for_js<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+) -> Result<Document, DocumentError> {
+    project_for_js_with(runner, location, None)
 }
 
 /// [`project_for_js`], with build-time `data-exact-media` and media asset hash tables.
 pub fn project_for_js_with<D: DataSource>(
     runner: &Runner<D>,
+    location: &str,
     tables: Option<&NodeTables>,
 ) -> Result<Document, DocumentError> {
-    walk(runner, None, false, tables).map(|(document, _)| document)
+    project_at(runner, location, true, tables)
+}
+
+/// Project the kernel tree for a page rendered at `location`.
+pub fn project_at<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+    js_target: bool,
+    tables: Option<&NodeTables>,
+) -> Result<Document, DocumentError> {
+    project_at_origin(runner, location, None, js_target, tables)
+}
+
+/// [`project_at`], with the page's origin URL (or protocol) for scheme-dependent links.
+pub fn project_at_origin<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+    origin: Option<&str>,
+    js_target: bool,
+    tables: Option<&NodeTables>,
+) -> Result<Document, DocumentError> {
+    let tables = tables.filter(|_| js_target);
+    walk(runner, None, !js_target, tables, location, origin).map(|(document, _)| document)
 }
 
 /// [`project`], and what it computed for each view, for the first batch.
 pub(crate) fn project_keeping<D: DataSource>(
     runner: &Runner<D>,
+    location: &str,
+    protocol: Option<&str>,
 ) -> Result<(Document, Computed), DocumentError> {
-    walk(runner, Some(Computed::new()), true, None).map(|(document, computed)| {
+    walk(
+        runner,
+        Some(Computed::new()),
+        true,
+        None,
+        location,
+        protocol,
+    )
+    .map(|(document, computed)| {
         let mut computed = computed.unwrap_or_default();
         computed.reverse();
         (document, computed)
@@ -253,8 +301,11 @@ impl Source for DocTree {
 
 /// How a document is written beyond its tree: in which form, and to whom
 /// as it goes.
-#[derive(Default)]
 pub struct Writing<'w> {
+    /// The rendered page's path and query.
+    pub location: &'w str,
+    /// The page's origin URL (or protocol), whose scheme decides slashless `http:`/`https:` links.
+    pub origin: Option<&'w str>,
     /// Use the JS runtime's served row keys.
     pub js_target: bool,
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
@@ -272,6 +323,22 @@ pub struct Writing<'w> {
     pub tables: Option<&'w NodeTables>,
     /// Region anchors and virtualized wrapper keys for the JavaScript runtime.
     pub anchors: Option<exact_runner::Anchors>,
+}
+
+impl<'w> Writing<'w> {
+    /// The runtime document at its rendered address.
+    pub fn at(location: &'w str) -> Self {
+        Self {
+            location,
+            origin: None,
+            js_target: false,
+            style: None,
+            sink: None,
+            prioritize_image: false,
+            tables: None,
+            anchors: None,
+        }
+    }
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
@@ -296,11 +363,6 @@ pub fn project_tree<D: DataSource>(
             exact_runner::press_writes_router(runner.plan(), n.site?).map(|writes| (n.id, writes))
         })
         .collect();
-    let lazy = |id: ViewId| {
-        tree.node(id)
-            .and_then(|n| n.site)
-            .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
-    };
     let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
     let anchors = (writing.js_target || writing.tables.is_some()).then(|| runner.anchors());
     let writing = Writing { anchors, ..writing };
@@ -309,7 +371,7 @@ pub fn project_tree<D: DataSource>(
         tree.roots(),
         handlers,
         presses,
-        &lazy,
+        runner.plan(),
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
@@ -384,6 +446,8 @@ fn walk<D: DataSource>(
     computed: Option<Computed>,
     bare: bool,
     tables: Option<&NodeTables>,
+    location: &str,
+    origin: Option<&str>,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
     let src = KernelSource {
@@ -397,26 +461,24 @@ fn walk<D: DataSource>(
         .filter_map(|id| runner.press_writes_router(*id).map(|writes| (*id, writes)))
         .collect();
     let site_of = |id: ViewId| runner.plan_site_of(id);
-    let lazy = |id: ViewId| {
-        site_of(id).is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
-    };
     let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
         &roots,
         handlers,
         presses,
-        &lazy,
+        runner.plan(),
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
         SymbolStyle::new(runner.direction()),
         computed,
         Writing {
+            origin,
             js_target: !bare,
             prioritize_image: !bare,
             tables,
             anchors: (!bare).then(|| runner.anchors()),
-            ..Default::default()
+            ..Writing::at(location)
         },
     )?;
     let document = Document {
@@ -444,7 +506,7 @@ fn write<S: Source>(
     roots: &[ViewId],
     handlers: SortedMap<ViewId, Vec<EventKind>>,
     presses: SortedMap<ViewId, bool>,
-    lazy: &dyn Fn(ViewId) -> bool,
+    plan: &exact_plan::Plan,
     site_of: &dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &[ViewId],
     fonts: Vec<String>,
@@ -463,11 +525,12 @@ fn write<S: Source>(
     ),
     DocumentError,
 > {
+    let lazy = |id: ViewId| site_of(id).is_some_and(|s| exact_runner::rows::repeated(plan, s));
     let before = Before::new(
         src,
         roots,
         &handlers,
-        lazy,
+        &lazy,
         writing.tables.map(|t| &t.media_assets),
     );
     let mut walk = Walk {
@@ -478,8 +541,9 @@ fn write<S: Source>(
         handlers,
         first_root: roots.first().copied(),
         presses,
-        lazy,
+        plan,
         site_of,
+        js_target: writing.js_target,
         unbuilt,
         routes: before.routes,
         bars: before.bars,
@@ -504,6 +568,8 @@ fn write<S: Source>(
         sink: writing.sink,
         sent: 0,
         controls: Vec::new(),
+        location: exact_route::web_path_query(writing.location),
+        protocol: document_url::origin_protocol(writing.origin),
     };
     for root in roots {
         walk.element(*root, None, symbol_style, false, None, false)?;
@@ -613,101 +679,6 @@ struct Route {
 /// projection visits them, and takes each from the end.
 pub(crate) type Computed = Vec<(ViewId, String, SortedMap<String, String>, String)>;
 
-/// A navigation root's routes as `navigation.project` marks them when the
-/// root has tabs (LLP 1075.003 §3.7), the `tabs` capability's walk:
-/// `(view, hidden, inert)` for each tabpanel and each route. Every panel but
-/// the selected one is hidden and inert, and each stack shows its own route;
-/// without tabs the stack is the root's own rows. Empty when the key names
-/// no route, which leaves the stack as it is.
-pub type TabRoutes = fn(&dyn Source, &[ViewId], Option<&str>) -> Vec<(ViewId, bool, bool)>;
-
-/// [`TabRoutes`]: the panels are those the root's own tablist's tabs name
-/// with `aria-controls`, in tab order — `navigation.js`'s `panelsOf`. A
-/// tablist inside a route is that route's, never the root's.
-pub fn tab_routes(
-    src: &dyn Source,
-    children: &[ViewId],
-    key: Option<&str>,
-) -> Vec<(ViewId, bool, bool)> {
-    // The root's tablists and tabpanels in tree order, none inside a route.
-    let (mut lists, mut found) = (Vec::new(), Vec::new());
-    let mut todo: Vec<ViewId> = children.iter().rev().copied().collect();
-    while let Some(id) = todo.pop() {
-        let Some(f) = src.facts(id) else { continue };
-        match f.props.str(PropId::AccessibilityRole) {
-            Some("tablist") => lists.push(id),
-            Some("tabpanel") => found.push(id),
-            _ => {}
-        }
-        if f.props.str(PropId::NavigationKey).is_none() {
-            todo.extend(src.children(id).iter().rev());
-        }
-    }
-    let mut panels = Vec::new();
-    for list in lists {
-        for tab in src.children(list).iter() {
-            let Some(t) = src.facts(*tab) else { continue };
-            let Some(target) = t.props.str(PropId::AccessibilityControls) else {
-                continue;
-            };
-            if t.props.str(PropId::AccessibilityRole) != Some("tab") {
-                continue;
-            }
-            let id = |p: &ViewId| {
-                src.facts(*p)
-                    .is_some_and(|f| f.props.str(PropId::Id) == Some(target))
-            };
-            panels.extend(found.iter().find(|p| id(p)));
-        }
-        if !panels.is_empty() {
-            break;
-        }
-    }
-    // Each stack's routes: (view, named by the key, modal).
-    let mut stacks = Vec::new();
-    let mut stack = |ids: &[ViewId]| {
-        let mut routes = Vec::new();
-        for id in ids {
-            let Some(f) = src.facts(*id) else { continue };
-            if let Some(k) = f.props.str(PropId::NavigationKey) {
-                let modal = f
-                    .props
-                    .presentation()
-                    .is_some_and(exact_kernel::props::Presentation::sheet_like);
-                routes.push((*id, Some(k) == key, modal));
-            }
-        }
-        stacks.push(routes);
-    };
-    if panels.is_empty() {
-        stack(children);
-    }
-    for panel in &panels {
-        stack(&src.children(*panel));
-    }
-    let mut out = Vec::new();
-    let Some(at) = stacks.iter().position(|routes| routes.iter().any(|r| r.1)) else {
-        return out;
-    };
-    for (index, panel) in panels.iter().enumerate() {
-        out.push((*panel, index != at, index != at));
-    }
-    for (index, routes) in stacks.iter().enumerate() {
-        let selected = if index == at {
-            routes.iter().position(|r| r.1).unwrap_or(0)
-        } else {
-            routes.len().saturating_sub(1)
-        };
-        let modal = routes.get(selected).is_some_and(|r| r.2);
-        for (i, route) in routes.iter().enumerate() {
-            let active = i == selected;
-            let shown = active || (modal && i + 1 == selected);
-            out.push((route.0, !shown, !active));
-        }
-    }
-    out
-}
-
 struct Walk<'r, 'w, S: Source> {
     src: &'r S,
     isolation: SortedMap<ViewId, Child>,
@@ -717,10 +688,9 @@ struct Walk<'r, 'w, S: Source> {
     /// The first root, which hears keys with nothing focused (`tab_stop`).
     first_root: Option<ViewId>,
     presses: SortedMap<ViewId, bool>,
-    /// Whether an image's view is a row's, which loads as the row comes into
-    /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
-    lazy: &'r dyn Fn(ViewId) -> bool,
+    plan: &'r exact_plan::Plan,
     site_of: &'r dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
+    js_target: bool,
     unbuilt: &'r [ViewId],
     routes: SortedMap<ViewId, Route>,
     /// The headers marked as their route's bar ([`bar_header`]).
@@ -762,6 +732,8 @@ struct Walk<'r, 'w, S: Source> {
     sent: usize,
     /// [`Document::controls`].
     controls: Vec<ViewId>,
+    location: String,
+    protocol: Option<&'static str>,
 }
 
 impl<S: Source> Walk<'_, '_, S> {
@@ -803,7 +775,7 @@ impl<S: Source> Walk<'_, '_, S> {
             Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
             to => to.map(named),
         };
-        let mut props = props_of(&node);
+        let mut props = props_of_with_protocol(&node, self.protocol);
         let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
@@ -854,6 +826,9 @@ impl<S: Source> Walk<'_, '_, S> {
                     .is_some_and(|k| !k.is_empty());
                 folds(&c, &node, above.as_ref(), true, handled)
             });
+        let control_size = self.js_target
+            && (self.site_of)(id)
+                .is_some_and(|s| css::control_size::has_control_size(self.plan, s));
         let css = blocks(
             contents(
                 host_css_with_assets(
@@ -862,6 +837,7 @@ impl<S: Source> Walk<'_, '_, S> {
                     text,
                     tag,
                     self.tables.map(|t| &t.media_assets),
+                    control_size,
                 ),
                 folded,
                 self.touch > 0,
@@ -915,7 +891,9 @@ impl<S: Source> Walk<'_, '_, S> {
             let decoding =
                 super::element::image_decoding(props.get("decoding").map(String::as_str));
             attrs.push(("decoding".into(), Some(decoding.into())));
-            if decoding != "sync" && (self.lazy)(id) {
+            if decoding != "sync"
+                && (self.site_of)(id).is_some_and(|s| exact_runner::rows::repeated(self.plan, s))
+            {
                 attrs.push(("loading".into(), Some("lazy".into())));
             }
         }
@@ -983,6 +961,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 // `navigates` + `navigableURL`, `frameURL`: a refused link
                 // loses its href; a refused frame shows about:blank.
                 "href" if !navigable(value) => {}
+                "href" if element == "a" => anchor_href(&mut attrs, value, &self.location),
                 "src" if element == "iframe" && frame_app_source(value) => {
                     attrs.push(("data-app-src".into(), Some(value.clone())));
                 }
@@ -1025,6 +1004,11 @@ impl<S: Source> Walk<'_, '_, S> {
             row
         };
         let row = row.and_then(|projection| projection.apply(id, &mut attrs));
+        if menu_item(&node, tag, in_menu) {
+            debug_assert!(!attrs.iter().any(|(name, _)| name == "role"));
+            attrs.push(("role".into(), Some("menuitem".into())));
+            attrs.push(("data-exact-menuitem".into(), None));
+        }
         // `navigation.project`: routes other than the selected one (and the
         // one under a selected modal) are hidden; every route but the
         // selected one is inert.
@@ -1061,23 +1045,23 @@ impl<S: Source> Walk<'_, '_, S> {
             tables.write(site.0, &node, &mut attrs, &mut style);
         }
         // `attach`: the view id, and a tab stop for an element that hears
-        // focus, blur or keys and is not one already.
-        attrs.push(("data-view".into(), Some(id.to_string())));
+        // focus, blur or keys and is not one already. The node table holds
+        // a template's `data-view` and `data-exact-on`, which these replace:
+        // a repeated attribute is a parse error.
+        let mut own = |name: &str, value: String| {
+            attrs.retain(|(n, _)| n != name);
+            attrs.push((name.into(), Some(value)));
+        };
+        own("data-view", id.to_string());
         if let Some(kinds) = self.handlers.get(&id).filter(|kinds| !kinds.is_empty()) {
             self.controls.push(id);
-            attrs.push((
-                "data-exact-on".into(),
-                Some({
-                    let mut names = String::new();
-                    for (i, kind) in kinds.iter().enumerate() {
-                        if i > 0 {
-                            names.push(' ');
-                        }
-                        names.push_str(kind.name());
-                    }
-                    names
-                }),
-            ));
+            let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
+            own("data-exact-on", names.join(" "));
+        }
+        if let Some(replay) =
+            (self.site_of)(id).and_then(|site| self.keys.control_site(id, site.0, &self.anchors))
+        {
+            own("data-exact-replay", replay);
         }
         let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one
@@ -1323,9 +1307,9 @@ impl<S: Source> Walk<'_, '_, S> {
                 attrs.push(("style".to_owned(), Some(style)));
             }
             if link {
-                attrs.push(("href".to_owned(), Some(piece.href.clone())));
+                anchor_href(&mut attrs, &piece.href, &self.location);
                 // It leaves the app, as natively: renderMarkup's rule (navigation.js).
-                if super::element::leaves_app(&piece.href) {
+                if document_url::leaves_app_for(&piece.href, self.protocol) {
                     attrs.push(("target".to_owned(), Some("_blank".to_owned())));
                     attrs.push(("rel".to_owned(), Some("external noopener".to_owned())));
                 }

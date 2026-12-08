@@ -38,7 +38,7 @@ mod roles;
 mod route_untitled;
 mod routeless_header;
 mod rows;
-mod safe_area_sides;
+mod safe_area_readers;
 mod screens;
 mod scroll_bound;
 mod select_after_push;
@@ -64,6 +64,7 @@ pub struct WarningSelection {
     limit: usize,
     accepted: BTreeMap<(u32, u32), String>,
     omitted: std::cell::Cell<usize>,
+    targets: u16,
 }
 
 impl WarningSelection {
@@ -89,7 +90,25 @@ impl WarningSelection {
             limit,
             accepted,
             omitted: std::cell::Cell::new(0),
+            targets: crate::platform_reach::ALL_PLATFORMS,
         }
+    }
+
+    /// Set the bitmask of hosts the owning app ships (computed from the
+    /// resolved owning manifest, independent of the asset directory).
+    pub fn with_targets(mut self, targets: u16) -> Self {
+        debug_assert!(
+            targets != 0 && targets & !crate::platform_reach::ALL_PLATFORMS == 0,
+            "invalid target mask: {targets:#x}"
+        );
+        self.targets = targets;
+        self
+    }
+
+    /// The bitmask of hosts the owning app ships ([`crate::platform_reach::ALL_PLATFORMS`]
+    /// when unknown).
+    pub fn targets(&self) -> u16 {
+        self.targets
     }
 
     /// The number of ranked warnings beyond the limit in the last collection.
@@ -341,10 +360,6 @@ pub(crate) fn with_text_styles(
                     &mut out,
                 );
             }
-            // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
-            if fresh && has(attrs, "-exact-safe-area") {
-                safe_area_sides::unpadded(visit, &checked.file.styles, &mut out);
-            }
             if literal(attrs, "role") == Some("tablist") {
                 tabs::single_tab(visit, &mut out);
                 tabs::search_tab(visit, &mut out);
@@ -363,11 +378,7 @@ pub(crate) fn with_text_styles(
     out.extend(rows::row_lookup(&checking));
     // @ref LLP 1116.020 D1 — a `delete=` no list row holds.
     let mut drag_rows = BTreeMap::new();
-    out.extend(crate::swipe_rows::unplaced(
-        &root.view,
-        &checked.file.styles,
-        &mut drag_rows,
-    ));
+    out.extend(crate::swipe_rows::unplaced(checked, &mut drag_rows));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(&checking));
     // @ref LLP 1116.020 D5 — an empty state drawn as a list's row.
@@ -395,6 +406,7 @@ pub(crate) fn with_text_styles(
     border::check(&checked_view, &checked.file.styles, lowered, &mut out);
     width::text_px_width(&checked_view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&checked_view, &mut out);
+    safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
     out.extend(crate::icons::warnings());
     out.extend(
         contract_analyze::warnings(checked)
@@ -730,6 +742,7 @@ fn self_assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
             }
             Stmt::Call { body, .. } => self_assigned(body, out),
             Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
 }
@@ -771,6 +784,7 @@ fn assigned(
             }
             Stmt::Call { body, .. } => assigned(clock, body, locals, out),
             Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
     locals.truncate(scope);
@@ -815,6 +829,7 @@ fn sent(
             }
             Stmt::Call { body, .. } => sent(clock, body, locals, out),
             Stmt::Assign { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
     locals.truncate(scope);

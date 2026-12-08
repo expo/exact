@@ -33,7 +33,7 @@ public struct Batch {
     public var stored = false
     public var windowState: [String: String]?
     public var announced: [String] = []
-    /// Store refresh acknowledged no runner commit; keep the current timers.
+    /// Store refresh acknowledged no runner commit; carries the current timer schedule.
     public var unchanged = false
     public var storeReadPending = false
     public var storeActivationPending = false
@@ -55,6 +55,7 @@ public struct Batch {
     public var nativeTimers: [NativeTimerWake]?
     public var timerWaits: [Double] = []
     public var waitContinue = false
+    public var needsApply = false
     /// A canvas draw is owed to a turn of its own (LLP 1072 §8.5).
     public var canvasOwed = false
     /// A control's viewless contents changed (LLP 1069.011 §9).
@@ -401,11 +402,10 @@ package final class Runtime {
     package func useRowReuse(_ on: Bool) {
         self.on { () -> Void in _ = exact_row_reuse(rt, on ? 1 : 0) }
     }
-    /// The modes of the boots after this call: flat nodes (LLP 1171 D4), stage 5's owner layout (LLP 1123, "stage
-    /// 5, the switch"), and whether the host marks the person's acts, so the session keeps the budget of geometry
-    /// corrections (LLP 1123 D6).
-    package func setLaunchModes(flatNodes: Bool, ownerLayout: Bool, markInputs: Bool = false) {
-        let mask: UInt32 = (flatNodes ? 1 : 0) | (ownerLayout ? 2 : 0) | (markInputs ? 4 : 0)
+    /// The modes of the boots after this call: flat nodes (LLP 1171 D4), and whether the host marks the person's acts,
+    /// so the session keeps the budget of geometry corrections (LLP 1123 D6).
+    package func setLaunchModes(flatNodes: Bool, markInputs: Bool = false) {
+        let mask: UInt32 = (flatNodes ? 1 : 0) | (markInputs ? 4 : 0)
         Owner.shared.syncOrLater {
             let bits = mask | (self.launchModes & 8)
             self.launchModes = bits
@@ -438,14 +438,16 @@ package final class Runtime {
     package static func bakedCompat() -> Data { baked(exact_baked_compat) }
     /// This binary's baked plan, read on a throwaway runtime: what a baked app boots again with its state carried (`rebuild`).
     package static func bakedPlan() -> Data { baked(exact_baked_plan) }
+    /// Read static baked bytes on a throwaway handle on the calling thread,
+    /// without starting `Owner.shared` (so startup env sanitization can check
+    /// `BakedCompatibility` before any Exact thread exists).
     private static func baked(_ copy: (ExactRuntime) -> UInt32) -> Data {
-        let runtime = Runtime(hooks: .headless)
-        defer { runtime.destroy() }
-        return runtime.on(busy: Data()) {
-            // The copy can move the output buffer, so its address is read after it
-            let length = copy(runtime.rt)
-            return Data(bytes: exact_out(runtime.rt), count: Int(length))
-        }
+        let rt = exact_create()
+        guard rt != 0 else { return Data() }
+        defer { exact_destroy(rt) }
+        // The copy can move the output buffer, so its address is read after it
+        let length = copy(rt)
+        return Data(bytes: exact_out(rt), count: Int(length))
     }
 
     private var profileResolver: AssetResolver?
@@ -611,11 +613,14 @@ package final class Runtime {
         }
     }
     /// A press, with the modifiers held as a chord prefix (`KeyCodes.held`),
-    /// after a pointer's point from the viewport where it had one: its
-    /// `MouseEvent`'s `clientX`/`clientY` (LLP 1021 D2). `splitRow`: the row of
-    /// a split's list this press is, which the batch carries (`SplitPress`).
-    package func press(_ view: UInt32, held: String = "", at client: CGPoint? = nil, splitRow: (row: UInt32, list: UInt32)? = nil, now: Double) -> Batch {
-        let line = client.map { "\(Double($0.x)),\(Double($0.y)),\(held)" } ?? held
+    /// after a pointer's point from the viewport where it had one, and its
+    /// click count and device (`MouseEvent`, LLP 1021 D2). `splitRow`: the row
+    /// of a split's list this press is, which the batch carries (`SplitPress`).
+    package func press(_ view: UInt32, held: String = "", at client: CGPoint? = nil, input: PressInput? = nil,
+                       splitRow: (row: UInt32, list: UInt32)? = nil, now: Double) -> Batch {
+        let suffix = input.map { ",\($0.detail),\($0.pointerType)" } ?? ""
+        let line = client.map { "\(Double($0.x)),\(Double($0.y)),\(held)\(suffix)" }
+            ?? (input != nil ? "0,0,\(held)\(suffix)" : held)
         return on {
             let press = splitRow.map { row -> SplitPress in
                 let writes = exact_press_writes_router(rt, row.row)
@@ -1202,10 +1207,12 @@ package final class Runtime {
         package var keyboard: CGFloat? = nil
         /// The window's aspect-fit guide for the first root in the document's space (LLP 1123 D16); `nil` inside to give it back.
         package var aspectFit: CGRect?? = nil
+        /// The window's display mode and full screen, a preferences word (LLP 1039 D7), committed with `size` when given.
+        package var windowMode: UInt32? = nil
         /// Native block and placement records, as `exact_host_covers` takes them.
         package var blocks = Data()
         package var isEmpty: Bool {
-            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && blocks.isEmpty
+            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && windowMode == nil && blocks.isEmpty
         }
         package init(screen: CGSize?? = nil, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat)? = nil,
                      regions: [CGFloat]?? = nil, size: CGSize? = nil) {
@@ -1223,6 +1230,7 @@ package final class Runtime {
         if change.keyboard != nil { mask |= 32 }
         if !change.blocks.isEmpty { mask |= 64 }
         if change.aspectFit != nil { mask |= 128 }
+        if change.windowMode != nil { mask |= 256 }
         let screen = (change.screen ?? nil) ?? .zero, insets = change.insets ?? (0, 0, 0, 0), size = change.size ?? .zero
         let floats = [screen.width, screen.height, insets.top, insets.right, insets.bottom, insets.left, size.width, size.height]
         let rects = change.segments.map { rects in [UInt32(rects.count)] + rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height].map { Float($0).bitPattern } } } ?? []
@@ -1237,7 +1245,7 @@ package final class Runtime {
         words += floats.map { Float($0).bitPattern }
         words.append(UInt32(regions.count))
         words += regions.map { Float($0).bitPattern }
-        words += rects + keyboard + fit
+        words += rects + keyboard + fit + (change.windowMode.map { [$0] } ?? [])
         var bytes = Data(capacity: words.count * 4)
         for word in words {
             withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }
@@ -1458,31 +1466,6 @@ public struct SegmentGroup: Equatable {
         let kind: Kind? = switch o["kind"]?.string { case "segmented": .segmented; case "tabBar": .tabBar; default: nil }
         self.init(id: UInt32(id), kind: kind, members: (o["members"]?.array ?? []).compactMap { $0.number.map { UInt32($0) } },
                   reports: o["reports"] == .bool(true))
-    }
-}
-
-/// The pointer's three events and their ABI kinds (LLP 1005 §3).
-package enum PointerKind: UInt32 { case down = 29, up = 30, move = 31, cancel = 65 }
-
-/// DOM's `PointerEvent`, the subset the runner's record carries (LLP 1056 §3
-/// stage 3): the point from the node's content box in its own points, DOM's
-/// button bits (AppKit's `pressedMouseButtons` uses the same), 0 to 1 of
-/// pressure (DOM's 0.5 while pressed where nothing measures it), the device
-/// (`mouse`, `pen`, `touch`), its id (the mouse is 1, as browsers number it),
-/// and the point from the viewport, `frame()`'s space (LLP 1094 D11).
-package struct PointerSample {
-    package var x: Double, y: Double, buttons: Int, pressure: Double, type: String, id: Int
-    package var clientX: Double, clientY: Double
-    /// The modifiers held, a chord prefix (`KeyCodes.held`): a `MouseEvent`'s.
-    package var held = ""
-    /// The button that went down or came up, DOM's number (UI Events): 0
-    /// primary or a contact, 1 auxiliary, 2 secondary, 3 back, 4 forward;
-    /// -1 on a move.
-    package var button = 0
-    package var line: String { "\(x),\(y),\(button),\(buttons),\(min(1, max(0, pressure))),\(type),\(id),\(clientX),\(clientY),\(held)" }
-    package init(x: Double, y: Double, buttons: Int, pressure: Double, type: String, id: Int, clientX: Double, clientY: Double, held: String = "", button: Int = 0) {
-        self.x = x; self.y = y; self.buttons = buttons; self.pressure = pressure; self.type = type; self.id = id
-        self.clientX = clientX; self.clientY = clientY; self.held = held; self.button = button
     }
 }
 

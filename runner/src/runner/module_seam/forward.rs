@@ -101,6 +101,22 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.bound_here(self, extension)
     }
 
+    /// Whether settlement declines compiled `row.initial` for `source` (LLP 1133 D7).
+    pub(in crate::runner) fn declines_compiled(&self, source: &str) -> bool {
+        self.seams.modules.declines_compiled(self, source)
+    }
+
+    /// Whether boot installed a host extension roster (`Launch`), even an empty one.
+    pub fn has_boot_roster(&self) -> bool {
+        self.seams.modules.has_boot_roster(self)
+    }
+
+    /// Whether boot's roster routes at least one extension to the host, which then
+    /// handles module calls from boot on (LLP 1133 D7).
+    pub fn has_boot_bindings(&self) -> bool {
+        self.seams.modules.has_boot_bindings(self)
+    }
+
     /// Admission without counting a draw: hosts recheck refused pictures
     /// after commits that may have changed admission.
     pub fn check_picture(&mut self, source: &str, target: &str) -> Option<Json> {
@@ -500,11 +516,12 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.polls_asking(self)
     }
 
-    /// An event a bound implementation emitted: the device's origin, whatever
-    /// it claims.
-    pub(in crate::runner) fn raise_emitted(&mut self, body: &str) {
+    /// An event a bound implementation emitted, dated `received_ms`, its
+    /// arrival on the runner's clock where the runner dated it: the
+    /// device's origin, whatever it claims.
+    pub(in crate::runner) fn raise_emitted(&mut self, body: &str, received_ms: Option<f64>) {
         let m = self.seams.modules;
-        m.raise_emitted(self, body)
+        m.raise_emitted(self, body, received_ms)
     }
 
     /// The host raises event `name` of `extension` with `args`, a JSON
@@ -520,7 +537,23 @@ impl<D: DataSource> Runner<D> {
         origin: CallOrigin,
     ) -> Result<(), String> {
         let m = self.seams.modules;
-        m.raise_module_event(self, extension, name, args, origin)
+        m.raise_module_event(self, extension, name, args, (origin, None))
+    }
+
+    /// [`Runner::raise_module_event`] for a platform callback that a live
+    /// registration installed, by the number the read that opened it named
+    /// (LLP 1133.002 D14): it runs under that registration's cause (LLP
+    /// 1133.023 D7a), and one not open is dropped and journaled.
+    pub fn raise_registered_event(
+        &mut self,
+        registration: u64,
+        extension: &str,
+        name: &str,
+        args: &str,
+        origin: CallOrigin,
+    ) -> Result<(), String> {
+        let m = self.seams.modules;
+        m.raise_module_event(self, extension, name, args, (origin, Some(registration)))
     }
 
     /// The host refused a handler's request at admission: it settles in
@@ -581,6 +614,12 @@ impl<D: DataSource> Runner<D> {
     pub(in crate::runner) fn samples_stood(&mut self) {
         let m = self.seams.modules;
         m.samples_stood(self)
+    }
+
+    /// Takes (`None`) or re-stages (`Some`) resource `i`'s landing cursor.
+    pub(in crate::runner) fn sample_cursor(&mut self, i: usize, stage: Option<f64>) -> Option<f64> {
+        let m = self.seams.modules;
+        m.sample_cursor(self, i, stage)
     }
 
     /// The page was hidden or shown at the session clock's now.
@@ -772,6 +811,12 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.readers_saved(self)
     }
 
+    /// The live device registrations a reload carries, by number: those a
+    /// host may still hold installed (LLP 1133.002 D14).
+    pub(in crate::runner) fn registrations_live(&self) -> Vec<u64> {
+        self.seams.modules.registrations_live(self)
+    }
+
     /// A refused commit's: the module readers as it found them.
     pub(in crate::runner) fn readers_restore(&mut self, saved: Readers) {
         let m = self.seams.modules;
@@ -789,6 +834,11 @@ impl<D: DataSource> Runner<D> {
             let m = self.seams.modules;
             m.retarget(self)
         }
+    }
+
+    /// Set the effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    pub fn set_page_host(&mut self, host: impl Into<String>) {
+        self.page_host = Some(host.into());
     }
 
     /// The target a declaration's per-target words are read by: the one the

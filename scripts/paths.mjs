@@ -2,9 +2,10 @@
 // never matches a path `resolve` made there, whose separator is `\`; these take
 // the platform's path module, a parameter so a test can pass `path.win32`.
 import nodePath, { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { takeLock } from '../host/web/build-lock.mjs';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -131,6 +132,34 @@ export function writtenPath(path) {
   const { root } = parse(path);
   const base = resolve(root || '.');
   return base + (base.endsWith(sep) ? '' : sep) + path.slice(root.length);
+}
+
+/** `path` as the system reaches it, or null when unreadable. POSIX resolves links part by part (admitting `\` in names). */
+export function physicalPath(path) {
+  if (!path) return null;
+  const written = writtenPath(path), { root } = parse(written);
+  if (process.platform === 'win32') try { return realpathSync.native(resolve(written)); } catch { return null; }
+  let at = root, hops = 0, steps = 0, wantDir = written.endsWith('/') && written !== '/';
+  const queue = written.slice(root.length).split(/\/+/).filter(Boolean).reverse();
+  try {
+    lstatSync(at);
+    while (queue.length) {
+      if (++steps > 8192) return null;
+      const part = queue.pop();
+      if (part === '.') continue;
+      if (part === '..') { at = dirname(at); continue; }
+      const next = at === '/' ? `/${part}` : `${at}/${part}`, stat = lstatSync(next);
+      if (stat.isSymbolicLink()) {
+        if (++hops > 40) return null;
+        const target = readlinkSync(next);
+        if (target.startsWith('/')) at = '/';
+        if (!queue.length && target.endsWith('/')) wantDir = true;
+        queue.push(...target.split(/\/+/).filter(Boolean).reverse());
+      } else if ((queue.length || wantDir) && !stat.isDirectory()) return null;
+      else at = next;
+    }
+    return at;
+  } catch { return null; }
 }
 
 /** Preserve the caller's LLVM directory before a child starts in another directory. */
@@ -282,6 +311,11 @@ export function checkoutSeed(app, checkout = CHECKOUT) {
   return nodePath.isAbsolute(hint) ? '../' + basename(named) : hint;
 }
 
+export function checkoutHead(checkout = CHECKOUT) {
+  const head = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  return /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
+}
+
 /** Checkout discovery is embedded verbatim in dependency-free launchers. */
 export function checkoutLocation(app, seed, override, commit) {
   app = realpathSync(app);
@@ -330,22 +364,76 @@ export function checkoutOf(appDir, env = process.env) {
   return realpathSync(checkoutLocation(appDir, seed, override));
 }
 
-/** Bootstrap the app-local link before importing any checkout code. */
+/** Read the immediate target so a checkout alias cannot change the selection under a build. Also embedded in the launcher. */
+export function checkoutLink(link) {
+  try {
+    if (!lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
+    return resolve(dirname(link), readlinkSync(link));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** A build can rely on a direct link while it holds a shared lease. */
+export function checkShellCheckout(app, checkout = CHECKOUT) {
+  const link = resolve(app, '.exact/checkout'), selected = checkoutLink(link);
+  if (selected !== checkout) {
+    const found = selected === null ? 'is missing' : `points to ${selected}`;
+    throw new Error(`${link} ${found} and must point directly to ${checkout}. From the app, run \`EXACT=${JSON.stringify(checkout)} bun exact.mjs <verb>\` to select this checkout.`);
+  }
+}
+
+/** Direct builders in a fresh worktree must establish a selection before joining its readers. */
+export function useShellCheckout(app, checkout = CHECKOUT) {
+  app = realpathSync(app);
+  const link = resolve(app, '.exact/checkout'), lock = resolve(app, '.exact/shells.use.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  if (checkoutLink(link) === null) {
+    let initialize;
+    try { initialize = takeLock(lock, { waitMs: 0, noFollow: true }); }
+    catch (error) {
+      // Another initializer can publish the link before our shared acquisition.
+      if (error.code !== 'ELOCKED') throw error;
+    }
+    if (initialize) {
+      try {
+        if (checkoutLink(link) === null) symlinkSync(checkout, link, process.platform === 'win32' ? 'junction' : 'dir');
+      } finally { initialize(); }
+    }
+  }
+  const release = takeLock(lock, { shared: true, noFollow: true });
+  try { checkShellCheckout(app, checkout); }
+  catch (error) { release(); throw error; }
+  return release;
+}
+
 export function linkCheckout(app, seed, override = process.env.EXACT ?? process.env.EXACT2, commit) {
+  return selectCheckout(app, checkoutLocation(app, seed, override, commit));
+}
+
+/** Bootstrap the app-local link before dispatching its command. Also embedded in the launcher. */
+export function selectCheckout(app, checkout) {
   app = realpathSync(app);
   const link = resolve(app, '.exact/checkout');
-  const checkout = checkoutLocation(app, seed, override, commit);
   const physical = realpathSync(checkout);
-  let previous;
-  try { previous = realpathSync(link); } catch { /* A fresh working tree or a broken link. */ }
-  if (previous && !lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
-  if (previous !== physical || readlinkSync(link) !== physical) {
-    try {
-      if (!lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
-      rmSync(link);
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  let previous = checkoutLink(link);
+  if (previous !== physical) {
     mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(physical, link, process.platform === 'win32' ? 'junction' : 'dir');
+    let release;
+    try {
+      release = takeLock(resolve(app, '.exact/shells.use.lock'), { waitMs: 0, noFollow: true });
+    } catch (error) {
+      if (error.code !== 'ELOCKED') throw error;
+      throw new Error(`${link}: cannot switch to ${physical} while another process is using the workspace. Stop that build or dev loop before switching checkouts.`);
+    }
+    try {
+      previous = checkoutLink(link);
+      if (previous !== physical) {
+        rmSync(link, { force: true });
+        symlinkSync(physical, link, process.platform === 'win32' ? 'junction' : 'dir');
+      }
+    } finally { release(); }
   }
   const ignore = resolve(app, '.gitignore');
   const text = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
@@ -377,6 +465,67 @@ export function systemChrome({ environment = process.env, platform = process.pla
 }
 /** How "…, or set CHROME" ends: with the browser `systemChrome` found, or as advice to name one. */
 export const chromeHere = (here) => (here ? `='${here}' to use the Chrome installed here (not the pinned revision)` : ' to a browser');
+
+/** The checkout containing `dir` and its repository's common git directory. */
+function gitCheckoutOf(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    const git = resolve(at, '.git');
+    if (existsSync(git)) {
+      if (statSync(git).isDirectory()) return { top: at, common: realpathSync(git) };
+      const own = resolve(at, /^gitdir: (.+)$/m.exec(readFileSync(git, 'utf8'))?.[1].trim() ?? '.');
+      const common = existsSync(resolve(own, 'commondir')) ? resolve(own, readFileSync(resolve(own, 'commondir'), 'utf8').trim()) : own;
+      return { top: at, common: existsSync(common) ? realpathSync(common) : common };
+    }
+    if (dirname(at) === at) return null;
+  }
+}
+
+/** Refuse a target directory inside another checkout of the same repository:
+ * worktrees sharing one target/ have failed with inputs that have no captured
+ * source identity and with stale generated files. A private CARGO_TARGET_DIR
+ * outside any checkout, or another repository's (an app consuming exact2 by
+ * path), is fine. */
+export function assertOwnTarget(target, workspace) {
+  if (!existsSync(target)) return;
+  const real = realpathSync(target), mine = gitCheckoutOf(realpathSync(workspace)), theirs = gitCheckoutOf(real);
+  if (mine && theirs && theirs.common === mine.common && theirs.top !== mine.top) {
+    throw new Error(`target directory ${target} resolves to ${real}, inside ${theirs.top}, another checkout of this repository. Give ${mine.top} its own target/ (remove the symlink), or set CARGO_TARGET_DIR to a directory outside every checkout.`);
+  }
+}
+
+/** Refuse any repeated object member name at any depth in validated JSON `text`
+ * (RFC 7493 §2.3; LLP 1026 D11), matching Rust's `exact_update::document::read`. */
+function refuseRepeatedJsonMembers(text) {
+  const token = /[{}[\],]|"(?:[^"\\]+|\\.)*"/g;
+  const stack = [];
+  for (let match, steps = 0; (match = token.exec(text)) !== null; ) {
+    if (++steps > text.length) throw new Error('JSON member check exceeded input length');
+    const tok = match[0];
+    if (tok === '{') stack.push({ keys: new Set(), expectKey: true });
+    else if (tok === '[') stack.push(null);
+    else if (tok === '}' || tok === ']') stack.pop();
+    else if (tok === ',') { const top = stack[stack.length - 1]; if (top) top.expectKey = true; }
+    else {
+      const top = stack[stack.length - 1];
+      if (top?.expectKey) {
+        const name = tok.includes('\\') ? JSON.parse(tok) : tok.slice(1, -1);
+        if (top.keys.has(name)) throw new Error(`the member name ${JSON.stringify(name)} repeats`);
+        top.keys.add(name);
+        top.expectKey = false;
+      }
+    }
+  }
+}
+
+/** app.json's text as JSON. A byte-order mark, which some Windows editors write and JSON does not allow, is named
+ * with its fix rather than left to the parser's "Unrecognized token" (expo/exact-build#190). Repeated member names
+ * at any depth are refused before JavaScript can silently drop an earlier key (LLP 1026 D11). */
+export function parseManifest(text, reviver) {
+  if (text.charCodeAt(0) === 0xfeff) throw new Error('starts with a byte-order mark (U+FEFF), which JSON does not allow; save it as UTF-8 without a BOM');
+  const value = JSON.parse(text, reviver);
+  refuseRepeatedJsonMembers(text);
+  return value;
+}
 
 /** Wait for `stream.write` to flush buffered pipe bytes before an immediate `process.exit`, leaving write errors unchanged. */
 export const writeStream = (stream, text) => (!text?.length ? Promise.resolve() : new Promise((done) => stream.write(text, () => done())));

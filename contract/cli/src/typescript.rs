@@ -65,7 +65,7 @@ fn source_map(plan: &Plan, out: &mut String) {
         let name = plan.str(row.name);
         // The runner's own sources and a native module's names are not the
         // data module's to answer (LLP 1133.002 D13).
-        if exact_plan::runner_owned_source(name)
+        if !exact_plan::data_module_source(name)
             || plan.module_named(name).is_some()
             || plan.fetch_named(name).is_some()
         {
@@ -90,8 +90,7 @@ fn source_map(plan: &Plan, out: &mut String) {
 /// The selected entry's data interface for checking its calls to the app's dispatcher.
 /// Storage and native capabilities use the app's ordinary declarations.
 pub fn typescript_entry_answer(plan: &Plan) -> Result<String, String> {
-    plan.redecode()
-        .map_err(|e| format!("invalid plan: {e:?}"))?;
+    plan.redecode().map_err(|e| format!("invalid plan: {e}"))?;
     let mut out =
         String::from("import type { Store, Storage, NativeModule } from './app.contract.d.ts';\n");
     type_rows(plan, &mut out)?;
@@ -113,8 +112,7 @@ pub fn typescript_exporting(
 ) -> Result<String, String> {
     // Public callers may construct a Plan directly. Refuse malformed tables
     // before following any indices, just as the runtime decoder does.
-    plan.redecode()
-        .map_err(|e| format!("invalid plan: {e:?}"))?;
+    plan.redecode().map_err(|e| format!("invalid plan: {e}"))?;
     let mut out = String::from(
         "// @generated from Contract source signatures; do not edit.\n\
          // Static types do not replace runtime shape, identity, or grant checks.\n",

@@ -39,9 +39,9 @@ fn svg_blends_draw_on_every_graphical_host() {
 
 #[test]
 fn best_effort_and_an_unset_value_say_nothing() {
-    // A backdrop blur differs on iOS and macOS, and a turned box's shadow
-    // where the paint walk draws: `vocab` says both, the lint neither.
-    let glass = "component App\n  view\n    column\n      box backdrop-filter=\"blur(8px)\" filter=\"drop-shadow(2px 2px 2px #000000)\" width=20 height=20\n      svg width=20 height=20\n        rect width=10 height=10 mix-blend-mode=\"normal\"\n";
+    // A backdrop blur differs on iOS and macOS: `vocab` says so, the lint
+    // does not.
+    let glass = "component App\n  view\n    column\n      box backdrop-filter=\"blur(8px)\" width=20 height=20\n      svg width=20 height=20\n        rect width=10 height=10 mix-blend-mode=\"normal\"\n";
     assert_eq!(
         undrawn(&app(
             "glass",
@@ -60,13 +60,21 @@ fn it_is_information_like_forma_unreachable() {
 #[test]
 fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
     let view = "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(center)\"\n      column popover=\"auto\" left=14 right=14 bottom=\"anchor(top)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\" inset=10\n      box position=\"fixed\" top=20 bottom=10\n";
-    // Web-only ships no undrawn host.
+    // Web and painted targets (Linux, Windows, Android) ship no undrawn host for literal block anchor() insets.
     assert_eq!(
         undrawn(&app("anchor-web", "\"web\": {}", view)),
         Vec::<String>::new()
     );
-    // Native targets read `anchor_top` / `anchor_bottom`'s `hosts` entries, counting
-    // distinct non-overridden declarations accurately across all hosts.
+    assert_eq!(
+        undrawn(&app(
+            "anchor-painted",
+            "\"linux\": {}, \"windows\": {}, \"android\": {}",
+            view
+        )),
+        Vec::<String>::new()
+    );
+    // Unsupported Apple targets (iOS, tvOS, macOS) read `anchor_top` /
+    // `anchor_bottom`'s `hosts` entries, counting distinct non-overridden declarations.
     let messages = undrawn(&app(
         "anchor-native",
         "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
@@ -88,9 +96,117 @@ fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
         messages[1]
     );
     for msg in &messages {
-        for host in ["ios", "tvos", "macos", "linux", "windows", "android"] {
+        for host in ["ios", "tvos", "macos"] {
             assert!(msg.contains(host), "missing {host} in {msg}");
         }
-        assert!(!msg.contains("host.web"), "unexpected web in {msg}");
+        for placed in ["host.web", "linux", "windows", "android"] {
+            assert!(!msg.contains(placed), "unexpected {placed} in {msg}");
+        }
     }
+
+    // Literal anchor() arriving via a component prop reports style-undrawn on Apple targets too.
+    let prop_view = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
+    let apple = undrawn(&app(
+        "anchor-apple-prop",
+        "\"ios\": {}, \"macos\": {}, \"web\": {}",
+        prop_view,
+    ));
+    assert_eq!(apple.len(), 1, "{apple:?}");
+    assert!(
+        apple[0].starts_with("`top` is not drawn on ")
+            && apple[0].contains("ios")
+            && apple[0].contains("macos")
+            && !apple[0].contains("host.web"),
+        "{}",
+        apple[0]
+    );
+}
+
+/// Every host times a press by `:active`'s `transition` (LLP 1061 D7
+/// "Timing"), so a press that writes one warns on no target.
+#[test]
+fn active_transition_warns_on_no_target() {
+    let view = r#"style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component App
+  state n = 0
+  action hit
+    n = n + 1
+  view
+    column
+      column class=Press press=hit
+        text "One"
+      column press=hit transition="translate 280ms"
+        :active
+          translate = "0px 2px"
+          transition = ""
+"#;
+    let path = app(
+        "active-tr",
+        "\"ios\": {}, \"macos\": {}, \"tvos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
+        view,
+    );
+    let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+    plan.unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn box_transform_reports_style_undrawn_for_android_only() {
+    let view = r#"component App
+  view
+    column
+      box transform="skewX(-3deg) scaleY(1.06)" width=100 height=40
+      box scale=2 transform="translate(0px, 25px)" width=100 height=40
+      box transform="skewX(-3deg) scaleY(106%)" width=100 height=40
+      box transform="skewX(10deg)" width=100 height=40
+        @media (min-width: 600px)
+          transform="skewX(-3deg)"
+      box transform="translate(0px, 25px) scale(0.8)" width=100 height=40
+      box transform="none" width=100 height=40
+      svg width=20 height=20
+        rect width=10 height=10 transform="skewX(-3deg)"
+"#;
+    assert_eq!(
+        undrawn(&app(
+            "transform-drawn",
+            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}",
+            view
+        )),
+        Vec::<String>::new()
+    );
+    let messages = undrawn(&app(
+        "transform-native",
+        "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
+        view,
+    ));
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    let msg = &messages[0];
+    assert!(
+        msg.starts_with("`transform` is not drawn on ")
+            && msg.contains("expo/exact#3322")
+            && msg.contains("set 5 times, the first at line 4")
+            && msg.contains("`contract vocab transform`"),
+        "{msg}"
+    );
+    assert!(msg.contains("android"), "missing android in {msg}");
+    // Apple, desktop painted and web hosts draw it (macOS best-effort, not refused).
+    for host in ["ios", "tvos", "macos", "linux", "windows", "host.web"] {
+        assert!(!msg.contains(host), "unexpected {host} in {msg}");
+    }
+    // Rewritten-only box transforms (including beside `@media scale` or `@media transform="none"`)
+    // lower to individual rows and emit no warning.
+    let rewritten = "component App\n  view\n    column\n      box transform=\"translate(0px, 25px) scale(0.8)\" width=100 height=40\n      box transform=\"translate(0px, 25px)\" width=100 height=40\n        @media (min-width: 600px)\n          scale=2\n      box transform=\"translateY(50%)\" width=100 height=40\n        @media (min-width: 600px)\n          transform=\"none\"\n";
+    assert_eq!(
+        undrawn(&app(
+            "transform-rewritten",
+            "\"ios\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}",
+            rewritten,
+        )),
+        Vec::<String>::new()
+    );
 }

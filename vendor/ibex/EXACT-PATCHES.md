@@ -1225,27 +1225,31 @@ exact2 runs its independent lane's six workers, its scoped requests and its
 launch preloads over one transport (LLP 1162 D5), so its reads share their
 connections.
 
-Darwin (`transport/darwin_http.mm`) ran each exchange on one of four
-sessions leased to it alone, because its delegate waits while the exchange's
-reader is behind, which would stall every task of a shared session; each
-session had its own connection pool. `Request::collected` says the caller
-reads the reply to its end as it arrives, into memory (exact2's plain reads
-and preloads, not a reply written to a file). Such an exchange, if not
-open-ended and its limit at most 64 MiB, a plain request's ceiling, now runs
-on one `shared` session per transport, whose delegate waits only while the
-reply is a mebibyte ahead of its reader, which a collecting reader never is
-for long: the session's other exchanges are not held, and what it holds of
-each reply stays bounded. The reader takes the reply from an offset and drops
-what it has taken once that is half the buffer. URLSession task suspension is
-no substitute: suspended in `didReceiveData`, a loopback task kept delivering
-its whole 8 MiB. The shared session's `HTTPMaximumConnectionsPerHost` is 32:
-URLSession's six (macOS) or four (iOS) would queue a read behind replies its
-origin holds, which sessions of their own never did, and 32 is more than
-exact2 runs at once on one transport (six workers, eight launch preloads,
-eight prefetches). HTTP/2 and HTTP/3
-carry an origin's exchanges on one connection. Any other exchange still
-leases a session of its own (local patch 48's kinds), so a stream, an unread
-reply or a slow file write never holds back the shared session.
+Every shipped Apple app uses URLSession. The render host defaults to rustls
+on macOS too. `EXACT_RENDER_TRANSPORT=platform` selects URLSession for that
+host, including tests that drive the render executor.
+
+In `transport/darwin_http.mm`, ordinary bounded replies share a session and its
+connections. A slow reader suspends its own task at 1 MiB unread and resumes
+it below 512 KiB, leaving the delegate free for other replies. The reader
+compacts the buffer once it has consumed at least half. These watermarks govern
+scheduling. A suspended loopback task still delivered all 8 MiB in a probe,
+and URLSession stops the task's timeout timer during suspension. The size check
+before each append bounds the bytes retained from one shared reply by its
+configured response limit (at most 64 MiB). With 32 open ordinary GETs the
+worst case is 2 GiB of response payload per executor, exclusive of allocator
+overhead, URLSession's own buffers, cache entries and copies held by the app.
+
+The shared session allows 32 HTTP/1.1 connections per host so an unread reply
+can coexist with requests to the same origin. HTTP/2 and HTTP/3 multiplex
+exchanges on a connection. Open-ended requests, file downloads and requests
+with a larger size limit lease a separate session (local patch 48).
+
+URLSession can hold the headers until the first body byte and can wait longer
+to identify an untyped body. A server waiting for a status acknowledgement
+must send a `Content-Type` and an initial body byte. The macOS Apple-executor
+tests in `js/tests/it/network.rs` cover that exchange, a paused reader, abort,
+and releasing an abandoned response. The untyped case is expo/exact#3209.
 `transport/darwin_stream_tests.rs` has eight collected exchanges at once take
 their heads, which the peer sends only once all eight are in, beside four
 open-ended ones, and eight more after them open no connection.
@@ -1475,3 +1479,86 @@ engineering and compact notation take a decimal number's 0 and 3, so
 as `$1.235E3`, as Chrome does; upstream wrote `$1.23E3`. Exact's
 `pure::a_currency_takes_its_own_fraction_digits_only_in_standard_notation`
 checks it. Replay on a refresh unless upstream adopts the rule.
+
+## Local patch 62, `hermes-lean-sys-installer` clears inherited `O_NONBLOCK`
+
+`crates/hermes-lean-sys-installer/src/main.rs` includes Exact's shared
+`contract/cli/src/output.rs` via `#[path]` (preserving the installer's
+standalone workspace manifest and lockfile, as `build_support.rs` does) and
+calls `output::blocking_output()` at the top of `main()`. When `exact setup`
+launches the installer with inherited stdio from Bun after writing to a pipe,
+the shared pipe file description on Linux can remain nonblocking, causing the
+first write on a full pipe to panic with `EAGAIN` (exit 101).
+`tests/install_offline.rs::help_succeeds_on_a_full_nonblocking_stdout_pipe`
+pins `--help` against a prefilled `O_NONBLOCK` stdout pipe through Exact's
+shared `contract/cli/tests/it/nonblocking_output.rs` helper. Replay on a
+refresh unless upstream clears `O_NONBLOCK` itself (expo/exact#3584).
+
+## Local patch 63, stateless bounded range read (`FsOp::ReadRange`)
+
+`stdlib/fs.rs` adds `MAX_READ_POSITION` (`2^53 - 1`), `FILE_CHANGED`,
+`FsOp::ReadRange` (under `fs.read`, `required() == (true, false)`),
+`admit_app_read_range` (over `stdlib/app_fs::parse_app_path` so hosts can
+validate `app:/` paths, grants, and byte caps before creating directories or
+falling back to empty agent stores), `parse_read_range`, `read_range_parsed`,
+and signed millisecond timestamp
+conversion (`Stat::modified_ms: i64`, `modified_ms_from_time`, `modified_ms`,
+`modified_ms_from_unix`, floor toward `-infinity`) shared by `stat`, `lstat`,
+and `read_range_parsed` so pre-epoch files round-trip `expect.modifiedMs`.
+`parse_read_range` parses `"<position> <length>"` or
+`"<position> <length> <modifiedMs> <size>"` (with signed safe-integer
+`modifiedMs`) immediately after grant admission and before path pinning or
+opening (`app_fs_unix.rs`, `fs.rs::run_native`, `fs_roots.rs::run_namespaced`,
+`app_fs_windows.rs`, `windows_fs.rs::run_native`, `documents.rs`), rejects unsafe integers with
+`InvalidInput`, and refuses `length` past the `RESULT_BUDGET` byte ceiling
+(`READ_BYTES = 12,582,900` by default) upfront with `RESULT_LIMIT` without
+shortening. `read_range_parsed` checks `is_dir`/`is_file` and optional
+`expect` (`modifiedMs`, `size`) on the opened handle's metadata (returning
+`FILE_CHANGED` on mismatch), returns empty bytes for `length == 0` without
+reading or allocating, and reads with a bounded 64 KiB stack chunk loop using
+`checked_add` and `FileExt::read_at` (Unix) or `FileExt::seek_read` (Windows)
+with `Interrupted` retry.
+
+`stdlib/app_fs_unix.rs` handles `FsOp::ReadRange` in `run_below` (with Local
+patch 42's `EISDIR` parity) and `document`, and extracts its unit tests to
+`stdlib/app_fs_unix_tests.rs` to stay under the 1,500-line file cap.
+`stdlib/windows_fs.rs` handles `FsOp::ReadRange` in `perform` via
+`Directory::open_read` (in `stdlib/windows_directory.rs`), returning typed
+`(filesystem code EISDIR)` for both pinned roots and opened subdirectories, and
+`stdlib/app_fs_windows.rs` handles it in `document`. `stdlib/documents.rs` validates `FsOp::ReadRange` arguments and
+the byte limit before document lookup, adds `DocumentErrorKind::Changed`
+(`"document ECHANGED: {path}"`), and maps `ErrorKind::InvalidInput` to
+`DocumentErrorKind::InvalidPath` (`"document EINVAL: {path}"`) using constant
+messages only so physical selected paths never leak. `host_opcodes.rs`,
+`boundary_abi.rs` (with async dispatch split into `boundary_abi_async.rs` and
+tests in `boundary_abi_tests.rs`), `bindings/install.cc`, and
+`bindings/storage.d.ts` expose `storage.fs.readRange` on async opcode 138
+(130..=137 belong to `intl_datetime`), validating JS number arguments before
+formatting. `stdlib/fs_read_range_tests.rs`,
+`boundary_abi::tests::read_range_validates_js_numbers_before_formatting`,
+`data/host/src/tests/read_range.rs`, and `js/tests/it/read_range.rs` pin the
+path matrix and bounds. Replay on a refresh unless upstream adds
+`FsOp::ReadRange` with the same bounds, `EISDIR`, and `ECHANGED` behavior
+(expo/exact#3640).
+
+## Cached statement validation and borrowed parameters in `ibex2-sqlite`
+
+`ibex2-sqlite` previously ran an uncached `Batch::new` prepare (`validate`)
+before every `prepare_cached`, executed `PRAGMA schema_version` before (and
+often after) every `execute` regardless of statement kind, and cloned every
+`Text`/`Blob` parameter into a freshly allocated `Vec<SqlValue>`. Each
+`Session` now keeps a bounded map of trimmed validated single-statement SQL
+strings (`MAX_VALIDATED_SQL == STATEMENT_CACHE_CAPACITY == 64`), flushed
+together with `connection`'s prepared statement cache so both stay in 1:1
+correspondence. Embedded NUL bytes are rejected upfront. `execute()` skips
+`PRAGMA schema_version` only when compile-time authorization observed at least
+one pure DML/SELECT action and zero non-DML actions (so no-op DDL such as
+`DROP TABLE IF EXISTS` for a missing table stays marked schema-changing).
+Parameters bind directly via `ToSqlOutput::Borrowed`, `foreign_keys` is enabled
+via `SQLITE_DBCONFIG_ENABLE_FKEY`, and `PRAGMA schema_version` and
+`ForeignKeys::Check` statements prepare uncached so internal or check-mode
+pragmas never enter the statement cache.
+`tests::cached_validation_preserves_single_statement_schema_and_authorizer_rules`
+and `tests::noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate` cover
+empty/comment/multi-statement rejection, no-op DDL, trimmed cache keys, NUL
+rejection, cache eviction, and authorizer enforcement. Replay on a refresh.

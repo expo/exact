@@ -572,7 +572,7 @@ fn a_sheet_kept_by_back_closes_later_with_its_current_route() {
 }
 
 /// A sheet covered by a translucent full-screen route is still staged beneath it at its sheet
-/// origin with its projected top bar (both with and without the owner layout), takes no input on
+/// origin with its projected top bar, takes no input on
 /// its bar, does not leak into `stage.closing` when navigated away from while covered, keeps the
 /// shell's own bars active, and is skipped once an opaque full-screen route covers it.
 #[test]
@@ -600,101 +600,92 @@ fn a_covered_sheet_under_a_translucent_route_is_staged_with_its_bar() {
               text "Leave"
             button press=press testId="glass-press" position="absolute" left=0 right=0 top=660 height=80"##,
         );
-    for owner_layout in [false, true] {
-        let mut p = phone_source(&source);
-        if owner_layout {
-            p.host.runner_mut().kernel_mut().set_owner_layout(true);
-            p.host.project_bars();
-            let _ = p.after_commit();
-        }
-        tap(&mut p, "open-info");
-        after(&mut p, 1000.0);
-        let sheet_rect = p.top_sheet().expect("sheet open").1;
-        let sheet_top = sheet_rect.1;
-        let open_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
-        let bar_y = (sheet_top + SHEET_HANDLE + 20.0) as u32;
-        let open_bar = p.frame().pixel(206, bar_y).unwrap();
-        assert!(
-            open_bar.blue() > open_bar.red() + 60,
-            "owner_layout={owner_layout}: open sheet bar painted blue at y={bar_y}: {open_bar:?}"
-        );
-        let (_, action_target) = p
-            .bar_target(id(&p, "sheet-action"))
-            .expect("open sheet action is targetable");
-        let action_at = (
-            sheet_rect.0 + action_target.rect.0 + action_target.rect.2 / 2.0,
-            sheet_top + SHEET_HANDLE + action_target.rect.1 + action_target.rect.3 / 2.0,
-        );
+    let mut p = phone_source(&source);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.0);
+    let sheet_rect = p.top_sheet().expect("sheet open").1;
+    let sheet_top = sheet_rect.1;
+    let open_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
+    let bar_y = (sheet_top + SHEET_HANDLE + 20.0) as u32;
+    let open_bar = p.frame().pixel(206, bar_y).unwrap();
+    assert!(
+        open_bar.blue() > open_bar.red() + 60,
+        "open sheet bar painted blue at y={bar_y}: {open_bar:?}"
+    );
+    let (_, action_target) = p
+        .bar_target(id(&p, "sheet-action"))
+        .expect("open sheet action is targetable");
+    let action_at = (
+        sheet_rect.0 + action_target.rect.0 + action_target.rect.2 / 2.0,
+        sheet_top + SHEET_HANDLE + action_target.rect.1 + action_target.rect.3 / 2.0,
+    );
 
-        tap(&mut p, "open-glass");
-        after(&mut p, 1000.0);
-        assert!(p.top_sheet().is_none() && !p.stage_draws_bars());
-        let bars = p.reader_bars(1.0).expect("shell keeps its own bars");
-        assert_eq!(
-            bars[0], 1,
-            "owner_layout={owner_layout}: glass top bar active"
-        );
-        let covered_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
-        assert!(
-            (covered_body_y - open_body_y).abs() < 1.0,
-            "owner_layout={owner_layout}: covered sheet stays at its sheet origin ({covered_body_y} vs {open_body_y})"
-        );
-        let covered_bar = p.frame().pixel(206, bar_y).unwrap();
-        assert!(
-            covered_bar.blue() > covered_bar.red() + 40
-                && covered_bar.blue() + 20 < open_bar.blue(),
-            "owner_layout={owner_layout}: covered sheet bar composited beneath translucent route ({covered_bar:?} vs open {open_bar:?})"
-        );
-        // Inside the window's top-bar band (52..116) and un-staged sheet handle+bar (48..112),
-        // the covered sheet's blue bar must not leak above the sheet.
-        let above = p.frame().pixel(206, 80).unwrap();
-        assert!(
-            above.blue().abs_diff(above.red()) < 15,
-            "owner_layout={owner_layout}: sheet bar does not leak into top band: {above:?}"
-        );
-        // Covered sheet bar takes no taps or bar_tap targets.
-        assert!(p.bar_target(id(&p, "sheet-action")).is_none());
-        assert!(p.bar_tap(id(&p, "sheet-action")).is_none());
-        let _ = p.pointer_down(action_at.0, action_at.1, 0.0);
-        let _ = p.pointer_up(action_at.0, action_at.1, 0.0);
-        assert_eq!(pressed(&p), "0", "covered sheet bar button must stay inert");
+    tap(&mut p, "open-glass");
+    after(&mut p, 1000.0);
+    assert!(p.top_sheet().is_none() && !p.stage_draws_bars());
+    let bars = p.reader_bars(1.0).expect("shell keeps its own bars");
+    assert_eq!(bars[0], 1, "glass top bar active");
+    let covered_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
+    assert!(
+        (covered_body_y - open_body_y).abs() < 1.0,
+        "covered sheet stays at its sheet origin ({covered_body_y} vs {open_body_y})"
+    );
+    let covered_bar = p.frame().pixel(206, bar_y).unwrap();
+    assert!(
+        covered_bar.blue() > covered_bar.red() + 40 && covered_bar.blue() + 20 < open_bar.blue(),
+        "covered sheet bar composited beneath translucent route ({covered_bar:?} vs open {open_bar:?})"
+    );
+    // Inside the window's top-bar band (52..116) and un-staged sheet handle+bar (48..112),
+    // the covered sheet's blue bar must not leak above the sheet.
+    let above = p.frame().pixel(206, 80).unwrap();
+    assert!(
+        above.blue().abs_diff(above.red()) < 15,
+        "sheet bar does not leak into top band: {above:?}"
+    );
+    // Covered sheet bar takes no taps or bar_tap targets.
+    assert!(p.bar_target(id(&p, "sheet-action")).is_none());
+    assert!(p.bar_tap(id(&p, "sheet-action"), true).is_none());
+    let _ = p.pointer_down(action_at.0, action_at.1, 0.0);
+    let _ = p.pointer_up(action_at.0, action_at.1, 0.0);
+    assert_eq!(pressed(&p), "0", "covered sheet bar button must stay inert");
 
-        // Navigating away from `[home, info, glass]` must not pop the covered sheet into `closing`.
-        tap(&mut p, "glass-leave");
-        assert!(
-            p.stage.closing.is_empty(),
-            "owner_layout={owner_layout}: covered sheet must not leak into stage.closing"
-        );
-        after(&mut p, 1000.0);
+    // Navigating away from `[home, info, glass]` must not pop the covered sheet into `closing`.
+    tap(&mut p, "glass-leave");
+    assert!(
+        p.stage.closing.is_empty(),
+        "covered sheet must not leak into stage.closing"
+    );
+    after(&mut p, 1000.0);
 
-        // Reopen `info` and cover with opaque `cover`: `sheet_bar_slots` skips it and it is hidden.
-        let receipt = p.host.runner_mut().act("go_home", vec![]).unwrap();
-        let at_ms = p.host.now();
-        assert_eq!(
-            p.host
-                .commit(&[exact_runner::Timed { at_ms, receipt }], None),
-            None
-        );
-        assert_eq!(p.after_commit(), None);
-        after(&mut p, 1000.0);
-        tap(&mut p, "open-info");
-        after(&mut p, 1000.0);
-        tap(&mut p, "open-cover");
-        after(&mut p, 1000.0);
-        assert!(
-            p.sheet_bar_slots().2.is_empty(),
-            "owner_layout={owner_layout}: opaque fullscreen route hides covered sheet bar slot"
-        );
-        assert!(
-            p.rect_of(id(&p, "info-body")).is_none(),
-            "owner_layout={owner_layout}: opaque fullscreen route hides covered sheet body"
-        );
-        let opaque_px = p.frame().pixel(206, bar_y).unwrap();
-        assert!(
-            opaque_px.blue().abs_diff(opaque_px.red()) < 15,
-            "owner_layout={owner_layout}: opaque route hides sheet bar pixels: {opaque_px:?}"
-        );
-    }
+    // Reopen `info` and cover with opaque `cover`: `sheet_bar_slots` skips it and it is hidden.
+    let receipt = p.host.runner_mut().act("go_home", vec![]).unwrap();
+    let at_ms = p.host.now();
+    assert_eq!(
+        p.host
+            .commit(&[exact_runner::Timed { at_ms, receipt }], None),
+        None
+    );
+    assert_eq!(p.after_commit(), None);
+    after(&mut p, 1000.0);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.0);
+    tap(&mut p, "open-cover");
+    after(&mut p, 1000.0);
+    assert!(
+        p.sheet_bar_slots().2.is_empty(),
+        "opaque fullscreen route hides covered sheet bar slot"
+    );
+    assert!(
+        p.rect_of(id(&p, "info-body")).is_none(),
+        "opaque fullscreen route hides covered sheet body"
+    );
+    let opaque_px = p.frame().pixel(206, bar_y).unwrap();
+    assert!(
+        opaque_px.blue().abs_diff(opaque_px.red()) < 15,
+        "opaque route hides sheet bar pixels: {opaque_px:?}"
+    );
 }
 
 /// The stage tests' source with a third route in the sheet, whose Back control counts its
@@ -843,4 +834,48 @@ fn a_dragged_sheet_starts_its_exit_under_the_scrim_it_had() {
     assert!(fade.is_sorted(), "{fade:?}");
     assert!(dragged < fade[3] && fade[3] < 255, "{dragged} {fade:?}");
     assert_eq!(fade[5], 255);
+}
+
+#[test]
+fn bars_json_keeps_a_retained_sheet_on_an_unmatched_navigation_key() {
+    let source = r##"component App
+  state key = "home"
+  action openSheet
+    key = "sheet"
+  action setMissing
+    key = "missing"
+  action goHome
+    key = "home"
+  view
+    main navigationKey=key navigationBack="goHome" viewport-fit="cover" width="100%" height="100%"
+      column navigationKey="home" testId="route-home" position="absolute" inset=0 background-color="#ffffff"
+        header
+          text "Home" role="heading"
+        button press=openSheet testId="open-sheet" height=40
+          text "Open sheet"
+      column navigationKey="sheet" navigationPresentation="modal" testId="route-sheet" position="absolute" inset=0
+        button press=setMissing testId="set-missing" height=40
+          text "Break key"
+        button press=goHome testId="close-sheet" height=40
+          text "Close"
+"##;
+    let mut p = phone_source(source);
+    assert!(p.bars_json()["sheet"].is_null());
+
+    tap(&mut p, "open-sheet");
+    after(&mut p, 1000.);
+    let sheet_id = id(&p, "route-sheet");
+    assert_eq!(p.top_sheet().map(|(id, _)| id), Some(sheet_id));
+    assert_eq!(p.bars_json()["sheet"], sheet_id);
+
+    // A `navigationKey` no route matches keeps the declared sheet open.
+    tap(&mut p, "set-missing");
+    after(&mut p, 1000.);
+    assert_eq!(p.top_sheet().map(|(id, _)| id), Some(sheet_id));
+    assert_eq!(p.bars_json()["sheet"], sheet_id);
+
+    tap(&mut p, "close-sheet");
+    after(&mut p, 1000.);
+    assert!(p.top_sheet().is_none());
+    assert!(p.bars_json()["sheet"].is_null());
 }

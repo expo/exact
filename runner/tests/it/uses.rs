@@ -140,6 +140,9 @@ fn to_lower_case_links_the_case_tables_and_slice_links_nothing() {
     assert_eq!(lower.to_string(), "text_transform");
     let upper = used("component A\n  state s = \"Ab\"\n  view\n    text s.toUpperCase()\n");
     assert_eq!(upper.to_string(), "text_transform");
+    let fold = used("component A\n  state s = \"é\"\n  view\n    text foldAccents(s)\n");
+    assert_eq!(fold.to_string(), "fold_accents");
+    assert!(!cut.has(Capability::FoldAccents));
 }
 
 #[test]
@@ -212,6 +215,10 @@ fn css_animations_are_linked_by_use() {
         used("component A\n  view\n    box -exact-exit-animation=\"none\"\n")
             .has(Capability::Animations)
     );
+    // expo/exact#3616: keyframes that move `clip-path` link no `effects`;
+    // the engine's value is drawn without its grammar.
+    let reveal = used("keyframes reveal\n  from clip-path=\"inset(0 100% 0 0)\"\n  to clip-path=\"inset(0 0 0 0)\"\ncomponent A\n  view\n    box animation=\"reveal 600ms ease-out\"\n");
+    assert_eq!(reveal.to_string(), "animations");
 }
 
 #[test]
@@ -534,4 +541,50 @@ fn tips_are_an_element_with_a_tip() {
     );
     assert!(!used(&button(" tip=\"\"")).has(Capability::Tips));
     assert!(!used(&button("")).has(Capability::Tips));
+}
+
+/// LLP 1094.002 D7: `springload` links `DragIn` on iOS even without `drop` or
+/// drag-hover handlers; literal `springload=false` does not, while bound
+/// `springload` does. Custom-only `DataTransfer(type=, data=)` links `DragOut`.
+#[test]
+fn springload_enables_drag_in_and_custom_transfer_enables_drag_out() {
+    let spring_true = used("component A\n  view\n    button springload=true\n      text \"Go\"\n");
+    assert!(spring_true.has(Capability::DragIn));
+    let spring_false =
+        used("component A\n  view\n    button springload=false\n      text \"Go\"\n");
+    assert!(!spring_false.has(Capability::DragIn));
+    let spring_bound = used(
+        "component A\n  state can = false\n  view\n    button springload=can\n      text \"Go\"\n",
+    );
+    assert!(spring_bound.has(Capability::DragIn));
+    let custom_out = used(
+        "component A\n  view\n    column draggable=true dataTransfer=DataTransfer(type=\"x-exact/tag\", data=\"1\")\n      text \"Tag\"\n",
+    );
+    assert!(custom_out.has(Capability::DragOut));
+
+    // Isolate `PropId::DataTransferType` without `PropId::Draggable` directly on a plan.
+    let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.str(b.str("x-exact/tag"));
+    let expr = b.code(asm);
+    let binding = exact_plan::BindingsRow {
+        kind: exact_plan::BindingKind::Prop,
+        id: exact_kernel::PropId::DataTransferType as u16,
+        expr,
+        written: false,
+    };
+    b.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        None,
+        0,
+        &[binding],
+        &[],
+        None,
+    );
+    let plan = b.finish().unwrap();
+    assert!(
+        exact_runner::uses(&plan).has(Capability::DragOut),
+        "PropId::DataTransferType alone must enable DragOut"
+    );
 }

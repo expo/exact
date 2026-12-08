@@ -10,32 +10,6 @@ final class GroupedCell: UICollectionViewListCell {
     var listInsets: (margins: NSDirectionalEdgeInsets?, background: NSDirectionalEdgeInsets?) = (nil, nil) {
         didSet { if listInsets != oldValue { setNeedsUpdateConfiguration() } }
     }
-    /// How far a plain list's cell paints past its frame at its left and right, over the side safe area UIKit does not
-    /// give the list (`GroupedCollectionView.sideBand`): its pressed and selected ground goes there, as a plain list's
-    /// cell runs under the safe area UIKit gives it, while its content, its accessories and its touches stay where the
-    /// list lays them out (LLP 1123 D13, D15). UIKit draws a background configuration only inside the cell, a negative
-    /// inset included, so the ground past the frame is a strip of the cell's own at each side (`paintGroundReach`).
-    /// Interim, until the kernel's reach (stage 5) lays the collection across the band, as `GroupedListView.sideReach`
-    /// and `SideReachIOS.swift` are.
-    var sideReach: (left: CGFloat, right: CGFloat) = (0, 0) {
-        didSet { if sideReach != oldValue { paintGroundReach() } }
-    }
-    private var groundReach: (left: UIView?, right: UIView?) = (nil, nil)
-    /// The cell's background configuration, which Exact sets only through here so the strips past its frame follow it
-    /// (`sideReach`): UIKit gives no hook on `backgroundConfiguration`, and a configuration update handler sets it after
-    /// `updateConfiguration(using:)` returns. UIKit's own update of the ground for the state, where no handler sets it,
-    /// is in place as `updateConfiguration(using:)` runs, which paints the strips after it.
-    var ground: UIBackgroundConfiguration? {
-        get { backgroundConfiguration }
-        set {
-            backgroundConfiguration = newValue
-            paintGroundReach()
-        }
-    }
-    override func tintColorDidChange() {
-        super.tintColorDidChange()
-        paintGroundReach()
-    }
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
         if let margins = listInsets.margins, var c = contentConfiguration as? UIListContentConfiguration, c.directionalLayoutMargins != margins {
@@ -44,81 +18,13 @@ final class GroupedCell: UICollectionViewListCell {
         }
         if let insets = listInsets.background, var b = backgroundConfiguration, b.backgroundInsets != insets {
             b.backgroundInsets = insets
-            ground = b
+            backgroundConfiguration = b
         }
-        paintGroundReach()
-    }
-    /// Continues the ground past the frame at each side the list's band reaches (`sideReach`) where the ground meets that
-    /// edge, with no inset there and square corners, in the color it resolves to now (clear at rest). A strip moves with
-    /// the cell in any animation this runs in, as `layoutSubviews` moves it: one made now starts where the last frame
-    /// showed the cell's edge, never at an edge no frame showed. A ground inset from that edge stays inside the cell,
-    /// measured from the cell's edge rather than the band's, until the kernel's reach lays the cell across the band (LLP
-    /// 1123 D13).
-    private func paintGroundReach() {
-        let ground = backgroundConfiguration
-        let color = ground.flatMap { $0.cornerRadius > 0 ? nil : $0.resolvedBackgroundColor(for: tintColor) }
-        let insets = ground?.backgroundInsets ?? .zero
-        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let meets = (left: (rtl ? insets.trailing : insets.leading) <= 0, right: (rtl ? insets.leading : insets.trailing) <= 0)
-        let held = (left: groundReach.left, right: groundReach.right)
-        groundReach.left = strip(groundReach.left, color: sideReach.left > 0 && meets.left ? color : nil)
-        groundReach.right = strip(groundReach.right, color: sideReach.right > 0 && meets.right ? color : nil)
-        // Only the strips made now: one already shown moves from where it shows, and laid out there again it would take
-        // a second animation of the same change
-        let shown = UIView.inheritedAnimationDuration > 0 ? layer.presentation()?.bounds : nil
-        let start = groundReachFrames(in: shown ?? bounds)
-        UIView.performWithoutAnimation {
-            if held.left == nil { groundReach.left?.frame = start.left }
-            if held.right == nil { groundReach.right?.frame = start.right }
-        }
-        layoutGroundReach()
-    }
-    private func strip(_ view: UIView?, color: UIColor?) -> UIView? {
-        guard let color else {
-            view?.removeFromSuperview()
-            return nil
-        }
-        let strip = view ?? UIView()
-        if view == nil {
-            strip.isUserInteractionEnabled = false
-            strip.accessibilityElementsHidden = true
-            insertSubview(strip, at: 0)
-        }
-        strip.backgroundColor = color
-        return strip
-    }
-    /// Where the cell's ground may show, in its own coordinates: its bounds and the strips past them (`sideReach`).
-    var reachedBounds: CGRect {
-        [groundReach.left, groundReach.right].compactMap { $0?.frame }.reduce(bounds) { $0.union($1) }
-    }
-    /// The outline a context menu lifts the row in while a strip shows a ground past the cell, as UIKit lifts a cell
-    /// that runs under the safe area: the cell's bounds and each strip with a color; nil while none has one.
-    var groundPath: UIBezierPath? {
-        let shown = [groundReach.left, groundReach.right].compactMap { $0 }
-            .filter { !$0.frame.isEmpty && ($0.backgroundColor?.resolvedColor(with: traitCollection).cgColor.alpha ?? 0) > 0 }
-        guard !shown.isEmpty else { return nil }
-        let path = UIBezierPath(rect: bounds)
-        for strip in shown { path.append(UIBezierPath(rect: strip.frame)) }
-        return path
-    }
-    private func layoutGroundReach() {
-        let frames = groundReachFrames(in: bounds)
-        if let left = groundReach.left, left.frame != frames.left { left.frame = frames.left }
-        if let right = groundReach.right, right.frame != frames.right { right.frame = frames.right }
-    }
-    /// The strips' frames beside `box`, the cell's bounds or where a frame shows them.
-    private func groundReachFrames(in box: CGRect) -> (left: CGRect, right: CGRect) {
-        let insets = backgroundConfiguration?.backgroundInsets ?? .zero
-        // The ground's span down the cell, none where its insets meet or cross (a negative height would draw)
-        let top = max(0, insets.top), height = max(0, box.height - top - max(0, insets.bottom))
-        return (CGRect(x: box.minX - sideReach.left, y: box.minY + top, width: sideReach.left, height: height),
-                CGRect(x: box.maxX, y: box.minY + top, width: sideReach.right, height: height))
     }
     private var activeBounds = CGRect.null
     var refreshActiveOnLayout = false
     override func layoutSubviews() {
         super.layoutSubviews()
-        layoutGroundReach()
         #if os(iOS)
         updateGripActions()
         #endif
@@ -131,9 +37,14 @@ final class GroupedCell: UICollectionViewListCell {
         (superview as? GroupedCollectionView)?.marginsChanged()
     }
     var forcedPressed = false { didSet { if forcedPressed != oldValue { setNeedsUpdateConfiguration() } } }
+    /// Its authored active properties in motion (`activePaint`).
+    var activeMotion = ActiveMotion()
+    /// The spring-loading cue (`GroupedSpringLoadEffect`), apart from UIKit's own highlight so that neither clears the
+    /// other
+    var springHighlighted = false { didSet { if springHighlighted != oldValue { setNeedsUpdateConfiguration() } } }
     override var configurationState: UICellConfigurationState {
         var state = super.configurationState
-        state.isHighlighted = state.isHighlighted || forcedPressed
+        state.isHighlighted = state.isHighlighted || forcedPressed || springHighlighted
         return state
     }
     #if os(iOS)
@@ -187,6 +98,9 @@ final class GroupedCell: UICollectionViewListCell {
         if !rest.isEmpty { super.pressesBegan(Set(rest), with: event) }
     }
     weak var menuSource: NodeView?
+    var springLoadInteraction: UISpringLoadedInteraction?
+    var springLoadOwner: (id: UInt32, incarnation: UInt64)?
+    weak var springLoadList: GroupedListView?
     private var detailButton: UIButton?
     private var detailAction: (() -> Void)?
 
@@ -209,11 +123,9 @@ final class GroupedCell: UICollectionViewListCell {
         set { if let detailButton, detailButton.isEnabled != newValue { detailButton.isEnabled = newValue } }
     }
 
-    /// Whether the cell speaks for its row: UIKit draws the row's accessory, so the cell is the
-    /// row's one element, as each row of Settings is (`GroupedAccessoriesIOS.swift`). UIKit makes
-    /// a list cell an element only while it has content or a label of its own, and a cell's custom
-    /// accessory is not part of it on every iOS (17's VoiceOver read a switch after its row, with
-    /// no name), so this cell says so itself.
+    /// Whether the cell is the row's single accessibility element (`GroupedAccessoriesIOS.swift`).
+    /// UIKit may expose a custom accessory separately (iOS 17 spoke an unnamed switch after its row).
+    /// A cell that carries a plain row's labels also speaks for those labels together.
     var speaksForRow = false
     /// Its row's switch: the cell has its value and traits, and activating the cell flips it.
     /// One its author hid (`aria-hidden`) adds nothing, and the cell is activated as a touch on
@@ -328,6 +240,13 @@ final class GroupedCell: UICollectionViewListCell {
         NodeView.cellField(in: self, hit: super.hitTest(point, with: event))
     }
     #endif
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        #if os(iOS)
+        detachSpringLoad()
+        #endif
+    }
+
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         if let height {
             let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
@@ -358,9 +277,7 @@ extension UICollectionViewListCell {
 #endif
 
 #if os(iOS)
-extension GroupedCell: GroupedMenuSurface {
-    var liftOutline: UIBezierPath? { groundPath }
-}
+extension GroupedCell: GroupedMenuSurface {}
 
 extension GroupedCell: InspectionOwned {
     /// A toggle row's element is its switch's: `tree --ax` joins it to the control.

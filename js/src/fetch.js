@@ -9,6 +9,7 @@
 // error events (errors.js), whose listeners' fetches go out as reports.
 (function (global) {
   "use strict";
+  var ownBody = global.__exact_key, Stream = global.ReadableStream;
   global.__exact_fetch = function (env) {
     var host = env.host,
       binary = env.binary,
@@ -37,25 +38,130 @@
     // have no document. Bake leaves the request for the host that will run the app.
     var pageBase = global.__exact_fetch_base;
     delete global.__exact_fetch_base;
-    var BrowserRequest = global.Request, BrowserURL = global.URL;
-    function fetchURL(value) {
-      if (pageBase) {
-        try { return new BrowserURL(value, pageBase()).href; }
-        catch (error) { throw new FetchError({ kind: "Network", message: error.message }); }
+    var BrowserRequest = global.Request, BrowserURL = global.URL, RENDER_CREDS = "fetch() with credentials is unavailable during render";
+    function parseOrigin(v) {
+      try { var u = v ? new BrowserURL(String(v)) : null; return u && /^https?:$/.test(u.protocol) && u.origin !== "null" ? u.origin : ""; } catch (_) { return ""; }
+    }
+    // A page Blob's own accessors, taken now: its `size` and `type` are what Fetch reads, whatever the object says.
+    var blobAccessor = function (name) {
+        var d = pageBase && global.Blob ? Object.getOwnPropertyDescriptor(global.Blob.prototype, name) : null;
+        return d ? d.get : null;
+      },
+      blobSize = blobAccessor("size"),
+      blobType = blobAccessor("type"),
+      formDataHas = pageBase && global.FormData ? global.FormData.prototype.has : null;
+    // Whether `method`, a platform method or accessor that checks its receiver's internal slot, takes `value`: so a
+    // value of another realm is recognised, and a look-alike is not.
+    function branded(method, value) {
+      if (!method || value == null || typeof value !== "object") return false;
+      try {
+        method.call(value, "");
+        return true;
+      } catch (e) {
+        return false;
       }
+    }
+    // A page Blob or File, of any realm: its size is known now, and the page reads its bytes, which a browser
+    // realm reads only asynchronously, before the request goes (module-glue.js `run`).
+    function pageBlob(value) {
+      return branded(blobSize, value);
+    }
+    function fetchURL(value, renderUrl) {
+      var base = pageBase ? pageBase() : renderUrl;
+      if (base) try { return new BrowserURL(value, base).href; } catch (error) { throw new FetchError({ kind: "Network", message: error.message }); }
       if (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) && host(12, "bake", "") !== "1")
         throw new FetchError({ kind: "Refused", message: "relative fetch has no document origin on this host: write an absolute URL" });
       return value;
     }
     // Capture the browser's composition before app code can replace it.
     var PlatformAbortSignal = global.AbortSignal, composeSignals = PlatformAbortSignal.any;
-    function watchAbort(signal, aborted) {
-      if (abortHooks) return abortHooks.subscribe(signal, aborted);
+    var Weak = global.WeakRef, deref = Weak && Weak.prototype.deref;
+    function watchAbort(signal, aborted, alive) {
+      if (abortHooks) return abortHooks.subscribe(signal, aborted, alive);
       signal = composeSignals.call(PlatformAbortSignal, [signal]);
       signal.addEventListener("abort", aborted);
       return function () {
         signal.removeEventListener("abort", aborted);
       };
+    }
+    function cancelBody(handle) {
+      host(32, "close", handle);
+    }
+    // A long-lived request signal must not own an abandoned response body.
+    function watchBody(signal, weak, handle) {
+      return watchAbort(signal, function () {
+        var controller = deref.call(weak);
+        if (controller) controller.error(signal.reason);
+        cancelBody(handle);
+      }, function () { return !!deref.call(weak); });
+    }
+    function responseBody(signal, timed, moduleCall, report) {
+      var handle = host(32, "open", ""), collecting = false;
+      var release = function () {};
+      function close() {
+        release();
+        cancelBody(handle);
+      }
+      var stream = new Stream({
+        start: function (controller) {
+          if (signal) release = watchBody(signal, new Weak(controller), handle);
+        },
+        pull: function (controller) {
+          if (signal && signal.aborted) {
+            close();
+            throw signal.reason;
+          }
+          // A live answer's read is its own: it races that answer's timers and is let go with it. Any other read of
+          // a body that ran on as module work (its fetch or an earlier read was adopted) runs on as module work. Any
+          // other read is refused: no answer would take its reply.
+          var current = env.current(),
+            live = !!current && current !== background && !current.letGo && !current.replied,
+            call = live ? current : moduleCall;
+          if (!call) {
+            close();
+            throw new Error(
+              current === background
+                ? "fetch body read from background work: it was never run. Read the body inside an answer"
+                : "fetch body read outside a live answer"
+            );
+          }
+          var ticket = env.nextId(), entry;
+          host(32, (collecting ? "collect:" : "") + ticket, handle);
+          var read = new Promise(function (resolve, reject) {
+            // `early`: a read continues its response's GET, so it is its call's own, whoever else is pending, even
+            // once that call has returned.
+            entry = {
+              call: call, resolve: resolve, reject: reject, release: function () {},
+              signal: signal, timed: timed, set: true, early: true, module: false, claimed: false,
+            };
+            pending.set(ticket, entry);
+          });
+          // A body that runs on as module work: a read of it that its live answer finishes without awaiting runs on
+          // as module work too (`runOnUnawaited` below).
+          if (moduleCall)
+            entry.runOn = function () {
+              entry.module = entry.claimed = true;
+              entry.reportBody = report;
+              host(29, String(ticket), "");
+              work.adopted();
+            };
+          if (live) call.tickets.push(ticket);
+          else entry.runOn();
+          return read.then(function (bytes) {
+            // A read its answer's timer outran ran on as module work (`__exact_adopt`), as an adopted fetch does.
+            if (entry.module) moduleCall = entry.call;
+            if (signal && signal.aborted) throw signal.reason;
+            if (bytes.length) controller.enqueue(bytes);
+            else { close(); controller.close(); }
+          }).catch(function (error) {
+            close();
+            throw signal && signal.aborted ? signal.reason : error;
+          });
+        },
+        cancel: close,
+      }, { highWaterMark: 0 });
+      ownBody(Number(handle), stream);
+      return { stream: stream, collect: function () { collecting = true; } };
     }
     function settled(ticket) {
       var p = pending.get(ticket);
@@ -110,7 +216,7 @@
     var NOT_PLAIN = ["exactStream", "exactStreamOpen", "exactLongPoll", "exactHeld", "exactUploadProgress", "exactBodyFrom",
       "exactBodyTo", "exactPreload", "exactPrefetch"];
     // What a plain request reads of its options: each read once, into the copy the request is made from.
-    var PLAIN = ["method", "headers", "body", "signal", "redirect", "cache", "exactTimeout", "exactIdleTimeout",
+    var PLAIN = ["method", "headers", "body", "signal", "redirect", "cache", "keepalive", "exactTimeout", "exactIdleTimeout",
       "exactIndependentHttp", "exactProtocols"];
     function reportRefused(e, line) {
       if (line) runtimeLine(e.message);
@@ -124,6 +230,8 @@
         baked.bakeWarning = true;
         return reportRefused(baked);
       }
+      if (host(12, "render-origin", "") !== undefined)
+        return reportRefused(env.storageError("fetch() in an error event's listener is unavailable during render", "render"));
       if (env.initializing())
         return reportRefused(
           new Error(
@@ -210,7 +318,7 @@
       }
       if (pageBase && BrowserRequest && url instanceof BrowserRequest) {
         var given = init || {}, options = Object.create(given);
-        ["method", "headers", "body", "signal", "cache", "redirect"].forEach(function (name) {
+        ["method", "headers", "body", "signal", "cache", "redirect", "credentials", "keepalive"].forEach(function (name) {
           var value = given[name];
           Object.defineProperty(options, name, { value: value === undefined ? url[name] : value });
         });
@@ -275,17 +383,36 @@
       var method = init && init.method ? String(init.method).toUpperCase() : "GET";
       var headers = new global.Headers(init && init.headers);
       var raw = init ? init.body : undefined,
+        blob = pageBlob(raw) ? raw : undefined,
         extracted;
+      // The size of a browser's FormData is not known before it is encoded, which it is only as it goes: refused,
+      // never sent as its name.
+      if (branded(formDataHas, raw))
+        return refusedWith(
+          new TypeError("fetch: a FormData body is unavailable here; send a string, URLSearchParams, bytes or a Blob")
+        );
       try {
-        extracted = binary.requestBody(raw, method, headers, env.blob);
+        if (!blob) extracted = binary.requestBody(raw, method, headers, env.blob);
+        else if (method === "GET" || method === "HEAD") throw new TypeError("fetch: a " + method + " request cannot have a body");
+        else {
+          var type = blobType.call(blob);
+          if (type && !headers.has("content-type")) headers.set("content-type", type);
+          extracted = { bytes: null, text: "" };
+        }
       } catch (e) {
         return refusedWith(e);
       }
+      var credentials = "same-origin", renderOrigin;
       if (!listen && !own && !child) {
+        try { var asked = init ? init.credentials : undefined; if (asked !== undefined) credentials = String(asked); }
+        catch (e) { return Promise.reject(e); }
+        if (credentials !== "omit" && credentials !== "same-origin" && credentials !== "include")
+          return optionRefused(new TypeError("credentials must be omit, same-origin or include"));
+        renderOrigin = host(12, "render-origin", "");
         // Only a browser's bundled asset GET keeps its authored path for the host.
         var asset = pageBase && streamOption === undefined && !(init && (init.exactPrefetch || init.exactBodyFrom !== undefined)) && method === "GET" && raw == null && !Array.from(headers.entries()).length &&
           /^\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(url);
-        try { if (!asset) url = fetchURL(url); }
+        try { if (!asset) url = fetchURL(url, renderOrigin === undefined ? undefined : host(12, "render-base", "")); }
         catch (error) { return refusedWith(error); }
       }
       var bytes = extracted.bytes,
@@ -299,6 +426,24 @@
       // 1 GiB, and the file appears only whole; any other reply is read as usual.
       var bodyFrom = init ? init.exactBodyFrom : undefined,
         bodyTo = init ? init.exactBodyTo : undefined;
+      // `keepalive` (Fetch; `Request::keepalive_refusal`): plain HTTP whose body is at most 64 KiB.
+      var keepalive;
+      try {
+        keepalive = Boolean(init && init.keepalive);
+      } catch (e) {
+        return refusedWith(e);
+      }
+      if (keepalive) {
+        if (listen || own || child) return optionRefused(new TypeError("keepalive: only HTTP takes keepalive"));
+        if (streamOption !== undefined || init.exactStreamOpen || init.exactUploadProgress || init.exactLongPoll !== undefined)
+          return optionRefused(new TypeError("keepalive: a stream cannot use keepalive"));
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url))
+          return optionRefused(new TypeError("keepalive: only HTTP takes keepalive"));
+        if (bodyFrom !== undefined) return optionRefused(new TypeError("keepalive: cannot be combined with exactBodyFrom"));
+        if (bodyTo !== undefined) return optionRefused(new TypeError("keepalive: cannot be combined with exactBodyTo"));
+        if ((blob ? blobSize.call(blob) : bytes ? bytes.byteLength : binary.utf8Length(body)) > 65536)
+          return optionRefused(new TypeError("keepalive: request body exceeds 64 KiB"));
+      }
       var fileWhy = fileRefusal(init, method, url, raw); // binary.js
       if (fileWhy) return optionRefused(new TypeError(fileWhy));
       // LLP 1041 §8.4: an explicit promise about both operation and settlement.
@@ -402,6 +547,10 @@
       // the checks construction makes have passed and before an aborted signal rejects.
       if (take) take();
       if (signal && signal.aborted) return Promise.reject(signal.reason);
+      function deferRender() { host(12, "render-origin", "1"); return env.storageError(RENDER_CREDS, "render"); }
+      if (renderOrigin !== undefined &&
+          (credentials === "include" || (credentials === "same-origin" && renderOrigin && parseOrigin(url) === renderOrigin)))
+        return Promise.reject(deferRender());
       // An `AbortSignal.timeout`'s time left is the host's deadline, unless an earlier `exactTimeout` is; past the
       // longest a request waits (an hour), the hour is, and the signal does not abort when it passes.
       var left = stream ? undefined : timers.left(signal),
@@ -441,8 +590,10 @@
         cache: cache,
         preload: preload,
         prefetch: prefetch,
+        keepalive: keepalive ? true : undefined,
         held: held ? true : undefined,
         listen: listen,
+        same_origin_credentials: !listen && !own && !child && !!renderOrigin && credentials === "same-origin" ? true : undefined,
       });
       // A request with effects arms the answer's held lease before it goes (LLP 1146 D5).
       if (method !== "GET" && method !== "HEAD") {
@@ -454,7 +605,7 @@
       }
       var error;
       try {
-        error = binary.sendRequest(host, ticket, wire, bytes);
+        error = binary.sendRequest(host, ticket, wire, bytes, blob);
       } catch (e) {
         throw mark(e);
       } // only the door's own refusal, never what building the request threw
@@ -475,11 +626,9 @@
         ? (call.socket = listen ? listenOwner(ticket) : own ? own(ticket, call) : socketOwner(ticket, call.mutation))
         : null;
       return new Promise(function (resolve, reject) {
-        // `early`: made while its answer was still in flight (its body, or its
-        // own continuation), so that answer's own, whoever else is pending.
         var p = {
           resolve: resolve,
-          reject: reject,
+          reject: renderOrigin === undefined ? reject : function (e) { reject(e && e.kind === "Refused" && String(e.message).indexOf(RENDER_CREDS) >= 0 ? deferRender() : e); },
           call: call,
           claimed: false,
           stream: !!stream,
@@ -565,6 +714,15 @@
       request: request,
       settled: settled,
       withdrawFetches: withdrawFetches,
+      body: responseBody,
+      // A finished answer's unawaited reads of a body that runs on as module work run on as module work too, so the
+      // answer gives its value now rather than when the server sends more.
+      runOnUnawaited: function (call) {
+        call.tickets.forEach(function (ticket) {
+          var p = pending.get(ticket);
+          if (p && !p.claimed && p.call === call && p.runOn) p.runOn();
+        });
+      },
       // A report's reply landed: its slot is free.
       reportLanded: function () {
         reporting--;

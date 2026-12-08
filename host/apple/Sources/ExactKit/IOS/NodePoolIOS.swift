@@ -48,8 +48,10 @@
 // What makes a view ineligible instead of reset: a kind other than plain
 // boxes, text, images, buttons, `svg`s, waiting scrolls and heavy leaves; a
 // live UIScrollView other than an inner list or carousel at rest (LLP 1068
-// §4.2.1, a `list` or `scroll` in the row); a platform subview other than the node's glyph, its
-// material or its clip box; a placement; gesture recognizers or
+// §4.2.1, a `list` or `scroll` in the row); a platform subview other than the
+// node's glyph, its material, its clip box or an untouched `MenuButton`
+// overlay (dropped at park and rebuilt by `MenuHost.sync`); a placement;
+// gesture recognizers or
 // interactions (menus, reorder handles, drags) other than a context menu's
 // or a drag source's at rest (LLP 1021 §5.1, LLP 1094.000 D4, `contextual`); a press, drag or swipe in
 // progress, or a projected swipe row; focus, a focus ring, editing, a
@@ -195,7 +197,11 @@ final class NodePool {
         parkedLayers.remove(ObjectIdentifier(root.layer))
         if tree.list != nil { innerCount -= 1 } else { count -= 1 }
         #if os(iOS)
-        for case let view? in tree.views { presenter.menus.context.dropped(view); presenter.dragOut?.dropped(view) }
+        for case let view? in tree.views {
+            presenter.menus.context.dropped(view)
+            presenter.dragOut?.dropped(view)
+            presenter.dragIn?.dropped(view)
+        }
         #endif
         for view in tree.views { view?.forget() }
         root.removeFromSuperview()
@@ -224,53 +230,51 @@ final class NodePool {
               list.scroll === scroll, presenter.collections.owns(list.id) else { return nil }
         return list
     }
-    /// `view`'s node children, through its logical container (its clip box,
-    /// a glass's content view); nil when the view holds a platform subview
-    /// other than its glyph, material, clip box or extension, which parking
-    /// ends (`recycle`), or a live scroll view.
-    private func children(_ view: NodeView) -> [NodeView]? {
-        guard view.scroll == nil, view.overlay == nil else { return nil }
+    /// Appends `view`'s shape into `out`, its views appended in preorder with a hole (nil) for
+    /// each heavy leaf, which goes to `leaves`; false if it cannot park. Admits an untouched
+    /// custom-menu overlay and records its invoker in `menuOverlays` for parking.
+    private func appendShape(_ view: NodeView, into out: inout String, _ views: inout [NodeView?], _ leaves: inout [NodeView],
+                             _ lists: inout [NodeView], _ menuOverlays: inout [NodeView]) -> Bool {
+        // An inner list at rest parks with its row; its content is not part
+        // of the row's shape (LLP 1068 §4.2.1).
+        if Self.scrollers.contains(view.kind), view.scroll != nil, !view.swipeOwner {
+            guard !lists.isEmpty || !views.isEmpty, atRest(view) else { return false }
+            views.append(view); lists.append(view)
+            out.append(view.kind); out.append("[]")
+            return true
+        }
+        if Self.leaves.contains(view.kind) {
+            let inside: UIView = view.overlay ?? view
+            guard !inside.subviews.contains(where: { $0 is NodeView }) else { return false }
+            if presenter.controls.parks(view) { views.append(view); out.append(Self.button); return true }
+            views.append(nil); leaves.append(view)
+            out.append(view.kind); out.append("*")
+            return true
+        }
+        guard Self.kinds.contains(view.kind), view.scroll == nil, view.overlay == nil else { return false }
+        #if os(iOS)
+        guard !presenter.menus.isTouchedMenuInvoker(view) else { return false }
+        let menuOverlay = presenter.menus.parkableOverlay(of: view)
+        #else
+        let menuOverlay: UIView? = nil
+        #endif
         let container = view.container
         func own(_ sub: UIView) -> Bool {
             sub === view.symbolView || sub === view.materialView || sub === view.clipBox || sub === view.glassGroupView || sub === view.glassSlot
                 || sub === view.textView || sub === view.boxExtension?.view
+                || (menuOverlay != nil && sub === menuOverlay)
         }
         if container !== view {
-            guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return nil }
+            guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return false }
         }
-        var out: [NodeView] = []
-        for sub in container.subviews where !(container === view && own(sub)) {
-            guard let child = sub as? NodeView else { return nil }
-            out.append(child)
-        }
-        return out
-    }
-    /// `view`'s shape, its views appended in preorder with a hole (nil) for
-    /// each heavy leaf, which goes to `leaves`; nil if it cannot park.
-    private func shape(_ view: NodeView, _ views: inout [NodeView?], _ leaves: inout [NodeView],
-                       _ lists: inout [NodeView]) -> String? {
-        // An inner list at rest parks with its row; its content is not part
-        // of the row's shape (LLP 1068 §4.2.1).
-        if Self.scrollers.contains(view.kind), view.scroll != nil, !view.swipeOwner {
-            guard !lists.isEmpty || !views.isEmpty, atRest(view) else { return nil }
-            views.append(view); lists.append(view)
-            return view.kind + "[]"
-        }
-        if Self.leaves.contains(view.kind) {
-            let inside: UIView = view.overlay ?? view
-            guard !inside.subviews.contains(where: { $0 is NodeView }) else { return nil }
-            if presenter.controls.parks(view) { views.append(view); return Self.button }
-            views.append(nil); leaves.append(view)
-            return view.kind + "*"
-        }
-        guard Self.kinds.contains(view.kind), let children = children(view) else { return nil }
         views.append(view)
-        var shape = view.kind + "("
-        for child in children {
-            guard let inner = self.shape(child, &views, &leaves, &lists) else { return nil }
-            shape += inner
+        out.append(view.kind); out.append("(")
+        for sub in container.subviews where !(container === view && own(sub)) && !(container === view.clipBox && (sub === view.textView || (view.isParagraph && sub === view.vibrancyView))) {
+            guard let child = sub as? NodeView, appendShape(child, into: &out, &views, &leaves, &lists, &menuOverlays) else { return false }
         }
-        return shape + ")"
+        if menuOverlay != nil { menuOverlays.append(view) }
+        out.append(")")
+        return true
     }
     /// An inner list that nothing moves: not under the reader's hand,
     /// decelerating or animating, not being corrected, no refresh running,
@@ -329,8 +333,10 @@ final class NodePool {
     /// list's card (LLP 1068 §4.2.1). False, and nothing touched, when any of
     /// it is ineligible.
     private func park(_ root: NodeView, under list: NodeView?) -> Bool {
-        var views: [NodeView?] = [], leaves: [NodeView] = [], lists: [NodeView] = []
-        guard let shape = shape(root, &views, &leaves, &lists), list == nil || lists.isEmpty else { return false }
+        var views: [NodeView?] = [], leaves: [NodeView] = [], lists: [NodeView] = [], menuOverlays: [NodeView] = []
+        var shape = ""
+        shape.reserveCapacity(64)
+        guard appendShape(root, into: &shape, &views, &leaves, &lists, &menuOverlays), list == nil || lists.isEmpty else { return false }
         let destroyed = destroyedIDs()
         guard views.allSatisfy({ $0.map { destroyed.contains($0.id) && recyclable($0) } ?? true }),
               leaves.allSatisfy({ destroyed.contains($0.id) && idle($0) && unhatched($0) }) else { return false }
@@ -360,12 +366,19 @@ final class NodePool {
             if let src = view.imageSource { images.append(src) }
         }
         let retiring = retiringLayerIDs()
+        #if os(iOS)
+        for view in menuOverlays { presenter.menus.parkOverlay(of: view) }
+        #endif
         for case let view? in views {
             if view.kind == "control" { presenter.controls.park(view.id) }
+            #if os(iOS)
+            assert(!presenter.menus.context.isPreviewed(view), "a view handed to UIKit in a context preview must not park")
+            #endif
             view.incarnation = 0
             #if os(iOS)
             presenter.menus.context.parked(view)
             presenter.dragOut?.parked(view)
+            presenter.dragIn?.parked(view)
             #endif
             presenter.release(view.id, recycling: true) { $0.recycle() }
         }
@@ -474,7 +487,7 @@ final class NodePool {
         // waiting out its duration): at rest means no touch as well.
         guard recognizer.state == .possible, recognizer.numberOfTouches == 0 else { return false }
         #if os(iOS)
-        if presenter.menus.context.owns(recognizer, on: v) || presenter.dragOut?.owns(recognizer, on: v) == true { return true }
+        if presenter.menus.context.owns(recognizer, on: v) || presenter.dragOut?.owns(recognizer, on: v) == true || presenter.dragIn?.owns(recognizer, on: v) == true { return true }
         #endif
         return recognizer === v.contextRecognizer
     }
@@ -482,12 +495,16 @@ final class NodePool {
         #if os(iOS)
         return presenter.menus.context.owns(interaction, on: v) && presenter.menus.context.open?.source !== v
             || presenter.dragOut?.owns(interaction, on: v) == true
+            || presenter.dragIn?.owns(interaction, on: v) == true
         #else
         return false
         #endif
     }
     private func idle(_ v: NodeView) -> Bool {
-        presenter.views[v.id] === v && v.placement == nil && !v.placementHidden && !v.focusVisible
+        #if os(iOS)
+        if presenter.menus.context.isPreviewed(v) { return false }
+        #endif
+        return presenter.views[v.id] === v && v.placement == nil && !v.placementHidden && !v.focusVisible
             && !v.isFirstResponder && v.field?.isFirstResponder != true && v.textArea?.isFirstResponder != true
             && presenter.editing !== v && presenter.pendingFocusNode !== v
     }
@@ -559,33 +576,53 @@ final class NodePool {
               list.kind == "list" && presenter.collections.owns(list.id) || inner(up),
               let kind = c.kind[root], !Self.leaves.contains(kind) else { return nil }
         var ids: [UInt32] = [], holes: [String] = []
-        func shape(_ node: UInt32) -> String? {
-            guard let kind = c.kind[node] else { return nil }
+        var key = ""
+        key.reserveCapacity(64)
+        func appendShape(_ node: UInt32) -> Bool {
+            guard let kind = c.kind[node] else { return false }
             ids.append(node)
-            if node != root, inner(node) { return kind + "[]" }
+            if node != root, inner(node) { key.append(kind); key.append("[]"); return true }
             if Self.leaves.contains(kind) {
-                guard c.children[node]?.isEmpty ?? true else { return nil }
-                if c.buttons.contains(node) { return Self.button }
+                guard c.children[node]?.isEmpty ?? true else { return false }
+                if c.buttons.contains(node) { key.append(Self.button); return true }
                 holes.append(kind)
-                return kind + "*"
+                key.append(kind); key.append("*")
+                return true
             }
-            guard Self.kinds.contains(kind) else { return nil }
-            var s = kind + "("
-            for child in c.children[node] ?? [] {
-                guard let inner = shape(child) else { return nil }
-                s += inner
+            guard Self.kinds.contains(kind) else { return false }
+            key.append(kind); key.append("(")
+            if let children = c.children[node] {
+                for child in children {
+                    guard appendShape(child) else { return false }
+                }
             }
-            return s + ")"
+            key.append(")")
+            return true
         }
-        guard let key = shape(root), var trees = parked[key], !trees.isEmpty else { return nil }
-        let images = ids.lazy.compactMap { c.image[$0] }.joined(separator: "|")
+        guard appendShape(root), var trees = parked[key], !trees.isEmpty else { return nil }
+        var images = ""
+        if !c.image.isEmpty {
+            var anyImage = false
+            for nodeID in ids {
+                if let src = c.image[nodeID] {
+                    if anyImage { images.append("|") }
+                    anyImage = true
+                    images.append(src)
+                }
+            }
+        }
         // A card prefers one parked under its own (reused) list view.
-        let here = list.scroll?.content.map(ObjectIdentifier.init)
-        let mine = trees.indices.filter { trees[$0].list != nil && trees[$0].views[0]!.superview.map(ObjectIdentifier.init) == here }
-        // In the order they parked: a list's cards come back where they were.
-        let pick = mine.first { trees[$0].images == images } ?? mine.first
-            ?? trees.lastIndex { $0.images == images } ?? trees.count - 1
-        let tree = trees.remove(at: pick)
+        var pick: Int?
+        if innerCount > 0, let here = list.scroll?.content.map(ObjectIdentifier.init) {
+            var firstMine: Int?
+            for i in trees.indices where trees[i].list != nil && trees[i].views[0]!.superview.map(ObjectIdentifier.init) == here {
+                if firstMine == nil { firstMine = i }
+                if trees[i].images == images { pick = i; break }
+            }
+            if pick == nil { pick = firstMine }
+        }
+        let chosen = pick ?? trees.lastIndex { $0.images == images } ?? trees.count - 1
+        let tree = trees.remove(at: chosen)
         parked[key] = trees.isEmpty ? nil : trees
         roots.remove(ObjectIdentifier(tree.views[0]!)); parkedLayers.remove(ObjectIdentifier(tree.views[0]!.layer)); takes += 1
         if tree.list != nil { innerCount -= 1 } else { count -= 1 }
@@ -623,7 +660,8 @@ extension NodeView {
     /// and its empty text hierarchy or symbol glyph view, which the next row reuses.
     func recycle() {
         resetScrollSnap()
-        layoutHits = nil
+        if hasLayoutHits { layoutHits = nil }
+        actionSummary = nil
         ControlBars.left(self)
         trackClipboardHandlers(false)
         trackIntersections(listening: false)
@@ -645,7 +683,7 @@ extension NodeView {
             layoutColumnRules()
         }
         if let marker = proseMarker { marker.removeFromSuperlayer(); proseMarker = nil }
-        removeGroupedSeparator()
+        if extras != nil { removeGroupedSeparator() }
         if textRasterLayer != nil || textBoxLayer != nil || textRaster != nil { parkTextRaster() }
         liveText = nil
         loadGeneration += 1
@@ -653,7 +691,8 @@ extension NodeView {
         // A symbol keeps its glyph and key: the same symbol again costs no
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
-        raster = nil; imageSource = nil; hasPresenterFrame = false
+        if raster != nil { raster = nil }
+        imageSource = nil; hasPresenterFrame = false
         if symbolView == nil { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
         if let leaf = symbolView { SymbolEffectState.of(leaf).endEffect(on: leaf) }
@@ -668,9 +707,24 @@ extension NodeView {
         needsCapture = false; paintedThisTurn = false
         // A parked view keeps no bitmap: its create ops paint it again.
         if layer.contents != nil { layer.contents = nil }
+        if hasOwnBoxShadow { clearOwnBoxShadow() }
         drewFallbackText = false
-        // Nor an extension: the next node's is set for it (`setExtension`)
+        // Nor an extension, reach, or ancestor cover: the next node's is set for it (`setExtension`, `setReach`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
+        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero {
+            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero
+            extras.reach = .zero
+            extras.reachGiven = false
+            extras.cover = .zero
+            extras.laidOutOrigin = .zero
+            extras.appliedParentOrigin = .zero
+            if hadOutset, let place = grid { frame = place.drawn }
+        }
+        if bounds.origin != .zero { bounds.origin = .zero }
+        if let extras {
+            extras.scrollTerms = nil
+            extras.scrollEventQueued = false
+        }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
         if materialView != nil {
@@ -688,11 +742,14 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
         presenter?.pinnedRoom.forget(sv, node: self)
         resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
+        ScrollInsetsIOS.release(sv)
         sv.setContentOffset(.zero, animated: false)
         (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
         (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
@@ -707,7 +764,8 @@ extension NodeView {
             e.anchoredScrollTop = nil; e.retainedScrollTop = nil; e.lastScrollEvent = []
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
             e.pendingScrollTop = nil; e.pendingScrollLeft = nil
-            e.afterScrollAnimation = nil; e.lastScrollAsk = 0
+            e.lastScrollAsk = 0
+            e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }
     }
     /// Taken for `newID`: a fresh view's state, before its create ops, and
@@ -719,7 +777,9 @@ extension NodeView {
         id = newID
         incarnation = NodePool.issue()
         scrollEnd?.reset()
-        if let e = extras { e.afterScrollAnimation = nil; e.lastScrollAsk = 0 }
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
+        if let e = extras { e.lastScrollAsk = 0 }
         #if os(iOS)
         extras?.reportingPinch?.resetForRecycle()
         extras?.reportingIndirectPinch?.resetForRecycle()
@@ -729,6 +789,7 @@ extension NodeView {
         if presenter?.pressHandoff?.control === self { presenter?.pressHandoff = nil } // another node's view now
         clearPropsForRebind()
         // UIKit's setters are not free, even to the same value.
+        if extras?.disclosureHidden == true { disclosureHidden = false }
         if isHidden { isHidden = false }
         if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
         translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; if !isZeroRotationAxis { rotationAxis = Self.zeroAxis }; stopPressEase(); press = PressFeedback(); dropPressPaint()
@@ -757,7 +818,7 @@ extension NodeView {
         }
         // The last node's summary of its actions (`childrenWithActions`), which the next one's actions make again
         actionSummary = nil
-        layoutHits = nil
+        if hasLayoutHits { layoutHits = nil }
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is
         // filled by a property observer a rebind does not fire.
         if scroll != nil { presenter?.scrollers.insert(newID) }

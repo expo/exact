@@ -11,7 +11,7 @@ impl Parser {
         let name = self.str_lit("a declared family name")?;
         self.names.names.insert(span, name_span);
         if self.eat_punct("=") {
-            let source = self.str_lit("a TTF or OTF source path")?;
+            let source = self.str_lit("a TTF, OTF or WOFF2 source path")?;
             self.newline()?;
             return Ok(FontDecl {
                 name,
@@ -67,7 +67,7 @@ impl Parser {
                 false
             };
             p.expect_punct("=")?;
-            let source = p.str_lit("a TTF or OTF source path")?;
+            let source = p.str_lit("a TTF, OTF or WOFF2 source path")?;
             p.newline()?;
             Ok(FontFaceDecl {
                 weight: Some([low, high]),
@@ -124,6 +124,7 @@ impl Parser {
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
                         | Step::HoldFetch { .. }
+                        | Step::HoldSource { .. }
                         | Step::Prefer { .. }
                         | Step::PreferExtension { .. }
                 )
@@ -1004,6 +1005,17 @@ impl Parser {
                 let prefix = self.launch_str("drop stream", "a URL prefix")?;
                 Step::DropStream { prefix, span }
             }
+            // @ref LLP 1103 D5a — `hold source <name>`, `release source <name>`.
+            "hold" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("hold source")?;
+                Step::HoldSource { source, span }
+            }
+            "release" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("release source")?;
+                Step::ReleaseSource { source, span }
+            }
             "hold" => self.hold_or_release_fetch(true, span)?,
             "release" => self.hold_or_release_fetch(false, span)?,
             "answer" if self.at_ident("source") => {
@@ -1112,7 +1124,7 @@ impl Parser {
                         return self.err(
                             "syntax-expected-step",
                             format!(
-                                "`expect` reads `tree`, `text`, `state`, `sent`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, found {}",
+                                "`expect` reads `tree`, `text`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, found {}",
                                 describe(&other)
                             ),
                         )
@@ -1200,6 +1212,23 @@ impl Parser {
                             span,
                         }
                     }
+                    "name" => {
+                        let target = self.str_lit("a testId")?;
+                        self.expect_punct("==")?;
+                        let value_span = self.peek().span;
+                        let value = self.str_lit("the accessible name")?;
+                        // Match the driver's ECMAScript trim for observed names.
+                        if value.chars().all(|c| {
+                            c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}')
+                        }) {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: "`expect name` takes a non-empty name: a node with an empty accessible name always fails this step".into(),
+                                span: value_span,
+                            });
+                        }
+                        Step::ExpectName { target, value, span }
+                    }
                     "wakelock" => {
                         let held = if self.at_ident("held") {
                             true
@@ -1225,6 +1254,7 @@ impl Parser {
                     }
                     "state" => self.expect_state(span)?,
                     "sent" => self.expect_sent(span)?,
+                    "fetch" => self.expect_fetch(span)?,
                     other => {
                         // r32 t1 tried `expect value` for a field.
                         let hint = if other == "value" || other == "checked" {
@@ -1236,7 +1266,7 @@ impl Parser {
                         };
                         return self.err(
                             "syntax-expected-step",
-                            format!("`expect` reads `tree`, `text`, `state`, `sent`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
+                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
                         );
                     }
                 }

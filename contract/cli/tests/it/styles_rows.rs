@@ -1,6 +1,6 @@
 //! CSS rows beside the named styles (styles.rs): `order`, the CSS-wide
-//! keywords and `currentcolor`, and `position-area`, proven on the kernel's
-//! rows after boot. Split from styles.rs.
+//! keywords and `currentcolor`, proven on the kernel's rows after boot.
+//! Split from styles.rs.
 
 use crate::source::{boxed, NoData, Source};
 use exact_kernel::{Color, Kernel};
@@ -288,94 +288,6 @@ fn inherit_unset_and_currentcolor_are_csss() {
         field.props.str(exact_kernel::PropId::EnterKeyHint),
         Some("send")
     );
-}
-
-#[test]
-fn position_area_places_a_popover_in_the_admitted_subset_only() {
-    let popover = |value: &str| {
-        format!("component App\n  view\n    column\n      button \"Open\" popovertarget=\"p\"\n      column id=\"p\" popover=\"auto\" position-area=\"{value}\"\n        text \"x\"\n")
-    };
-    for value in [
-        "none",
-        "bottom",
-        "bottom span-right",
-        "bottom span-all",
-        "top",
-        "top span-right",
-        "top span-all",
-        "center",
-        "right span-bottom",
-        "bottom span-left",
-        "top span-left",
-        "left",
-        "right",
-        "left span-top",
-        "left span-bottom",
-        "left span-all",
-        "right span-top",
-        "right span-all",
-        "top left",
-        "top right",
-        "bottom left",
-        "bottom right",
-    ] {
-        contract::compile(&popover(value)).unwrap_or_else(|e| panic!("{value}: {e}"));
-    }
-    for value in [
-        "span-bottom right",
-        "span-all top",
-        "block-start",
-        "nonsense",
-    ] {
-        let error = contract::compile(&popover(value)).unwrap_err().to_string();
-        assert!(
-            error.contains("subset of CSS `position-area`") && error.contains("top span-all"),
-            "{value}: {error}"
-        );
-    }
-    let error = contract::compile("component App\n  view\n    column position-area=\"top\"\n")
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("on a `popover` only"), "{error}");
-}
-
-#[test]
-fn popover_flip_fallbacks_compile_in_authored_order() {
-    let source = "component App\n  view\n    column popover=\"auto\" position-area=\"bottom span-right\" position-try-fallbacks=\"flip-block, flip-inline, flip-start flip-block\"\n";
-    let plan = contract::bake(contract::compile(source).unwrap(), boxed(NoData)).unwrap();
-    let runner = Runner::boot(
-        plan,
-        boxed(NoData),
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let node = runner.kernel().node(runner.roots()[0]).unwrap();
-    assert_eq!(
-        node.style.position_try_fallbacks.css(),
-        "flip-block, flip-inline, flip-start flip-block"
-    );
-    for invalid in [
-        "flip-x",
-        "flip-block flip-block",
-        "flip-inline,",
-        "none, flip-block",
-        "--custom",
-    ] {
-        let bad = source.replace("flip-block, flip-inline, flip-start flip-block", invalid);
-        let error = contract::compile(&bad).unwrap_err().to_string();
-        assert!(
-            error.contains("flip-block, flip-inline and flip-start"),
-            "{invalid}: {error}"
-        );
-    }
-    let error = contract::compile(
-        &source.replace("popover=\"auto\" position-area=\"bottom span-right\" ", ""),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("on a `popover` only"), "{error}");
 }
 
 /// LLP 1115.000 D2: "written" is a fact each row carries, from where the
@@ -1238,19 +1150,6 @@ component App
 "#,
         ),
         (
-            "component prop substituted into top=pos",
-            r#"component App
-  view
-    column
-      Card(pos="anchor(bottom)")
-component Card
-  props
-    pos: string
-  view
-    column popover="auto" left=14 right=14 top=pos
-"#,
-        ),
-        (
             "inline run under p",
             "component App\n  view\n    column\n      p\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
         ),
@@ -1438,20 +1337,21 @@ component App
         "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\"\n",
     )
     .unwrap();
-    // Web-only manifest: no style-undrawn warning.
-    std::fs::write(
-        dir.join("app.json"),
+    // Web-only and painted manifests (Linux, Windows, Android): no style-undrawn warning.
+    for manifest in [
         r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"web":{}}}"#,
-    )
-    .unwrap();
-    let (res, warnings) = contract::compile_path_all_warned(&app, false);
-    assert!(res.is_ok(), "{:?}", res.err());
-    assert!(
-        !warnings.iter().any(|w| w.id == "style-undrawn"),
-        "{warnings:?}"
-    );
+        r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"linux":{},"windows":{},"android":{}}}"#,
+    ] {
+        std::fs::write(dir.join("app.json"), manifest).unwrap();
+        let (res, warnings) = contract::compile_path_all_warned(&app, false);
+        assert!(res.is_ok(), "{:?}", res.err());
+        assert!(
+            !warnings.iter().any(|w| w.id == "style-undrawn"),
+            "{manifest}: {warnings:?}"
+        );
+    }
     // Cross-platform manifest: emits LLP 1159.000 `style-undrawn` from schema `hosts`
-    // for ios, tvos, macos, linux, android, windows (not web).
+    // for ios, tvos, macos (not web, linux, windows, or android).
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"web":{},"ios":{},"tvos":{},"linux":{},"android":{},"macos":{},"windows":{}}}"#,
@@ -1465,11 +1365,15 @@ component App
         .collect();
     assert_eq!(host_warns.len(), 1, "{warnings:?}");
     let msg = &host_warns[0].message;
-    for host in ["ios", "tvos", "macos", "linux", "windows", "android"] {
+    for host in ["ios", "tvos", "macos"] {
         assert!(msg.contains(host), "missing {host} in {msg}");
     }
     assert!(
-        msg.contains("contract vocab top") && !msg.contains("host.web"),
+        msg.contains("contract vocab top")
+            && !msg.contains("host.web")
+            && !msg.contains("linux")
+            && !msg.contains("windows")
+            && !msg.contains("android"),
         "unexpected message: {msg}"
     );
     let _ = std::fs::remove_dir_all(&dir);

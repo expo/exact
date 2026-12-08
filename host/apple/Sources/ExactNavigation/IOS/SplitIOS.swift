@@ -30,9 +30,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     let list: UINavigationController
     /// The detail's column, N1: the routes above the root.
     let detail: UINavigationController
-    /// The detail while the stack is at its root: a controller with no words, which keeps N1's bar and with it UIKit's
-    /// sidebar button (LLP 1127 D17).
-    let empty = UIViewController()
+    /// The detail while the stack is at its root: keeps N1's bar (and with it UIKit's
+    /// sidebar button) and mounts the root route's `navigationSplit="placeholder"` box when
+    /// one is authored and the split is expanded (LLP 1127 D17).
+    let empty = SplitPlaceholderController()
     /// What UIKit shows changed: it collapsed or expanded, or showed or hid the list.
     var changed: () -> Void = {}
     var columnsWillChange: () -> Void = {}
@@ -239,6 +240,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// moves its location, and is a new detail all the same (`show`).
     var rule: StackSplit?
     var topLocation: String?
+    /// D15 properties Exact currently owns on `controller` (`SplitControlsIOS.swift`).
+    var controls = SplitControlsState()
     /// The latest requested stack, root first, reapplied when the move settles.
     private var stack: [RouteController] = []
     /// What `changed` last reported.
@@ -272,6 +275,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         self.list = list
         self.detail = detail
         super.init()
+        empty.split = self
         #if os(iOS)
         empty.view.backgroundColor = .systemBackground
         #endif
@@ -729,7 +733,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             let within = !current.isEmpty && !projected.isEmpty
                 && NavigationRules.isPushOrPop(from: current.map(ObjectIdentifier.init), to: projected.map(ObjectIdentifier.init))
             #if os(iOS)
-            let choosingResult = detail.topViewController is HeaderSearchResults && next.count > 1
+            let choosingResult = detail.topViewController is HeaderSearchResults && next.first is HeaderSearchResults && next.count > 1
             #else
             let choosingResult = false
             #endif

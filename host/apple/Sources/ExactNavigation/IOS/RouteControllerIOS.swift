@@ -9,11 +9,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     var usesPageViewport = false
     var pageScrollAxes: (x: Bool, y: Bool)?
     private(set) var contentViewport: Viewport?
-    private let keyboardInset = KeyboardInset()
-    #if os(iOS)
-    private let searchClearance = SearchClearance()
-    private(set) var searchBottomClearance: CGFloat = 0
-    #endif
     weak var bootSurface: UIView?
     var surface: UIView { bootSurface ?? view }
     var contentMount: UIView { contentViewport ?? surface }
@@ -72,23 +67,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var collapseScroll: NodeView?
     /// The physical scroller bound to UIKit; a node can replace its backend.
     var collapseScrollView: UIScrollView?
-    /// A scroller drawn through control bars at the top or the foot (LLP 1131 D2), the content scroll view there.
-    weak var bandedTop: UIScrollView?, bandedBottom: UIScrollView?
     /// Its insets were last taken with no bar shown (LLP 1130 D3), so a title's are measured afresh.
     var insetsBarless = false
-    var ridingBars: [NodeView] = []
-    func rideBars() {
-        let offset = node.convert(CGPoint(x: 0, y: surface.safeAreaInsets.top), from: surface).y
-        for bar in ridingBars where abs(bar.controlRide - offset) > 0.001 {
-            bar.controlRide = offset
-            bar.applyTransform()
-        }
-    }
-    /// The scroller that is the route's last in-flow child, which reaches
-    /// the screen's bottom edge (LLP 1116 D2).
+    /// The resting incoming top band and top bar-region distance observed for the current configuration
+    /// (`OwnerUpdateIOS.configuration`), used to filter pull-to-refresh stretching out of owner updates (LLP 1123 D9).
+    var restingIncomingTop: (config: UInt64, top: CGFloat, regionTop: CGFloat?)?
+    /// The scroller registered on the route's bottom edge (`registerEdges`, LLP 1123 rule 4).
     weak var edgeScroll: NodeView?
-    /// The bottom cover the route has with no such scroller (`reportCovers`).
-    var bottomClearance: CGFloat = 0
     /// The targets of the bar items projected from its header.
     var barPresses: [BarPress] = []
     /// The bar items last made, by node: one whose kind is unchanged is
@@ -189,9 +174,17 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         followMinimumMargins(of: node)
         let props = node.props
         let edges = Self.extendedEdges(props["navigationExtendedLayout"])
-        if edgesForExtendedLayout != edges { edgesForExtendedLayout = edges }
+        var layoutChanged = false
+        if edgesForExtendedLayout != edges { edgesForExtendedLayout = edges; layoutChanged = true }
         let opaque = props["navigationExtendsUnderOpaqueBars"] == "true"
-        if extendedLayoutIncludesOpaqueBars != opaque { extendedLayoutIncludesOpaqueBars = opaque }
+        if extendedLayoutIncludesOpaqueBars != opaque { extendedLayoutIncludesOpaqueBars = opaque; layoutChanged = true }
+        if layoutChanged, isViewLoaded {
+            // Re-run the navigation container's layout so UIKit repositions the route wrapper view
+            // between or under its bars when extended layout edges change on an open route (LLP 1123 D4)
+            navigationController?.view.setNeedsLayout()
+            view.superview?.setNeedsLayout()
+            view.setNeedsLayout()
+        }
         #if os(iOS)
         guard #available(iOS 27.1, *) else { return }
         let disabled = props["navigationVerticalBar"] == "disabled"
@@ -251,7 +244,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         SafeAreaSteps.react(self) { [weak self] in
             guard let self else { return }
             safeAreaNeedsLayout = true
-            rideBars()
             view.setNeedsLayout()
             // Synchronous layout only for Exact's own `SafeAreaSteps.stepping` writes so covers go out
             // as stepping ends (LLP 1123 D11); UIKit's own transitions (presentations, split moves,
@@ -277,9 +269,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         // Follow a tab UIKit selected with no call Exact hears (an app's own code selecting it) as its route
         // appears (`followSelection`)
         host?.followSelection(showing: self)
+        appearing = isPopDestination
         // UIKit sized its block (LLP 1123 D2); a deferred boot already published from its holder.
         host?.presenter.owners.publish()
-        appearing = isPopDestination
         // Run the edge passes that an app's selection owes it, whatever is under way, before the transition's first frame;
         // the covers follow below
         host?.runOwedScrollEdges(of: self)
@@ -301,6 +293,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     // Its route is laid out in this view's bounds (LLP 1123 D2).
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        guard !NodeView.probingScroll else { return }
         fitContentViewport()
         if safeAreaNeedsLayout {
             safeAreaNeedsLayout = false
@@ -308,17 +301,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         }
         #if os(iOS)
         if let modal = (parent?.parent as? ModalController ?? parent as? ModalController),
-           modal.usesOwnerLayout, modal.fitted != nil, !modal.layingOutMountForFit {
+           modal.fitted != nil, !modal.layingOutMountForFit {
             modal.fittedDidLayoutSubviews()
             if modal.settlingInitialFit { return }
         }
         #endif
-        // The route's covers are reported for its safe area: a side kept while they were not is read again
-        host?.presenter.releaseHeldSides()
-        host?.presenter.owners.publish()
+        host?.presenter.owners.publish(route: self)
         if scrollEdgesOwed { host?.settleScrollEdges() }
         #if os(iOS)
         if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
+        if bottomToolbar != nil, let nav = navigationController { host?.layoutToolbarBadges(in: nav) }
         search?.bindEditor()
         search?.labelScopes()
         // A fold or a width class can move where a filter the bar projects belongs (LLP 1134 and 1135, amended)
@@ -327,7 +319,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     }
 
     override func loadView() {
-        view = PresentationMount()
+        let mount = PresentationMount()
+        mount.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view = mount
         paintBackdrop()
         node.movingRoute(into: view) { view.addSubview(node) }
     }
@@ -439,100 +433,52 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             contentViewport = nil
             KeyboardDrag.bind(scroll, to: nil) // retired: no longer the route's
             host?.presenter.pinnedRoom.clearImplicit(scroll)
-            if scroll.writtenWhole {
-                ScrollInsetsIOS.release(scroll)
-                keyboardInset.reset()
-            } else {
-                keyboardInset.apply(0, to: scroll)
-            }
+            if scroll.writtenWhole { ScrollInsetsIOS.release(scroll) }
             node.movingRoute(into: view) { view.addSubview(node) }
             scroll.removeFromSuperview()
         }
         if node.superview !== contentMount { node.movingRoute(into: contentMount) { contentMount.addSubview(node) } }
         host?.presenter.regrid(node) // from the controller's view, a grid origin of its own
     }
-    #if os(iOS)
-    /// Under a search in the bar the route keeps its layout (`block(in:)`) and takes the keys as safe
-    /// area, as SwiftUI's keyboard region is: UIKit insets its edge scroller so the last rows reach
-    /// above them. A visual viewport takes them as its inset instead, without reflow. A route that
-    /// ignores the keyboard (`-exact-safe-area-ignore`) takes none, its search open or closing. Exact's
-    /// part is on the route's ledger, what an app's hatch set there staying (LLP 1123 D11).
-    private func fitSearchKeys(editor: UIView?, paired: Bool) {
-        guard let presenter = host?.presenter else { return }
-        let view = surface, ledger = ContributionsIOS.of(self)
-        let id = ContributionsIOS.Identity(node: node.id, operation: .keyboardInsets)
-        var keys: CGFloat = 0
-        if !paired, !SearchClearance.ignoresKeyboard(node),
-           contentViewport == nil || presenter.keyboardPolicy != "resizes-visual", presenter.keyboardPolicy != "overlays-content",
-           editor?.isDescendant(of: view) != true, !presentedOver, let top = presenter.keyboardTop, let window = view.window {
-            let edge = view.convert(CGPoint(x: 0, y: top), from: window).y
-            // Extend the safe area the route has without it (a row beside the tabs, and an app's own
-            // addition, included) to the keys; the keyboard and that row obstruct the same edge.
-            keys = max(0, view.bounds.maxY - edge - (view.safeAreaInsets.bottom - ledger.effect(of: id).bottom))
-        }
-        ledger.write(id, UIEdgeInsets(top: 0, left: 0, bottom: keys, right: 0))
-    }
-    #endif
 
     /// The route's room for the keys, and its page viewport's frame, extent and inset.
-    func fitContentViewport(in block: CGRect? = nil, editor: UIView?? = nil) {
+    func fitContentViewport(in block: CGRect? = nil) {
+        guard let scroll = contentViewport, let host else { return }
+        let presenter = host.presenter
         let view = surface
         var fitsPairedSearch = false
         var pairedFallbackOverlap: CGFloat = 0
         #if os(iOS)
         // The keys as the route's safe area under a search in the bar, read once the ledger's writes
         // settle, since a write's layout would read a prefix of them
-        if let host {
-            let presenter = host.presenter
-            let occupancy = host.searchOccupancy(in: view)
-            let paired = occupancy != nil && navigationController.map { host.split?.holds($0) == true } == true
-            fitsPairedSearch = paired
-            if presenter.session?.ownerLayout == true {
-                searchClearance.clear()
-                searchBottomClearance = 0
-                if paired, let occupancy, let split = host.split, view.window != nil,
-                   presenter.keyboardPolicy != "overlays-content", !SearchClearance.ignoresKeyboard(node),
-                   !presenter.hasKeyboardScroller(in: node) {
-                    let live = navigationController === split.list
-                        ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
-                        : !host.isInactiveRoute(containing: node)
-                    if live {
-                        let safeAllocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.ordinaryBand ?? view.safeAreaInsets))
-                        var residual = occupancy
-                        if node.props["keyboardAvoidance"] == "none" { residual.bar = .null; residual.band = .null }
-                        pairedFallbackOverlap = min(safeAllocation.height, max(0, residual.bottomDepth(in: safeAllocation)))
-                    }
-                }
-            } else {
-                let field = editor ?? presenter.keyboardEditor
-                SafeAreaSteps.react(self) { [weak self, weak field] in self?.fitSearchKeys(editor: field, paired: paired) }
-                if paired, let occupancy, let split = host.split {
-                    let allocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.safeAreaInsets))
-                    let live = navigationController === split.list
-                        ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
-                        : !host.isInactiveRoute(containing: node)
-                    searchBottomClearance = searchClearance.fit(node, in: view, allocation: allocation, occupancy: occupancy,
-                                                                policy: presenter.keyboardPolicy, enabled: live, fallback: contentViewport)
-                } else {
-                    searchClearance.clear()
-                    searchBottomClearance = 0
-                }
+        if let (_, search, occupancy) = host.pairedSearchOccupancy(for: self, in: view) {
+            fitsPairedSearch = true
+            // The list clears the keys while the results hide, and under `resizes-visual` while results beside it leave
+            // it in view; under `resizes-content` the kernel shortens it once the results show
+            let fallbackLive = search.results?.visible != true
+                || (presenter.keyboardPolicy == "resizes-visual" && search.results?.coversList != true)
+            if fallbackLive, presenter.keyboardPolicy != "overlays-content", !SearchClearance.ignoresKeyboard(node),
+               !presenter.hasKeyboardScroller(in: node) {
+                let safeAllocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.ordinaryBand ?? view.safeAreaInsets))
+                var residual = occupancy
+                if node.props["keyboardAvoidance"] == "none" { residual.bar = .null }
+                pairedFallbackOverlap = min(safeAllocation.height, max(0, residual.bottomDepth(in: safeAllocation)))
             }
         }
         #endif
-        guard let scroll = contentViewport, let presenter = host?.presenter else { return }
         let oldSize = scroll.bounds.size, oldContent = scroll.contentSize, oldInset = scroll.contentInset
         let allocation = block ?? presenter.owners.block(in: view)
         let frame = ExactEnv.authoredChrome ? allocation : view.bounds
         if scroll.frame != frame { scroll.frame = frame }
         scroll.scrollsX = pageScrollAxes?.x ?? true
         scroll.scrollsY = pageScrollAxes?.y ?? true
-        let extent = CGSize(width: max(node.bounds.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),
-                            height: max(node.bounds.height, node.style["overflow_y"]?.string == "visible" || node.style["overflow_y"] == nil ? node.content.height : 0))
+        let laid = node.laidOutBox, placed = node.placedFrame
+        let extent = CGSize(width: max(laid.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),
+                            height: max(laid.height, node.style["overflow_y"]?.string == "visible" || node.style["overflow_y"] == nil ? node.content.height : 0))
         // An axis the root does not scroll keeps its extent: CSS `overflow: hidden` still
         // scrolls programmatically (a fragment, `scrollIntoView`). A person's scroll
         // leaves it (`ScrollView.admitsPan`).
-        let size = CGSize(width: max(allocation.width, node.frame.minX + extent.width), height: max(allocation.height, node.frame.minY + extent.height))
+        let size = CGSize(width: max(allocation.width, placed.minX + extent.width), height: max(allocation.height, placed.minY + extent.height))
         if scroll.contentSize != size { scroll.contentSize = size }
         // Keep drawing under the keyboard while the content clears its occupied area
         var overlap = max(0, frame.maxY - allocation.maxY)
@@ -541,20 +487,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             let keys = view.convert(CGPoint(x: 0, y: top), from: window).y
             overlap = min(allocation.height, max(0, allocation.maxY - keys))
         }
-        if presenter.session?.ownerLayout == true {
-            overlap = max(overlap, pairedFallbackOverlap)
-            if overlap > 0 {
-                presenter.pinnedRoom.adoptImplicit(scroll, in: view)
-            } else if scroll.writtenWhole || presenter.keyboardTop == nil || !presenter.ownsKeyboard(in: view) {
-                presenter.pinnedRoom.clearImplicit(scroll)
-            }
-            ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: view, amount: overlap)
-        } else {
-            keyboardInset.apply(overlap, to: scroll)
+        overlap = max(overlap, pairedFallbackOverlap)
+        if overlap > 0 {
+            presenter.pinnedRoom.adoptImplicit(scroll, in: view)
+        } else if scroll.writtenWhole || presenter.keyboardTop == nil || !presenter.ownsKeyboard(in: view) {
+            presenter.pinnedRoom.clearImplicit(scroll)
         }
-        if oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
+        ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: view, amount: overlap)
+        if !scroll.scrollsItself, oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
             let offset = PixelGrid.offset(scroll.contentOffset, in: scroll)
-            if offset != scroll.contentOffset { ScrollView.writingOffset { scroll.contentOffset = offset } }
+            if !PixelGrid.same(offset, scroll.contentOffset, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = offset } }
         }
     }
 
@@ -608,8 +550,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     var held = false
     weak var lastStack: UINavigationController?
     /// The stack the router last gave the route (`NavigationHost.prepareRoutes`), which UIKit places it in when it is
-    /// written there: until then the route borrows the local insets of the route that stack shows
-    /// (`reportLocalInsets`).
+    /// written there: its title waits by that stack until then (`topSelection(for:)`).
     weak var arriving: UINavigationController?
 
     /// The route's node, left in place after a batch removed the route while
@@ -633,10 +574,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         if let scroll = contentViewport {
             KeyboardDrag.bind(scroll, to: nil)
             host?.presenter.pinnedRoom.clearImplicit(scroll)
-            if scroll.writtenWhole {
-                ScrollInsetsIOS.release(scroll)
-                keyboardInset.reset()
-            }
+            if scroll.writtenWhole { ScrollInsetsIOS.release(scroll) }
         }
     }
     private func finishRetirement() {
@@ -684,8 +622,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// An app changed the top or bottom selection, and the edge passes and covers that follow are owed
     /// (`NavigationHost.scrollEdgesChanged`)
     var scrollEdgesOwed = false
-    var nativeContentScroller: NodeView? {
-        guard let selected = contentScrollView(for: .top) else { return nil }
+    var nativeContentScroller: NodeView? { nativeScroller(for: .top) }
+
+    /// The route's node whose scroll view UIKit holds on `edge`, the route's document page's included; nil for none or
+    /// for a view outside the route.
+    func nativeScroller(for edge: NSDirectionalRectEdge) -> NodeView? {
+        guard let selected = contentScrollView(for: edge) else { return nil }
         var owner = (selected as? Viewport)?.documentNode
         var ancestor = selected.superview
         while owner == nil, let view = ancestor {
@@ -695,13 +637,11 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         return owner.flatMap { $0 === node || $0.isDescendant(of: node) ? $0 : nil }
     }
 
-    /// Exact's selection for the top edge: the scroller the title collapses with (under the owner
-    /// layout the one the route registers there, `registerEdges`), else one drawn through control bars
-    /// there (LLP 1131 D2).
-    var automaticTopScroll: UIScrollView? { collapseScrollView ?? bandedTop }
-    /// Exact's selection for the bottom edge: the scroller at the route's bottom edge (under the owner
-    /// layout the one the route registers there), else one drawn through control bars there.
-    var automaticBottomScroll: UIScrollView? { edgeScroll?.scrollView ?? bandedBottom }
+    /// Exact's selection for the top edge: the scroller the route registers there (`registerEdges`), which its title
+    /// collapses with.
+    var automaticTopScroll: UIScrollView? { collapseScrollView }
+    /// Exact's selection for the bottom edge: the scroller the route registers there.
+    var automaticBottomScroll: UIScrollView? { edgeScroll?.scrollView }
 
     /// Select Exact's scroller for an edge the app leaves automatic. UIKit
     /// makes an automatic selection by finding the scroll view itself, and it

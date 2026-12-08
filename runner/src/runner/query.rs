@@ -3,7 +3,8 @@
 
 use super::{lines, DataError, DataSource, Runner, RunnerError};
 use crate::request::Answer;
-use exact_plan::Value;
+use crate::vm::{self, Env, Frame};
+use exact_plan::{Code, Value};
 
 /// Every executor must be able to carry an argument (LLP 1027 D2).
 pub(super) fn check_arguments(name: &str, args: &[Value]) -> Result<(), RunnerError> {
@@ -45,6 +46,59 @@ pub(super) struct Churn {
 }
 
 impl<D: DataSource> Runner<D> {
+    pub(super) fn env<'a>(&'a self, params: &'a [Value], frames: &'a [Frame]) -> Env<'a> {
+        Env {
+            plan: &self.plan,
+            strings: &self.strings,
+            router: self.router.as_deref(),
+            traversal: None,
+            lists: self.links.lists,
+            format: self.links.format,
+            #[cfg(not(target_arch = "wasm32"))]
+            fold_accents: self.links.fold_accents,
+            geometry: None,
+            slots: &self.slots,
+            derives: &self.derives,
+            resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.value,
+            ),
+            params,
+            frames,
+            now_ms: self.now_ms,
+            pending_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.pending,
+            ),
+            current_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.current,
+            ),
+            failed_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.failed_args,
+            ),
+            failed_why: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.failed_why,
+            ),
+            pending_mutations: &self.pending_mut,
+            failed_mutations: &self.failed_mut,
+            store_dependent_derives: &[],
+            store_dependent_resources: (&[]).into(),
+        }
+    }
+
+    pub(super) fn eval(
+        &self,
+        code: Code,
+        params: &[Value],
+        frames: &[Frame],
+    ) -> Result<Value, RunnerError> {
+        let env = self.env(params, frames);
+        Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
+    }
+
     /// Invalid options deferred until launch, once per resource and explanation.
     pub fn bake_warnings(&self) -> &[String] {
         &self.bake_warnings
@@ -62,15 +116,19 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub(super) fn query(&mut self, i: usize, args: &[Value]) -> Result<Answer, RunnerError> {
+        self.source_fault_ask = None;
         self.resources[i].render_urls.clear();
         let row = self.resource_row(i);
         let source = self.plan.str(row.source).to_string();
         let resource = self.plan.str(row.name).to_string();
         check_arguments(&resource, args)?;
-        if let Some(answer) = self
-            .seams
-            .source_answer
-            .and_then(|f| f(&mut self.data, &source, args))
+        if let Some(answer) = (!self.is_listed_source(&source))
+            .then(|| {
+                self.seams
+                    .source_answer
+                    .and_then(|f| f(&mut self.data, &source, args))
+            })
+            .flatten()
         {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
@@ -80,9 +138,11 @@ impl<D: DataSource> Runner<D> {
         }
         // Scripted `answer source` (#2322, #2571) intercepts reserved sources too,
         // matching `contract verify` (`Oracle::platform_answer`) and web-js.
-        if let Some(super::faults::SourceFault::Answer(json)) =
-            self.faults.take_source(&source, true)
+        if let Some(super::faults::SourceFault::Answer(json)) = (!self.is_listed_source(&source))
+            .then(|| self.faults.take_source(&source, true))
+            .flatten()
         {
+            self.source_fault_ask = Some(i);
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
@@ -176,7 +236,11 @@ impl<D: DataSource> Runner<D> {
         }
         // Driver source fault or scripted answer (`fail source`, `answer source`, #2294, #2322):
         // intercepts non-reserved resources before module, declared-fetch, or app data dispatch.
-        if let Some(outcome) = self.faults.take_source(&source, false) {
+        if let Some(outcome) = (!self.is_listed_source(&source))
+            .then(|| self.faults.take_source(&source, false))
+            .flatten()
+        {
+            self.source_fault_ask = Some(i);
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
@@ -220,10 +284,7 @@ impl<D: DataSource> Runner<D> {
             self.count_churn(i, args, &resource);
         }
         self.snapshot_sockets();
-        self.sync_store_clock();
-        let answer =
-            self.data
-                .answer_for(super::Target::Resource(i), &mut self.store, &source, args);
+        let answer = self.answer_call(super::Target::Resource(i), &source, args);
         let answer = self.refuse_locked(answer);
         // What its turn sent on its module's sockets (LLP 1016.000 D7, the
         // amendment of 2026-10-18), whatever it answered.
@@ -440,6 +501,7 @@ mod tests {
             Some(DataError::DeferredAtBake {
                 message: "at bake".into(),
                 warning: false,
+                fact: false,
             }),
             None,
         ] {
@@ -451,6 +513,7 @@ mod tests {
         let mut warned = boot(Some(DataError::DeferredAtBake {
             message: why.into(),
             warning: true,
+            fact: false,
         }))
         .unwrap();
         for _ in 0..2 {
@@ -463,6 +526,7 @@ mod tests {
         warned.data.0 = Some(DataError::DeferredAtBake {
             message: "exactIdleTimeout must be an integer".into(),
             warning: true,
+            fact: false,
         });
         warned.refresh_next.push(0);
         warned.settle(false).unwrap();
@@ -502,6 +566,7 @@ mod tests {
             Some(DataError::DeferredAtBake {
                 message: "at bake".into(),
                 warning: false,
+                fact: false,
             }),
         )
         .err();

@@ -183,13 +183,16 @@ impl NodeArena {
         }
     }
 
-    /// Puts the slot in the scrollers or the boxes that can reach, or neither, as its type and
-    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`).
+    /// Puts the slot in the scrollers, boxes that can reach, and boxes that extend, as its type and
+    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`, `Kernel::extending_boxes`).
     pub(crate) fn refresh_reach_sets(&mut self, slot: u32) {
-        let (scrolls, reaches) = crate::kernel::reach_sets(self, slot);
+        let (scrolls, reaches, extends) = crate::kernel::reach_sets(self, slot);
+        let native = self.node_type(slot) == crate::NodeType::NativeView;
         for (set, member) in [
             (&mut self.reach_slots.0, scrolls),
             (&mut self.reach_slots.1, reaches),
+            (&mut self.reach_slots.2, extends),
+            (&mut self.reach_slots.3, native),
         ] {
             if member {
                 set.insert(slot);
@@ -328,8 +331,8 @@ impl NodeArena {
                     && self.props(*child).str(PropId::AccessibilityRole) == Some("tab")
                     && self
                         .props(*child)
-                        .get(PropId::AccessibilityControls)
-                        .is_some()
+                        .str(PropId::AccessibilityControls)
+                        .is_some_and(|s| !s.is_empty())
             })
     }
 
@@ -339,8 +342,8 @@ impl NodeArena {
             && self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
             && self
                 .props(slot)
-                .get(PropId::AccessibilityControls)
-                .is_some()
+                .str(PropId::AccessibilityControls)
+                .is_some_and(|s| !s.is_empty())
             && self.parent(slot).is_some_and(|parent| {
                 self.props(parent).str(PropId::AccessibilityRole) == Some("tablist")
             })
@@ -453,12 +456,17 @@ impl NodeArena {
     pub fn inherited_source(&self, slot: u32, id: StyleId) -> Option<u32> {
         let mut cur = Some(slot);
         while let Some(s) = cur {
-            if self.styles[s as usize].mask.has(id) {
+            let own = &self.styles[s as usize];
+            if own.mask.has(id)
+                && !(id == StyleId::FontSize
+                    && !own.written.has(StyleId::FontSize)
+                    && self.control_size_overrides_implied_font(s))
+            {
                 return Some(s);
             }
             if self
                 .style_starts(s)
-                .any(|start| start.mask.has(id) && !self.styles[s as usize].written.has(id))
+                .any(|start| start.mask.has(id) && !own.written.has(id))
             {
                 return None;
             }
@@ -502,7 +510,11 @@ impl NodeArena {
     /// one row read without copying a whole style.
     pub fn computed_source(&self, slot: u32, id: StyleId) -> &StyleProps {
         let original = &self.styles[slot as usize];
-        if original.mask.has(id) {
+        if original.mask.has(id)
+            && !(id == StyleId::FontSize
+                && !original.written.has(StyleId::FontSize)
+                && self.control_size_overrides_implied_font(slot))
+        {
             return original;
         }
         if id == StyleId::LineHeight {
@@ -540,7 +552,11 @@ impl NodeArena {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
-            if own.mask.has(id) {
+            if own.mask.has(id)
+                && !(id == StyleId::FontSize
+                    && !own.written.has(StyleId::FontSize)
+                    && self.control_size_overrides_implied_font(s))
+            {
                 return own;
             }
             if check_starts && !own.written.has(id) {
@@ -606,7 +622,11 @@ impl NodeArena {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
-            if own.mask.has(id) {
+            if own.mask.has(id)
+                && !(id == StyleId::FontSize
+                    && !own.written.has(StyleId::FontSize)
+                    && self.control_size_overrides_implied_font(s))
+            {
                 return None;
             }
             if self
@@ -672,9 +692,17 @@ impl NodeArena {
         rows: StyleMask,
         mut copy: impl FnMut(&'a StyleProps, StyleMask, CascadeSource),
     ) {
-        let mut pending = rows
-            .intersect(StyleMask::INHERITED)
-            .minus(self.styles[slot as usize].mask);
+        let own = &self.styles[slot as usize];
+        let own_mask = if rows.has(StyleId::FontSize)
+            && own.mask.has(StyleId::FontSize)
+            && !own.written.has(StyleId::FontSize)
+            && self.control_size_overrides_implied_font(slot)
+        {
+            own.mask.minus(StyleMask::of(StyleId::FontSize))
+        } else {
+            own.mask
+        };
+        let mut pending = rows.intersect(StyleMask::INHERITED).minus(own_mask);
         if pending.is_empty() {
             return;
         }
@@ -711,7 +739,16 @@ impl NodeArena {
                     }
                 }
             }
-            let found = pending.intersect(ancestor.mask);
+            let mask = if pending.has(StyleId::FontSize)
+                && ancestor.mask.has(StyleId::FontSize)
+                && !ancestor.written.has(StyleId::FontSize)
+                && self.control_size_overrides_implied_font(p)
+            {
+                ancestor.mask.minus(StyleMask::of(StyleId::FontSize))
+            } else {
+                ancestor.mask
+            };
+            let found = pending.intersect(mask);
             if !found.is_empty() {
                 copy(ancestor, found, CascadeSource::Row(p));
                 pending = pending.minus(found);

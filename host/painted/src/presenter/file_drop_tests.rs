@@ -9,7 +9,7 @@ fn two_files_over_an_editor_drop_once_on_its_nearest_target_in_order() {
   state enters = 0
   state leaves = 0
   action received(e: DragEvent)
-    names = e.files.join("|")
+    names = e.files.map(f => f.path).join("|")
     calls = calls + 1
   action outer(e: DragEvent)
     calls = calls + 100
@@ -944,7 +944,10 @@ fn a_drop_whose_target_was_renewed_leaves_instead() {
         .unwrap()
         .id;
     p.drag_renewed(&[zone]);
-    assert_eq!(p.drop_landed(id, &text("Fuji")), None);
+    assert!(
+        matches!(p.drop_landing(id, &text("Fuji")), Landing::Refused),
+        "the target the release chose is gone, which refuses the drop (LLP 1094.002 D6)"
+    );
     assert_eq!(
         log(&p),
         "enter -;",
@@ -1155,5 +1158,217 @@ fn an_enter_to_a_node_hidden_at_the_release_owes_no_leave_when_the_drop_fails() 
         log(&p),
         "enter inner;leave inner;",
         "the column, shown again, hears no leave of the drop"
+    );
+}
+
+#[test]
+fn dropped_files_and_folder_deliver_picked_records() {
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("exact-painted-drop-size-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let folder = dir.0.join("photos.txt");
+    std::fs::create_dir_all(&folder).unwrap();
+    let alpha = dir.0.join("alpha.txt");
+    let beta = dir.0.join("beta.png");
+    std::fs::write(&alpha, b"hello world").unwrap();
+    std::fs::write(&beta, [1u8, 2, 3, 4]).unwrap();
+
+    let mut p = booted(
+        r#"component App
+  state names = ""
+  action received(e: DragEvent)
+    names = e.files.map(f => `${f.path}|${f.name}|${f.type}|${f.size}`).join(";")
+  view
+    column width=300 height=200 drop=received
+      text names
+"#,
+    );
+    let id = p
+        .drop_released((50., 50.), KeyModifiers::default())
+        .unwrap();
+    assert!(p
+        .drop_landed(
+            id,
+            &Dropped {
+                paths: vec![alpha, beta, folder],
+                ..Dropped::default()
+            },
+        )
+        .is_some());
+
+    let Some(Event::Drop(drop)) = p.host.last_event.as_ref().map(Event::bare) else {
+        panic!("expected drop event, got {:?}", p.host.last_event);
+    };
+    assert_eq!(drop.files.len(), 3);
+    assert_eq!(
+        (
+            drop.files[0].name.as_str(),
+            drop.files[0].mime.as_str(),
+            drop.files[0].size,
+            drop.files[0].width,
+            drop.files[0].height,
+            drop.files[0].duration,
+        ),
+        ("alpha.txt", "text/plain", 11.0, None, None, None)
+    );
+    assert_eq!(
+        (
+            drop.files[1].name.as_str(),
+            drop.files[1].mime.as_str(),
+            drop.files[1].size,
+        ),
+        ("beta.png", "image/png", 4.0)
+    );
+    assert_eq!(
+        (
+            drop.files[2].name.as_str(),
+            drop.files[2].mime.as_str(),
+            drop.files[2].size,
+        ),
+        ("photos.txt", "", 0.0)
+    );
+    let expected = drop
+        .files
+        .iter()
+        .map(|f| format!("{}|{}|{}|{}", f.path, f.name, f.mime, f.size as u64))
+        .collect::<Vec<_>>()
+        .join(";");
+    assert_eq!(p.host.runner().slot("names"), Some(&Value::str(&expected)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn checked_drop_carries_worker_metadata_without_restatting_on_the_window_thread() {
+    use std::os::unix::net::UnixListener;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("exact-painted-checked-size-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let folder = dir.0.join("album.png");
+    std::fs::create_dir_all(&folder).unwrap();
+    let note = dir.0.join("note.txt");
+    let sock = dir.0.join("exact-checked-sock");
+    std::fs::write(&note, b"hello world").unwrap();
+    let _listener = UnixListener::bind(&sock).unwrap();
+
+    let note_real = std::fs::canonicalize(&note).unwrap();
+    let sock_real = std::fs::canonicalize(&sock).unwrap();
+    let folder_real = std::fs::canonicalize(&folder).unwrap();
+
+    // Non-regular entries fail on the worker before reaching the presenter or document table.
+    assert!(exact_data::documents::Checked::of(&sock_real).is_none());
+
+    // Check on the worker side, then delete `note` before the window thread delivers it:
+    // the window thread must not re-stat through a potentially stalled mount.
+    let checked_note = exact_data::documents::Checked::of(&note_real).unwrap();
+    let checked_folder = exact_data::documents::Checked::of(&folder_real).unwrap();
+    std::fs::remove_file(&note_real).unwrap();
+
+    let mut p = booted(
+        r#"component App
+  state names = ""
+  action received(e: DragEvent)
+    names = e.files.map(f => `${f.name}:${f.type}:${f.size}`).join("|")
+  view
+    column width=300 height=200 drop=received
+      text names
+"#,
+    );
+    let id = p
+        .drop_released((50., 50.), KeyModifiers::default())
+        .unwrap();
+    assert!(p
+        .drop_landed_checked(id, &Dropped::default(), vec![checked_note, checked_folder])
+        .is_some());
+
+    let Some(Event::Drop(drop)) = p.host.last_event.as_ref().map(Event::bare) else {
+        panic!("expected drop event, got {:?}", p.host.last_event);
+    };
+    assert_eq!(drop.files.len(), 2);
+    assert_eq!(
+        (
+            drop.files[0].name.as_str(),
+            drop.files[0].mime.as_str(),
+            drop.files[0].size,
+        ),
+        ("note.txt", "text/plain", 11.0)
+    );
+    assert_eq!(
+        (
+            drop.files[1].name.as_str(),
+            drop.files[1].mime.as_str(),
+            drop.files[1].size,
+        ),
+        ("album.png", "", 0.0)
+    );
+    assert_eq!(
+        p.host.runner().slot("names"),
+        Some(&Value::str("note.txt:text/plain:11|album.png::0"))
+    );
+}
+
+#[test]
+fn drop_landing_journals_omitted_vanished_and_relative_paths_alongside_survivors() {
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("exact-painted-partial-drop-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let kept = dir.0.join("kept.txt");
+    let vanished = dir.0.join("vanished.txt");
+    std::fs::write(&kept, b"hello").unwrap();
+
+    let mut p = booted(
+        r#"component App
+  state seen = ""
+  action received(e: DragEvent)
+    seen = e.files.map(f => `${f.name}:${f.size}`).join("|")
+  view
+    column width=300 height=200 drop=received
+      text seen
+"#,
+    );
+    let id = p
+        .drop_released((50., 50.), KeyModifiers::default())
+        .unwrap();
+    let dropped = Dropped {
+        paths: vec![kept, vanished.clone(), PathBuf::from("relative.txt")],
+        ..Dropped::default()
+    };
+    assert!(p.drop_landed(id, &dropped).is_some());
+    assert_eq!(
+        p.host.runner().slot("seen"),
+        Some(&Value::str("kept.txt:5"))
+    );
+    let logs: Vec<&str> = p.host.runner().journal().collect();
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("vanished.txt") && l.contains("could not be opened")),
+        "{logs:?}"
+    );
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("relative.txt") && l.contains("could not be opened")),
+        "{logs:?}"
     );
 }

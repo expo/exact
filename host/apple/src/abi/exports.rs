@@ -57,6 +57,7 @@ macro_rules! host {
             $crate::decorations::read(input, len, count)
         }
         $crate::raster_exports!();
+        $crate::panic_note_exports!();
         $crate::textflow_exports!();
         $crate::collapse_exports!();
         $crate::app_module_exports!();
@@ -64,7 +65,9 @@ macro_rules! host {
         $crate::corner_exports!();
         $crate::gradient_exports!();
         $crate::calc_exports!();
+        $crate::press_exports!();
         $crate::local_network_exports!();
+        $crate::woff2_exports!();
         thread_local! {
             static EXACT_RUNTIMES: ::std::cell::RefCell<$crate::abi::Registry<$data>> = ::std::cell::RefCell::new($crate::abi::Registry::default());
         }
@@ -77,9 +80,20 @@ macro_rules! host {
             if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
         }
         /// The app delegate initializer, including after prewarming.
+        /// `read_store`: `0` leaves the store to the boot, `1` reads the store
+        /// for the first boot when `exact_preloads_begin` began the launch at
+        /// `main`, and `2` discards any in-flight or ready early store without
+        /// marking the launch (when protected data becomes unavailable).
         #[no_mangle]
-        pub extern "C" fn exact_preloads_launched() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched_plan($plan, $new); }
+        pub extern "C" fn exact_preloads_launched(read_store: u32) {
+            if let Some(io) = EXACT_LINKS.io {
+                if read_store == 2 {
+                    $crate::launch_preloads::discard_store_early();
+                    return;
+                }
+                $crate::launch_preloads::launched_plan($plan, $new);
+                if read_store != 0 { $crate::launch_preloads::read_store_early(io.endow, $new); }
+            }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]
@@ -812,7 +826,7 @@ macro_rules! host {
         }
 
         /// The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
-        /// bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch").
+        /// bit 1 is retired (owner layout is always on), bit 2 marks person inputs (LLP 1123 D6), bit 3 enables binary wire.
         #[no_mangle]
         pub extern "C" fn exact_launch_modes(rt: u32, bits: u32) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| { b.set_launch_modes(bits); 0 }, |n| n)

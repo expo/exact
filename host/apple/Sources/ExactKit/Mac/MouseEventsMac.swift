@@ -203,7 +203,8 @@ extension Presenter {
         // A secondary click's menu is that button's; a Control-click's and a key's, the primary's.
         let sample = PointerSample(x: Double(local.x - box.minX), y: Double(local.y - box.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
-                                   clientX: Double(client.x), clientY: Double(client.y), button: click?.type == .rightMouseDown ? 2 : 0)
+                                   clientX: Double(client.x), clientY: Double(client.y),
+                                   button: click?.type == .rightMouseDown ? 2 : 0, isPrimary: false)
         return node.dispatchContextMenu(at: node.convert(windowPoint, from: nil), sample: sample,
                                         bubbled: source.map { $0 !== node } ?? false, click: click)
     }
@@ -334,18 +335,15 @@ extension NodeView {
             // The element has no view of its own: the `svg`'s view stands for it.
             if !inert, presenter?.svg?.target(id, at: local(event.locationInWindow)) == target {
                 presenter?.menus.activating(from: self, pressing: nil) {
-                    presenter?.pressHeld = KeyCodes.held(event.modifierFlags); presenter?.pressClick = event
-                    presenter?.onPress?(target); presenter?.pressHeld = ""; presenter?.pressClick = nil
+                    presenter?.dispatchPress(target, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)
                 }
             }
             return
         }
         if let run = inlinePressed?.id {
             inlinePressed = nil
-            if inlineTarget(at: local(event.locationInWindow), handler: "press")?.id == run {
-                presenter?.pressClick = event
-                _ = activateInline(run)
-                presenter?.pressClick = nil
+            if inlineTarget(at: local(event.locationInWindow), handler: "press")?.id == run, canActivateInline(run) {
+                presenter?.menus.activating(from: self, pressing: nil, inline: run) { presenter?.press(run, click: event, input: $0) }
             }
             return
         }
@@ -356,7 +354,7 @@ extension NodeView {
         if pressInside(event.locationInWindow) {
             let canvas = inputCanvas, ownerWindow = window
             presenter?.menus.activating(from: presenter?.mouseChain.pressSource ?? self, pressing: self) {
-                presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event)
+                presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)
             }
             finishPress(canvas: canvas, window: ownerWindow, pointer: true)
         }
@@ -374,7 +372,7 @@ extension NodeView {
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
-        if action { presenter.mouseEvent(id, 10, sample.line) }
+        if action { presenter.mouseEvent(id, 10, sample.line(primary: false)) }
         // In the browser this ancestor's popover opens behind the modal, inert.
         if menu, !inert { presenter.menus.context(self, at: point, click: click) }
         return action || menu
@@ -467,7 +465,7 @@ extension NodeView {
         let local = self.local(point), client = presenter.client(point)
         let sample = PointerSample(x: Double(local.x - first.minX), y: Double(local.y - first.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         return dispatchInlineContextMenu(target, at: convert(point, from: nil), sample: sample)
     }
 
@@ -491,7 +489,7 @@ extension NodeView {
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
-        if run.handlers.contains("contextmenu") { presenter.mouseEvent(run.id, 10, sample.line) }
+        if run.handlers.contains("contextmenu") { presenter.mouseEvent(run.id, 10, sample.line(primary: false)) }
         if run.props["contextPopover"]?.isEmpty == false { presenter.menus.context(self, at: point, run: run.id, click: click) }
         return true
     }
@@ -567,20 +565,31 @@ extension NodeView {
         return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(dx),\(dy),0,\(KeyCodes.held(held))"
     }
 
-    /// A node that hears `drop`, `dragenter` or `dragleave` is a destination
-    /// for files, text and links dragged over it (FileDragMac.swift), unless
-    /// a scroller's clip view that is a destination holds it, which is then
-    /// the drag's one destination there (LLP 1094.000 D15); one that no
-    /// longer does gives them back to whatever is under it.
-    func syncDropTypes() {
+    /// A node that hears `drop`, `dragenter`, `dragover` or `dragleave`, or
+    /// declares `springload`, is a destination for the presenter's drag types
+    /// (FileDragMac.swift, LLP 1094.002 D4, D5), unless a scroller's clip view
+    /// that is a destination holds it, which is then the drag's one
+    /// destination there (LLP 1094.000 D15); one that no longer does gives
+    /// them back to whatever is under it.
+    func syncDropTypes(types: [NSPasteboard.PasteboardType]? = nil) {
         let clipped = (enclosingScrollView?.contentView as? DropClipView)?.isDestination == true
-        if !handlers.isDisjoint(with: FileDrag.events), !clipped { registerForDraggedTypes(FileDrag.types) } else { unregisterDraggedTypes() }
+        let wants = !handlers.isDisjoint(with: FileDrag.events) || props["springload"] != nil
+        let wanted = types ?? (presenter?.registeredDragTypes.isEmpty == false ? presenter!.registeredDragTypes : FileDrag.baseTypes)
+        if wants, !clipped {
+            if registeredDraggedTypes != wanted { registerForDraggedTypes(wanted) }
+        } else if !registeredDraggedTypes.isEmpty {
+            unregisterDraggedTypes()
+        }
     }
 
     package override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { held ? [] : FileDrag.moved(self, sender) ?? [] }
     package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
     package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
-    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.perform(self, sender) ?? false }
+    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let result = FileDrag.perform(self, sender) { return result }
+        FileDrag.unclaimedDrop(sender)
+        return false
+    }
     package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended(sender) }
 
     /// The innermost node from `view` up that hears `drop`: what a drag
@@ -589,28 +598,35 @@ extension NodeView {
         var next: NSView? = view
         while let view = next {
             let node = view as? NodeView
-            if let node, node.handlers.contains("drop"), !node.formDisabled, !node.inert { return node }
+            if let node, node.handlers.contains("drop"), !node.disabled, !node.inert { return node }
             next = FileDrag.parent(of: view, node: node)
         }
         return nil
     }
 
-    /// What a drag drops (LLP 1094.001 D1): its files and folders, of any
-    /// type, each minted for this session, its plain text and its link,
-    /// delivered with the `DragEvent`'s point line (`dragLine`, taken as it
-    /// dropped) and the line `[files, text, url]`. A promised file's copy is
-    /// minted, never kept. False, and nothing heard, when nothing it carried
-    /// arrived.
-    func drop(_ urls: [URL], text: String = "", url: String = "", line: String) -> Bool {
-        guard let presenter, let session = presenter.session else { return false }
-        let staged = FileDrag.stagingRoot.standardizedFileURL.path + "/"
-        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !$0.standardizedFileURL.path.hasPrefix(staged) },
-                                         keep: { session.keepDocument($0, noting: true) }, mint: session.mintDocument)
+    /// What a drag drops (LLP 1094.001 D1, LLP 1094.002 D1, D7): its admitted
+    /// files and folders, each kept or minted for this session, its plain
+    /// text, its link, its canonical `types` and its decoded custom `items`,
+    /// delivered after the point line `line` as
+    /// `[files, text, url, types, items]` (kind 38). `settled` hears once
+    /// whether the action heard it: false when nothing admitted arrived or the
+    /// runner refused it (`Presenter.drop`).
+    func drop(
+        _ urls: [URL],
+        text: String = "",
+        url: String = "",
+        types: [String] = [],
+        items: [DragAccept.DecodedCustomItem] = [],
+        line: String,
+        settled: @escaping (Bool) -> Void
+    ) {
+        guard let presenter, let session = presenter.session else { return settled(false) }
+        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
+                                         keep: { session.keepDocument($0, noting: true) }, mint: { session.mintHanded($0, "drop") })
         if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
-        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: [docs, text, url]) else { return false }
-        presenter.mouseEvent(id, 38, line + "\n" + String(decoding: data, as: UTF8.self))
-        return true
+        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
+              let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return settled(false) }
+        presenter.drop(id, line + "\n" + json, settled: settled)
     }
 
     /// The handles of dropped `urls`. A file of a type the manifest declares
@@ -627,6 +643,24 @@ extension NodeView {
     package func dragLine(_ windowPoint: NSPoint, held: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> String {
         let point = local(windowPoint), box = contentBox(), client = presenter?.client(windowPoint) ?? windowPoint
         return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(Double(client.x)),\(Double(client.y)),\(KeyCodes.held(held))"
+    }
+}
+
+extension NodeView: NSSpringLoadingDestination {
+    package func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        held ? [] : SpringLoadMac.entered(self, draggingInfo)
+    }
+    package func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        held ? [] : SpringLoadMac.updated(self, draggingInfo)
+    }
+    package func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.highlightChanged(draggingInfo)
+    }
+    package func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.activated(activated, draggingInfo)
+    }
+    package func springLoadingExited(_ draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.exited(draggingInfo)
     }
 }
 

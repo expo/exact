@@ -495,7 +495,7 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
                     args.iter().for_each(|a| expr(a, out));
                     stmts(body, out);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
                 Stmt::If {
                     cond,
                     then,
@@ -526,7 +526,7 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
     }
     let mut out = BTreeSet::new();
     nodes(&c.view, &mut out);
-    for b in c.states.iter().chain(&c.provides) {
+    for b in c.states.iter().chain(&c.provides).chain(&c.exposes) {
         expr(&b.expr, &mut out);
     }
     for a in &c.actions {
@@ -543,7 +543,11 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
         }
     }
     for t in &c.tasks {
-        t.gate.iter().chain(&t.key).for_each(|e| expr(e, &mut out));
+        t.gate
+            .iter()
+            .chain(&t.key)
+            .chain(std::iter::once(&t.timer.0))
+            .for_each(|e| expr(e, &mut out));
     }
     out
 }

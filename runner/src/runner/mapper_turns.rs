@@ -44,6 +44,9 @@ struct Behind {
     out: Option<(u64, bool)>,
     /// The mapper request's fetch, distinct from the stream's.
     fetch: Option<u64>,
+    /// The call the turn's request belongs to: the one that asked for the
+    /// turn, though a newer call has since kept the stream.
+    call: Option<u64>,
     continuation: Option<u64>,
     held: VecDeque<Outcome>,
     /// The messages held, a batch counting each of its own, and their bytes.
@@ -124,9 +127,7 @@ impl<D: DataSource> Runner<D> {
     fn turn_stream(&self, ticket: u64) -> Option<u64> {
         let (stream, _) = (self.mapper_turns.by_stream.iter())
             .find(|(_, b)| b.out.is_some_and(|(t, _)| t == ticket))?;
-        (self.pending.iter())
-            .any(|p| p.ticket == *stream)
-            .then_some(*stream)
+        (!self.is_superseded(*stream) && self.pending.contains_ticket(*stream)).then_some(*stream)
     }
 
     /// Whether `ticket` is a turn request of a stream still open.
@@ -139,7 +140,9 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn mapper_turn_tickets(&self) -> Vec<(String, u64)> {
         (self.mapper_turns.by_stream.iter())
             .filter_map(|(stream, b)| {
-                let p = self.pending.iter().find(|p| p.ticket == *stream)?;
+                let p = (!self.is_superseded(*stream))
+                    .then(|| self.pending.get(*stream))
+                    .flatten()?;
                 Some((self.target_name(p.target), b.out?.0))
             })
             .collect()
@@ -157,8 +160,9 @@ impl<D: DataSource> Runner<D> {
 
     fn send_turn(&mut self, stream: u64, mut request: Request, held: bool) {
         // The turn is the stream's: its request carries the stream's origin.
+        request.mutation_ticket = None;
         request.reach = self.reach_of(self.ticket_cause(stream));
-        let Some(p) = self.pending.iter().find(|p| p.ticket == stream) else {
+        let Some(p) = self.pending.get(stream) else {
             return;
         };
         let target = p.target;
@@ -171,6 +175,7 @@ impl<D: DataSource> Runner<D> {
         behind.target = Some(target);
         behind.completion = None;
         behind.fetch = request.fetch;
+        behind.call = if held { None } else { request.call.0 };
         behind.continuation = if held { None } else { request.continuation };
         self.requests.push(RequestOut {
             completion: None,
@@ -195,7 +200,9 @@ impl<D: DataSource> Runner<D> {
         // landing is dropped as any let-go request's reply is.
         if !self.mapper_turns.by_stream.is_empty() {
             let pending = &self.pending;
-            (self.mapper_turns.by_stream).retain(|s, _| pending.iter().any(|p| p.ticket == *s));
+            let announced = &self.announced;
+            (self.mapper_turns.by_stream)
+                .retain(|s, _| !announced.is_superseded(*s) && pending.contains_ticket(*s));
         }
         if let Some(stream) = self.turn_stream(ticket) {
             return Break(self.turn_landed(stream, outcome));
@@ -221,8 +228,7 @@ impl<D: DataSource> Runner<D> {
         outcome: Outcome,
     ) -> ControlFlow<Result<Option<CommitReceipt>, RunnerError>, Outcome> {
         self.mapper_turns.by_stream.remove(&ticket);
-        let Some(target) = (self.pending.iter().find(|p| p.ticket == ticket)).map(|p| p.target)
-        else {
+        let Some(target) = self.pending.get(ticket).map(|p| p.target) else {
             return Continue(outcome);
         };
         let why = Failure::error(message);
@@ -256,15 +262,16 @@ impl<D: DataSource> Runner<D> {
         let (_, held) = behind.out.take().expect("found by turn_stream");
         behind.completion = None;
         let fetch = behind.fetch.take();
+        let call = behind.call.take();
         let result = if !held {
-            self.run_turn(stream, fetch, outcome)
+            self.run_turn(stream, fetch, call, outcome)
         } else if let Some(next) = behind.next() {
             self.fulfill_now(stream, next, None)
         } else {
             Ok(None)
         };
         // The next held outcome goes back out once no turn is.
-        let open = self.pending.iter().any(|p| p.ticket == stream);
+        let open = self.pending.contains_ticket(stream);
         if let Some(b) = self.mapper_turns.by_stream.get(&stream) {
             if !open || b.out.is_none() && b.held.is_empty() {
                 self.mapper_turns.by_stream.remove(&stream);
@@ -286,14 +293,18 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         stream: u64,
         fetch: Option<u64>,
+        call: Option<u64>,
         outcome: Outcome,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
-        let pos =
-            (self.pending.iter().position(|p| p.ticket == stream)).expect("found by turn_stream");
-        let mut p = self.pending[pos].clone();
+        let mut p = self
+            .pending
+            .get(stream)
+            .expect("found by turn_stream")
+            .clone();
         p.fetch = fetch;
+        p.call = call;
         let target = p.target;
         let what = super::lines::fulfilling(stream, &self.target_name(target), "mapper turn");
         let cause = self.ticket_cause(stream);

@@ -29,11 +29,14 @@ extension NodeView {
                 t.insert(.button); t.remove(.link); t.remove(.selected)
                 accessibilityTraits = t
                 setAccessibilityToggle(nil)
-                if #available(iOS 18, tvOS 18, *) {
-                    if (a11yDirty & A11yDirty.expanded) != 0 { accessibilityExpandedStatus = .unsupported }
-                }
             } else if kind == "image" {
                 updateImageAccessibility()
+            }
+            if #available(iOS 18, tvOS 18, *) {
+                if (a11yDirty & A11yDirty.expanded) != 0 {
+                    accessibilityExpandedStatus = .unsupported
+                    a11yDirty &= ~A11yDirty.expanded
+                }
             }
             if kind == "image", imageSource != nil {
                 loadGeneration += 1; presenter?.session?.rasters?.cancel(id)
@@ -41,14 +44,14 @@ extension NodeView {
             }
             if kind == "iframe" || kind == "native" { updateEmbedded() }
             video?.update()
-            setNeedsDisplay()
+            if !boxLayerDisplayed || drawsPaint || kind == "image" || firstDraw != nil { setNeedsDisplay() }
             return
         }
         var popoverTouched = false, fixedHiddenTouched = false, fixedHostTouched = false
         var listMarkerTouched = false, paragraphPropTouched = false, declaredParentTouched = false
         var textGeomTouched = false, groupedSepTouched = false, symbolTouched = false
         var inertTouched = false, kbDismissTouched = false, materialTouched = false
-        var boxExtCleared = false, boxExtendEdgesCleared = false
+        var boxExtCleared = false
         for k in clear {
             switch k {
             case "action": cancelSurfaceControls()
@@ -60,7 +63,6 @@ extension NodeView {
             case "listMarker": listMarkerTouched = true
             case "declaredParent": declaredParentTouched = true
             case "boxExtension": boxExtCleared = true
-            case "boxExtendEdges": boxExtendEdgesCleared = true
             case "textOffset", "textLeft", "textWidth": textGeomTouched = true
             case "groupedSeparator": groupedSepTouched = true
             case "symbolEffectValue", "symbolColorWritten", "symbolFillRule", "symbolAsset": symbolTouched = true
@@ -109,10 +111,6 @@ extension NodeView {
             setExtension(UIEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1]))
         } else if boxExtCleared {
             setExtension(.zero)
-        }
-        if set["boxExtendEdges"] != nil { Self.namesExtension.add(self) } else if boxExtendEdgesCleared {
-            Self.namesExtension.remove(self)
-            if storedProps["boxExtension"] == nil { setExtension(.zero) }
         }
         let nativeList = kind == "list" && next["listStyle"] != nil
         if groupedOwner != nativeList { groupedOwner = nativeList; syncScroll() }
@@ -171,13 +169,6 @@ extension NodeView {
             accessibilityTraits = t
             setAccessibilityToggle(pressedState)
             if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
-            if #available(iOS 18, tvOS 18, *) {
-                let expanded = storedProps["accessibilityExpanded"]
-                if expanded != nil || (a11yDirty & A11yDirty.expanded) != 0 {
-                    if expanded != nil { a11yDirty |= A11yDirty.expanded }
-                    accessibilityExpandedStatus = expanded.map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
-                }
-            }
         } else if rangeRole != nil {
             if !heldAccessibilityElement { isAccessibilityElement = true }
             if heldAccessibilityTraits.contains(.image) {
@@ -186,6 +177,13 @@ extension NodeView {
             accessibilityValue = rangeValueText
         } else if kind == "image" || storedProps["accessibilityRole"] == "img" {
             updateImageAccessibility()
+        }
+        if #available(iOS 18, tvOS 18, *) {
+            let expanded = storedProps["accessibilityExpanded"]
+            if expanded != nil || (a11yDirty & A11yDirty.expanded) != 0 {
+                if expanded != nil { a11yDirty |= A11yDirty.expanded } else { a11yDirty &= ~A11yDirty.expanded }
+                accessibilityExpandedStatus = expanded.map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
+            }
         }
         let adj = adjustsRange && !actsAsButton
         if (a11yDirty & A11yDirty.traits) != 0 || adj {
@@ -200,8 +198,13 @@ extension NodeView {
         }
         if kind == "iframe" || kind == "native" || web != nil { updateEmbedded() }
         video?.update()
-        let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
-        if !wordsOnly || !canRasterText { setNeedsDisplay() }
+        let boxPropTouched = boxExtCleared || listMarkerTouched || groupedSepTouched || materialTouched
+            || set["boxExtension"] != nil
+            || (kind == "control" && (storedProps["type"] == "progress" || set["type"] != nil || set["value"] != nil || clear.contains("value")))
+        if !boxLayerDisplayed || drawsPaint || kind == "image" || boxPropTouched || hasContentTransition || firstDraw != nil {
+            let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
+            if !wordsOnly || !canRasterText { setNeedsDisplay() }
+        }
     }
 }
 #endif

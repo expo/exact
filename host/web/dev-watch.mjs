@@ -3,17 +3,17 @@ import { resolve } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 
 import { readBuilds } from '../../scripts/app.mjs';
+import { stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 
-/** The receipts a dev loop admits native clients by. A resident loop (host/web-js
- * `--serve-as`) bakes into its own EXACT_BAKE_OUTPUT, while `exact mac` / `exact ios`
- * write to the app's usual folder, so its native receipts come from both, its own first. */
+/** The receipts a dev loop admits native clients by. A dev loop bakes the web into
+ * its own EXACT_BAKE_OUTPUT, and every native build, `dev`'s launches included
+ * (dev-keys.mjs), writes to the app's usual folder, so the web receipt comes from the
+ * first and the native ones from the second. */
 export function readDevBuilds(app, env = process.env) {
-  const own = readBuilds(app, env);
-  if (!env.EXACT_BAKE_OUTPUT) return own;
+  if (!env.EXACT_BAKE_OUTPUT) return readBuilds(app, env);
   const { EXACT_BAKE_OUTPUT, ...usual } = env;
-  const key = (r) => `${r.compat.inputs.platform}/${r.compat.target}`;
-  const seen = new Set(own.map(key));
-  return [...own, ...readBuilds(app, usual).filter((r) => r.compat.inputs.platform !== 'web' && !seen.has(key(r)))];
+  const web = (r) => r.compat.inputs.platform === 'web';
+  return [...readBuilds(app, env).filter(web), ...readBuilds(app, usual).filter((r) => !web(r))];
 }
 // Resource inventories include empty directories, hidden entries and links;
 // compiler directory filters would omit some of these binary inputs.
@@ -48,7 +48,7 @@ export function cacheBuildInputs(validate) {
   return {
     pending(build) {
       const key = build.compat.target + '/' + build.compat.id;
-      const identity = JSON.stringify([build.binary, build.settings, build.optionalInputs]);
+      const identity = stringifyExactJson([build.binary, build.settings, build.optionalInputs]);
       let record = records.get(key);
       if (record?.identity !== identity) {
         const resources = nativeResourceInputs(build);

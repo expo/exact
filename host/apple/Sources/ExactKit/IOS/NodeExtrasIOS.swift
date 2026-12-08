@@ -37,10 +37,14 @@ struct AimedGradient {
 /// bytes, a 2.5 KB block); the raster's fields fit in the same block.
 final class TextSpecs {
     var rasterKey: TextRasterKey?
+    /// The `TextEngine.namespace` that `rasterKey` was requested or painted in.
+    var rasterNamespace: Int?
     var rasterSpec: Spec?
     var cached: Spec? { didSet { headroom = nil; cachedHash = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
     var cachedHash: Int?
     var cachedKey: TextSpecKey?
+    /// Plain-text `Spec` template kept across words-only updates (e.g. recycled rows with identical style).
+    var specTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)?
     var needsTint: Bool?
     var headroom: Float?
     var raster: TextInk?
@@ -53,12 +57,15 @@ final class TextSpecs {
     /// and, while they sit in the view with no box, the box's place and size
     /// they were last placed for (`NodeView.placeTextRaster`).
     var inkFrame = CGRect.zero, placedAt = CGPoint.zero, placedSize = CGSize.zero
+    var hasNumeralRoll = false, hasStoredTextHeadroom = false
     /// What the shown pixels answer for in the paragraph's box, whether they
     /// are a band of it, the ink they were painted from (`TextRasterImage.ink`)
     /// and the room they serve (`TextRasterKey.room`).
     var rasterCovered = CGRect.null, rasterBand = false, rasterInk = (ink: CGRect.null, shadows: CGRect.null), rasterRoom = CGRect.null
     /// The size the displayed pixels were painted for, while `rasterKey` can name a pending paint.
     var paintedSize = CGSize.zero
+    /// The `TextEngine.namespace` the displayed pixels were painted in (`textRasterCovers`).
+    var paintedNamespace: Int?
     /// The kept bitmap encloses the rasterizer's ink and baked shadows, rounded
     /// out to whole pixels. A Core Animation shadow can extend past that bitmap.
     var rasterReach: CGRect {
@@ -71,7 +78,7 @@ final class TextSpecs {
     var rasterFrame = CGRect.zero
     var rasterScale: CGFloat = 1
     var flowShapes: [TextFlowShape] = []
-    var layout: (width: CGFloat, paragraph: Paragraph)?
+    var layout: (width: CGFloat, namespace: Int, paragraph: Paragraph)?
     /// Which way a tall paragraph's port travels, for its band ahead (`TextRasterizer.key`).
     var bandTravel = PortTravel()
 }
@@ -112,6 +119,8 @@ final class NodePaintExtras {
     var aimedGradient: AimedGradient?
     /// `box-shadow` and the clip it casts outside (`BoxShadow.swift`).
     var shadowCaster: ShadowCaster?
+    /// Whether `NodeView.layer` itself casts a lone outer `box-shadow` (`BoxShadow.swift`).
+    var hasOwnBoxShadow = false
     /// Inset `box-shadow`s (LLP 1077 D4).
     var insetCaster: InsetShadowCaster?
     /// Whether this node owns an attached SVG scene root (`SvgLink.rootName`).
@@ -173,10 +182,13 @@ final class NodeExtras {
     var reorderPress: UILongPressGestureRecognizer?
     var reorderHold: AnyObject?
     var reorderOrigin: CGPoint = .zero
+    /// Whether the contact `reorderPan` receives is a pointer's (a mouse or a trackpad), which touch-action does not govern.
+    var reorderByPointer = false
     var transformRecognizer: UIPanGestureRecognizer?
     var transformHold: DragInput?
     var transformContact: TransformPinchContact?
     weak var passingTouch: UITouch?
+    weak var passingEvent: UIEvent?
     var swipeOrigin: Double = 0
     var contextRecognizer: UILongPressGestureRecognizer?
     var doubleRecognizer: UITapGestureRecognizer?
@@ -247,6 +259,7 @@ final class NodeExtras {
     var storedAccessibilityLabel: String?
     var storedAccessibilityIdentifier: String?
     var placementHidden = false
+    var disclosureHidden = false
     var materialView: UIVisualEffectView?
     /// While a pull-down's menu has this invoker (`MenuButton`), its fill is
     /// painted here, which UIKit's stand-in draws, instead of on its layer.
@@ -266,8 +279,8 @@ final class NodeExtras {
     var pendingZoom: Double?
     var pendingScrollTransfer = false
     var afterScrollAnimation: (() -> CGPoint?)?
+    var afterScrollToken: UInt64 = 0
     var lastScrollAsk: UInt64 = 0
-    package var controlRide: CGFloat = 0
     /// A scroller under a route's bar (LLP 1075.003 Stage 3): the inset where
     /// `scrollTop` 0 lays its content out, with a large title open, as it last
     /// rested at its top; 0 for every other scroller.
@@ -277,17 +290,18 @@ final class NodeExtras {
     weak var nativeScrollDelegate: (any UIScrollViewDelegate)?
     /// Content room implemented as native insets, not a smaller CSS viewport.
     var nativeScrollContentInsets = UIEdgeInsets.zero
-    /// The status bar's and the home indicator's bands its scroll view
-    /// reaches into past its box, inset by as much (LLP 1130 D3).
-    var pageBand = UIEdgeInsets.zero
-    /// The part of the band its scroll view's `contentInset` holds (LLP 1131 D2).
-    package var bandInset = UIEdgeInsets.zero
     /// How far D13's reach outsets its scroll view past its box on each edge, as the kernel's
-    /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it. Until the kernel
-    /// gives one, the side reach the host gives it (`setSideReach`), whose insets are `sideInset`.
+    /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it.
     var reach = UIEdgeInsets.zero
-    /// Whether the kernel has given its reach (`setReach`), zero included: until then a grouped list reaches by its own
-    /// rule (`GroupedListView.sideReach`).
+    /// Extra outsets beyond `laidOutBox` covered so UIKit propagates safe-area insets into reached
+    /// descendants or its own reached scroll view (LLP 1123 D13).
+    var cover = UIEdgeInsets.zero
+    /// Origin of `laidOutBox` inside `bounds` while reach or ancestor cover extends `frame` past
+    /// the laid-out box, keeping `bounds.origin` at `.zero` for native UIKit safe-area propagation.
+    var laidOutOrigin = CGPoint.zero
+    /// The `parentLaidOutOrigin` last applied to `frame` (`BoxReachIOS.swift`).
+    var appliedParentOrigin = CGPoint.zero
+    /// Whether the kernel has given its reach (`setReach`), zero included.
     var reachGiven = false
     /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
     var scrollTerms: ScrollTerms?
@@ -296,9 +310,6 @@ final class NodeExtras {
     /// Room below its content while a revealed field at its end rests above content pinned over it (`PinnedRoom`), which
     /// D14's writer holds on the bottom edge (LLP 1116.008 D8).
     var pinnedRoom: CGFloat = 0
-    /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
-    /// it is placed above, and UIKit's edge effect.
-    weak var bandOver: NodeView?
     var navigationPaint = NavigationPaintRole.sibling
     var edgeInteraction: AnyObject?
     var scrollportHolder: ScrollportHolder?
@@ -329,12 +340,50 @@ extension NodeView {
         let made = TextSpecs(); specs = made
         return made
     }
+    var textRasterNamespace: Int? { get { specs?.rasterNamespace } set { if newValue != nil || specs != nil { textMore.rasterNamespace = newValue } } }
     /// The words and style `textRaster` paints, which the paragraph's may
     /// have left behind since (`invalidateText` keeps the old pixels up).
     var textRasterSpec: Spec? { get { specs?.rasterSpec } set { if newValue != nil || specs != nil { textMore.rasterSpec = newValue } } }
     var cachedTextSpec: Spec? { get { specs?.cached } set { if newValue != nil || specs != nil { textMore.cached = newValue } } }
     var cachedTextSpecKey: TextSpecKey? { get { specs?.cachedKey } set { if newValue != nil || specs != nil { textMore.cachedKey = newValue } } }
+    var cachedSpecTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)? {
+        get { specs?.specTemplate }
+        set { if newValue != nil || specs != nil { textMore.specTemplate = newValue } }
+    }
     var cachedNeedsTint: Bool? { get { specs?.needsTint } set { if newValue != nil || specs != nil { textMore.needsTint = newValue } } }
+    /// Fast path when `applyStyle` receives an unchanged `NodeStyle` on a recycled or updated view.
+    func skipUnchangedStyle(_ s: NodeStyle) -> Bool {
+        guard styleApplied, style == s, !hasBoxFilter, materialView == nil, vibrancyView == nil, scroll == nil,
+              s["filter"] == nil, s["backdrop_filter"] == nil, s["mask_image"] == nil, s["clip_path"] == nil,
+              s["background_image"] == nil, superview !== presenter?.root else { return false }
+        if s["display"]?.string == "none" || s["visibility"]?.string == "hidden" { isHidden = hostHidden }
+        if kind == "image" || symbolView != nil { updateSymbol() }
+        if textArea != nil { styleTextArea() }; if field != nil { applyFieldStyle() }
+        if !boxLayerDisplayed || drawsPaint || (kind == "image" && symbolView == nil) || firstDraw != nil { setNeedsDisplay() }
+        return true
+    }
+    /// Whether resizing this view's bounds requires `NodeLayer.display()` instead of plain `CALayer` / `boxBorder` sizing.
+    func handleBoundsResize(from oldSize: CGSize) {
+        guard oldSize != bounds.size else { return }
+        let clampedRadius = layer.cornerRadius > 0
+            && (min(oldSize.width, oldSize.height) < layer.cornerRadius * 2 + 1 || min(bounds.width, bounds.height) < layer.cornerRadius * 2 + 1)
+        if !boxLayerDisplayed || boxResizeDisplay || drawsPaint || kind == "image" || scroll != nil || clampedRadius || firstDraw != nil {
+            setNeedsDisplay()
+            return
+        }
+        if let b = boxBorder, !(b is CAShapeLayer) {
+            let box = ownBox
+            if b.frame != box {
+                if Presenter.animationMayBeOpen {
+                    b.frame = box
+                } else {
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    b.frame = box
+                    CATransaction.commit()
+                }
+            }
+        }
+    }
     var cachedTextHeadroom: Float? { get { specs?.headroom } set { if newValue != nil || specs != nil { textMore.headroom = newValue } } }
     var textRaster: TextInk? { get { specs?.raster } set { if newValue != nil || specs != nil { textMore.raster = newValue } } }
     var textRasterLayer: CALayer? { get { specs?.rasterLayer } set { if newValue != nil || specs != nil { textMore.rasterLayer = newValue } } }
@@ -342,7 +391,7 @@ extension NodeView {
     var textRasterFrame: CGRect { get { specs?.rasterFrame ?? .zero } set { if newValue != .zero || specs != nil { textMore.rasterFrame = newValue } } }
     var textRasterScale: CGFloat { get { specs?.rasterScale ?? 1 } set { if newValue != 1 || specs != nil { textMore.rasterScale = newValue } } }
     var flowShapes: [TextFlowShape] { get { specs?.flowShapes ?? [] } set { if !newValue.isEmpty || specs != nil { textMore.flowShapes = newValue } } }
-    var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)? { get { specs?.layout } set { if newValue != nil || specs != nil { textMore.layout = newValue } } }
+    var cachedTextLayout: (width: CGFloat, namespace: Int, paragraph: Paragraph)? { get { specs?.layout } set { if newValue != nil || specs != nil { textMore.layout = newValue } } }
 
     var asideMade: NodeAside {
         if let aside { return aside }
@@ -416,6 +465,7 @@ extension NodeView {
     var boxPattern: (any GradientPatterning)? { get { paintExtras?.boxPattern } set { if newValue != nil || paintExtras != nil { paintMore.boxPattern = newValue } } }
     var aimedGradient: AimedGradient? { get { paintExtras?.aimedGradient } set { if newValue != nil || paintExtras != nil { paintMore.aimedGradient = newValue } } }
     var shadowCaster: ShadowCaster? { get { paintExtras?.shadowCaster } set { if newValue != nil || paintExtras != nil { paintMore.shadowCaster = newValue } } }
+    package var hasOwnBoxShadow: Bool { get { paintExtras?.hasOwnBoxShadow ?? false } set { if newValue || paintExtras != nil { paintMore.hasOwnBoxShadow = newValue } } }
     var insetCaster: InsetShadowCaster? { get { paintExtras?.insetCaster } set { if newValue != nil || paintExtras != nil { paintMore.insetCaster = newValue } } }
     package var hasSvgScene: Bool { get { paintExtras?.hasSvgScene ?? false } set { if newValue || paintExtras != nil { paintMore.hasSvgScene = newValue } } }
     package var clipBox: PlainView? { get { extras?.clipBox } set { if newValue != nil || extras != nil { more.clipBox = newValue } } }
@@ -441,10 +491,12 @@ extension NodeView {
     package var reorderPress: UILongPressGestureRecognizer? { get { extras?.reorderPress } set { if newValue != nil || extras != nil { more.reorderPress = newValue } } }
     package var reorderHold: AnyObject? { get { extras?.reorderHold } set { if newValue != nil || extras != nil { more.reorderHold = newValue } } }
     package var reorderOrigin: CGPoint { get { extras?.reorderOrigin ?? .zero } set { if newValue != .zero || extras != nil { more.reorderOrigin = newValue } } }
+    package internal(set) var reorderByPointer: Bool { get { extras?.reorderByPointer ?? false } set { if newValue || extras != nil { more.reorderByPointer = newValue } } }
     package var transformRecognizer: UIPanGestureRecognizer? { get { extras?.transformRecognizer } set { if newValue != nil || extras != nil { more.transformRecognizer = newValue } } }
     package var transformHold: DragInput? { get { extras?.transformHold } set { if newValue != nil || extras != nil { more.transformHold = newValue } } }
     package var transformContact: TransformPinchContact? { get { extras?.transformContact } set { if newValue != nil || extras != nil { more.transformContact = newValue } } }
     var passingTouch: UITouch? { get { extras?.passingTouch } set { if newValue != nil || extras != nil { more.passingTouch = newValue } } }
+    var passingEvent: UIEvent? { get { extras?.passingEvent } set { if newValue != nil || extras != nil { more.passingEvent = newValue } } }
     /// A projection's transform over its layout (PresenterIOS), identity for every other node.
     package var contextTransform: CGAffineTransform {
         get { extras?.contextTransform ?? .identity }
@@ -498,7 +550,13 @@ extension NodeView {
     /// A `value` that arrived while text was marked, applied when the composition ends.
     var pendingValue: String? { get { extras?.pendingValue } set { if newValue != nil || extras != nil { more.pendingValue = newValue } } }
     package var video: (any VideoPlaying)? { get { extras?.video } set { if newValue != nil || extras != nil { more.video = newValue } } }
-    package var web: UIView? { get { extras?.web } set { if newValue != nil || extras != nil { more.web = newValue } } }
+    package var web: UIView? {
+        get { extras?.web }
+        set {
+            if newValue != nil || extras != nil { more.web = newValue }
+            if newValue != nil { presenter?.webNodes.insert(id) } else { presenter?.webNodes.remove(id) }
+        }
+    }
     package var metal: MetalView? { get { extras?.metal } set { if newValue != nil || extras != nil { more.metal = newValue } } }
     package var canvasInput: CanvasInput? { get { extras?.canvasInput } set { if newValue != nil || extras != nil { more.canvasInput = newValue } } }
     package var overlay: PlainView? { get { extras?.overlay } set { if newValue != nil || extras != nil { more.overlay = newValue } } }
@@ -603,11 +661,19 @@ extension NodeView {
     #endif
 }
 extension NodeView {
-    package var controlRide: CGFloat { get { extras?.controlRide ?? 0 } set { if newValue != 0 || extras != nil { more.controlRide = newValue } } }
     package var scrollOrigin: CGFloat { get { extras?.scrollOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.scrollOrigin = newValue } } }
     /// Asked when UIKit's scroll animation on its scroller ends (`scrollViewDidEndScrollingAnimation`), once: where
     /// the scroll goes on to, or nil where it ends. A drag, a reveal or another write drops it.
-    package var afterScrollAnimation: (() -> CGPoint?)? { get { extras?.afterScrollAnimation } set { if newValue != nil || extras != nil { more.afterScrollAnimation = newValue } } }
+    package var afterScrollAnimation: (() -> CGPoint?)? {
+        get { extras?.afterScrollAnimation }
+        set {
+            guard newValue != nil || extras != nil else { return }
+            more.afterScrollAnimation = newValue
+            more.afterScrollToken &+= 1
+            // Workaround (`SmoothScrollRetargetIOS.swift`): drop retarget tracking whenever `afterScrollAnimation` is replaced or cleared.
+            if let sv = scrollView { SmoothScrollRetarget.end(sv) }
+        }
+    }
     /// When the app last asked its scroller to move, on the presenter's count (`scrollAskCount`): a `scrollTop` or
     /// `scrollLeft` write, or a `scrollIntoView` of something inside it. A host default that would move it gives way
     /// to an ask made after the press it answers began (LLP 1070.000 §2.6).
@@ -630,13 +696,19 @@ extension NodeView {
     /// so a change of its reach alone, before the writer writes the inset that goes with it, keeps the offset.
     package func scrollTopInset(_ sv: UIScrollView) -> CGFloat {
         let base = sv.writerHolds || scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
-            ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0) + bandInset.top
+            ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0)
         return base - ((sv as? ScrollView)?.contentShift.y ?? 0)
     }
-    /// Its page band (`NodeExtras.pageBand`), zero for most.
-    package var pageBand: UIEdgeInsets { extras?.pageBand ?? .zero }
     /// Its reach (`NodeExtras.reach`).
     package var reach: UIEdgeInsets { extras?.reach ?? .zero }
+    /// Extra outsets beyond `laidOutBox` covered for reached descendants or a reached scroll view (`NodeExtras.cover`).
+    package var cover: UIEdgeInsets { extras?.cover ?? .zero }
+    /// Origin of `laidOutBox` in `bounds` while `bounds.origin` stays `.zero` (`NodeExtras.laidOutOrigin`).
+    package var laidOutOrigin: CGPoint { extras?.laidOutOrigin ?? .zero }
+    /// The `parentLaidOutOrigin` last applied to `frame` (`NodeExtras.appliedParentOrigin`).
+    var appliedParentOrigin: CGPoint { extras?.appliedParentOrigin ?? .zero }
+    /// Whether its native frame is outset past its laid-out box by its own reach or ancestor cover.
+    package var hasFrameOutset: Bool { reach != .zero || cover != .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.
     package var boxExtension: BoxExtension? { extras?.boxExtension }
     /// The scroll view that scrolls its overflow other than its own (`NodeExtras.pageScroller`).
@@ -648,29 +720,24 @@ extension NodeView {
     package var reachGiven: Bool { extras?.reachGiven ?? false }
     /// Whether it reaches past its top or bottom.
     var reachesDown: Bool { reach.top > 0 || reach.bottom > 0 }
-    /// A scroll view that comes or goes reaches no band, and has no reach, until asked (LLP 1130 D3, LLP 1123 D13).
+    /// A scroll view that comes or goes has no reach until asked (LLP 1123 D13).
     func forgetReach() {
-        guard let extras, pageBand != .zero || bandInset != .zero || reach != .zero || reachGiven else { return }
-        (extras.pageBand, extras.bandInset, extras.reach, extras.reachGiven) = (.zero, .zero, .zero, false)
+        guard reach != .zero || reachGiven || cover != .zero else { return }
+        if let extras { (extras.reach, extras.reachGiven) = (.zero, false) }
+        syncCoverAfterReachChange()
     }
-    /// How far its scroll view lies past its box on each edge: its page band's top and bottom, or
-    /// its reach, whichever is larger, the page band reaching no side. A grouped list's collection
-    /// also lies over its list's own sides (`scrollFrame(for:)`).
-    package var scrollOutset: UIEdgeInsets {
-        let band = pageBand, reach = reach
-        return UIEdgeInsets(top: max(band.top, reach.top), left: reach.left, bottom: max(band.bottom, reach.bottom), right: reach.right)
-    }
-    /// The part of each of `sv`'s insets it draws its content through (LLP 1123 D13, LLP 1130 D3): with reach, the smaller
-    /// of how far it lies past its box (`scrollOutset`) and its inset less native content room (`scrollPortInsets`), never
-    /// below zero; on a top and bottom with none, the page band, which counts whole as it lands, while the inset holding
-    /// it may still lag. A windowed list counts it as port and as padding before its first row and after its last, and the
-    /// rest of the inset narrows its port.
+    /// How far its scroll view lies past its box on each edge (`reach`).
+    package var scrollOutset: UIEdgeInsets { reach }
+    /// The part of each of `sv`'s insets it draws its content through (LLP 1123 D13): the smaller
+    /// of how far it lies past its box (`scrollOutset`) and its inset less native content room
+    /// (`scrollPortInsets`), never below zero. A windowed list counts it as port and as padding
+    /// before its first row and after its last, and the rest of the inset narrows its port.
     package func scrollDrawnThrough(_ sv: UIScrollView) -> UIEdgeInsets {
-        guard reach != .zero else { return pageBand }
-        let o = scrollOutset, a = scrollPortInsets(sv)
+        let o = reach
+        guard o != .zero else { return .zero }
+        let a = scrollPortInsets(sv)
         let t = { (o: CGFloat, a: CGFloat) in max(0, min(o, a)) }
-        return UIEdgeInsets(top: reachesDown ? t(o.top, a.top) : pageBand.top, left: t(o.left, a.left),
-                            bottom: reachesDown ? t(o.bottom, a.bottom) : pageBand.bottom, right: t(o.right, a.right))
+        return UIEdgeInsets(top: t(o.top, a.top), left: t(o.left, a.left), bottom: t(o.bottom, a.bottom), right: t(o.right, a.right))
     }
     /// The outset a scroll event counts into CSS's scroll position: all of it but what the scroll view's own layout
     /// consumes of a side reach (`BandConsumer`), across which its content stays put, as a grouped list's cards do.
@@ -684,14 +751,12 @@ extension NodeView {
         return o
     }
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
-    /// insets it, or past native content room and its side reach, as `scrollTopInset` is for `scrollTop`.
+    /// insets it, or past native content room, as `scrollTopInset` is for `scrollTop`.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
         let base = sv.writerHolds || sv.contentInsetAdjustmentBehavior != .never
-            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0) + sideInset.left
+            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0)
         return base - ((sv as? ScrollView)?.contentShift.x ?? 0)
     }
-    package var bandInset: UIEdgeInsets { extras?.bandInset ?? .zero }
-    var bandOver: NodeView? { get { extras?.bandOver } set { if newValue != nil || extras != nil { more.bandOver = newValue } } }
     var edgeInteraction: AnyObject? { get { extras?.edgeInteraction } set { if newValue != nil || extras != nil { more.edgeInteraction = newValue } } }
     /// The view holding its bars on its scrollport, over its scroll view (`ScrollportBars`, LLP 1123 D12).
     package var scrollportHolder: ScrollportHolder? { get { extras?.scrollportHolder } set { if newValue != nil || extras != nil { more.scrollportHolder = newValue } } }
@@ -706,19 +771,24 @@ extension NodeView {
         if clipsOneAxis { return oneAxisClipContains(point) }
         let uniform = number("border_width")
         let widths = ["top", "right", "bottom", "left"].map { number("border_width_" + $0, uniform) }
-        let box = surface?.frame ?? bounds
+        let box = surface?.frame ?? ownBox
         if x && y { return innerOutline(widths, in: box).contains(point) }
         return x ? point.x >= box.minX + widths[3] && point.x <= box.maxX - widths[1]
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
-    /// Its scroll view's frame: its bounds, and the band or reach past them.
-    package var scrollFrame: CGRect { scrollFrame(for: scrollView) }
-    /// The frame of `sv`, its scroll view now or one it is placing: its bounds and `scrollOutset` past them, and, until
-    /// the kernel gives a reach, the sides a grouped list's collection lies over by its list's own rule
-    /// (`GroupedScroller.ownSides`), so every writer of that frame keeps them and nothing that reads `reach` sees them.
-    package func scrollFrame(for sv: UIScrollView?) -> CGRect {
-        let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
-        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
+    /// Its scroll view's frame: its laid-out box outset by `scrollOutset` on the pixel grid, so a
+    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift.
+    package var scrollFrame: CGRect {
+        let o = scrollOutset
+        guard o != .zero, let place = grid, let presenter else {
+            return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+        }
+        let origin = presenter.gridOrigin(above: self)
+        let outset = UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right)
+        let snapped = PixelGrid.place(place.layout.inset(by: outset), in: origin, scale: presenter.gridScale(under: origin)).drawn
+        return CGRect(x: laidOutOrigin.x + snapped.minX - place.drawn.minX,
+                      y: laidOutOrigin.y + snapped.minY - place.drawn.minY,
+                      width: snapped.width, height: snapped.height)
     }
     /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
     /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").
@@ -743,10 +813,18 @@ extension NodeView {
     /// rises only by what the keyboard would cover of its rows, as a
     /// collection view's does, not by the whole keyboard.
     package func scrollFloor(_ sv: UIScrollView) -> CGFloat {
+        #if os(iOS)
+        // A scroller under a bar that opens and collapses with scroll keeps its natural content height (as UIKit's
+        // UITableView/UICollectionView do): flooring against a live `reach.top` grows `contentSize` as the bar
+        // collapses, turning every intermediate bar height into a resting scroll bottom.
+        if presenter?.navigation.routeSurfaces.values.contains(where: {
+            ($0.collapseScroll === self || presenter?.owners.edgeScrollers[$0.node.id]?.top == self.id)
+                && $0.navigationItem.barOpensAtTop
+        }) == true { return 0 }
+        #endif
         let keyboard = extras?.keyboardInset ?? 0
         let o = scrollOutset
-        guard case .inset(let top, let bottom)? = presenter?.navigation.covers[id] else { return max(0, sv.bounds.height - o.top - o.bottom - keyboard) }
-        return max(0, sv.bounds.height - top - bottom - o.top - o.bottom - keyboard)
+        return max(0, sv.bounds.height - o.top - o.bottom - keyboard)
     }
     /// The least content width UIKit takes: the box's width, the scroll view's less its side reach.
     package func scrollFloorWidth(_ sv: UIScrollView) -> CGFloat {
@@ -800,11 +878,10 @@ extension NodeView {
         return false
         #endif
     }
-    /// Whether this is the first root of a document D1 fits inside the session view's safe area, under the owner layout:
-    /// the session's canvas, the viewport, paints its ground over the whole view (`Presenter.paintCanvas`), so it paints
+    /// Whether this is the first root of a document D1 fits inside the session view's safe area: the session's canvas, the viewport, paints its ground over the whole view (`Presenter.paintCanvas`), so it paints
     /// no colour of its own and a translucent ground paints once (LLP 1123 D13, "The session's margins").
     package var groundIsSessionCanvas: Bool {
-        guard let presenter, presenter.root.subviews.first === self, presenter.session?.ownerLayout == true else { return false }
+        guard let presenter, presenter.root.subviews.first === self, presenter.session != nil else { return false }
         return !presenter.documentFixed && presenter.pageMargins != .zero
     }
 
@@ -850,14 +927,15 @@ extension NodeView {
     /// its author wrote it on this node, a platform colour and one equal to
     /// its parent's included. Nil leaves the control the platform's (D4).
     package func ownColor(_ key: String) -> BatchValue? { wrote(key) ? style[key] : nil }
-    /// A field's text: its own `color`, else the design's `FieldText`, else
-    /// the platform's; an inherited colour never tints a field (LLP 1115 D4,
-    /// LLP 1121 D9).
+    /// A field's text: its own `color`, or the colour around it where a
+    /// look writes `color="unset"`, else the design's `FieldText`, else the
+    /// platform's; an inherited colour does not otherwise tint a field
+    /// (LLP 1115 D4, LLP 1121 D9).
     /// A field of the author's own (`appearance="none"`) is their box, and
     /// inherits as text does.
     package var fieldInk: UIColor {
         guard isNativeTextControl else { return color("text_color", SystemColor.canvasText) }
-        return showsOwnTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
+        return usesTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
     }
 }
 extension NodeView {
@@ -874,11 +952,100 @@ extension NodeView {
     }
 }
 extension NodeView {
+    /// Whether the platform hides this semantic row disclosure in an expanded split sidebar (LLP 1084.000 D3).
+    package var disclosureHidden: Bool {
+        get { extras?.disclosureHidden ?? false }
+        set {
+            guard newValue != disclosureHidden else { return }
+            if newValue || extras != nil { more.disclosureHidden = newValue }
+            let saved = hiddenByHost
+            isHidden = saved
+        }
+    }
+
     /// The box's opacity, through its filter when a lone `opacity()` plays it.
     func presentOpacity(_ value: CGFloat) {
         presentedOpacity = value
         if let boxFilter { boxFilter.presentOpacity(Float(value), on: layer) } else { alpha = value }
         refreshPressOpacity()
+    }
+}
+
+extension UIView {
+    /// Whether `touch-action` allows a pan in `direction` begun on this view, the one hit where the pan began:
+    /// intersected, as CSS does, from here up through the first scroller `pans` names, the element that pans, its
+    /// node included. With no such scroller, every ancestor counts.
+    package func touchActionAllowsPan(_ direction: CGPoint, through pans: (UIScrollView) -> Bool) -> Bool {
+        var view: UIView? = self
+        while let current = view {
+            if let node = current as? NodeView, !node.allowsTouchPan(direction) { return false }
+            if let scroll = current as? UIScrollView, pans(scroll) {
+                return ((scroll as? ScrollView)?.scrollingNode ?? scroll.parentNode)?.allowsTouchPan(direction) ?? true
+            }
+            view = current.superview
+        }
+        return true
+    }
+}
+
+extension UIScrollView {
+    /// Whether a person's scroll moves it along x, and along y, whatever its range there: a `ScrollView` keeps the
+    /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
+    package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
+    package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
+
+    /// Whether the scroll view is moving itself: the reader's drag, deceleration, or zoom, or a scroll/zoom it
+    /// animates (a status-bar tap's, a hardware keyboard's, an animated `setContentOffset` or `scrollRectToVisible`,
+    /// iOS 17.4's [`isScrollAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/isscrollanimating)
+    /// and [`isZoomAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/iszoomanimating)). Such
+    /// motion is newer than a position Exact carries (`retainScrollPosition`), which gives way to it.
+    package var scrollsItself: Bool {
+        if isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
+        return false
+    }
+}
+
+extension UINavigationItem {
+    /// Whether the bar has more to show at its scroller's top than it may elsewhere, which the offset opens and
+    /// closes: a large title, or a search field the scroll hides. tvOS's bar never changes with the offset.
+    package var barOpensAtTop: Bool {
+        #if os(iOS)
+        largeTitleDisplayMode == .always || (searchController != nil && hidesSearchBarWhenScrolling)
+        #else
+        false
+        #endif
+    }
+}
+
+extension Presenter {
+    /// The action's blur(): drop focus and the keyboard, and any focus still
+    /// waiting to be delivered; blur(html-id) only when that node holds it.
+    /// A bar's search field ends through its search, which holds the end back
+    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
+    func blurElement(_ args: [Any]) {
+        pendingFocus = nil
+        if let name = args.first as? String {
+            guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
+            let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
+            #if os(iOS)
+            cancelFocusForTabMove(of: target)
+            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
+            #endif
+            if responder.isFirstResponder { _ = responder.resignFirstResponder() }
+            return
+        }
+        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
+        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
+    }
+
+    func becomeFocused(_ responder: UIView, preventScroll: Bool) -> Bool {
+        let previous = preventingFocusScroll
+        preventingFocusScroll = preventScroll
+        defer { preventingFocusScroll = previous }
+        return preventScroll
+            ? ScrollView.suppressingFocusScroll { responder.becomeFirstResponder() }
+            : responder.becomeFirstResponder()
     }
 }
 

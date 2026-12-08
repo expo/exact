@@ -85,6 +85,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 5,
                     url: "/tag/\"x\"?q=1".into(),
+                    external: false,
                     fragment: "moves".into(),
                     scroll: true,
                     activation: 3,
@@ -99,6 +100,9 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: None,
+                    delivery: None,
+                    previous: None,
                 })
             }),
         ),
@@ -108,6 +112,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 18_446_744_073_709_551_615,
                     url: "/".into(),
+                    external: false,
                     fragment: String::new(),
                     scroll: false,
                     activation: 0,
@@ -119,9 +124,17 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: Some(exact_route::Traversed {
+                        delivery: 4,
+                        top: 18_446_744_073_709_551_615,
+                        rebound: vec![(2, 9), (3, 18_446_744_073_709_551_615)],
+                    }),
+                    delivery: Some(4),
+                    previous: Some((22, "/a?q=1#top".into())),
                 })
             }),
         ),
+        ("traversal", one(|b| b.traversal_ran(4))),
         ("collections", one(|b| b.collections("[{\"view\":1}]"))),
         ("refuse", one(|b| b.refuse(9, "no \"way\"\n"))),
         ("abort", one(|b| b.abort(7))),
@@ -291,7 +304,16 @@ fn cases() -> Vec<(&'static str, String)> {
             one(|b| b.request(&request(47, mixed, false))),
         ),
         ("destroy", one(|b| b.destroy(13))),
-        ("hold", one(|b| b.hold(&[(7, Some(3)), (9, None)]))),
+        (
+            "hold",
+            one(|b| {
+                b.hold(&[
+                    (7, Some(3), Some(2)),
+                    (9, None, Some(2)),
+                    (10, Some(2), None),
+                ])
+            }),
+        ),
         (
             "at",
             one(|b| {
@@ -345,7 +367,11 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "router-removed",
-        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"roots":[18446744073709551615],"tab":"","chain":[["/",""]]}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"previous":[22,"/a?q=1#top"],"roots":[18446744073709551615],"tab":"","chain":[["/",""]],"traversed":{"delivery":4,"top":18446744073709551615,"rebound":[[2,9],[3,18446744073709551615]]},"delivery":4}],"timers":false,"clock":0,"error":null}"#,
+    ),
+    (
+        "traversal",
+        r#"{"ops":[{"op":"traversal","delivery":4}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "collections",
@@ -485,7 +511,7 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "hold",
-        r#"{"ops":[{"op":"hold","movers":[[7,3],[9,null]]}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"hold","movers":[[7,3,2],[9,null,2],[10,2,null]]}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "at",
@@ -541,25 +567,93 @@ fn a_long_poll_on_other_work_is_refused_before_dispatch() {
     }
 }
 
-/// LLP 1016.000 D11: this host's sockets carry no idle timeout, so a
-/// request that has one is refused, by name, rather than opened without it.
+/// LLP 1016.000 D11 on the web wasm host: valid stream idle timeouts serialize
+/// `idleTimeoutMs` beside `timeoutMs`; invalid terms are refused by `timeout_refusal`.
 #[test]
-fn an_idle_timeout_is_refused_by_name_on_the_wasm_host() {
-    let exact_runner::Answer::Later(request) =
-        exact_runner::Answer::stream(Request::get("wss://example.test/feed"))
-    else {
-        unreachable!()
+fn an_idle_timeout_crosses_and_refuses_bad_terms_on_the_wasm_host() {
+    let stream = |r: Request| match exact_runner::Answer::stream(r) {
+        exact_runner::Answer::Later(r) => r,
+        _ => unreachable!(),
     };
-    assert_eq!(crate::batch::request_refusal(&request), None);
-    assert_eq!(
-        crate::batch::request_refusal(&request.idle_timeout(60_000)),
-        Some("an idle timeout is unavailable on the web's wasm host")
-    );
-    // A Rust source's two-way socket (LLP 1016.003) is refused, not opened to only listen.
+    for (url, ms) in [
+        ("https://example.test/events", 250u32),
+        ("wss://example.test/feed", 60_000),
+    ] {
+        let req = stream(Request::get(url).idle_timeout(ms));
+        assert_eq!(crate::batch::request_refusal(&req), None);
+        let text = one(|b| b.request(&request(1, req, false)));
+        assert!(
+            text.contains(&format!(r#","idleTimeoutMs":{ms},"#))
+                && text.contains(r#","stream":true"#),
+            "{text}"
+        );
+    }
+    for bad in [
+        Request::get("https://example.test/plain").idle_timeout(250),
+        stream(Request::get("https://example.test/events").idle_timeout(0)),
+        stream(
+            Request::get("https://example.test/events")
+                .idle_timeout(exact_runner::MAX_TIMEOUT_MS + 1),
+        ),
+        stream(
+            Request::get("https://example.test/poll")
+                .long_poll("c", "s")
+                .idle_timeout(250),
+        ),
+        stream(Request::get("ftp://example.test/x").idle_timeout(250)),
+    ] {
+        let why = bad.timeout_refusal().unwrap();
+        assert_eq!(crate::batch::request_refusal(&bad), Some(why));
+        let text = one(|b| b.request(&request(2, bad, false)));
+        assert!(
+            text.contains(r#""op":"refuse""#) && text.contains(why),
+            "{text}"
+        );
+    }
+    // A Rust source's two-way socket (LLP 1016.003) is still refused, not opened to only listen.
     assert_eq!(
         crate::batch::request_refusal(&Request::socket("wss://example.test/feed")),
         Some("Request::socket is unavailable on the web's wasm host")
     );
+}
+
+#[test]
+fn keepalive_crosses_and_refuses_invalid_terms_on_the_wasm_host() {
+    let stream = |r: Request| match exact_runner::Answer::stream(r) {
+        exact_runner::Answer::Later(r) => r,
+        _ => unreachable!(),
+    };
+    let mut exact_64k = Request::post_json("https://example.test/beacon", "");
+    exact_64k.body = vec![b'a'; exact_runner::MAX_KEEPALIVE_BYTES];
+    let ok = exact_64k.keepalive().timeout(5_000);
+    assert_eq!(crate::batch::request_refusal(&ok), None);
+    let text = one(|b| b.request(&request(1, ok, false)));
+    assert!(
+        text.contains(r#","timeoutMs":5000,"#) && text.contains(r#","keepalive":true,"#),
+        "{text}"
+    );
+    let mut over_64k = Request::post_json("https://example.test/beacon", "");
+    over_64k.body = vec![b'a'; exact_runner::MAX_KEEPALIVE_BYTES + 1];
+    for bad in [
+        over_64k.keepalive(),
+        stream(Request::get("https://example.test/events")).keepalive(),
+        Request::post_json("https://example.test/b", "")
+            .body_from("app:/a")
+            .keepalive(),
+        Request::get("https://example.test/b")
+            .body_to("app:/a")
+            .keepalive(),
+        Request::storage(b"{}".to_vec()).keepalive(),
+        Request::get("ftp://example.test/x").keepalive(),
+    ] {
+        let why = bad.keepalive_refusal().unwrap();
+        assert_eq!(crate::batch::request_refusal(&bad), Some(why));
+        let text = one(|b| b.request(&request(2, bad, false)));
+        assert!(
+            text.contains(r#""op":"refuse""#) && text.contains(why),
+            "{text}"
+        );
+    }
 }
 
 /// LLP 1016.000 D10 on the web page: an upload's op says so (the page sends

@@ -15,7 +15,6 @@ final class HeaderSearchResults: UIViewController {
     private(set) var visible = false
     private(set) var covered: [NodeView] = []
     private let mount = PresentationMount()
-    private let clearance = SearchClearance()
     private var focusedBeforeChange = false
     private weak var movingAccessibilityFocus: UIView?
 
@@ -37,7 +36,7 @@ final class HeaderSearchResults: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         visibilityChanged()
-        host?.presenter.owners.publish()
+        host?.presenter.owners.publishSearchResults()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -63,7 +62,7 @@ final class HeaderSearchResults: UIViewController {
             guard host.splitPrimaryExposed, !search.placesResultsInDetail || host.presenter.dialogs.top == nil,
                   search.controller.isActive, search.controller.showsSearchResultsController else { return false }
         }
-        return sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
+        return view.isHitTestVisibleInAncestry()
     }
 
     private func visibilityChanged() {
@@ -77,30 +76,35 @@ final class HeaderSearchResults: UIViewController {
         return (root, mount, mount.bounds.isEmpty ? owner.surface.bounds : mount.bounds, visible)
     }
 
-    private var containsFocus: Bool {
-        guard let root, let presenter = host?.presenter else { return false }
-        return [presenter.focusedNode, presenter.keyboardEditor].compactMap { $0 }.contains {
-            $0 === root || $0.isDescendant(of: root)
-        }
+    /// Whether the results hold the session's focus, or nil where nothing holds it, as when a batch removed the result
+    /// that held it.
+    private var focusInResults: Bool? {
+        guard let presenter = host?.presenter else { return nil }
+        let holders = [presenter.focusedNode, presenter.keyboardEditor].compactMap { $0 }
+        guard !holders.isEmpty else { return nil }
+        guard let root else { return false }
+        return holders.contains { $0 === root || $0.isDescendant(of: root) }
     }
 
-    /// A remove or hide can resign the result's responder before the binding is updated.
-    func prepare(_ batch: Batch) {
-        guard visible, let root, let owner,
-              batch.ops.contains(where: { op in
-                  (op.id == root.id && (op.op == .style || op.op == .destroy))
-                      || (op.id == owner.search?.field?.id && op.op == .props)
-              }) else { return }
-        focusedBeforeChange = containsFocus
+    /// Whether the focus goes back to the search control as the results go: they hold it, or nothing holds it and they
+    /// did when a batch last read it (`readFocus`).
+    private var returnsFocus: Bool { focusInResults ?? focusedBeforeChange }
+
+    /// Marks whether the results hold the focus before a batch a projection follows: the projection can bind other
+    /// results or hide them (`bind`, `publishVisibility`), and the batch can resign a result's responder as it applies,
+    /// before then. While nothing holds the focus the mark stays, so a projection a transition holds still finds it
+    /// after later batches.
+    func readFocus() {
+        guard visible, root != nil, let inResults = focusInResults else { return }
+        focusedBeforeChange = inResults
     }
 
     /// The results root is physically mounted here and keeps its authored parent for input and inheritance.
     func bind(_ next: NodeView?) {
         guard root !== next, let owner, let host else { return }
         let previous = root
-        let restoreFocus = focusedBeforeChange || containsFocus
+        let restoreFocus = returnsFocus
         focusedBeforeChange = false
-        clearance.clear()
         root = next
         if let previous {
             let siblings = host.searchChildIDs(of: owner.node)
@@ -218,41 +222,18 @@ final class HeaderSearchResults: UIViewController {
                 owner.search?.returnAccessibilityFocus()
             }
         }
-        if wasVisible && !visible, focusedBeforeChange || containsFocus {
+        if wasVisible && !visible, returnsFocus {
             owner.search?.returnAccessibilityFocus()
         }
         focusedBeforeChange = false
     }
 
+    /// The results lie at their allocation: the kernel's content root clears their ordinary band, and D14's writer
+    /// insets their scrollers for the keys and the field (LLP 1123, "Paired search").
     func refit() {
         // A hidden results viewport keeps the allocation that owns its scroll position.
         guard let host, let root, let view = viewIfLoaded, exposed else { return }
-        // Under the owner layout the results lie at their allocation: the kernel's content root clears their ordinary
-        // band, and D14's writer insets their scrollers for the keys and the field (LLP 1123, "Paired search")
-        if host.presenter.session?.ownerLayout == true {
-            clearance.clear()
-            let frame = clippedAtSidebar(view.bounds, in: view)
-            if mount.frame != frame { mount.frame = frame }
-            if !host.presenter.applying { host.presenter.session?.rasters?.takeReadyPixels(under: root) }
-            return
-        }
-        // With the list hidden the search's bar and keys take nothing from the results (`searchOccupancy`), which
-        // still fit the detail as it is now
-        var occupancy = host.searchOccupancy(in: view) ?? SearchClearance.Occupancy()
-        let policy = host.presenter.keyboardPolicy
-        // The results run under the bottom band (the search bar, the keys, the home indicator), which their scroller
-        // takes as its inset (`SearchClearance.fit`), as a UIKit results controller's list runs under the bar. UIKit
-        // reports that band as the results' bottom safe area, the search field it moves into the toolbar included,
-        // which `searchOccupancy` cannot read; the keys' own reading follows them as a drag moves them.
-        var insets = view.safeAreaInsets
-        if insets.bottom > 0 { occupancy.band = CGRect(x: view.bounds.minX, y: view.bounds.maxY - insets.bottom, width: view.bounds.width, height: insets.bottom) }
-        insets.bottom = 0
-        let safe = clippedAtSidebar(view.bounds.inset(by: insets), in: view)
-        // The keys change the results' scroller's inset, not their frame, as a UIKit search results controller's
-        // view keeps its frame while its list insets for the keyboard: hiding the keys only uncovers rows the list
-        // already laid out (`SearchClearance.fit`). Results with no scroller at their foot end above the keys.
-        var frame = safe
-        frame.size.height -= clearance.fit(root, in: view, allocation: frame, occupancy: occupancy, policy: policy, enabled: true)
+        let frame = clippedAtSidebar(view.bounds, in: view)
         if mount.frame != frame { mount.frame = frame }
         if !host.presenter.applying { host.presenter.session?.rasters?.takeReadyPixels(under: root) }
     }
@@ -268,19 +249,22 @@ final class HeaderSearchResults: UIViewController {
         return rect
     }
 
-    /// The results as a D2 owner under the owner layout (LLP 1123, "Paired search"), while UIKit shows them: their root,
+    /// The results as a D2 owner (LLP 1123, "Paired search"), while UIKit shows them: their root,
     /// this controller, the view their block lies in, its ordinary bottom band and the eligible search field there,
-    /// none for a root whose `keyboardAvoidance` is `none`. UIKit's band under the results can hold the keys and a
-    /// toolbar's search field, so the ordinary bottom band is the receiving container's, the split's detail column
-    /// holding the results or else the stack of the route that searches, projected into their allocation. The view's
-    /// ordinary band, which D14's writer reads (`UIView.ordinaryBand`), is set here, and taken away while they hide.
+    /// none for a root whose `keyboardAvoidance` is `none`. Where UIKit adds the search field to the results' bottom
+    /// safe area (keys down or up), `searchOccupancy(in:ordinaryBottom:)` reads that band directly.
+    /// UIKit's band under the results can hold the keys and a toolbar's search field, so the ordinary bottom band is
+    /// the receiving container's, the split's detail column holding the results or else the stack of the route that
+    /// searches, projected into their allocation. The view's ordinary band, which D14's writer reads
+    /// (`UIView.ordinaryBand`), is set here, and taken away while they hide.
     func sampleAsOwner() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? {
         guard visible, let host, let root, let view = viewIfLoaded, view.window != nil else {
             viewIfLoaded?.ordinaryBand = nil
             return nil
         }
         var bottom = mount.safeAreaInsets.bottom
-        let receiving = (host.split.flatMap { parent === $0.detail ? $0.detail : nil } ?? owner?.navigationController)?.viewIfLoaded
+        let inDetail = host.split.map { parent === $0.detail } == true
+        let receiving = (inDetail ? host.split?.detail : owner?.navigationController)?.viewIfLoaded
         if let receiving, receiving.window === view.window {
             let foot = receiving.convert(CGPoint(x: receiving.bounds.minX, y: receiving.bounds.maxY - receiving.safeAreaInsets.bottom), to: mount)
             bottom = max(0, mount.bounds.maxY - foot.y)
@@ -288,7 +272,8 @@ final class HeaderSearchResults: UIViewController {
         var band = view.safeAreaInsets
         band.bottom = max(0, bottom - (mount.convert(mount.bounds, to: view).maxY - view.bounds.maxY))
         view.ordinaryBand = band
-        let bar = host.searchOccupancy(in: mount)?.bar ?? .null
+        let occupancy = host.searchOccupancy(in: mount, ordinaryBottom: inDetail ? nil : bottom)
+        let bar = occupancy?.bar ?? .null
         return (root, self, mount, bottom, bar.isNull || root.props["keyboardAvoidance"] == "none" ? nil : bar)
     }
 }
@@ -338,6 +323,7 @@ extension RouteController {
     func detachSearch() {
         guard let search else { return }
         search.field = nil
+        search.editorBoundsObservation = nil
         search.results?.bind(nil)
         search.close()
         navigationItem.searchController = nil
@@ -349,12 +335,6 @@ extension RouteController {
 extension NavigationHost {
     func mountedChildIDs(of node: NodeView) -> [UInt32] {
         node.container.subviews.compactMap { ($0 as? NodeView)?.id }
-    }
-
-    package func barSearchOpen(around view: UIView) -> Bool {
-        guard let search = ViewPresentation.controllers(for: view).lazy.compactMap({ ($0 as? RouteController)?.search }).first else { return false }
-        // A paired search leaves the fallback's grouped padding to UIKit.
-        return !search.paired && (search.presenting || search.controller.isActive)
     }
 
     var searchInUseRoute: RouteController? {

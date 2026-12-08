@@ -454,6 +454,19 @@ test('Android auth filters schemes but retains complete callback endpoints', asy
   assert.equal((withShare.match(/<activity /g) ?? []).length, 1);
 });
 
+// A deployed web app grants its host.web.authCallback as an auth.callback: an App Link for it took the browser popup's
+// return into the installed app.
+test("Android registers no App Link for the app's configured web callback, only for its native ones", async () => {
+  const { withAuthCallbacks } = await import('./android-manifest.mjs');
+  const manifest = { app: { origin: 'https://app.test' }, host: { web: { authCallback: '/oauth/callback' } } };
+  const xml = withAuthCallbacks('', ['https://app.test/oauth/callback', 'https://app.test/native/return'], manifest);
+  assert.match(xml, /android:path="\/native\/return"/);
+  assert.doesNotMatch(xml, /oauth\/callback/);
+  assert.equal(withAuthCallbacks('unchanged', ['https://app.test/oauth/callback'], manifest), 'unchanged');
+  // The same path on another origin is that origin's native callback.
+  assert.match(withAuthCallbacks('', ['https://auth.test/oauth/callback'], manifest), /android:path="\/oauth\/callback"/);
+});
+
 test.each(['https://app.test/auth/return', 'app.test:/oauth'])(
   'auth browser queries share the package queries element for %s', async (callback) => {
     const { withAuthCallbacks } = await import('./android-manifest.mjs');
@@ -916,8 +929,9 @@ need('fixture', built('contract', 'exact-bake'))('Android publication requires b
       });
       assert.equal(update.reason, undefined, update.reason);
       const check = classifyArtifacts(update.build, cohort, key);
+      const keys = resolve(root, `keys-${publishSeq}`);
       const table = await classify({
-        app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: `rel-${publishSeq}`,
+        app, origin, opts: { keys }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: `rel-${publishSeq}`,
         bundle: update.bundle, compat: {}, builds: {}, platforms: ['android'], wantOrigin: false,
         knownStreams: [{ stream, head: null, cohort, platform: 'android', build: { compat: cohort.compat, binary: { sha256: cohort.binary } } }],
         candidates: new Map([[stream.compatibilityId, update]]),
@@ -925,7 +939,7 @@ need('fixture', built('contract', 'exact-bake'))('Android publication requires b
       const streamRow = table.rows.find(r => r.kind === 'stream' && r.platform === 'android');
       const tryPublish = () => publishStream({
         origin, row: { ...update.row, receipt: cohort }, bundle: update.bundle, compat: cohort.compat, app, signer,
-        release: `pub-${publishSeq}`, snapshot: { commit: '0'.repeat(40), dirty: true }, opts: {}, log() {}, build: update.build,
+        release: `pub-${publishSeq}`, snapshot: { commit: '0'.repeat(40), dirty: true }, opts: { keys }, log() {}, build: update.build,
       });
       return { update, check, streamRow, tryPublish };
     };

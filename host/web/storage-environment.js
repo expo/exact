@@ -34,10 +34,9 @@ export const fileVersion = () => fillRandom(new Uint32Array(4)).join('-');
 // its store, or a picker its own, after a navigation opens the same one
 // (recipes F9). A worker has no entry and is handed its key.
 export const launchHref = () => globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href;
-// A development build's app directory, as twelve hex digits (scripts/agent-launch.mjs
-// `appDigest`): host/web-js/build.mjs writes it; a release (`--production`) leaves it
-// null. Every app the dev server serves shares its origin (127.0.0.1:8765), so a
-// development store is the app's id's and its directory's (LLP 1116.004 D8).
+// A development build's resolved app id, as twelve hex digits (scripts/agent-launch.mjs
+// `developmentStoreName`): host/web-js/build.mjs writes it; a release (`--production`) leaves
+// it null. Development apps share the dev server's origin, so this scopes by id apart from release (LLP 1116.004 D8).
 const DEVELOPMENT_STORE = null;
 // Whose store a page opens: the app's, or for a scripted drive (`?agent`) only
 // a scratch store the drive names (`&storage=<name>`, `agent.mjs --storage`),
@@ -53,9 +52,38 @@ export const agentStorageRefusal = 'storage is unavailable in agent mode unless 
 // A read in a drive with no scratch store answers as an empty store would (LLP 1102 §3.17): the roots, empty, and
 // nothing else, so a source that falls back on ENOENT (its first launch) does so; a write is refused (`agent`).
 // js/src/prelude.js answers the same on native.
-export const agentReads = ['readFile', 'readdir', 'stat', 'realpath'];
+export const agentReads = ['readFile', 'readRange', 'readdir', 'stat', 'realpath'];
+// Single-read byte ceiling matching ibex2::stdlib::fs::READ_BYTES (fits the
+// 16 MiB MAX_HOST_WORK_BYTES base64 JSON envelope).
+export const READ_BYTES = 12_582_900;
+export const RESULT_LIMIT = 'storage result exceeds its byte limit';
+export function parseReadRange(position, length, options, api = 'storage.fs.readRange()') {
+  const nonNegative = n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const safeInt = n => typeof n === 'number' && Number.isSafeInteger(n);
+  if (!nonNegative(position)) throw new TypeError(`${api}: position must be a non-negative safe integer`);
+  if (!nonNegative(length)) throw new TypeError(`${api}: length must be a non-negative safe integer`);
+  let expect = null;
+  if (options !== undefined) {
+    if (!options || typeof options !== 'object') throw new TypeError(`${api}: options must be an object`);
+    const raw = options.expect;
+    if (raw !== undefined) {
+      if (!raw || typeof raw !== 'object') {
+        throw new TypeError(`${api}: expect must be a stat (modifiedMs and size)`);
+      }
+      const modifiedMs = raw.modifiedMs, size = raw.size;
+      if (!safeInt(modifiedMs) || !nonNegative(size)) {
+        throw new TypeError(`${api}: expect must be a stat (modifiedMs and size)`);
+      }
+      expect = { modifiedMs, size };
+    }
+  }
+  return { position, length, expect };
+}
 export function emptyRead(op, path) {
   if (op === 'readdir' && Object.values(directories).includes(path)) return [];
+  if (op === 'readRange' && typeof path === 'string' && Object.values(directories).includes(path.replace(/\/+$/, ''))) {
+    throw Object.assign(new Error(`filesystem: read needs a regular file: ${path}`), { kind: 'Unavailable', code: 'EISDIR' });
+  }
   throw Object.assign(new Error(`filesystem: no such file or directory: ${path} (a drive that names no scratch store reads an empty one; --storage <name> names one)`), { kind: 'Unavailable', code: 'ENOENT' });
 }
 

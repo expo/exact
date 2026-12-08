@@ -665,9 +665,11 @@ fn an_upload_that_failed_is_not_asked_again_at_its_arguments() {
     assert!(r.upload_failed(0), "its failure is an upload's");
     r.changed("clock").unwrap();
     r.act("refresh", vec![]).unwrap();
-    // As if its answer had read the store, and another reply's turn wrote it.
-    r.resources[0].store_reader = true;
-    r.ask_failed_readers(None);
+    // As if another reply's turn wrote the secret it read.
+    let since_rev = r.store.revision();
+    r.store.set("token", "next").unwrap();
+    assert!(r.store_stale(0, since_rev));
+    r.ask_failed_readers(None, since_rev);
     r.act("wave", vec![Value::Number(1.)]).unwrap();
     assert!(r.take_requests().is_empty(), "nothing asks it again");
     assert!(r.upload_failed(0), "the failure stands");
@@ -756,8 +758,12 @@ fn an_uploads_arguments_answer_as_it_ended_when_they_come_back() {
     }
     // A store write it read, a topic, a refresh: nothing goes out.
     assert!(r.resources[0].store_reader);
-    r.store_changed(vec![("token".into(), b"new".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"new".to_vec())],
+        exact_plan::PersistScope::App,
+        None,
+    )
+    .unwrap();
     r.changed("clock").unwrap();
     r.act("refresh", vec![]).unwrap();
     assert!(r.take_requests().is_empty());

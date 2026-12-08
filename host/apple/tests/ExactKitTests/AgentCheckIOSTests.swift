@@ -218,7 +218,7 @@ final class AgentCheckIOSTests: XCTestCase {
 
         // A command opens these same rows as content, even with role=menu.
         for args in [["choices"], ["choices", "open"]] {
-            p.menus.drop("choices")
+            p.menus.drop(pop.id)
             p.menus.action("showPopover", args)
             let content = try XCTUnwrap(agent.check(["capture": true])["items"] as? [[String: Any]])
             XCTAssertTrue(content.contains { $0["id"] as? Int == 4 }, "an actual in-page presentation stays judged")
@@ -401,7 +401,7 @@ final class AgentCheckIOSTests: XCTestCase {
                     ["op": "props", "id": 5, "set": ["text": "After"]],
                     ["op": "props", "id": 4, "set": ["accessibilityLabel": "Updated choice"]],
                 ]))
-                if closes { p.menus.drop("choices") }
+                if closes { p.menus.drop(pop.id) }
             }
             let reply = agent.check(["capture": true])
             XCTAssertEqual(callbacks, 1)
@@ -418,7 +418,7 @@ final class AgentCheckIOSTests: XCTestCase {
             XCTAssertEqual(pop.isHidden, closes)
             if !closes {
                 _ = agent.check(["capture": true])
-                p.menus.drop("choices")
+                p.menus.drop(pop.id)
                 _ = agent.check(["release": true])
                 XCTAssertTrue(pop.isHidden, "closing during the display capture stays closed")
             }
@@ -783,7 +783,7 @@ final class AgentCheckIOSTests: XCTestCase {
             ["op": "frame", "id": 13, "x": 0.0, "y": 380.0, "w": 400.0, "h": 60.0],
             ["op": "frame", "id": 5, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // in a scroller with the same clip, drawn into a band
         ])
-        try XCTUnwrap(session?.presenter.views[13]).setPageBand(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        try XCTUnwrap(session?.presenter.views[13]).setReach(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
         let reply = agent.check([:])
         XCTAssertNil(reply["error"], "\(reply)")
         let items = try XCTUnwrap(reply["items"] as? [[String: Any]])

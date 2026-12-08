@@ -11,66 +11,67 @@ import { packageClock, preferExtension, preferGroups } from './agent-prefer.mjs'
 import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
+import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import { compareBox, samplePoints } from './agent-compare.mjs';
+import {
+  compareBox,
+  compareLayoutMeasures,
+  measureLayoutBox,
+  samplePoints,
+  unopenedHint,
+} from './agent-compare.mjs';
+export { unopenedHint } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
-import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep } from './agent-launch-facts.mjs';
-export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
+import { faultPrefixKey } from '../host/web/faults.js';
+import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
-import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
-import { onThisMachine, serverUrl } from './app-server.mjs';
-import { backendOrigin } from '../js/bake/src/typescript.mjs';
+import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
+import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
+import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
+export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
-  backendFetchPrefixes,
-  backendOriginSource,
-  backendPreflight,
-  faultRequest,
-  fetchOrigins,
-  loopbackOrigins,
-  nativeFetchOrigins,
-  prefixMatchesGrants,
-  resolveFaultPrefix,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, prefixMatchesGrants,
+  resolveFaultPrefix, resolveNativeBinary, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 export {
-  backendFetchPrefixes,
-  backendOriginSource,
-  backendPreflight,
-  faultRequest,
-  fetchOrigins,
-  loopbackOrigins,
-  nativeFetchOrigins,
-  resolveFaultPrefix,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, resolveFaultPrefix, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 
-/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
- * are its choices, not its text; LLP 1087 wizard trials), else its descendants' in order — the web's `textContent`, a button's
- * label — else a field's value. `nodes` is a `tree` reply's, in preorder. */
+/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, which is what it draws, else a checkbox's
+ * `checked` as `true` or `false`, else a control's value (a select's options are its choices, not its text; LLP 1087
+ * wizard trials), else its descendants' in order — the web's `textContent`, a button's label — else a field's value.
+ * A descendant with a `text` speaks for what it holds: the kernel's hosts draw no run of a text that has a value, and
+ * the web's tree gives such a text its runs' words too (agent.js). A `text` that draws nothing reads as "".
+ * `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
   if (node.props.text != null) return node.props.text;
-  const at = nodes.indexOf(node), runs = [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;
-  // `live`: only what an active screen shows (a covered descendant's text is not this node's name).
-  for (let i = at + 1; i < nodes.length && nodes[i].depth > node.depth; i++) if (nodes[i].props.text != null && !(live && nodes[i].inactive)) runs.push(nodes[i].props.text);
-  return runs.length ? runs.join('') : node.props.value;
+  const runs = runsOf(nodes, node, live);
+  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
 }
-
-/** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first
- * selected (LLP 1075.003 §3.7), each with the step that selects it. Nothing is opened for the drive. */
-export function unopenedHint(nodes) {
-  const panels = nodes.filter((n) => n.unopened);
-  if (!panels.length) return '';
-  const named = panels.map((p) => {
-    const tab = nodes.find((n) => n.props.accessibilityRole === 'tab' && p.props.id != null && n.props.accessibilityControls === p.props.id);
-    return `${p.props.testId ?? p.props.id ?? `#${p.id}`}${tab ? ` (\`tap ${tab.props.testId ?? tab.id}\`)` : ''}`;
-  });
-  return `; not yet opened: ${named.join(', ')}, a tab whose views exist once it is first selected`;
+// The descendants' texts `textOf` joins. `live`: only what an active screen shows (a covered descendant's text is not
+// this node's name).
+function runsOf(nodes, node, live = false) {
+  const runs = [];
+  for (let i = nodes.indexOf(node) + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
+    if (nodes[i].depth > under) continue;
+    under = Infinity;
+    if (nodes[i].props.text == null || live && nodes[i].inactive) continue;
+    runs.push(nodes[i].props.text);
+    under = nodes[i].depth;
+  }
+  return runs;
 }
 
 /** The node a test's target names in a tree: a covered screen's copy only when no active one carries it (shop F16). */
@@ -81,8 +82,7 @@ const targetNode = (nodes, target) => { const matches = nodes.filter((n) => n.pr
  * navigation bar leaves out, which the agent's own chrome still paints (LLP 1116 D2). No clock can change that. */
 export function textExpectation(nodes, target, value) {
   const n = targetNode(nodes, target), got = n ? textOf(nodes, n) : undefined;
-  const runs = [];
-  if (n && n.props.text == null && got !== n.props.value) for (let i = nodes.indexOf(n) + 1; i < nodes.length && nodes[i].depth > n.depth; i++) if (nodes[i].props.text != null) runs.push(nodes[i].props.text);
+  const runs = n && n.props.text == null && got !== n.props.value ? runsOf(nodes, n) : [];
   const parts = runs.length > 1 ? ` (joined from its descendants: ${runs.map((r) => JSON.stringify(r)).join(' + ')}; to assert one, give that text its own testId)` : '';
   if (got !== value) return { message: `text of "${target}" is ${n ? JSON.stringify(got) : `absent (no view carries that testId${unopenedHint(nodes)})`}, expected ${JSON.stringify(value)}${parts}` };
   return n.unshown ? { message: `text of "${target}" is ${JSON.stringify(got)}, but ${n.unshown}`, unshown: true } : null;
@@ -118,35 +118,24 @@ export function focusedExpectation(nodes, target) {
   return { message: `expected "${target}" focused, ${was}` };
 }
 
-/** Read presented boxes in viewport points. Both sides of a comparison use the same tree snapshot. */
+/** Read presented boxes in viewport points through targeted `layout <id>` reads. Both sides of a comparison use the same tree snapshot. */
 export async function layoutExpectation(s, nodes, st) {
-  const round = v => Math.round(v * 100) / 100;
   async function measure({ target, dimension }) {
     const n = targetNode(nodes, target), said = `${dimension} of "${target}"`;
     if (!n) return { message: `${said} is absent (no view carries that testId${unopenedHint(nodes)})` };
     if (n.unshown) return { message: `testId "${target}" is in the tree, but ${n.unshown}`, unshown: true };
-    const space = (await s.layout(n.id)).node?.space;
-    let box;
-    try { box = readBox(space?.viewport, n.id); } catch (e) { return { message: `${said} is unknown: ${e.message}` }; }
-    if (!box) return { message: `${said} is unknown: ${space?.unavailable ?? 'the host reports no box for it'}` };
-    const { x, y, w, h } = box;
-    if (dimension === 'baseline' && !Number.isFinite(space.baseline))
-      return { message: `${said} is unknown: the host reports no text baseline for it` };
-    const values = { baseline: space.baseline, width: w, height: h, x, left: x, y, top: y, right: x + w, bottom: y + h, centerX: x + w / 2, centerY: y + h / 2 };
-    return { value: round(values[dimension]), said, size: `${round(w)}×${round(h)}` };
+    const reply = await s.layout(n.id);
+    if (reply?.error) throw Object.assign(new Error(`layout: ${reply.error}`), { reply });
+    const detail = reply?.node;
+    if (detail?.error) throw Object.assign(new Error(`layout: ${detail.error}`), { reply: detail });
+    const space = detail?.space;
+    return measureLayoutBox(space?.viewport, n.id, said, dimension, space?.baseline, space?.unavailable);
   }
   const lhs = await measure(st);
   if (lhs.message) return lhs;
   const rhs = typeof st.value === 'number' ? { value: st.value } : await measure(st.value);
   if (rhs.message) return rhs;
-  const delta = lhs.value - rhs.value;
-  const tolerance = st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0;
-  const holds = { equal: Math.abs(delta) <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
-  if (holds[st.comparison]) return null;
-  const sign = { equal: '', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
-  const expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
-  const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
-  return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
+  return compareLayoutMeasures(lhs, rhs, st);
 }
 
 async function paintExpectation(s, st, file) {
@@ -191,7 +180,7 @@ export function iosTestTouch(host, touch, steps, selected) {
  * that took the touch), so a step that presses one fails the same on every host (LLP 1116.010 D3): the test of a refusal is `expect disabled`.
  * Context requests ignore disabled on containers and links, as HTML does; other non-press forms below bypass this guard. */
 export async function refuseDisabled(s, node, target, opts = {}) {
-  if (node.entity !== undefined || ['hover', 'wheel', 'pinch', 'drag', 'drop', 'into', 'history', 'mediaSession', 'gesture'].some((k) => opts[k] !== undefined && opts[k] !== false)) return;
+  if (node.entity !== undefined || ['hover', 'wheel', 'pinch', 'drag', 'drop', 'dragenter', 'dragleave', 'into', 'history', 'mediaSession', 'gesture'].some((k) => opts[k] !== undefined && opts[k] !== false)) return;
   const read = await s.op({ op: 'tree', target: node.id, shallow: true }).catch(() => null);
   const current = read?.nodes?.find((n) => n.id === node.id);
   const control = ['Pressable', 'TextInput', 'Control'].includes(current?.type) && !(current.type === 'Pressable' && typeof current.props?.href === 'string' && current.props.href.length > 0);
@@ -264,6 +253,16 @@ export function targetsIn(nodes, limit = 12) {
 /** The host as a test's `on` names it (LLP 1146 D7): `mac` is macOS's other name, and the sample host's
  * sessions are the Mac's and the iPhone's. */
 export const testScope = (host) => ({ mac: 'macos', host: 'macos', 'host-ios': 'ios' })[host] ?? host;
+
+/** Why a test that holds or releases a source cannot run on `host`, or null where it can: only the native runner keeps
+ * a held source's results (LLP 1103 D5a), and the web refuses the steps and a launch table that holds one. */
+export function sourceHoldRefusal(t, host) {
+  if (DRIVEN_NATIVE_HOSTS.has(host)) return null;
+  const st = t.steps.flatMap((x) => [x, ...(x.steps ?? [])]).find((x) => x.op === 'hold-source' || x.op === 'release-source');
+  if (!st) return null;
+  const native = [...DRIVEN_NATIVE_HOSTS].filter((h) => testScope(h) === h).join(', ');
+  return `line ${st.line}: ${st.op.replace('-', ' ')} is unavailable on the web: only the native runner keeps a held source's results; scope the test with \`test ${JSON.stringify(t.name)} on ${native}\``;
+}
 
 /** What an authored `pick` that found no picker held says to do first. A tap on the file input holds one on the
  * web, and on Linux only when the input has an id; macOS and iOS hold one for `showPicker(id)` alone. */
@@ -380,7 +379,8 @@ export function refusalExpectation(logs, target) {
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
- * with that `testId`. A component the map declares that did no work counts 0. */
+ * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s bounds lists
+ * some sites only, so a count of sites over it is refused; a resource's asks are whole whatever the page's size. */
 export function perfExpectation(measured, st, resources = []) {
   if (!measured) return 'no `perf` block has run before this line';
   const said = `${st.subject} ${st.subject === 'query' ? st.target : JSON.stringify(st.target)}`;
@@ -391,9 +391,10 @@ export function perfExpectation(measured, st, resources = []) {
     got = measured.whole.resources.reduce((n, r) => n + (r.name === st.target ? r.asked : 0), 0);
   } else {
     const count = st.subject === 'built' ? (x) => (x.created ?? 0) + (x.rowConstructed ?? 0) : (x) => x.evaluated ?? 0;
-    let sites = measured.whole.sites.filter((x) => x.source?.component === st.target);
-    if (!sites.length && !measured.components?.has(st.target)) sites = measured.under.get(st.target)?.sites;
+    let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
+    if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
+    if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -521,23 +522,25 @@ export function driveNotes(s, { host, storage, origins = [] }) {
       // Resource failures are normal authored states (failed/failure gates). Keep them in state/logs;
       // request-shape refusals above and failing assertions below still get actionable notes.
       if (process.env.EXACT_AGENT_DEBUG) for (const [name, why] of Object.entries(state?.failed ?? {})) note(`failed ${name} ${why}`, `resource ${name} failed: ${why}`);
-      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held).map((p) => p.name);
+      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
       if (early && pending.length) note('early', `${op} read the app with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply has surely landed only after a clock step, so a drive that reads the app's data starts with "clock data"`);
     } catch { /* advice only */ }
   };
 }
 /** A test's `request` line (LLP 1116.006 D8): `st.path` under `base`, the server URL the app calls (or a whole URL),
- * its body as JSON, `as` the bearer token, as the rest pattern names a persona. A status outside 200 through 299 or no
+ * its body as JSON, `as` the bearer token and per-test cookie jar (`jar`), as the rest pattern names a persona. A status outside 200 through 299 or no
  * answer throws, saying what came back; with `expect <status>` (LLP 1116.010 D3) that status is what passes, and any other
- * throws: the test of a refusal. */
-export async function serverRequest(base, st) {
+ * throws: the test of a refusal. `why`: the reason a page served elsewhere has no `base` (`requestServer`). */
+export async function serverRequest(base, st, why, jar) {
   const whole = /^https?:\/\//.test(st.path);
-  if (!whole && !base) throw new Error(`request: app.ts calls no local server (http://127.0.0.1:<port>), so ${JSON.stringify(st.path)} is under nothing; write the whole URL`);
+  if (!whole && !base) throw new Error(`request: ${why ?? 'app.ts calls no local server (http://127.0.0.1:<port>)'}, so ${JSON.stringify(st.path)} is under nothing; ${why ? 'name a server on this machine with --backend <url>, or ' : ''}write the whole URL`);
+  if (!st.as && jar) throw new Error('request: a request with no persona cannot take a cookie jar');
   const url = whole ? st.path : `${base}${st.path}`, said = `request ${st.method} ${url}${st.as ? ` as ${st.as}` : ''}`;
   const headers = { ...(st.body != null ? { 'content-type': 'application/json' } : {}), ...(st.as ? { authorization: `Bearer ${st.as}` } : {}) };
+  const init = { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) };
   let res;
   // A bound only for a hanging server (docs/testing.md): a request that waits for the app, as an OAuth fixture's `await`, may take a loaded machine a while.
-  try { res = await fetch(url, { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) }); }
+  try { res = await (st.as ? fetchWithJar(url, init, jar ?? createCookieJar()) : fetch(url, init)); }
   catch (e) { throw new Error(`${said}: nothing answered (${e.message}); test and verify start the app's server (server.ts, at the address app.ts calls) for a run; a server of its own that they leave alone must be running`); }
   const text = (await res.text().catch(() => '')).trim();
   const answered = `the server answered ${res.status}${text ? ` ${text.slice(0, 300)}` : ''}`;
@@ -560,43 +563,17 @@ export function stateHolds(got, step) {
   }
 }
 
-/** Resolve a dotted state path without formatting any value on failure. */
-export function resolveStatePath(state, name) {
-  const bag = { ...state.resources, ...state.derives, ...state.slots };
-  const [root, ...fields] = name.split('.');
-  if (!Object.hasOwn(bag, root)) return { ok: false, kind: 'root', root };
-  let value = bag[root], path = root;
-  for (const field of fields) {
-    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
-      return { ok: false, kind: 'field', path, field, value };
-    }
-    value = value[field]; path += `.${field}`;
-  }
-  return { ok: true, value };
-}
-
-export function formatStatePathError(res) {
-  if (res.kind === 'root') return `no state named "${res.root}"`;
-  const description = res.value !== null && typeof res.value === 'object' && !Array.isArray(res.value)
-    ? `its fields: ${Object.keys(res.value).join(', ')}` : `it is ${JSON.stringify(res.value).slice(0, 200)}`;
-  return `${res.path} has no field "${res.field}" (${description})`;
-}
-
-function readStatePath(state, name) {
-  const res = resolveStatePath(state, name);
-  return res.ok ? { value: res.value } : { message: formatStatePathError(res) };
-}
-
-/** Both paths read one state reply. A missing path fails before inequality can negate equality. */
-export function stateExpectation(state, step) {
-  const got = readStatePath(state, step.name);
-  if (got.message) return got;
-  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
-  if (expected.message) return expected;
+/** Both paths read one state reply. Set `revealed` when `state` came from `{ reveal: true }` (LLP 1156.001 D6). */
+export function stateExpectation(state, step, { revealed = false } = {}) {
+  const got = resolveStatePath(state, step.name);
+  if (!got.ok) return { message: formatStatePathError(got, revealed) };
+  const expected = step.state === undefined ? { ok: true, value: step.value } : resolveStatePath(state, step.state);
+  if (!expected.ok) return { message: formatStatePathError(expected, revealed) };
+  if (!revealed && needsReveal(got.value, expected.value, step)) return { needsReveal: true };
   if (!stateHolds(got.value, { ...step, value: expected.value })) {
-    const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
-    const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
-    return { message: `${step.name} is ${JSON.stringify(got.value)}, expected ${operator}${operand}` };
+    const op = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
+    const rhs = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${formatStateValue(expected.value, revealed)})`;
+    return { message: `${step.name.startsWith('.') ? `state${step.name}` : step.name} is ${formatStateValue(got.value, revealed)}, expected ${op}${rhs}` };
   }
 }
 
@@ -632,24 +609,6 @@ export function sentExpectation(state, step) {
       : '';
     return { message: `${path} is ${JSON.stringify(value)}, expected ${operator}${operand}${listHint}` };
   }
-}
-
-/** Resolve a package `substitute.list` entry's runtime `ref` from `state.<state>` (#2454). */
-export function listedEntry(state, st) {
-  const list = state?.[st.state];
-  if (!Array.isArray(list)) return { message: `tap listed ${st.state}: state reports no "${st.state}" list` };
-  const keyOf = e => (st.keyField ? e?.[st.keyField] : (e?.id ?? e?.tag ?? e?.name));
-  const matched = list.filter(e => keyOf(e) === st.key && (st.kind == null || e?.kind === st.kind));
-  if (matched.length === 0) {
-    const live = list.map(e => `${JSON.stringify(keyOf(e))}${e?.kind ? ` (kind ${e.kind})` : ''}`);
-    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}${st.kind ? ` kind ${st.kind}` : ''}: no matching entry is listed (listed: ${live.length ? live.join(', ') : 'none'})` };
-  }
-  if (matched.length > 1) {
-    const kinds = matched.map(e => e?.kind).filter(Boolean);
-    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: ${matched.length} entries match${kinds.length ? `; disambiguate with \`kind ${kinds[0]}\`` : ''}` };
-  }
-  const ref = matched[0]?.ref;
-  return Number.isInteger(ref) && ref > 0 ? { ref } : { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: matched entry carries no numeric ref` };
 }
 
 /** Literal `always` predicates over the driver's JSON values (LLP 1151 D8). */
@@ -691,6 +650,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
     : step.op === 'rotate' ? `rotate ${step.orientation}`
     : step.op === 'fold' ? `fold ${step.degrees}`
     : step.op === 'presence' ? `presence ${step.answer}`
+    : step.op === 'release-source' ? `release source ${step.source}`
     : step.op === 'ticket' ? (step.text !== undefined ? `type ${JSON.stringify(`@${step.target}`)} ${JSON.stringify(step.text)}` : `tap ${JSON.stringify(`@${step.target}`)} ${/^\S+$/.test(step.choice) ? step.choice : JSON.stringify(step.choice)}`)
     : (step.op === 'tap' && positionedTap(step)?.operation) || `${step.op} ${JSON.stringify(step.target)}${step.op === 'type' ? ` ${JSON.stringify(step.text)}` : ''}`;
   const location = at => `${at.file}:${at.line}:${at.col}`;
@@ -744,62 +704,86 @@ export function faultGrants({ host, url, webDist, env = process.env } = {}) {
   return dist ? fetchOrigins(resolve(dist)) : [];
 }
 
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
-  // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
-  const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
+  // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
+  const launched = { ...process.env, ...(env ?? {}) };
+  const isDevice = Boolean(device);
+  const scopedSelected = scopeAppTarget(selected, launched);
+  // Resolve the Android carrier and native binary once for size checks, grant lookup, and every session launch/reload.
+  const androidReader = host === 'android'
+    ? Boolean(launched.EXACT_ANDROID_BIN ? launched.EXACT_ANDROID_BIN.endsWith('.apk') : (reader ?? launched.EXACT_ANDROID_READER))
+    : reader;
+  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
+  const apk = host === 'android' && androidReader;
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
   const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
-  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: { ...process.env, ...(env ?? {}) } });
-  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
-  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
-  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
-  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
-  const clocks = await Promise.all(shared.map(o => backendClock(o)));
+  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: launched });
   let schema = '';
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
   const backends = url ? [] : loopbackOrigins(resolve(webDist));
   const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
   if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
-  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir], { cwd: ROOT, env: compiler.env, encoding: 'utf8' });
-  if (c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
-  // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else the grants
-  // app.ts names as the build evaluates them, when no web admission file exists.
-  const appOrigins = host !== 'web' ? nativeFetchOrigins(selected.dir, { ...process.env, ...(env ?? {}) }) : [];
+  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir],
+    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
   const authored = JSON.parse(c.stdout), properties = authored.properties.filter(p => p.kind === 'always');
   const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
   if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
   let propertyChecks = 0, propertyFalse = 0;
-  const tests = backendFetchPrefixes(authored.tests.map((t, index) => ({ ...t, index }))
-    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex)), granted.length ? granted : appOrigins, { host });
-  const reseeded = tests.filter(t => t.steps.some(s => s.op === 'fresh')).length;
-  if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
+  const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
+  const tests = authored.tests.map((t, index) => ({ ...t, index }))
+    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
+  // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
+  // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
+  const unlaunched = (t) => {
+    if (!inScope(t)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+    const refusal = sourceHoldRefusal(t, host);
+    return refusal && { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] };
+  };
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
-  // Where the host keeps its stores, as it will see its environment (a drive's env overrides the driver's).
-  const launched = { ...process.env, ...(env ?? {}) };
+  const outcome = () => {
+    const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
+    return { passed: results.length - failed - skipped, failed, skipped, results };
+  };
+  const activeTests = tests.filter((t) => !unlaunched(t));
+  if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
+  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
+  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
+  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
+  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
+  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
+  const clocks = await Promise.all(shared.map(o => backendClock(o)));
+  // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else app.ts's
+  // evaluated grants and any Rust crate grants recorded in the host's built receipt.
+  const nativeFaults = host !== 'web' && hasFetchPrefixSteps(activeTests)
+    ? resolveNativeFaultOrigins(scopedSelected, launched, { host, device: isDevice, reader: androidReader, bin: nativeBin })
+    : { origins: [], backend: null, unavailable: null };
+  const active = backendFetchPrefixes(activeTests, granted.length ? granted : nativeFaults.origins, { host, backend: nativeFaults.backend, unavailable: nativeFaults.unavailable });
+  const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
+  if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
   const id = selected.id, chrome = host === 'web' && (browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome') === 'chrome';
-  const base = device ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(selected), host === 'macos' || host === 'mac' ? macAppGroup(selected) : null);
+  const base = isDevice ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(scopedSelected, launched), host === 'macos' || host === 'mac' ? macAppGroup(scopedSelected, launched) : null);
   // A run's own names where the driver can remove them; a simulator's (one drive at a time: a launch ends the
   // last) reuse one store a test, emptied at launch, so they cannot pile up in its app container.
   // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
-  // Where a `request` line's path is (LLP 1116.006 D8): the backend the build selected when it is on this
-  // machine (a checkout's fixture port, LLP 1142 D13), else the address app.ts calls.
-  const chosen = backendOrigin(selected.dir, launched);
-  const server = chosen && onThisMachine(chosen) ? chosen.replace(/\/+$/, '') : serverUrl(selected.dir);
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
+  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
   let done = false;
-  const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
+  const timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {
     const n = t.index;
     if (done) break;
-    if (t.hosts && !t.hosts.includes(scope)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
+    const unrun = unlaunched(t);
+    if (unrun) { landed(unrun); continue; }
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map();
+    const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -816,7 +800,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const media = {}, permissions = {}; // the latest of each, which a `reload` applies again
     let beforeData = false, leading = 0, reset = null, opensAt = null; // `at`'s location, where the app opens (LLP 1153 D5)
     // `fail fetch` / `fail source` lines that lead the steps are armed before the app's first data load (LLP 1103 D3).
-    const armed = new Map(), armedSources = new Map(); // prefix/source -> the line that armed it with a count
+    const armed = new Map(), armedSources = new Map(); // outstanding counted faults
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
@@ -839,7 +823,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       lines.push(st.line);
       leading++;
     }
-    if (host === 'web' && opensAt && /^https?:\/\//.test(url ?? '')) opensAt = new URL(opensAt, url).href;
+    if (opensAt && elsewhere) opensAt = new URL(opensAt, url).href;
     // Replay uses the already-resolved facts, including an authored `epoch now` (LLP 1116.007 D3.4).
     if (replayLaunch) Object.assign(facts, replayLaunch);
     facts.substitutes = substitutes;
@@ -849,7 +833,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // A zone or locale the driver refuses fails this test at its line, not the run. `epoch now` is read here, once
     // a test, so a `reload` relaunches from the same date on every host. `facts.epoch` is the date at the clock's zero
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
-    try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }).epoch; } catch (e) {
+    try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
       landed({ name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] });
       continue;
     }
@@ -871,7 +855,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (sessions.length || secrets.length) {
       try {
         if (sessions.length && !server) throw new Error('signed-in needs the local OAuth fixture as the app server');
-        const secretGrants = collectAppSecretGrants(selected, { launched, chosen, webDist, host });
+        const secretGrants = collectAppSecretGrants(selected, { launched, webDist, host, elsewhere });
         validateSecretSteps({ secrets, sessions, grants: secretGrants, host });
         for (const st of secrets) stored.push(['#secret.' + st.name, st.value]);
         if (sessions.length) {
@@ -891,11 +875,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const heads = await Promise.all(shared.map((o) => backendHead(o)));
     // An authored drag, swipe, or tap on an app's own Apple native view uses XCTest on iOS (LLP 1057.001 §8.3, #2722). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
     const fingers = iosTestTouch(host, touch, t.steps, selected);
+    const readsName = t.steps.some(s => s.op === 'expect-name' || s.steps?.some(inner => inner.op === 'expect-name'));
+    const ax = launchAx ?? (readsName ? 'try' : undefined);
     // The date a relaunch starts at: this launch's date at the clock's zero plus the virtual time the test has reached
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
     const reached = async () => { const { clock } = await s.op({ op: 'tags' }).catch(() => ({})); return facts.epoch + Math.floor(Number.isFinite(clock) ? clock : s.now); };
-    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, device, phone, reader, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
     let s;
     try { s = await launch(fresh); } catch (e) {
       if ((!running && !e.retrySimulator) || e.missingBuild) throw e; // no build: the next test would say the same
@@ -939,13 +925,15 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       }
       const notes = waiting ? [`reload: waited for ${waiting} storage operation${waiting === 1 ? '' : 's'}`] : [];
       // The fault table as it is now, not as it was at launch (LLP 1103 D3): a cleared or spent fault stays so.
-      // A page whose table no fetch or fault request made yet still has its launch's; an unreadable state is an error.
+      // A page whose table no fetch or fault request made yet still has its launch's. A native runner loads its table
+      // at boot, so there a state without one has an empty one (a launch's only hold released), which the relaunch
+      // carries, the drive's own table included. An unreadable state is an error.
       const now = await s.state().catch((e) => { throw new Error(`reload: could not read the fault table to carry: ${e.message}`); });
-      const failFetch = now.faults ? faultSpecOf(now.faults) : undefined;
+      const failFetch = now.faults ? faultSpecOf(now.faults, { allowHoldSource: DRIVEN_NATIVE_HOSTS.has(host) }) : undefined;
       facts.epoch = await reached();
       if (s.host === 'web') { await s.carrier.reset({ keep: true, failFetch, substitutes, epoch: facts.epoch }); s.now = 0; s.contact = null; resetLogs(s); }
       else {
-        const environment = { ...(env ?? {}), ...fixture };
+        const environment = { ...(env ?? {}), ...fixture, EXACT_AGENT_FAIL_FETCH: '' };
         if (now.store?.some(name => name.startsWith('exact.state.#window.'))) {
           const id = randomUUID().replaceAll('-', '');
           const reply = await s.op({ op: 'saveWindow', id });
@@ -953,7 +941,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           environment.EXACT_AGENT_RESTORE_WINDOW = id;
         }
         await s.close();
-        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? facts.failFetch, env: environment, app, appServerUrl, webDist, device, phone, reader, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? '', env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
       }
       s.notes = notes;
       // A module's permission is the runner's, which starts again, as a phone keeps a granted one across a restart.
@@ -983,8 +971,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // left on real time) is named: the expect read the value before its reply (workout F1).
     // A resource that failed is named first, with why (app farm round 1: a shape refusal read as a timing problem), then a
     // mutation whose reply was refused (sb4 farm wave 6, E3: the same refusal, with no `state.failed` to show it).
-    const fail = async (message) => {
-      const state = await s.state().catch(() => ({}));
+    const fail = async (message, masked) => {
+      const state = masked ?? await s.state().catch(() => ({}));
       const failed = Object.entries(state.failed ?? {}).map(([name, why]) => ` (resource ${name} failed: ${why}; it shows its placeholder or last value)`).join('')
         + [...refusedReplies((await peekLogs(s, 0).catch(() => null))?.lines)].map(([name, why]) => ` (${replyNote(name, why)})`).join('');
       // One the server holds (`exactHeld`, LLP 1016.000 D9) no clock lands: named apart, whatever else is said.
@@ -992,7 +980,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const held = heldBy.length ? ` (held by the server, which no clock waits on: ${heldBy.join(', ')}; after an action whose push you read, \`clock held\` waits for its reply)` : '';
       if (unpolled != null) return failures.push(`${message}${failed} (line ${unpolled} wrote to the server, and the clock has not moved past the app's next read since: \`clock +<its poll's ms>\`, then \`clock data\`)${held}`);
       if (input != null) return failures.push(`${message}${failed} (the clock has not moved since line ${input}'s input: a reply, a mutation's \`then\` or a transition lands at \`clock settle\`; a timer fires when the clock reaches its time, \`clock +N\`)${held}`);
-      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held).map((p) => p.name);
+      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
     const held = new Map();
@@ -1021,13 +1009,14 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
-      const unfired = async (prefix) => {
-        const line = armed.get(prefix);
-        if (line == null) return;
-        armed.delete(prefix);
+      const unfired = async (requestedPrefix) => {
+        const key = faultPrefixKey(requestedPrefix), st = armed.get(key);
+        if (!st) return;
+        const { prefix, line } = st;
+        armed.delete(key);
         let state;
         try { state = await s.state(); } catch (e) { failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)}: could not read whether it fired: ${e.message}`); return; }
-        const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.prefix === prefix && e.method === undefined);
+        const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.method === undefined && faultPrefixKey(e.prefix) === key);
         if (!f || f.hits === 0) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} times ${f?.times ?? '?'} matched no fetch`);
       };
       const unfiredSource = async (source) => {
@@ -1046,7 +1035,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (!armed.size && !armedSources.size) return;
         const faults = (await s.state()).faults ?? [];
         for (const f of faults) {
-          if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(f.prefix);
+          if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(faultPrefixKey(f.prefix));
           if (f.family === 'source' && f.hits > 0) armedSources.delete(f.prefix);
         }
       };
@@ -1088,6 +1077,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'fail-fetch': case 'answer-fetch': case 'pass-fetch':
           case 'hold-fetch': case 'release-fetch':
           case 'fail-source': case 'pass-source': case 'answer-source':
+          case 'hold-source': case 'release-source':
           case 'answer-stream': case 'pass-stream': case 'drop-stream':
             await runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data });
             break;
@@ -1104,10 +1094,22 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
               : st.form === 'swipe' ? { swipe: st.direction, ...(st.at ? { at: st.at } : {}) }
               : st.form === 'wheel' ? { wheel: st.wheel }
               : st.form === 'history' ? { history: st.history }
-              : st.form === 'drop' ? { drop: st.files.map((f) => resolve(dirname(file), f)), ...(st.text != null ? { text: st.text } : {}), ...(st.url != null ? { url: st.url } : {}) }
+              : st.form === 'drop' || st.form === 'dragenter' ? { [st.form]: st.files.map((f) => resolve(dirname(file), f)), ...(st.text != null ? { text: st.text } : {}), ...(st.url != null ? { url: st.url } : {}), ...(st.items ? { items: st.items } : {}) }
               : st.form === 'mediasession' ? { mediaSession: st.action, ...(st.seconds != null ? { seconds: st.seconds } : {}) }
               : st.form !== 'press' ? { [st.form]: true }
               : st.modifiers ? { modifiers: st.modifiers } : undefined);
+            // `refused` passes only on the host's own refusal of the drop, which leaves its `dragleave`s sent (LLP 1094.002 D6)
+            if (st.refused) {
+              const since = (await peekLogs(s, Number.MAX_SAFE_INTEGER).catch(() => null))?.next, hostMark = s.carrier?.hostLines?.length ?? 0;
+              const r = await s.tap(st.target, opts).catch((error) => { if (error?.refused) return null; throw error; });
+              if (r) { delivered(r); throw new Error('the host took the drop that this step expects it to refuse'); }
+              // A page that threw meanwhile, as in a leave of the drag, may owe what the next steps check: no refusal of the step's
+              const thrown = (s.carrier?.hostLines ?? []).slice(hostMark).find((line) => line.startsWith('exception: '));
+              if (thrown) throw new Error(`the host refused the drop, but the page threw meanwhile: ${thrown}`);
+              // The drop's own refusal (`drop: refused: …`) is what the step expects, so `verify` counts it as none of the app's; with no journal position from before the drop, none is known to be its own
+              expectedRefusals.push(...(since === undefined ? [] : (await peekLogs(s, since).catch(() => null))?.lines ?? []).filter((line) => /^(?:t=[\d.]+\s+)?(?:\w+(?:\.\w+)?: )?(?:exact: )?drop: refused: /.test(line)));
+              input = st.line; break;
+            }
             delivered(await s.tap(st.target, opts)); input = st.line; break;
           }
           // MIDI (LLP 1125 §4): the ports a request finds, and a message from an input now.
@@ -1190,7 +1192,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'clock': await packageClock(s, st.arg); input = null; loaded = true; if (/^\+?\d/.test(st.arg)) unpolled = null; break;
           // The driver writes through the app's server as another person (LLP 1116.006 D8), not the app: nothing it
           // shows changes until it reads again.
-          case 'request': await serverRequest(server, st); unpolled = st.line; break;
+          case 'request': await serverRequest(server, st, unserved, st.as ? personaJar(personaJars, st.as) : undefined); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
           case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
           case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;
@@ -1205,7 +1207,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           // The window's close button (studio diary R17): a window a `beforeunload` keeps stays and the test goes on;
           // one that closed takes the session, so a step after it fails naming it.
           // Counted faults are checked first: a window that closes takes the table with it.
-          case 'close': for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); delivered(await s.closeWindow()); input = st.line; break;
+          case 'close': for (const { prefix } of [...armed.values()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); delivered(await s.closeWindow()); input = st.line; break;
           // The platform's Back (LLP 1116.006 D4): an open dialog's cancel, else the top sheet's dismissal, else the pushed
           // route popped. Nothing to go back from fails the step; a Back the app refuses (a disabled control, closedby="none") is a note.
           case 'back': { const r = await s.back(); delivered(r); if (r?.refused) notes.push(`line ${st.line}: back refused: ${r.refused}`); input = st.line; break; }
@@ -1258,15 +1260,27 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             else if (f) await fail(`${at}: ${f.message}`);
             break;
           }
+          case 'expect-name': {
+            const message = await nameExpectation(s, st, targetNode);
+            if (message) await fail(`${at}: ${message}`);
+            break;
+          }
           case 'expect-state': {
-            const state = await s.state(undefined, undefined, false, false, { reveal: true });
-            const f = stateExpectation(state, st);
-            if (f) await fail(`${at}: ${f.message}`);
+            const state = await s.state();
+            let f = stateExpectation(state, st);
+            const revealed = Boolean(f?.needsReveal);
+            if (revealed) f = stateExpectation(await s.state(undefined, undefined, false, false, { reveal: true }), st, { revealed: true });
+            if (f) await fail(`${at}: ${f.message}`, revealed ? undefined : state);
             break;
           }
           case 'expect-sent': {
             const state = await s.state(undefined, undefined, false, false, { reveal: true });
             const f = sentExpectation(state, st);
+            if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          case 'expect-fetch': {
+            const f = await evaluateFetchExpectation(s, st);
             if (f) await fail(`${at}: ${f.message}`);
             break;
           }
@@ -1341,8 +1355,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const name of new Set(named)) if (!components.has(name)) { try { under.set(name, await s.perf(name)); } catch { /* neither a component nor a view on screen: its expect says so */ } }
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
-            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf()), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name)));
+            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
+            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
             break;
           }
           case 'expect-perf': {
@@ -1367,7 +1381,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           default: failures.push(`${at}: unknown step ${st.op}`);
         }
         if (closedAt == null) await mutationClock().advance(s, properties.length ? async (state, delta) => {
-          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session'].includes(st.op)) {
+          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session', 'release-source'].includes(st.op)) {
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
@@ -1388,21 +1402,21 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         }
       }
       if (closedAt == null && !failures.length) await checkPlatformViews();
-      if (closedAt == null) { for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); }
+      if (closedAt == null) { for (const { prefix } of [...armed.values()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); }
       else {
-        for (const [prefix, line] of armed) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
+        for (const { prefix, line } of armed.values()) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
         for (const [src, line] of armedSources) failures.push(`${t.name}: line ${line}: fail source ${JSON.stringify(src)} matched no source call before the window closed at line ${closedAt}`);
       }
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
       if (closedAt == null) try {
         for (const line of await acrossVisited(async (label) => inSession(label, unarranged(NO_FAILURES, await failureMark(s), { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })))) notes.push(`unarranged: ${line}`);
         const state = await s.state();
-        const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.stream).map((p) => p.name);
+        const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && !p.stream).map((p) => p.name);
         if (pending.length) notes.push(`ended with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply lands at a clock step, so what the test read last may not include it`);
       } catch { /* advice only */ }
       // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it
       if (closedAt == null && !failures.length && !atEnd && ['ios', 'host-ios'].includes(host)) await compareWithFreshBuild(s, t.name, notes, failures);
-      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
+      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
       // A failed test shows what the data module logged, the last lines of it (sb4 farm wave 7, E1: 093 rendered
       // values into the view to see them; `logs` had them all along). Advice only.
       if (failures.length && closedAt == null) try {
@@ -1425,9 +1439,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
   }
-  const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
-  if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-  return { passed: results.length - failed - skipped, failed, skipped, results };
+  return outcome();
 }
 
 /** The same persistence/fault behavior as an authored test's web reload. A native drive is one launch, so the

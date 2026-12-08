@@ -99,9 +99,29 @@ impl<D: DataSource> Presenter<D> {
         }
         let from = self.commands.len();
         if let Some(view) = listener {
+            let had_files = !files.is_empty();
+            let picked: Vec<_> = files
+                .into_iter()
+                .filter_map(|path| match exact_data::documents::size(&path, 0) {
+                    Ok(s) => Some(exact_runner::Picked::from_document(path, s.bytes, s.folder)),
+                    Err(why) => {
+                        self.host
+                            .log(format!("paste: {path}: size could not be read: {why}"));
+                        None
+                    }
+                })
+                .collect();
+            if kind == EventKind::Paste
+                && had_files
+                && picked.is_empty()
+                && text.as_deref().unwrap_or("").is_empty()
+            {
+                self.host.log("paste: no file could be opened");
+                return None;
+            }
             let error = self.host.dispatch_at(
                 view,
-                Event::Clipboard(kind, text.clone().unwrap_or_default(), files),
+                Event::Clipboard(kind, text.clone().unwrap_or_default(), picked),
                 now,
             );
             if let Some(error) = error.or(self.after_commit()) {
@@ -446,5 +466,144 @@ pub(super) mod tests {
                 assert_eq!(&*text.borrow(), "café\r\n🦀", "{attrs}");
             }
         }
+    }
+
+    #[test]
+    fn pasted_file_carries_disk_size_and_keeps_contract_record() {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        struct WithFiles {
+            text: Option<String>,
+            files: Vec<String>,
+        }
+        impl Clipboard for WithFiles {
+            fn read_text(&mut self) -> Result<Option<String>, String> {
+                Ok(self.text.clone())
+            }
+            fn read_paste(&mut self, with_files: bool) -> Result<Paste, String> {
+                Ok(Paste {
+                    text: self.text.clone(),
+                    files: if with_files {
+                        self.files.clone()
+                    } else {
+                        Vec::new()
+                    },
+                })
+            }
+            fn write_text(&mut self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("exact-painted-paste-size-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("clip.png");
+        let other = dir.0.join("other.txt");
+        std::fs::write(&file, [0u8; 17]).unwrap();
+        std::fs::write(&other, b"owned elsewhere").unwrap();
+        let temp = exact_data::documents::Temporary::new(&file, 0).unwrap();
+        let other_owner = 8_777;
+        let other_doc = exact_data::documents::mint(&other, other_owner).unwrap();
+        let doc = temp.path().to_owned();
+
+        let source = r#"component App
+  state pasted = ""
+  state pastedText = ""
+  state pastes = 0
+  action onPaste(e: ClipboardEvent)
+    pastes = pastes + 1
+    pasted = e.files.map(f => `${f.path}|${f.name}|${f.type}|${f.size}`).join(";")
+    pastedText = e.text
+  view
+    column paste=onPaste width=300 height=200
+      text pasted
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (400., 400.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.set_clipboard(Box::new(WithFiles {
+            text: Some("caption".into()),
+            files: vec![doc.clone(), other_doc.clone()],
+        }));
+        chord(&mut p, "v");
+
+        let Some(Event::Clipboard(EventKind::Paste, text, files)) =
+            p.host.last_event.as_ref().map(Event::bare)
+        else {
+            panic!("expected paste event, got {:?}", p.host.last_event);
+        };
+        assert_eq!(text, "caption");
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            (
+                files[0].path.as_str(),
+                files[0].name.as_str(),
+                files[0].mime.as_str(),
+                files[0].size,
+                files[0].width,
+                files[0].height,
+                files[0].duration,
+            ),
+            (
+                doc.as_str(),
+                "clip.png",
+                "image/png",
+                17.0,
+                None,
+                None,
+                None
+            )
+        );
+        assert_eq!(
+            p.host.runner().slot("pasted"),
+            Some(&exact_runner::Value::str(&format!(
+                "{doc}|clip.png|image/png|17"
+            )))
+        );
+        assert_eq!(
+            p.host.runner().slot("pastedText"),
+            Some(&exact_runner::Value::str("caption"))
+        );
+        assert!(
+            p.host
+                .runner()
+                .journal()
+                .any(|l| l.contains(&other_doc) && l.contains("size could not be read")),
+            "{:?}",
+            p.host.runner().journal().collect::<Vec<_>>()
+        );
+        // Pasting only an unreadable file with no text journals and skips dispatch.
+        p.set_clipboard(Box::new(WithFiles {
+            text: None,
+            files: vec![other_doc.clone()],
+        }));
+        chord(&mut p, "v");
+        assert_eq!(
+            p.host.runner().slot("pastes"),
+            Some(&exact_runner::Value::Number(1.0))
+        );
+        assert!(
+            p.host
+                .runner()
+                .journal()
+                .any(|l| l.contains("paste: no file could be opened")),
+            "{:?}",
+            p.host.runner().journal().collect::<Vec<_>>()
+        );
+        exact_data::documents::forget(other_owner);
     }
 }

@@ -1,5 +1,6 @@
 //! Forma's integration tests: one binary, so one link and one launch.
 
+mod calc_space;
 mod common;
 mod corpus;
 mod edit;
@@ -15,6 +16,7 @@ mod limits;
 mod limits_counts;
 mod limits_sweep;
 mod limits_walks;
+mod motion_case;
 mod pair;
 mod parity;
 mod scale;

@@ -37,6 +37,18 @@ extension NavigationHost {
     /// or a tab's first route while More pops to its list, which UIKit puts
     /// back in the tab's own controller as that pop ends (LLP 1075.003
     /// §9.16).
+    /// Zero-allocation check for `routesInFlight(selectedStack)` on the hot batch path.
+    var hasSelectedRouteInFlight: Bool {
+        guard let owner = tabPanels.isEmpty ? container?.id : (tabPanels.indices.contains(routerTab) ? tabPanels[routerTab] : nil),
+              let ids = logicalChildren[owner] else { return false }
+        for id in ids {
+            guard let c = controllers[id], let node = presenter.views[id], c.node === node else { continue }
+            if inFlight(c) { return true }
+            if let selected = selectedKey, c.key == selected { return false }
+        }
+        return false
+    }
+
     func routesInFlight(_ routes: [RouteController]) -> Bool {
         routes.contains(where: inFlight)
     }
@@ -204,9 +216,9 @@ extension NavigationHost {
         }
     }
 
-    func prepare(_ batch: Batch) {
+    func prepare(_ batch: Batch, rowsOnly: Bool) {
         #if os(iOS)
-        split?.pairedSearch?.results?.prepare(batch)
+        if !rowsOnly || syncOwed { split?.pairedSearch?.results?.readFocus() }
         #endif
         checkOwned()
         presenter.elements.checkOwned()
@@ -286,9 +298,19 @@ extension NavigationHost {
                 covered.viewIfLoaded?.endEditing(true)
             }
         }
+        // UIKit calls `willShow` for an animated write after this call returns, while `viewControllers` still holds the
+        // stack as it was (iOS 27.2): until the transition the write starts ends, the host reads the written stack.
+        let id = ObjectIdentifier(nav), running = nav.transitionCoordinator, prior = stackWrites[id]
+        nextStackWriteToken &+= 1
+        let token = nextStackWriteToken
+        stackWrites[id] = (routes, token)
         nav.setViewControllers(routes, animated: animated)
+        let transition = nav.transitionCoordinator.flatMap { $0 === running ? nil : $0 }
+        let ends = transition?.animate(alongsideTransition: nil) { [weak self] _ in
+            if self?.stackWrites[id]?.token == token { self?.stackWrites[id] = nil }
+        } ?? false
+        if !ends { stackWrites[id] = (running != nil && nav.transitionCoordinator === running) ? prior : nil }
         let held = nav.viewControllers
-        let id = ObjectIdentifier(nav)
         if held.elementsEqual(routes, by: ===) {
             stackWriteRefusals.removeValue(forKey: id)
             exhaustedStackWrites.removeValue(forKey: id)

@@ -1,4 +1,5 @@
 #if os(iOS)
+import ObjectiveC
 import UIKit
 import XCTest
 @testable import ExactKit
@@ -7,6 +8,47 @@ import XCTest
 /// preview, its source invalidated, an inert popover refusing the commit.
 final class ContextMenuLifetimeIOSTests: XCTestCase {
     private var window: UIWindow!
+
+    func testIdleAndCleanRowBatchesDoNotReadMountedLinkInteractions() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
+        let p = Presenter()
+        defer { p.reset() }
+        let links = Array(20..<170)
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"], ["op": "create", "id": 2, "kind": "scroll"],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Before"]],
+        ]
+        ops += links.map { ["op": "create", "id": $0, "kind": "button", "props": ["href": "https://example.org"]] }
+        ops += [["op": "children", "id": 1, "ids": [2] + links], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]]]
+        p.apply(wireBatch(ops))
+        p.apply(wireBatch([]))
+        let interactions = links.compactMap { p.views[UInt32($0)]?.interactions.compactMap { $0 as? UIContextMenuInteraction }.first }
+        XCTAssertEqual(interactions.count, 150)
+
+        let getter = #selector(getter: UIContextMenuInteraction.view)
+        let method = try XCTUnwrap(class_getInstanceMethod(UIContextMenuInteraction.self, getter))
+        typealias ReadView = @convention(c) (UIContextMenuInteraction, Selector) -> UIView?
+        let original = method_getImplementation(method)
+        let readView = unsafeBitCast(original, to: ReadView.self)
+        var reads = 0
+        let count: @convention(block) (UIContextMenuInteraction) -> UIView? = { interaction in
+            if interaction.delegate === p.menus.context { reads += 1 }
+            return readView(interaction, getter)
+        }
+        let replacement = imp_implementationWithBlock(count)
+        method_setImplementation(method, replacement)
+        defer { method_setImplementation(method, original); imp_removeBlock(replacement) }
+        XCTAssertNotNil(try XCTUnwrap(interactions.first).view)
+        XCTAssertEqual(reads, 1, "the counter sees a read of an installed interaction")
+
+        reads = 0
+        let before = p.menus.kept.syncCount
+        p.apply(wireBatch([]))
+        XCTAssertEqual(reads, 0, "the idle batch does not check link interactions")
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["text": "After"]]]))
+        XCTAssertEqual(reads, 0, "the clean row fill does not check link interactions")
+        XCTAssertEqual(p.menus.kept.syncCount, before)
+    }
 
     private final class Commit: NSObject, UIContextMenuInteractionCommitAnimating {
         var preferredCommitStyle: UIContextMenuInteractionCommitStyle = .pop
@@ -71,28 +113,6 @@ final class ContextMenuLifetimeIOSTests: XCTestCase {
 
     private final class ProjectedCell: UIView, GroupedMenuSurface {
         var menuSource: NodeView?
-        var liftOutline: UIBezierPath?
-    }
-
-    /// A standard row's cell whose ground runs on past its frame (a plain list beside the folded iPhone Duo's strip)
-    /// lifts in that outline, the cell and its strip, as UIKit's preview stands in for it while the press is held.
-    func testAProjectedCellLiftsInItsOutline() throws {
-        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
-        let p = presenter(kind: "view")
-        defer { p.menus.reset(); window.isHidden = true }
-        let cell = ProjectedCell(frame: CGRect(x: 0, y: 200, width: 300, height: 60))
-        p.viewport.addSubview(cell)
-        cell.menuSource = try XCTUnwrap(p.views[1])
-        let outline = UIBezierPath(rect: cell.bounds)
-        outline.append(UIBezierPath(rect: CGRect(x: 300, y: 0, width: 84, height: 60)))
-        cell.liftOutline = outline
-        p.menus.context.syncProjected(cell)
-        let interaction = try XCTUnwrap(cell.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        let configuration = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: 10, y: 10)))
-        defer { p.menus.context.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil) }
-        let lifted = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configuration: configuration, highlightPreviewForItemWithIdentifier: configuration.identifier))
-        XCTAssertTrue(lifted.view === cell, "the cell itself")
-        XCTAssertEqual(lifted.parameters.visiblePath?.cgPath, outline.cgPath, "the cell and its strip")
     }
 
     func testProjectedContextMenuFollowsThePresentationOwnerAndRetiresOnReuse() throws {

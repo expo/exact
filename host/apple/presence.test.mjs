@@ -224,6 +224,15 @@ test('a Mac HTTPS auth callback selects a profile and signs its webcredentials d
   }
 });
 
+// The app's host.web.authCallback is the web popup's return: a Mac build that signed it as a native HTTPS callback
+// asked for a profile it does not need, and a release without one was refused.
+test("a Mac build asks no profile for the app's configured web callback", () => {
+  const owner = { id: app.id, manifest: { app: { origin: 'https://app.example' }, host: { web: { authCallback: '/oauth/callback' } } } };
+  const needs = (callback) => macProfileNeeds({ reach: { auth: { callbacks: [callback], associatedDomains: [] } } }, owner);
+  expect(needs('https://app.example/oauth/callback')).toEqual([]);
+  expect(needs('https://app.example/native/return').map((n) => n.lines)).toEqual(['auth.callback https://app.example/native/return']);
+});
+
 test('one profile signs every need: the rows, the keychain group and the domains, each as its build signs it', () => {
   const profile = { name: 'p', team: 'T', prefix: 'P', dev: true, method: 'development' };
   const compat = { ...bake('secret.keep key biometry-any\nauth.passkey app.example', ['com.apple.developer.aps-environment', 'com.apple.developer.declared-age-range']),
@@ -565,4 +574,13 @@ test('unsigned Mac production artifacts are isolated from signed production arti
   expect(full.requiresResigning).toBeUndefined();
   expect(shipped.requiresResigning).toBeUndefined();
   expect(shipped.build.compat).toEqual({ reach: {} });
+});
+
+test('sandboxed Developer ID release derives only grant sandbox entitlements without dev network.client', () => {
+  const offline = bake('');
+  offline.reach.sandboxEntitlements = ['com.apple.security.app-sandbox'];
+  const dev = macSigning(app, offline, { current: '-', sandboxed: true, find: none, log: () => {} });
+  expect(dev.sandbox).toEqual({ 'com.apple.security.app-sandbox': true, 'com.apple.security.network.client': true });
+  const dist = macSigning(app, offline, { current: 'A'.repeat(40), release: true, distribution: true, sandboxed: true, teamOf: () => 'TEAM1', find: none, log: () => {} });
+  expect(dist.sandbox).toEqual({ 'com.apple.security.app-sandbox': true });
 });

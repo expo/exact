@@ -43,7 +43,7 @@ export function locationOf(href) {
 /** Mount an app-relative location. Always add the prefix: a route may itself start with the base's name. */
 export const withBase = (location, base = "/") => base === "/" ? location : base.slice(0, -1) + location;
 
-/** An authored app destination. Fragments, query-only references and external URLs keep HTML's meaning. */
+/** Mount app-relative paths. Leave fragment and query references for `writeLinkHref` to resolve against the page. */
 export function mountedHref(value, base = "/") {
   if (value == null) return value;
   const href = cleanURL(value);
@@ -56,6 +56,91 @@ export function mountedHref(value, base = "/") {
 
 const HREF_BASE = typeof EXACT_HREF_BASE === "string" ? EXACT_HREF_BASE : "/";
 export const linkHref = value => mountedHref(value, HREF_BASE);
+
+const pageReference = href => href[0] === "#" || href[0] === "?";
+const HREF = "data-exact-href";
+export const htmlAnchor = el => el.localName === "a" && (el.namespaceURI == null || el.namespaceURI === "http://www.w3.org/1999/xhtml");
+const pageAuthoredHref = el => el.getAttribute(HREF);
+export const authoredHref = el => pageAuthoredHref(el) ?? el.getAttribute("href");
+
+// URL.search omits an empty query, which still belongs to the document's URL.
+export function webPathQuery({ pathname, search, href }) {
+  return pathname + (search || (href.split("#", 1)[0].endsWith("?") ? "?" : ""));
+}
+
+// LLP 1007 §4: the base is for files. A leading pair of slashes in a path
+// must survive writing that path back to an attribute without naming a host.
+export function pageHref(href, path, origin) {
+  const resolved = new URL(href, origin + path).href.slice(origin.length);
+  return resolved.startsWith("//") ? "/." + resolved : resolved;
+}
+
+export function linkDestination(link, shown) {
+  const href = cleanURL(pageAuthoredHref(link) ?? "");
+  return new URL(shown?.startsWith("/") && location.origin !== "null" && pageReference(href)
+    ? pageHref(href, shown.split("#")[0], location.origin) : link.href, location.href);
+}
+
+function setHref(el, href) {
+  if (el.getAttribute("href") === href) return;
+  if (href == null) el.removeAttribute("href");
+  else el.setAttribute("href", href);
+}
+
+export function refreshLinkHref(link) {
+  if (!htmlAnchor(link)) return;
+  const authored = pageAuthoredHref(link);
+  if (authored !== null) writeLinkHref(link, authored);
+}
+
+export function refreshLinkHrefs(root) {
+  for (const link of root.querySelectorAll(`a[${HREF}]`)) refreshLinkHref(link);
+}
+
+let address;
+/** A prepared subtree can miss an address change while it is off-document. */
+export function refreshPreparedLinkHrefs(root) {
+  if (address !== undefined) refreshLinkHrefs(root);
+}
+
+function refreshPageHrefs() {
+  const path = webPathQuery(location);
+  if (address === path) return;
+  address = path;
+  refreshLinkHrefs(document);
+}
+
+function watchPageHrefs() {
+  if (address !== undefined || globalThis.__exactRender || !globalThis.history) return;
+  address = webPathQuery(location);
+  addEventListener("popstate", refreshPageHrefs, true);
+  if (globalThis.navigation?.currentEntry) globalThis.navigation.addEventListener("currententrychange", refreshPageHrefs);
+  else for (const method of ["pushState", "replaceState"]) {
+    const owner = Object.hasOwn(history, method) ? history : Object.getPrototypeOf(history);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, method);
+    if (!descriptor?.writable || typeof descriptor.value !== "function") continue;
+    const original = descriptor.value;
+    const wrapped = function (...args) {
+      const result = original.apply(this, args);
+      if (this === history) refreshPageHrefs();
+      return result;
+    };
+    Object.defineProperty(owner, method, { ...descriptor, value: wrapped });
+  }
+}
+
+export function writeLinkHref(el, authored, written = authored) {
+  const href = authored == null ? "" : cleanURL(authored);
+  if (pageReference(href)) {
+    if (pageAuthoredHref(el) !== authored) el.setAttribute(HREF, authored);
+    const { pathname, origin } = location;
+    written = pathname.startsWith("/") && origin !== "null" ? pageHref(href, webPathQuery(location), origin) : authored;
+    watchPageHrefs();
+  } else if (el.hasAttribute(HREF)) {
+    el.removeAttribute(HREF);
+  }
+  setHref(el, written);
+}
 /** A different HTTP(S) scheme also turns a slashless path into an authority. */
 export function leavesApp(href, protocol = globalThis.location?.protocol) {
   const [, scheme, rest] = /^(https?:)?([\s\S]*)$/i.exec(cleanURL(href ?? ""));
@@ -77,6 +162,20 @@ export function navigableURL(href, base = document.baseURI) {
   } catch {
     return null;
   }
+}
+/** Opens the absolute `href` in a new tab for openURL; false when it did not ask the browser to.
+ * `noopener,noreferrer` gives the new page no handle on the app, no `Referer` and no copy of its `sessionStorage`,
+ * and makes `window.open` return null whether or not a window opened (HTML's window open steps), so the browser's
+ * answer cannot be read. Its pop-up blocker opens one only inside a press's transient activation, so an open whose
+ * outcome is `answered` is tried only inside one: outside, the answer would be a guess. Unanswered, the browser
+ * decides, and can offer the person the window it blocked. A browser without `navigator.userActivation` is always asked. */
+export function openBlank(href, answered, say) {
+  if (answered && navigator.userActivation && !navigator.userActivation.isActive) {
+    say(`openURL refused: ${new URL(href).protocol} outside a press; a browser's pop-up blocker opens no window there, and a noopener open cannot say whether it did`);
+    return false;
+  }
+  window.open(href, "_blank", "noopener,noreferrer");
+  return true;
 }
 export const navigates = (el, name) => name === "href" || name === "src" && el.localName === "iframe";
 // A present sandbox without `allow-same-origin` gives an opaque origin; tokens use ASCII whitespace and ignore case.

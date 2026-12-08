@@ -31,16 +31,28 @@ impl<D: DataSource> Presenter<D> {
                 .and_then(|id| self.host.kernel().node(id))
                 .is_some_and(|n| n.key == *key)
         });
-        for key in arrivals.into_iter().chain(focus) {
+        for (key, clear_pinned) in arrivals
+            .into_iter()
+            .map(|k| (k, false))
+            .chain(focus.into_iter().map(|k| (k, true)))
+        {
             let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
                 continue;
             };
-            self.scroll_into_with(id, false, true, false, Geometry::Current, |t, p| {
-                (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
-                    aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
-                )
-            });
+            self.scroll_into_with(
+                id,
+                false,
+                true,
+                false,
+                clear_pinned,
+                Geometry::Current,
+                |t, p| {
+                    (
+                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
+                        aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
+                    )
+                },
+            );
         }
     }
     /// `{"revealed":id,"scrolled":…}`, with the observed middle before and after the request.
@@ -122,28 +134,17 @@ impl<D: DataSource> Presenter<D> {
     /// tap's clear of a sticky box).
     pub(crate) fn scroll_by(&mut self, id: ViewId, dy: f32) -> bool {
         self.restore_scroll_anchors();
-        let kernel = self.host.kernel();
-        let Some(node) = kernel.node(id) else {
+        let Some((min, max)) = self.travel_down(id) else {
             return false;
         };
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            let limits = self.collection_scroll_limits();
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.scaled_presented(),
-            )
-        });
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let ny = (off.1 + dy).clamp(bounds.min.1.min(0.0), bounds.max.1.max(0.0));
+        let ny = (off.1 + dy).clamp(min, max);
         let moved = self.anchor_input(id, off, dy, (off.0, ny));
         if ny == off.1 && moved.is_none_or(|dy| dy == 0.) {
             return false;
         }
         self.scroll.insert(id, (off.0, ny));
+        self.publish_scroll_offset(id);
         self.scroll_end_input(id, off, Completion::Instant);
         self.dirty = true;
         self.collection_scroll_input(id, off);
@@ -152,6 +153,25 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         true
+    }
+
+    /// The least and greatest offset down `id` scrolls to, in points, as [`Self::scroll_by`] clamps it; `None` for a
+    /// node that is gone.
+    pub(crate) fn travel_down(&self, id: ViewId) -> Option<(f32, f32)> {
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
+        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
+            let limits = self.collection_scroll_limits();
+            self.brush.scroll_bounds(
+                kernel,
+                self.host.content_region(),
+                &node,
+                limits.get(&id).copied(),
+                &|id| self.host.presented(id),
+                self.host.transformed_presented(),
+            )
+        });
+        Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
     }
 
     /// A target whose middle (`at`) a sticky box of its own scroller covers, as the tap's own hit test finds it (the
@@ -297,7 +317,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let (block, inline) = (text(1).unwrap_or("start"), text(2).unwrap_or("nearest"));
         let glide = self.reveal_glides(text(3));
-        self.scroll_into_with(id, true, true, glide, Geometry::Presented, |t, p| {
+        self.scroll_into_with(id, true, true, glide, false, Geometry::Presented, |t, p| {
             (
                 aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
                 aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,
@@ -391,6 +411,7 @@ impl<D: DataSource> Presenter<D> {
             .collect();
         for (id, off) in scrolled {
             self.scroll.insert(id, (0.0, 0.0));
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, off, Completion::Instant);
             self.collection_scroll_input(id, off);
             self.dirty = true;
@@ -424,7 +445,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
             });
             let (min_x, min_y, rx, ry) = (bounds.min.0, bounds.min.1, bounds.max.0, bounds.max.1);
@@ -451,6 +472,7 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             self.scroll.insert(id, at);
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, before, Completion::Instant);
             self.collection_scroll_input(id, before);
             self.dirty = true;
@@ -477,21 +499,40 @@ impl<D: DataSource> Presenter<D> {
         self.page != page || self.scroll != scroll
     }
 
-    /// An app's `scrollBy("element-id", x, y)`: that scroll container moves
-    /// by the pixels given, clamped to its travel, as the web's
-    /// `Element.scrollBy`; an element that does not scroll does not move.
+    /// An app's `scrollBy(x, y)` on the document viewport (`Window.scrollBy`) or
+    /// `scrollBy("element-id", x, y)` on a scroll container (`Element.scrollBy`):
+    /// moves by the CSS pixels given, clamped to its travel; zero travel or an
+    /// element that does not scroll moves zero.
     pub(super) fn scroll_element_by(&mut self, args: &[exact_plan::Value]) {
         self.restore_scroll_anchors();
         self.fragment_anchor = None;
+        let document = args.len() == 2;
+        let by = |i: usize| {
+            args.get(i)
+                .and_then(exact_plan::Value::as_number)
+                .filter(|n| !document || n.is_finite())
+                .unwrap_or(0.0) as f32
+        };
+        if document {
+            self.stop_glide(PAGE);
+            let (vw, vh) = self.display.viewport().unwrap_or(self.viewport);
+            let doc = self.document();
+            let max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
+            let (dx, dy) = (by(0), by(1));
+            let next = (
+                (self.page.0 + dx).clamp(0.0, max.0),
+                (self.page.1 + dy).clamp(0.0, max.1),
+            );
+            let moved = self.anchor_input(PAGE, self.page, dy, next);
+            if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                self.set_scroll_offset(PAGE, self.page, next, Completion::Instant);
+            }
+            return;
+        }
         let name = args
             .first()
             .and_then(exact_plan::Value::as_str)
             .unwrap_or_default();
-        let by = |i: usize| {
-            args.get(i)
-                .and_then(exact_plan::Value::as_number)
-                .unwrap_or(0.0) as f32
-        };
         let collection_limits = self.collection_scroll_limits();
         let kernel = self.host.kernel();
         let Some(node) = kernel
@@ -512,7 +553,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 collection_limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
@@ -542,23 +583,32 @@ impl<D: DataSource> Presenter<D> {
         );
         let moved = self.anchor_input(id, off, if scrolls(oy) { by(2) } else { 0. }, next);
         if next != off || moved.is_some_and(|dy| dy != 0.) {
-            self.scroll.insert(id, next);
-            self.scroll_end_input(id, off, Completion::Instant);
-            self.dirty = true;
-            self.collection_scroll_input(id, off);
+            self.set_scroll_offset(id, off, next, Completion::Instant);
         }
     }
 
-    /// Move each scroll container above `id`, then the page, only as far as
-    /// it must to show the field: `scrollIntoView` with `nearest` on both axes.
+    /// Move each scroll container above `id`, then the page, only as far as it
+    /// must to show the field: `scrollIntoView` with `nearest` on both axes,
+    /// keeping horizontal offsets unchanged on a keyboard inset adjustment when
+    /// the acknowledged picture is current and the field's editing box — and,
+    /// when painted, its caret — already fits horizontally inside the viewport
+    /// and every ancestor clip, with no shape clips or `mask-image`.
     pub(super) fn keep_in_view(&mut self, id: ViewId, cause: Cause) {
-        self.scroll_into(
+        let keep_x = matches!(cause, Cause::InsetAdjustment) && self.editing_visible_x(id);
+        self.scroll_into_with(
             id,
             false,
             matches!(cause, Cause::FieldNavigation | Cause::FocusMove),
+            false,
+            true,
+            Geometry::Presented,
             |t, p| {
                 (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
+                    if keep_x {
+                        0.0
+                    } else {
+                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0
+                    },
                     aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
                 )
             },
@@ -575,18 +625,28 @@ impl<D: DataSource> Presenter<D> {
         completion: bool,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
-        self.scroll_into_with(id, spacing, completion, false, Geometry::Presented, by)
+        self.scroll_into_with(
+            id,
+            spacing,
+            completion,
+            false,
+            false,
+            Geometry::Presented,
+            by,
+        )
     }
 
     /// [`Self::scroll_into`], each move a glide when `glide` says so: the
     /// destinations are found as for a jump, then each port is put back
     /// where it was and glides there from it.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_into_with(
         &mut self,
         id: ViewId,
         spacing: bool,
         completion: bool,
         glide: bool,
+        clear_pinned: bool,
         geometry: Geometry,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
@@ -631,7 +691,7 @@ impl<D: DataSource> Presenter<D> {
                         &node,
                         collection_limits.get(&a).copied(),
                         &|id| self.host.presented(id),
-                        self.host.scaled_presented(),
+                        self.host.transformed_presented(),
                     )
                 });
             // `auto` scrolls as `scroll` does (a `scroll`'s default, `wheel_at`).
@@ -679,7 +739,15 @@ impl<D: DataSource> Presenter<D> {
             // painted, so the region begins at the port's laid-out start and is as long as the clear region.
             let port = match self.host.presented(a).scroll {
                 Some(c) => {
-                    let [t, r, b, l] = std::array::from_fn(|i| c.insets[i] - c.reach[i]);
+                    let bottom_inset = if clear_pinned {
+                        c.insets[2].max(c.pinned_depth)
+                    } else {
+                        c.insets[2]
+                    };
+                    let t = c.insets[0] - c.reach[0];
+                    let r = c.insets[1] - c.reach[1];
+                    let b = bottom_inset - c.reach[2];
+                    let l = c.insets[3] - c.reach[3];
                     inset(port, [0.0, l + r, t + b, 0.0])
                 }
                 None => port,
@@ -723,6 +791,7 @@ impl<D: DataSource> Presenter<D> {
             if next != off || moved.is_some_and(|dy| dy != 0.) {
                 scrolled = true;
                 self.scroll.insert(a, next);
+                self.publish_scroll_offset(a);
                 if completion {
                     self.scroll_end_input(a, off, Completion::Instant);
                 }
@@ -785,6 +854,247 @@ impl<D: DataSource> Presenter<D> {
     fn reveal_rect(&mut self, id: ViewId, geometry: Geometry) -> Option<Rect4> {
         let (mapping, b) = self.reveal_geometry(id, geometry)?;
         b.scroll_bounds(&mapping)
+    }
+
+    /// Whether `id` is a flat painted text field with no shape clips or
+    /// `mask-image` whose editing box — and, for a painted field, its caret —
+    /// already fits horizontally inside the viewport and every ancestor clip on
+    /// a current presented picture, with no pending commit, motion, resize,
+    /// density change, horizontal scroll shift, or horizontal safe-area claim.
+    /// Non-field targets (`editing: None`) return `false`.
+    pub(super) fn editing_visible_x(&mut self, id: ViewId) -> bool {
+        self.restore_scroll_anchors();
+        if !self.display.is_current(
+            self.host.kernel().epoch(),
+            self.host.kernel().layouts(),
+            self.host.presented_generation,
+            self.viewport,
+            self.brush.scale,
+            self.brush.grid().is_some(),
+        ) {
+            return false;
+        }
+        let Some(b) = self.reveal_box(id, Geometry::Presented) else {
+            return false;
+        };
+        let Some(editing) = b.editing else {
+            return false;
+        };
+        let Some(fit) = b.editing_fit.as_deref().copied() else {
+            return false;
+        };
+        if editing.2 <= 0.0
+            || !b.flat()
+            || b.has_shape_clips()
+            || b.masked
+            || self.page.0 != self.boxes_page.0
+        {
+            return false;
+        }
+        let mut at = self.reveal_parent(id, Geometry::Presented);
+        while let Some(a) = at {
+            if let Some(scroller) = self.reveal_box(a, Geometry::Presented) {
+                if !scroller.flat() {
+                    return false;
+                }
+                if scroller
+                    .scroll
+                    .is_some_and(|before| before.0 != self.scroll_of(a).0)
+                {
+                    return false;
+                }
+                if scroller.claim.as_deref().is_some_and(|c| {
+                    c.insets[1] != 0.0
+                        || c.insets[3] != 0.0
+                        || c.reach[1] != 0.0
+                        || c.reach[3] != 0.0
+                }) {
+                    return false;
+                }
+            }
+            if self.is_alert_root(a) {
+                break;
+            }
+            at = self.reveal_parent(a, Geometry::Presented);
+        }
+        let Some(map) = b.scroll_mapping() else {
+            return false;
+        };
+        let Some(e) = b.scroll_bounds_of(&map, editing) else {
+            return false;
+        };
+        let (vw, _) = self.display.viewport().unwrap_or(self.viewport);
+        if !e.0.is_finite() || !e.2.is_finite() || e.2 <= 0.0 || !vw.is_finite() || vw <= 0.0 {
+            return false;
+        }
+        let (clip_l_pt, clip_r_pt) = match b.clip {
+            Some(c) => (c.0.max(0.0), (c.0 + c.2).min(vw)),
+            None => (0.0, vw),
+        };
+        if clip_r_pt <= clip_l_pt {
+            return false;
+        }
+        const EPS: f32 = 1e-3;
+        if let Some(field) = self.brush.field_text.get(&id) {
+            if self.scroll_of(id).0.clamp(0.0, field.scroll_max.0) != field.scroll.0
+                || self.field_text_ref(id) != field.value
+            {
+                return false;
+            }
+            let cursor = if self.ime_owns(id) {
+                crate::text::field::Cursor {
+                    offset: self.field_selection(id).start,
+                    upstream: false,
+                }
+            } else {
+                self.field_cursor(id)
+            };
+            let caret = field.caret_frame(cursor);
+            if !caret.0.is_finite() || !caret.2.is_finite() {
+                return false;
+            }
+            if caret.2 > 0.0
+                && (caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret))
+            {
+                return false;
+            }
+        }
+        #[cfg(windows)]
+        if let Some([x, y, w, h]) = exact_ink::device::d3d11::fields::caret(id) {
+            let s = self.brush.scale;
+            if s.is_finite() && s > 0.0 && w > 0.0 {
+                let caret = (x / s, y / s, w / s, h / s);
+                if !caret.0.is_finite()
+                    || !caret.2.is_finite()
+                    || caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret)
+                {
+                    return false;
+                }
+            }
+        }
+        // Compare unsnapped layout editing bounds against unsnapped ancestor clips
+        // while preserving Android's placed EditText and visual box checks.
+        let (cl, cr) = match fit.clip {
+            Some((l, r)) => (l.max(0.0), r.min(f64::from(vw))),
+            None => (0.0, f64::from(vw)),
+        };
+        let eps = f64::from(EPS);
+        let interval_fits = |(l, r): (f64, f64)| {
+            l.is_finite()
+                && r.is_finite()
+                && cl.is_finite()
+                && cr.is_finite()
+                && cr > cl
+                && r > l
+                && l >= cl - eps
+                && r <= cr + eps
+        };
+        let layout_fits = interval_fits(fit.editing);
+        let reader_fit = |hx: f32, hw: f32, scale: f32| -> (bool, bool) {
+            debug_assert!(scale.is_finite() && scale > 0.0);
+            // Match Android `Fields.kt` (`told`/`position`) and `Player.kt`
+            // op 28 placement rounding (`Math.round`, half toward +∞).
+            let round_px = |v: f32| (f64::from(v) + 0.5).floor() as i64;
+            let at_x = round_px(hx * scale);
+            let w = round_px(hw * scale);
+            if w <= 0 {
+                return (false, false);
+            }
+            let (clip_l, clip_r) = match b.clip {
+                Some(c) => (
+                    (c.0 * scale).max(0.0),
+                    (c.0 * scale + c.2 * scale).min(vw * scale),
+                ),
+                None => (0.0, vw * scale),
+            };
+            let left = (at_x as f32).max(clip_l);
+            let right = ((at_x + w) as f32).min(clip_r);
+            let visible = right > left && round_px(right - left) > 0;
+            let unclipped = visible && round_px(left) == at_x && round_px(right - left) == w;
+            (unclipped, visible)
+        };
+        let e_fits_pt = e.0 >= clip_l_pt - EPS && e.0 + e.2 <= clip_r_pt + EPS;
+        if self.hosts_field(id) {
+            let scale = self.brush.scale;
+            let (hx, hw) = if b.on_pixel_grid() {
+                (e.0, e.2)
+            } else {
+                let r = b.scroll_rect();
+                (b.rect.0 + (editing.0 - r.0), editing.2)
+            };
+            if !hx.is_finite() || !hw.is_finite() || hw <= 0.0 || !scale.is_finite() || scale <= 0.0
+            {
+                return false;
+            }
+            let (placed_fits, visible_px) = reader_fit(hx, hw, scale);
+            let hosted_fits = placed_fits || (interval_fits(fit.hosted) && visible_px);
+            if b.on_pixel_grid() {
+                hosted_fits
+            } else {
+                hosted_fits && (e_fits_pt || layout_fits)
+            }
+        } else if let Some(scale) = self.brush.grid().filter(|_| b.on_pixel_grid()) {
+            let (placed_fits, visible_px) = reader_fit(e.0, e.2, scale);
+            placed_fits || (layout_fits && visible_px)
+        } else {
+            e_fits_pt || layout_fits
+        }
+    }
+
+    /// Whether any later-painted opaque box outside `id`'s subtree overlaps `caret` in the
+    /// acknowledged picture, so a keyboard-inset reveal should fall back to `nearest`.
+    fn caret_occluded_by_sibling(&self, id: ViewId, caret: Rect4) -> bool {
+        let Some(pos) = self.boxes.iter().rposition(|b| b.id == id) else {
+            return false;
+        };
+        let kernel = self.host.kernel();
+        let (cx0, cy0, cx1, cy1) = (caret.0, caret.1, caret.0 + caret.2, caret.1 + caret.3);
+        for later in &self.boxes[pos + 1..] {
+            if !later.visible || later.id == id || self.is_inside(later.id, id) {
+                continue;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                later.rect.0,
+                later.rect.1,
+                later.rect.0 + later.rect.2,
+                later.rect.1 + later.rect.3,
+            );
+            if let Some(c) = later.clip {
+                x0 = x0.max(c.0);
+                y0 = y0.max(c.1);
+                x1 = x1.min(c.0 + c.2);
+                y1 = y1.min(c.1 + c.3);
+            }
+            if x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
+                continue;
+            }
+            let Some(node) = kernel.node(later.id) else {
+                continue;
+            };
+            if node.style.opacity < 1.0 {
+                continue;
+            }
+            let opaque_fill = node.style.background_color.is_some_and(|c| {
+                let _accent = crate::paint::accent_scope(&node);
+                crate::paint::rgba(c.resolve(self.dark_at(later.id)))[3] == 255
+            });
+            let replaced = matches!(
+                node.node_type,
+                NodeType::Image
+                    | NodeType::Canvas
+                    | NodeType::WebView
+                    | NodeType::Video
+                    | NodeType::NativeView
+            );
+            if opaque_fill || replaced {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn reveal_box(&mut self, id: ViewId, geometry: Geometry) -> Option<PaintedBox> {
@@ -946,3 +1256,7 @@ fn at_start(t: Rect4, p: Rect4) -> (f32, f32) {
 #[cfg(test)]
 #[path = "fragment_tests.rs"]
 mod fragment_tests;
+
+#[cfg(test)]
+#[path = "reveal_tests.rs"]
+mod reveal_tests;

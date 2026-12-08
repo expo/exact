@@ -1,8 +1,9 @@
 // @ref LLP 1048.003 D4 — the page's scroller and the places it takes between routes.
-import { viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
+import { NAV_ROOTS, viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
 import { onMount, onEnd } from './rt.js';
+import { rowsWait } from './mount.js';
 
 /** The elements that may be the page's scroller: `<html data-scrolldocument>`
  * while one is (D4), which the shell's rule reads, as the web host's glue.
@@ -39,13 +40,34 @@ const Kept = new Map();
  *   if one is kept, and the person's scrolls then (`since`). It lasts until that page is shown with its data.
  * - `Own`: the place of a scroller kept beneath the route shown, which goes back there rather than to its entry's.
  * - `Hold`: a place to keep over the browser's restoration (`echoed`).
+ * - `Fresh`: a visit whose entry holds a new page not yet displayed (`{ id, at }`), consumed once on its projection so
+ *   a retained scroller starts at its authored position instead of the replaced page's scroll.
  * - `Projected`: the visit on top and its location as the last tree update showed them (router.js).
+ * - `Top`: the visit on top as the tree update under way shows it, else as the last one showed it (`sampleBefore`).
+ * - `Moved`: the visit on top that the tree update under way shows at another path, outside a Back or Forward: one
+ *   `replace` gave a new page, which keeps the visit's id and so its route's key (`sampleBefore`): `{ id, url, placed }`,
+ *   `placed` the scroller started over for it. It lasts until the projection after the tree update has run
+ *   (`moveDone`), which may offer the route's scroller only then.
  * - `Arrived`: whether the route's data has arrived (router.js). */
-let Sampled = null, Return = null, Own = null, Hold = null, Projected = null, Arrived = () => true;
+let Sampled = null, Return = null, Own = null, Hold = null, Replaced = null, Fresh = null, Projected = null, Top = null, Moved = null, Arrived = () => true;
 export const waitFor = arrived => { Arrived = arrived; };
-export const projected = (id, url) => { Projected = { id: String(id), url }; };
-/** A fragment's scroll (router.js) has placed the page: no earlier place is held over it. */
-export const fragmentPlaced = () => { Hold = null; };
+/** The visit on top and its location, which a tree update has shown (router.js): the launched router's, then each
+ * commit's. The first tree, marked before then, shows the launched visit, which is the route of a page with no
+ * navigation root (`routeOf`), and so the route the document loaded at. */
+export const projected = (id, url) => {
+  const launch = Top === null;
+  Projected = { id: String(id), url };
+  Top = Projected.id;
+  if (!launch) return;
+  if (Launched === null && !navigationRoot()) Launched = Top;
+  if (Page) WasPage.set(Page, PageRoute = routeOf(Page));
+};
+/** A fragment's scroll (router.js) has placed the page: hold it across any traversal echo still settling, else clear. */
+export const fragmentPlaced = () => {
+  Hold = Navigation?.settling && Marked && Page?.isConnected
+    ? { place: [scrollX, scrollY], page: Page, id: Projected?.id, url: Projected?.url, since: Navigation?.personScrolls }
+    : null;
+};
 const entry = () => Navigation?.entry?.exact;
 const shows = (id, url) => Projected != null && Projected.id === String(id) && Projected.url === url;
 /** Whether the tree shows the entry shown, its page scroller in the entry's route: the history moves before a tree
@@ -54,10 +76,12 @@ const showing = () => {
   const shown = Navigation?.entry;
   return shown != null && shows(shown.id, shown.url) && PageRoute === Projected.id;
 };
-/** The scrollers that have been the page's: one shown again was kept beneath the route shown, with a place of its own.
- * `Shown`: the document has shown a page scroller, or the app has put a new page in history. `Launched`: the visit the
- * document loaded at, which its navigation root names at the first tree this module sees (undefined until then). */
-const WasPage = new WeakSet();
+/** The scrollers that have been the page's, each with the route it last showed: one shown again for that route was kept
+ * beneath the route shown, with a place of its own; one shown for another, as a page with no navigation root shows each
+ * visit, takes that visit's place. `Shown`: the document has shown a page scroller, or the app has put a new page in
+ * history. `Launched`: the visit the document loaded at, the route its navigation root names, or with none the visit
+ * on top, at the first tree this module sees (undefined until then). */
+const WasPage = new WeakMap();
 let Shown = false, Launched;
 /** The page's place now, or the one it still waits to go back to unless the person has scrolled since; none where the
  * document scrolls no page, or shows another entry's. An ordinary commit, which shows the same page scroller, reads no
@@ -72,13 +96,20 @@ function sample() {
   Scrolled.set(Page, place);
   return place;
 }
+/** A location's path, without the query and fragment that keep its page (LLP 1153 D5). */
+const pathOf = url => url.split(/[?#]/)[0];
 /** Samples the page before a tree update (router.js) that changes the visit on top to `top`, another than the page's,
- * outside a Back or Forward, whose place `popstate` took (navigation.js). */
-export function sampleBefore(top) {
+ * outside a Back or Forward, whose place `popstate` took (navigation.js); or notes that it shows that visit at `url`,
+ * another path (`Moved`). */
+export function sampleBefore(top, url) {
   const was = Projected?.id ?? PageRoute;
   top = String(top);
   if (was !== null && top !== was && top !== PageRoute && !Navigation?.traversing) Sampled = sample();
+  Moved = top === Projected?.id && pathOf(url) !== pathOf(Projected.url) && !Navigation?.traversing ? { id: top, url, placed: null } : null;
+  Top = top;
 }
+/** The tree update and the projection after it have run (router.js `afterCommit`). */
+export const moveDone = () => { Moved = null; };
 /** What the history owner (navigation.js) tells the runtime, and asks it. */
 const Places = {
   /** The page's place as a Back or Forward begins, before the router hears it and before the browser restores the next
@@ -88,26 +119,38 @@ const Places = {
    * The page a push leaves keeps its place this way, as does a page that stays across entries of the visit shown. */
   left(at, place = Sampled) {
     if (place) Kept.set(at, place);
+    if (Fresh?.at === at) Fresh = null;
     Sampled = null;
+  },
+  /** Entry `at` is about to display visit `id` for the first time after its path changed while covered or on Back. */
+  fresh(id, at) {
+    Fresh = { id: String(id), at };
   },
   /** A Back, a Forward or the app's own `back` came back to entry `at`. The page goes back to the entry's kept place,
    * else to where the browser's own restoration puts it. */
   arrived(at) {
+    Replaced = null;
+    Fresh = null;
     Return = { at, place: Kept.get(at) ?? null, since: Navigation?.personScrolls };
   },
-  /** A Back, a Forward or the app's own `back` came back to entry `at` with a new page in it (`replace(back(r), u)`),
-   * which its app placed as the Back or Forward's tree update ran (`now`), or by the history's echo. */
-  replaced(at, now) {
+  /** A Back, a Forward or the app's own `back` came back to entry `at` with a new page in it (`replace(back(r), u)`,
+   * or a page placed in the entry while covered), which its app placed as the Back or Forward's tree update ran (`now`),
+   * or by the history's echo. */
+  replaced(at, now, id) {
     Places.renewed(at, at);
-    if (now) Places.echoed();
+    if (id != null && !(Page?.isConnected && PageRoute === String(id))) Fresh = { id: String(id), at };
+    if (now) Places.echoed(null, true);
+    else Replaced = at;
   },
   /** The history's echo of the app's own `back` has come, or a Back or Forward's tree update has run, before the
    * browser restores the entry's position by its own record. Where the tree shows another page than the entry's (one a
    * Back put in it, the page of a navigation the app answered the Back with, `redirect`, or one a navigation queued
    * behind the echo shows), that record is not the page's, and the page stays where the app placed it. */
-  echoed(redirect) {
-    if (!Marked || !Page?.isConnected || showing()) return;
+  echoed(redirect, force = false) {
+    const replaced = Replaced !== null && Replaced === entry();
+    if (!Marked || !Page?.isConnected || (!force && !replaced && showing())) return;
     if (redirect && !shows(redirect.top, redirect.url)) return;
+    if (replaced) Replaced = null;
     const since = Navigation?.personScrolls;
     // Keep the first sample over the echo that follows a redirected Back, which sees the place the browser restored
     if (Hold?.page === Page && shows(Hold.id, Hold.url) && Hold.since === since) return;
@@ -119,6 +162,8 @@ const Places = {
     Shown = true;
     for (const at of Kept.keys()) if (at >= from && at <= to) Kept.delete(at);
     if (Return?.at >= from && Return.at <= to) Return = null;
+    if (Replaced !== null && Replaced >= from && Replaced <= to) Replaced = null;
+    if (Fresh != null && Fresh.at >= from && Fresh.at <= to) Fresh = null;
   },
   /** Whether the runtime, not fragment.js, puts back the page's place: wherever the document scrolls a page. */
   owns: () => Marked && !!Page,
@@ -128,8 +173,12 @@ const Places = {
 /** Whether a scroller says `scroll-restoration="manual"`, which both web targets write as `data-scrollrestoration`, as
  * they write a prop with no DOM name (contract/lower/src/dataset.rs). */
 const manual = e => e.dataset?.scrollrestoration === "manual";
-/** The `navigationKey` of the route that holds `e`, or null outside every route. */
-const routeOf = e => e.closest?.("[navigationKey]")?.getAttribute("navigationKey") ?? null;
+/** The page's navigation root, or null where it has none. */
+const navigationRoot = () => (NAV_ROOTS ? document.querySelector?.("#exact-root [navigationBack]") ?? null : null);
+/** The `navigationKey` of the route that holds `e`. A page with no navigation root is the route of the visit on top,
+ * as a website's page is the route of its location (LLP 1153 D5), and so takes the places a route does; null outside
+ * every route of a page that has a root. */
+const routeOf = e => e.closest?.("[navigationKey]")?.getAttribute("navigationKey") ?? (navigationRoot() ? null : Top);
 const Scrolling = new Set();
 const hidden = e => {
   for (let a = e; a; a = a.parentElement) {
@@ -164,7 +213,14 @@ const dispatchDocScroll = (prop, ending) => ev => {
 // window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
 export function markDocument() {
-  if (Launched === undefined) Launched = document.querySelector?.("#exact-root [navigationBack]")?.getAttribute("navigationKey") ?? null;
+  if (Launched === undefined) { const root = navigationRoot(); Launched = root ? root.getAttribute("navigationKey") : Top; }
+  // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
+  // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
+  // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so
+  // it is built under the root's `display` it keeps: under the served mark the shell lays the root out as a grid, and
+  // a later change of `display` builds every box again. A row that waited is adopted outside a commit, so the mount
+  // runs the marks once the last is (mount.js `lazyDone`).
+  if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
   const offer = pageOffer(ownsScroll);
   if (!Docs.size && !Marked && !Page && !offer) return;
   const live = [];
@@ -187,6 +243,7 @@ export function markDocument() {
     }, { passive: true });
     addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
     addEventListener("resize", () => padViewport(), { passive: true });
+    globalThis.visualViewport?.addEventListener("resize", () => padViewport(), { passive: true });
   }
   // Read both places before either scroller changes how it scrolls: the page's as it is, an inner scroller's as it last
   // scrolled (`placeOf`)
@@ -209,13 +266,35 @@ export function markDocument() {
   const stack = offered ? viewParent(offer.route) : null;
   if (stack !== Stack) { Stack?.removeAttribute("data-exact-page-stack"); stack?.setAttribute("data-exact-page-stack", ""); Stack = stack; }
   holdPage(offered ? offer : null);
-  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
-  // once the new one has its place
-  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([]);
+  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes or shows another
+  // route, and taken again once the page has its place
+  const moveTo = (target, x, y) => {
+    const curX = target === globalThis ? (globalThis.scrollX || 0) : target.scrollLeft;
+    const curY = target === globalThis ? (globalThis.scrollY || 0) : target.scrollTop;
+    if (Math.abs(curX - x) > 0.5 || Math.abs(curY - y) > 0.5) target.scrollTo(x, y);
+  };
+  const route = page && routeOf(page);
+  // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
+  // the page shows. A Back whose tree update a view transition held is no longer under way here, but is no replace;
+  // a replace queued behind the echo of the app's own `back` shows another path than that entry's, and is one.
+  const brought = Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id);
+  let fresh = Fresh != null && route === Fresh.id;
+  let moved = Moved !== null && route === Moved.id && page !== Moved.placed && !(brought && (Navigation?.returning || pathOf(Navigation.entry?.url ?? "") === pathOf(Moved.url)));
+  if (offered !== Offered || page && (Page !== page || route !== PageRoute) || fresh || moved) syncDocumentScrollLock([], { restore: false });
   if (offered !== Offered) {
-    if (carried?.left?.isConnected) { carried.left.scrollTo(...carried.from); keepPlace(carried.left, carried.from); }
-    if (carried?.to) scrollTo(...carried.to);
-    Own = offered && WasPage.has(offered) ? carried.to : null;
+    if (carried?.left?.isConnected) { moveTo(carried.left, carried.from[0], carried.from[1]); keepPlace(carried.left, carried.from); }
+    if ((fresh || moved) && offered) {
+      if (fresh) Fresh = null;
+      if (moved) Moved.placed = offered;
+      fresh = moved = false;
+      Scrolled.delete(offered);
+      keepPlace(offered, [0, 0]);
+      if (scrolls && !manual(offered)) moveTo(globalThis, offered.$scrollLeft ?? 0, offered.$scrollTop ?? 0);
+      Own = null;
+    } else {
+      if (carried?.to) moveTo(globalThis, carried.to[0], carried.to[1]);
+      Own = offered && WasPage.has(offered) ? carried.to : null;
+    }
     Offered = offered;
     // An authored scroller the page turns to instead takes its own place below
     Page = offered ? page : null;
@@ -223,26 +302,28 @@ export function markDocument() {
   }
   // A scroller that left the page (a popped route's, or the rendered page's once adopted) hands nothing on, and the
   // first page a load shows is where the browser puts it. One kept beneath the route shown goes back to its own place;
-  // one new to the page, or the same one showing another visit, starts where its `scrollTop` puts it, also where a stack
-  // mounts only its top route, unless a Back, a Forward or the app's own `back` brought it, which goes back to its
-  // entry's place once its data has arrived (`putBack`). What the app or a fragment does after the tree update places
-  // the page over that start. One under `scroll-restoration="manual"` stays where it is (LLP 1153 D5.1).
-  const route = page && routeOf(page);
-  if (page && (Page !== page || route !== PageRoute)) {
-    // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
-    // the page shows
-    const back = Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id);
-    const kept = Page !== page && Scrolled.has(page);
+  // one new to the page, or the same one showing another visit or a replacement shown for the first time, starts where
+  // its `scrollTop` puts it, also where a stack mounts only its top route, unless a Back, a Forward or the app's own
+  // `back` brought back a page already shown, which goes back to its entry's place once its data has arrived
+  // (`putBack`). What the app or a fragment does after the tree update places the page over that start. One under
+  // `scroll-restoration="manual"` stays where it is (LLP 1153 D5.1).
+  const renew = fresh || moved;
+  if (page && (Page !== page || route !== PageRoute || renew)) {
+    if (fresh) Fresh = null;
+    if (renew) Scrolled.delete(page);
+    const back = !renew && brought;
+    const kept = !renew && Page !== page && Scrolled.has(page) && WasPage.get(page) === route;
     if (scrolls && !manual(page)) {
-      if (kept) scrollTo(...Scrolled.get(page));
-      else if (!back && (Shown || route !== Launched)) scrollTo(page.$scrollLeft ?? 0, page.$scrollTop ?? 0);
+      if (kept) { const to = Scrolled.get(page); moveTo(globalThis, to[0], to[1]); }
+      else if (!back && (Shown || route !== Launched)) moveTo(globalThis, page.$scrollLeft ?? 0, page.$scrollTop ?? 0);
     }
     Own = kept ? Scrolled.get(page) : null;
     Page = page;
     PageRoute = route;
   }
   else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = PageRoute = null;
-  if (Page) WasPage.add(Page), Shown = true;
+  if (Page) WasPage.set(Page, PageRoute), Shown = true;
+  if (moved && page) Moved.placed = page;
   Sampled = null;
   const padded = Marked && Page?.isConnected ? Page : null;
   if (padded !== Padded) padViewport(padded);
@@ -260,7 +341,9 @@ export function putBack() {
   if (Hold) {
     const { place, since, page, id, url } = Hold;
     Hold = null;
-    if (Navigation?.personScrolls === since && Marked && page === Page && Page?.isConnected && shows(id, url)) scrollTo(...place);
+    if (Navigation?.personScrolls === since && Marked && page === Page && Page?.isConnected && shows(id, url)) {
+      if (Math.abs((globalThis.scrollX || 0) - place[0]) > 0.5 || Math.abs((globalThis.scrollY || 0) - place[1]) > 0.5) scrollTo(...place);
+    }
   }
   if (!Return) return;
   if (entry() !== Return.at) {
@@ -271,7 +354,10 @@ export function putBack() {
   // End the return once its page is shown with its data, so a scroller a later action mounts starts as any does
   const { place, since } = Return, own = Own;
   Return = Own = null;
-  if (place && Navigation?.personScrolls === since && Marked && !manual(Page)) scrollTo(...(own ?? place));
+  if (place && Navigation?.personScrolls === since && Marked && !manual(Page)) {
+    const to = own ?? place;
+    if (Math.abs((globalThis.scrollX || 0) - to[0]) > 0.5 || Math.abs((globalThis.scrollY || 0) - to[1]) > 0.5) scrollTo(...to);
+  }
 }
 
 const PADDING = ["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"];
@@ -286,8 +372,11 @@ function padViewport(page = Padded) {
   const html = document.documentElement, s = page?.isConnected ? getComputedStyle(page) : null;
   for (const name of PADDING) {
     const value = s?.getPropertyValue(name);
-    if (value && value !== "auto") html?.style?.setProperty?.(name, value);
-    else html?.style?.removeProperty?.(name);
+    if (value && value !== "auto") {
+      if (html?.style?.getPropertyValue?.(name) !== value) html?.style?.setProperty?.(name, value);
+    } else if (html?.style?.getPropertyValue?.(name)) {
+      html?.style?.removeProperty?.(name);
+    }
   }
 }
 

@@ -27,6 +27,17 @@ impl Em<'_> {
         Ok(virtualized)
     }
 
+    pub(super) fn collection_region(&self, i: u32) -> Result<(usize, u32), String> {
+        use super::sites::Site;
+        let mut rows = self.sites.of_node(i).iter().enumerate().filter(|(_, site)| {
+            matches!(site, Site::Region(r) if self.plan.regions[*r as usize].kind == exact_plan::RegionKind::Each)
+        });
+        match (rows.next(), rows.next()) {
+            (Some((at, Site::Region(r))), None) => Ok((at, *r)),
+            _ => Err(format!("node {i}: a virtualized list needs one direct keyed `for`; wrap a second in an element")),
+        }
+    }
+
     pub(super) fn collection_children(
         &mut self,
         i: u32,
@@ -34,24 +45,8 @@ impl Em<'_> {
         scope: &Scope,
         edges: &[String; 2],
     ) -> Result<(), String> {
-        use super::sites::Site;
+        let (split, region) = self.collection_region(i)?;
         let children = self.sites.of_node(i);
-        let rows: Vec<_> = children
-            .iter()
-            .enumerate()
-            .filter_map(|(at, site)| match site {
-                Site::Region(r)
-                    if self.plan.regions[*r as usize].kind == exact_plan::RegionKind::Each =>
-                {
-                    Some((at, *r))
-                }
-                _ => None,
-            })
-            .collect();
-        let [(split, region)] = rows.as_slice() else {
-            return Err(format!("node {i}: a virtualized list needs one direct keyed `for`; wrap a second in an element"));
-        };
-        let (split, region) = (*split, *region);
         let mut opts = self.list_options(i, scope, edges)?;
         if children.len() > 1 {
             let mut bodies = Vec::new();
@@ -121,6 +116,13 @@ impl Em<'_> {
                 }
                 Input::PendingResource(i) => match owned_resource(i) {
                     Some(r) => format!("{r}.p()"),
+                    None => continue,
+                },
+                Input::CurrentResource(i) if plan.resources[i].owner.is_none() => {
+                    format!("r_{i}.c()")
+                }
+                Input::CurrentResource(i) => match owned_resource(i) {
+                    Some(r) => format!("{r}.c()"),
                     None => continue,
                 },
                 Input::PendingMutation(i) if plan.mutations[i].owner.is_none() => {

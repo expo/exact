@@ -79,6 +79,8 @@ extension NodeView {
                 old?.removeFromSuperview()
             }
             presenter?.flats.containerChanged(id)
+            syncShadowClip()
+            if cover != .zero || !subviews.isEmpty { syncCoverAfterReachChange() }
         }
         guard let materialView else { rehomeMaterialChildren(); return }
         if cssVisibilityHidden { materialView.effect = nil }
@@ -164,6 +166,7 @@ extension NodeView {
         // tvOS has no vibrancy styles; the paragraph draws plainly.
         return nil
         #else
+        if vibrancyView == nil, presenter?.materialNodes.isEmpty == true { return nil }
         let style = (isParagraph ? systemColor("text_color") : vibrantFill ? systemColor("background_color") : nil)
             .flatMap(Self.vibrancyStyle)
         let blur = style == nil ? nil : enclosingBlur.flatMap { host -> UIBlurEffect? in
@@ -189,16 +192,17 @@ extension NodeView {
         }
         let v = vibrancyView ?? VibrancyView(effect: nil)
         let effect = UIVibrancyEffect(blurEffect: blur, style: style)
-        if v.superview !== self {
+        let host: UIView = isParagraph ? (clipBox ?? self) : self
+        if v.superview !== host {
             v.isUserInteractionEnabled = false
             v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            insertSubview(v, at: 0)
+            host.insertSubview(v, at: 0)
             vibrancyView = v
             // A fill stops painting its own background (`applyBoxLayer`).
             if !isParagraph { setNeedsDisplay() }
             // A paragraph's text paints over its box (CSS): above its
             // border and fill layers; a vibrant fill is the box's back.
-            if isParagraph, let top = [boxBorder, imageLayer, insetCaster, boxPattern, boxGradient, shadowCaster].compactMap({ $0 }).first(where: { $0.superlayer === layer }) {
+            if host === self, isParagraph, let top = [boxBorder, imageLayer, insetCaster, boxPattern, boxGradient, shadowCaster].compactMap({ $0 }).first(where: { $0.superlayer === layer }) {
                 layer.insertSublayer(v.layer, above: top)
             }
         }

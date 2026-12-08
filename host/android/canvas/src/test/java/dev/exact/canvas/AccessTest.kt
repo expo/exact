@@ -14,36 +14,40 @@ import org.robolectric.annotation.Implements
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE)
 class AccessTest {
-    /** One node of a statement, in the words `presenter::access::Presenter::reader_access` writes. */
-    private class Said(
+    /** One node of a statement, in the words `presenter::access::Presenter::reader_access` writes: each the view's
+     * top 100 by 20 pixels. */
+    class Said(
         val id: Int, val parent: Int, val role: Int, val name: String = "",
         val set: Pair<Int, Int> = 0 to 0, val grid: List<Int> = listOf(0, 0, 0, 0),
         val actions: List<Pair<Int, String>> = emptyList(),
         val flags: Int = 0, val range: List<Float> = listOf(0f, 0f, 0f),
+        val value: String = "", val hint: String = "", val testId: String = "",
     )
 
-    /** A statement of the page telling [nodes], whole or with [changes] (four words a change), as the reader is given it. */
-    private fun statement(nodes: List<Said>, changes: List<Int>? = null): IntArray {
-        val w = mutableListOf(1, 0, if (changes == null) 1 else 0, 0)
-        fun string(s: String) {
-            val bytes = s.toByteArray(Charsets.UTF_8)
-            w.add(bytes.size)
-            for (part in bytes.toList().chunked(4)) w.add(part.foldIndexed(0) { i, word, b -> word or ((b.toInt() and 255) shl (i * 8)) })
+    companion object {
+        /** A statement of the page telling [nodes], whole or with [changes] (four words a change), as the reader is given it. */
+        fun statement(nodes: List<Said>, changes: List<Int>? = null, surface: Int = 0): IntArray {
+            val w = mutableListOf(1, surface, if (changes == null) 1 else 0, 0)
+            fun string(s: String) {
+                val bytes = s.toByteArray(Charsets.UTF_8)
+                w.add(bytes.size)
+                for (part in bytes.toList().chunked(4)) w.add(part.foldIndexed(0) { i, word, b -> word or ((b.toInt() and 255) shl (i * 8)) })
+            }
+            string("")
+            w.add((changes?.size ?: 0) / 4)
+            changes?.let(w::addAll)
+            w.add(nodes.size)
+            for (n in nodes) {
+                w.addAll(listOf(n.id, n.parent, n.id, n.role, n.flags, 0, 0, 100, 20))
+                w.addAll(n.range.map { java.lang.Float.floatToIntBits(it) })
+                w.addAll(listOf(n.set.first, n.set.second))
+                w.addAll(n.grid)
+                for (s in listOf(n.name, n.value, n.hint, n.testId)) string(s)
+                w.add(n.actions.size)
+                for ((id, name) in n.actions) { w.add(id); string(name) }
+            }
+            return w.toIntArray()
         }
-        string("")
-        w.add((changes?.size ?: 0) / 4)
-        changes?.let(w::addAll)
-        w.add(nodes.size)
-        for (n in nodes) {
-            w.addAll(listOf(n.id, n.parent, n.id, n.role, n.flags, 0, 0, 100, 20))
-            w.addAll(n.range.map { java.lang.Float.floatToIntBits(it) })
-            w.addAll(listOf(n.set.first, n.set.second))
-            w.addAll(n.grid)
-            for (s in listOf(n.name, "", "")) string(s)
-            w.add(n.actions.size)
-            for ((id, name) in n.actions) { w.add(id); string(name) }
-        }
-        return w.toIntArray()
     }
 
     private fun told(nodes: List<Said>): Access {
@@ -297,6 +301,564 @@ class AccessTest {
         ))
         assertTrue(access.provider.createAccessibilityNodeInfo(1)!!.isFocusable)
         assertFalse(access.provider.createAccessibilityNodeInfo(2)!!.isFocusable)
+    }
+
+    /** Query [view] (and [virtualId]) through Android's real `AccessibilityInteractionController` with `FLAG_REPORT_VIEW_IDS` on or off. */
+    private fun queryNode(view: android.view.View, virtualId: Int, reportIds: Boolean, includeNotImportant: Boolean = false): AccessibilityNodeInfo? {
+        AccessibilityNodeInfo(view) // Registers [view] in AccessibilityNodeIdManager, as walking from the window root does.
+        val root = view.rootView
+        val viewRoot = root.javaClass.getMethod("getViewRootImpl").invoke(root)
+        val aic = viewRoot.javaClass.getMethod("getAccessibilityInteractionController").invoke(viewRoot)
+        val viewId = android.view.View::class.java.getMethod("getAccessibilityViewId").invoke(view) as Int
+        val nodeId = AccessibilityNodeInfo::class.java
+            .getMethod("makeNodeId", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(null, viewId, virtualId) as Long
+        val flag = runCatching { AccessibilityNodeInfo::class.java.getField("FLAG_SERVICE_REQUESTS_REPORT_VIEW_IDS").getInt(null) }
+            .getOrElse { AccessibilityNodeInfo::class.java.getField("FLAG_REPORT_VIEW_IDS").getInt(null) }
+        val notImportant = runCatching { AccessibilityNodeInfo::class.java.getField("FLAG_SERVICE_REQUESTS_INCLUDE_NOT_IMPORTANT_VIEWS").getInt(null) }
+            .getOrElse { AccessibilityNodeInfo::class.java.getField("FLAG_INCLUDE_NOT_IMPORTANT_VIEWS").getInt(null) }
+        val cbClass = Class.forName("android.view.accessibility.IAccessibilityInteractionConnectionCallback")
+        var result: AccessibilityNodeInfo? = null
+        val cb = java.lang.reflect.Proxy.newProxyInstance(cbClass.classLoader, arrayOf(cbClass)) { _, m, args ->
+            when (m.name) {
+                "setFindAccessibilityNodeInfoResult" -> result = args[0] as AccessibilityNodeInfo?
+                "setFindAccessibilityNodeInfosResult" -> @Suppress("UNCHECKED_CAST") {
+                    result = (args[0] as? List<AccessibilityNodeInfo>)?.firstOrNull()
+                }
+            }
+            null
+        }
+        val method = aic.javaClass.methods.single { it.name == "findAccessibilityNodeInfoByAccessibilityIdClientThread" }
+        val args = arrayOfNulls<Any>(method.parameterCount)
+        args[0] = nodeId; args[2] = 1; args[3] = cb
+        args[4] = (if (reportIds) flag else 0) or (if (includeNotImportant) notImportant else 0)
+        args[5] = 0; args[6] = 0L
+        method.invoke(aic, *args)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        return result
+    }
+
+    @Test @Config(sdk = [34]) @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) fun testIdIsViewIdResourceName() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val pkg = activity.packageName
+        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(manager).apply { setEnabled(true) }
+        val root = Root(activity).also { activity.setContentView(it); it.accessible = true }
+        val fields = Fields(activity).also { root.addView(it); root.access.fields = it }
+        fields.told(FieldsTest.statement(listOf(
+            FieldsTest.Companion.Told(6, 0f, 0f, 200f, 48f, 1, value = ""),
+            FieldsTest.Companion.Told(7, 0f, 50f, 200f, 48f, 1, value = ""),
+        )))
+        val field6 = fields.text(6)!!
+        val field7 = fields.text(7)!!
+        val media = android.view.View(activity).apply { isFocusable = true }.also { root.addView(it) }
+        val natives = Natives(activity, { java.io.File(".") }, emptyMap()).also { root.addView(it) }
+        root.access.controller = { if (it == 5) media else null }
+        root.access.others = { listOfNotNull(natives.takeIf { it.childCount > 0 }) }
+        val decor = activity.window.decorView
+        val exact = android.view.View.MeasureSpec.EXACTLY
+        decor.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, exact), android.view.View.MeasureSpec.makeMeasureSpec(600, exact))
+        decor.layout(0, 0, 400, 600)
+        // Give the Robolectric window a visible state and real accessibility window id so Android's
+        // AccessibilityInteractionController and AccessibilityCache exercise the real query/eviction paths.
+        val attach = android.view.View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(root)
+        attach.javaClass.getDeclaredField("mWindowVisibility").apply { isAccessible = true }.setInt(attach, android.view.View.VISIBLE)
+        attach.javaClass.getDeclaredField("mAccessibilityWindowId").apply { isAccessible = true }.setInt(attach, 7)
+
+        root.access.told(Access.Told(statement(listOf(
+            Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK, hint = "Saves draft", testId = "save"),
+            Said(2, 0, Access.BUTTON, "Cancel", flags = Access.CLICK, hint = "Discards draft"),
+            Said(3, 0, Access.BUTTON, "Save draft", flags = Access.CLICK, testId = "save draft"),
+            Said(4, 0, Access.BUTTON, "Nested", flags = Access.CLICK, testId = "nav/save"),
+            Said(5, 0, Access.MEDIA, "Clip", testId = "clip-player"),
+            Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            Said(7, 0, Access.FIELD, "Name"),
+            Said(0x7fff_0001, 0, Access.UP, "", flags = Access.CLICK, testId = "back"),
+        ))))
+
+        // Without FLAG_REPORT_VIEW_IDS, custom provider and hosted controls report no viewIdResourceName.
+        assertNull(queryNode(root, 1, reportIds = false)!!.viewIdResourceName)
+        assertNull(queryNode(root, 0x7fff_0001, reportIds = false)!!.viewIdResourceName)
+        assertNull(queryNode(media, Access.HOST, reportIds = false)!!.viewIdResourceName)
+        assertNull(queryNode(field6, Access.HOST, reportIds = false)!!.viewIdResourceName)
+
+        // With FLAG_REPORT_VIEW_IDS, nodes report <package>:id/<testId>; unset nodes report null.
+        val saved = queryNode(root, 1, reportIds = true)!!
+        assertEquals("$pkg:id/save", saved.viewIdResourceName)
+        assertEquals("Save", saved.text)
+        assertEquals("android.widget.Button", saved.className)
+        assertEquals("Saves draft", saved.tooltipText)
+        assertNull(saved.contentDescription)
+
+        val plain = queryNode(root, 2, reportIds = true)!!
+        assertNull(plain.viewIdResourceName)
+        assertEquals("Cancel", plain.text)
+        assertEquals("Discards draft", plain.tooltipText)
+
+        val up = queryNode(root, 0x7fff_0001, reportIds = true)!!
+        assertEquals("$pkg:id/back", up.viewIdResourceName)
+        assertEquals("android.widget.ImageButton", up.className)
+        assertEquals("Navigate up", up.contentDescription)
+
+        // Android's setViewIdResourceName stores strings verbatim without resource-name validation.
+        assertEquals("$pkg:id/save draft", queryNode(root, 3, reportIds = true)!!.viewIdResourceName)
+        assertEquals("$pkg:id/nav/save", queryNode(root, 4, reportIds = true)!!.viewIdResourceName)
+
+        // Hosted media controllers and text fields expose the same viewIdResourceName through Access.Stand.
+        val mediaInfo = queryNode(media, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/clip-player", mediaInfo.viewIdResourceName)
+        assertEquals("Clip", mediaInfo.contentDescription)
+        val emailInfo = queryNode(field6, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/email-field", emailInfo.viewIdResourceName)
+        assertEquals("Email", emailInfo.hintText)
+        val nameInfo = queryNode(field7, Access.HOST, reportIds = true)!!
+        assertNull(nameInfo.viewIdResourceName)
+        assertEquals("Name", nameInfo.hintText)
+
+        // Changing or clearing testId sends TYPE_WINDOW_CONTENT_CHANGED (UNDEFINED) to evict Android's AccessibilityCache
+        // without marking text or state changed.
+        val cacheClass = Class.forName("android.view.accessibility.AccessibilityCache")
+        val refresherClass = Class.forName("android.view.accessibility.AccessibilityCache\$AccessibilityNodeRefresher")
+        val cache = cacheClass.getConstructor(refresherClass).newInstance(refresherClass.getConstructor().newInstance())
+        val cacheAddMethod = cacheClass.getMethod("add", AccessibilityNodeInfo::class.java)
+        val sealNode = AccessibilityNodeInfo::class.java.getMethod("setSealed", Boolean::class.javaPrimitiveType)
+        val cacheAdd: (AccessibilityNodeInfo) -> Unit = { n ->
+            sealNode.invoke(n, true)
+            cacheAddMethod.invoke(cache, n)
+        }
+        val cacheGet = cacheClass.getMethod("getNode", Int::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+        val cacheEventMethod = cacheClass.getMethod("onAccessibilityEvent", android.view.accessibility.AccessibilityEvent::class.java)
+        val sealEvent = android.view.accessibility.AccessibilityEvent::class.java.getMethod("setSealed", Boolean::class.javaPrimitiveType)
+        val deliverEvent: (android.view.accessibility.AccessibilityEvent) -> Unit = { e ->
+            sealEvent.invoke(e, true)
+            cacheEventMethod.invoke(cache, e)
+        }
+        val sourceIdOf = AccessibilityNodeInfo::class.java.getMethod("getSourceNodeId")
+        val eventSourceIdOf = android.view.accessibility.AccessibilityRecord::class.java.getMethod("getSourceNodeId")
+        val makeNodeId = AccessibilityNodeInfo::class.java.getMethod("makeNodeId", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        val rootViewId = android.view.View::class.java.getMethod("getAccessibilityViewId").invoke(root) as Int
+        val virtualSource = { id: Int -> makeNodeId.invoke(null, rootViewId, id) as Long }
+        val buttonSource = sourceIdOf.invoke(saved) as Long
+        cacheAdd(saved)
+        assertEquals("$pkg:id/save", (cacheGet.invoke(cache, 7, buttonSource) as AccessibilityNodeInfo).viewIdResourceName)
+
+        val textChange = 1 shl 1 // presenter::access::change::TEXT
+        val testIdChange = 1 shl 5 // presenter::access::change::TEST_ID
+        val textContentTypes = android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
+            android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
+
+        // Ordinary aria-label updates on hosted text fields and media controllers preserve the virtual source
+        // and text payload even when no testId is set.
+        val beforeFieldLabel = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK, testId = "save"),
+                Said(5, 0, Access.MEDIA, "Clip", testId = "clip-player"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+                Said(7, 0, Access.FIELD, "Full name"),
+            ),
+            changes = listOf(7, textChange, 0, 0),
+        )))
+        val fieldLabelEvents = shadow.sentAccessibilityEvents.drop(beforeFieldLabel)
+        assertEquals(1, fieldLabelEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, fieldLabelEvents[0].eventType)
+        assertEquals(textContentTypes, fieldLabelEvents[0].contentChangeTypes)
+        assertEquals(virtualSource(7), eventSourceIdOf.invoke(fieldLabelEvents[0]))
+        assertEquals(listOf("Full name"), fieldLabelEvents[0].text.map { it.toString() })
+
+        val beforeMediaLabel = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK, testId = "save"),
+                Said(5, 0, Access.MEDIA, "Intro clip"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+                Said(7, 0, Access.FIELD, "Full name"),
+            ),
+            changes = listOf(5, textChange, 0, 0),
+        )))
+        val mediaLabelEvents = shadow.sentAccessibilityEvents.drop(beforeMediaLabel)
+        assertEquals(1, mediaLabelEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, mediaLabelEvents[0].eventType)
+        assertEquals(textContentTypes, mediaLabelEvents[0].contentChangeTypes)
+        assertEquals(virtualSource(5), eventSourceIdOf.invoke(mediaLabelEvents[0]))
+        assertEquals(listOf("Intro clip"), mediaLabelEvents[0].text.map { it.toString() })
+
+        val beforeRename = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK, testId = "save-now"),
+                Said(5, 0, Access.MEDIA, "Intro clip"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            ),
+            changes = listOf(1, testIdChange, 0, 0),
+        )))
+        val renameEvents = shadow.sentAccessibilityEvents.drop(beforeRename)
+        assertEquals(1, renameEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, renameEvents[0].eventType)
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, renameEvents[0].contentChangeTypes)
+        renameEvents.forEach(deliverEvent)
+        assertNull("cached button evicted after testId rename", cacheGet.invoke(cache, 7, buttonSource))
+        val renamed = queryNode(root, 1, reportIds = true)!!
+        assertEquals("$pkg:id/save-now", renamed.viewIdResourceName)
+        cacheAdd(renamed)
+
+        val beforeClear = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK),
+                Said(5, 0, Access.MEDIA, "Intro clip"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            ),
+            changes = listOf(1, testIdChange, 0, 0),
+        )))
+        val clearEvents = shadow.sentAccessibilityEvents.drop(beforeClear)
+        assertEquals(1, clearEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, clearEvents[0].eventType)
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, clearEvents[0].contentChangeTypes)
+        clearEvents.forEach(deliverEvent)
+        assertNull("cached button evicted after testId clear", cacheGet.invoke(cache, 7, buttonSource))
+        val cleared = queryNode(root, 1, reportIds = true)!!
+        assertNull(cleared.viewIdResourceName)
+        cacheAdd(cleared)
+
+        // Combined label + testId change on a virtual node sends one content event and updates cache.
+        val beforeButtonBoth = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(1, 0, Access.BUTTON, "Save all", flags = Access.CLICK, testId = "save-all"),
+                Said(5, 0, Access.MEDIA, "Intro clip"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            ),
+            changes = listOf(1, textChange or testIdChange, 0, 0),
+        )))
+        val buttonBothEvents = shadow.sentAccessibilityEvents.drop(beforeButtonBoth)
+        assertEquals(1, buttonBothEvents.size)
+        assertEquals(textContentTypes, buttonBothEvents[0].contentChangeTypes)
+        assertEquals(listOf("Save all"), buttonBothEvents[0].text.map { it.toString() })
+        buttonBothEvents.forEach(deliverEvent)
+        assertNull("cached button evicted after combined text+testId change", cacheGet.invoke(cache, 7, buttonSource))
+        assertEquals("$pkg:id/save-all", queryNode(root, 1, reportIds = true)!!.viewIdResourceName)
+
+        // Updating testId on a hosted media controller invalidates the controller view itself in AccessibilityCache.
+        val mediaSource = sourceIdOf.invoke(mediaInfo) as Long
+        cacheAdd(mediaInfo)
+        val beforeMediaRename = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(5, 0, Access.MEDIA, "Intro clip", testId = "clip-player-2"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            ),
+            changes = listOf(5, testIdChange, 0, 0),
+        )))
+        val mediaEvents = shadow.sentAccessibilityEvents.drop(beforeMediaRename)
+        assertEquals(1, mediaEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, mediaEvents[0].eventType)
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, mediaEvents[0].contentChangeTypes)
+        assertEquals(mediaSource, eventSourceIdOf.invoke(mediaEvents[0]))
+        mediaEvents.forEach(deliverEvent)
+        assertNull("cached media controller evicted after testId change", cacheGet.invoke(cache, 7, mediaSource))
+        val mediaRenamed = queryNode(media, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/clip-player-2", mediaRenamed.viewIdResourceName)
+        cacheAdd(mediaRenamed)
+
+        // Combined aria-label + testId update on a hosted media controller preserves the label event and evicts the controller.
+        val beforeMediaBoth = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(5, 0, Access.MEDIA, "Featured clip", testId = "featured-clip"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field"),
+            ),
+            changes = listOf(5, textChange or testIdChange, 0, 0),
+        )))
+        val mediaBothEvents = shadow.sentAccessibilityEvents.drop(beforeMediaBoth)
+        assertEquals(2, mediaBothEvents.size)
+        assertEquals(textContentTypes, mediaBothEvents[0].contentChangeTypes)
+        assertEquals(virtualSource(5), eventSourceIdOf.invoke(mediaBothEvents[0]))
+        assertEquals(listOf("Featured clip"), mediaBothEvents[0].text.map { it.toString() })
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, mediaBothEvents[1].contentChangeTypes)
+        assertEquals(mediaSource, eventSourceIdOf.invoke(mediaBothEvents[1]))
+        mediaBothEvents.forEach(deliverEvent)
+        assertNull("cached media controller evicted after combined label+testId change", cacheGet.invoke(cache, 7, mediaSource))
+        val mediaFeatured = queryNode(media, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/featured-clip", mediaFeatured.viewIdResourceName)
+        assertEquals("Featured clip", mediaFeatured.contentDescription)
+
+        // Updating testId on a hosted text field invalidates the EditText itself in AccessibilityCache.
+        val fieldSource = sourceIdOf.invoke(emailInfo) as Long
+        cacheAdd(emailInfo)
+        val beforeFieldRename = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(5, 0, Access.MEDIA, "Intro clip", testId = "clip-player-2"),
+                Said(6, 0, Access.FIELD, "Email", testId = "email-field-2"),
+            ),
+            changes = listOf(6, testIdChange, 0, 0),
+        )))
+        val fieldRenameEvents = shadow.sentAccessibilityEvents.drop(beforeFieldRename)
+        assertEquals(1, fieldRenameEvents.size)
+        assertEquals(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, fieldRenameEvents[0].eventType)
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, fieldRenameEvents[0].contentChangeTypes)
+        assertEquals(fieldSource, eventSourceIdOf.invoke(fieldRenameEvents[0]))
+        fieldRenameEvents.forEach(deliverEvent)
+        assertNull("cached field evicted after testId change", cacheGet.invoke(cache, 7, fieldSource))
+        val emailRenamed = queryNode(field6, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/email-field-2", emailRenamed.viewIdResourceName)
+        cacheAdd(emailRenamed)
+
+        // Combined aria-label + testId update on a hosted text field preserves the label event and evicts the EditText.
+        val beforeFieldBoth = shadow.sentAccessibilityEvents.size
+        root.access.told(Access.Told(statement(
+            listOf(
+                Said(5, 0, Access.MEDIA, "Intro clip", testId = "clip-player-2"),
+                Said(6, 0, Access.FIELD, "Work email", testId = "work-email"),
+            ),
+            changes = listOf(6, textChange or testIdChange, 0, 0),
+        )))
+        val fieldBothEvents = shadow.sentAccessibilityEvents.drop(beforeFieldBoth)
+        assertEquals(2, fieldBothEvents.size)
+        assertEquals(textContentTypes, fieldBothEvents[0].contentChangeTypes)
+        assertEquals(virtualSource(6), eventSourceIdOf.invoke(fieldBothEvents[0]))
+        assertEquals(listOf("Work email"), fieldBothEvents[0].text.map { it.toString() })
+        assertEquals(android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED, fieldBothEvents[1].contentChangeTypes)
+        assertEquals(fieldSource, eventSourceIdOf.invoke(fieldBothEvents[1]))
+        fieldBothEvents.forEach(deliverEvent)
+        assertNull("cached field evicted after combined label+testId change", cacheGet.invoke(cache, 7, fieldSource))
+        val workEmail = queryNode(field6, Access.HOST, reportIds = true)!!
+        assertEquals("$pkg:id/work-email", workEmail.viewIdResourceName)
+        assertEquals("Work email", workEmail.hintText)
+
+        // A virtual button with a decorative FrameLayout hatch keeps its viewIdResourceName when queried with FLAG_REPORT_VIEW_IDS.
+        lateinit var decorativeHatch: android.widget.FrameLayout
+        natives.hatched = { _, ctx -> android.widget.FrameLayout(ctx).also { decorativeHatch = it } }
+        natives.ensure(1, 5, 100, 40, """{"gen":1}""", 0)
+        root.access.told(Access.Told(statement(listOf(
+            Said(1, 0, Access.BUTTON, "Save", flags = Access.CLICK, testId = "save"),
+        ))))
+        assertEquals("$pkg:id/save", queryNode(root, 1, reportIds = true)!!.viewIdResourceName)
+        assertNull(queryNode(decorativeHatch, Access.HOST, reportIds = true))
+        assertNull(queryNode(decorativeHatch, Access.HOST, reportIds = true, includeNotImportant = true)!!.viewIdResourceName)
+
+        // A PopupWindow surface (no android.R.id.content in its rootView) still gates viewIdResourceName on FLAG_REPORT_VIEW_IDS.
+        val pane = Pane(activity, HashMap(), { _, _, _, _ -> }, null)
+        pane.access = Access(pane).also {
+            it.told(Access.Told(statement(listOf(Said(1, 0, Access.OPTION, "Soup", flags = Access.CLICK, testId = "opt-soup")))))
+        }
+        val popup = android.widget.PopupWindow(pane, 200, 100).apply { showAtLocation(root, android.view.Gravity.TOP, 0, 0) }
+        try {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val paneAttach = android.view.View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(pane)
+            paneAttach.javaClass.getDeclaredField("mWindowVisibility").apply { isAccessible = true }.setInt(paneAttach, android.view.View.VISIBLE)
+            assertNull(pane.rootView.findViewById<android.view.View>(android.R.id.content))
+            assertNull(queryNode(pane, 1, reportIds = false)!!.viewIdResourceName)
+            assertEquals("$pkg:id/opt-soup", queryNode(pane, 1, reportIds = true)!!.viewIdResourceName)
+            assertEquals(android.view.View.NO_ID, pane.id)
+        } finally {
+            popup.dismiss()
+        }
+    }
+
+    /** `tree --ax` holds a control to a name, not a container: a labelled dialog's unnamed scroller is no control,
+     * while a range that steps by the same scroll actions is one. */
+    @Test fun aScrollerIsNoControlButASteppingRangeIs() {
+        val access = told(listOf(
+            Said(1, 0, Access.GROUP, "Settings"),
+            Said(2, 1, Access.SCROLLER, flags = Access.FORWARD or Access.BACKWARD),
+            Said(3, 2, Access.SLIDER, flags = Access.RANGE or Access.FORWARD or Access.BACKWARD, range = listOf(0f, 10f, 5f)),
+            Said(4, 2, Access.PROGRESS, "Upload", flags = Access.RANGE, range = listOf(0f, 1f, 0.5f)),
+        ))
+        val elements = axReply(access, 500, surface = false).getJSONArray("elements")
+        val interactive = (0 until elements.length()).associate { k ->
+            elements.getJSONObject(k).let { it.getInt("id") to it.getBoolean("interactive") }
+        }
+        assertEquals(mapOf(1 to false, 2 to false, 3 to true, 4 to false), interactive)
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun axReplyReportsOnlyVisibleOmittedHostedViews() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val module = object : NativeModule {
+            override fun create(context: android.content.Context, props: org.json.JSONObject): android.view.View =
+                android.view.View(context).apply { contentDescription = "Map" }
+            override fun update(view: android.view.View, props: org.json.JSONObject) {}
+        }
+        val host = FrameLayout(ctx)
+        val natives = Natives(ctx, { java.io.File(".") }, mapOf("map-view" to module)).apply { lazy = true }
+        host.addView(natives)
+        natives.hatched = { id, c ->
+            when (id) {
+                41 -> android.widget.Button(c).apply { text = "Go"; isClickable = true; visibility = android.view.View.INVISIBLE }
+                42 -> android.widget.Button(c).apply { text = "Go"; isClickable = true; importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+                // Plain AUTO noninteractive leaf/container, NO leaf without provider, and NO container with only hidden/unimportant leaves expose nothing.
+                44 -> android.view.View(c).apply { importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                45 -> FrameLayout(c).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(android.widget.Button(c).apply { text = "Go"; isClickable = true; visibility = android.view.View.GONE })
+                    addView(android.view.View(c))
+                }
+                47 -> android.view.View(c)
+                48 -> FrameLayout(c).apply { addView(android.view.View(c)) }
+                // Container with NO holding an accessible child, and a NO leaf exposing virtual nodes via a provider, are still omitted.
+                43 -> FrameLayout(c).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(android.widget.Button(c).apply { text = "Go"; isClickable = true })
+                }
+                46 -> object : android.view.View(c) {
+                    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+                    private val virt = object : android.view.accessibility.AccessibilityNodeProvider() {}
+                    override fun getAccessibilityNodeProvider() = virt
+                }
+                else -> android.widget.Button(c).apply { text = "Go"; isClickable = true }
+            }
+        }
+        // Video (0), hidden/parked NativeView, invisible/NO_HIDE_DESCENDANTS Hatch, and non-exposing AUTO/NO Hatches are never omitted.
+        natives.ensure(10, 0, 100, 100, """{"src":"a.mp4"}""", 0)
+        natives.ensure(20, 2, 100, 100, """{"module":"map-view"}""", 0, hidden = true)
+        natives.ensure(21, 2, 100, 100, """{"module":"map-view"}""", 5)
+        natives.ensure(41, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(42, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(44, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(45, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(47, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(48, 5, 100, 100, """{"gen":1}""", 0)
+        val access = Access(FrameLayout(ctx))
+        access.told(Access.Told(statement(listOf(Said(1, 0, Access.BUTTON, "OK", flags = Access.CLICK)))))
+        val clean = axReply(access, 500, surface = false, hosted = natives.hostedForAx())
+        assertTrue(clean.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(clean.getJSONObject("coverage").has("excluded"))
+        assertFalse(clean.has("truncated"))
+
+        // Huge container traversal is incremental and charges every getChildAt lookup against the 1,024 budget.
+        val plainLeaf = android.view.View(ctx)
+        var lookups = 0
+        val huge = object : FrameLayout(ctx) {
+            override fun getChildCount(): Int = 50_000
+            override fun getChildAt(index: Int): android.view.View { lookups++; return plainLeaf }
+        }
+        assertTrue(viewExposedForAx(huge))
+        assertEquals(1024, lookups)
+        val exposedLeaf = android.widget.Button(ctx).apply { text = "Go"; isClickable = true }
+        var hitLookups = 0
+        val firstHit = object : FrameLayout(ctx) {
+            override fun getChildCount(): Int = 50_000
+            override fun getChildAt(index: Int): android.view.View { hitLookups++; return if (index == 0) exposedLeaf else plainLeaf }
+        }
+        assertTrue(viewExposedForAx(firstHit))
+        assertEquals(1, hitLookups)
+
+        // Visible NativeView (2), exposed Hatches (40, NO container with child 43, NO provider leaf 46), and WebView (1) mark coverage incomplete.
+        natives.ensure(20, 2, 100, 100, """{"module":"map-view"}""", 0, hidden = false)
+        natives.ensure(40, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(43, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(46, 5, 100, 100, """{"gen":1}""", 0)
+        val mixed = natives.hostedForAx() + listOf(
+            HostedAx(30, 1, """{"src":"https://embed.test/a"}""", null),
+            HostedAx(31, 1, """{"src":"   "}""", null),
+            HostedAx(50, 3, "{}", null),
+        )
+        val withHosted = axReply(access, 500, surface = false, hosted = mixed, hatchWord = { if (it == 40) "avatar" else null })
+        val cov = withHosted.getJSONObject("coverage")
+        assertFalse(cov.getBoolean("complete"))
+        val excluded = cov.getJSONArray("excluded")
+        assertEquals(6, excluded.length())
+        assertEquals("native-view:map-view", excluded.getJSONObject(0).getString("root"))
+        assertEquals(20, excluded.getJSONObject(0).getInt("id"))
+        assertEquals("hosted native view is not read by tree --ax", excluded.getJSONObject(0).getString("reason"))
+        assertEquals("hatch:avatar", excluded.getJSONObject(1).getString("root"))
+        assertEquals(40, excluded.getJSONObject(1).getInt("id"))
+        assertEquals("hosted hatch view is not read by tree --ax", excluded.getJSONObject(1).getString("reason"))
+        assertEquals("hatch#43", excluded.getJSONObject(2).getString("root"))
+        assertEquals(43, excluded.getJSONObject(2).getInt("id"))
+        assertEquals("hatch#46", excluded.getJSONObject(3).getString("root"))
+        assertEquals(46, excluded.getJSONObject(3).getInt("id"))
+        assertEquals("https://embed.test/a", excluded.getJSONObject(4).getString("frame"))
+        assertEquals(30, excluded.getJSONObject(4).getInt("id"))
+        assertEquals("hosted WebView is not read by tree --ax", excluded.getJSONObject(4).getString("reason"))
+        assertEquals("iframe#31", excluded.getJSONObject(5).getString("frame"))
+        assertEquals(31, excluded.getJSONObject(5).getInt("id"))
+
+        // An ancestor hiding descendants from accessibility excludes hosted views underneath too.
+        host.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        assertEquals(emptyList<HostedAx>(), natives.hostedForAx())
+        host.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+
+        // Cap at 8 entries (`root` before `frame`), count `excludedMore`, and cut URLs > 200 chars in `truncated.fields`.
+        val longUrl = "https://embed.test/" + "x".repeat(250)
+        val many = (1..10).map { k -> HostedAx(100 + k, 1, """{"src":"$longUrl"}""", null) } + HostedAx(200, 2, "{}", "map-view")
+        val capped = axReply(access, 500, surface = false, hosted = many)
+        val capCov = capped.getJSONObject("coverage")
+        assertFalse(capCov.getBoolean("complete"))
+        assertEquals(8, capCov.getJSONArray("excluded").length())
+        assertEquals(3, capCov.getInt("excludedMore"))
+        assertEquals("native-view:map-view", capCov.getJSONArray("excluded").getJSONObject(0).getString("root"))
+        assertEquals(200, capCov.getJSONArray("excluded").getJSONObject(0).getInt("id"))
+        for (k in 1 until 8) {
+            val frame = capCov.getJSONArray("excluded").getJSONObject(k).getString("frame")
+            assertEquals(200, frame.length)
+            assertTrue(frame.endsWith("\u2026"))
+        }
+        assertEquals(0, capped.getJSONObject("truncated").getInt("elements"))
+        assertEquals(7, capped.getJSONObject("truncated").getInt("fields"))
+
+        // Target scoping filters unrelated siblings before applying the 8-entry cap, keeping self/ancestor/descendant gaps.
+        val treeNodes = org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", 1).put("parent", org.json.JSONObject.NULL))
+            .put(org.json.JSONObject().put("id", 2).put("parent", 1))
+            .put(org.json.JSONObject().put("id", 3).put("parent", 2))
+        val nineSiblings = (100..108).map { sid ->
+            treeNodes.put(org.json.JSONObject().put("id", sid).put("parent", 1))
+            HostedAx(sid, 2, "{}", "map-view")
+        }
+        val scope = axTargetScope(org.json.JSONObject().put("nodes", treeNodes), 2)!!
+        val scopedClean = axReply(access, 500, surface = false, hosted = nineSiblings, scope = scope)
+        assertTrue(scopedClean.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(scopedClean.getJSONObject("coverage").has("excluded"))
+        assertFalse(scopedClean.getJSONObject("coverage").has("excludedMore"))
+        val scopedDesc = axReply(access, 500, surface = false, hosted = nineSiblings + HostedAx(3, 2, "{}", "child-map"), scope = scope)
+        assertFalse(scopedDesc.getJSONObject("coverage").getBoolean("complete"))
+        assertEquals(1, scopedDesc.getJSONObject("coverage").getJSONArray("excluded").length())
+        assertEquals(3, scopedDesc.getJSONObject("coverage").getJSONArray("excluded").getJSONObject(0).getInt("id"))
+        assertFalse(scopedDesc.getJSONObject("coverage").has("excludedMore"))
+        assertNull(axTargetScope(org.json.JSONObject().put("nodes", treeNodes), 999))
+        val brokenNodes = org.json.JSONArray().put(org.json.JSONObject().put("id", 2).put("parent", 888))
+        val brokenScope = axTargetScope(org.json.JSONObject().put("nodes", brokenNodes), 2)!!
+        assertFalse(axReply(access, 500, surface = false, hosted = nineSiblings, scope = brokenScope).getJSONObject("coverage").getBoolean("complete"))
+
+        // A front surface window omits the page window's hosted views.
+        val surfAccess = Access(FrameLayout(ctx))
+        surfAccess.told(Access.Told(statement(listOf(Said(1, 0, Access.BUTTON, "OK", flags = Access.CLICK)), surface = 4)))
+        val surfaceReply = axReply(surfAccess, 500, surface = true, hosted = mixed)
+        assertTrue(surfaceReply.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(surfaceReply.getJSONObject("coverage").has("excluded"))
+        assertEquals("surface window", surfaceReply.getJSONObject("coverage").getJSONArray("roots").getString(0))
+        assertTrue(surfaceReply.getJSONObject("modal").getBoolean("present"))
+        natives.destroyAll()
+    }
+
+    /** A hosted view clipped out of the page shows nowhere, and [NativeBounds] makes each of its nodes not visible to
+     * the user: no service reaches it, so `tree --ax` leaves nothing of the screen unread for it. */
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aHostedViewClippedOutOfThePageLeavesNothingUnread() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val module = object : NativeModule {
+            override fun create(context: android.content.Context, props: org.json.JSONObject): android.view.View =
+                android.widget.Button(context).apply { text = "Go" }
+            override fun update(view: android.view.View, props: org.json.JSONObject) {}
+        }
+        val natives = Natives(ctx, { java.io.File(".") }, mapOf("map" to module))
+        val graph = PaintedOrigins()
+        natives.origins = graph
+        natives.ensure(2, 2, 200, 100, """{"module":"map","props":"{}"}""", 0)
+        natives.accessible(true)
+        val page = android.graphics.RenderNode("page").apply { setPosition(0, 0, 1080, 2400) }
+        graph.record(null, listOf(PaintedOrigins.Placement(page, 0f, 0f)))
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(2)!!, 0f, 0f)))
+        natives.placeFrames()
+        assertEquals(listOf(2), natives.hostedForAx().map { it.id })
+        // A scroller's clip that leaves the view's box out: drawn nowhere.
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(2)!!, 0f, 0f, clip = android.graphics.Rect(0, 500, 1080, 900))))
+        natives.placeFrames()
+        assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
+        natives.destroyAll()
     }
 
     /** exact2's side of an act: each node and act asked, all taken. */

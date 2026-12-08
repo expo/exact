@@ -131,12 +131,19 @@ impl<D: DataSource> Storage<D> {
     ) -> Result<Answer, DataError> {
         let mut answer = result?;
         if let Answer::Later(request) = &mut answer {
-            // Storage becomes a continuation below: a deadline on it is
-            // refused, not dropped.
-            if let Some(why) = request
+            if let Some(why) = request.long_poll_refusal() {
+                return Err(unavailable(why));
+            }
+            // A request the deadline or keepalive rule refuses goes to admission as asked, which
+            // refuses it in that rule's words, so `parse` sees the refusal (LLP 1016 D4). Storage
+            // made a continuation below would carry neither.
+            let ruled = request
                 .timeout_refusal()
-                .or(request.long_poll_refusal())
-                .or(request.independent_continuation_refusal())
+                .or(request.keepalive_refusal())
+                .is_some();
+            if let Some(why) = request
+                .independent_continuation_refusal()
+                .filter(|_| !ruled)
             {
                 return Err(unavailable(why));
             }
@@ -145,7 +152,7 @@ impl<D: DataSource> Storage<D> {
             {
                 return Err(unavailable("independent scheduling is HTTP-only"));
             }
-            if let Some(payload) = &request.storage {
+            if let Some(payload) = request.storage.as_ref().filter(|_| !ruled) {
                 store.observe_external_read();
                 if !self.effects {
                     return Err(unavailable(
@@ -227,8 +234,12 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         self.source.set_document_owner(owner);
     }
 
-    fn render_web(&mut self) {
-        self.source.render_web();
+    fn rendering_document(&self) -> bool {
+        self.source.rendering_document()
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
+        self.source.render_web(render);
     }
 
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
@@ -577,8 +588,21 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         self.source.module_landed(store, token, outcome)
     }
 
+    // A report with a continuation (a body read run on as module work) is
+    // dispatched by token, so its continuation goes out under one of this
+    // executor's, as a delivery's does.
     fn take_reports(&mut self) -> Vec<exact_runner::Report> {
-        self.source.take_reports()
+        let mut reports = self.source.take_reports();
+        for report in &mut reports {
+            if let Some(child) = report.request.continuation.take() {
+                match self.token(Pending::Delivery(child)) {
+                    Ok(token) => report.request.continuation = Some(token),
+                    // With no continuation the host refuses the read, and it fails.
+                    Err(e) => self.logs.push(format!("report {}: {e}", report.token)),
+                }
+            }
+        }
+        reports
     }
 
     fn take_logs(&mut self) -> Vec<String> {
@@ -631,7 +655,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                 let app_grants = self.source.grants().to_owned();
                 let refused =
                     paths.is_none() && self.agent && !native::independent_storage(&payload);
-                if refused && !self.told_agent {
+                let preflight = refused
+                    .then(|| native::read_range_preflight(&grants, &payload))
+                    .flatten();
+                if refused && preflight.is_none() && !self.told_agent {
                     self.told_agent = true;
                     self.logs.push(format!(
                         "storage refused (agent): {}",
@@ -644,6 +671,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                             kind: exact_runner::FailureKind::Aborted,
                             message: "storage source unloaded".into(),
                         };
+                    }
+                    if let Some(outcome) = preflight {
+                        return outcome;
                     }
                     if refused {
                         return native::agent_refusal();

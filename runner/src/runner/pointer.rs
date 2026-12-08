@@ -10,9 +10,11 @@
 //! The wire is one UTF-8 line every host writes the same way:
 //! `offsetX,offsetY,button,buttons,pressure,pointerType,pointerId,clientX,clientY`
 //! (the viewport point last, LLP 1094 D11); a wheel's is
-//! `offsetX,offsetY,deltaX,deltaY,deltaMode`; a drop's is `offsetX,offsetY`
-//! and then one `doc:` handle per line; a press's is `clientX,clientY`, or
-//! nothing where there was no pointer. Each may end in the modifiers held.
+//! `offsetX,offsetY,deltaX,deltaY,deltaMode`; a drop's is
+//! `offsetX,offsetY,clientX,clientY` and then one JSON line (`DropEvent`);
+//! a press's is `clientX,clientY`, or
+//! nothing where there was no pointer. The modifiers follow the point. A
+//! pointer line can append `isPrimary`, and a press `detail,pointerType`.
 
 use super::Event;
 use exact_plan::Value;
@@ -49,11 +51,13 @@ pub struct PointerEvent {
     pub client_y: f64,
     /// The modifier keys held, `MouseEvent`'s `shiftKey`… (gallery F20).
     pub held: super::KeyModifiers,
+    /// The primary contact of its pointer type in the window.
+    pub is_primary: bool,
 }
 
 impl PointerEvent {
-    /// Decode the wire line — nine fields, then optionally the modifiers
-    /// held as a chord prefix (`Shift+Meta`, [`KeyModifiers::held`]);
+    /// Decode the wire line, optionally ending in the modifiers held as a
+    /// chord prefix (`Shift+Meta`, [`super::KeyModifiers::held`]) and `isPrimary`;
     /// `None` for a malformed one, a non-finite number, a pressure outside
     /// 0 to 1, another pointer type or a modifier DOM does not name.
     pub fn parse(payload: &str) -> Option<PointerEvent> {
@@ -74,6 +78,7 @@ impl PointerEvent {
         };
         let (client_x, client_y) = (number()?, number()?);
         let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
+        let is_primary = parts.next().unwrap_or("true").parse().ok()?;
         let valid = parts.next().is_none()
             && (0.0..=1.0).contains(&pressure)
             && button >= -1.0
@@ -91,11 +96,16 @@ impl PointerEvent {
             client_x,
             client_y,
             held,
+            is_primary,
         })
     }
 
     /// The `PointerEvent` record, its fields in the compiler's order.
     pub fn value(&self) -> Value {
+        self.value_with_primary(self.is_primary)
+    }
+
+    pub(super) fn value_with_primary(&self, is_primary: bool) -> Value {
         Value::record(vec![
             Value::Number(self.offset_x),
             Value::Number(self.offset_y),
@@ -110,14 +120,13 @@ impl PointerEvent {
             Value::Bool(self.held.ctrl),
             Value::Bool(self.held.alt),
             Value::Bool(self.held.meta),
+            Value::Bool(is_primary),
         ])
     }
 }
 
-/// A press's `MouseEvent`, what a `press` action may take: where the pointer
-/// was and the modifier keys held (gallery F20). A press from the keyboard or
-/// an assistive technology is at 0, 0, as the `click` Chrome dispatches for
-/// one is, which is how a page tells it from a pointer's (LLP 1021 D2).
+/// A press's `MouseEvent`, with its point, click count, device and modifiers
+/// (LLP 1021 D2). A press without a pointer has a count of zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MouseEvent {
     /// From the viewport's left, CSS px, as a `PointerEvent`'s.
@@ -126,26 +135,46 @@ pub struct MouseEvent {
     pub client_y: f64,
     /// The modifier keys held.
     pub held: super::KeyModifiers,
+    /// The click count.
+    pub detail: i32,
+    /// `mouse`, `pen`, `touch`, or empty when no device is reported.
+    pub pointer_type: &'static str,
 }
 
 impl MouseEvent {
-    /// Decode the wire line: the modifiers alone (no point), or the point
-    /// and then optionally the modifiers; `None` for a malformed one, a
-    /// non-finite number or a modifier DOM does not name.
-    pub fn parse(payload: &str) -> Option<MouseEvent> {
-        if !payload.contains(',') {
-            let held = super::KeyModifiers::held(payload)?;
-            return Some(MouseEvent {
-                held,
-                ..MouseEvent::default()
-            });
-        }
-        let ([client_x, client_y], held) = numbers(payload)?;
-        Some(MouseEvent {
+    /// A press from a host that reports only the point and modifiers.
+    pub fn from_point(point: Option<(f64, f64)>, held: super::KeyModifiers) -> Self {
+        let (client_x, client_y) = point.unwrap_or_default();
+        Self {
             client_x,
             client_y,
             held,
-        })
+            detail: i32::from(point.is_some()),
+            pointer_type: "",
+        }
+    }
+
+    /// Decode a chord alone, or a point optionally followed by the chord
+    /// and click count and device. Refuse malformed lines.
+    pub fn parse(payload: &str) -> Option<MouseEvent> {
+        let Some((x, tail)) = payload.split_once(',') else {
+            return Some(Self::from_point(None, super::KeyModifiers::held(payload)?));
+        };
+        let mut parts = tail.split(',');
+        let point = (finite(x)?, finite(parts.next()?)?);
+        let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
+        let mut press = Self::from_point(Some(point), held);
+        if let Some(detail) = parts.next() {
+            press.detail = detail.parse().ok()?;
+            press.pointer_type = match parts.next()? {
+                "" => "",
+                "mouse" => "mouse",
+                "pen" => "pen",
+                "touch" => "touch",
+                _ => return None,
+            };
+        }
+        parts.next().is_none().then_some(press)
     }
 
     /// The `MouseEvent` record, its fields in the compiler's order.
@@ -157,6 +186,8 @@ impl MouseEvent {
             Value::Bool(self.held.meta),
             Value::Number(self.client_x),
             Value::Number(self.client_y),
+            Value::Number(f64::from(self.detail)),
+            Value::str(self.pointer_type),
         ])
     }
 }
@@ -179,17 +210,40 @@ pub struct WheelEvent {
     pub held: super::KeyModifiers,
 }
 
+/// One custom typed drag payload delivered in `DragEvent.items` (LLP 1094.002 D1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DragDataItem {
+    /// 0-based physical or logical source item index (`0..=255`).
+    pub index: u16,
+    /// Validated `x-exact/<name>` custom type.
+    pub kind: String,
+    /// Validated UTF-8 string value (`<= 64 KiB`, including `""`).
+    pub data: String,
+}
+
+impl DragDataItem {
+    /// The `DragDataItem` record, its fields in the compiler's order.
+    pub(crate) fn value(&self) -> Value {
+        Value::record(vec![
+            Value::Number(f64::from(self.index)),
+            Value::str(&self.kind),
+            Value::str(&self.data),
+        ])
+    }
+}
+
 /// What a drag drops on a node (DOM's `drop` with its `DataTransfer`): its
-/// files, each a `doc:` handle the host minted, as a picker's choice is
-/// (LLP 1069.010 D1), its plain text and its link (LLP 1094.001 D1).
+/// files, each a `Picked` record whose `path` is a `doc:` handle the host
+/// minted (LLP 1069.010 D1, LLP 1094.001 D1), its plain text and its link,
+/// and its session `types` and custom `items` (LLP 1094.002 D1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropEvent {
     /// From the left of the node's content box, CSS px.
     pub offset_x: f64,
     /// From the top of the node's content box, CSS px.
     pub offset_y: f64,
-    /// The dropped files' handles, in the order the platform gave them.
-    pub files: Vec<String>,
+    /// The dropped files, in the order the platform gave them.
+    pub files: Vec<super::Picked>,
     /// The drag's plain text, `""` when it carries none.
     pub text: String,
     /// The drag's first link that is not a file, `""` when it carries none.
@@ -204,6 +258,12 @@ pub struct DropEvent {
     pub client_x: f64,
     /// The point from the top of the viewport, CSS px.
     pub client_y: f64,
+    /// Deduplicated, sorted lowercase MIME types offered by the drag session
+    /// (LLP 1094.002 D1); empty on `dragstart` and `dragend`.
+    pub types: Vec<String>,
+    /// Accepted custom typed items at `drop` sorted by `index`, empty elsewhere
+    /// (LLP 1094.002 D1).
+    pub items: Vec<DragDataItem>,
 }
 
 /// What a drag did, as HTML's `dropEffect` names it (LLP 1094.000 D16).
@@ -232,12 +292,14 @@ fn numbers<const N: usize>(line: &str) -> Option<([f64; N], super::KeyModifiers)
     let mut parts = line.split(',');
     let mut out = [0.0; N];
     for slot in &mut out {
-        *slot = exact_num::parse_f64(parts.next()?)
-            .ok()
-            .filter(|v| v.is_finite())?;
+        *slot = finite(parts.next()?)?;
     }
     let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
     parts.next().is_none().then_some((out, held))
+}
+
+fn finite(s: &str) -> Option<f64> {
+    exact_num::parse_f64(s).ok().filter(|v| v.is_finite())
 }
 
 impl WheelEvent {
@@ -272,17 +334,90 @@ impl WheelEvent {
 }
 
 impl DropEvent {
-    /// Decode the point line, `offsetX,offsetY,clientX,clientY` and the
-    /// modifiers, and the JSON line under it, `[files, text, url]`, which no
-    /// text or file name can split; `None` for a drop that carries nothing,
-    /// or a file that is not a `doc:` handle — a host mints every dropped
-    /// file before it is delivered.
+    /// Decode kind 38 (`drop`) from the wasm web target: point line, then one JSON
+    /// line `[files, text, url, types, items]` with `[path, name, type, size]` files.
     pub fn parse(payload: &str) -> Option<DropEvent> {
+        Self::parse_inner(payload, super::Picked::from_wire_list).flatten()
+    }
+
+    /// Decode kind 38 (`drop`) from a native host whose `files` are `doc:` handles,
+    /// resolving each via `resolve`; `Ok(None)` when every file failed and nothing else arrived.
+    pub fn parse_handles(
+        payload: &str,
+        resolve: impl FnMut(&str) -> Option<super::Picked>,
+    ) -> Result<Option<DropEvent>, &'static str> {
+        Self::parse_inner(payload, |raw| super::Picked::resolve_handles(raw, resolve))
+            .ok_or("invalid drop event")
+    }
+
+    fn parse_inner(
+        payload: &str,
+        parse_files: impl FnOnce(&[serde_json::Value]) -> Option<Vec<super::Picked>>,
+    ) -> Option<Option<DropEvent>> {
         let (point, data) = payload.split_once('\n')?;
+        if data.contains('\n') || data.contains('\r') {
+            return None;
+        }
         let ([offset_x, offset_y, client_x, client_y], held) = numbers(point)?;
-        let (files, text, url): (Vec<String>, String, String) = serde_json::from_str(data).ok()?;
-        let carries = !files.is_empty() || !text.is_empty() || !url.is_empty();
-        (carries && files.iter().all(|f| f.starts_with("doc:/"))).then_some(DropEvent {
+        let serde_json::Value::Array(tuple) = serde_json::from_str(data).ok()? else {
+            return None;
+        };
+        if tuple.len() != 5 {
+            return None;
+        }
+        let text: String = serde_json::from_value(tuple[1].clone()).ok()?;
+        let url: String = serde_json::from_value(tuple[2].clone()).ok()?;
+        let types: Vec<String> = serde_json::from_value(tuple[3].clone()).ok()?;
+        let serde_json::Value::Array(raw_items) = &tuple[4] else {
+            return None;
+        };
+        if raw_items.len() > exact_plan::drag_accept::MAX_DROP_CUSTOM_ITEMS {
+            return None;
+        }
+        let mut items = Vec::with_capacity(raw_items.len());
+        let mut prev_index: Option<u16> = None;
+        let mut total_bytes = 0usize;
+        for entry in raw_items {
+            let serde_json::Value::Array(parts) = entry else {
+                return None;
+            };
+            if parts.len() != 3 {
+                return None;
+            }
+            let idx = parts[0].as_u64()?;
+            if idx >= exact_plan::drag_accept::MAX_DROP_CUSTOM_ITEMS as u64 {
+                return None;
+            }
+            let index = idx as u16;
+            if prev_index.is_some_and(|prev| index <= prev) {
+                return None;
+            }
+            prev_index = Some(index);
+            let kind = parts[1].as_str()?;
+            if !exact_plan::drag_accept::is_valid_custom_type(kind) {
+                return None;
+            }
+            let val = parts[2].as_str()?;
+            if !exact_plan::drag_accept::is_valid_custom_data(val) {
+                return None;
+            }
+            total_bytes = total_bytes.checked_add(val.len())?;
+            if total_bytes > exact_plan::drag_accept::MAX_DROP_CUSTOM_BYTES {
+                return None;
+            }
+            items.push(DragDataItem {
+                index,
+                kind: kind.to_owned(),
+                data: val.to_owned(),
+            });
+        }
+        let raw_files = tuple[0].as_array()?;
+        let files = parse_files(raw_files)?;
+        if !(!raw_files.is_empty() || !text.is_empty() || !url.is_empty() || !items.is_empty()) {
+            return None;
+        }
+        let carries = !files.is_empty() || !text.is_empty() || !url.is_empty() || !items.is_empty();
+        Some(carries.then_some(DropEvent {
             offset_x,
             offset_y,
             files,
@@ -292,12 +427,13 @@ impl DropEvent {
             held,
             client_x,
             client_y,
-        })
+            types,
+            items,
+        }))
     }
 
-    /// A drag's `dragenter` or `dragleave`, or a source's `dragstart`: the
-    /// point line alone, no data (the DOM keeps a drag's data from a page
-    /// until the drop, and a source's is its node's own).
+    /// A source's `dragstart` (kind 69): strict point line alone, `types = []`,
+    /// `items = []` (LLP 1094.002 D7).
     pub fn parse_point(payload: &str) -> Option<DropEvent> {
         let ([offset_x, offset_y, client_x, client_y], held) = numbers(payload)?;
         Some(DropEvent {
@@ -310,12 +446,27 @@ impl DropEvent {
             held,
             client_x,
             client_y,
+            types: Vec::new(),
+            items: Vec::new(),
         })
     }
 
-    /// A source's `dragend`, or a drag's `dragover` (LLP 1094.000 D18): the
-    /// point line, then on a line of its own the drag's outcome, or the
-    /// host's answer for the node there, `copy` or `none`.
+    /// A destination's `dragenter` (kind 55) or `dragleave` (kind 56): point
+    /// line + JSON array `types` line, rejecting trailing lines (LLP 1094.002 D7).
+    pub(crate) fn parse_hover(payload: &str) -> Option<DropEvent> {
+        let (point, types_json) = payload.split_once('\n')?;
+        if types_json.contains('\n') || types_json.contains('\r') {
+            return None;
+        }
+        let types: Vec<String> = serde_json::from_str(types_json).ok()?;
+        Some(DropEvent {
+            types,
+            ..DropEvent::parse_point(point)?
+        })
+    }
+
+    /// A source's `dragend` (kind 70): strict point line + `dropEffect` line,
+    /// `types = []`, `items = []` (LLP 1094.002 D7).
     pub(crate) fn parse_end(payload: &str) -> Option<DropEvent> {
         let (point, effect) = payload.split_once('\n')?;
         let drop_effect = match effect {
@@ -329,12 +480,33 @@ impl DropEvent {
         })
     }
 
+    /// A destination's `dragover` (kind 71): point line + `dropEffect` line +
+    /// JSON array `types` line, rejecting trailing lines (LLP 1094.002 D7).
+    pub(crate) fn parse_over(payload: &str) -> Option<DropEvent> {
+        let (point, rest) = payload.split_once('\n')?;
+        let (effect, types_json) = rest.split_once('\n')?;
+        if types_json.contains('\n') || types_json.contains('\r') {
+            return None;
+        }
+        let drop_effect = match effect {
+            "copy" => DropEffect::Copy,
+            "none" => DropEffect::None,
+            _ => return None,
+        };
+        let types: Vec<String> = serde_json::from_str(types_json).ok()?;
+        Some(DropEvent {
+            drop_effect,
+            types,
+            ..DropEvent::parse_point(point)?
+        })
+    }
+
     /// The `DragEvent` record, its fields in the compiler's order.
     pub fn value(&self) -> Value {
         Value::record(vec![
             Value::Number(self.offset_x),
             Value::Number(self.offset_y),
-            Value::list(self.files.iter().map(|f| Value::str(f)).collect()),
+            Value::list(self.files.iter().map(super::Picked::value).collect()),
             Value::str(&self.text),
             Value::str(&self.url),
             Value::str(self.drop_effect.as_str()),
@@ -344,6 +516,8 @@ impl DropEvent {
             Value::Bool(self.held.meta),
             Value::Number(self.client_x),
             Value::Number(self.client_y),
+            Value::list(self.types.iter().map(|t| Value::str(t)).collect()),
+            Value::list(self.items.iter().map(DragDataItem::value).collect()),
         ])
     }
 }
@@ -432,69 +606,281 @@ mod tests {
             assert!(WheelEvent::parse(bad).is_none(), "{bad}");
         }
         let d = DropEvent::parse(
-            "5,6,105,206,Shift\n[[\"doc:/1/a.board\",\"doc:/2/b, c\\n.board\"],\"\",\"\"]",
+            "5,6,105,206,Shift\n[[[\"doc:/1/a.board\",\"a.board\",\"application/octet-stream\",12],[\"doc:/2/b, c\\n.board\",\"b, c\\n.board\",\"application/octet-stream\",34]],\"\",\"\",[\"files\"],[]]",
         )
         .unwrap();
-        assert_eq!(d.files, ["doc:/1/a.board", "doc:/2/b, c\n.board"]);
+        let paths: Vec<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["doc:/1/a.board", "doc:/2/b, c\n.board"]);
+        assert_eq!(d.files[0].size, 12.0);
+        assert_eq!(d.files[1].size, 34.0);
         assert!(d.held.shift && d.text.is_empty() && d.url.is_empty());
+        assert_eq!(d.types, ["files"]);
+        assert!(d.items.is_empty());
         assert_eq!(
             (d.offset_x, d.offset_y, d.client_x, d.client_y),
             (5.0, 6.0, 105.0, 206.0)
         );
         // Text and a link, with no file; a line break stays inside the text.
-        let t =
-            DropEvent::parse("1,2,3,4\n[[],\"Mount Fuji\\nJapan\",\"https://example.com/fuji\"]")
-                .unwrap();
+        let t = DropEvent::parse(
+            "1,2,3,4\n[[],\"Mount Fuji\\nJapan\",\"https://example.com/fuji\",[\"text/plain\",\"text/uri-list\"],[]]",
+        )
+        .unwrap();
         assert!(t.files.is_empty());
         assert_eq!(
             (t.text.as_str(), t.url.as_str()),
             ("Mount Fuji\nJapan", "https://example.com/fuji")
         );
+        // Custom-only drop including empty-string data `""` is valid (LLP 1094.002 D1, D7).
+        let custom = DropEvent::parse(
+            "1,2,3,4\n[[],\"\",\"\",[\"x-exact/landmark\"],[[0,\"x-exact/landmark\",\"\"],[2,\"x-exact/landmark\",\"1016\"]]]",
+        )
+        .unwrap();
+        assert_eq!(custom.items.len(), 2);
+        assert_eq!(custom.items[0].index, 0);
+        assert_eq!(custom.items[0].data, "");
+        assert_eq!(custom.items[1].index, 2);
+        assert_eq!(custom.items[1].data, "1016");
         for bad in [
             "5,6,7,8",
             "5,6,7,8\n[[],\"\",\"\"]",
-            "5,6,7,8\n[[\"/tmp/a.board\"],\"\",\"\"]",
-            "x\n[[],\"a\",\"\"]",
+            "5,6,7,8\n[[],\"\",\"\",[],[]]",
+            // Bare handle strings are refused on kind 38's web wire.
+            "5,6,7,8\n[[\"doc:/1/a.board\"],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"/tmp/a.board\",\"a.board\",\"text/plain\",4]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/a.board\",\"a.board\",\"text/plain\",-1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/a.board\",\"a.board\",\"text/plain\",1.5]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/a.board\",\"a.board\",\"text/plain\"]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/real.txt\",\"other.txt\",\"\",7]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/real.txt\",\"other.txt\",\"text/plain\",7]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/real.txt\",\"real.txt\",\"\",7]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/\",\"\",\"\",0]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/real.txt\",\"real.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/oops/a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/0/a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/+1/a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/../a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/./a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1//a.txt\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/a.txt//\",\"a.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/a\\u0000b.txt\",\"a\\u0000b.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "5,6,7,8\n[[[\"doc:/1/sub/a\\\\b.txt\",\"a\\\\b.txt\",\"text/plain\",1]],\"\",\"\",[\"files\"],[]]",
+            "x\n[[],\"a\",\"\",[\"text/plain\"],[]]",
             "5,6,7,8\ndoc:/1/a",
             "5,6,7,8\n[[],\"a\"]",
             // A point line without the viewport's point
-            "5,6\n[[],\"a\",\"\"]",
+            "5,6\n[[],\"a\",\"\",[\"text/plain\"],[]]",
         ] {
             assert!(DropEvent::parse(bad).is_none(), "{bad}");
         }
-        // A drag's enter or leave is the point alone.
-        let enter = DropEvent::parse_point("1.5,2,11.5,12,Meta").unwrap();
+        // Source `dragstart` (69) is strict point line alone; destination `dragenter`/`dragleave` (55/56) require types JSON.
+        let start = DropEvent::parse_point("1.5,2,11.5,12,Meta").unwrap();
         assert!(
-            enter.files.is_empty()
-                && enter.held.meta
-                && enter.offset_x == 1.5
-                && enter.client_x == 11.5
+            start.files.is_empty()
+                && start.held.meta
+                && start.offset_x == 1.5
+                && start.client_x == 11.5
+                && start.types.is_empty()
+                && start.items.is_empty()
         );
         for bad in [
             "",
             "1",
             "1,2",
             "1,2,3,4\ndoc:/1/a",
+            "1,2,3,4\n[]",
             "NaN,0,0,0",
             "1,2,3,Infinity",
         ] {
             assert!(DropEvent::parse_point(bad).is_none(), "{bad}");
         }
-        // A drag's `dragover` (LLP 1094.000 D18): the point line, then the host's answer for the node there
-        let over = DropEvent::parse_end("3,4,30,40\ncopy").unwrap();
+        let enter = DropEvent::parse_hover("1.5,2,11.5,12,Meta\n[\"x-exact/landmark\"]").unwrap();
+        assert_eq!(enter.types, ["x-exact/landmark"]);
+        assert!(DropEvent::parse_hover("1.5,2,11.5,12,Meta").is_none());
+        // Source `dragend` (70) is point + effect; destination `dragover` (71) is point + effect + types JSON.
+        let end = DropEvent::parse_end("3,4,30,40\ncopy").unwrap();
+        assert!(end.drop_effect == DropEffect::Copy && end.types.is_empty());
+        assert!(DropEvent::parse_end("3,4,30,40\ncopy\n[]").is_none());
+        let over = DropEvent::parse_over("3,4,30,40\ncopy\n[\"files\"]").unwrap();
         assert!(
-            over.files.is_empty() && over.drop_effect == DropEffect::Copy && over.client_y == 40.0
+            over.files.is_empty()
+                && over.drop_effect == DropEffect::Copy
+                && over.client_y == 40.0
+                && over.types == ["files"]
         );
-        assert!(DropEvent::parse_end("3,4,30,40\nmove").is_none());
-        // The record appends the viewport's point after the modifiers, so the fields before it keep their places
+        assert!(DropEvent::parse_over("3,4,30,40\ncopy").is_none());
+        assert!(DropEvent::parse_over("3,4,30,40\nmove\n[]").is_none());
+        // The record appends `types` and `items` after `clientY` (14 fields total).
         let Value::Record(fields) = over.value() else {
             panic!("a record")
         };
-        assert_eq!(fields.len(), 12);
+        assert_eq!(fields.len(), 14);
         assert_eq!(
             (&fields[10], &fields[11]),
             (&Value::Number(30.0), &Value::Number(40.0))
         );
+        assert_eq!(fields[12], Value::list(vec![Value::str("files")]));
+        assert_eq!(fields[13], Value::list(Vec::new()));
+    }
+
+    #[test]
+    fn shared_negative_wire_vectors_and_bounds_are_rejected() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../../plan/src/drag_accept/cases.json")).unwrap();
+        let neg = &cases["negative_wire"];
+        for (kind, key) in [
+            (38u32, "kind38"),
+            (55, "kind55"),
+            (56, "kind56"),
+            (69, "kind69"),
+            (70, "kind70"),
+            (71, "kind71"),
+        ] {
+            for bad in neg[key].as_array().unwrap() {
+                let s = bad.as_str().unwrap();
+                assert!(
+                    Event::of_host_kind(kind, s).is_err(),
+                    "kind {kind} must reject {s:?}"
+                );
+            }
+        }
+        // 257 empty-payload items exceeds the 256-item cap independently of the 1 MiB byte budget.
+        let items_257: Vec<serde_json::Value> = (0..257)
+            .map(|i| serde_json::json!([i, "x-exact/a", ""]))
+            .collect();
+        let payload_257 = format!(
+            "1,2,3,4\n{}",
+            serde_json::json!([[], "", "", ["x-exact/a"], items_257])
+        );
+        assert!(DropEvent::parse(&payload_257).is_none());
+        // Single item > 64 KiB rejected.
+        let big = "x".repeat(exact_plan::drag_accept::MAX_CUSTOM_DATA_BYTES + 1);
+        let payload_big = format!(
+            "1,2,3,4\n{}",
+            serde_json::json!([[], "", "", ["x-exact/a"], [[0, "x-exact/a", big]]])
+        );
+        assert!(DropEvent::parse(&payload_big).is_none());
+        // Aggregate > 1 MiB rejected (16 * 64 KiB + 1 byte).
+        let chunk = "x".repeat(exact_plan::drag_accept::MAX_CUSTOM_DATA_BYTES);
+        let mut items_over_1m: Vec<serde_json::Value> = (0..16)
+            .map(|i| serde_json::json!([i, "x-exact/a", chunk]))
+            .collect();
+        items_over_1m.push(serde_json::json!([16, "x-exact/a", "z"]));
+        let payload_1m = format!(
+            "1,2,3,4\n{}",
+            serde_json::json!([[], "", "", ["x-exact/a"], items_over_1m])
+        );
+        assert!(DropEvent::parse(&payload_1m).is_none());
+    }
+
+    #[test]
+    fn kind_38_delivers_picked_records_and_parse_handles_omits_unreadable_files() {
+        let payload = "5,6,105,206,Shift\n[[[\"doc:/1/photo.png\",\"photo.png\",\"image/png\",128],[\"doc:/2/photos\",\"photos\",\"\",0]],\"hi\",\"https://example.com\",[\"files\"],[]]";
+        let Event::Drop(drop) = Event::of_host_kind(38, payload).unwrap() else {
+            panic!("drop event")
+        };
+        assert_eq!(drop.files.len(), 2);
+        let picked_record = |path: &str, name: &str, mime: &str, size: f64| {
+            Value::record(vec![
+                Value::str(path),
+                Value::str(name),
+                Value::str(mime),
+                Value::Number(size),
+                Value::NONE,
+                Value::NONE,
+                Value::NONE,
+            ])
+        };
+        let expected = Value::record(vec![
+            Value::Number(5.0),
+            Value::Number(6.0),
+            Value::list(vec![
+                picked_record("doc:/1/photo.png", "photo.png", "image/png", 128.0),
+                picked_record("doc:/2/photos", "photos", "", 0.0),
+            ]),
+            Value::str("hi"),
+            Value::str("https://example.com"),
+            Value::str("copy"),
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Number(105.0),
+            Value::Number(206.0),
+            Value::list(vec![Value::str("files")]),
+            Value::list(Vec::new()),
+        ]);
+        assert_eq!(drop.value(), expected);
+        assert_eq!(Event::Drop(drop).record(), Some(expected));
+
+        // Native handle wire resolves each handle and drops unreadable ones;
+        // if every file fails and nothing else arrived, Ok(None) stops dispatch.
+        let native = "5,6,105,206,Shift\n[[\"doc:/1/photo.png\",\"doc:/2/gone.txt\",\"doc:/3/photos/\"],\"\",\"\",[\"files\"],[]]";
+        let resolved = DropEvent::parse_handles(native, |path| match path {
+            "doc:/1/photo.png" => {
+                Some(super::super::Picked::from_document(path.into(), 128, false))
+            }
+            "doc:/3/photos/" => Some(super::super::Picked::from_document(path.into(), 0, true)),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(resolved.files.len(), 2);
+        assert_eq!(
+            (
+                resolved.files[0].name.as_str(),
+                resolved.files[0].mime.as_str(),
+                resolved.files[0].size
+            ),
+            ("photo.png", "image/png", 128.0)
+        );
+        assert_eq!(
+            (
+                resolved.files[1].name.as_str(),
+                resolved.files[1].mime.as_str(),
+                resolved.files[1].size
+            ),
+            ("photos", "", 0.0)
+        );
+        let all_gone = "5,6,105,206\n[[\"doc:/2/gone.txt\"],\"\",\"\",[\"files\"],[]]";
+        assert_eq!(DropEvent::parse_handles(all_gone, |_| None), Ok(None));
+        let empty_wire = "5,6,105,206\n[[],\"\",\"\",[],[]]";
+        assert_eq!(
+            DropEvent::parse_handles(empty_wire, |_| None),
+            Err("invalid drop event")
+        );
+        assert_eq!(
+            DropEvent::parse_handles(
+                "5,6,105,206\n[[\"doc:/1/real.txt\"],\"\",\"\",[\"files\"],[]]",
+                |_| Some(super::super::Picked {
+                    path: "doc:/1/real.txt".into(),
+                    name: "other.txt".into(),
+                    mime: String::new(),
+                    size: 7.0,
+                    width: None,
+                    height: None,
+                    duration: None,
+                }),
+            ),
+            Err("invalid drop event")
+        );
+        // Malformed wire fields and document handle paths fail before invoking the handle resolver.
+        for bad in [
+            "5,6,105,206\n[[\"doc:/1/a.txt\"],123,\"\",[\"files\"],[]]",
+            "5,6,105,206\n[[\"doc:/oops/a.txt\"],\"\",\"\",[\"files\"],[]]",
+            "5,6,105,206\n[[\"doc:/1/../a.txt\"],\"\",\"\",[\"files\"],[]]",
+            "5,6,105,206\n[[\"doc:/1/\"],\"\",\"\",[\"files\"],[]]",
+        ] {
+            let mut called = false;
+            assert_eq!(
+                DropEvent::parse_handles(bad, |_| {
+                    called = true;
+                    None
+                }),
+                Err("invalid drop event"),
+                "{bad}"
+            );
+            assert!(!called, "{bad}");
+        }
     }
 }
 

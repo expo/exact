@@ -11,6 +11,7 @@ mod browser_controls;
 mod browser_flex;
 mod browser_host_block;
 mod browser_intrinsic;
+mod browser_logical_sides;
 mod browser_paint_order;
 mod browser_position;
 mod browser_ratio;
@@ -74,6 +75,7 @@ mod table;
 mod support {
     pub mod reader;
 }
+mod keyboard_inset;
 mod review_fixes;
 mod style_dynamic;
 mod svg;

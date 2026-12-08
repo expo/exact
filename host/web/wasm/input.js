@@ -1,8 +1,13 @@
-import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, sourceField, controlEvent, onSelection, inertAncestor } from "../navigation.js";
-import { send } from "./commit.js";
+import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
+import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
-import { loadOnce } from '../load-once.js';
+import { loadOnce, pasteFiles } from '../load-once.js';
+import { guardFileDrops } from '../drag-input.js';
+import { EARLY_STATE, earlyDragLine, earlyDeliverDrop, earlyStateOf, guardEarlyRefusal } from "./early-drag.js";
+
+// An exiting view can still be shown after its id leaves views.
+const isDropView = el => views.get(Number(el.dataset?.view)) === el || retiredViews.has(el) || !!el.exactNative;
 
 export function setInputReady(ready) {
   host.inputReady = ready;
@@ -68,6 +73,15 @@ export function rootStop(el, first) {
   if (first) el.removeAttribute("tabindex");
   else el.tabIndex = 0;
 }
+function trackResize(pending) {
+  host.mediaAttaching.add(pending);
+  host.sizes.add(pending);
+  pending.then(() => {
+    host.mediaAttaching.delete(pending);
+    host.sizes.delete(pending);
+  });
+}
+
 export function attach(el, id, handlers) {
   el.dataset.view = String(id);
   el.exactHandlers = handlers;
@@ -127,13 +141,17 @@ export function attach(el, id, handlers) {
       }
     }));
   };
+  let heldEnded;
   // with nothing focused a key or a clipboard event targets `<body>`, outside the app, where the DOM's `window` listeners hear it: the first root's handlers hear any event whose target is `<body>` or `<html>` (never a node a flow forwards a copy to, detached), on `<html>` as it bubbles, so after the shortcuts and before the document's defaults, its `keycapture` before its `key` (rt.js `atBody`)
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    on("compositionstart", () => {
-      clearTimeout(compositionFlush.get(el));
+    if (el.exactComposing) {
       composing.add(el);
-    });
-    on("compositionend", () => {
+    }
+    // A `compositionstart` handler that takes the focus hands the composition to the field that took it (Chromium),
+    // and no `compositionend` reaches this one: a field composes only while it holds the focus. One that takes the
+    // field's editing ends the hold (`compositionSession`'s `release`).
+    heldEnded = () => {
+      clearTimeout(compositionFlush.get(el));
       compositionFlush.set(el, setTimeout(() => {
         composing.delete(el);
         if (views.get(id) !== el || retiredViews.has(el)) {
@@ -145,6 +163,18 @@ export function attach(el, id, handlers) {
         markupPending.delete(el);
         syncMarkup(el);
       }, 0));
+    };
+    on("compositionstart", () => {
+      clearTimeout(compositionFlush.get(el));
+      if (el === document.activeElement) {
+        composing.add(el);
+      }
+    });
+    on("compositionend", heldEnded);
+    on("blur", () => {
+      if (composing.has(el)) {
+        heldEnded();
+      }
     });
   }
   if (el.localName === "img" && (handlers.includes("load") || handlers.includes("error"))) {
@@ -246,7 +276,10 @@ export function attach(el, id, handlers) {
             return;
           }
         }
-        focus.press(e, el, () => send(host.wasm.exact_dispatch(id, 0, writeIn(`${e.clientX},${e.clientY},` + (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "")), now())));
+        const held = (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
+        const payload = `${e.clientX},${e.clientY},${held},${e.detail ?? 0},${pressPointerType(e)}`, t = e.exactTraversal;
+        // A press of a Back control carries the Back it stands for (navigation.js `capturePress`)
+        focus.press(e, el, () => t ? (applyBatch(traversed(id, 0, payload, t)), t.done || (t.held = true)) : send(host.wasm.exact_dispatch(id, 0, writeIn(payload), now())));
       });
     } else if (kind === "pan") {
       let pan;
@@ -255,8 +288,7 @@ export function attach(el, id, handlers) {
     } else if (kind === "scroll") {
       // The offsets, then the extents an action's `ScrollEvent` reads (chat F4).
       const sendScroll = () => {
-        const port = scrollPort(el);
-        const n = writeIn(`${port.scrollLeft},${port.scrollTop},${port.scrollWidth},${port.scrollHeight},${port.clientWidth},${port.clientHeight}`);
+        const n = writeIn(scrollValues(scrollPort(el)).join(","));
         send(host.wasm.exact_dispatch(id, 13, n, now()));
       };
       on("scroll", () => { if (!pageScroller(el)) sendScroll(); });
@@ -292,23 +324,32 @@ export function attach(el, id, handlers) {
       const first = new Promise((r) => {
         landed = r;
       });
-      host.mediaAttaching.add(first);
-      host.sizes.add(first);
-      first.finally(() => {
-        host.mediaAttaching.delete(first);
-        host.sizes.delete(first);
-      });
+      trackResize(first);
       el.exactResize = landed;
       (loadOnce(host, "resizes", () => Promise.all([loadAfterPaint("./resize-glue.js", "observeResize"), host.geometryLoading?.catch(() => {})]).then(([o]) => o))).then((observe) => {
-        observe(el, (r) => {
+        if (views.get(id) !== el || retiredViews.has(el)) {
+          landed();
+          return;
+        }
+        const watched = (host.watchedResizes ??= new Set());
+        watched.add(el);
+        const stop = observe(el, (r) => {
+          host.reportingResize = el;
           try {
             if (views.get(id) === el && !retiredViews.has(el)) {
               send(host.wasm.exact_dispatch(id, 39, writeIn(`${r.x},${r.y},${r.width},${r.height}`), now()));
             }
           } finally {
+            host.reportingResize = null;
             landed();
           }
-        });
+        }, log, trackResize);
+        el.exactResize = () => {
+          watched.delete(el);
+          host.ownResizes?.delete(el);
+          stop();
+          landed();
+        };
         if (!el.isConnected || !el.getClientRects().length) {
           landed();
         } else {
@@ -386,6 +427,23 @@ export function attach(el, id, handlers) {
           "Meta+"
         ].filter((_, i) => held[i]).join("")}\n${k}\n${href}\n${source}`), now()));
       });
+    } else if ((kind === "compositionstart" || kind === "compositionend") && !el.$compose) {
+      const live = () => el.isConnected && views.get(id) === el && !retiredViews.has(el);
+      const has = (k) => el.exactHandlers?.includes(k);
+      const s = el.$compose = compositionSession(el, {
+        has,
+        live,
+        deliver: (k, value) => {
+          if (has(k) && host.inputReady && live()) {
+            send(host.wasm.exact_dispatch(id, k === "compositionstart" ? 74 : 75, writeIn(value), now()));
+          }
+        },
+        release: () => composing.has(el) && heldEnded(),
+      });
+      el.exactComposeClear = () => {
+        s.clear();
+        s.open = s.pre = false;
+      };
     } else if (kind === "beforeinput" || kind === "selectionchange" && sourceField(el)) {
       controlEvent(el, kind, on, (k, text, e) => {
         const outer = host.keyEvent;
@@ -410,23 +468,27 @@ export function attach(el, id, handlers) {
         }
       });
     } else if (kind === "copy" || kind === "cut" || kind === "paste") {
-      // the clipboard's events at the focused node, the nearest handler's (spreadsheet F4); a field's own paste proceeds; a paste's files are minted `doc:` handles at once (57: their count, a line each, then the text; documents-glue.js `pasted`), the driver's standing in under the agent
+      // the clipboard's events at the focused node, the nearest handler's (spreadsheet F4); a field's own paste proceeds; a paste's files are `[path, name, type, size]` records minted at once (57: JSON `[files, text]`; `pasteFiles` via documents-glue.js or early synchronous minting), the driver's standing in under the agent
       if (kind === "paste") {
-        documentsGlue();
+        documentsGlue()?.catch?.(() => {});
       }
       atBody(kind, on(kind, (e) => {
         e.stopPropagation();
         const outer = host.keyEvent;
         host.keyEvent = e;
         try {
-          const text = e.clipboardData?.getData("text/plain") ?? "", driver = agentMode ? globalThis.exact.agentPaste : null;
+          // Well-formed, as `TextEncoder` makes a text-only paste: JSON keeps a lone surrogate that serde refuses
+          const raw = e.clipboardData?.getData("text/plain") ?? "", text = raw.toWellFormed?.() ?? raw, driver = agentMode ? globalThis.exact.agentPaste : null;
           globalThis.exact.agentPaste = null;
-          const files = kind === "paste" && (e.clipboardData?.files?.length || driver) ? globalThis.exact.documents?.pasted(e.clipboardData, driver) ?? [] : [];
+          const files = kind === "paste"
+            ? pasteFiles(e.clipboardData, driver, text, globalThis.exact?.documents, log, host.grantSet)
+            : [];
+          if (!files) return;
           send(host.wasm.exact_dispatch(id, files.length ? 57 : 32 + [
             "copy",
             "cut",
             "paste"
-          ].indexOf(kind), writeIn(files.length ? `${files.length}\n${files.join("\n")}\n${text}` : text), now()));
+          ].indexOf(kind), writeIn(files.length ? JSON.stringify([files, text]) : text), now()));
         } finally {
           host.keyEvent = outer;
         }
@@ -441,42 +503,99 @@ export function attach(el, id, handlers) {
       "dragover",
       "dragleave"
     ].includes(kind)) {
-      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents
+      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.menu` alone unless queued behind an existing hold (LLP 1021 §5.1)
       const fire = (n, line, e) => {
         const outer = host.keyEvent;
-        host.keyEvent = e;
+        host.keyEvent = n === 10 ? null : e;
         try {
-          send(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
+          const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
+          if (n === 10 && (queued || batch.menu !== "open")) e.preventDefault();
         } finally {
           host.keyEvent = outer;
         }
       };
       const live = () => views.get(id) === el && !retiredViews.has(el);
-      const go = (k, e) => host.inputHandlers?.mouse(el, k, e, (n, line) => {
-        if (live()) fire(n, line, e);
-      });
+      const disabled = () => el.matches(":disabled") || (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false");
+      const dragLine = (e) => host.inputHandlers?.dragLine(el, e) ?? globalThis.exact?.documents?.dragLine?.(el, e);
+      const go = (k, e) => {
+        if (host.inputHandlers) return host.inputHandlers.mouse(el, k, e, (n, line) => { if (live()) fire(n, line, e); });
+        if ((k === "drop" || k === "dragenter" || k === "dragover-heard") && host.inputReady && !disabled() && !inertAncestor(el)) {
+          if (globalThis.exact?.documents?.dragEvent) {
+            globalThis.exact.documents.dragEvent(k, el, e, {
+              fire: (n, line) => { if (live()) fire(n, line, e); },
+              line: (_el, ev) => dragLine(ev),
+              live,
+              track,
+              glue: () => documentsGlue(),
+              say: log,
+            });
+          } else if (k === "drop" && e.exactEarlyDrop?.el === el) {
+            earlyDeliverDrop(el, e, e.exactEarlyDrop, {
+              fire: (n, line) => { if (live()) fire(n, line, e); },
+              live,
+              track,
+              glue: () => documentsGlue(),
+              say: log,
+            });
+          }
+        }
+      };
       if (kind === "beforeunload") {
         el.exactUnload = new AbortController();
         addEventListener(kind, (e) => go(kind, e), { signal: el.exactUnload.signal });
       } else if (kind === "dragenter" || kind === "dragleave" || kind === "dragover") {
         const generation = host.incarnation;
         const current = () => generation === host.incarnation;
-        const line = (e) => host.inputHandlers?.dragLine(el, e);
-        const allowed = () => live() && host.inputReady && !el.matches(":disabled") && !inertAncestor(el);
+        const line = (e) => dragLine(e) ?? earlyDragLine(el, e);
+        const allowed = () => live() && host.inputReady && !disabled() && !inertAncestor(el);
         // An exit animation keeps the element after the runner has removed its view.
         const retain = (entering) => { if (current()) host.wasm.exact_drag_visit(id, Number(entering)); };
-        const leave = (e) => { if (current()) fire(56, e.exactLine ?? line(e), e); };
+        const leave = (e) => { if (current()) fire(56, `${e.exactLine ?? line(e)}\n${JSON.stringify(e.exactTypes ?? [])}`, e); };
         // LLP 1094.000 D18: dragover comes from the tracker at a display frame.
-        const hover = (e) => go(kind === "dragover" ? "dragover-heard" : kind, e);
+        const hover = (e) => {
+          if (host.inputHandlers || globalThis.exact?.documents?.dragEvent) return go(kind === "dragover" ? "dragover-heard" : kind, e);
+          if (allowed()) {
+            fire(kind === "dragover" ? 71 : 55, kind === "dragover"
+              ? `${e.exactLine ?? line(e)}\n${e.exactAnswer}\n${JSON.stringify(e.exactTypes ?? [])}`
+              : `${e.exactLine ?? line(e)}\n${JSON.stringify(e.exactTypes ?? [])}`, e);
+          }
+        };
         const ending = kind === "dragleave";
-        documentsGlue().then(() => globalThis.exact.documents.hearDrags(el, kind, allowed, ending ? leave : hover, line, ending ? retain : undefined));
+        const handler = ending ? leave : hover;
+        if (globalThis.exact?.documents?.hearDrags) {
+          globalThis.exact.documents.hearDrags(el, kind, allowed, handler, line, ending ? retain : undefined);
+        } else {
+          (el.exactEarlyDrags ??= { kinds: new Map(), allowed, capture: line }).kinds.set(kind, handler);
+          if (ending) el.exactEarlyDrags.retainLeave = retain;
+          host.hasDropTarget = true;
+          const targetDoc = el.ownerDocument ?? globalThis.document;
+          if (host.inputHandlers?.guardDrop) host.inputHandlers.guardDrop(targetDoc);
+          else guardEarlyRefusal(targetDoc);
+          if (kind === "dragover" && targetDoc) earlyStateOf(targetDoc).hovering.add(new WeakRef(el));
+          targetDoc?.[EARLY_STATE]?.owe?.(true);
+          documentsGlue().then(() => globalThis.exact.documents.hearDrags(el, kind, allowed, handler, line, ending ? retain : undefined));
+        }
       } else {
         on(kind, (e) => go(kind, e));
       }
       if (kind === "drop") {
-        // The tracker answers a `dragover` from the node that takes the drop there (LLP 1094.000 D18)
-        el.exactDrop = { allowed: () => !el.matches(":disabled") && !inertAncestor(el), capture: (e) => host.inputHandlers?.dragLine(el, e) };
-        for (const type of ["dragenter", "dragover"]) on(type, (e) => go("ask", e));
+        // The single document-level owner in documents-glue.js owns dragenter/dragover/drop verdicts (LLP 1094.002 D3).
+        // Before documents-glue.js loads, input-glue.js's full guard (or the zero-import early guard) blocks dropAccept="none".
+        el.exactDrop = {
+          allowed: () => live() && host.inputReady && !disabled() && !inertAncestor(el),
+          capture: (e) => dragLine(e),
+          retire: guardFileDrops(root, isDropView, () => el.isConnected && live(),
+            node => node.exactPortalParent, () => host.hatchWords),
+        };
+        host.hasDropTarget = true;
+        if (globalThis.exact?.documents?.registerDrop) globalThis.exact.documents.registerDrop(el);
+        else {
+          const targetDoc = el.ownerDocument ?? globalThis.document;
+          if (host.inputHandlers?.guardDrop) host.inputHandlers.guardDrop(targetDoc);
+          else guardEarlyRefusal(targetDoc);
+          targetDoc?.[EARLY_STATE]?.owe?.(true);
+          documentsGlue().then(() => globalThis.exact.documents.registerDrop(el));
+        }
       }
     } else if (kind === "dragstart" || kind === "dragend") {
       // A drag of the node itself, which drag-out.js tells a node so marked (LLP 1094.000 D16): the point it began at,
@@ -505,10 +624,10 @@ export function attach(el, id, handlers) {
         finally { host.inputField = outer; }
       });
     } else if (kind === "hover") {
-      // pointerenter/pointerleave: the element's own, not a bubbling mouseover. A finger has no hover, as on iOS
-      // (LLP 1008): its tap sends both around itself.
-      on("pointerenter", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 2, 0, now())));
-      on("pointerleave", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 3, 0, now())));
+      // pointerenter/pointerleave: the element's own, not a bubbling mouseover or an SVG <use> shadow copy
+      // (LLP 1055.000 D17). A finger has no hover, as on iOS (LLP 1008): its tap sends both around itself.
+      on("pointerenter", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 2, 0, now())));
+      on("pointerleave", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 3, 0, now())));
     } else if (kind === "focusin" || kind === "focusout") {
       on(kind, (e) => {
         if (e.exactStopped) {

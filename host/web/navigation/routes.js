@@ -10,7 +10,9 @@ import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
 import { drop, own } from "./inputs.js";
 import { knowsPopoverOpen } from "./facts.js";
-import { landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
+import { placeOf } from "./history-replace.js";
+import { authoredHref, linkDestination } from "./urls.js";
+import { pop, queue, settled, commit, delivery, entryShown, entryBeneath, entryFor, settling as isSettling, returning as isReturning, carries, applied, popstate, reset as resetHistory, travel, ran as delivered } from "./history.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // @ref LLP 1047.002 D2.1 — the behaviours that act only on what a plan makes: a tablist's panels and the sidebar, a
@@ -18,19 +20,19 @@ const AGENT_ADMITTED = true; // false in a release, as the release gate writes i
 // target's build writes false each one its plan cannot make (navigation.flag), and the bundler drops its code: what an
 // `if` or `&&` on the constant guards, not the body of a loop over `FLAG ? items : []`, which it keeps. The hourly
 // conformance check fails a page holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
-const TABS = true, SPLITS = true, SHEETS = true, BARS = true, CLEAR_BARS = true;
+const NAV_ROOTS = true, TABS = true, SPLITS = true, SHEETS = true, BARS = true, CLEAR_BARS = true;
 let last = null, refused = new WeakMap();
 // The tabpanels each root last hid or showed (one it stops naming shows again); the keys of the stack it last showed.
 let managed = new WeakMap(), shown = new WeakMap();
-let memory = false, written = [], gone = new Set(), cursor = 0, first = null, originIndex = null, echo = null, pop = null, draining = false, popping = false;
-const queue = [], waiters = new Set();
 let root, navigate, log, hostBack, hostGo, routeMatches = () => false, canonicalOf = (location) => location;
-let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds = new WeakMap();
-// Bound inspection by projections, including when an agent holds time still.
+let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds = new WeakMap(), pressing = null;
+// A drive names test ids, so only a build that admits the agent reports a repeated one (LLP 1069.007 D2).
+// Bound inspection by projections, including when an agent holds time still. Each walks every test id on the page, so
+// a root spends none while fewer than two routes under it could repeat one.
 function inspectTestIds(root, log) {
   let inspection = duplicateIds.get(root);
   if (!inspection) duplicateIds.set(root, inspection = { left: 32, reported: new Set() });
-  if (inspection.left === 0) return;
+  if (!NAV_ROOTS || inspection.left === 0 || root.querySelectorAll('[navigationKey]:not([navigationBack])').length < 2) return;
   inspection.left--;
   const seen = new Map();
   for (const el of root.querySelectorAll('[data-testid]')) {
@@ -51,11 +53,70 @@ function captureLink(event) {
   if (!link || !root.contains(link) || event.defaultPrevented || event.button !== 0 ||
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
       link.hasAttribute('download') || link.target && link.target !== '_self') return;
-  const url = new URL(link.href, location.href);
+  const url = linkDestination(link, navigation.entry?.url);
   if (url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
   // `url` names the link as clicked; `at` is the router's spelling of it, which a stored visit keeps.
   const press = pressedLink = { event, from: last?.top, url: url.pathname + url.search + url.hash, at: canonicalOf(url.pathname + url.search) };
   setTimeout(() => { if (pressedLink === press) pressedLink = null; }, 0);
+}
+// A press of a selected route's Back control is a Back (LLP 1038 D7): its click carries the delivery of the visit beneath,
+// or the one `pressBack` clicks with, for the press's own action to take (rt.js `act`, wasm/input.js), or, on a link, the
+// `navigate` or runner's `go` its click makes (input-glue.js, router.js)
+function capturePress(event) {
+  if (NAV_ROOTS) for (const nav of pressing ? [] : root?.querySelectorAll("[navigationBack]") ?? []) if (backControl(nav)?.contains(event.target)) pressing = beneathOf(nav);
+  if (pressing) event.exactTraversal = pressing;
+  pressing = null;
+}
+/** A delivery of a Back from `nav`'s selected route: the visit beneath, by its entry where this page wrote it. */
+function beneathOf(nav) {
+  const under = underlayOf(nav);
+  return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
+}
+/** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
+const visitOf = (el) => {
+  const v = el?.getAttribute("data-exact-visit");
+  return v != null && /^\d+$/.test(v) ? Number(v) : null;
+};
+/** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
+const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, visit: visitOf(el) });
+/** Find the stack and route in `stacks` that `sel` selects, or null when none matches.
+ * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
+ * falling back only to unvisited static routes with that key — never a route carrying a different visit.
+ * A local selector (`visit === null`) prefers an unvisited route with that key, falling back to any route with it. */
+function selectIn(stacks, sel) {
+  const { key, visit } = sel;
+  if (key === null) return null;
+  const locate = (pred) => {
+    for (let at = 0; at < stacks.length; at++) {
+      const index = stacks[at].findIndex(pred);
+      if (index >= 0) return { at, routes: stacks[at], index, route: stacks[at][index] };
+    }
+    return null;
+  };
+  if (visit !== null) {
+    return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === visit)
+      ?? locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null);
+  }
+  return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null)
+    ?? locate((r) => r.getAttribute("navigationKey") === key);
+}
+/** The visit `nav`'s selected route shows (`shown`) and the one beneath it (`id`, at `url`), each null where the route
+ * is no visit of the router: read from each route's `data-exact-visit` (LLP 1038 D7), with a router-backed route over a
+ * static route beneath reading the visit directly beneath `shown` in the router's stack. A sheet the app shows by its
+ * own state carries no `data-exact-visit`: no visit, and its dismissal stays the app's. */
+export function underlayOf(nav) {
+  const hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null;
+  const route = hit?.route, below = hit && hit.routes[hit.index - 1];
+  if (!below) {
+    return null;
+  }
+  const shown = visitOf(route);
+  if (shown == null) {
+    return { shown: null, id: null, url: undefined };
+  }
+  const beneath = last && placeOf({ ...last, top: shown }).beneath?.split(",");
+  const id = visitOf(below) ?? (beneath?.length ? Number(beneath.at(-1)) : null);
+  return { shown, id, url: id == null ? undefined : visits.get(String(id)) };
 }
 const routesIn = (node) => viewChildren(node).filter((r) => r.hasAttribute("navigationKey") && !leaving(r));
 const setInert = (el, on) => {
@@ -82,7 +143,7 @@ const shownRoutes = new WeakMap();
 const heldRoutes = new Map(), arrivingRoutes = new Map();
 const bump = (m, k, d) => { const n = (m.get(k) ?? 0) + d; n > 0 ? m.set(k, n) : m.delete(k); };
 /** Each navigation root under `root` with the routes it last showed in its selected stack, bottom first. */
-export const shownStacks = (root) => new Map([...root.querySelectorAll("[navigationBack]")].map((nav) => [nav, shownRoutes.get(nav) ?? []]));
+export const shownStacks = (root) => new Map(NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].map((nav) => [nav, shownRoutes.get(nav) ?? []]) : []);
 /** Hold `beneath` shown and `arriving` inert, projected now; what it returns lets them go and projects again. */
 export function holdRoutes(beneath, arriving) {
   bump(heldRoutes, beneath, 1); bump(arrivingRoutes, arriving, 1);
@@ -111,7 +172,7 @@ const tabsOf = (nav) => {
     return false;
   };
   for (const list of all.filter((el) => el.getAttribute("role") === "tablist" && owns(el))) {
-    const panels = viewChildren(list).filter((tab) => tab.getAttribute("role") === "tab" && tab.hasAttribute("aria-controls") && owns(tab)).map((tab) => all.find((panel) => panel.getAttribute("id") === tab.getAttribute("aria-controls"))).filter((panel) => panel?.getAttribute("role") === "tabpanel" && owns(panel));
+    const panels = viewChildren(list).filter((tab) => tab.getAttribute("role") === "tab" && tab.getAttribute("aria-controls") && owns(tab)).map((tab) => all.find((panel) => panel.getAttribute("id") === tab.getAttribute("aria-controls"))).filter((panel) => panel?.getAttribute("role") === "tabpanel" && owns(panel));
     if (panels.length) {
       return [list, panels];
     }
@@ -133,6 +194,7 @@ const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
 };
 // Base wide navigation on the space within each horizontal segment
 let splitLists = new WeakMap(), rowOf = new WeakMap(), actionRows = new WeakMap(), visits = new Map(), shownPlaceholders = new WeakMap();
+const afterProject = new Set();
 const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
 const shownAs = (route) => route?.getAttribute("navigationPresentation") === "popover" ? "modal" : route?.getAttribute("navigationPresentation");
@@ -241,7 +303,7 @@ export const overPage = (route) => {
 let pressedRow = null, pendingRow = null;
 const excluded = (el) => el.hasAttribute("popover") || leaving(el) || el.getAttribute("navigationSplit") === "placeholder" || getComputedStyle(el).display === "none";
 const rowPress = (el) => el.getAttribute("data-exact-router-press");
-const rowHref = (el) => el.getAttribute("href") || null;
+const rowHref = (el) => authoredHref(el) || null;
 const linked = (href) => href?.startsWith("/") && !href.startsWith("//") && routeMatches(href);
 /** Outermost press owners; unlike candidate discovery, this walk crosses a navigationKey. */
 function listRows(list) {
@@ -383,18 +445,18 @@ function detailRows(routes, found) {
     return;
   }
   for (const route of routes.slice(1)) {
-    const id = route.getAttribute("navigationKey"), url = visits.get(id);
+    const visit = visitOf(route), id = visit == null ? null : String(visit), url = id == null ? undefined : visits.get(id);
     let action = actionRows.get(route);
-    if (pendingRow?.id === id && pendingRow.url === url) {
+    if (id != null && pendingRow?.id === id && pendingRow.url === url) {
       action = pendingRow;
     }
-    const valid = action && action.route === routes[0] && action.list === found.list && action.url === url && found.rows.some((r) => r.el === action.row && r.press === "true");
+    const valid = id != null && action && action.route === routes[0] && action.list === found.list && action.url === url && found.rows.some((r) => r.el === action.row && r.press === "true");
     if (valid) {
       actionRows.set(route, action);
     } else {
       actionRows.delete(route);
     }
-    const link = found.rows.find((r) => r.press === null && linked(r.href) && r.href === url)?.el;
+    const link = url == null ? null : found.rows.find((r) => r.press === null && linked(r.href) && r.href === url)?.el;
     const row = link ?? (valid ? action.row : null);
     if (row) {
       rowOf.set(route, row);
@@ -405,12 +467,14 @@ function detailRows(routes, found) {
 }
 /** Routes and panels excluded from input or document fields. Only input keeps a visible split list live. */
 function unselectedWithin(nav, keepList) {
-  const key = nav.getAttribute("navigationKey"), panels = panelsOf(nav), stacks = panels.length ? panels.map(routesIn) : [routesIn(nav)];
-  const at = stacks.findIndex((routes) => routes.some((r) => r.getAttribute("navigationKey") === key)), routes = stacks[at] ?? [], top = routes.find((r) => r.getAttribute("navigationKey") === key);
+  const panels = panelsOf(nav), stacks = panels.length ? panels.map(routesIn) : [routesIn(nav)];
+  const hit = selectIn(stacks, selectorOf(nav));
+  if (!hit) return [];
+  const { at, routes, index, route: top } = hit;
   const inspecting = keepList && top?.getAttribute("data-exact-split") === "inspector";
   const beside = keepList && routes[0]?.getAttribute("data-exact-split") === "list" && (!sheet(top) || inspecting) ? routes[0] : top;
-  const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < routes.indexOf(top) && r.getAttribute("data-exact-split") === "detail") : top;
-  return at < 0 ? [] : [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside && r !== detail)];
+  const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < index && r.getAttribute("data-exact-split") === "detail") : top;
+  return [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside && r !== detail)];
 }
 export function unselected(nav) {
   return unselectedWithin(nav, true);
@@ -419,7 +483,7 @@ export function unselectedForHead(nav) {
   return unselectedWithin(nav, false);
 }
 export function routeFlags(root) {
-  const off = new Set([...root.querySelectorAll("[navigationBack]")].flatMap((nav) => unselected(nav))), seen = new Map();
+  const off = new Set(NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].flatMap((nav) => unselected(nav)) : []), seen = new Map();
   const at = (el) => {
     if (!el || el === root) {
       return 0;
@@ -433,19 +497,18 @@ export function routeFlags(root) {
   return at;
 }
 // LLP 1153 D8 — both runtimes' agent `tree` flags an element as the projection left the page, for one read: 1 (`inactive`) under a route or panel `unselected` names, which a split's list beside its detail is not; 2 (`hidden` too) where the projection hid that route, every one but a page a sheet covers
-const routesOf = (nav) => stacksOf(nav).find((routes) => routes.some((r) => r.getAttribute("navigationKey") === nav.getAttribute("navigationKey"))) ?? [];
+export const routesOf = (nav) => (nav && selectIn(stacksOf(nav), selectorOf(nav))?.routes) ?? [];
 /** The selected stack through its top. Inputs can read it before this module has projected the tree. */
 export function focusStack(nav) {
-  const key = nav.getAttribute("navigationKey"), projected = shownRoutes.get(nav), top = projected?.at(-1);
-  if (top && top.getAttribute("navigationKey") === key &&
+  const sel = selectorOf(nav), projected = shownRoutes.get(nav), top = projected?.at(-1);
+  if (top && top.getAttribute("navigationKey") === sel.key && visitOf(top) === sel.visit &&
       projected.every((route) => route.isConnected && nav.contains(route) && !leaving(route))) {
     return projected;
   }
-  const routes = routesOf(nav);
-  return routes.slice(0, routes.findIndex((route) => route.getAttribute("navigationKey") === key) + 1);
+  const hit = nav ? selectIn(stacksOf(nav), sel) : null;
+  return hit ? hit.routes.slice(0, hit.index + 1) : [];
 }
-const selectedRoute = (nav) => routesOf(nav).find((r) => r.getAttribute("navigationKey") === nav.getAttribute("navigationKey"));
-const browserIndex = () => globalThis.navigation?.currentEntry?.index ?? null;
+export const selectedRoute = (nav) => (nav && selectIn(stacksOf(nav), selectorOf(nav))?.route) ?? undefined;
 export function historyURL(path) {
   // (exported for its test) the document's URL with the route's path, query and fragment: History refuses a URL whose userinfo differs (HTML, "can have its URL rewritten")
   // "/." keeps a leading "//" a path, as the router has it (route/src/location.rs): the URL parser drops the dot segment, where alone it would read "//b" as a host
@@ -463,9 +526,8 @@ export function historyURL(path) {
 /** Whether `e` scrolls the page by the person: a wheel, a touch's move, a key that scrolls, or a press on a scrollbar. A
 * `scroll` event cannot say: the page's own scrolls (a fragment's, scroll anchoring, a clamp) are trusted events too. */
 const byPerson = (e, el = e.target) => e.type === "keydown" ? /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End| )$/.test(e.key) && !el.closest?.("input, textarea, select, [contenteditable]") : e.type !== "pointerdown" || el instanceof Element && ((b) => e.clientX - b.left >= el.clientLeft + el.clientWidth || e.clientY - b.top >= el.clientTop + el.clientHeight)(el.getBoundingClientRect());
-const stamp = (index, op) => ({ exact: index, id: op.top, url: op.url, ...placeOf(op) });
-/** A route's Back control, the selected route's unless named (1035.001 D1: the `id` the root's `navigationBack` names), pressable or not: the route's own, else one in no route at all (a header the routes share), as iOS resolves it (NavigationBack.control); another route's is that route's. */
-const backControl = (nav, route = selectedRoute(nav), name = nav?.getAttribute("navigationBack") ?? null) => route && name !== null ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
+/** A route's Back control, the selected route's unless named (1035.001 D1: the `id` the root's `navigationBack` names; the empty name an unnamed root carries names none, since an empty `id` is no id), pressable or not: the route's own, else one in no route at all (a header the routes share), as iOS resolves it (NavigationBack.control); another route's is that route's. */
+export const backControl = (nav, route = selectedRoute(nav), name = nav?.getAttribute("navigationBack") ?? null) => route && name ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
 // LLP 1116.000 D4: Back belongs to the header shadow root; bar items proxy the authored controls.
 const BACK = `<style>button{all:unset;display:inline-flex;align-items:center;gap:6px;flex:none;vertical-align:middle;margin-inline:-6px 6px;padding:4px 8px 4px 4px;border-radius:8px;cursor:pointer;white-space:nowrap;-webkit-user-select:none;user-select:none}button[hidden],span[hidden]{display:none}button:focus-visible{outline:2px solid var(--exact-accent,AccentColor);outline-offset:1px}button:active>*{opacity:var(--exact-back-press,.5)}svg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}button[data-rtl] svg{scale:-1 1}</style><button part="back" type="button"><svg viewBox="4 4 16 16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span></span></button><slot></slot>`;
 const headerOf = (route) => liveChildren(route).find((child) => child.localName === "header");
@@ -570,7 +632,7 @@ let saidTitle = null, appName = null, title = null;
 // The first navigation root is found by a selector, which the server renderer's DOM answers too (web-js/dom.js): the
 // page's title is settled after every commit, and a walk in script is a millisecond for each 2,500 elements on a phone.
 export function routeTitle(root) {
-  const nav = root?.querySelector("[navigationBack]");
+  const nav = NAV_ROOTS ? root?.querySelector("[navigationBack]") : null;
   return nav ? titleOf(selectedRoute(nav)) || null : null;
 }
 export function pageTitle(said = saidTitle) {
@@ -585,7 +647,7 @@ export function pageTitle(said = saidTitle) {
 // (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
 // browser's own lags while it makes a traversal, and with no router the document's.
 export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
-const barHeights = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
+const barHeights = new WeakMap(), clearBars = new WeakMap(), clearBarScrollers = new WeakMap(), liveClearBars = new Set(), pendingBars = new Set();
 let barResized, barFrame = 0;
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
  * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
@@ -608,6 +670,7 @@ function clearBar(route) {
       }
       barResized?.unobserve(el);
       clearBars.delete(el);
+      liveClearBars.delete(el);
     }
   }
   if (!clear) {
@@ -616,12 +679,14 @@ function clearBar(route) {
       route.removeAttribute("data-exact-bar-route");
       barHeights.delete(route);
     }
+    clearBarScrollers.delete(route);
     pendingBars.delete(route);
     return;
   }
   if (!clearBars.has(header)) {
     barResized ??= watchClearBars();
     clearBars.set(header, route);
+    liveClearBars.add(header);
     header.setAttribute("data-exact-clear", "");
     barResized?.observe(header, { box: "border-box" });
   }
@@ -631,12 +696,16 @@ function clearBar(route) {
     measureBars();
   });
 }
+const barHeightOf = header => header.getBoundingClientRect?.().height ?? header.offsetHeight;
 function measureBars() {
   const routes = [...pendingBars].filter(route => route.isConnected);
   pendingBars.clear();
   const facts = routes.map(route => {
     const header = headerOf(route);
-    return clearBars.has(header) ? { route, header, height: header.offsetHeight, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 } : null;
+    if (!clearBars.has(header)) return null;
+    const scroller = contentScroller(route) ?? document.scrollingElement;
+    clearBarScrollers.set(route, scroller);
+    return { route, header, height: barHeightOf(header), scrolled: scroller?.scrollTop > 0 };
   });
   for (const fact of facts) {
     if (!fact) continue;
@@ -649,13 +718,21 @@ function measureBars() {
   }
 }
 function watchClearBars() {
-  document.addEventListener("scroll", () => {
-    const facts = [...root.querySelectorAll("[data-exact-clear]")].map(header => {
+  document.addEventListener("scroll", (event) => {
+    const target = event.target;
+    for (const header of liveClearBars) {
       const route = clearBars.get(header);
-      return route && { header, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 };
-    });
-    for (const fact of facts) {
-      if (fact) fact.header.setAttribute("data-exact-clear", fact.scrolled ? "scrolled" : "");
+      if (!header.isConnected || !route) { clearBars.delete(header); liveClearBars.delete(header); continue; }
+      let scroller = clearBarScrollers.get(route);
+      if (!scroller?.isConnected) {
+        scroller = contentScroller(route) ?? document.scrollingElement;
+        clearBarScrollers.set(route, scroller);
+      }
+      if (target !== scroller && target !== document && target !== window) continue;
+      const next = (scroller?.scrollTop ?? 0) > 0 ? "scrolled" : "";
+      if (header.getAttribute("data-exact-clear") !== next) {
+        header.setAttribute("data-exact-clear", next);
+      }
     }
   }, { capture: true, passive: true });
   return globalThis.ResizeObserver ? new ResizeObserver((entries) => {
@@ -663,7 +740,7 @@ function watchClearBars() {
     // writing one restyles its whole route.
     for (const { target } of entries) {
       const route = clearBars.get(target);
-      if (route?.isConnected && barHeights.get(route) !== target.offsetHeight) {
+      if (route?.isConnected && barHeights.get(route) !== barHeightOf(target)) {
         pendingBars.add(route);
       }
     }
@@ -674,14 +751,14 @@ function watchClearBars() {
  * shows, the computed styles the presentation follows (kept as values, since computed styles are live), and `leaving`,
  * the panels and routes it hides, which focus leaves. A root with no route to show has no `key` and is left as it is. */
 function readProjections(root, log) {
-  const projections = [...root.querySelectorAll("[navigationBack]")].map((nav) => {
+  const projections = NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].map((nav) => {
     const [list, panels] = tabsOf(nav);
     return { nav, list, panels, stacks: panels.length ? panels.map(routesIn) : [routesIn(nav)], leaving: [] };
-  });
+  }) : [];
   // A mark is its header's while that header holds it and is its route's, above the root of a stack this pass projects;
   // any other (a portal moved the control, a header took its place, the route became the root) goes before any read
-  const declares = ({ stacks }, k) => stacks.some((routes) => routes.some((route) => route.getAttribute("navigationKey") === k));
-  const roots = new Set(projections.filter((p) => declares(p, p.nav.getAttribute("navigationKey")) || (shown.get(p.nav) ?? []).some((k) => declares(p, k))).flatMap(({ stacks }) => stacks.map((routes) => routes[0])));
+  const declares = ({ stacks }, sel) => selectIn(stacks, sel) !== null;
+  const roots = new Set(projections.filter((p) => declares(p, selectorOf(p.nav)) || (shown.get(p.nav) ?? []).some((s) => declares(p, s))).flatMap(({ stacks }) => stacks.map((routes) => routes[0])));
   if (BARS) for (const el of root.querySelectorAll("[data-exact-bar-back]")) {
     const header = barOwners.get(el), route = header?.parentElement?.closest("[navigationKey]");
     if (!(header?.contains(el) && route && headerOf(route) === header && !roots.has(route)) && live(el)) {
@@ -691,27 +768,27 @@ function readProjections(root, log) {
   if (TABS) for (const { nav, list } of projections) placeTabBar(nav, list, wide());
   // Placing a root's bar restyles the page, so every root is placed before any computed style is read.
   for (const projection of projections) {
-    const { nav, panels, stacks } = projection, named = (k) => (route) => route.getAttribute("navigationKey") === k;
-    const declared = (k) => stacks.some((routes) => routes.some(named(k)));
-    let key = nav.getAttribute("navigationKey");
-    if (!declared(key)) {
-      if (refused.get(nav) !== key) {
-        refused.set(nav, key);
-        log(`navigationKey "${key}" matches no route among the root's children or those of the tabpanels its tablist names; the stack is unchanged`);
+    const { nav, panels, stacks } = projection;
+    let sel = selectorOf(nav), hit = selectIn(stacks, sel);
+    if (!hit) {
+      if (refused.get(nav) !== sel.key) {
+        refused.set(nav, sel.key);
+        log(`navigationKey "${sel.key}" matches no route among the root's children or those of the tabpanels its tablist names; the stack is unchanged`);
       }
       // @ref LLP 1035.001 D1 — left alone, less the routes that left the tree: the deepest of the stack last shown
       // still declared is selected, so a closed sheet or a popped screen never leaves the route beneath it inert.
-      key = (shown.get(nav) ?? []).findLast(declared);
-      if (key === undefined) {
+      sel = (shown.get(nav) ?? []).findLast((s) => selectIn(stacks, s) !== null);
+      if (sel === undefined) {
         continue;
       }
+      hit = selectIn(stacks, sel);
     } else {
       refused.delete(nav);
     }
-    const at = stacks.findIndex((routes) => routes.some(named(key)));
+    const { at, index: selectedIndex } = hit;
     const facts = stacks.map((routes, stack) => {
       // The selected stack shows the route the root names; another keeps its top laid out.
-      const selected = stack === at ? routes.findIndex(named(key)) : routes.length - 1;
+      const selected = stack === at ? selectedIndex : routes.length - 1;
       // A route pushed inside a sheet is presented as that sheet is: what the sheet covers shows beneath it.
       const host = sheetAt(routes, selected), presented = host >= 0 ? host : selected, over = routes.map(overPage);
       const found = splitOf(routes), inspector = SPLITS && SHEETS && found.width ? inspectorColumn(routes, selected, presented, over, found.detail) : -1;
@@ -735,7 +812,7 @@ function readProjections(root, log) {
       ...panels.filter((_, index) => index !== at),
       ...stacks.flatMap((routes, stack) => routes.filter((_, index) => index !== facts[stack].selected && !(facts[stack].live && index === 0) && index !== facts[stack].detailLive))
     ];
-    Object.assign(projection, { key, at, facts, leaving });
+    Object.assign(projection, { key: sel.key, at, facts, leaving });
   }
   return projections;
 }
@@ -757,7 +834,7 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
     button = header.shadowRoot.querySelector("button");
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      appBack(viewParent(header));
+      barBack(viewParent(header));
     });
   }
   // A control the author disabled, or made inert in its route, leaves no Back, as `pressBack` refuses it. The glue's own
@@ -814,36 +891,62 @@ function settleBar(nav, routes, index, split, headerShown) {
   return { header, pushed, control, inShownHeader, items };
 }
 /** The app bar's Back on `route`, pressed: the browser's Back from its route (`popped`), applied at once: the route's control
-* pressed, else the root's `navigate` with the location beneath, else the runner's own `back` (LLP 1115 D5). The
-* history follows the commit as it follows any Back the app takes (`commit`). */
-function appBack(route) {
-  const nav = route?.parentElement?.closest("[navigationBack]");
+* pressed, else the root's `navigate` with the location beneath, else the runner's own `back` (LLP 1115 D5), each with the
+* stamp of the visit beneath (LLP 1038 D7), or `record`, the browser's Back a sheet dismisses itself for. The history
+* follows the commit as it follows any Back the app takes (history.js `commit`). Why the control refused, if it did. */
+function appBack(route, record) {
+  const nav = NAV_ROOTS ? route?.parentElement?.closest("[navigationBack]") : null;
   if (!nav || route !== selectedRoute(nav)) {
     return;
   }
-  const routes = routesOf(nav), below = routes[routes.indexOf(route) - 1], id = Number(route.getAttribute("navigationKey"));
-  if (!below) {
+  const under = underlayOf(nav);
+  if (!under) {
     return;
   }
+  record ??= beneathOf(nav);
   if (backControl(nav)) {
-    const why = pressBack(nav);
-    if (why) {
-      log(`app bar: Back refused: ${why}`);
-    }
+    return pressBack(nav, record);
+  }
+  // A route that is no visit of the router, a sheet the app shows by its own state, closes by its Back control alone
+  if (under.shown == null) {
     return;
   }
-  const entry = written[cursor - 1], known = cursor > first && written[cursor]?.id === id && entry?.id === Number(below.getAttribute("navigationKey"));
-  if (!known || navigate(entry.url.split("#")[0]) === false) {
-    hostBack?.(id);
+  // The root's `navigate` with the location beneath, the delivery's where an entry holds it, else the router's, first:
+  // its refusal stands. Without the fragment, which would scroll it again (LLP 1153 D5): the stamp returns the visit with
+  // its entry's own. Unheard, the runner's own `back`.
+  const location = (record?.url || under.url)?.split("#")[0];
+  if (location === undefined || navigate(location, record) === false) {
+    hostBack?.(under.shown, record);
   }
-  // without its fragment, which would scroll it again (LLP 1153 D5)
 }
-const closedNone = (route) => sheet(route) && route.getAttribute("closedby") === "none";
-// A sheet's Back, as Escape asks it: its named control, else the app bar's way, as iOS's swipe down (`goBack`)
-const sheetBack = (nav, route) => backControl(nav) || closedNone(route) ? pressBack(nav) : appBack(route);
+const barBack = (route) => {
+  const why = appBack(route);
+  if (why) {
+    log(`app bar: Back refused: ${why}`);
+  }
+};
+export const closedNone = (route) => sheet(route) && route.getAttribute("closedby") === "none";
+/** The innermost shown sheet, with its root, whose Back Escape and a browser's Back one entry down are: one shown, not
+ * inert, and an inspector's only while it holds the focus. A route pushed inside a sheet is its Back too, which goes
+ * to the route before it in the sheet, as Android's Back does there. */
+export function shownSheet() {
+  if (NAV_ROOTS) for (const nav of [...(root?.querySelectorAll("[navigationBack]") ?? [])].reverse()) {
+    const hit = selectIn(stacksOf(nav), selectorOf(nav));
+    const route = hit?.route, inSheet = !!hit && sheetAt(hit.routes, hit.index) >= 0;
+    if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
+      continue;
+    }
+    return [nav, route];
+  }
+  return null;
+}
+/** A sheet's Back, as Escape asks it, or a browser's Back (`record`) that leaves it: its named control, else, unless
+ * `closedby="none"` refuses, the app bar's way, as iOS's swipe down (`goBack`). Why it refused, if it did. */
+export const sheetBack = (nav, route, record) => backControl(nav) || closedNone(route) ? pressBack(nav, record ?? beneathOf(nav)) : appBack(route, record);
 /** Press the Back control wherever it is, shown or not, as UIKit's Back presses it (NavigationBack.swift `control`),
-* unless it is disabled, or inert (the web's choice: iOS's Back reads no inert); else why it was not pressed. */
-function pressBack(nav) {
+* unless it is disabled, or inert (the web's choice: iOS's Back reads no inert); else why it was not pressed. `record`:
+* the Back's delivery, which the press carries to the control's action (`capturePress`). */
+export function pressBack(nav, record) {
   const route = selectedRoute(nav), control = backControl(nav);
   if (!route) {
     return "no route is selected";
@@ -857,188 +960,14 @@ function pressBack(nav) {
   if (control.matches(":disabled") || inertAncestor(control)) {
     return `its id="${control.id}" control is disabled or inert`;
   }
-  control.click();
+  pressing = record;
+  try { control.click(); } finally { pressing = null; }
 }
-// An opaque frame can stamp a browser entry even when it cannot change its address.
-// If the browser refuses the stamp too, subsequent entries and traversals belong to this mirror.
-function writeEntry(method, entry) {
-  // The entry as written, which `commit` checks: "memory" where writes go to memory alone, else the browser's id for it
-  // (or "written", where the browser lists none) while its current state is this write's
-  if (memory) { entry.nid = "memory"; return; }
-  const url = historyURL(entry.url);
-  try { history[method](entry, "", url); } catch {
-    try { history[method]({ ...entry, address: launchLocation() }, ""); } catch { memory = true; }
-  }
-  entry.nid = memory ? "memory" : history.state?.exact === entry.exact && history.state.id === entry.id ? globalThis.navigation?.currentEntry?.id ?? "written" : undefined;
-}
-function traverseBrowser(delta) {
-  if (memory) return false;
-  try { history.go(delta); return true; }
-  catch { memory = true; return false; }
-}
-function go(to, from, finish = () => {}) {
-  if (memory) return finish();
-  const index = browserIndex();
-  const current = index !== null && originIndex !== null ? index - originIndex : from;
-  if (to === current) {
-    finish();
-    return;
-  }
-  echo = { index: to, finish };
-  if (!traverseBrowser(to - current)) {
-    echo = null;
-    finish();
-  }
-}
-function commit(op, carried) {
-  for (const id of op.removed) {
-    gone.add(id);
-  }
-  if (first === null) {
-    first = 0;
-    originIndex = browserIndex();
-    written[0] = stamp(0, op);
-    writeEntry("replaceState", written[0]);
-    // After a reload, this document's entries before the current one (`launchVisits`) are the page's too, newest first,
-    // as far as each is at the URL of the visit beneath the one after it: Back, the app bar's as well as the browser's,
-    // then steps back to it rather than pushing it (#527). The JS target's launch builds the stack from those entries.
-    const before = launchVisits(), beneath = op.visits ?? [];
-    for (let k = 1, at = beneath.findIndex(([id]) => id === op.top) - 1; k <= before.length && at >= 0; k++, at--) {
-      if (canonicalOf(before[before.length - k].split("#")[0]) !== beneath[at][1]) {
-        break;
-      }
-      written[-k] = { exact: -k, id: beneath[at][0], url: before[before.length - k] };
-      first = -k;
-    }
-  } else if (written[cursor]?.id === op.top && !(pop === null && written[cursor].url !== op.url && written[cursor].url.split("#")[0] === op.url.split("#")[0])) {
-    // another fragment on the visit shown, or none, is one more browser entry of it, as a same-document link's is (LLP 1153 D5)
-    // and one whose visit now stands elsewhere (a restored router can mint its id again there) is stamped again
-    if (written[cursor].url !== op.url || misplaced(written[cursor], op)) { restamped(navigation.places, cursor, written[cursor].url, op.url); writeEntry("replaceState", written[cursor] = stamp(cursor, op)); }
-  } else {
-    let j = cursor;
-    while (j > first && gone.has(written[j]?.id)) {
-      j--;
-      if (written[j]?.id === op.top) {
-        const from = cursor;
-        cursor = j;
-        navigation.places?.left(from, carried);
-        landed(navigation.places, written[j], j, op.url, false);
-        // The entry gone back to takes the top's url when that changed in the same commit (`replace(back(r), u)`).
-        // An entry a reload left, or one whose visit a commit placed elsewhere, holds a stale stamp: stamped again.
-        return go(j, from, () => {
-          if (written[j].url !== op.url || misplaced(written[j], op) || !memory && (history.state?.exact !== j || history.state.id !== written[j].id)) { writeEntry("replaceState", written[j] = stamp(j, op)); }
-        });
-      }
-    }
-    // A new visit in the place of the one shown takes its entry (history-replace.js)
-    if (replaces(op, { written, cursor, memory, traversing: waiters.size > 0 }, canonicalOf)) {
-      writeEntry("replaceState", written[cursor] = stamp(cursor, op));
-      globalThis.exact?.fragment?.forget(cursor);
-      navigation.places?.renewed(cursor, cursor);
-      return;
-    }
-    for (const index of Object.keys(written)) { if (Number(index) > cursor) { delete written[index]; } }
-    written.length = Math.max(0, cursor + 1);
-    op.pushed = written[cursor]?.id === op.top;
-    navigation.places?.left(cursor, op.pushed ? navigation.places.sample() : carried);
-    written[++cursor] = stamp(cursor, op);
-    // `pushed`: an entry of the visit shown, whose place fragment.js keeps
-    writeEntry("pushState", written[cursor]);
-    globalThis.exact?.fragment?.forget(cursor);
-    navigation.places?.renewed(cursor);
-  }
-}
-function popped({ j, state, url, ua, sample = null }) {
-  const entry = written[j];
-  const owned = entry && state?.exact === j && state.id === entry.id && state.url === entry.url;
-  // After a reload a URL-less stamp can outlive the in-memory entry that wrote it.
-  const stamped = state?.address === url && Number.isInteger(state?.exact) && typeof state.url === "string";
-  const target = owned ? entry.url : stamped ? state.url : url;
-  const nav = root.querySelector("[navigationBack]");
-  const routes = routesOf(nav), selected = routes.indexOf(selectedRoute(nav));
-  // A completed pop presses the selected route's Back control; a route with none still goes back by the root's `navigate`
-  // with the entry's URL. Unheard, a Back one entry down is the platform's own, as iOS's (NavigationBack.way): the route's
-  // control pressed (disabled, or closedby="none", refuses), else the runner's `back` from the visit the entry left (LLP 1115 D5), however routes are keyed. That `back` lands on the visit beneath the one shown in its stack, which is the entry's (`under`) until the app's own `go` drops the entry's visit: then the entry is an address. Any other entry unheard (that one, Forward, or more than one away) is the runner's own `go` there (LLP 1115.000 D4.3). An entry given to `navigate` at the URL already shown, which this page did not write or which holds the visit shown or one the router no longer holds, is accepted though nothing changed: a `replace` can give the only entry a reload wrote the URL of the one beneath it, and refusing would hold Back there. An earlier visit at that URL is still refused: accepting it would leave the visits after it on the stack.
-  const step = owned && j === cursor - 1 && entry.id !== written[cursor]?.id, beneath = step && selected > 0 && routes[selected - 1].getAttribute("navigationKey") === String(entry.id), under = step && placeOf(last ?? {}).beneath?.split(",").at(-1) === String(entry.id);
-  let back = beneath && !!backControl(nav), own = false, why = null;
-  pop = { ua, target, entry: owned ? entry : stamped ? state : null };
-  try {
-    if (back) {
-      why = pressBack(nav);
-    } else if (navigate(target) === false) {
-      own = true;
-      back = step && (!!backControl(nav) || closedNone(selectedRoute(nav)));
-      if (back) {
-        why = pressBack(nav);
-      } else if (under) {
-        hostBack?.(written[cursor].id);
-      } else {
-        hostGo?.(target);
-      }
-    }
-    const accepted = back ? last?.top === entry.id : (pop.op ?? (!owned || entry.id === last?.top || !last?.visits?.some(([id]) => id === entry.id) ? last : null))?.url === target;
-    if (accepted) {
-      const from = cursor;
-      cursor = j ?? cursor;
-      if (cursor !== from) { navigation.places?.left(from, sample); landed(navigation.places, written[cursor], cursor, last.url, true); }
-      first = Math.min(first, cursor);
-      written[cursor] = stamp(cursor, last);
-      go(cursor, j ?? cursor, () => writeEntry("replaceState", written[cursor]));
-      if (!pop.op) globalThis.exact?.fragment?.traverse(root, last, navigation, log);
-    } else if (pop.op) {
-      const op = pop.op;
-      navigation.places?.echoed(op);
-      pop = null; // A redirected traversal commits from the restored entry, including in memory, with its sample.
-      if (j !== null && j !== cursor) {
-        go(cursor, j, () => commit(op, sample));
-      } else {
-        writeEntry("replaceState", written[cursor]);
-        commit(op, sample);
-      }
-    } else {
-      if (back) {
-        log(`history: Back refused: ${why ?? `pressing the Back control did not select entry ${entry.id}`}; restoring the entry`);
-      } else {
-        log(`history: ${own ? `${step ? "Back to" : "navigate"} ${JSON.stringify(target)} refused: the navigation root has no navigate handler (navigate=…), and the runner's own ${under ? `back from visit ${written[cursor].id}` : "go there"} committed no router change` : `${beneath ? `Back to ${JSON.stringify(target)} refused: route ${nav.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control, and` : `navigate ${JSON.stringify(target)} refused:`} the navigation root's navigate handler (navigate=…) committed no router change, or the root has none`}; restoring the entry`);
-      }
-      if (j !== null && j !== cursor) {
-        go(cursor, j);
-      } else {
-        writeEntry("replaceState", written[cursor]);
-      }
-    }
-  } finally {
-    pop = null;
-  }
-}
-function drain() {
-  if (draining || echo !== null) {
-    return;
-  }
-  draining = true;
-  try {
-    for (let item; queue.length && echo === null;) {
-      item = queue.shift();
-      if (item.op) {
-        commit(item.op);
-      } else {
-        popped(item);
-      }
-    }
-  } finally {
-    draining = false;
-  }
-}
-const settled = () => {
-  if (echo === null && !queue.length) {
-    for (const finish of [...waiters]) {
-      finish();
-    }
-  }
-};
 export const navigation = {
-  get entry() { return pop?.entry ?? written[cursor]; },
+  get entry() { return entryShown(); },
   samePage(url) { return canonicalOf(url) === navigation.entry?.url.split("#")[0]; },
+  /** The router's form of a path and query, which an entry's `url` is in. */
+  canonical: (location) => canonicalOf(location),
   personScrolls: 0,
   // the person's scrolls (`byPerson`) from the page's start: one after a navigation asked a fragment's scroll cancels it (fragment.js, LLP 1153 D5)
   /** The JS target's places of the page by entry (document-scroll.js `Places`), which this owner tells when the page has
@@ -1047,7 +976,7 @@ export const navigation = {
   /** Whether a traversal is under way: the browser's own, until the task that dispatched its `popstate` ends, after
    * which the browser has restored the entry's scroll position, or the echo of one the app made. */
   get settling() {
-    return popping || echo !== null;
+    return isSettling();
   },
   /** The Back or Forward being dispatched (`popped`), else null: `ua` when the browser animated it (`hasUAVisualTransition`).
   * A commit made then mirrors its router at once, before a view transition may defer its tree update (router.js `traversal`). */
@@ -1056,7 +985,11 @@ export const navigation = {
   },
   /** Whether the Back or Forward under way lands on its entry: the app answered it with no navigation elsewhere. */
   get returning() {
-    return !!pop && (!pop.op || pop.op.url === pop.target || pop.op.top === pop.entry?.id);
+    return isReturning();
+  },
+  /** The Back or Forward delivery `id`'s input ran (wasm/commit.js): its history judges it if it waited. */
+  ran(id) {
+    delivered(id);
   },
   // A view transition or module load may defer a click's tree update until after dispatch.
   holdLink() {
@@ -1067,7 +1000,7 @@ export const navigation = {
     heldLink = link;
     try { return update(); } finally { heldLink = was; }
   },
-  /** `dispatch(location)` is false when no `navigate` handler heard it; `back(id)` is the runner's own `back` from visit `id`, `goTo(location)` its own `go`;
+  /** `dispatch(location, traversal)` is false when no `navigate` handler heard it; `back(id, traversal)` is the runner's own `back` from visit `id`, `goTo(location, traversal)` its own navigation there, `traversal` the Back or Forward delivery when one answers it;
    * `canonical(location)` is the router's form of a path and query (route/src/location.rs `canonical`). */
   connect(hostRoot, dispatch, journal, back = null, goTo = null, matchesRoute = () => false, waitForActivation = false, canonical = (location) => location) {
     root = hostRoot;
@@ -1104,6 +1037,7 @@ export const navigation = {
       document.addEventListener("click", captureRow, true);
     }
     document.addEventListener("click", captureLink, true);
+    document.addEventListener("click", capturePress, true);
     document.addEventListener("dragstart", (event) => {
       // A node an author made draggable, an SVG element's mark skipped as drag-out.js skips it, drags with what is inside it, unless a press lies between (LLP 1094.000 D6, D8).
       let source = event.target.closest?.('[draggable="true" i]'), press = event.target.closest?.('button, a[href], [data-exact-on~="press"]');
@@ -1120,52 +1054,23 @@ export const navigation = {
       onFold(() => navigation.project(root, log));
     }
     addEventListener("popstate", (event) => {
-      if (!last) {
-        return;
+      if (last) {
+        popstate(event);
       }
-      // The browser restores the entry's scroll position once this event is dispatched, in the same task (HTML, "update
-      // document for history step application")
-      popping = true;
-      setTimeout(() => {
-        popping = false;
-        navigation.places?.settle();
-      });
-      const index = browserIndex();
-      // A browser traversal after writes stopped has no index in the memory stack.
-      const j = memory ? null : index !== null && originIndex !== null ? index - originIndex : Number.isInteger(event.state?.exact) ? event.state.exact : null;
-      if (echo !== null && j === echo.index) {
-        navigation.places?.echoed();
-        const finish = echo.finish;
-        echo = null;
-        finish();
-        drain();
-        settled();
-        return;
-      }
-      // Not an echo of the app's own Back, which has shown its route already: the page's place in the entry it may leave,
-      // before the router hears it and the browser restores the next entry's
-      queue.push({
-        j,
-        state: event.state,
-        url: launchLocation(),
-        ua: event.hasUAVisualTransition,
-        sample: navigation.places?.sample() ?? null
-      });
-      if (echo !== null) {
-        const pending = echo;
-        echo = null;
-        go(pending.index, j ?? cursor, pending.finish);
-      }
-      drain();
-      settled();
     });
     if (SHEETS) {
-      watchSheetDismiss(root, {
+      if (NAV_ROOTS) watchSheetDismiss(root, {
         selectedRoute, routesOf, sheetAt, sheet, inertAncestor, closedNone, backControl, sheetBack, navigate,
-        beneathUrl(below) {
-          const id = Number(below?.getAttribute("navigationKey"));
-          if (Number.isFinite(id)) for (let k = cursor - 1; k >= first; k--) if (written[k]?.id === id) return written[k].url.split("#")[0];
-          return null;
+        beneath(below, modal) {
+          const modalVisit = visitOf(modal);
+          if (modalVisit == null) return null;
+          const beneath = last && placeOf({ ...last, top: modalVisit }).beneath?.split(",");
+          const id = visitOf(below) ?? (beneath?.length ? Number(beneath.at(-1)) : null);
+          if (id == null) return null;
+          const entry = entryFor(id);
+          const url = entry?.url.split("#")[0] ?? visits.get(String(id));
+          if (!url) return null;
+          return [url, delivery(entry ?? { id, url, ...placeOf({ ...last, top: id }) })];
         },
       });
     }
@@ -1185,22 +1090,11 @@ export const navigation = {
     reportedLinkPop = false;
     duplicateIds = new WeakMap();
     visits = new Map((op?.visits ?? []).map(([id, url]) => [String(id), url]));
-    if (op && written[cursor]?.id === op.top) {
+    if (op && carries(op)) {
       return;
     }
     last = null;
-    written = [];
-    gone = new Set();
-    cursor = 0;
-    first = null;
-    originIndex = null;
-    memory = false;
-    echo = null;
-    pop = null;
-    queue.length = 0;
-    for (const finish of [...waiters]) {
-      finish();
-    }
+    resetHistory();
   },
   apply(op) {
     const link = navigation.holdLink();
@@ -1220,17 +1114,7 @@ export const navigation = {
     } : null;
     pressedRow = null;
     last = op;
-    if (pop) {
-      pop.op = op;
-      op.traversal = true;
-      for (const id of op.removed) {
-        gone.add(id);
-      }
-    } else {
-      // a traversal's scroll puts back the visit's place (fragment.js)
-      queue.push({ op });
-      drain();
-    }
+    applied(op);
   },
   project(root, log) {
     if (activationRequired.has(root) && !activated.has(root)) {
@@ -1309,7 +1193,7 @@ export const navigation = {
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
-          shown.set(nav, showing.map((route) => route.getAttribute("navigationKey")));
+          shown.set(nav, showing.map(selectorOf));
           if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }
@@ -1347,11 +1231,14 @@ export const navigation = {
           route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
+          const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
+          const outerBar = outer ? headerOf(outer) : null;
+          route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
           clearBar(route);
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
+        stack === at && offerPage(nav, split && (alone === routes[0] || inspector >= 0) ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }
@@ -1391,30 +1278,36 @@ export const navigation = {
       }
     }
     pendingRow = null;
-    inspectTestIds(root, log);
+    if (AGENT_ADMITTED) inspectTestIds(root, log);
     // The page module's container hatches, when it has them (LLP 1075.003.000 §3.7); the wake lock, which follows what shows (LLP 1125 D11).
     globalThis.exact?.onProject?.(root);
     globalThis.exact?.wakeLockGlue?.projected(root);
     globalThis.exact?.orientationLockGlue?.projected(root);
     projected();
+    for (const fn of afterProject) fn(root);
     pageTitle();
+  },
+  afterProject(fn) {
+    afterProject.add(fn);
+    return () => afterProject.delete(fn);
   },
   // The agent's methods, which a production bake leaves out with the agent (LLP 1069.007 D2, LLP 1047.002 D4.1).
   ...(AGENT_ADMITTED && {
     // @ref LLP 1116.006 D4 — the agent's `back` from a route: the browser's Back where the entry beneath is the route beneath, else (a reload left none) the app bar's.
     back(hostRoot) {
-      const nav = hostRoot?.querySelector("[navigationBack]"), routes = nav ? routesOf(nav) : [], route = nav && selectedRoute(nav), at = routes.indexOf(route), way = sheet(route) ? "sheet" : "route", key = nav?.getAttribute("navigationKey"), kept = () => nav.getAttribute("navigationKey") === key ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {};
+      const nav = NAV_ROOTS ? hostRoot?.querySelector("[navigationBack]") : null, hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null, route = hit?.route, at = hit?.index ?? -1, way = sheet(route) ? "sheet" : "route", sel = selectorOf(nav), kept = () => { const cur = selectorOf(nav); return cur.key === sel.key && cur.visit === sel.visit ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {}; };
       if (at < 1) {
         return { error: "back: nothing to go back from: no dialog is open, and no route is beneath the selected one" };
       }
-      if (cursor > first && written[cursor]?.id === Number(route.getAttribute("navigationKey")) && written[cursor - 1]?.id === Number(routes[at - 1].getAttribute("navigationKey"))) {
+      const under = underlayOf(nav);
+      if (under?.id != null && entryBeneath(under.shown, under.id)) {
         return navigation.travel(nav, -1).then((r) => ({
           ...r,
           back: way,
           ...kept()
         }));
       }
-      appBack(route);
+      barBack(route);
       return {
         back: way,
         delivery: "app-bar",
@@ -1423,7 +1316,7 @@ export const navigation = {
     },
     // @ref LLP 1038 D11 — the agent uses the real browser traversal.
     travel(nav, delta) {
-      if (nav !== root.querySelector("[navigationBack]")) {
+      if (nav !== (NAV_ROOTS ? root.querySelector("[navigationBack]") : null)) {
         return { error: "history target is not the navigation root" };
       }
       if (!Number.isInteger(delta) || delta === 0) {
@@ -1432,38 +1325,17 @@ export const navigation = {
           error: "history must be a nonzero integer"
         };
       }
-      return new Promise((resolve) => {
-        const timer = setTimeout(finish, 1e3);
-        // Once the traversal's tree update has run, which a view transition defers (shared.js `afterCommit`).
-        function finish() {
-          clearTimeout(timer);
-          waiters.delete(finish);
-          (globalThis.exact?.afterCommit ?? ((run) => run()))(() => resolve({
-            history: delta,
-            delivery: memory ? "memory" : "platform"
-          }));
-        }
-        waiters.add(finish);
-        if (!traverseBrowser(delta)) {
-          const state = written[cursor + delta];
-          if (state) {
-            queue.push({ j: state.exact, state, url: state.url });
-            drain();
-          }
-          settled();
-        }
-      });
+      return travel(delta);
     },
     observation(root) {
-      const nav = root.querySelector("[navigationBack]");
-      const routes = routesOf(nav);
+      const nav = NAV_ROOTS ? root.querySelector("[navigationBack]") : null;
+      const hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null;
       const key = nav?.getAttribute("navigationKey") ?? null;
-      const index = routes.findIndex((r) => r.getAttribute("navigationKey") === key);
-      const selected = index >= 0 ? routes[index] : null;
+      const selected = hit?.route ?? null;
       return {
         url: last?.url ?? null,
         route: key,
-        stack: index >= 0 ? routes.slice(0, index + 1).map((r) => r.getAttribute("navigationKey")) : [],
+        stack: hit ? hit.routes.slice(0, hit.index + 1).map((r) => r.getAttribute("navigationKey")) : [],
         presentation: ["modal", "fullscreen", "popover"].includes(selected?.getAttribute("navigationPresentation")) ? selected.getAttribute("navigationPresentation") : null,
         source: selected?.getAttribute("navigationSource") ?? null,
         closedby: selected?.getAttribute("closedby") ?? null,
@@ -1476,4 +1348,4 @@ export const navigation = {
     },
   }),
 };
-export { queue, sheet, commit, root, log, settled, pop, last };
+export { queue, sheet, commit, root, log, settled, pop, last, navigate, hostBack, hostGo, canonicalOf, NAV_ROOTS };

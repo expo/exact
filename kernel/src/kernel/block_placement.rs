@@ -61,7 +61,6 @@ pub(crate) fn own_placement(arena: &NodeArena, held: &Held) -> ([f32; 4], [bool;
         || (!rows.iter().any(|&r| mask.has(r)) && !has_fixed_size)
         || readers.container.contains(held.slot)
         || readers.observed.contains_key(&held.slot)
-        || readers.local.contains(held.slot)
     {
         return ([0.0; 4], [false; 4]);
     }
@@ -222,6 +221,13 @@ pub(crate) fn cleared_taking(
     cleared_taking_at(arena, held, own_offset(arena, held), taking, with_keys)
 }
 
+/// Whether `owner` declares `navigationBar="transparent"`, whose clear bar leaves the top band
+/// uncleared on the route's content root and un-inset on its scrollers while preserving
+/// `--exact-safe-area-inset-top` observations inside them.
+pub(crate) fn transparent_bar(arena: &NodeArena, owner: u32) -> bool {
+    arena.props(owner).str(crate::PropId::NavigationBar) == Some("transparent")
+}
+
 pub(crate) fn cleared_taking_at(
     arena: &NodeArena,
     held: &Held,
@@ -233,10 +239,13 @@ pub(crate) fn cleared_taking_at(
         return [0.0; 4];
     }
     let band = arena.observations.band(held.slot).unwrap_or([0.0; 4]);
-    let taken = match taking {
+    let mut taken = match taking {
         true => super::super::ignore::edges(arena, held.slot, SafeAreaIgnore::Container),
         false => [false; 4],
     };
+    if taking && transparent_bar(arena, held.slot) {
+        taken[0] = true;
+    }
     let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
     let cover = if with_keys {
         super::super::keyboard::cover(arena, held.slot)
@@ -245,19 +254,8 @@ pub(crate) fn cleared_taking_at(
     };
     // A root its own placement sets in from an edge clears only what its box does not of the band
     // and the keyboard there, as UIKit gives a view the safe area its own frame overlaps; its
-    // padding stacks after
-    let reserved = reservation::reserved(arena, held.slot);
-    let mut r = reserved.unwrap_or_default();
-    // Its additional insets as UIKit applied them where its host wrote and measured them, which a
-    // child controller's floor can hold short of a negative one, as the incoming band does (D11)
-    if let Some(effect) = arena
-        .observations
-        .root_effects
-        .get(&held.slot)
-        .filter(|_| reserved.is_some())
-    {
-        r.added = *effect;
-    }
+    // padding stacks after, with UIKit's child-controller floor applied through `effective_reserved`
+    let r = reservation::effective_reserved(arena, held.slot).unwrap_or_default();
     let covered = r.inside_covered(band, cover);
     std::array::from_fn(|e| (covered[e] - r.padding[e] - offset[e]).max(0.0) + r.padding[e])
 }
@@ -333,14 +331,31 @@ impl crate::Kernel {
             .collect()
     }
 
-    /// Under the owner layout, the allocation rectangle of `view`'s block in its layout space
-    /// (`origin` and `used` size) when `view` is a content owner (LLP 1123 D2, D3). Returns `None`
-    /// when the owner layout is off, `view` is not an owner (including top-layer and bar-item
-    /// boxes), its block is hidden, or its block has zero size.
+    /// Each content owner's root with what the host clears from its allocation edges for its
+    /// content root, top right bottom left, independent of the root's own placement offset
+    /// (`cleared_taking_at` with zero offset; LLP 1123 D3, D4, D11): what a host viewport spanning
+    /// the owner's full allocation (`IntoView`'s page alignment) aligns clear of.
+    pub fn owner_cleared(&self) -> Vec<(crate::ViewId, [f32; 4])> {
+        let arena = &self.arena;
+        arena
+            .blocks
+            .list
+            .iter()
+            .filter(|b| is_owner(arena, b))
+            .map(|b| {
+                (
+                    arena.local_id(b.slot),
+                    cleared_taking_at(arena, b, [0.0; 4], true, true),
+                )
+            })
+            .collect()
+    }
+
+    /// The allocation rectangle of `view`'s block in its layout space (`origin` and `used` size)
+    /// when `view` is a content owner (LLP 1123 D2, D3). Returns `None` when `view` is not an
+    /// owner (including top-layer and bar-item boxes), its block is hidden, or its block has zero
+    /// size.
     pub fn owner_block(&self, view: crate::ViewId) -> Option<crate::Frame> {
-        if !self.owner_layout() {
-            return None;
-        }
         let slot = self.arena.slot_of(view)?;
         let held = self.arena.blocks.held(slot)?;
         if !is_owner(&self.arena, held)
@@ -357,5 +372,135 @@ impl crate::Kernel {
             width: held.used.0,
             height: held.used.1,
         })
+    }
+
+    /// Where a top-layer box laid out in the viewport's block sits in a
+    /// viewport `width` by `height`, as a fixed box does by its authored
+    /// insets (the block unset them, so its frame is at its margins): a
+    /// side's inset from that side, its margin past it; with both insets an
+    /// `auto` margin takes the room left, two sharing it; no inset on an
+    /// axis, at its margin. Its border box's origin; `None` when the kernel
+    /// implies no block for `view`.
+    pub fn top_layer_origin(
+        &self,
+        view: crate::ViewId,
+        (width, height): (f32, f32),
+    ) -> Option<(f32, f32)> {
+        if !self.host_block_implied(view) {
+            return None;
+        }
+        self.viewport_origin(view, (width, height))
+    }
+
+    /// Viewport border-box origin for a top-layer box (CSS 2 §10.3.7 and
+    /// §10.6.4), whether its block is implied or host-supplied (e.g.
+    /// `BlockAxis::Inset`).
+    pub fn viewport_origin(
+        &self,
+        view: crate::ViewId,
+        (width, height): (f32, f32),
+    ) -> Option<(f32, f32)> {
+        let node = self.node(view)?;
+        let env = self.arena.env_of(node.key.index);
+        let (s, f, env) = (node.style, node.frame, &*env);
+        let used = self.host_block_size(view)?;
+        // Margins as laid out: `keep_inline` leaves `f.x` at `left + margin.left`.
+        let tree = self
+            .layout
+            .as_deref()
+            .and_then(crate::layout::LayoutMirror::tree_ref);
+        let laid = self.arena.taffy(node.key.index).zip(tree);
+        let (starts, ends) = laid.map_or(
+            (
+                (f.x, f.y),
+                (used.0 - f.x - f.width, used.1 - f.y - f.height),
+            ),
+            |(n, t)| {
+                let margin = t.layout(n).margin;
+                ((margin.left, margin.top), (margin.right, margin.bottom))
+            },
+        );
+        let length = |d: crate::Dimension, basis: f32| {
+            (d.resolve(env) != crate::Dimension::Auto).then(|| d.at_basis(env, basis))
+        };
+        let auto = |m: crate::Dimension| m.resolve(env) == crate::Dimension::Auto;
+        // The initial containing block's direction, the document's (CSS 2
+        // §10.3.7; `<html dir>` on the web, not the app's root `main`): which
+        // inset wins when both are written and neither margin is `auto`, which
+        // margin is zero when two `auto` ones would be negative, and which
+        // edge is the static inline start when neither inset is written.
+        let rtl = self.arena.document_style.direction == crate::generated::Direction::Rtl;
+        let modal_dialog = node.props.str(crate::PropId::SemanticTag) == Some("dialog")
+            && node.props.str(crate::PropId::Popover).is_none();
+        // CSS 2 §10.3.7 and §10.6.4: with both insets, an `auto` margin
+        // takes the room left and two share it; across, a negative share
+        // leaves the start margin zero (the end one in RTL), down it stays.
+        // Center modal dialogs without explicit insets like HTML `inset: 0; margin: auto`.
+        let axis = |inset: [crate::Dimension; 2],
+                    margin: [crate::Dimension; 2],
+                    at: f32,
+                    size: f32,
+                    end_margin: f32,
+                    room: f32,
+                    across: bool| {
+            let from_end = |end: f32| room - end - end_margin - size;
+            match (
+                length(inset[0].clone(), room),
+                length(inset[1].clone(), room),
+            ) {
+                (Some(start), Some(end)) => {
+                    // CSS Position 3 §4.1: floor a negative IMCB to 0 at its
+                    // start edge (the right edge in RTL across).
+                    let (imcb_start, imcb_end) = if across && rtl {
+                        let imcb_end = room - end;
+                        (start.min(imcb_end), imcb_end)
+                    } else {
+                        (start, (room - end).max(start))
+                    };
+                    let from_imcb_end = imcb_end - end_margin - size;
+                    match (auto(margin[0].clone()), auto(margin[1].clone())) {
+                        (true, true) => {
+                            let share = (imcb_end - imcb_start - size) / 2.0;
+                            match (across && share < 0.0, rtl) {
+                                (true, false) => imcb_start,
+                                (true, true) => imcb_end - size,
+                                (false, _) => imcb_start + share,
+                            }
+                        }
+                        (true, false) => from_imcb_end,
+                        (false, true) => imcb_start + at,
+                        (false, false) if across && rtl => from_imcb_end,
+                        (false, false) => imcb_start + at,
+                    }
+                }
+                (Some(start), None) => start + at,
+                (None, Some(end)) => from_end(end),
+                (None, None) if modal_dialog => ((room - size) / 2.0).max(0.0),
+                // CSS 2 §10.3.7: with neither inset the box sits at its
+                // static position, the viewport's inline start, which is its
+                // right edge in right-to-left text.
+                (None, None) if across && rtl => from_end(0.0),
+                (None, None) => at,
+            }
+        };
+        let x = axis(
+            [s.left.clone(), s.right.clone()],
+            node.physical_sides(crate::style::sides::Pair::Margin),
+            starts.0,
+            f.width,
+            ends.0,
+            width,
+            true,
+        );
+        let y = axis(
+            [s.top.clone(), s.bottom.clone()],
+            [s.margin_top.clone(), s.margin_bottom.clone()],
+            starts.1,
+            f.height,
+            ends.1,
+            height,
+            false,
+        );
+        Some((x, y))
     }
 }

@@ -594,6 +594,42 @@ fn autocomplete_names_a_field_to_autofill() {
     }
 }
 
+/// LLP 1116.003 D7: `keyboardDoneButton=false` takes the Done button off a
+/// text field's pad, written or bound. Only a text `input` has that pad.
+#[test]
+fn keyboard_done_button_belongs_to_a_text_input() {
+    let r = boot(
+        r#"component App
+  state own = true
+  action flip
+    own = !own
+  view
+    column
+      input type="tel" autocomplete="tel" keyboardDoneButton=false testId="phone" aria-label="Phone"
+      input inputmode="numeric" keyboardDoneButton=own testId="code" aria-label="Code"
+      button "Flip" press=flip
+"#,
+    );
+    let done = |id: &str| {
+        let node = r.kernel().node(view_of(&r, id)).unwrap();
+        node.props.bool(PropId::KeyboardDoneButton)
+    };
+    assert_eq!(done("phone"), Some(false));
+    assert_eq!(done("code"), Some(true));
+    for line in [
+        r#"textarea keyboardDoneButton=false aria-label="Notes""#,
+        r#"input type="checkbox" keyboardDoneButton=false aria-label="Agree""#,
+        r#"column keyboardDoneButton=false"#,
+    ] {
+        let src = format!("component App\n  view\n    column\n      {line}\n");
+        let e = contract::compile(&src).unwrap_err().to_string();
+        assert!(
+            e.contains("lower-attr-tag") && e.contains("keyboardDoneButton"),
+            "{line}: {e}"
+        );
+    }
+}
+
 #[test]
 fn a_number_fields_bounds_take_numbers_as_a_ranges_do() {
     // LLP 1102 §3.12: `min`, `max` and `step` as numbers; the field's value stays its text.
@@ -1369,4 +1405,38 @@ fn beforeinput_carries_the_proposed_edit_and_input_carries_the_applied_edit() {
             Some(expected)
         );
     }
+}
+
+#[test]
+fn compositionstart_and_compositionend_admit_plain_fields_and_refuse_other_tags() {
+    use exact_plan::EventKind::{Compositionend as End, Compositionstart as Start};
+    let ok = "component App\n  state s = true\n  action a(tag: string, value)\n    let x = `${tag}:${value}`\n  view\n    column\n      input type=(s ? \"search\" : \"text\") value=\"a\" compositionstart=a(\"in\") compositionend=a(\"in\")\n      textarea value=\"b\" compositionstart=a(\"ta\") compositionend=a(\"ta\")\n";
+    let events: Vec<_> = contract::compile(ok)
+        .unwrap()
+        .handlers
+        .iter()
+        .map(|h| h.event)
+        .collect();
+    assert_eq!(events, [Start, End, Start, End]);
+    for line in [
+        r#"input type="checkbox" checked=false compositionstart=a"#,
+        r#"input type="range" value=0 compositionend=a"#,
+        r#"input type="password" value="" compositionstart=a"#,
+        r#"input type="COLOR" compositionend=a"#,
+        r#"input type=(true ? "text" : "color") compositionstart=a"#,
+        r#"input type="hidden" compositionstart=a"#,
+        r#"textarea value="" markup="markdown" compositionend=a"#,
+        r#"button "go" compositionstart=a"#,
+    ] {
+        let src = format!("component App\n  action a(v: string)\n    let x = v\n  view\n    column\n      {line}\n");
+        let e = contract::compile(&src).unwrap_err().to_string();
+        assert!(e.contains("lower-attr-tag"), "{line}: {e}");
+    }
+    let bad =
+        "component App\n  action a\n    let x = 1\n  view\n    input value=\"\" compositionend=a\n";
+    let e = contract::compile(bad).unwrap_err().to_string();
+    assert!(
+        e.contains("analyze-handler-arity") && e.contains("string"),
+        "{e}"
+    );
 }

@@ -24,6 +24,7 @@ mod bounds;
 mod calls;
 mod checks;
 mod component;
+mod declared;
 mod decorations;
 mod each;
 mod enums;
@@ -38,8 +39,9 @@ mod held;
 mod injects;
 mod lists;
 mod literals;
+pub use literals::is_literal as is_literal_argument;
 mod media;
-mod mutations;
+pub mod mutations;
 mod payload;
 mod persist;
 /// Router declaration checking and compile-time path expansion (LLP 1038 D2/D3).
@@ -51,8 +53,9 @@ mod selection;
 mod shadows;
 mod tasks;
 pub use bounds::MAX_TYPE_DEPTH;
+pub use checks::can_unify;
 pub use payload::{handler_arity_message, handler_parameters, handler_signature};
-pub use selection::event_record;
+pub use selection::{event_record, EventRecordFields};
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
 mod uses;
@@ -63,10 +66,8 @@ use contract_syntax::{BinOp, Component, Expr, File, Span, TemplatePart, TypeExpr
 use exact_plan::Stdlib;
 use frame::Frame;
 use injects::check_injects;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A closed type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,6 +286,8 @@ pub struct Shapes {
     pub declared: std::collections::BTreeSet<String>,
     /// `fn` name → (parameter types, result type) (LLP 1017 P5).
     pub fns: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// A declared `source` name → its parameters' types (`declared.rs`).
+    pub(crate) declared_sources: BTreeMap<String, Vec<Option<Ty>>>,
     /// `fn` name → its parameters' names and its body, which a drag's
     /// `html=` reads for markup (LLP 1094.000 D19).
     pub(crate) fn_bodies: BTreeMap<String, (Vec<String>, contract_syntax::Expr)>,
@@ -311,6 +314,9 @@ pub struct Shapes {
     /// The calls a child writes of a name it holds no action of
     /// (`contract_syntax::inline::free_calls`): never the root's action.
     pub free_calls: std::collections::BTreeSet<Span>,
+    /// Formatter calls in child components whose value argument was written as
+    /// a non-literal expression before component substitution.
+    pub(crate) computed_format_calls: BTreeSet<Span>,
     /// The sounds the app declares, by path (LLP 1096 D1): a literal
     /// `playSound` source names one.
     pub sounds: std::collections::BTreeSet<String>,
@@ -333,16 +339,6 @@ impl Shapes {
         let ty = self.resolve_unbounded(t)?;
         self.bounded(&ty, t.span())?;
         Ok(ty)
-    }
-
-    /// A field's position and borrowed type in a shape.
-    pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        self.map
-            .get(shape)?
-            .iter()
-            .enumerate()
-            .find(|(_, (n, _))| n == name)
-            .map(|(i, (_, ty))| (i, ty))
     }
 }
 
@@ -514,10 +510,10 @@ pub(crate) fn record_source(
     span: Span,
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
-    // The runner fills each reader's own shape for the sources it answers, so
-    // their uses are not one signature; the plan's source table still names
-    // them (LLP 1030 D7), with the first reader's row.
-    if exact_plan::runner_owned_source(source) {
+    // The runner fills each reader's own shape for the sources it answers, geometry facts
+    // and their optional arguments among them (LLP 1123 D6), so their uses are not one
+    // signature; the plan's source table names them with the first reader's row (LLP 1030 D7).
+    if !exact_plan::data_module_source(source) {
         ct.sources
             .entry(source.to_string())
             .or_insert((params, result));
@@ -644,12 +640,16 @@ impl Types {
 
 /// A source's argument. The seam's signature (LLP 1027 D2) is built from
 /// the call sites, so a literal `[]` or `none` (or `some(…)` of one) passed
-/// to a source has nothing to complete its `?` and is refused here, at the
-/// argument. Any other argument is inferred as it stands: a state a later
-/// action writes is `?` now and complete once every body has been checked,
-/// which the seam's final pass confirms.
+/// to a source with no declared parameter typing it has nothing to complete
+/// its `?` and is refused here, at the argument. Any other argument is
+/// inferred as it stands: a state a later action writes is `?` now and
+/// complete once every body has been checked, which the seam's final pass
+/// confirms.
+///
+/// A declared parameter types the argument at `index` it accepts (`declared.rs`).
 pub(crate) fn source_argument(
     arg: &Expr,
+    index: usize,
     source: &str,
     scope: &Scope,
     shapes: &Shapes,
@@ -663,6 +663,9 @@ pub(crate) fn source_argument(
         }
     }
     let t = infer(arg, scope, shapes)?;
+    if let Some(declared) = declared::argument(arg, index, source, &t, scope, shapes) {
+        return Ok(declared);
+    }
     if t.is_complete() || !untyped_literal(arg) {
         return Ok(t);
     }
@@ -886,10 +889,11 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
                 let mut given = Vec::with_capacity(args.len());
                 for (i, (arg, spec)) in args.iter().zip(f.params()).enumerate() {
-                    if let Some(ty) = literals::check_argument(f, i, spec, args, arg)? {
-                        given.push(ty);
+                    let Some(spec) =
+                        literals::check_argument(f, i, spec, args, *span, shapes, &mut given)?
+                    else {
                         continue;
-                    }
+                    };
                     let t = infer(arg, scope, shapes)?;
                     given.push(t.clone());
                     if !checks::roster_accepts(f, spec, &t) {
@@ -1190,6 +1194,7 @@ pub fn check_declarations(
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
     }
+    declared::record(file, &mut shapes);
     // Check `fn` signatures before bodies, which see only their parameters (LLP 1017 P5).
     // Calls expand bodies in place, so cycles are refused.
     // A `fn` shadows its roster namesake so adding a roster entry preserves existing calls.
@@ -1300,7 +1305,11 @@ fn check_with_sites(
     // scope, refused before anything expands (LLP 1089 D1).
     let ambiguous = contract_syntax::inline::calls::ambiguous(file);
     shapes.ambiguous = ambiguous.iter().map(|a| a.span).collect();
-    shapes.free_calls = contract_syntax::inline::free_calls(file);
+    shapes.free_calls = contract_syntax::inline::free_calls(file, |name, args, span| {
+        if literals::has_computed_format_value(name, args) {
+            shapes.computed_format_calls.insert(span);
+        }
+    });
     let mut types = Types {
         shapes,
         components: Vec::new(),
@@ -1473,27 +1482,6 @@ fn check_root(
     held::root_derives(&expanded.root, &types.components[0], sink);
     let invalid = check_injects(root, &scope, types, file, sink, refused_bindings);
     (independent, invalid)
-}
-
-#[cfg(test)]
-mod d11_diagnostic_tests {
-    #[test]
-    fn option_error_and_data_fields_name_failure_and_match() {
-        for field in ["error", "data"] {
-            let src = format!(
-                "component App\n  state m: option<string> = none\n  view\n    text m.{field}\n"
-            );
-            let file = contract_syntax::parse(&src).unwrap();
-            let err = crate::check(&file, |_| false)
-                .err()
-                .expect("expected type error");
-            assert_eq!(err.id, "type-not-a-record", "{err:?}");
-            assert!(
-                err.message.contains("failure(m)") && err.message.contains("case some(v)"),
-                "{err:?}"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

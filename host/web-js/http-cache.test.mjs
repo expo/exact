@@ -85,6 +85,27 @@ test('what a shared cache must not keep is fetched every time', async () => {
   }
 });
 
+test('a max-age that is not delta-seconds, or is given twice, leaves the answer stale, as the executor cache reads it', async () => {
+  // RFC 9111 §1.2.2 and §4.2.1; host/executor/src/cache.rs `Directives::of` takes such a max-age as 0, over Expires.
+  const o = origin({
+    'http://api.test/bare': { 'cache-control': 'max-age' },
+    'http://api.test/hex': { 'cache-control': 'max-age=0x3c' },
+    'http://api.test/fraction': { 'cache-control': 'max-age=1.5' },
+    'http://api.test/twice': { 'cache-control': 'max-age=0, max-age=60' },
+    'http://api.test/word': { 'cache-control': 'max-age=soon', expires: 'Fri, 30 Oct 2026 13:00:00 GMT' },
+    'http://api.test/quoted': { 'cache-control': 'max-age="60"' },
+  });
+  for (const path of ['bare', 'hex', 'fraction', 'twice', 'word']) {
+    const url = `http://api.test/${path}`;
+    expect([path, (await o.get(url)).body]).not.toEqual([path, (await o.get(url)).body]);
+  }
+  // A quoted delta-seconds is still one: RFC 9111 §5.2 has a recipient accept the quoted form.
+  expect((await o.get('http://api.test/quoted')).body).toBe((await o.get('http://api.test/quoted')).body);
+  // A request's `max-age=00` is 0, as the executor's shared cache reads it, so it goes to the origin.
+  const kept = (await o.get('http://api.test/quoted')).body;
+  expect((await o.get('http://api.test/quoted', { headers: { 'cache-control': 'max-age=00' } })).body).not.toBe(kept);
+});
+
 test('an answer kept for an anonymous request is given to one with credentials only if marked shareable', async () => {
   const o = origin({
     'http://api.test/anon': { 'cache-control': 'max-age=60' },
@@ -249,3 +270,55 @@ test('compiled JS renders abort stalled response headers and bodies when their d
     expect([began, closed]).toEqual([6, 6]);
   } finally { for (const socket of sockets) socket.destroy(); api.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test('cold requests proceed independently until a shareable response is cached, and cached clones preserve url', async () => {
+  let t = Date.parse('2026-10-30T12:00:00Z'), served = 0;
+  let coldActive = 0;
+  const bothCold = Promise.withResolvers();
+  const outbound = async (input, init) => {
+    const request = new Request(input, init);
+    const id = ++served;
+    const path = new URL(request.url).pathname;
+    if (path === '/cold-no-store') {
+      if (++coldActive === 2) bothCold.resolve();
+      await bothCold.promise;
+      return new Response(`dyn-${id}`, { headers: { date: new Date(t).toUTCString(), 'cache-control': 'no-store' } });
+    }
+    if (path === '/shared') {
+      return new Response(`rev-${id}`, { headers: { date: new Date(t).toUTCString(), 'cache-control': 'public, max-age=3600' } });
+    }
+    if (path === '/utf16-shared') {
+      return new Response(new Blob([new Uint8Array([0xff, 0xfe, 0x41, 0x00])]), {
+        headers: { date: new Date(t).toUTCString(), 'content-type': 'text/plain', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    throw new Error(`unexpected path: ${path}`);
+  };
+  const cache = cachingFetch(outbound, { now: () => t });
+
+  // Two cold concurrent requests to the same uncacheable URL both reach the origin without waiting on headers.
+  const [r1, r2] = await Promise.all([cache('http://api.test/cold-no-store'), cache('http://api.test/cold-no-store')]);
+  expect((await Promise.all([r1.text(), r2.text()])).sort()).toEqual(['dyn-1', 'dyn-2']);
+  expect(served).toBe(2);
+
+  // Once a shareable response is stored, hits and their clones preserve the fetched URL, FRESH metadata, and Blob BOM decoding.
+  served = 0;
+  const first = await cache('http://api.test/shared');
+  expect(await first.text()).toBe('rev-1');
+  await cache.stored();
+  const hit = await cache('http://api.test/shared');
+  const clone1 = hit.clone();
+  const clone2 = clone1.clone();
+  expect([hit.url, clone1.url, clone2.url]).toEqual(['http://api.test/shared', 'http://api.test/shared', 'http://api.test/shared']);
+  expect([hit[FRESH], clone1[FRESH], clone2[FRESH]]).toEqual([3600 * 1000, 3600 * 1000, 3600 * 1000]);
+  expect(await Promise.all([hit.text(), clone1.text(), clone2.text()])).toEqual(['rev-1', 'rev-1', 'rev-1']);
+  expect(served).toBe(1);
+
+  const utf16Miss = await cache('http://api.test/utf16-shared');
+  expect(await utf16Miss.text()).toBe('A');
+  await cache.stored();
+  const utf16Hit = await cache('http://api.test/utf16-shared');
+  const utf16Clone = utf16Hit.clone();
+  expect(await Promise.all([utf16Hit.text(), utf16Clone.text()])).toEqual(['A', 'A']);
+  expect(served).toBe(2);
+});

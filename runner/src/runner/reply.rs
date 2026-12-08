@@ -5,10 +5,13 @@ use super::*;
 impl<D: DataSource> Runner<D> {
     /// A long poll's reply, an event or not (LLP 1016.000 D8): from its first
     /// it is held, and each raises `heldReplies` for `clock held`.
-    fn long_poll_replied(&mut self, pos: usize) {
-        let p = &mut self.pending[pos];
+    fn long_poll_replied(&mut self, ticket: u64) {
+        let p = self.pending.get_mut(ticket).expect("pending ticket");
         p.replied = true;
         let target = p.target;
+        if let Target::Resource(i) = target {
+            self.mark_member_dirty(i);
+        }
         self.count_held_reply(target);
         self.sync_pending_flags();
     }
@@ -23,13 +26,22 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether request `ticket` is still wanted. A host asks after each
     /// commit and lets go of the work for any it holds that isn't (LLP 1016
-    /// D5): a superseded or forgotten reply would only be dropped here.
+    /// D5): a superseded or forgotten reply would only be dropped here, except
+    /// a superseded request with effects, which keeps its transport until
+    /// settlement asks its source whether to keep it as module work.
     pub fn holds(&self, ticket: u64) -> bool {
+        if self.is_superseded(ticket) {
+            return !self.poisoned
+                && self
+                    .pending
+                    .iter()
+                    .any(|p| p.ticket == ticket && p.admitted_effects());
+        }
         self.is_background(ticket)
             || self.is_tool(ticket)
             || self.is_module_work(ticket)
             || self.is_mapper_turn(ticket)
-            || self.pending.iter().any(|p| p.ticket == ticket)
+            || self.pending.contains_ticket(ticket)
     }
 
     /// The host brought back the outcome of request `ticket`: the source
@@ -98,6 +110,56 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         self.hear_aborted();
         self.remove_held_fetch(ticket);
+        if self.is_superseded(ticket) {
+            let failed = self.failed_tickets.remove(&ticket).is_some();
+            self.cancel_stream_fixture(ticket);
+            let handles = self.landed_handles(ticket);
+            self.landed_send(ticket);
+            // Settlement would let a superseded request with effects go and its
+            // source keep it as module work, waiting on this reply. It is let
+            // go now instead, so a source that keeps it is handed this reply.
+            // A stripped superseded stand-in keeps `target`'s pending state and
+            // asked arguments stable across `module_commit` until settlement
+            // applies the scripted source answer.
+            if failed {
+                if let Some(p) = self.pending.get_mut(ticket) {
+                    p.effects = false;
+                }
+            } else if !self.poisoned {
+                let stand_in = self
+                    .pending
+                    .get(ticket)
+                    .filter(|p| p.admitted_effects())
+                    .map(|p| (p.target, p.superseded_stand_in(self.next_ticket)));
+                if let Some((target, stand_in)) = stand_in {
+                    if self.forget_ticket(target) {
+                        self.next_ticket += 1;
+                        self.hear_forgotten();
+                        self.keep_sent(false);
+                        self.hear_aborted();
+                        self.announced.supersede([stand_in.ticket]);
+                        self.pending.push(stand_in);
+                        self.prune_superseded();
+                        self.prune_fixture_replies();
+                        if self.is_module_work(ticket) {
+                            if let Some(handles) = handles {
+                                self.dispose(handles, "its reply was dropped");
+                            }
+                            return self.module_work_landed(ticket, outcome);
+                        }
+                    }
+                }
+            }
+            self.prune_fixture_replies();
+            if let Some(handles) = handles {
+                self.dispose(handles, "its reply was dropped");
+            }
+            let summary = reply_summary(&outcome, timing);
+            self.log(super::lines::dropped(ticket, &summary));
+            self.data.dropped_reply(&mut self.store, &outcome);
+            self.dispose_dropped();
+            return Ok(None);
+        }
         if let Some(message) = self.failed_tickets.remove(&ticket) {
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);
@@ -122,21 +184,9 @@ impl<D: DataSource> Runner<D> {
             std::ops::ControlFlow::Continue(outcome) => outcome,
             std::ops::ControlFlow::Break(done) => return done,
         };
-        let mut summary = outcome.summary();
-        if let Some(timing) = timing {
-            if timing.cached {
-                summary.push_str("; HTTP cache");
-            }
-            exact_num::push_text!(&mut summary, "; wall {} ms", timing.elapsed_ms);
-            if timing.delivery_wait_ms > 0 {
-                exact_num::push_text!(
-                    &mut summary,
-                    "; delivery wait {} ms",
-                    timing.delivery_wait_ms
-                );
-            }
-        }
-        let Some(pos) = self.pending.iter().position(|p| p.ticket == ticket) else {
+        let summary = reply_summary(&outcome, timing);
+        // A kept ask was never sent (`advance/kept.rs`): no reply is its.
+        let Some(p) = self.pending.get(ticket).filter(|p| p.kept.is_none()) else {
             self.log(super::lines::dropped(ticket, &summary));
             self.data.dropped_reply(&mut self.store, &outcome);
             // A module's reply carrying handles that is not delivered
@@ -144,73 +194,99 @@ impl<D: DataSource> Runner<D> {
             self.dispose_dropped();
             return Ok(None);
         };
+        let (stream, long_poll, upload, fixture, target, reask) = (
+            p.stream.is_some(),
+            p.long_poll,
+            p.upload,
+            p.stream_meta.as_deref().is_some_and(|m| m.fixture),
+            p.target,
+            p.reask_at.is_some(),
+        );
         let handles = self.landed_handles(ticket);
         self.landed_send(ticket);
-        if let (Some(_), Outcome::Message(m)) = (self.pending[pos].stream, &outcome) {
+        if let (true, Outcome::Message(m)) = (stream, &outcome) {
             // A long poll's reply that is no event (LLP 1016.000 D8): it holds.
-            if self.pending[pos].long_poll && m.event == crate::LONG_POLL_REPLY {
-                self.long_poll_replied(pos);
+            if long_poll && m.event == crate::LONG_POLL_REPLY {
+                self.long_poll_replied(ticket);
                 return Ok(None);
             }
             // A listener's word on its address alone (LLP 1133.005 D2).
-            if self.listen_event(pos, m) {
+            if self.listen_event(ticket, m) {
                 return Ok(None);
             }
             // An upload's start (LLP 1016.000 D10): noted; no mapper sees it.
-            if self.pending[pos].upload && m.upload_started() {
-                self.pending[pos].sent = true;
+            if upload && m.upload_started() {
+                self.pending.get_mut(ticket).expect("pending ticket").sent = true;
                 return Ok(None);
             }
-            return self.message(pos, outcome, &summary);
+            return self.message(ticket, outcome, &summary);
         }
         // Messages that waited together (LLP 1016.000 D4): one commit.
         // An empty batch marks a parked/empty stream fixture open so `clock data`
         // no longer waits on it while `pending(r)` still waits for a mapped value.
-        if let (Some(_), Outcome::Messages(ms)) = (self.pending[pos].stream, &outcome) {
+        if let (true, Outcome::Messages(ms)) = (stream, &outcome) {
             if ms.is_empty() {
-                if self.pending[pos]
-                    .stream_meta
-                    .as_deref()
-                    .is_some_and(|m| m.fixture)
-                {
-                    self.pending[pos].fixture_opened = true;
+                if fixture {
+                    self.pending
+                        .get_mut(ticket)
+                        .expect("pending ticket")
+                        .fixture_opened = true;
+                    if let Target::Resource(i) = target {
+                        self.mark_member_dirty(i);
+                    }
                     self.sync_pending_flags();
                 }
                 return Ok(None);
             }
-            return self.message(pos, outcome, &summary);
+            return self.message(ticket, outcome, &summary);
         }
         self.cancel_stream_fixture(ticket);
         // A re-ask's wait was never sent (`overrun.rs`): only its invocation's end fails it.
-        if self.pending[pos].reask_at.is_some() {
+        if reask {
             return self.reask_answered(ticket, outcome, &summary);
         }
-        self.overrun.replied = false;
-        let was_poisoned = self.poisoned;
         // An upload's reply says it reached the network too (D10), which a
         // refused commit of it does not undo.
-        let p = &mut self.pending[pos];
+        let p = self.pending.get_mut(ticket).expect("pending ticket");
         p.sent |= p.upload && !matches!(outcome, Outcome::Failed { .. });
+        self.land_reply(ticket, &summary, handles, |r, p| {
+            r.fulfill_inner(p, outcome)
+        })
+    }
+
+    /// The reply of `ticket`, landed by `inner` as one commit.
+    /// A kept result is published through it too (`advance/kept.rs`).
+    pub(super) fn land_reply(
+        &mut self,
+        ticket: u64,
+        summary: &str,
+        handles: Option<(String, Vec<String>)>,
+        inner: impl FnOnce(&mut Self, PendingReq) -> Result<CommitReceipt, RunnerError>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        self.overrun.replied = false;
+        debug_assert!(self.kept_landing.is_none());
+        let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
-        let p = self.pending.remove(pos);
-        self.sync_pending_flags();
+        let p = self.pending.remove_ticket(ticket).expect("pending ticket");
+        self.sync_pending_after_remove(p.target);
         if p.held || p.long_poll {
             self.count_held_reply(p.target);
         }
-        let what = super::lines::fulfilling(ticket, &self.target_name(p.target), &summary);
-        let target = p.target;
-        let again = p.ask_again;
+        let what = super::lines::fulfilling(p.ticket, &self.target_name(p.target), summary);
+        let (ticket, target, again) = (p.ticket, p.target, p.ask_again);
         // An answer lands as a commit of its request's origin (LLP 1133.002
         // D12), with every cause the request has (LLP 1133.035 D16 item 6).
         let cause = self.ticket_cause(ticket);
-        let result = self.as_cause(cause, |r| r.fulfill_inner(p, outcome));
+        let result = self.as_cause(cause, |r| inner(r, p));
         self.conclude(checkpoint, &result, was_poisoned);
         // Its `then` is armed under the same origin, invocation and causes.
         self.as_cause(cause, |r| r.arm_then(result.is_ok()));
         self.arm_next(result.is_ok());
         self.log_outcome(&what, &result, was_poisoned);
-        if let (Some(handles), Err(_)) = (handles, &result) {
-            self.dispose(handles, "its commit was refused");
+        match (self.kept_landing.take(), handles, &result) {
+            (Some(kept), handles, Ok(_)) => self.kept_stands(kept, target, handles),
+            (_, Some(handles), Err(_)) => self.dispose(handles, "its commit was refused"),
+            _ => {}
         }
         if let Err(e) = &result {
             // A one-shot reply is spent whatever refused its commit: the host
@@ -244,20 +320,21 @@ impl<D: DataSource> Runner<D> {
     /// as a failed reply ends a request.
     fn message(
         &mut self,
-        pos: usize,
+        ticket: u64,
         outcome: Outcome,
         summary: &str,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
         // An upload's bytes sent: it has reached the network (D10), which a
         // refused commit of this message does not undo.
-        let upload = self.pending[pos].upload;
-        self.pending[pos].sent |= upload;
+        let p = self.pending.get_mut(ticket).expect("pending stream");
+        let (upload, long_poll) = (p.upload, p.long_poll);
+        p.sent |= upload;
         let checkpoint = self.checkpoint();
-        if self.pending[pos].long_poll {
-            self.long_poll_replied(pos);
+        if long_poll {
+            self.long_poll_replied(ticket);
         }
-        let p = &mut self.pending[pos];
+        let p = self.pending.get_mut(ticket).expect("pending stream");
         if let Some(count) = p.stream.as_mut() {
             for m in outcome.messages() {
                 count.coalesced += u64::from(m.coalesced);
@@ -265,6 +342,9 @@ impl<D: DataSource> Runner<D> {
             }
         }
         let p = p.clone();
+        if let Target::Resource(i) = p.target {
+            self.mark_member_dirty(i);
+        }
         self.note_child_outcome(p.ticket, &outcome);
         let (ticket, target, name) = (p.ticket, p.target, self.target_name(p.target));
         let what = super::lines::fulfilling(ticket, &name, summary);
@@ -306,9 +386,23 @@ impl<D: DataSource> Runner<D> {
         result.map(Some)
     }
 
+    pub(super) fn worker_dispatched(&mut self, token: u64, dispatch: &Dispatch) {
+        if matches!(dispatch, Dispatch::Run(_)) {
+            let ticket = self
+                .pending
+                .iter()
+                .find(|p| p.source_turn && p.continuation == Some(token))
+                .map(|p| p.ticket);
+            if let Some(p) = ticket.and_then(|t| self.pending.get_mut(t)) {
+                debug_assert!(p.worker_revision.is_none());
+                p.worker_revision = Some(self.store.revision());
+            }
+        }
+    }
+
     pub(super) fn fulfill_inner(
         &mut self,
-        p: PendingReq,
+        mut p: PendingReq,
         outcome: Outcome,
     ) -> Result<CommitReceipt, RunnerError> {
         if self.poisoned {
@@ -324,6 +418,10 @@ impl<D: DataSource> Runner<D> {
             Target::Mutation(m) | Target::Sent(m, _) => self.mutation_row(m).ty,
         };
         self.store.take_topics();
+        self.store.take_secret_reads();
+        self.store.take_stand_writes();
+        self.store.take_continued();
+        self.store.take_synced();
         self.snapshot_sockets();
         // A live module source's answer may name when it goes stale (LLP
         // 1133.015 D7), whether Contract or data code reads it.
@@ -340,7 +438,19 @@ impl<D: DataSource> Runner<D> {
         };
         self.sync_store_clock();
         let obs_before = self.store.observations();
+        let facts_before = self.store.fact_reads();
         let revision_before = self.store.revision();
+        let writes_before = self.store.writes().len();
+        let (stale_before_parse, module_wait_active) = match p.target {
+            Target::Resource(i) => (
+                self.resources[i].state.as_ref().is_some_and(|s| {
+                    self.store_stale(i, self.effective_state_store_revision(i, s))
+                }),
+                p.module_again.is_some_and(|m| !self.store_stale(i, m)),
+            ),
+            _ => (false, false),
+        };
+        let worker = self.store.start_worker_reply(p.worker_revision);
         let parsed = if Self::activity_send(&p.source) {
             Self::activity_reply(&self.plan, ty, outcome).map(Some)
         } else if self.plan.module_named(&p.source).is_some() {
@@ -361,22 +471,7 @@ impl<D: DataSource> Runner<D> {
             });
             self.refuse_locked(parsed)
         };
-        // What the turn of a reply to a request with effects wrote stands,
-        // whatever the commit then does: it keeps what the server did, as a
-        // browser's continuation keeps it outside every commit (LLP 1146 D2).
-        if p.effects {
-            self.module_work.standing = Some(self.store.checkpoint());
-        }
-        if self.store.revision() != revision_before {
-            self.ask_failed_readers(Some(p.target));
-        }
-        // Only a socket's mapper answering a frame stages for this commit
-        // (LLP 1016.000 D7); a turn of an answer sends whatever it answered
-        // (the amendment of 2026-10-18).
-        if !message {
-            self.store.take_sockets();
-        }
-        self.stage_answer(p.target);
+        let worker = self.store.finish_worker_reply(worker);
         self.take_data_logs();
         // What this reply's turn watched joins the resource's topics whatever
         // the reply says: a turn that yields another request (a long native
@@ -386,10 +481,11 @@ impl<D: DataSource> Runner<D> {
             // as one in the first does (LLP 1146 §2.3).
             if self.store.reads() > obs_before.0 || self.store.clock_reads() > obs_before.2 {
                 let store_read = self.store.reads() > obs_before.0;
-                let contents = self.note_reads(i, obs_before);
+                let secrets = self.note_reads(i, obs_before, facts_before);
                 if store_read {
-                    self.module_work.reply_reader = Some((i, contents));
+                    self.module_work.reply_reader = Some((i, secrets));
                 }
+                self.mark_member_dirty(i);
             }
             for topic in self.store.take_topics() {
                 if !self.resources[i].watching.contains(&topic) {
@@ -397,7 +493,93 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
-        self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_)));
+        if let Err(error) = worker {
+            if let Ok(Some(Answer::Later(request))) = &parsed {
+                self.discard_request(request);
+                for request in self.data.more_for(p.target) {
+                    self.discard_request(&request);
+                }
+            }
+            if let Target::Resource(i) = p.target {
+                let effects = p.is_replay_unsafe()
+                    || self
+                        .pending
+                        .iter()
+                        .any(|q| q.target == p.target && q.is_replay_unsafe());
+                if !effects {
+                    self.forget(p.target);
+                    self.forgot = true;
+                    self.force_refresh(i);
+                    return self.settle_landed();
+                }
+            }
+            return Err(RunnerError::Data {
+                resource: name,
+                error,
+            });
+        }
+        // What the turn wrote stands, whatever the commit then does, when its
+        // source says so (`Store::stand_writes`: a TypeScript answer's turn
+        // after an `await`, which may then fail or answer outside its shape)
+        // or it takes the reply to a request with effects, keeping what the
+        // server did: a browser runs either outside every commit (LLP 1146
+        // §2.3). Otherwise what a first turn run at dispatch wrote past its
+        // answer's first `await` stands (`Store::continue_answer`), made again
+        // after a refusal (`rewrite_continued`). A name the turn wrote asks
+        // its failed readers again, but for what it wrote before that
+        // `await`, the asking commit's.
+        let continued = self.store.take_continued();
+        let asks_from = continued.map_or(revision_before, |(rev, _)| rev);
+        debug_assert!((revision_before..=self.store.revision()).contains(&asks_from));
+        let writes_after = self.store.writes().len();
+        let stands_from = match (self.store.take_stand_writes() || p.effects, continued) {
+            (true, _) => {
+                debug_assert!(self.module_work.standing.is_none());
+                debug_assert!(self.module_work.continued.is_empty());
+                self.module_work.standing = Some((self.store.checkpoint(), asks_from));
+                writes_before
+            }
+            (false, Some((_, at))) => {
+                debug_assert!((writes_before..=writes_after).contains(&at));
+                self.hold_continued(p.target, at);
+                at
+            }
+            (false, None) => writes_after,
+        };
+        // A re-ask after a turn over its budget runs the answer from its start
+        // and would make a write that stands a second time: this turn's, when
+        // it stands whatever the commit does, and, for the answer's later
+        // rounds, any this turn made once its commit stands. A removal of an
+        // absent name is a write too, though it changes no revision. A lease's
+        // sync is not the answer's write: the re-ask syncs again
+        // (`Store::sync_leased`).
+        let synced = self.store.take_synced();
+        debug_assert!(synced <= writes_after - writes_before);
+        let own = writes_after - writes_before - synced;
+        let replayable = own == 0 || stands_from == writes_after;
+        p.replay_unsafe |= own != 0;
+        if self.store.revision() != asks_from {
+            self.ask_failed_readers(Some(p.target), asks_from);
+        }
+        // A socket mapper stages for this commit (LLP 1016.000 D7).
+        // An answer sends whatever its turn staged (2026-10-18 amendment).
+        if !message {
+            self.store.take_sockets();
+        }
+        self.stage_answer(p.target);
+        self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_))) && replayable;
+        if let (Target::Resource(i), Err(DataError::DeferredAtBake { fact, .. }), false) =
+            (p.target, &parsed, p.is_replay_unsafe())
+        {
+            self.forget_ticket(p.target);
+            let r = &mut self.resources[i];
+            (r.state, r.failed_args, r.failed_why) = (None, None, None);
+            r.fact_reader = false;
+            self.refresh_next.retain(|&forced| forced != i);
+            self.deferred_reply = Some((i, p.args, *fact));
+            self.sync_pending_flags();
+            return self.settle_landed();
+        }
         let parsed = parsed.map_err(|error| RunnerError::Data {
             resource: name.clone(),
             error,
@@ -406,8 +588,8 @@ impl<D: DataSource> Runner<D> {
             if p.target.mutation().is_some()
                 || !self
                     .pending
-                    .iter()
-                    .any(|q| q.target == p.target && q.ticket != p.ticket)
+                    .for_target(p.target)
+                    .any(|q| q.ticket != p.ticket)
             {
                 return Err(RunnerError::Data {
                     resource: name,
@@ -418,8 +600,17 @@ impl<D: DataSource> Runner<D> {
                 });
             }
             self.continue_answer(&p);
-            return self.update();
+            return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
         };
+        if let (Target::Resource(i), Answer::Later(request)) = (p.target, &parsed) {
+            if self.is_placeholder_row(i) && !request.immediate_source_turn() {
+                self.discard_request(request);
+                for request in self.data.more_for(p.target) {
+                    self.discard_request(&request);
+                }
+                return Err(self.unanswerable(i));
+            }
+        }
         let value = match parsed {
             Answer::Now(value) => value,
             // A mapper that answered with a promise: its next turn (`mapper_turns.rs`).
@@ -433,7 +624,7 @@ impl<D: DataSource> Runner<D> {
                     });
                 }
                 self.mapper_turn(p.ticket, request);
-                return self.update();
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
             Answer::Later(request) if message && !request.stream => {
                 // A message commits as its own settlement; a request that is
@@ -458,13 +649,13 @@ impl<D: DataSource> Runner<D> {
                         })?
                 };
                 let ticket = self.next_ticket;
-                if message || !self.pending.iter().any(|q| q.target == p.target) {
+                if message || !self.pending.has_target(p.target) {
                     self.enqueue_requests(
                         p.target,
                         p.source.clone(),
                         p.args.clone(),
                         requests,
-                        false,
+                        super::resources::Enqueue::Ordinary,
                     );
                 } else {
                     for request in requests {
@@ -482,22 +673,51 @@ impl<D: DataSource> Runner<D> {
                 // What a reply asks for next is part of its ask: the launch's
                 // while the replied ask is (LLP 1162.000 D1)
                 let launch = self.overrun.launch;
-                for next in
-                    (self.pending.iter_mut()).filter(|n| n.ticket >= ticket && n.target == p.target)
-                {
-                    next.launch = launch;
-                    next.asked_args.clone_from(&p.asked_args);
-                    if p.upload {
-                        self.uploads.continue_at(p.ticket, next, p.sent);
+                let uploads = &mut self.uploads;
+                self.pending.for_target_mut(p.target, |next| {
+                    if next.ticket >= ticket {
+                        next.launch = launch;
+                        next.asked_args.clone_from(&p.asked_args);
+                        if p.upload {
+                            uploads.continue_at(p.ticket, next, p.sent);
+                        }
                     }
-                }
-                return self.update();
+                });
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
         };
         self.land_answer(p, value, (name, ty), message, turn, messages)
     }
 
-    fn land_answer(
+    /// Advance the owning resource's store revision across a continuing `parse`
+    /// turn so its own writes or newly read secrets do not self-cancel on a
+    /// subsequent commit.
+    fn finish_continuing_turn(
+        &mut self,
+        p: &PendingReq,
+        stale_before_parse: bool,
+        module_wait_active: bool,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let rev = self.store.revision();
+        if let Target::Resource(i) = p.target {
+            self.mark_member_dirty(i);
+            if !stale_before_parse {
+                if let Some(state) = &mut self.resources[i].state {
+                    state.store_revision = rev;
+                }
+            } else if module_wait_active {
+                debug_assert!(p.module_again.is_some());
+                self.pending.for_target_mut(p.target, |next| {
+                    if next.module_again.is_some() {
+                        next.module_again = Some(rev);
+                    }
+                });
+            }
+        }
+        self.update()
+    }
+
+    pub(super) fn land_answer(
         &mut self,
         p: PendingReq,
         value: Value,
@@ -506,12 +726,23 @@ impl<D: DataSource> Runner<D> {
         turn: bool,
         messages: u64,
     ) -> Result<CommitReceipt, RunnerError> {
-        if !message && !turn {
-            self.forget_ticket(p.target);
-            self.sync_pending_flags();
+        if !message && !turn && self.forget_ticket_removed(p.target).1 {
+            self.sync_pending_after_remove(p.target);
         }
         if !self.conforms(&value, ty) {
             return Err(self.shape(name, &value, ty));
+        }
+        // While its source is held, the result is kept, and this commit
+        // publishes the rest of its turn (LLP 1103 D5a).
+        if self.should_keep(&p) {
+            debug_assert!(!message && !turn, "a stream is never held");
+            let cursor = match p.target {
+                Target::Resource(i) => self.sample_cursor(i, None),
+                _ => None,
+            };
+            let kept = super::advance::kept::Kept::Value(crate::held::Held::new(value), cursor);
+            self.kept_landing = Some(self.keep_end(p, kept));
+            return self.settle_landed();
         }
         // Its replies go out once this frame's commit stands (D7).
         if message {
@@ -524,7 +755,7 @@ impl<D: DataSource> Runner<D> {
             }
         }
         if message || turn {
-            let pending = self.pending.iter_mut().find(|q| q.ticket == p.ticket);
+            let pending = self.pending.get_mut(p.ticket);
             if let Some(count) = pending.and_then(|p| p.stream.as_mut()) {
                 count.messages += messages;
             }
@@ -532,10 +763,13 @@ impl<D: DataSource> Runner<D> {
         }
         match p.target {
             Target::Resource(i) => {
+                self.mark_member_dirty(i);
                 let shown = self.resources[i].state.take();
                 self.revalidated(i, shown.as_ref(), &value);
                 self.resources[i].stale = false;
                 self.resources[i].failed_args = None;
+                self.resources[i].fact_reader = self.resources[i].ask_fact_reader;
+                self.resources[i].replay_unsafe = p.is_replay_unsafe();
                 let upload_end = p.upload && !message && !turn;
                 // A sent upload's end answers the arguments its resource asks, as its
                 // mark does (D10); anything else, those its source was asked at.
@@ -579,13 +813,13 @@ impl<D: DataSource> Runner<D> {
             Target::Mutation(m) | Target::Sent(m, _) => {
                 let slot = self.mutation_slot(m)?;
                 self.land_write(p.target, p.write, &value);
+                self.record_landing(m, &value);
                 // A parallel send's reply concluding after a later send's
                 // leaves the slot and the failure (LLP 1161.000 D4).
                 if self.conclude_send(p.target) {
                     self.failed_mut[m] = None;
                     self.land_send(m, slot, Value::some(value));
                 }
-                self.landed.push((m, self.cause()));
                 // The reply landed: what the mutation changed is asked again
                 // in this commit (LLP 1054.000.000 D1); its write shows until
                 // that answer lands.
@@ -594,11 +828,17 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
+        self.settle_landed()
+    }
+
+    /// The rest of a landing's commit: what it changed settles, then the frame.
+    fn settle_landed(&mut self) -> Result<CommitReceipt, RunnerError> {
         self.router_change()
             .and_then(|_| self.settle(false))
             .and_then(|_| self.gate_step())?;
         self.update()
     }
+
     /// Messages that waited together, parsed in arrival order (LLP
     /// 1016.000 D4): the last one's answer is the batch's, and the values
     /// before it are the mapper's to fold. One answered otherwise than now
@@ -627,11 +867,7 @@ impl<D: DataSource> Runner<D> {
 
     fn continue_answer(&mut self, previous: &PendingReq) {
         let effects = previous.admitted_effects();
-        for next in self
-            .pending
-            .iter_mut()
-            .filter(|n| n.target == previous.target)
-        {
+        self.pending.for_target_mut(previous.target, |next| {
             next.ask_again.refresh |= previous.ask_again.refresh;
             next.ask_again.untraced |= previous.ask_again.untraced;
             next.ask_again.context |=
@@ -642,9 +878,28 @@ impl<D: DataSource> Runner<D> {
             next.write = previous.write;
             next.reasks = previous.reasks;
             next.effects |= next.continuation.is_some() && effects;
-            next.replay_unsafe |= previous.replay_unsafe;
+            next.replay_unsafe |= previous.is_replay_unsafe();
+            next.faulted |= previous.faulted;
+        });
+    }
+}
+
+fn reply_summary(outcome: &Outcome, timing: Option<crate::CompletionTiming>) -> String {
+    let mut summary = outcome.summary();
+    if let Some(timing) = timing {
+        if timing.cached {
+            summary.push_str("; HTTP cache");
+        }
+        exact_num::push_text!(&mut summary, "; wall {} ms", timing.elapsed_ms);
+        if timing.delivery_wait_ms > 0 {
+            exact_num::push_text!(
+                &mut summary,
+                "; delivery wait {} ms",
+                timing.delivery_wait_ms
+            );
         }
     }
+    summary
 }
 
 /// A held data-code call's two halves, whichever comes first: the host's
@@ -662,6 +917,27 @@ impl Pending {
             Some(reply) => reply.send(outcome),
             None => s.outcome = Some(outcome),
         }
+    }
+
+    /// `work` run now, on this thread, so what it hands an implementation
+    /// arrives before anything the runner hands it later; the host's reply
+    /// takes its outcome.
+    pub(in crate::runner) fn run_now(work: crate::Dispatch) -> crate::Dispatch {
+        let crate::Dispatch::Run(crate::Work::Later(run)) = work else {
+            return work;
+        };
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Pending::default()));
+        let answered = slot.clone();
+        run(crate::Reply::new(move |outcome| {
+            Pending::complete(&answered, outcome)
+        }));
+        crate::Dispatch::Run(crate::Work::Later(Box::new(move |reply| {
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match s.outcome.take() {
+                Some(outcome) => reply.send(outcome),
+                None => s.reply = Some(reply),
+            }
+        })))
     }
 }
 

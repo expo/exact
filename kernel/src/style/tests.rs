@@ -73,7 +73,7 @@ fn env_lengths_parse_by_the_css_grammar_and_resolve_against_the_environment() {
     );
     for bad in [
         "env(safe-area-inset-middle)",
-        "env(keyboard-inset-height)",
+        "env(unknown-inset-height)",
         "calc(env(safe-area-inset-top) + 12)",
         "calc(12px+env(safe-area-inset-top))",
         "calc(12px +env(safe-area-inset-top))",
@@ -401,9 +401,6 @@ fn a_function_is_named_in_any_case() {
         "linear-gradient(Light-Dark(#000, #fff), red)"
     )
     .is_ok());
-    let path = crate::clip::ClipPath::parse("PATH('M0 0 L10 10')");
-    assert!(path.is_some());
-    assert_eq!(path, crate::clip::ClipPath::parse("path('M0 0 L10 10')"));
 }
 
 #[test]
@@ -664,7 +661,7 @@ fn segment_lengths_parse_resolve_and_refuse_by_name() {
             EnvRefusal::UnknownVariable,
         ),
         ("env(safe-area-inset-top 0 0)", EnvRefusal::UnknownVariable),
-        ("env(keyboard-inset-height)", EnvRefusal::UnknownVariable),
+        ("env(unknown-inset-height)", EnvRefusal::UnknownVariable),
         (
             "calc(env(viewport-segment-width 0) + 1px)",
             EnvRefusal::IndexCount,
@@ -1109,4 +1106,31 @@ fn native_visual_codecs_parse_and_round_trip_without_registration() {
 fn the_wire_refuses_a_ratio_that_would_round() {
     let mut writer = crate::wire::codec::Writer::new();
     writer.line_height(LineHeight::Number(22.0 / 17.0));
+}
+
+#[test]
+fn letter_spacing_takes_normal_as_no_added_space() {
+    // CSS Text 3 §7.2: `letter-spacing: normal | <length>`, where `normal`
+    // computes to zero and replaces any prior relative length.
+    for text in ["normal", " NORMAL\n"] {
+        let mut style = StyleProps::default();
+        style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text("0.1em".into()))
+            .unwrap();
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_some());
+        style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text(text.into()))
+            .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(
+            style.get(StyleId::LetterSpacing),
+            crate::RowValue::Number(0.0)
+        );
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_none());
+    }
+    for refused in ["norma", "normal 1px", "auto", "none"] {
+        let mut style = StyleProps::default();
+        assert!(style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text(refused.into()))
+            .is_err());
+    }
 }

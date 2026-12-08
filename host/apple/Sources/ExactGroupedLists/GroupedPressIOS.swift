@@ -7,6 +7,7 @@ extension GroupedCell {
 
     func restorePressPresentation() {
         ActivePresentation.restore(layer)
+        activeMotion = ActiveMotion()
     }
 
     /// Resolve the native state first, then replace only the authored properties.
@@ -19,7 +20,9 @@ extension GroupedCell {
             value.channels(dark: traits.userInterfaceStyle == .dark).map(TextEngine.color) ?? .clear
         } }
         configurationUpdateHandler = { cell, state in
-            let down = enabled && state.isHighlighted
+            // Paints the authored press only while a touch or `forcedPressed` holds the row: the spring cue is no
+            // press, and shows UIKit's own highlight (Contract `:active`)
+            let down = enabled && (cell.isHighlighted || (cell as? GroupedCell)?.forcedPressed == true)
             nativeUpdate?(cell, state)
             var ground = nativeUpdate == nil ? background.updated(for: state) : cell.backgroundConfiguration ?? .clear()
             var shown = content.updated(for: state)
@@ -39,9 +42,14 @@ extension GroupedCell {
             }
             // The row's background insets, which UIKit gave the cell's ground before this ran, on the ground it shows
             if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
-            (cell as? GroupedCell)?.ground = ground
+            cell.backgroundConfiguration = ground
             cell.contentConfiguration = shown
-            ActivePresentation.apply(style, to: cell.layer, down: down, origin: NodeView.resolveTransformOrigin(style, in: cell.bounds))
+            if let cell = cell as? GroupedCell {
+                ActivePresentation.apply(style, timing: style["press_timing"], to: cell.layer, down: down, motion: &cell.activeMotion,
+                                         origin: NodeView.resolveTransformOrigin(style, in: cell.bounds)) { [weak cell] _ in
+                    cell?.setNeedsUpdateConfiguration()
+                }
+            }
         }
         setNeedsUpdateConfiguration()
     }
@@ -77,8 +85,7 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             guard GroupedListView.pressIsCells(row, node), let cell = list.cell(node.id) as? UICollectionViewListCell else { return nil }
             if list.sidebar { return LiftTarget.backgroundShape(of: cell, insets: (cell as? GroupedCell)?.listInsets.background) }
-            // A plain list's row lifts with its ground across the side band, as UIKit's cell under the safe area does
-            return (cell as? GroupedCell)?.groundPath
+            return nil
         }
         #endif
         return nil
@@ -131,7 +138,8 @@ extension GroupedListView {
     func activeSignature(_ id: UInt32) -> BatchValue {
         let style = host.presenter.views[id]?.style ?? [:]
         let owns = pressInkBoundaries(id)
-        return .array((GroupedCell.activeRows + ["transform_origin"]).map { style[$0] ?? .null } + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
+        return .array((GroupedCell.activeRows + ["transform_origin", "press_timing"]).map { style[$0] ?? .null }
+            + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
     }
 
     func activePaint(_ cell: GroupedCell, _ id: UInt32, content: UIListContentConfiguration) {

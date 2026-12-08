@@ -62,7 +62,7 @@ mod visibility;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
 mod ground;
-pub(crate) use visibility::{accent_of, accent_scope, paints};
+pub(crate) use visibility::{accent_of, accent_scope, paints, tree_accent_scope};
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -77,7 +77,7 @@ pub use native::NativeKind;
 mod bleed;
 mod order;
 mod placed;
-mod presented;
+pub(crate) mod presented;
 mod shared;
 pub use shared::{SharedElement, SharedState};
 mod prose;
@@ -91,11 +91,11 @@ mod svg;
 pub(crate) mod tape;
 #[cfg(test)]
 pub(crate) use svg::fitted;
-pub(crate) use svg::paint_symbol;
+pub(crate) use svg::{paint_symbol, svg_text_cell_bounds, svg_text_hit};
 mod motion;
 pub(crate) mod symbol_effect;
 mod text_clip;
-mod text_decoration;
+pub(crate) mod text_decoration;
 mod text_shadow;
 mod text_stroke;
 mod tint;
@@ -218,31 +218,6 @@ impl BoxPaint {
             padding: [top, right, bottom, left],
         }
     }
-    fn geometry(&self, rect: Rect4) -> BoxGeometry {
-        let (x, y, w, h) = rect;
-        let widths = self.widths;
-        let pad = self.padding;
-        BoxGeometry {
-            inset: (pad[3] + widths[3], pad[0] + widths[0]),
-            bleed: [0.0; 4],
-            outer: Shape::elliptical(rect, self.outer_radii(w, h)).with_corners(self.corners),
-            content: (
-                x + widths[3] + pad[3],
-                y + widths[0] + pad[0],
-                self.content_width(w),
-                (h - widths[0] - widths[2] - pad[0] - pad[2]).max(0.0),
-            ),
-        }
-    }
-    /// The background colour: within its `background-clip` (LLP 1077 D6).
-    fn emit(&self, geometry: &BoxGeometry, mut emit: impl FnMut(Shape, [u8; 4])) {
-        let Some(shape) = self.background_shape(geometry) else {
-            return;
-        };
-        if self.background[3] > 0 && shape.rect.2 > 0.0 && shape.rect.3 > 0.0 {
-            emit(shape, self.background);
-        }
-    }
 }
 type ProjectiveHit = ([f32; 9], Rect4, Option<Rect4>, [[f32; 3]; 2]);
 
@@ -259,6 +234,12 @@ pub struct PaintedBox {
     pub(crate) baseline: Option<(f32, f32)>,
     /// The paragraph's layout origin in the same plane as its border box.
     pub(crate) text_origin: Option<(f32, f32)>,
+    /// A text field's editing (content) box in the same local plane as its
+    /// border box (`paint/field.rs`).
+    pub(crate) editing: Option<Rect4>,
+    /// Horizontal clip and editing bounds measured on the same geometry during
+    /// paint (`paint/grid.rs`), for keyboard-inset reveals.
+    pub(crate) editing_fit: Option<Box<grid::EditingFitX>>,
     /// The clip, `None` when unclipped.
     pub clip: Option<Rect4>,
     /// The scroll offset for a scroll container.
@@ -270,6 +251,8 @@ pub struct PaintedBox {
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
     /// outside any transparent (`opacity: 0`) subtree.
     pub(crate) visible: bool,
+    /// Whether this box or an ancestor painted inside a `mask-image` group.
+    pub(crate) masked: bool,
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
@@ -293,6 +276,7 @@ pub struct Painter {
     /// Module replies from a replaced kernel must not name its new allocations.
     pub(crate) native_session: u64,
     pub(crate) split: Option<crate::presenter::split::Split>,
+    pub(crate) unculled_geometry: bool,
     pub(crate) window_canvas: Option<ViewId>,
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
@@ -317,6 +301,7 @@ pub struct Painter {
     pub(crate) dates: Option<dates::Dates>,
     output: rotation::Output,
     backend: Box<dyn Backend>,
+    box_transform: bool,
     #[cfg(test)]
     pub(crate) rank_passes: usize,
     /// Retained until the kernel commits; scroll and damage paints reuse it.
@@ -334,7 +319,7 @@ pub struct Painter {
     pub(crate) overlays: BTreeMap<ViewId, Arc<Pixmap>>,
     pub(crate) top_surface: Option<TopSurface>,
     pub(crate) scrollbars: scrollbar::State,
-    viewport: (f32, f32),
+    pub(crate) viewport: (f32, f32),
     /// How far the window reaches past each edge of the viewport (`bleed.rs`).
     pub(crate) bands: [f32; 4],
     cpu_ms: Option<f64>,
@@ -359,7 +344,7 @@ pub struct Painter {
     /// `backgroundMaterial` names the schema lacks.
     materials: std::collections::BTreeSet<String>,
     notes: Vec<String>,
-    svg_warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
+    warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
     decoration_warning: bool,
     /// The root of the 3D island being painted flat (LLP 1077 D8).
     flatten: Option<ViewId>,
@@ -423,6 +408,7 @@ struct Walk<'a, 'b> {
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
     hit_space: Option<(Transform, Option<Rect4>)>,
+    field_clip: grid::FieldClip,
     in_drag_transform: bool,
     boxes: Vec<PaintedBox>,
     text: BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>,
@@ -486,9 +472,11 @@ impl Painter {
 
     /// A painter over a backend.
     pub fn new(text: Shared, scale: f32, backend: Box<dyn Backend>) -> Painter {
+        let box_transform = !cfg!(target_os = "android") && backend.name() != "canvas";
         Painter {
             native_session: native::new_session(),
             split: None,
+            unculled_geometry: false,
             window_canvas: None,
             gpu_canvases: Default::default(),
             media: Default::default(),
@@ -502,6 +490,7 @@ impl Painter {
             dark: false,
             dates: None,
             backend,
+            box_transform,
             output: Default::default(),
             #[cfg(test)]
             rank_passes: 0,
@@ -520,7 +509,7 @@ impl Painter {
             damage: Default::default(),
             materials: Default::default(),
             notes: Vec::new(),
-            svg_warned: Default::default(),
+            warned: Default::default(),
             decoration_warning: false,
             placements: BTreeMap::new(),
             composites: Default::default(),
@@ -688,6 +677,10 @@ impl Painter {
         replay: Option<&region::Replay<'_>>,
         target: FrameTarget,
     ) -> Result<Frame<Option<Arc<Pixmap>>>, String> {
+        debug_assert!(
+            scene.kernel.restated_is_empty(),
+            "viewport translate restates must be drained before paint"
+        );
         #[cfg(target_os = "macos")]
         let _trace = exact_ink::device::apple::Trace::new(c"paint walk");
         let started = std::time::Instant::now();
@@ -719,7 +712,7 @@ impl Painter {
         self.damage.next.clear();
         self.damage.unsupported = false;
         if self.paint_epoch != Some(scene.kernel.epoch()) {
-            self.svg_warned
+            self.warned
                 .retain(|key| scene.kernel.node_by_key(*key).is_some());
             self.markers.clear();
             self.refresh_ranks(scene.kernel);
@@ -739,6 +732,7 @@ impl Painter {
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
+            field_clip: None,
             in_drag_transform: false,
             boxes: Vec::with_capacity(self.boxes_hint),
             text: BTreeMap::new(),
@@ -775,14 +769,16 @@ impl Painter {
         self.flush_fixed(&mut walk);
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
-        self.paint_alert(&mut walk);
-        self.finish_native_passes(&mut walk);
+        let top = self.top_layer_split(scene.menu.as_ref());
+        self.paint_alerts(&mut walk, top, false);
         self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
-        self.rows_end();
         if let Some(menu) = &scene.menu {
             self.menu(menu);
         }
         self.paint_top_surface(viewport);
+        self.paint_alerts(&mut walk, top, true);
+        self.finish_native_passes(&mut walk);
+        self.rows_end();
         if let Some((px, py)) = scene.pointer {
             self.backend.pointer(px, py);
         }
@@ -934,21 +930,18 @@ impl Painter {
             || !p.colors.is_empty()
             // A reach paints past the box, where damage does not look (LLP 1123 D13, D14)
             || p.claimed();
-        let origin = node.style.transform_origin.resolve(w, h);
+        let (basis, origin) = p.reference_box(&node, rect);
         let (hit_parent, hit_clip) = walk.hit_space.unwrap_or((ts, clip_rect));
         let mut hit_p = p;
         hit_p.press_translate = [0.; 4];
-        let (layer, ts, hit_ts, prev_drag) = self.enter_box_layer(
-            walk,
-            node.key,
-            &p,
-            &hit_p,
-            (x, y, w, h),
-            origin,
-            ts,
-            hit_parent,
-            flat,
+        let (layer, ts, hit_ts, prev_drag, singular) = self.enter_box_layer(
+            walk, node.key, &p, &hit_p, basis, origin, ts, hit_parent, flat,
         );
+        let hit_clip = if singular {
+            Some((0., 0., 0., 0.))
+        } else {
+            hit_clip
+        };
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
@@ -957,13 +950,17 @@ impl Painter {
         let hit_start = walk.boxes.len();
         walk.boxes.push(PaintedBox {
             baseline: None,
-            text_origin: (node.node_type == NodeType::Text)
-                .then(|| grid::paint_origin((node.frame.x, node.frame.y), offset)),
+            text_origin: None,
+            editing: None,
+            editing_fit: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id,
-            pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
+            pointer_hit: !singular
+                && pointer_events != exact_kernel::PointerEvents::None
+                && visible,
             visible,
+            masked: false,
             projective: None,
             affine: Some((
                 if walk.in_drag_transform { hit_ts } else { ts },
@@ -987,13 +984,12 @@ impl Painter {
                 })
             }),
             unpress: (p.press != 1.).then(|| {
-                let rect = (x, y, w, h);
                 let mut base = hit_p;
                 base.press = 1.;
                 base.press_translate = [0.; 4];
                 Box::new(
-                    space::inverse_affine(hit_p.transform(rect, origin))
-                        .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
+                    space::inverse_affine(hit_p.transform(basis, origin))
+                        .map(|inverse| inverse.pre_concat(base.transform(basis, origin)))
                         .unwrap_or_default(),
                 )
             }),
@@ -1014,8 +1010,8 @@ impl Painter {
         } else {
             p.opacity.clamp(0.0, 1.0)
         };
-        // A transparent subtree still records hit geometry.
-        let drawn = (opacity <= 0.0).then(|| {
+        // A transparent or singular subtree still records `frame()` geometry without drawing.
+        let drawn = (opacity <= 0.0 || singular).then(|| {
             self.replace_picture_backend(walk.scene.kernel, Box::new(layer::Unpainted::<false>))
         });
         if drawn.is_none() && opacity < 1.0 {
@@ -1031,13 +1027,13 @@ impl Painter {
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
         let css = match walk.take_sampled_clip(id) {
-            Some(Some(moving)) => std::borrow::Cow::Owned(moving),
+            Some(Some(moving)) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             Some(None) => node.style.rare.clip_path.resolved(sw, sh),
             None => shape::shown_clip(walk.scene, &node, sw, sh),
         };
         let clip_ts = ts.pre_translate(sx, sy);
-        // A clip that draws no area clips the whole box (CSS Masking 1 §5)
-        let hidden = css.draws_nothing();
+        // A clip that draws no area clips the whole box (CSS Masking 1 §5); anchor probes still walk it.
+        let hidden = !self.unculled_geometry && css.draws_nothing();
         let path_clip = !hidden && css.has_path() && self.backend.push_css_clip(&css, clip_ts);
         let pushed_block = walk.fixed.push_block(
             walk.scene.kernel,
@@ -1046,7 +1042,9 @@ impl Painter {
             offset,
             clip_rect,
             walk.hit_space,
+            walk.field_clip,
         );
+        let bars_start = self.scrollbars.bars.len();
         if hidden {
             self.unpainted(walk, &node);
         } else {
@@ -1068,19 +1066,12 @@ impl Painter {
             self.backend.pop_clip();
         }
         if let Some(mask) = &mask {
+            walk.boxes[hit_start..]
+                .iter_mut()
+                .for_each(|b| b.masked = true);
             self.backend.pop_mask(&Shape::rect(rect), mask, ts);
         }
-        match drawn {
-            Some(picture) => {
-                // Nothing of a transparent subtree shows, though it is hit
-                walk.boxes[hit_start..]
-                    .iter_mut()
-                    .for_each(|b| b.visible = false);
-                drop(self.restore_picture_backend(walk.scene.kernel, picture))
-            }
-            None if opacity < 1.0 => self.backend.pop_opacity(),
-            None => {}
-        }
+        self.finish_box_draw(walk, drawn, opacity, singular, hit_start, bars_start);
         self.layer_close(layer);
         walk.in_drag_transform = prev_drag;
         walk.sampled_filter = None;
@@ -1106,8 +1097,9 @@ impl Painter {
         );
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
+            .field_sheet(node, self.dark)
             .presented(&shown.colors)
-            .states(node, shown, self.dark)
+            .states_in(walk, node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
         if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
             paint.background = color;
@@ -1138,7 +1130,7 @@ impl Painter {
                 false => [0.0; 4],
             };
             self.row_box_reach(&paint.shadows, surface.outer.rect, geometry.outer.rect, ts);
-            paint.paint(self.backend.as_mut(), &surface, ts);
+            paint.paint_field(node, self.backend.as_mut(), &surface, ts);
             let kernel = walk.scene.kernel;
             self.extension_strip(
                 kernel,
@@ -1166,13 +1158,22 @@ impl Painter {
                 feedback,
             );
             let focused = walk.scene.focus == Some(node.id);
-            self.pressable(node, &surface.outer, focused, ts);
+            self.pressable(walk.scene.kernel, node, &surface.outer, focused, shown, ts);
         }
-        let outer = geometry.outer;
-        let content = geometry.content;
+        let (outer, content) = (geometry.outer, geometry.content);
         // Clipped by this box when its overflow is not visible: its children,
         // and a text's own lines (CSS Overflow 3 §3).
         let (ox, oy) = effective_overflow(node);
+        // `clip` clips without being a scroll container (CSS Overflow 3 §3).
+        let scrolls = !matches!(ox, Overflow::Visible | Overflow::Clip)
+            || !matches!(oy, Overflow::Visible | Overflow::Clip);
+        let (sx, sy) = if scrolls {
+            let scroll = walk.scene.scroll.get(&node.id).copied().unwrap_or_default();
+            grid::scroll_offset(scroll, self.grid())
+        } else {
+            (0.0, 0.0)
+        };
+        let child_offset = (offset.0 + sx, offset.1 + sy);
         // A claimed scroller's scrollport reaches with it; its decoration keeps its box (LLP 1123 D13)
         let port = Shape {
             rect: shown.port_reached(surface.outer.rect),
@@ -1188,20 +1189,17 @@ impl Painter {
                 self.record_boxless_audio(node);
             }
             NodeType::Text => {
-                if let Some(clip) = &clip {
-                    self.backend.push_clip(clip, ts);
-                }
-                let clips = (clip.as_ref().map(|c| c.rect), clip_rect);
+                let origin = grid::paint_origin((node.frame.x, node.frame.y), child_offset);
+                walk.boxes[owner].text_origin = Some(origin);
                 let placement = fragments::TextPlacement {
                     rect,
-                    origin: walk.boxes[owner].text_origin.unwrap(),
+                    origin,
+                    scroll: (sx as f32, sy as f32),
                     transform: ts,
                 };
+                let clips = (clip.as_ref(), clip_rect);
                 let baseline = self.text_node(walk, node, &paint, &geometry, placement, clips);
                 walk.boxes[owner].baseline = baseline;
-                if clip.is_some() {
-                    self.backend.pop_clip();
-                }
             }
             NodeType::NativeView if !paints_self => self.held_module(walk.scene.kernel, node),
             // The rest is this element's own paint (its picture, field, or control).
@@ -1262,14 +1260,29 @@ impl Painter {
             // Its container, then its text and caret, or the shell's own
             // field in their place (`field.rs`).
             NodeType::TextInput => {
-                self.text_input(walk, node, rect, surface.outer.rect, content, &outer, ts)
+                let editing = self.field_content_rect(node, &paint, offset);
+                walk.boxes[owner].editing = Some(editing);
+                walk.boxes[owner].editing_fit = Some(Box::new(
+                    self.field_editing_fit(walk, node, &paint, offset, ts),
+                ));
+                self.text_input(
+                    walk,
+                    node,
+                    rect,
+                    surface.outer.rect,
+                    content,
+                    editing,
+                    &outer,
+                    ts,
+                );
             }
             NodeType::Svg => self.svg(walk, node, paint.content_shape(&geometry), ts),
             // @ref LLP 1042.001 D5 — the poster under the picture, until
             // its source's first frame.
             NodeType::Video => {
                 let edge = geometry.content_edge();
-                if !self.media.framed.contains(&node.key) {
+                if !self.poster_hidden(node) {
+                    self.row_image(node.id, walk.scene.images.get(&node.id));
                     self.picture(walk, node, content, edge, ts);
                 }
                 self.native(walk, node, &edge, ts)
@@ -1282,8 +1295,9 @@ impl Painter {
                     control::select_label(walk.scene.kernel, node, walk.scene.chosen.get(&node.id));
                 let focused = walk.scene.focus == Some(node.id);
                 let label = label.as_deref().unwrap_or("");
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, label, true)
+                    .field_control(walk, node, content, field, focused, ts, label, true)
                     .unwrap_or(cover);
             }
             // @ref LLP 1069.001 D7 — a date control is a field showing its
@@ -1297,8 +1311,9 @@ impl Painter {
                 let chosen = walk.scene.chosen.get(&node.id);
                 let shown = control::date_text(node, chosen, self.dates.as_ref());
                 let focused = walk.scene.focus == Some(node.id);
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, &shown, false)
+                    .field_control(walk, node, content, field, focused, ts, &shown, false)
                     .unwrap_or(cover);
             }
             NodeType::Control if node.props.str(PropId::Type) == Some("range") => {
@@ -1348,29 +1363,31 @@ impl Painter {
                 None => own,
             });
         }
-        // `clip` clips without being a scroll container (CSS Overflow 3 §3).
-        let scrolls = !matches!(ox, Overflow::Visible | Overflow::Clip)
-            || !matches!(oy, Overflow::Visible | Overflow::Clip);
-        let child_offset = if scrolls {
-            let grid = self.grid();
-            walk.scroll_grids.push((node.id, grid));
-            let scroll = walk.scene.scroll.get(&node.id).copied().unwrap_or_default();
-            let (sx, sy) = grid::scroll_offset(scroll, grid);
-            (offset.0 + sx, offset.1 + sy)
-        } else {
-            offset
-        };
+        if scrolls {
+            walk.scroll_grids.push((node.id, self.grid()));
+        }
         if paints_self {
             self.alert_title(walk, node, ts, child_offset);
         }
-        let pushed_cb =
-            walk.fixed
-                .enter_children(node, clips, ts, child_offset, child_rect, walk.hit_space);
+        let prev_field_clip = walk.field_clip;
+        let child_field_clip =
+            self.child_field_clip(walk, node, paint.widths, shown, ox, offset, ts);
+        let pushed_cb = walk.fixed.enter_children(
+            node,
+            clips,
+            ts,
+            child_offset,
+            child_rect,
+            walk.hit_space,
+            child_field_clip,
+        );
+        walk.field_clip = child_field_clip;
         let child_start = walk.boxes.len();
         self.children(walk, node, ts, child_offset, child_rect);
         if pushed_cb {
             self.flush_fixed(walk);
         }
+        walk.field_clip = prev_field_clip;
         if clips {
             walk.fixed.pop_clip();
         }
@@ -1441,21 +1458,9 @@ pub fn text_spec(s: &StyleProps, text: &str) -> Spec {
 
 pub use field::effective_overflow;
 
-/// A scroll container's content extent: the kernel's scrollable overflow,
-/// floored with its children's extent plus the end padding (Taffy's block
-/// containers do not always count it), never less than the box itself. A
-/// child in a block of its own (a popover's, the viewport) is elsewhere.
+/// A scroll container's content extent in padding-box coordinates.
 pub fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
-    space::content_size_with(
-        node,
-        kernel,
-        &|id| {
-            kernel
-                .node(id)
-                .map_or(Presented::IDENTITY, |n| Presented::from_style(n.style))
-        },
-        &Default::default(),
-    )
+    space::content_size_for(node, kernel, !cfg!(target_os = "android"))
 }
 
 /// A kernel color's channels.

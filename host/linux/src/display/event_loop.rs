@@ -231,6 +231,12 @@ pub(crate) fn run<D: DataSource>(
                 return 1;
             }
         }
+        // The frames follow the tree before the loop waits: after everything
+        // that can commit (input, timers, hatches, frame tasks, a reload, the
+        // paint), on every turn, the first included. What a frame told may
+        // commit; the wait below is then cut short to paint it.
+        #[cfg(target_os = "linux")]
+        p.web_turn(true);
         if p.module_pending() {
             p.first_pixel();
         }
@@ -279,6 +285,10 @@ pub(crate) fn run<D: DataSource>(
         fds.push(p.executor_fd());
         fds.push(p.image_fd());
         fds.push(p.surface_wake_fd());
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = p.web_wake_fd() {
+            fds.push(fd);
+        }
         if let Some(fd) = p.content_region_fd() {
             fds.push(fd);
         }
@@ -311,6 +321,9 @@ pub(crate) fn run<D: DataSource>(
                         );
                         #[cfg(not(target_os = "linux"))]
                         let at = wall();
+                        presented(&mut p, frame.picture, at, events, &mut first_pixel);
+                        // Read after the runner heard the present, so work the
+                        // present starts (a task on `page.presented`) holds TTI.
                         #[cfg(target_os = "linux")]
                         if !marks.done() {
                             if let Some(at) = display.last_flip() {
@@ -322,7 +335,6 @@ pub(crate) fn run<D: DataSource>(
                                 );
                             }
                         }
-                        presented(&mut p, frame.picture, at, events, &mut first_pixel);
                         if let Some(sample) = frame.sample {
                             if let Some(line) = frames.flipped(sample, display.sequence(), at) {
                                 p.host_mut().log(line);
@@ -533,3 +545,6 @@ mod attach_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "event_loop/ahead_tests.rs"]
 mod ahead_tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "event_loop/web_tests.rs"]
+mod web_tests;

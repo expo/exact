@@ -402,7 +402,7 @@ compile complete examples, parse authored tests, and check local links.
 | `fn name(arg: T): U = expr` | File | Effect-free, nonrecursive expression function |
 | `style Name` | File | Literal style attributes |
 | `keyframes Name` | File | Constant animation frames |
-| `font "Family" = "path.ttf"` | File | Bundled family; block form supports faces |
+| `font "Family" = "path.ttf"` | File | Bundled family from a TTF, OTF or WOFF2 file; block form supports faces |
 | `routes nav` | Root file | Route table and implicit router state |
 | `component Name` | File | Root (first component) or reusable child |
 | `test "description"` | Test file, normally | Agent interaction steps; not a plan assertion block |
@@ -521,6 +521,10 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   target names the site alone. Arguments count from 1. A binding already names
   its site and row, so it adds only the bound. An inlined child derive or `fn`
   names its reader; the pc is local to that code body, not a source location.
+  On the JS target, a trap refusal or trap poisoning also names the first four
+  distinct actions entered in the commit. The journal line appears in a
+  development build's browser console, as do the first poisoning and the onset
+  of a binding trap. Release builds record these lines in the journal.
 - A state's initializer runs before any resource answers and before any derive:
   it reads props, injects and the states declared above it, nothing else
   (`type-initializer-scope`). Derive a value from a resource instead, or keep
@@ -555,8 +559,9 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   not an integer prints `""`, so round first. `x.toFixed(2)` is the web's
   `x.toFixed(2)`, for a measured number (`km.toFixed(1)`): it rounds the
   binary value too (`(1.005).toFixed(2)` is `"1.00"`) and sums of dollars drift
-  (`0.1 + 0.2`), which is why money is counted in cents. Both take the digits as a whole-number literal (`toFixed` 0–100,
-  `formatDecimal` 0–20), never a variable, and print `""` for `NaN` or
+  (`0.1 + 0.2`), which is why money is counted in cents. `formatDecimal` takes `digits` as
+  a whole-number literal (0–20); `toFixed` takes a literal or computed whole number (0–100;
+  an out-of-range computed count prints `""`, `-0` is `0`), and both print `""` for `NaN` or
   `Infinity` (JavaScript's `toFixed` prints `"NaN"`).
 
 ```contract
@@ -653,8 +658,8 @@ An action can assign only its own writable state/mutation slots, never a prop,
 derive, resource value, or arbitrary record field. Replace a record with a copied
 record. `send` targets a mutation owned by that component.
 
-Permitted statements: assignment, `let`, `send`, `refresh`, known host command,
-a call of an action, `if`/`else` (`else if c` is `else` around one nested `if`),
+Permitted statements include assignment, `let`, `send`, `refresh`, `forget`, known
+host commands, action calls, `if`/`else` (`else if c` is `else` around one nested `if`),
 and option `match`. No loops: compute the list or value with `map`, `filter` or
 `sum` and assign it once. No `return`: a value to compute is a `fn` or a derive.
 The compiler
@@ -710,7 +715,8 @@ refused. Avoid unnecessary state that can be calculated from existing values.
 
 Use `state conversation = "" persist window` for a selection that belongs to
 one window. The browser keeps it in `sessionStorage`. Reloading the tab restores
-it. An independent tab or a link with `target="_blank"` starts fresh. A named
+it. Two frames of the app in one tab share it, and each shows the other's changes.
+An independent tab or a link with `target="_blank"` starts fresh. A named
 window with an opener initially receives a copy and then keeps its own values.
 AppKit and UIKit restore the values when the system restores the window or scene.
 
@@ -738,10 +744,22 @@ component App
 - Before the first frame the store is read: a kept value of the state's type
   replaces the initializer's. A missing one keeps the initializer's, and so does
   one of another shape (the state's type changed since), which `logs` names
-  (`persisted state units: the stored value does not fit string: …`).
+  (`persisted state units: the stored value does not fit string: …`). When
+  another open tab or window, running a release whose type differs, later
+  stores such a value, this one keeps its own value and stores nothing until a
+  commit changes the state.
+- A state with no stored value at launch stays unstored until a commit that
+  stands leaves it at another value within the limit, so a later release's new
+  initializer reaches a person who never changed it. From then on every
+  standing value is saved, a return to the initial value included (LLP 1018 D2).
 - After a commit changes the state, a value within the limit is saved to the page's
   `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
-  data directory on Linux. Renaming the state forgets what was kept.
+  data directory on Linux, Windows and Android. Renaming the state forgets what was kept.
+- `forget units` in an action removes the stored choice and restores the
+  state's initial value in that commit, on every GUI host (LLP 1018 D2). Other open
+  tabs or windows restore their own initial values when they see the key's
+  removal, without writing them back. The terminal keeps no persisted state and
+  refuses `forget` (`lower-forget-host`).
 - A release JS web build uses `exact.app/<app-id>/state.<name>`, or
   `exact.app/<app-id>/state.#window.<name>` in `sessionStorage` for `persist window`.
   `setScheme` saves the colour scheme under `exact.app/<app-id>/state.#scheme`, and
@@ -845,6 +863,8 @@ To choose between actions, pass one action that makes the choice in its body.
 A conditional supplied as an action prop or inject, including through a derive,
 is refused at the argument or provider binding.
 A child derive that aliases an action name or captured call can supply either binding.
+A derive of the root whose value is an action (`derive x = bump` or `derive x = b(1)`)
+is refused at its line (`type-action-held`).
 
 Value props and injects replace value reads only: beside `min: number`,
 `min(4, 9)` still calls the function, in views and actions alike.
@@ -935,7 +955,15 @@ state or resource it reads, never an identifying value.
 An answer that must never reach the device's storage (a one-time code, a message
 shown once) ends its line with `transient`: `resource code = otp(request) as shape
 Code transient`. It is never kept, a launch starts from its placeholder, and an
-answer an earlier build kept is forgotten at the next launch. An app with a Health,
+answer an earlier build kept is forgotten at the next launch. A stream's answer
+describes this launch's connection: once the host holds a resource's stream (its
+source answered with a `fetch` that has `exactStream`), none of its answers is
+kept unless the resource ends with `keep`, and the answer kept for it before is
+forgotten, so the next launch starts from its placeholder. The runner learns
+that a resource streams only when its source asks for the stream, so an answer
+kept before then (a one-shot answer, or an earlier build's) can show at a launch
+until that moment. Give a status that starts work at launch an initial value
+that starts none, as `else empty(status="connecting")`. An app with a Health,
 contacts, calendar or photo-library grant keeps only the answers of resources marked
 `keep`, the same last clause: `resource summary = readSummary() as shape Summary
 keep`. The mark says the answer, and its identifying arguments, hold no data from
@@ -943,7 +971,9 @@ those stores; a resource read from a native module cannot take it. In such an ap
 the boot forgets every other kept answer, and one kept before the mark was added,
 and `logs` names each resource whose kept answer the first frame shows. Where a
 marked resource's ask calls native code, nothing is kept for it and `logs` says
-`not kept` once, naming it. Without such a grant, `keep` changes nothing.
+`not kept` once, naming it. Without such a grant, `keep` lets a stream's answers
+be kept as another resource's are, and keeps an `exactSurface` reader's record; it
+changes nothing for other resources.
 Keep a first screen's resources small and move their bulk into a resource the first
 frame does not need. A write the resource does not hear about (a file or database save from
 a mutation without `refreshes saved`, not a `store` write it reads) leaves that
@@ -1071,8 +1101,8 @@ component App
 ```
 
 - The destination is the first element with that `id` in declaration order in
-  the app root. It must be a plain box (`box`, `view`, `column`, `row`, `main`,
-  `section`, `article`, `aside`, `nav` or `footer` with no `role`,
+  the app root. It must be a plain box (`box`, `view`, `column`, `row`, `spacer`,
+  `main`, `section`, `article`, `aside`, `nav` or `footer` with no `role`,
   `navigationKey` or `popover`) that its parent lays out. A list's row, a
   table's part, a route's header item, a button's face, a dialog or a route
   can't receive content or move; the compiler refuses what it can prove.
@@ -1458,7 +1488,7 @@ Choose the mechanism from its lifetime:
 | "Loading" for a new question, not for a refresh | `not current(resourceName)`: false while it shows its placeholder, an answer to other call arguments, or a value kept across `when`'s idleness; a refresh of the same arguments leaves it true |
 | Resource request failed without an answer | `failed(resourceOrMutationName)` |
 | Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a nonempty domain `reason` when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` the thrown error's string `reason` (such as an `OAuthError` or Snapback refusal code), else `""` |
-| Initial resource fallback | `else empty(field=constant)`, or `else source(values)` answered once at build |
+| Initial resource fallback | `else empty(field=constant)`, or `else source(values)`. A pure source answers once at build. A source that draws entropy or reads a device fact answers synchronously once ready. |
 
 A timer's step that reloads a resource runs the data module before the next frame, and
 the frame waits for it: a module that rebuilds every row each second drops a frame of a
@@ -1612,12 +1642,15 @@ newest-wins, for a reply that must be droppable, such as a sign-in.
 answers synchronously (without a request) has landed, so its resources are asked
 in the sending commit. A send still in flight does not ask them; what it writes
 shows before its reply only through the data module's `overlay`, if it exports
-one (below). `then` is parameterless, runs once at the host's next clock advance
-as a new commit (under the driver, an input's own answer's `then` before the
-input's reply), reads the latest answer, does not run for a failure that brought
-no answer, and cannot send its own mutation; to repeat, use a task (see
-"Repeating while a condition holds"). Do not mistake the scheduling boundary for
-a general async workflow or a per-reply event log.
+one (below). `then` runs in its own commit at the host's next clock advance.
+Under the driver, a `then` an input arms runs before the input's reply.
+A handler with one parameter receives the last admitted reply before it runs,
+even if the slot has since changed. The mutation's answer type supplies the
+parameter's type if you omit its annotation. With `queue`, each reply reaches
+its own handler run in send order.
+A parameterless handler reads the slot. A failure without an answer runs no
+`then`. A `then` cannot send its own mutation. To repeat while a condition
+holds, use a task.
 
 A long poll (`/changes?since=…&wait=…`) is a stream too: add
 `exactLongPoll: { cursor: 'since', from: 'seq' }` beside `exactStream`, and the
@@ -1675,7 +1708,9 @@ A large response needs a parse that yields. On native hosts each turn of an
 answer has 100 ms of its own (CPU) time by default: from its call, or from the `fetch` or
 storage step it awaited, until it next awaits one. A turn over that is refused;
 a resource keeps its value and is asked again twice before it fails, so a parse
-that passes its tests on a 300 KB thread fails on a 1 MB one. For an indivisible
+that passes its tests on a 300 KB thread fails on a 1 MB one. An answer that has
+written the store fails at once, since asking it again would repeat the write.
+For an indivisible
 call such as signing, `app.ts` can set one source’s budget with
 `export const turnBudgets = { signOrder: 400 }` (100 to 1000 ms).
 `await scheduler.yield()` (the web's [Prioritized Task
@@ -1701,6 +1736,9 @@ The function that yields is `async`, and so is every caller that awaits it.
 On the web the page has no such budget, and a yield lets it paint mid-parse.
 
 ### A TypeScript package for the data module
+
+Use [`typescript.sources`](recipes/app-json.md#import-from-outside-the-app) in
+`app.json` to import types or values from a directory outside the app.
 
 Source capture skips dot directories at every depth in the app and in
 `typescript.sources` mounts, including `backend/.elixir_ls/` and `server/.venv/`.
@@ -1891,6 +1929,7 @@ A mixed app imports `TypeScriptSources` and `TypeScriptAnswer` from
 Run `bun exact.mjs contract build app.contract` to generate and check that narrowed
 declaration. Standalone `contract types` has no Rust roster; `Sources` always
 describes the complete seam. See [the provider types](reference.md#generate-typescript-data-source-types).
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 A shape has no exported name in the `.d.ts`: name one by its source,
 `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`;
 an optional answer is `… | null`, so `NonNullable<Result<'find'>>`).
@@ -1943,7 +1982,17 @@ on a development build's `local-network` line (LLP 1133.036 D5) is another thing
 A token, a password or a key the module keeps is a secret, not a file: grant
 `secret.keep <name>` (one line per name, `secret.keep signal.token`) and use
 `store.set(name, value)`, `store.get(name)` (a string, or `null`) and
-`store.forget(name)` in an answer (LLP 1018). It is the Keychain on Apple; on the
+`store.forget(name)` in an answer (LLP 1018). A write the answer makes after an
+`await` stands, as a `localStorage` write does: every host keeps it whether
+the answer rejects, answers outside its shape or the commit that asked is
+refused, and the resources that read the name are asked again, a
+failed one too. On native hosts the code after an `await` of an already settled
+promise runs before the commit that asked ends; if that code reads a name the
+commit wrote before the `await`, a refusal of the commit undoes all of that
+turn's writes past that `await`.
+A write before the answer's first `await` goes with the commit
+that asked: it stands when the answer fails its resource, a failed reader of the
+name stays failed, and a refusal of that commit undoes it. It is the Keychain on Apple; on the
 web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,
@@ -1952,6 +2001,8 @@ When an Apple host cannot read a secret the session does not already hold (the i
 Keychain before the device's first unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
 or `false`. They read the secret again after the device unlocks, and a `store.set` of
 the name replaces the unreadable state.
+
+A `store.set` or `store.forget` that changes a secret asks again only resources whose asks read that written secret name (`store.get`, `store.has`, `store.locked`) — never the writer's own answer, and never resources that only drew randomness or read files, SQLite, native calls, watched topics, or device facts (`exactHost()`, `exactProcess()`, `native.available`, `authCallback()`), though a separately linked Rust module across `logic/abi` or an unasked plan/page reader stays conservative until its read names are recorded. A synchronous write during an action leaves a failed reader's failure standing until its arguments change, `refresh`, or a reply writes that secret. On a native host, a write during an action or reply lets go those stale readers' requests in flight, whereas a write from a let-go request's kept continuation lets an ordinary in-flight request land before asking its reader again. For a plain secret, `store.set` of the value already kept asks nothing; writing a locked presence secret always advances the revision because the store does not hold its bytes. Keep in the store what answers share, such as a session token, write it only when it changes, and keep an answer's own cache in a file, a database, or its own `secret.keep` name.
 
 **Web refresh and session tokens belong in an HttpOnly, Secure cookie set by the
 app's server, which the page never reads.** Follow [web sign-in tokens and
@@ -2007,7 +2058,16 @@ assigns it (or writes under a condition on the date), gets no first-frame value,
 its placeholder until the module answers with the launch's date, so a task waiting
 on `lib.loaded` never adopts an answer stamped at 1970. Don't pass the clock into a
 source whose answer doesn't depend on it, or its first frame waits for the module:
-format times in Contract (`formatTime(at, time.utcOffset, "short")`). A `send` an action makes before the module loads (a
+format times in Contract (`formatTime(at, time.utcOffset, "short")`). A package
+source (one an `exact.json` declares, such as `getBattery()`) answers for the
+device, so the bake compiles no first-frame value for it, for a resource whose
+argument, `when` gate or `for` list is made from it (directly, or through a
+derive, another resource or a state that its initial value, an action, a task or
+a mutation sets from it or under a condition on it), or for a resource under an
+`if`, `match` or `for` it decides: each shows its placeholder until it answers on
+the device. On Linux, Windows and Android, a source whose package that host does
+not implement answers from its `substitute` at launch instead. A `send` an action
+makes before the module loads (a
 document opened at launch) waits for it, `pending` meanwhile (`logs`: `send <name>:
 waits until the data source is ready`). Live requests run after that under host scheduling. Do not assume a secret store, disk database,
 or authenticated network session is available while baking. See
@@ -2297,15 +2357,24 @@ callback. Register that URL with the backend. Apple uses
 [`ASWebAuthenticationSession.Callback.https`](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:));
 it requires iOS 17.4 or macOS 14.4. Android uses an
 [Auth Tab](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab)
-when the selected browser supports it, otherwise a browser returning through
-a verified App Link on exactly `/auth/return`. HTTP loopback remains unavailable
+when Exact can target a supporting browser before launch (the default or sole
+available browser), otherwise a browser returning through a verified App Link on
+exactly `/auth/return` (a browser chooser included). HTTP loopback remains unavailable
 on Android.
 
 Serve the domain associations over HTTPS at the origin root, without redirects:
 
 - `/.well-known/apple-app-site-association` needs
-  `{"webcredentials":{"apps":["TEAM.com.example.app"]}}`. `TEAM` is the signing
-  team and `com.example.app` the bundle id. The bake derives the matching
+  `{"webcredentials":{"apps":["PREFIX.com.example.app"]}}` listing each build's
+  signed application identifier (`application-identifier` on iOS,
+  `com.apple.application-identifier` on macOS): `<App ID prefix>.<bundle id>`
+  for signed device and macOS builds (the provisioning profile's App ID prefix,
+  usually `host.ios.team`) and `SIMULATORX.<bundle id>` for iOS simulator
+  builds, even when `host.ios.team` is set. The generated file below lists only
+  `<host.ios.team>.<base bundle id>`, so add `SIMULATORX.<bundle id>` for iOS
+  simulators, use the profile's prefix when it differs from `host.ios.team`,
+  and list a variant's signed application identifier on any domain intended to
+  support that variant. The bake derives the matching
   `webcredentials:app.example` entitlement from the callback grant. On macOS,
   signing it requires a provisioning profile that allows Associated Domains.
   A development build without one reports the missing association; a release
@@ -2338,9 +2407,23 @@ Grant the deployed site's exact `auth.callback https://app.example/.exact/auth/c
 and register it with the provider. A loopback development page grants its own
 callback automatically; deployment has no such exception.
 
+Where a provider already has another redirect URI registered, set
+`host.web.authCallback` in `app.json` to its path, for example `"/oauth/callback"`:
+`authCallback()` on the web is then `https://app.example/oauth/callback`, the JS web
+build writes the page there, and the grant names that URL. The path takes no file
+extension and lies outside `/assets`, `/deck`, `/.exact`, `/__dev` and `/__exact`; the
+build refuses one an app route matches or lies under, since the page would hide the
+route, and one at or under a file the build writes. The wasm target and a site with a
+`host.web.base` keep `/.exact/auth/callback`. Natively the path stays in the browser,
+as `/.exact/auth/callback` does: no App Link, associated domain or association file
+claims it, so give a native callback a path of its own.
+
 Serve the generated `dist/.exact/auth/callback` at `/.exact/auth/callback`,
 without a router fallback or trailing-slash redirect, and its script at
-`/.exact/auth/callback.js`. Include the hidden `.exact/` directory in the upload.
+`/.exact/auth/callback.js`; with `host.web.authCallback`, the file at that path
+and the script beside it with `.js` appended. `exact serve` and the render server
+read the path from `routes.json` `authCallback`, which the build writes only for
+a path of the app's own. Include the hidden `.exact/` directory in the upload.
 With Wrangler or another static-assets uploader, verify that both URLs return
 the generated files after deploying; if the uploader omits them, serve them
 explicitly from the Worker. Keep the callback's `Cache-Control: no-store` and
@@ -2513,9 +2596,9 @@ out (LLP 1157).
   first's answers, without running them. Give each launch a new seed: `agent
   macos --seed 7 …`. The tests of one file launch at the file's seed too, on
   every host: give each test that writes its own `seed` line, first in the test.
-- **Hosts.** The web, macOS, iOS, Linux and Windows. A worker-placed source
-  and any other host have no socket to send on. There, and for a read that
-  need not be live, use Convex's HTTP client under `net.fetch`: `new
+- **Hosts.** The web, macOS, iOS, Android, Linux and Windows. A worker-placed
+  source and any other host have no socket to send on. There, and for a read
+  that need not be live, use Convex's HTTP client under `net.fetch`: `new
   ConvexHttpClient(CONVEX, { logger: false })` from `convex/browser` (`{ logger:
   false }` avoids its default logger drawing ambient `Math.random()`, which
   excludes the resource from launch bake and SSR caching), then
@@ -2524,9 +2607,9 @@ out (LLP 1157).
 #### Convex Auth
 
 With Convex Auth (`@convex-dev/auth`) the deployment runs the OAuth flow, and
-the client calls three of its mutations: one that starts a sign-in (`{
-redirectTo }` to `{ redirect, state }`), one that completes it (`{ code, state
-}` to tokens) and `refreshSession` (`{ refreshToken }` to tokens). Its React
+the client calls its mutations: one that starts a sign-in (`{ redirectTo }` to
+`{ redirect, state }`), one that completes it (`{ code, state }` to tokens),
+`refreshSession` (`{ refreshToken }` to tokens) and `signOut` (`{ refreshToken }`). Its React
 hooks and browser session manager do not run in a data module. Call the
 mutations with `cx.mutation`, open `redirect` with `openAuthSession` (it and
 `authCallback` are declared for every app in `app.contract.d.ts`), keep the
@@ -2540,7 +2623,7 @@ cookie. The mutations' names are the deployment's:
 const SESSION = 'example.session';
 export const grants = [`net.websocket ${CONVEX}`, 'auth.session https://accounts.google.com', `secret.keep ${SESSION}`].join('\n');
 
-// a source of `sources`
+// sources of `sources`
 signIn: async (_a, store) => {
   const callback = authCallback(), mine = crypto.randomUUID();
   const started = await cx.mutation(api.auth.startSignInWithGoogle, { redirectTo: `${callback}?state=${mine}` });
@@ -2553,6 +2636,18 @@ signIn: async (_a, store) => {
   cx.setAuth(done.tokens.accessToken);
   return { ok: true, error: '' };
 },
+signOut: async (_a, store) => {
+  const refreshToken = store.get(SESSION);
+  store.forget(SESSION);
+  cx.setAuth(undefined);
+  if (refreshToken === null) return { ok: true, error: '' };
+  try {
+    await cx.mutation(api.auth.signOut, { refreshToken });
+    return { ok: true, error: '' };
+  } catch {
+    return { ok: false, error: 'Signed out here; the server could not confirm it.' };
+  }
+},
 ```
 
 - **The state goes in `redirectTo`.** `openAuthSession` completes only on a
@@ -2561,12 +2656,21 @@ signIn: async (_a, store) => {
   a state drawn in data code and written there comes back.
 - **The code is `convexAuthCode`,** not `code`: an empty code is
   `INVALID_CODE`.
-- **Resuming and signing out.** At launch, once `live.status` is `ready`, a
-  source sends `refreshSession` with the kept token, keeps the new refresh
-  token and calls `cx.setAuth`; a reply with no new tokens means the session
-  ended, so it forgets the kept one (`store.forget`). Renew the same way when
-  `live.authError` says the token expired. To sign out, forget the kept token,
-  call the deployment's sign-out mutation, then `cx.setAuth(undefined)`.
+- **Resuming and signing out.** `live` needs neither `keep` nor
+  `transient`: the runner keeps no stream's answer without `keep`, so a
+  launch starts at `connecting` and a task gated on `ready` waits for this
+  launch's socket. An answer an earlier build kept for `live` can show at one
+  launch, until the socket is asked for, and is then forgotten. Once
+  `live.status` is `ready`, a source sends `refreshSession` with the kept
+  token, keeps the new refresh token and calls `cx.setAuth`; a reply with no
+  new tokens means the session ended, so it forgets the kept one
+  (`store.forget`). Renew the same way when `live.authError` says the token
+  expired. To sign out, read the kept refresh token before forgetting it,
+  because the deployment's `signOut` mutation takes `{ refreshToken }`. End the
+  local session first by forgetting the token (`store.forget(SESSION)`) and
+  clearing the client's auth (`cx.setAuth(undefined)`), then ask the server to
+  revoke the token you read. A failed revocation is reported and changes
+  nothing locally, since the session here is already over.
 - **A drive needs a fixed origin.** Convex Auth checks `redirectTo`'s origin
   against its allowed redirect origins, and the driver picks a new port each
   run: drive with `agent web --port 3000` (or `EXACT_PORT`) and allow
@@ -2575,11 +2679,13 @@ signIn: async (_a, store) => {
   Declare `auth.callback https://app.example/auth/return` and allow its origin
   in Convex. Use only an HTTPS callback for this flow: `authCallback()` prefers
   a declared custom scheme when one is present. Apple requires iOS 17.4 or
-  macOS 14.4 and the callback host's `webcredentials` association. Android uses
-  Auth Tab when supported, otherwise the callback's verified App Link; HTTP
-  loopback still answers 501. The [HTTPS callback setup](#https-callbacks) describes
-  the signing identities and association files. Native Google approval and
-  token rotation still need a check against the app's real Convex deployment.
+  macOS 14.4 and the callback host's `webcredentials` association (the signed
+  application identifier for devices and macOS; add `SIMULATORX.<bundle id>`
+  for iOS simulators). Android uses Auth Tab when Exact can target a supporting
+  browser before launch (the default or sole available browser), otherwise the
+  callback's verified App Link (a browser chooser included); HTTP loopback still
+  answers 501. The [HTTPS callback setup](#https-callbacks) describes the
+  signing identities and association files.
 
 ### Supabase
 
@@ -2986,13 +3092,22 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 `aria-activedescendant` names the active option while a field keeps focus
 ([combobox recipe](recipes/combobox.md)); the web exposes it, and other hosts carry it
 without using it.
-On the web, an empty string (`""`) — literal or bound — on a string-valued `aria-*`
-attribute (such as `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, or
+An empty string (`""`) — literal or bound — on a string-valued `aria-*`
+attribute (including `aria-controls`, `aria-labelledby`, `aria-label`,
+`aria-orientation`, `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, and
 `aria-valuenow`) or on a field hint (`spellcheck`, `autocapitalize`, `autocorrect`,
-`enterkeyhint`, `inputmode`) omits or removes the DOM attribute rather than writing it
-empty; `aria-labelledby`, `aria-controls`, `aria-label`, `aria-orientation`, `aria-invalid`,
-and boolean or integer `aria-*` attributes (`aria-expanded`, `aria-level`, `aria-posinset`,
-`aria-setsize`) keep their values as written.
+`enterkeyhint`, `inputmode`) omits or clears the property on every host rather than writing it
+empty. Kept as written: an explicitly decorative image's `alt=""` (and `aria-label=""` on
+`image`), string-bound `aria-invalid`, and integer `aria-*` attributes (`aria-level`,
+`aria-posinset`, `aria-setsize`, `aria-rowcount`, `aria-rowindex`). The nine boolean
+ARIA attributes (`aria-checked`, `aria-selected`,
+`aria-expanded`, `aria-disabled`, `aria-busy`, `aria-hidden`, `aria-modal`, `aria-required`,
+`aria-atomic`) and the four word-valued ARIA attributes that accept a bool (`aria-pressed`,
+`aria-invalid`, `aria-haspopup`, `aria-current`) also accept `option<bool>`: `none` omits or
+removes the attribute on every host (e.g. `aria-expanded=(hasChildren ? some(open) : none)`
+on a tree leaf), and `some(true)` / `some(false)` writes the state. A checkbox
+`input`'s state is its `checked` on every host, whatever its `aria-checked` says, as a
+browser exposes it.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
@@ -3102,6 +3217,12 @@ Fixed content keeps its authored sibling layout and stays mounted even when the 
 `scrollIntoView(id)`. Authored padding stays before the lead and after the trail.
 A `for` inside a fixed element is eager and still receives
 the development `long-list` notice at 200 rows.
+Every row an eager `for` builds keeps its views and their decoded pictures, and
+a picture off screen gives up its share of the image budget only when one on
+screen needs it. So put a photo library (`@exact/photos`'s `photoAssets`) or any
+grid of hundreds of pictures in rows of N in a virtualized list, as the
+[long lists](recipes/long-lists.md) recipe does, and ask for the page after the
+answer's `cursor` at `reachend`.
 The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
@@ -3252,15 +3373,21 @@ drag reached. To highlight that column, bind
 the bound column and a boolean. The source becomes the target on lift. When
 another list takes over, the old list receives `false` and the new list
 receives `true`. Drop and cancel clear the highlight. Keyboard and
-accessibility moves use the same signal. Give each grip `touch-action="none"`
-and no `press`, `pan`, `pointerdown` or `key` of its own, so the host's keys
-(Space, the arrows, Enter, Escape) work on it. The host draws the lifted row,
-holds the drop until the move shows (a second at most) and scrolls the lists
-near their edges; do not build card drags by hand. On the web, a touch or pen
-press on a grip that lets the browser pan vertically scrolls until it is held
-(the browser's long-press, or 500 ms), so a quick swipe scrolls and keeps the
-order. A grip with `touch-action="none"` lifts at once after 8 px of movement,
-as does a mouse. Lists nest one level deep; an inner vertical list needs a literal
+accessibility moves use the same signal. Give each grip no `press`, `pan`,
+`pointerdown` or `key` of its own, so the host's keys (Space, the arrows,
+Enter, Escape) work on it. The host draws the lifted row, holds the drop until
+the move shows (a second at most) and scrolls the lists near their edges; do
+not build card drags by hand. On the web and iOS, a quick swipe over a grip
+scrolls and keeps the order, and the grip lifts once it is held (about half a
+second), so a card that is its own grip leaves its column and the board
+scrollable. With `touch-action="none"` on the grip, or on the card around it
+where neither the grip nor anything between them is a scroll container, the
+grip lifts as soon as it moves, as any grip does under a mouse. On iOS,
+holding a grip inside a node with a `contextPopover` opens that menu and lifts
+nothing, so give such a grip `touch-action="none"`, or keep the grip outside
+the node with the menu. On Android, Linux and Windows, a grip in a
+`reorderGroup` lifts on a move in any
+direction. Lists nest one level deep; an inner vertical list needs a literal
 `height` or `max-height`. Do not revive the removed legacy `item-height`
 windowing mechanism. Rows inserted, removed or resized above what the reader
 sees keep the reader's place, as CSS scroll anchoring does; a list at its start
@@ -3332,10 +3459,29 @@ spacing. Absent means the platform's spacing, not zero; title-to-subtitle
 spacing stays the platform's. `align-items` and `justify-content` accept only
 `center`. `-exact-control-size` takes `mini`, `small`, `medium`, `large`;
 `-exact-corner-style` takes `dynamic`, `small`, `medium`, `large`, `capsule`.
-Both are style rows admitted only on native buttons, including in a class;
-`-exact-control-size` written on a segmented control (a `tablist` or
-`radiogroup`) sizes it as the platform's segmented control of that size
-(`large` is SwiftUI's large segmented picker on iOS).
+`-exact-corner-style` is admitted only on native buttons, including in a class;
+`-exact-control-size` is admitted on native buttons, native `select` and
+single-line `input` controls (directly, via classes, or in LLP 1139 `control`
+parts alongside `accent-color`), and segmented controls (a `tablist` or
+`radiogroup`, where `large` is SwiftUI's large segmented picker on iOS).
+`textarea` and `appearance="none"` controls refuse `-exact-control-size`. On
+macOS it maps to AppKit's `NSControl.controlSize` (`NSPopUpButton`,
+`NSTextField`, `NSSecureTextField`, `NSSearchField`, `NSStepper`, `NSSlider`,
+`NSDatePicker`, `NSSwitch`, checkbox and radio). On iOS and tvOS `select` maps
+to `UIButton.Configuration.buttonSize`, while `UITextField` keeps Dynamic Type
+`.body` (and other UIKit controls without a `controlSize` API keep their
+platform size) as declared stand-ins. On the web, native `select` and
+single-line `input` controls scale through `rem` under fine pointers, keep a
+16 px focus font floor under `(pointer: coarse)` so Mobile Safari does not
+auto-zoom, and preserve touch-target dimensions (44 px / 24 px / 20 px) on
+sized controls under `(any-pointer: coarse)`. On painted hosts (Linux, Windows
+and Android), `select` and single-line `input` typography and metrics scale by
+`-exact-control-size` (preserving Android Material's 48 dp touch target).
+Apple builds and hosts refuse `-exact-control-size` on `input type="file"`
+(Apple presenters create no control for file inputs), and all native builds and
+hosts refuse `-exact-control-size` on `input type="color"` (native hosts present
+no color well); terminal and watchOS targets refuse `-exact-control-size` on
+`select` and `input` at compile time.
 With explicit `appearance="auto"`, `border-radius` sets the authored radius
 and wins over the named corner style; under the default it makes the button bare.
 `padding` and its longhands set content insets. Absent leaves the native
@@ -3368,11 +3514,21 @@ changing it the other way leaves the popover nested.
 
 On the web, a menu that a pointer opens highlights no row until the pointer or a key
 moves to one, as on the Mac and iOS (a row with no button style, or any row under forced
-colours, shows the browser's focus ring at once); a menu that a key opens highlights its first row.
-However it opens, a menu focuses its first usable row, or itself when it has none, and
-returns focus to its invoker on dismissal or removal (to the control focused before, when
-a context menu's source cannot take focus); focus that an authored handler or `autofocus`
-set, or that a light dismissal moved, stays where it is.
+colours, shows the browser's focus ring at once); a menu that a key opens highlights its focused row.
+ArrowDown on a focused button that opens a closed menu opens it on its first usable row,
+and ArrowUp opens it on its last, unless a `key` or `keycapture` handler prevents the key.
+Until the page's input script has loaded, which on a page that wakes at the first interaction
+is after that interaction, an arrow on a menu's button does nothing; Enter and Space wake the
+page and open the menu. Otherwise a menu focuses its first usable row when it opens, or itself
+when it has none, and returns focus to its invoker on dismissal or removal (to the control
+focused before, when a context menu's source cannot take focus); focus that an authored handler
+or `autofocus` set, or that a light dismissal moved, stays where it is.
+
+On Linux and Windows, ArrowDown and ArrowUp at a menu's focused button open the menu on its
+first and last row that is neither `disabled` nor `aria-disabled` (its own or the nearest
+ancestor's that sets it), unless a `key` or `keycapture` handler prevents the key or moves the
+focus; Enter and Space open it on that first row, and an `autofocus` row keeps the focus it took.
+A menu that the Mac, iOS or Android shows keeps that platform's keys.
 
 On the web, a `button` or `a[href]` row of a `role="menu"` with no role of its own
 takes the role `menuitem`, as the rows of NSMenu and UIMenu are menu items. A role
@@ -3385,6 +3541,21 @@ ordinary Return behaviour.
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
 iOS a confirmation opens as an alert. Bare `close()` closes the window.
+A `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021):
+the compiler refuses (`lower-duplicate-id`) a `dialog` `id` it knows at build (a
+literal, or a template it folds to one) that can be mounted twice at once after
+component expansion — two `dialog` elements not on exclusive arms of one `if` or
+`match`, or one `dialog` under a `for` (such as a tab's stack). Give each dialog
+its own `id` (a component takes it as a prop; under a `for`, build it from the
+row's key like ``id=`edit-${e.id}` `` and pass the same string to `showModal`),
+or move the `dialog` out of the repetition. An `id` computed at run time is
+never refused. If two mounted elements do end up with one, `showModal`,
+`close`, the popover commands and a button's `commandfor` or `popovertarget`
+take the first in tree order on every host, as `document.getElementById` does,
+and then act only if that element is one they act on. On every host an
+action's command says so in the journal, for its `id` and for a popover
+command's `source`. A button's `commandfor` or `popovertarget` journals
+nothing, as in the browser.
 
 On the Mac a `dialog` that is not a confirmation is a sheet on its window, as
 iOS's is a sheet (LLP 1115.002 D7.2): AppKit centres it, dims the window under
@@ -3395,8 +3566,9 @@ it). Escape and ⌘. close it, the one `buttonStyle="filled"` button answers
 Return, `closedby="none"` leaves only its own buttons, and `closedby="any"`
 also takes a click on the window behind it. A popover that is not a menu is
 AppKit's popover beside its invoker (D7.3), with AppKit's arrow and material,
-on the side its `position-area` names (`top …` above, `right …` beside, else
-below): `popover="auto"` closes on Escape, a click elsewhere or another window,
+on the side its resolved `position-area` names. It opens above for `top …`,
+on the left for `left …`, on the right for `right …`, and below otherwise.
+`popover="auto"` closes on Escape, a click elsewhere or another window,
 `popover="manual"` only by its own buttons. Write no surface for either: the
 sheet and the popover are the platform's. A surface written in a `class` counts only
 while that class is active: with `class=(on ? Card : Plain)`, the platform's surface
@@ -3410,7 +3582,9 @@ window` to include the sheet and the dimmed parent window. The screenshot
 reply lists the windows it drew in `attached`. Both presentations support
 `tap`, `type` and `tree`.
 
-`popover` alone also accepts an optional string. For example,
+`popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on the web, macOS and the painted hosts (Linux, Windows, Android), HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). On the web, macOS and painted hosts, showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On macOS a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`), while iOS and tvOS still read `"hint"` and any runtime word other than exact `"manual"` as `"auto"`. On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page.
+
+`popover` also accepts an optional string. For example,
 `popover=(expanded ? some("manual") : none)` keeps the same mounted box:
 `some("manual")` adds the property, and `none` removes it. An empty string
 still declares a popover; it does not restore inline layout. After setting
@@ -3432,20 +3606,29 @@ if none fits after movement, it keeps the current one. Commas separate
 attempts; spaces combine flips, applied in the order written. `flip-start`
 mirrors across the top-left/bottom-right diagonal (`bottom span-right` becomes
 `right span-bottom`), so `flip-start flip-block` (right, ending at the
-invoker's bottom) and `flip-block flip-start` (left) differ. `none` disables
-fallbacks. In a right-to-left document the diagonal runs from the top-right
-corner. With no fitting option, CSS shifts the box back into the window. A
-popover with an authored `position` is absolute in the top layer and is held
+invoker's bottom) and `flip-block flip-start` (left) differ. `none` disables fallbacks. In a right-to-left document the diagonal runs from
+the top-right corner, even when the popover has a different text direction.
+With no fitting option, CSS shifts the box back into the window. A popover with
+an authored `position` is absolute in the top layer and is held
 only at the page's start edges (the top, and the left, or the right in a
 right-to-left document), so it can run past the others. The web, painted Apple
 layers, Linux, Windows and the full-screen terminal implement these flips; an
 authored fallback row selects painted placement on macOS for a non-menu
 popover, including when added while open. Removing the row restores platform
-presentation; focus and text selection survive either change. Native menus and confirmations keep platform placement. Physical areas also accept
-`top span-left`, `bottom span-left`, `left`/`right` with `span-top`,
-`span-bottom` or `span-all`, and the four `top|bottom left|right` corners.
-Logical areas, `flip-x`, `flip-y`, named rules and area-dependent sizing are
-not implemented. Use zero insets and default self-alignment for native parity.
+presentation and preserves focus and text selection. Painted platform menus
+(Windows overlays and Android popup windows) keep platform placement for every
+`position-area`, physical or logical. Where an Apple native surface takes a
+preferred edge (AppKit popovers and menus, UIKit confirmation sheets), it
+receives the resolved physical edge; UIKit chooses the placement of its system
+menus.
+Physical areas also accept `top span-left`, `bottom span-left`, `left`/`right` with `span-top`,
+`span-bottom` or `span-all`, and the four `top|bottom left|right` corners,
+and their logical twins (`block-start`, `block-end`, `inline-start`,
+`inline-end`, and their `span-` forms), which resolve against the document's
+`direction` (the top-layer initial containing block). Bare `start`/`end`,
+`self-*`, `x-*`/`y-*`, other grid regions, reordered spellings, `flip-x`,
+`flip-y`, named rules and area-dependent sizing are not implemented. Use zero
+insets and default self-alignment for native parity.
 Painted Apple, Linux, Windows and full-screen terminal invoker popovers are
 sized in each option's region. An authored `position-area="none"` keeps the
 viewport block; an authored `position="sticky"` keeps its ordinary layout.
@@ -3454,13 +3637,16 @@ another option wins. Flips transform margins before percentages resolve there;
 `flip-start` also exchanges `width`/`height`,
 `min-width`/`min-height` and `max-width`/`max-height`.
 
-For a viewport-wide card that follows its source vertically on the web, leave
+For a viewport-wide card that follows its source vertically, leave
 `position-area` unset and write `left=14 right=14 top="anchor(bottom)"`. Open
 it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
 to flip above the source when it overflows below, and use `margin-top` or
 `margin-bottom` for a gap that follows the flip. Both web targets place these
-insets; native builds emit `style-undrawn` (LLP 1159.000) and terminal entries
-refuse them. See [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
+insets natively, and the painted hosts (Linux, Windows, and author-painted
+cards on Android) place a non-menu card with literal block `anchor()` insets
+against a box or inline-run source; Apple builds emit `style-undrawn` (LLP
+1159.000) and terminal entries refuse them. See
+[Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
 (LLP 1115.002 D7.4), as large as its content (an authored `width` or `height`
@@ -3533,7 +3719,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `input type="range"` (as wide as what holds it; in a `row`, `flex=1 min-width=0` beside its label) | `UISlider`. VoiceOver's swipe up or down moves it by a written `step`; with no `step`, by a twentieth of the span and at least 1; under `step="any"`, by a twentieth of the span. For a move of your own and a free drag (a seek bar: 10 s a swipe), write `step="any"` and a `key` handler that changes the value on the arrows and calls `preventDefault()`. The swipe is that keydown first, as a screen reader's step is on macOS, Android and Windows and as a keyboard's arrow is: ArrowRight raises and ArrowLeft lowers (swapped where the range's `direction` is `rtl`), and a prevented one leaves the move to the handler. In a test on iOS, `type "seek" key "ArrowRight"` (or `"ArrowLeft"`) is the swipe: the slider's own accessibility increment or decrement, whichever sends that key, with the slider's step where nothing prevents it. Its `down` and `up` halves are that step's keydown with the move, then its keyup, and `for <ms>` repeats the move as a held key does. A range with `appearance="none"` shows no `UISlider`, and the arrow at it is a keyboard's: its `key` handlers hear it and the host moves nothing. On the other hosts the same line is a keyboard's arrow, which runs the same handler; there a screen reader's step is covered by the host's own tests, and on a Mac with keyboard navigation off an arrow nothing prevents does not move the slider. On the web, VoiceOver in iOS Safari steps a range itself and sends no key |
 | a box you draw with `role="slider"` or `"spinbutton"`, `aria-valuenow` (and `aria-valuemin`, `aria-valuemax`, `aria-valuetext`), `tabindex=0` and a `key` handler for the arrows | one adjustable element. VoiceOver's swipe up and down (and TalkBack's and Windows' adjust) are a keydown and keyup at it, as Safari sends them to an ARIA slider: ArrowUp and ArrowDown for a spin button or an `aria-orientation="vertical"` slider, else ArrowRight and ArrowLeft (swapped where the slider's `direction` is `rtl`). The handler changes the value, so a screen reader needs no − and + buttons |
 | `aria-actions="reset"` on the spinbutton, with `button "Reset quantity" id="reset" press=reset` beside it | VoiceOver offers “Reset quantity” on the spinbutton alongside increment and decrement. Invoking it presses the button while the cursor stays on the spinbutton. A space-separated list offers multiple actions in order. Hidden, disabled and absent targets offer none. Browsers receive the attribute directly. Android exposes the actions to TalkBack. The Windows and Wayland trees carry them. Their AccessKit adapters currently leave these named actions unpublished. The terminal has no platform accessibility tree. |
-| `input type="date"`, `"time"`, `"datetime-local"` | `UIDatePicker`; with an empty `value` its pill shows your `placeholder` (`placeholder="Add a date"`) or, with none, no words (LLP 1115.000 D13.1). Opening it accepts the current local date or time within `min`/`max`. On macOS, typing, an arrow or Return accepts the field's displayed value; focus alone leaves it empty. The web shows the browser's own empty field. Android shows Material's filled field, the value as the phone writes dates and `placeholder` its floating label, and Material 3's picker, in the control's `accent-color` where it has one (LLP 1115.001.000) |
+| `input type="date"`, `"time"`, `"datetime-local"` | `UIDatePicker`; with an empty `value` its pill shows your `placeholder` (`placeholder="Add a date"`) or, with none, no words (LLP 1115.000 D13.1). An empty field stays empty until the person chooses: a `date`'s calendar opens with no day chosen, and a tap on a day, today included, writes it; a `time`'s or `datetime-local`'s picker opens on the current local time within `min`/`max`, and Done writes the time shown. Closing either untouched writes nothing (a `blur` handler hears it close). On macOS, typing, an arrow or Return accepts the field's displayed value; focus alone leaves it empty. The web shows the browser's own empty field. Android shows Material's filled field, the value as the phone writes dates and `placeholder` its floating label, and Material 3's picker, in the control's `accent-color` where it has one (LLP 1115.001.000) |
 | `select` of `option`s (no wider than what holds it, however long its options) | a pop-up button with its menu |
 | `progress value=done max=goal` (a goal, an upload; as wide as what holds it) | `UIProgressView`, tinted by `accent-color` (LLP 1116 D8); never a drawn track and fill |
 | `progress` (no `value`) | `UIActivityIndicatorView`, `.large` from a 37-point box (LLP 1069.001); on Android Material's circular indicator, turning (LLP 1115.001 D9) |
@@ -3644,12 +3830,38 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. A native host's Forward goes to the nearest location that Back
+still needs the handler. On the web (both targets, with or without a navigation root),
+`go` outside a traversal follows without popping to a visit beneath on the selected
+stack: a link to the exact location shown adds no entry (an explicit fragment can still
+reveal its target), another fragment on the top visit updates that visit in place
+(adding a browser history entry that shares the visit), a link to another tab's top
+selects that tab, and any other link (including one to an earlier visit beneath on the
+selected stack) pushes a fresh visit and adds a history entry while `back(nav)` still
+pops; native hosts keep `go`'s pop everywhere. On the web, a Back or Forward to a
+paired entry (one this document wrote, or an earlier same-document entry verified on
+reload by its Navigation API key, canonical location, and recorded tab) carries its
+visit on both targets (with or without a navigation root), while an unpaired entry
+supplies its location. `go` to a paired entry's location in answer to it returns to
+that visit at the entry's whole location, not the nearest one at the URL, and makes a
+visit Back dropped again where the entry had it, while fragment entries can share a
+visit (LLP 1038 §3, D7).
+On both web targets, a move to another path in a page with no navigation root closes an
+open `popover="auto"` or `popover="hint"`, a menu included, as a browser's load of that
+page shows none; the move itself closes no `popover="manual"` and no `dialog`, and a
+move to another query or fragment closes none; a popover whose opener leaves the screen
+closes there as anywhere. A native host's Forward goes to the nearest location that Back
 left, as a browser's does. When the handler's `go` pops to an earlier visit at that
-location, the visits it pops are not offered to a later Forward. A web page reloaded on a deep route launches with the page's
-earlier visits beneath it, as the runner's own `go` to each in turn leaves them, so the
-browser's Back still pops, and the app bar's steps back to the entry beneath rather than
-pushing one (games, on the wasm target, launch with the URL's chain alone). A declared but disabled
+location, the visits it pops are not offered to a later Forward. A web page reloaded on
+a deep route replays the readable earlier same-document locations before it with
+`follow` (applying the same current-location, fragment, and tab-top rules) so repeated
+URLs on the selected stack stay distinct visits; when the Navigation API lists keys for
+those entries and the reloaded entry's recorded tab agrees with the rebuilt tab, each
+matching entry on the selected stack pairs with its reconstructed visit once a
+traversal verifies its Navigation API key, canonical location, and recorded tab, so
+browser Back and Forward jumps return to that visit and the app bar's Back steps back
+to the entry beneath rather than pushing one, while unpaired entries (missing key,
+mismatched tab, or before a fragment split) deliver by location (games, on the wasm
+target, launch with the URL's chain alone). A declared but disabled
 control refuses them, as does `closedby="none"` on a sheet. Where the app's own Back and
 Forward go less far than its router (a palette open over the page, a history capped at
 so many visits), bind the root's `navigationHistory` to the ways it offers now (`"back
@@ -3661,21 +3873,27 @@ transparent header on the web, and the bar's material comes as the content scrol
 At the clear edge, the iOS bar's empty areas let touches reach the page; its title,
 Back and bar items keep their touches. Once scrolled, its material's band takes touches,
 as does a visible background supplied by a native hatch.
-To keep foreground controls below it, use `top="var(--exact-safe-area-inset-top)"`
-or that value as padding on the hero's content. This reads the route's safe area,
-including its bar; `env(safe-area-inset-top)` stays 0 under `viewport-fit="auto"`.
-A box in a scroller that pads by that inset under a large title follows the bar as the
-title collapses, so its content moves twice as far as the finger. Give it
-`-exact-safe-area-track="observed-max"` to hold the largest band the route has had in its
-current bars, title mode, size class, orientation and window size; `exactGeometry` still
-reads the band as it is. Until hosts report the route's configuration (LLP 1123's
-activation) it reads the band as it is too.
+To keep foreground controls below it, pad the hero's content with
+`padding-top="var(--exact-safe-area-inset-top)"`, or capture the inset on the
+route (`--bar-top="var(--exact-safe-area-inset-top)"`) and place controls with
+`top="var(--bar-top)"` (setting `top` to the box's own inset on a `relative`,
+`absolute` or `fixed` box warns `lower-value-moves-reader`; a read that only the
+web can reach is not warned, because browsers resolve it by CSS inheritance).
+`var(--exact-safe-area-inset-top)` reads the route's safe area, including its
+bar; `env(safe-area-inset-top)` stays 0 under `viewport-fit="auto"`. A box in a
+vertical scroller that reads that inset live under a large title follows the bar
+as the title collapses, so its content moves twice as far as the finger; the
+build names such a box (`lower-safe-area-observed-max`). Put
+`-exact-safe-area-track="observed-max"` on that box (or, for a capture like
+`--bar-top`, on the element declaring the capture) to hold the largest band the
+route has had in its current bars, title mode, size class, orientation and
+window size; `exactGeometry` still reads the band as it is.
 `-exact-safe-area-bar` makes a box a bar on one edge: `none`, or an edge (`top`, `right`, `bottom`, `left`,
 `start` or `end`), then `edge-effect` and `region` if wanted, in that order, as in `bottom edge-effect`; any
-other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later is to lie on UIKit's
-bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the region's sides and past
-earlier bars on that edge, reserving only how far it reaches past what is reserved before it. The iOS host does not
-report those regions yet, so today, as before iOS 27.1 and on the other native hosts, it lies as any bar. The web has
+other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later
+lies on UIKit's bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the
+region's sides and past earlier bars on that edge, reserving only how far it reaches past what is reserved
+before it; before iOS 27.1 and on the other native hosts it lies as any bar. The web has
 no counterpart for `-exact-safe-area-bar` or `-exact-safe-area-track` and writes no CSS for them; the JS build warns
 once for each that an app sets to anything but its initial value.
 A route that does not scroll (a game's canvas at `inset=0`, `width="100%" height="100%"`) is
@@ -3848,7 +4066,9 @@ server's id for the attachment) in the store and stop showing the resource once 
 `fetch(url, {exactBodyTo: path})`, not `arrayBuffer()` then `writeFile`: the host writes a 2xx body into the
 file as it arrives (under `fs.write`, at most 1 GiB), so a large file never enters the engine's 64 MiB heap;
 `response.exactBodyTo.bytes` is its size, and a reply that is not 2xx leaves the file untouched and reads as
-usual. Keep a picked photo by copying it to
+usual. To read slices of a file past `readFile`'s 12,582,900-byte limit (such as a ZIP directory or chunks of a large archive), call
+`storage.fs.readRange(path, position, length, { expect }?)` (or Rust `"fs.readRange"` with `{"path", "position", "length", "expect"?}`) under `fs.read`:
+`position` is in `0..=2^53 - 1`, `length` is in `0..=12,582,900` (refused upfront if larger, never shortened), EOF returns fewer or zero bytes, and optional `expect: { modifiedMs, size }` checks the opened file on any path and rejects with `ECHANGED` on mismatch. Keep a picked photo by copying it to
 `app:/data` and answering that path; never tell hosts apart in the data module
 (`HermesInternal`) to choose a source
 (LLP 1069.002 D7, LLP 1011 §2).
@@ -3863,7 +4083,7 @@ is drawn. A new source that fails for good leaves the picture empty, not showing
 The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
-format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did
+format this host decodes`, or on the painted hosts `too large for the image budget: needs N bytes, budget M` when a decode exceeds the image session's budget), and a link it quotes has no query; on the painted hosts each terminal raster refusal also writes one redacted `image <source>: <reason>` line to the session journal per source assignment; the browser gives none, so the web says `the image did
 not load`. On every native host a download that asking again may mend (the network, a lookup, TLS, a timeout, the spool,
 a 5xx, 408 or 429, an empty body) is asked again while the picture is on screen, after 1, 2, 4, 8, 16 and 30 s
 and never sooner than `Retry-After`, so its `error` comes once those are spent (about a minute of
@@ -3876,7 +4096,12 @@ the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `im
 directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
 and later downloads `https` images over one HTTP/2 connection for each origin (older Android
 uses HTTP/1.1);
-the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
+the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Every
+graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF through
+ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
+and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
+on API 29), which supplies natural dimensions, orientation, scaling and primary-item
+selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
@@ -3894,9 +4119,9 @@ real`; `clock settle` can return just before them.
 
 A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
 `role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
-LLP 1166.000). On the web, macOS, iOS (with a hardware keyboard), Linux and Windows, a
-painted `radiogroup`, `tablist` or `menu` follows one kernel table (`roles` in
-[`schema.json`](../kernel/tables/schema.json), held to
+LLP 1166.000). On the web, macOS, iOS and Android off a TV (with a hardware keyboard),
+Linux and Windows, a painted `radiogroup`, `tablist` or `menu` follows one kernel table
+(`roles` in [`schema.json`](../kernel/tables/schema.json), held to
 [`role-key-cases.json`](../kernel/tables/role-key-cases.json)) for its members, arrow keys,
 wrapping, right-to-left mirroring, skipping ineligible members, and — for `radiogroup` and
 `tablist`, where Tab reaches buttons — its single Tab stop; built-in role keys match a
@@ -3904,9 +4129,9 @@ lowercase role written alone.
 
 | Widget | Write | Supplied by | Recipe / notes |
 | --- | --- | --- | --- |
-| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
-| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
-| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the six hosts above. |
+| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the six hosts above. |
+| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the six hosts above. |
 | Single-choice picker | `select` of `option`s | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
 | Date or time picker | `input type="date"`, `"time"`, `"datetime-local"` | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
 | List | `list` (plain or `appearance="auto"`) | Tag or role | [List rows](recipes/list-rows.md), [grouped form](recipes/grouped-form.md). Built-in control. |
@@ -3922,11 +4147,16 @@ prefix for its member IDs, fallback ID and `focus()` targets, mirror `ArrowLeft`
 `ArrowRight` with the page's writing direction (`exactPage().dir`), track current focus
 separately from the remembered stop so unfocused removal does not steal focus, and call
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
-focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web and
-Linux (the terminal walks every eligible control whatever its `tabindex`, while running
-arrow movement and removal recovery). On an Android phone with a hardware keyboard and on
-tvOS, arrow keys do not reach `key=`, so the example keeps every enabled member at
-`tabindex=0` when `exactPage().platform` is `"android"` or `"tvos"`:
+focused item is removed. That removal `focus(id)` is for groups with no row in the `roles`
+table (and for hosts without built-in removal recovery yet): for a painted `radiogroup`,
+`tablist` or `menu` on Linux, Windows and Android, the host moves the focus to the next
+eligible member, else the nearest preceding one, when a surviving group's focused member is
+removed, unless the commit's own `focus(id)`, `blur()` or another surface takes it
+(LLP 1166.000 D6). Roving `tabindex` keeps the group to one Tab stop on the web, macOS,
+iOS and Android (with a hardware keyboard), Linux and Windows (the terminal walks every
+eligible control whatever its `tabindex`, while running arrow movement and removal
+recovery). On tvOS, arrow keys do not reach `key=`, so the example keeps every enabled
+member at `tabindex=0` when `exactPage().platform` is `"tvos"`:
 
 ```contract
 shape Page
@@ -3945,7 +4175,7 @@ component Toolbar
   state at = "Cut"
   state cur = ""
   derive ok = xs.filter(t => t != "Off")
-  derive allStops = page.platform == "android" or page.platform == "tvos"
+  derive allStops = page.platform == "tvos"
   action on(x: string)
     at = x
     cur = x
@@ -4007,8 +4237,8 @@ test "keys" on web, linux
   type "tools-Cut" key "Space"
   expect focused "tools-out"
 
-test "all stops on android" on web, linux
-  prefer platform android
+test "all stops on tvos" on web, linux
+  prefer platform tvos
   type "tools-prev" key "Tab"
   expect focused "tools-Cut"
   type "tools-Cut" key "Tab"
@@ -4532,9 +4762,15 @@ device's wallpaper palette (LLP 1115.001 D4); a root `accent-color` only tints.
 Keep `id` and `testId` separate:
 
 - `id`: host command target, geometry, cross-node references.
-- `testId`: driver/test target and stable inspection name. On the web it is
-  `data-testid`, not the DOM `id`: a brief that asks for element ids wants `id=`
-  (and `testId=` too where tests target the node).
+- `testId`: driver/test target and platform automation identifier. On the web it
+  is `data-testid`, not the DOM `id` (a brief that asks for element ids wants
+  `id=`, and `testId=` too where tests target the node); on Apple hosts
+  (iOS, macOS, tvOS) it is `accessibilityIdentifier` (XCUITest and Maestro);
+  on Android it is `AccessibilityNodeInfo.viewIdResourceName` formatted as
+  `<package>:id/<testId>`, matching a native view with `android:id`
+  (UI Automator's `By.res(package, testId)` and Maestro's `id:`); on Linux
+  (AT-SPI) and Windows (UI Automation) it is not yet published on the
+  accessibility tree, and on the terminal host it is a driver target only.
 - `for` key: data identity for row lifetime, not either node id.
 
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
@@ -4609,14 +4845,17 @@ page, as with a button inside an
 A view or descendant that needs its own pan calls
 `parent.requestDisallowInterceptTouchEvent(true)` before the crossing move;
 request it on down to reserve the pan, as the maps package does. Passing `false`
-allows interception again. The request clears on up or cancel. An unscrollable
-axis and a second pointer before interception stay with the hosted view.
+allows interception again. The request clears on up or cancel. After a permitted
+crossing on an axis with no scroller, the view keeps hearing moves and the
+perpendicular axis can still choose an owner. The view receives the samples
+that precede interception in a batched move. A second pointer before
+interception stays with the hosted view.
 A `modal` route's sheet takes an up-and-down drag the same way: the view keeps
 it only if it made the request before the crossing move, so a map in a sheet
 pans every way and a button there lets the sheet be dragged by it.
 A control that needs one drag axis while leaving the other to enclosing
-scrollers (such as a horizontal scrubber inside a vertical `scroll` under an
-authored drawer `pan`) instead overrides `NativeModule.dragAxes(view)`
+scrollers (such as a horizontal scrubber inside a `scroll overflow-x="hidden"`
+under an authored drawer `pan`) instead overrides `NativeModule.dragAxes(view)`
 (`ExactExtension.dragAxes(view)` for package views) to return
 `NativeModule.DRAG_HORIZONTAL` or `NativeModule.DRAG_VERTICAL` without calling
 `requestDisallowInterceptTouchEvent` on down. The declared axis beats an
@@ -4736,9 +4975,9 @@ entry, built-in inputs only, one `@location(0) vec4f` output and at most one
 resource: a uniform struct at group 0, binding 0. Members may be `f32`, `i32`,
 `u32` or `vec2f`–`vec4f`, without aliases,
 `@align` or `@size`. `time` and `devicePixelRatio` must be `f32`; `resolution` must
-be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode` and `renderScale` are reserved
-surface arguments, and the compiler refuses a literal value of the last four that the surface
-would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
+be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode`, `renderScale` and `playbackRate`
+are reserved surface arguments, and the compiler refuses a literal value of the last five that
+the surface would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
 colour already multiplied by alpha. `renderScale` is a number above 0 and at most 1 (the
 default): the picture is drawn at that fraction of the canvas's device pixels each way and
 stretched to the canvas, and `resolution` is the drawn picture's size. The uniform
@@ -4747,7 +4986,14 @@ at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, an
 `devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
 of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
 size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
-children, so `renderScale` saves no GPU time there.
+children, so `renderScale` saves no GPU time there. `playbackRate` is a number of at least
+0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
+changed rate continues from the `time` the shader has reached, so the picture does not
+jump, where a uniform the shader multiplies by `time` moves the whole picture when it
+changes. At 0 `time` holds. Outside the agent's clock a browser applies a changed rate from
+the last frame it drew, which under `maxFps` or after the page was hidden is earlier than
+the change, and a rate raised from 0 at the next frame it draws. A uniform member cannot be
+named `playbackRate`.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,
@@ -4895,9 +5141,13 @@ An Apple implementation names Swift Package Manager products in its
 An implementation can ship a Swift package with `{"path":"LocalKit","products":["MapKitBridge"]}`.
 Write directory names separated by `/`, relative to `exact.json`, without spaces, `.` or `..` components.
 Links must stay inside the npm package. Its files count as native inputs because the Swift manifest can read them.
-SwiftPM evaluates `Package.swift` during locking and building. Exact uses the same SwiftPM manifest
-sandbox as a normal build. On macOS it permits file reads and restricts writes and network access.
-It covers manifest evaluation only. SwiftPM supplies no equivalent manifest sandbox on Linux.
+SwiftPM evaluates `Package.swift` during locking and building. By default, Exact uses the same SwiftPM
+manifest sandbox as a normal build: on macOS it permits file reads and restricts writes and network
+access, and covers manifest evaluation only. When `EXACT_EXTERNAL_SANDBOX=1` is set on macOS, Exact
+passes `--disable-sandbox` to SwiftPM so macOS does not refuse a nested sandbox, and manifest write and
+network restrictions depend on the outer sandbox profile
+([Exact developer reference](reference.md#build-an-ios-app-on-a-ci-machine)). SwiftPM supplies no
+equivalent manifest sandbox on Linux.
 The package must declare the products. A target those products use on an Apple destination must have no
 `unsafeFlags` setting for that destination. For every remote dependency,
 require an exact version in `Package.swift` and list the same URL and version in this `swiftPackages` array.
@@ -5063,6 +5313,27 @@ creates it; an existing destination of the other kind is refused, as is a path t
 leads through a symbolic link. The result is a path, not an open handle, so a package
 opens or empties it promptly (LLP 1133.009 D10).
 
+A package asks the same context for a file the app ships under `assets/`, by its path
+there with or without the leading `assets/`. The rest of the path is printable ASCII, at
+most 128 bytes, with no `\`, no `:` in its first segment (a URL such as `data:,pin` or
+`app:/data/pin.png` answers nothing), and no `.`, `..` or empty segment. It is answered
+from the generation the app runs; any other path, or one where that generation has no
+regular file at exactly that name (letter case included), answers nothing (LLP 1067.001
+D1, D5):
+
+- Apple: `ExactPackageContext.asset(_ path: String) -> URL?`, a file URL from the bundle,
+  the development build or a verified update, on any thread. The file stays readable
+  until the session ends.
+- Android: `ExtensionContext.asset(path: String): File?`, the file extracted from the
+  APK, or this process's copy of the file a signed update lists, checked against its
+  signed card, at its name in that update's tree, so files resolved together sit as they
+  do in `assets/`. The copy is in the app's cache directory: it stays readable while the
+  process runs unless Android clears the cache to free space, and asking again copies it
+  anew.
+- Web: `context.asset(path)`, the URL an `<img>` loads that file from in this build or
+  release (content-hashed where the plan names the file), or `null` (including for
+  dot-prefixed segments, which web servers never serve).
+
 ### A package source on the web
 
 When a package has no web implementation, a source in its `exact.json` can
@@ -5073,6 +5344,18 @@ still answer with `substitute.default`. An optional source can declare
 For a status that stays readable, use `"targets": {"web": {"available": false}}`
 inside its `substitute`. The other fields keep their default values. List
 `"web"` in `unsupported` on the operations that require the missing platform feature.
+
+### Listed input origins (`"origin": {"input": [...]}`)
+
+A package `exact.json` source or answering send may restrict admission to specific person input kinds with `"origin": {"input": [...]}` declared on the entry, never inside `substitute`, on an event or on a member (LLP 1133.002 D14). `origin` may carry only `input`, a non-empty list of distinct kinds from `"window"`, `"shortcut"` and `"pointer"`.
+
+A call to a listed name is admitted only when the person's input that began it is of a listed kind, and no tool, wake or background action is among its causes; anything else fails `NotAllowedError` with `person-required`. `window` is a press in the app's window while the page shows. `shortcut` is the press of a chord a live `globalShortcut` read registered (`@exact/global-shortcuts`), when the app's `device.global-shortcuts` line admitted that read: the agent's `tap @ref`, or the platform's hot key naming that read's registration. Until its last reader of that `id` and `keys` leaves, a registration keeps every cause admitted to it in a commit that stood: once a control's press or data code has read them too, no press of it carries `shortcut`. It stands for 5,000 ms on the session's clock from when the press arrived, hidden page included, and its release carries none. A mutation's `then` and a queued send keep it while it stands; a task, a timer or a sequence armed under it does not, nor does a resource's read, so a resource cannot read a listed source yet. No grant sets `pointer` yet.
+
+The runner numbers each registration (LLP 1133.002 D14) and sends the number with every read of it, as `registration`. A package whose read installs a platform callback captures that number during the read and names it on each event the callback raises: Swift's `context.registration` with `context.emit(name, args, registration:)`, and Rust's `context.registration()` with `emit_for` or `desktop::activate_for`. Such an event runs under its registration's causes. A registration closes once no reader asks with its `id` and `keys`, a reader refused other keys included. A press carries `shortcut` only once an answer to the read said `registered: true`. A press naming a registration that has closed is dropped and journaled, one still waiting to be heard included, as is one naming a registration whose read was refused, failed or answered `registered: false`. Each press heard is owed one release, heard even after its registration closed, so a package names the registration on every release, one it sends when a held chord's registration closes included; a release with no press heard is dropped. An event that names no registration carries no input, and so does one naming a registration still open when a reload or an activated update replaced the runner, which the host may still hold; one naming a registration closed by then is dropped. A read must give `id` and `keys` as strings; data code's that does not is refused `TypeError`.
+
+Only plain listed rows are admitted: `request` is omitted or `false`, `sync` is absent, the source is neither built-in nor shared, the declared name is not reserved (`exact:*`, `#`, empty), and the row's merged settings carry only `origin`, `grants`, `nameGrants`, `unsupported`, `implementationTargets`, `implementationOverrides`, `owner`, and `from` naming itself. In the compiled plan, no placed package view or agent implementation (`"substitute": "implementation"`) may share its extension, and no other row may share its key or name it via a `sync` alias, an `agent` word, a runner-constructed name, or settings.
+
+Web builds (JS and wasm), browser dev reloads and web boots refuse any main or entry plan with a listed row (`web-listed-input`); scalar `"origin": "input"` stays available on the web. `exact contract build` reports the same refusal for an app that ships on the web (named in `app.json`, by no platform named, or by an authored `web/Cargo.toml`), a game included, whose web build is the wasm target; an app that does not ship on the web keeps the shared bake and TypeScript checks. A widget's or a terminal's plan (`--entry`, `--surface terminal`) is not the web's, so its build reports no web refusal and checks `app.ts` as for an app the web does not ship. Native builds add `listedInput` to compatibility inputs and artifact requirements only when a plan carries a listed row, keeping unrelated cohorts unchanged.
 
 ### A package's native module, library and web assets
 
@@ -5269,11 +5552,9 @@ height or a maximum height does not scroll. Give a pane that should fill its
 allocation a height such as `height="100%"`.
 
 UIKit lays an arrangement out under the iPhone Duo's side bar, its halves meeting at the
-hinge, and each pane clears the bar itself. A route pads its content clear of the bar, so
-let the arrangement span the display with `-exact-safe-area="left right"` on the route
-and inset each pane's content by `var(--exact-safe-area-inset-left)` and
-`var(--exact-safe-area-inset-right)`, which in a pane are the pane's own. A pane scroller's
-indicator then lies at the display's edge.
+hinge, and each pane clears the bar itself. Write nothing for the bar: the box an arrangement
+is mounted in reaches its route's edges, and each pane is a content owner that clears its own
+band, so a pane scroller's indicator lies at the display's edge and its content clear of the bar.
 
 Use a bounded scroller in each child for independent scrolling. The first visible
 vertical scroller is the default title and scroll-to-top target; `navigationScroll`
@@ -5575,8 +5856,11 @@ journal entry naming the route.
 
 ## Tabs and stacks
 
-On iPad a tab keeps a pushed stack by default. Write `navigationSplit="split"`
+A tab keeps a pushed stack by default. Write `navigationSplit="split"`
 on the first keyed route in the tabpanel to keep that route beside its detail.
+On iOS and iPadOS, UIKit chooses the column arrangement at regular width (an
+iPad, an open iPhone Duo, a large iPhone turned on its side) and collapses the
+split to a stack at compact width. tvOS keeps the stack.
 On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a column
 width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
@@ -5584,9 +5868,29 @@ can also bind the value. A column width is a whole number of px from 1 to 999999
 On iOS, a launch that opens at the manifest's `start_url` (no link started it) shows the list when the split is
 folded, even if `start_url` is a detail. Beside the list the detail is shown with its row selected.
 UIKit keeps the tab bar and collapses the columns in a compact window.
-On iPad this also works on an untabbed first route. UIKit chooses the column
+It also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
+An iPad outside a tab also splits a first route that holds a list whose rows push,
+without `navigationSplit`. It keeps that stack pushed at every width when the list
+is a grid of columns: `display="grid"` with two or more `grid-template-columns`
+tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow="column"` (or
+`"column dense"`). A grouped list is never a grid of columns. To split a grid, write
+`navigationSplit="split"` or a column width on its route.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
+
+While nothing is selected, a split's detail pane shows the platform's empty state.
+To show your own, write `navigationSplit="placeholder"` on a plain box (`box`,
+`view`, `column` or `row`) that is the root route's own child, not repeated by a
+`for` inside the route, not a popover and with no `portal`. It shows only in that
+empty detail pane and is laid out nowhere else. It also asks for the split as
+`"split"` does, except in an iOS tab, which splits only by `"split"` or a width on
+its first route. On a route the value is refused.
+
+```contract
+column navigationSplit="placeholder" align-items="center" justify-content="center" gap=8 padding=32
+  text "No Book Selected" role="heading" aria-level=2
+  text "Add or choose a book" color="-exact-secondary-label"
+```
 
 On the web, across two viewport segments side by side, a stack that splits shows its list
 in the segment at the route's inline start and its detail in the other, whatever the
@@ -5672,11 +5976,20 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   picture's `alt`. A symbol button may also hold one badge as a direct child, a
   filled box that is empty (a dot) or holds one text (a count). The box writes its fill,
   `color`, corners, size, position and layout. Its text writes `color`, `font-size` and
-  `font-weight`. UIKit draws the badge in its own shape and type (`UIBarButtonItem.badge`
-  on iOS 26 and later) with the box's fill and the text's `color`, falling back to the
-  box's `color` when the text writes none. A custom button named from its content speaks
-  the count. Before iOS 26 the bar draws a badge only onto a symbol, so the compiler
-  refuses a badge beside a title alone. On iOS `aria-pressed` on the button gives
+  `font-weight`. When size is unsaid and corners are unsaid or full-round for the
+  platform's indicator, iOS 26 and later draws `UIBarButtonItem.badge` with the box's
+  fill and the text's `color` (falling back to the box's `color` when the text writes
+  none), and earlier iOS versions composite an 8 pt dot or 14 pt pill onto the symbol.
+  When `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, or a non-round
+  `border-radius` is declared, iOS paints the badge at the displayed item's frame over
+  UIKit's symbol, title, and glass (clipped to the displayed bar or toolbar band).
+  Percentage dimensions resolve against the unbadged item's displayed width and height,
+  intrinsic keywords (`min-content`, `max-content`, `fit-content`) resolve against the
+  badge's content, and `box-sizing` determines whether padding adds to definite sizes. A painted count is exposed
+  through `accessibilityValue` (or appended to `accessibilityLabel` when `aria-pressed`
+  owns the value) unless the button's accessible name already comes from its content or
+  the badge's box or text is `aria-hidden`. Header bars require a symbol beside the
+  badge. On iOS `aria-pressed` on the button gives
   its item the toggle button trait and the accessibility value 1 (true), 0 (false)
   or 2 (mixed). It never selects the item, so the bar draws no selected capsule. Write the item's colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
@@ -5730,9 +6043,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   below the `header` into the route's content, or say `navigationBar="none"` on the
   route's element and draw the header yourself. The compiler reads each arm of an `if`
   or a `match` as if taken, so a branch does not get past it. An app that does not ship
-  iOS, and a header that is not the bar (no heading, two headings, `appearance="none"`
-  on it), draw the header as written. What the compiler cannot see (a value computed as
-  the app runs) iOS keeps out of the bar.
+  iOS, a watch entry (`app.json` `watch`), a terminal entry, and a header that is not
+  the bar (no heading, two headings, `appearance="none"` on it), draw the header as
+  written. What the compiler cannot see (a value computed as the app runs) iOS keeps
+  out of the bar.
 - On the other targets:
   - **Android's top app bar and tvOS's bar leave out a readout**, and Android also leaves
     out the title's avatar, glyph-line subtitles and tap on the title (plain-text subtitles
@@ -5837,12 +6151,36 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   last. On iOS 18 and later, in a bar of five tabs or fewer, it is a `UISearchTab` with
   the tab's own symbol and label (none: UIKit's magnifying glass and "Search"); the first `input type="search"` in its
   root route's header is its field, which UIKit moves into the bar when the tab is
-  selected. `autofocus` on that field is `automaticallyActivatesSearch`: iOS 26 sets the
-  tab apart at the trailing end of the bar and opens the field on every selection;
-  without it the tab is one among the others. The web, the Mac's sidebar, Android and
-  the other hosts keep it where it is written. A header field on a list is that list's
+  selected. On iOS 26 and later, `autofocus` on that field is
+  `automaticallyActivatesSearch`, which opens the field on every selection. Where the
+  tab is drawn is UIKit's default: iOS 26 sets it apart at the trailing end of the bar,
+  with a field or without; iOS 27 and later set it apart with `autofocus`, and draw it
+  among the others without it or with no field (the HIG's standard search tab, over a
+  landing page). An app that wants it apart on iOS 27 with no field names it in
+  `prominentTabIdentifier` from its `tabs` hatch, once, and never clears it (`contract
+  vocab search`); a hatch runs after first pixel, so at a cold launch the bar's first
+  frame can show the tab among the others. The web, the Mac's sidebar, Android and the
+  other hosts keep it where it is written. A header field on a list is that list's
   filter; a search tab searches the app. `contract vocab search` has the details;
   Expo's `role="search"` trigger and SwiftUI's `Tab(role: .search)` are `rel="search"`.
+- **Tab sidebar controls on iOS and iPadOS** (LLP 1123 D15): on the navigation root's
+  `role="tablist"`, `navigationSidebarHidden` (`"true" | "false"`; unset lets UIKit and
+  the person decide), `navigationSidebarPlacement` (`"automatic" | "sidebar" | "tab-bar"`,
+  iOS 27), and `navigationSidebarLayout` (`"automatic" | "overlap" | "tile"`, iOS 18+)
+  map to `UITabBarController.sidebar`'s `isHidden`, `preferredPlacement`, and
+  `preferredLayout`. Exact owns each property only while set and restores the platform
+  default when it is removed.
+- **Split view controls on iOS and iPadOS** (LLP 1123 D15): on a route that projects a
+  split view, `navigationPrimaryColumnWidth`, `navigationSupplementaryColumnWidth`, and
+  `navigationInspectorWidth` (`<length> | <percentage> | "auto"`; setting a length resets
+  the fraction and setting a percentage resets the absolute width, using
+  `UISplitViewController.automaticDimension`), their `*MinWidth` / `*MaxWidth` twins
+  (`<length> | "auto"`), `navigationSplitDisplayMode` (`"automatic" | "secondary-only" |
+  "one-beside-secondary" | "one-over-secondary" | "two-beside-secondary" |
+  "two-over-secondary" | "two-displace-secondary"`), and `navigationSplitBehavior`
+  (`"automatic" | "tile" | "overlay" | "displace"`) map directly to `UISplitViewController`
+  properties and restore UIKit defaults when removed. Inspector width properties require
+  iOS 26+.
 - **A mini player above the tab bar** (docs/recipes/mini-player.md):
   `navigationTabAccessory="now-playing"` on the root tablist names an element, written
   after every tab panel the tablist links (usually just before the tablist), that iOS 26
@@ -6005,13 +6343,15 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   (UIKit's compact height) and on a touch screen while a text field in it has the
   focus, as UIKit raises one over the keyboard; a wider window draws the card. macOS
   and Linux ignore the detent (LLP 1075.003 §9.11, LLP 1115.000 D4.8).
-- A sheet's width on an iPad is its route's `navigationSizing`: `automatic`, the
+- A sheet's sizing is its route's `navigationSizing`: `automatic`, the
   default, the platform's own sheet (UIKit's `.automatic`, SwiftUI's
   `.presentationSizing(.automatic)`), a form sheet centred at a standard size on
   iPadOS 18 and later and a page sheet before; `page`, the window's full width, for
   content that needs the room (a camera, an editor); `form`, a form sheet on every
-  version. On an iPhone the three are the same full-width sheet; macOS, the web,
-  Android and Linux ignore it. It is read as the sheet is presented.
+  version; `fitted`, which fits the sheet's height to its content (sharing
+  `fit-content`'s transaction across iOS, painted hosts and narrow web windows and
+  refusing explicit `navigationDetent` stops). On an iPhone `automatic`, `page`
+  and `form` are the same full-width sheet. It is read as the sheet is presented.
 - A sheet route's `navigationUndimmedDetent` names the tallest of its
   `navigationDetent` words at which the sheet dims nothing. At or below it the
   screen under the sheet stays live (touches, accessibility, reads), as a map under
@@ -6113,13 +6453,13 @@ JSON-LD. A page's own title and metas stay its `head` element's.
 - The build refuses another tag, a malformed entry or attribute name, and what Exact
   writes or reads itself (the charset, the viewport, the `head` element's fields, the icon,
   manifest, theme colour and colour scheme, a `meta` named `exact-…`, a script or preload
-  of its own `app.js`, `glue.js` or `app.wasm` however its URL is spelt, and a script or
-  link of an `application/vnd.exact.…` type such as its checkpoint), naming the entry. A
-  `rel` is read as its words, so `"shortcut icon"` is an icon.
+  of its own `app.js`, `glue.js` or `app.wasm` however its URL is spelt, a link marked
+  `data-wasm`, and a script or link of an `application/vnd.exact.…` type such as its
+  checkpoint), naming the entry. A `rel` is read as its words, so `"shortcut icon"` is an icon.
 - A script runs once per document. When the runtime changes the route in place, the tags
   stay and do not run again, so an analytics tag counts that change only if it watches the
-  browser history. A page that loads no runtime (an `interaction` page with no handlers)
-  follows a link as a new document, which runs them again.
+  browser history. A link that loads a new document runs them again. A fragment-only link
+  keeps the current document even while an `interaction` page waits for its runtime.
 - A script does not write inside `#exact-root`: the runtime owns that tree, and the page's
   sheet keeps the rules there only for what Exact writes (LLP 1047.003 D1). What a script
   adds elsewhere, such as a banner on `body`, meets every rule of the sheet.
@@ -6175,11 +6515,13 @@ runtime writes the view's tags beside the unmarked ones.
 
 ## Time, motion, graphics, and platform facts
 
-Desktop stills use `@exact/screen-capture`. On macOS, pass the `ScreenDetailed` from
-window management as `screen` and optionally a display-local CSS `rect`, or
-pass the session handle from `getWindowAtPoint` or `getFrontmostWindow` as
-`window`. The window still carries the frame for mapping clicks. Use
-`cursor="always"` to draw the pointer. See the [guide-step recipe](recipes/screen-capture.md).
+Desktop stills use `@exact/screen-capture`. On macOS and Windows, pass the
+`ScreenDetailed` from window management as `screen` and optionally a
+display-local CSS `rect`, or pass the session handle from `getWindowAtPoint`
+or `getFrontmostWindow` as `window`, pass `point` to map a desktop CSS click
+into the saved image's pixels across mixed-scale displays, and use
+`cursor="always"` to include the pointer.
+See the [guide-step recipe](recipes/screen-capture.md).
 
 `clip-path` clips a box and its contents. Use `polygon(0% 25%, 100% 0%, 50% 100%)`
 for an outline that follows the box's size, or `inset(4px round 8px)` for an
@@ -6199,11 +6541,26 @@ Computed `url(#id)`, `path()` and `none` remain supported. A computed basic
 shape on native SVG is ignored with a host note. Use a basic shape on a
 surrounding box, or a `url(#id)` clip on the SVG element in `userSpaceOnUse`
 coordinates without percentages instead.
-`transition: clip-path`, and `all`, move a box's `path()` clip. Two clips with the
-same fill rule and the same commands move number by number. On the native hosts any
-other pair, `none` and basic shapes included, changes at once; on the web the browser
-runs the transition, and also moves two basic shapes of one kind. An SVG element refuses
-`clip-path` in its `transition`, and `@keyframes` refuse it; use a surrounding box.
+`transition: clip-path` (and `all`) and `keyframes` move a box's clip on every host.
+Two basic shapes of one kind move value by value, as CSS Shapes 1
+([Interpolation of Basic Shapes](https://www.w3.org/TR/css-shapes-1/#basic-shape-interpolation))
+says: an `inset()`'s edges and radii, a `circle()`'s or `ellipse()`'s centre and
+radii when every radius is a length (not `closest-side` or `farthest-side`), and
+a `polygon()`'s points when both have as many and the same fill rule. Two `path()`
+clips with the same fill rule and the same commands move number by number. Any
+other pair, `none` included, changes at once under a transition and half way
+through a keyframe interval. Keyframes that leave out `from` or `to` take the
+clip below them there: an earlier entry's in the `animation` list, or the box's own
+`clip-path`. `keyframes reveal` with
+`from clip-path="inset(0 100% 0 0)"` and `to clip-path="inset(0 0 0 0)"`, played by
+`animation="reveal 600ms ease-out"`, uncovers a box from left to right. An SVG element
+refuses `clip-path` in its `transition` and in the keyframes its `animation` names;
+use a surrounding box. Keyframes that move `clip-path` cannot play on
+`::view-transition-new` or `::view-transition-old`, or under `animation-timeline`.
+An `animation` whose name is computed, on an SVG element or under
+`animation-timeline`, is refused while any declared keyframes move `clip-path`;
+name its keyframes with literals there (a choice of literals is checked). Its
+other parts may be computed.
 See [CSS Masking 1 §5](https://www.w3.org/TR/css-masking-1/#the-clip-path).
 
 A task has one `every(ms, action)`, `after(ms, action)`,
@@ -6213,8 +6570,9 @@ A task has one `every(ms, action)`, `after(ms, action)`,
   task ticker mount
     every(1000, tick)
 ```
- The action is parameterless. Millisecond intervals
-are whole-number literals of at least 1. The frame form has no delta-time argument and does not
+ The action is parameterless. `every` and `mount` millisecond intervals are
+whole-number literals from 1 to 4,294,967,295; a gated or keyed `after` may take a
+computed delay ("Retry backoff" below). The frame form has no delta-time argument and does not
 catch up missed display frames. For deterministic tests, use the driver's clock.
 The clock moves in advances, and one advance runs at most 4,096 timer actions
 and `then`s (`TIMER_FIRE_LIMIT`), those that change nothing included; the rest is
@@ -6264,8 +6622,8 @@ at its deadline, its action seeing `performanceNow()` equal to it under a test's
 clock and no earlier on a device: clear without re-testing the time (a strict
 `performanceNow() > until` can do nothing there). A repeat that missed ticks while the app was
 suspended fires once on a device, so measure time with `performanceNow()`, never by ticks. The
-gate is a bool and the key a string, number or bool; neither may read `performanceNow()`
-(`analyze-task-gate-clock`): gate on state and let the timer measure time. A
+gate is a bool, the key a string, number or bool, and a computed `after` delay a number; none
+may read `performanceNow()` (`analyze-task-gate-clock`): gate on state and let the timer measure time. A
 toast, a debounce (`when draft != saved key=draft` with `after(800, save)`), a
 round's tick (`when screen == "play"`), a flight's frames
 (`when flying` with `every(frame, step)`) and a sheet's opening
@@ -6281,26 +6639,27 @@ On the deterministic clock, equal-deadline tasks run in declaration order;
 instances of one declaration run in creation order. A gate or key change keeps
 that order; destroying and recreating an instance gives it a new place.
 
-**Retry backoff.** For a bounded ladder of delays, use one gated task per step.
-Only the active step has a timer, which wakes once at its deadline:
+**Retry backoff.** On a task with `when` or `key=`, `after(expr, action)` takes a
+computed delay in milliseconds (a whole number from 1 to 4,294,967,295; any other
+value refuses the arming commit). The expression is evaluated only when the gate
+turns true or `key=` changes, never while armed — `key=` is how the delay is read
+again (LLP 1092 D8):
 
 ```text
   state waiting = false
   state attempt = 1
-  task retry1 when waiting and attempt == 1
-    after(250, again)
-  task retry2 when waiting and attempt == 2
-    after(500, again)
-  task retry3 when waiting and attempt >= 3
-    after(1000, again)
+  state delayMs = 250
+  task retry when waiting key=attempt
+    after(delayMs, again)
 ```
 
-Have `again` clear `waiting` and send the request. On failure, increment `attempt`
-and set `waiting` again; reset `attempt` to 1 on success. A new attempt then arms
-its step's timer. If the step stays active between retries, use `key=attempt` to
-restart its timer. Computed intervals remain refused. A wait that must track a
-continuous value can use a gated `every(frame, check)` and compare
-`performanceNow()` with its deadline; see "Following the transport" for tempo.
+Have `again` clear `waiting` and send the request. On failure, compute the next
+`delayMs`, increment `attempt` and set `waiting` again; reset `attempt` to 1 on
+success. The delay may not read `performanceNow()` (`analyze-task-gate-clock`).
+`every`, `mount` tasks, and `wait=`/`max=`/`tolerance=` still take literal
+intervals. A wait that must track a continuous value can use a gated
+`every(frame, check)` and compare `performanceNow()` with its deadline; see
+"Following the transport" for tempo.
 
 **Repeating while a condition holds.** Use a task with `when` and `every`. The
 timer runs only while the condition is true. Any action that makes it false
@@ -6481,25 +6840,40 @@ grid's top-left: the binding hears `pinch` on the way to 0.5, then one
 For drawing and pointer-tracking, `pointerdown`, `pointermove` and `pointerup`
 hand an action that takes it a `PointerEvent` (`offsetX`/`offsetY` from the
 node's content box, `button` and `buttons`, `pressure`, `pointerType`,
-`pointerId`, and `clientX`/`clientY` from the viewport, `frame()`'s space), on
+`pointerId`, `isPrimary`, and `clientX`/`clientY` from the viewport, `frame()`'s space), on
 any node, a canvas included; set `touch-action="none"` on a drawing surface.
+To track one contact, use `isPrimary` to admit the first touch or pen of
+its type in the window, then track its `pointerId` until it ends.
 The web browser fixes `touch-action` when the touch starts. On iOS, the host
 reads it when UIKit asks whether the pan may begin, so a write in that touch's
 `pointerdown` applies there. For the same behavior on every host, set `none` before the
 touch starts (LLP 1057.001). On Linux, Windows and Android a finger that moves past the slop
-along an axis that `touch-action` keeps from panning, on its node or on a node up to
-its nearest scroll container, stays the page's: its `pointermove` and `pointerup` are
-delivered. The host reads those axes once, when the finger goes down.
+along a direction (`pan-left`, `pan-right`, `pan-up`, `pan-down`) that `touch-action` keeps
+from panning, on its node or on an ancestor up to and including the nearest box with `auto`
+or `scroll` overflow on that direction's axis, stays the page's: its `pointermove` and
+`pointerup` are delivered. The host reads those directions when the finger goes down.
+On Android a permitted direction with no scroller on its axis leaves the page hearing moves
+and the perpendicular axis open. That crossing can begin an authored `pan` and disarms a
+plain `press`. The lift sample can also cross slop and disarm the press.
 Any button goes down, numbered as the DOM's: `button` 0 primary, 1 middle, 2
 secondary, 3 back, 4 forward (-1 on a move), `buttons` bits 1, 4, 2, 8, 16. A
-`contextmenu` action may take the same record, where the click was. The back
+`contextmenu` action may take the same record, where the click was. On the
+web the browser still shows its own menu unless the action calls
+`preventDefault()`, as one that draws its own menu must; a `contextPopover`
+hides the browser's menu without it. On the wasm web target, if the event
+cannot answer before its DOM listener returns because it is queued behind a
+held batch, a due `change()` task or a loading module, the listener prevents
+the browser's menu. The back
 and forward buttons go Back and Forward at their release, as a browser's do,
 unless a `pointerup` handler calls `preventDefault()`. `wheel` hands a `WheelEvent` (deltas,
 modifiers; a trackpad pinch is a Control-held wheel) and `preventDefault()` keeps
-the scroll from happening; `drop` hands a `DragEvent` whose `files` are `doc:`
-handles of any type, a folder's included, with the drag's `text` and `url`,
+the scroll from happening; `drop` hands a `DragEvent` whose `files` is `Picked[]`
+(each `path` a `doc:` handle of any type, a folder's included, with `name`, `type`,
+`size` and `width`/`height`/`duration` as `none`), with the drag's `text` and `url`,
 and takes a file drag over a field inside its node (a dropped file is lent:
-copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)); an app can show a drop
+copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)), and says with `dropAccept`
+which drags it takes, the platform showing copy or forbidden as a drag moves
+([dragging between parts of the app](recipes/drag-between.md)); an app can show a drop
 overlay at `dragenter`, which the `drop` action clears when the drop lands
 and `dragleave` clears otherwise, and `dragover` tells a node where the drag is, at most once a frame, to draw where a
 drop would land (it decides nothing); a `paste`'s `ClipboardEvent` carries `files` too. See
@@ -6523,7 +6897,13 @@ a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
 Escape handler at a field skips `e.isComposing`, as web code does: on the web
 the Enter that picks an input method's candidate arrives composing. On the web an Escape
 that an input method sends while it composes text in a sheet's field cancels the
-composition and leaves the sheet open. Track a held modifier as a
+composition and leaves the sheet open. On the web, Linux, Windows and Android targets,
+`compositionstart=` and `compositionend=` on a plain text `input` or plain
+`textarea` each pass the field's full value; the end follows any `input` from
+the same commit and precedes `change`, except on the web JS target when
+reconciliation takes focus from a composing field (for example by disabling
+it), where `change` runs first, as before `blur` (macOS, iOS, tvOS, the
+terminal and watchOS refuse both attributes by name). Track a held modifier as a
 page does: set it from the event on every keydown and keyup, and forget it when
 the window loses the focus, since a key let go in another app sends no keyup
 (the page's `window` `blur`). `exactPage().hasFocus` turning false gates the task
@@ -6571,7 +6951,11 @@ row, which is read as the press begins, before the group's `contextmenu` runs. T
 D3): each row its text and at most one `image`, with `aria-checked` for a checkmark (on the web a menu with a row
 that carries `aria-checked` gives each of its own rows a leading column, and a checked row draws a checkmark there);
 a row with anything else beside its label (an icon box) makes macOS open the
-painted popover anchored to the node instead. The node's own `contextmenu` action runs first, so one popover can
+painted popover anchored to the node instead. On iOS, tvOS and macOS a row's
+raster image that sets `-exact-tint-color` is a template: the menu draws it in
+the row's ink, as it draws a symbol (dimmed when the row is disabled, and red
+when it is destructive on iOS and tvOS). A raster image with no tint keeps its
+own colours. The node's own `contextmenu` action runs first, so one popover can
 serve every row of a list. A node inside an open popover opens its menu over
 that popover, which stays open, as HTML nests them. The default agent opens it with
 `tap <node> contextmenu` (LLP 1021 §5.1). On an iOS simulator under `--touch platform`,
@@ -6863,6 +7247,28 @@ and `close("<id>")` fire `close` alone, as a `command="close"` button does in a
 browser. iOS reports a hardware Escape at its alert as the Cancel's tap, so
 there it fires `close` alone.
 
+On the web's JS target, `cancel` runs before dismissal and a `cancel` action (or
+an action it calls) can call `preventDefault()` synchronously to cancel the
+browser's `cancel` event and keep the dialog open — for instance, to ask before
+discarding unsaved edits, then call `close("<id>")` on confirmation. HTML's
+[close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure)
+make Escape cancelable only while the window has history-action activation: a
+refusal consumes it and Escape grants none, so a second Escape with no click or
+key between still closes the dialog, whereas a backdrop click under `closedby="any"`
+is always cancelable. `close("<id>")` and `command="close"` fire no `cancel`.
+Whenever the browser closes the dialog all the same, `close` still fires, so reset
+in `close` any confirmation state that `cancel` set. A close request made while
+another commit is evaluating and settling its writes (for instance, a script
+reached during settlement calling `requestClose()`) cannot be refused: the `cancel`
+action joins that commit and the dialog closes. Host commands such as
+`focus("<id>")` run after that phase, so a close request from a DOM `focus`
+listener runs in its own commit and can still be refused. Support on other hosts
+is stated as each is finished: Linux and Windows
+already keep an authored modal open when no earlier work is due, whereas macOS,
+iOS, tvOS, Android, Terminal and the web's wasm target do not keep the dialog open
+(UIKit alerts and action sheets on iOS and tvOS already dismiss before queuing
+`cancel`).
+
 An alert that only tells ("Couldn't save the note." and OK) is a `text` and its
 one closing button, with no action: iOS's alert with that one button, macOS's
 `NSAlert` with it as the default (Return presses it and Escape does nothing, as
@@ -6992,7 +7398,9 @@ Two more presentations of a button reach past the window
 id, or alone, also files the button in the app's Dock menu:
 `-exact-menu="file dock"` is New Conversation in File and in the Dock menu.
 `-exact-menu="status"`, alone, places the button in the macOS menu bar, the
-Windows notification area or the Wayland Linux tray. Its text or
+Windows notification area, or the Linux desktop tray (StatusNotifierItem over
+the session bus on Wayland and X11 where a watcher runs; X11 refuses the XEmbed
+tray by name). Its text or
 `aria-label` is the item's title and tooltip, one `img` or `svg` child its
 image, and its `popovertarget` menu the item's menu. On macOS the image is
 a template. On Windows a `symbol:` uses the taskbar's text colour, an `svg`
@@ -7003,17 +7411,18 @@ On macOS a click opens the menu or runs `press` when there is no menu. On
 Windows a left click runs `press` or opens the menu when there is no `press`
 handler, and a right click opens the menu. Windows anchors the menu to the
 icon's rectangle and keeps it clear of the taskbar, including one that hides
-automatically. On Wayland Linux the panel draws
-the menu and item activation runs `press` when the button declares it.
-On these hosts the button takes no room in the page. Other hosts keep it as
-an ordinary button. The menu ends with Quit on Wayland Linux and in a macOS
-accessory app, or with Exit on Windows. `-exact-menu-remove="status-quit"`
-removes that item. On Windows
-a placed status item leaves the close button closing the app, as Windows'
-guidelines advise; only `keepRunning` makes it hide the window. Bare `focus()`
-shows a hidden window on macOS, Windows and Wayland Linux. On those hosts,
-`hideWindow()` puts it away again with the app still running under
-`keepRunning`. A one-window macOS app with a placed status item can also
+automatically. In a Linux desktop window (Wayland, or X11 checked under Xvfb)
+the panel draws the menu and item activation runs `press` when the button
+declares it. On these hosts the button takes no room in the page. Other hosts
+(including DRM/KMS and headless Linux) keep it as an ordinary button. The menu
+ends with Quit in a Linux desktop window and in a macOS accessory app, or with
+Exit on Windows. `-exact-menu-remove="status-quit"` removes that item. On
+Windows a placed status item leaves the close button closing the app, as
+Windows' guidelines advise; only `keepRunning` makes it hide the window. Bare
+`focus()` shows a hidden window on macOS, Windows, and Linux desktop windows
+(X11 refuses `xdg_activation_v1` tokens and keeps winit's own focus and
+attention requests). On those hosts, `hideWindow()` puts it away again with the
+app still running under `keepRunning`. A one-window macOS app with a placed status item can also
 hide its window. The host logs a refusal where the app cannot hide its
 window. The agent lists the items as `state.statusItems` and `state.dockMenu`.
 
@@ -7027,8 +7436,8 @@ The id is an element's `id`, not its `testId`: a literal id no element in the vi
 has answers `unavailable` on every host, and the build warns (`lower-geometry-id`).
 `frame` reads the last layout's border box
 where the viewer sees it, as `getBoundingClientRect` does: in the viewport, through
-every `translate`, `rotate` and `scale` on it and above it (the bounding box of a
-turned box), with every scroll offset above it (the page's too) applied, so a drop
+every `translate`, `rotate`, `scale` and `transform` on it and above it (the bounding box of a
+turned or sheared box), with every scroll offset above it (the page's too) applied, so a drop
 target needs no scroll bookkeeping and a dragged card is where it shows. Natively a
 transform in flight counts at its end value; the web reads it mid-flight. `measure`
 reads the border box as if its `height` were `auto`, at the same origin, with every
@@ -7045,6 +7454,11 @@ size, the screen's included, with `frame`, and size a sheet as a share of the
 screen with `navigationDetent="45%"`. Before the first layout both answer
 `unavailable` with zeros, as on the web until the page's geometry code loads after
 first paint; natively a mount task's `after(1, …)` runs after that layout.
+An inline `text` run's `frame` answers its line fragments' viewport bounding box
+on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
+its accepted border-box line rectangles mapped through its paragraph's `frame`
+mapping, with `provisional` true while an unrepainted paragraph layout change is
+pending; the terminal answers `unavailable`).
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no
@@ -7081,19 +7495,32 @@ on the outer SVG element does not imply support inside its scene.
 SVG attribute-only lengths accept user units (unitless), `px`, `in`, `cm`, `mm`,
 `pt`, `pc` and `%`: line/linearGradient `x1`/`y1`/`x2`/`y2`, radialGradient
 `fx`/`fy`/`fr`, marker `markerWidth`/`markerHeight`/`refX`/`refY`, and each item
-of SVG text/tspan `x`/`y`/`dx`/`dy`. Relative units and function text such as
-`calc()`, `env()` and `var()` are refused in literals and literal template parts
-(LLP 1055.000 D4). Literal concatenations are checked together; an incomplete
-fragment that could finish an accepted unit is left to runtime. Literal choices in
-conditionals, matches and inlined derives are checked too. Bound values use the
-same grammar: an unsupported computed value clears the attribute and journals
-`runtime-svg-length` on every target. Marker `refX` also accepts
-`left`/`center`/`right`, and `refY` accepts `top`/`center`/`bottom`; native hosts
-currently place these keywords at 0.
+of SVG text/tspan `x`/`y`/`dx`/`dy`. A unit or `%` follows its number with no
+space (`3px`, not `3 px`). The compiler accepts `3 px`; at runtime, every
+target clears the attribute and journals `runtime-svg-length`. Relative units
+and function text such as `calc()`, `env()` and `var()` are refused in literals
+and literal template parts (LLP 1055.000 D4). Literal concatenations are
+checked together; an incomplete fragment that could finish an accepted unit is
+left to runtime. Literal choices in conditionals, matches and inlined derives
+are checked too. Bound values use the same grammar: an unsupported computed
+value clears the attribute and journals `runtime-svg-length` on every target.
+Marker `refX` also accepts `left`/`center`/`right`, and `refY` accepts
+`top`/`center`/`bottom`; native hosts currently place these keywords at 0.
 `foreignObject` renders directly on the web, but draws nothing through SVG `use`.
 The compiler warns at a `use` whose unambiguous, unconditional literal target contains
 one (`lower-svg-use-foreign-object`). Native hosts refuse `foreignObject` at run
-time; for content on every host, position an ordinary box over the `svg`. Canvas 2D calls
+time; for content on every host, position an ordinary box over the `svg`.
+An SVG element that renders (all except definitions, filter primitives and
+`tspan`) takes `press` and `hover` on the painted shape by `pointer-events`, and
+any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover`
+works on every pointer host (web, macOS, iOS, Linux, Windows and Android — on
+Android under a mouse, a touchpad or a pen above the screen), and shape `cursor`
+applies on the web, macOS, Linux, Windows and Android (as described under
+`cursor`; iOS, tvOS and the Linux console ignore `cursor` per LLP 1001). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
+handlers and state blocks (`:hover`, `:active`, `:focus-visible`) are refused on
+SVG elements: put other `svg`-accepted handlers or a label on `svg`, use a
+companion box (such as a legend row) for focus and accessibility, and drive
+hover paint from state set by `hover=`. Canvas 2D calls
 live in a data module, and GPU/game surfaces in their optional module. A
 hyphenated native tag must be declared by a dependency's `exact.json` `views` or
 listed in `app.json`'s `modules`. A string or `{"tag":"map-view"}` declares every host.
@@ -7166,10 +7593,23 @@ Until then it is the time since navigation
 so it steps back once, when the runtime loads. Under the agent, `connect` runs once the
 runtime has loaded, with `agent` true and `now()` the driver's clock.
 
-A press or an edit the reader makes before the runtime loads is kept, and the runtime
-dispatches a copy of it once it has loaded. A listener the module adds in `connect` hears
-the reader's event and then the copy. `replayed(event)` is true for the copy of an event
-the module heard after `connect`, while it is dispatched, and false for every other event,
+A press or an edit the reader makes before the runtime loads is kept, and so is the focus's
+last arrival, and the runtime dispatches a copy of each once it has loaded: the arrival's
+`focus` and `focusin` only while the focus has stayed there. When a waiting row is rebuilt,
+the JS runtime replays the act on a unique replacement for the declaration, arms and keyed
+rows captured with the act. An edit targets the field even when an ancestor handles the
+event. The served control's identity must be unique at capture and agree with its unique
+identity at boot. The runtime drops and journals an act when it cannot prove the match.
+Browser focus follows a matching control when its label changes. It stays off the
+replacement when a queued act on the focused control had an ambiguous or changed identity.
+A listener the module adds in `connect` hears the reader's event and then the copy. Where
+the browser focused a served `autofocus` field and the reader did nothing after, the runtime
+takes that focus back unheard and makes the autofocus again at the reader's viewport, as on
+a page the runtime draws: a module that connected after the browser's focus hears only the
+runtime's `focus` and `focusin`, and one that heard it hears the runtime's as its copy where
+the autofocus lands on the same field. `replayed(event)` is true for the copy of an event
+the module heard during or after `connect`, while it is dispatched, and false for every other
+event,
 so a listener that starts with `if (replayed(event)) return;` takes each act once. Without
 the event, `replayed()` says whether such a copy is being dispatched, which is true too for
 an event another listener dispatches as it hears the copy. Two copies are the first the module
@@ -7226,12 +7666,11 @@ written as the name sounds. Apple admits names based on the app's own or ones it
 users commonly call it, never another app's. Changing them requires a native
 rebuild.
 
-Write pressed `background-color`, `color` and absolute `opacity` in a
-`:active` block. `-exact-press-opacity` multiplies the node's presented opacity;
+Write pressed paint and press-in `transition` in an `:active` block.
+`-exact-press-opacity` multiplies the node's presented opacity.
 `-exact-press-scale` multiplies its presented scale. The host applies these
 values while a finger or mouse holds the innermost pressable inside its box.
-Sliding off, cancellation or a pan releases it. Custom nodes ease over 120 ms;
-native controls keep the platform's timing. The agent applies the target at
+Sliding off, cancellation or a pan releases it. The agent applies the target at
 once, so `"tap row down" "screenshot x.png" "tap up"` shows it. Pressing requires
 no runner round trip. Active `color` reaches text that inherits the node's
 colour; descendants with their own keep it. On custom nodes, authored feedback
@@ -7259,6 +7698,13 @@ height iOS checks. On the web the slop is a positioned pseudo-element, so it rea
 padding edge (a border's width comes off it) and a node that says no `position`
 becomes `position: relative`. An `image`, `input` or other replaced element
 refuses it with `lower-hit-slop`; give it to the box or button that holds one.
+
+On a `text` run inside a paragraph, the slop grows each of the run's line boxes, so a word
+set at a tall `line-height` takes a tap in the space between lines. A run with slop lies in
+front of the runs without it, as the web's positioned slop does, so it takes a tap on a
+plain neighbour's glyphs. Where two runs' slop overlaps, the later run takes the tap; to
+send a tap between lines to the nearer line, keep the vertical slop within half the gap.
+iOS and macOS do not apply slop to inline runs yet.
 
 Haptics are already there (LLP 1077 D14). `-exact-press-haptic` (`selection`,
 `impact-light|medium|heavy|soft|rigid`) plays at touch-down without a round
@@ -7311,38 +7757,55 @@ was refused; both clear once a subsequent check succeeds or activates.
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside
 every content owner), `"window"`, or `"node"` with the `id` of the node whose border box
 is the space; `regions` is `"inactive"` to read the inactive reserved regions too, as
-UIKit's `includeInactive` does, or empty. Its declared shape chooses what it reads: `available`, `generation`, `size`,
-`frame`, `observations` and `margins`. `generation` is the number of the layout the
-answer reads, 0 before the first. `observations` has an inset set (`top`, `right`,
+UIKit's `includeInactive` does, or empty. Its declared shape chooses what it reads:
+`available`, `generation`, `size`, `frame`, `observations`, `cornerInsets`, `cornerRadii`,
+`margins`, `regions`, `scroll`, `keyboard` and `chrome`. `generation` is the number of the
+layout the answer reads, 0 before the first. `observations` has an inset set (`top`, `right`,
 `bottom`, `left`) per family: `safeArea`, `keyboard`, `keyboardUndocked`,
 `safeAreaCorners`, `layoutMargins`, `layoutMarginsCorners`, `readableContent`,
 `readableContentCorners`, `readableContentGuide`, `systemMinimumLayoutMargins` and `bar`.
 `margins` has the `layoutMargins`, `readableContent` and `readableContentGuide`
-rectangles (`x`, `y`, `width`, `height`). `chrome` is the owner's: `verticalBarEdge`
-(`unspecified`, `leading` or `trailing`, UIKit's preferred edge for the iPhone Duo's
-vertical bar, shown or not), `sidebarAvailable` (whether the tab controller's sidebar is
-available, not whether it shows), `overscan` and the Mac's `auxiliaryTopLeftArea` and
-`auxiliaryTopRightArea`; it is `none` outside every owner. `regions` lists the reserved
-regions of the node's owner, or of the document: each has an `id`, a `kind` (`division`, the band
-along a hinge, or `occlusion`), a `frame` in the space read that includes its `margins`, the
-margins, and whether it is `active`; it is `[]` where the host reserves none and `none`
-where it has none to report, as before iOS 27.1. `keyboard` has the box's
-`guide` (the keyboard's rectangle while one shows, docked or undocked, and while it is
-dismissed a rectangle of no height along the box's bottom), the owner's `occupancy` (the
-docked keyboard's overlap with the owner, along its bottom), `docked`, and `near` and `away`,
-`none` until hosts track them; it is `none` where the host has reported nothing of the
-keyboard. Declare every field but `available` and
-`generation` an `option`, and each family and rectangle in them too: each is `none`
-before the node is laid out and wherever the host does not have it, and the bake refuses
-a shape that does not say so. `frame` is the border box as laid out, before the scroll
-offsets and transforms above it. In `"window"` it is placed by the map its host reports of
-the node's owner, or of the document, into the window, a rectangle under a scaled sheet
-scaled with it, and is `none` where the host reports none, as every host does until LLP
-1123's activation; it is `none` in a `"node"` space in another owner. Until hosts report an owner's band,
-keyboard and margins and the session view's band (LLP 1123 stage 3), a node inside an
-owner reads `none` for its safe area and margins and 0 for the keyboard, and one outside
-every owner reads 0 for each; on the web every quantity is `none`, and the terminal host
-does not deliver the facts. A later layout that changes what it reads answers it again in
+rectangles (`x`, `y`, `width`, `height`). `cornerInsets` (an inset set) and `cornerRadii`
+(`topLeft`, `topRight`, `bottomRight`, `bottomLeft`) are the box's corner adaptation
+insets and concentric corner radii in window points, keyed to the window's edges and
+corners even when the owner is scaled, rotated or mirrored in the window. A box in a
+presented sheet or popover is measured against that card's corners, any other
+against the window's. They are `none` where the host reports no window corners (only
+iOS, iPadOS and tvOS 26 and later report them) or where the owner's map into the
+window is unknown or cannot be inverted. `scroll` has a scroller's
+`adjustedContentInset` (an inset set: UIKit's `adjustedContentInset`, AppKit's
+`contentInsets`) and its `frameLayoutGuide` and `contentLayoutGuide` rectangles, all in
+its own coordinates; iOS, iPadOS, tvOS and macOS report it, and it is `none` on other
+hosts and for a box that is not a scroller. `chrome` has `verticalBarEdge` (`unspecified`,
+`leading` or `trailing`, UIKit's preferred edge for the iPhone Duo's vertical bar, shown
+or not), `sidebarAvailable` (whether the tab controller's sidebar is available, not
+whether it shows), `overscan` and the Mac's `auxiliaryTopLeftArea` and
+`auxiliaryTopRightArea`; it is `none` where the host reports none, including outside every
+owner on hosts other than macOS. `regions` lists the reserved regions of the node's owner,
+or of the document: each has an `id`, a `kind` (`division`, the band along a hinge, or
+`occlusion`), a `frame` in the space read that includes its `margins`, the margins, and
+whether it is `active`; it is `[]` where the host reserves none and `none` where it has
+none to report, as before iOS 27.1. `keyboard` has the box's `guide` (the keyboard's
+rectangle while one shows, docked or undocked, and while it is dismissed a rectangle of no
+height along the box's bottom), the owner's `occupancy` (the docked keyboard's overlap
+with the owner, along its bottom), `docked`, and `near` and `away`, the window edges
+(`top`, `right`, `bottom`, `left`, each a `bool`) that the keyboard's
+`UITrackingLayoutGuide` is near or away from, which only iOS and iPadOS report and which
+are `none` elsewhere; it is `none` where the host has reported nothing of the keyboard.
+Declare every field but `available` and `generation` an `option`, along with each family
+in `observations`, each rectangle in `margins`, each region's `frame`, and every field of
+`keyboard` and `chrome`: each is `none` before the node is laid out and wherever the host
+does not have it, and the bake refuses a shape that does not say so. `frame` is the border
+box as laid out, before the scroll offsets and transforms above it. In `"window"` it is
+placed by the map its host reports of the node's owner, or of the document, into the
+window, a rectangle under a scaled sheet scaled with it, and is `none` where the host
+reports none (such as outside every owner on iOS, iPadOS and tvOS, or on the terminal); it
+is `none` in a `"node"` space in another owner. On the web, `exactGeometry` answers
+`available`, `generation`, `size` and `frame` from the browser's drawn border box
+(`"owner"` in document coordinates, `"window"` in viewport coordinates, and `"node"`
+`none` if that node or an ancestor is transformed) and `none` for every other field. On
+the terminal, it answers from the terminal's layout with no owners, `0` safe-area bands
+and no native targets. A later layout that changes what it reads answers it again in
 a commit of its own, so a branch on it lays out after the layout it read; a chain of such
 commits stops after eight, holding the last answer until a layout with another cause, and
 a development build alerts `geometry-feedback`. The bake refuses a path from a geometry
@@ -7367,7 +7830,8 @@ the related targets (`presenter`, `session`, `root`, `window` and the rest) by `
 Each has `kinds` (`navigation`, `tab`, `split`, `column`), `id`, `generation`, `frame` (its
 bounds in its window) and `insets` (its raw safe area in its own coordinates), the last two
 `none` while it is unavailable. It answers `available` false, its `entries` `none`, where the
-host reported no chain, as no host does yet.
+host reports no native chain (Apple hosts report it; Android, Linux, Windows, the web and the
+terminal do not).
 `exactSafeAreaUnsettled()` answers `available`, `count`, the boxes the last layout left
 unsettled, and `ids`, the `id`s of those that have one.
 
@@ -7388,6 +7852,22 @@ reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media
 query does not change, and Firefox and WebKit refuse the override. This reads the window, not a fullscreen navigation route.
+`exactViewport().fullscreen` is a `bool`: `true` while the session's window —
+or on the web the document's root element (`document.fullscreenElement ===
+document.documentElement`) — holds the full screen `exitFullscreen()` leaves.
+A `video` or any other element in full screen leaves it `false`, as do the
+browser's own full screen (such as F11) and `prefer display-mode fullscreen`.
+`state.device.fullscreen` reports it too. Reported on the web and macOS; iOS,
+tvOS and other native hosts report `false` for now. On macOS it is the window's
+`.fullScreen` style mask, read at mount and at
+`didEnterFullScreen`/`didExitFullScreen`, and `prefer display-mode` leaves it
+alone. On the web, entering or leaving full screen delivers `resize` and
+`fullscreenchange` as the browser's two events, in whichever order the engine
+sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
+must not assume `fullscreen` and the viewport's size change in the same commit
+on the web. On Windows, and in the windows Exact's Mac app opens, they change in
+one commit; a Mac app that puts Exact's view in a window of its own gets the
+new size first.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
@@ -7448,29 +7928,41 @@ lifts the toolbar onto them and `resizes-content` ends the page there. Because i
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
 `backgroundMaterial="glass"` and `border-radius`).
-On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
+On iOS and Android a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
 and the composer go down together under the finger. Unsaid it is 0, as in UIKit and
-SwiftUI; Android and the web read no padding.
+SwiftUI; the web reads no padding.
 Besides `"on-drag"` and `"interactive"`, a scroller's `keyboardDismissMode` takes
 `"on-drag-with-accessory"` and `"interactive-with-accessory"`, UIKit's accessory modes
 on iOS; Android reads them as `"on-drag"` and `"interactive"`.
 
-`exactViewport().pointer` and `.hover` are CSS's `pointer` (`fine`, `coarse`,
-`none`) and `hover` (`hover`, `none`) for the primary input: the web's media
-queries; `fine` and `hover` on macOS, Linux and Windows, and `coarse` and `none`
-on Android's touch screen and on a Linux one with no mouse or touchpad, read once
-at launch; on iOS `coarse` and `none`, or `fine` and
-`hover` while an iPad has a trackpad or mouse attached; `none` and `none` on tvOS
-and on Android TV.
-They change while the app runs. Show a game's on-screen stick under `coarse`
-(the starter does, `game/recipes/touch-controls.md`), never by platform. The web's
-neutral look sizes its own controls for a touch device instead (`any-pointer:
-coarse`: any coarse input, normally a touch screen), so they keep their size
-while an iPad's trackpad comes and goes. Under the agent each is the device
-class's from launch; `prefer pointer coarse` and
-`prefer hover none` substitute them. Chrome emulates a touch screen, so it takes
+`exactViewport().pointer` (`fine`, `coarse`, `none`) and `.hover` (`hover`,
+`none`) are CSS's media features for the primary input: the web's media queries;
+`fine` and `hover` on macOS, Linux and Windows, and `coarse` and `none` on
+Android's touch screen and on a Linux one with no mouse or touchpad, read once
+at launch; on iOS `coarse` and `none`, or `fine` and `hover` while an iPad has
+a trackpad or mouse attached; `none` and `none` on tvOS and on Android TV.
+`exactViewport().anyPointer` (`string[]`, `"coarse"` then `"fine"` for whichever
+are present, or `[]`) and `.anyHover` (`"hover"` or `"none"`) are CSS's
+`any-pointer` and `any-hover` (LLP 1069.000 D1). On the web they read
+`(any-pointer: coarse)`, `(any-pointer: fine)` and `(any-hover: hover)` and
+update as those queries change; server rendering uses the desktop or phone
+device class, and snapshots refuse both fields. On iPadOS, `anyPointer` keeps
+`"coarse"` beside `"fine"` while a trackpad or mouse is attached (`["coarse",
+"fine"]` and `"hover"`); a Mac running an iPad app and Mac Catalyst answer
+`["fine"]` and `"hover"`. Android reports a mouse or touchpad that is
+connected, on phones and tablets; a television answers `[]`, `none` whatever is
+attached, and a drive answers the device class alone. Linux and Windows answer
+their primary input alone for now. Use
+`anyPointer.includes("coarse")` to keep a custom control finger-sized while an
+iPad's trackpad comes and goes, as the web's neutral look does with
+`any-pointer: coarse`; use `pointer == "coarse"` for primary-input controls such
+as a game's on-screen stick (`game/recipes/touch-controls.md`), never by
+platform. Under the agent each is the device class's from launch; `prefer
+pointer coarse` and `prefer hover none` substitute the primary pair (and the
+two `any` fields follow it), while `prefer` cannot substitute `any-pointer` or
+`any-hover` separately yet. Chrome emulates a touch screen, so it takes
 `coarse` with `none` and `fine` with `hover`, and refuses `pointer none`; the
 Firefox and WebKit carriers refuse both.
 `exactViewport().accessibilityTextSize` is true while the person's text size is one
@@ -7841,15 +8333,19 @@ agent operations below for Exact's native tree. Production builds
 web-view inspection disabled.
 
 An Apple build's dev menu (a four-finger tap, or ⌘D on a hardware keyboard or a simulator's; on a Mac, Develop › App Info…, ⌘D, in a development build: a Mac build with production trust, `EXACT_UPDATE_TRUST=production`, or made by `exact release` has no Develop menu and takes none of its chords unless it is built or launched with `EXACT_DEV_MENU=1`, or a person runs `defaults write <bundle id> ExactDevMenu -bool YES` and the build did not say `0`; an iOS build, a release one too, has the menu unless it is built or launched with `EXACT_DEV_MENU=0`, LLP 1115 D9) uses a native grouped navigation sheet on iOS. Project commands and diagnostics have full-width rows; Build Information opens a separate, selectable text screen. On macOS, App Info opens with the
-build it is in: the app and version, when, where and with which Xcode it was
-built, the Exact commit and the app's own (with branch and a dirty flag), the
-build kind, the device, and the app's release notes. `host/apple/build.mjs`
-stamps these into the bundle's Info.plist on every build, `--archive` included,
-so a shipped binary carries the build machine's host name and the commits too.
-Release notes are `release-notes.md` beside `app.contract`: UTF-8 text, shown as
-written, up to 16 KB; no file, no section. A deploy script that publishes the
-build under a revision sets `EXACT_DISTRIBUTION_REVISION` for the build to show
-it. Copy (iOS and macOS) takes all of it as text.
+build it is in: the app and version, when and (in development builds) where it
+was built, with which Xcode, the Exact commit and the app's own (with branch and
+a dirty flag), the build kind, the device, and the app's release notes.
+`host/apple/build.mjs` stamps these into the bundle's Info.plist on every build,
+`--archive` included: development builds record the build machine's hostname,
+while release and distributed builds retain the commit metadata and omit the
+hostname. When `SOURCE_DATE_EPOCH` is set (a non-negative whole number of
+seconds since the Unix epoch), it is the recorded build time; another value
+fails the build. Release notes are `release-notes.md` beside `app.contract`:
+UTF-8 text, shown as written, up to 16 KB; no file, no section. A deploy script
+that publishes the build under a revision sets `EXACT_DISTRIBUTION_REVISION` for
+the build to show it; release and distributed builds refuse an absolute path or
+`file:` URL. Copy (iOS and macOS) takes all of it as text.
 
 On iOS, the developer menu's **Frame Health** row opens a native card in a window of its
 own above the app's, so above every sheet, alert and cover, whichever opened first, and
@@ -8402,7 +8898,16 @@ Production artifacts do not need a development source map.
 The driver has ten operations: `tree`, `screenshot`, `tap`, `type`, `state`,
 `layout`, `logs`, `clock`, `prefer`, and `perf`. Variations are arguments, not new
 commands; `prefer` takes CSS's media feature names (`"prefer prefers-color-scheme dark"`,
-`"prefer prefers-reduced-motion reduce"`). The display's scale, which a hairline is one
+`"prefer prefers-reduced-motion reduce"`). On the web, a refused `prefer` of `media`, `page`, `fold`
+or `mode` facts changes none of them; on the painted hosts (Linux, Windows and Android), a refused
+`prefer` leaves every fact and substitute it sets as it was; on Apple hosts an earlier group can
+stay applied. Outside that rule are `midi.*`, `permission.*`, `extension` and fault forms (sent
+first as their own requests), app state that an earlier step changed (what an action did, and on the
+painted hosts the state of a child the step removed, which comes back from its initial state), and
+on the web a frame wait, read-back or tag read that fails after the page has answered, which leaves
+the command applied. A `resize` or `intersect` handler that heard an applied step's layout hears its
+return. On the painted hosts, an error that says not all was put back names what was not: a fact's
+return that the app refused, or a GPU surface's error. The display's scale, which a hairline is one
 device pixel of, is the device's: a simulator's or the Mac's own, and on the web and the
 Linux host what `EXACT_SCALE=2` launches them at (1 otherwise; `"prefer display-scale 2"`
 changes it under a native host, and `layout` shows the boxes that follow). Targets are `testId`s (or view ids): give every control a `testId` and
@@ -8424,8 +8929,10 @@ On iOS a bar button item made for a button of a route header, a bottom toolbar o
 dialog header is joined to that button's node (the bar's own Back button is UIKit's);
 `coverage.excluded` names `bar-items` when UIKit shows such an item's control and the
 walk finds no element to join to its node.
-`verify` reads it once at each screen it checks and counts its findings as `check`'s:
-a control with no name, an element exposed while hidden, one reachable outside an open modal.
+`verify` on the web, iOS and Android reads `tree --ax` once at the first screen,
+where each test ends and after the relaunch, and counts its findings as
+`check`'s: a control with no name, an element exposed while hidden, one
+reachable outside an open modal.
 Use `tree` to find targets, `state` for data and delivery, `layout` for
 geometry, `perf` for the work a drive cost (`perf <target> during "<op>" …`: per
 plan site, evaluations, unchanged results, instances created and retired), and
@@ -8450,8 +8957,12 @@ points are refused. Mouse clicks also require held contacts to be released.
 Windows' headless agent refuses a field's native editing menu before changing
 its focus or selection; authored menus and handler cancellation still work.
 The CLI forms are `tap world mouse [at <x> <y>]` and `tap world contextmenu
-[at <x> <y>]`. `tap <target> auxclick` is the middle button and `clicks 3` a triple
-click (each press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
+[at <x> <y>]`. `tap <target> hover [at <x> <y>]` moves the pointer with no
+button down. On an `svg`, `tap <target> hover at <x> <y>` and, except under
+iOS `--touch platform`, `tap <target> at <x> <y>` may name a point outside its
+box to reach a shape that `overflow="visible"` draws past it.
+`tap <target> auxclick` is the middle button and `clicks 3` a triple click (each
+press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
 `modifiers Shift+Meta`, and `down … modifiers Shift` or `drag … modifiers Shift` holds
 them to the lift. Chrome and macOS deliver these as a hand's (on macOS through the
 application, so its local event monitors see them). Other carriers answer
@@ -8745,8 +9256,8 @@ test does not start with `clock settle`. `before data`, a launch line, skips the
 wait; what has landed then is the host's (a native app runs on real time before
 the driver connects).
 
-To test an error path, fail the fetch: `fail fetch "<url prefix>"` makes every
-later fetch whose URL starts with it fail exactly as a refused connection does
+To test an error path, use `fail fetch "<url prefix>"`. Every later fetch that
+matches the URL prefix fails as a refused connection does
 on that host (a TypeScript source's `fetch` rejects with `FetchError` kind
 `"Network"`; a Rust source's request settles `Failed { kind: Network }`), and it
 never goes out. Leading the test it is armed before the first data load, so
@@ -8764,6 +9275,11 @@ it), or let the pending one settle (`clock data`) first. The app's own `catch`, 
 retry run, so this checks the real error handling (LLP 1103). A drive takes
 `--fail-fetch <prefix>` at open and the ops `"fail fetch <prefix> [times N]"`
 and `"pass fetch <prefix>"`; `state.faults` shows each prefix's hits.
+URL prefixes match literally or by normalized origin and a case-sensitive path,
+query and fragment. On native hosts, a path such as `"/api/"` resolves against
+the selected backend or the build's concrete `net.fetch` grants, including those
+from its Rust data crate. Use a full URL when the concrete grants leave the
+backend ambiguous.
 On the web, with a `net.fetch self` grant, the ops and a test's steps can write the
 prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-fetch`
 takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an
@@ -8818,7 +9334,12 @@ loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
 without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
 admitted requests across `clock data` and `clock settle`, then advance virtual
 time with `clock +<ms>` or dispatch parked requests against the current fault
-table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). To see a
+screen where one source has not answered and others have, `hold source <name>`
+keeps the results of the resources that read it, leaving them pending and showing
+what they showed (a fresh ask, what it shows before any answer) until `release source
+<name>` publishes them in the order they became ready (LLP 1103 D5a; native hosts
+only). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.
@@ -8830,7 +9351,11 @@ limits.
 To write through the app's own server as another person, `request POST "/items"
 {"title": "Bread"} as grace` is the driver calling it (`Authorization: Bearer grace`,
 under app.ts's local URL; a status outside 2xx fails the step with the status and
-body, unless `… as bob expect 409` says it is the refusal the test wants). The app shows the write when it next reads: `clock +<its poll's ms>`, `clock
+body, unless `… as bob expect 409` says it is the refusal the test wants). Each
+persona also keeps a per-test cookie jar across responses and redirects (surviving
+`reload`, scoped to the setting origin with port, keeping `Secure` over loopback HTTP,
+ignoring `HttpOnly` and `SameSite`, and expiring on wall-clock time; a `request`
+without `as` keeps and sends nothing). The app shows the write when it next reads: `clock +<its poll's ms>`, `clock
 data`, then `expect` ([your own REST server](recipes/rest-backend.md),
 [authored tests](contract-grammar.md#authored-tests)).
 
@@ -8852,7 +9377,16 @@ a byte stream) takes `exactIdleTimeout: ms` beside `exactStream`: the host
 ends it, as one
 `error` event of kind `"Timeout"`, when nothing has arrived for that long,
 and the app refreshes the resource to open it again (the reference's
-"exactIdleTimeout"); `fail fetch` does not produce it.
+"exactIdleTimeout"); `fail fetch` does not produce it. For small teardown
+requests on the web (analytics or flush beacons sent as a tab hides or closes),
+pass `keepalive: true` on `fetch` in TypeScript or call `Request::keepalive()`
+in Rust: the web host forwards Fetch's `keepalive: true` for plain HTTP requests
+with bodies up to 64 KiB (combinable with `exactTimeout` / `Request::timeout`),
+with no guarantee that `parse` runs after page teardown. Bodies over 64 KiB,
+streams, `exactBodyFrom`, `exactBodyTo`, `ReadableStream` bodies and non-HTTP
+work are refused on every host. On native hosts `keepalive` is a validated
+no-op: in-flight effectful requests are guarded by `must_finish`, and background
+uploads or downloads use `@exact/background-transfer`.
 
 A test whose text depends on the date names its `epoch`; without one it runs at
 the driver's 2026-01-01 UTC. A drive or test whose app talks to a live backend
@@ -8875,8 +9409,7 @@ drag of 120 points from the target's middle or `at`; iOS, where a test file take
 touches for it),
 `tap "id" drag dx dy [from x y] [mouse] [press ms] [over ms] [hold ms] [into keyboard] [during "op" …]`
 (a finger, `pointerType` touch, where the carrier has one, unless `mouse` names the left button; `during`
-is last: quoted reads, `clock`, or — on a leg that moves — single-reply `expect state`, `expect tree` or
-`expect text` checked once in order against each waypoint's recorded reply after the drag lifts; `press` and `hold` advance the virtual clock, except under
+is last: quoted reads, `clock`, or — on a leg that moves or an explicit zero-travel leg with `hold > 0` — `expect state`, `expect tree`, `expect text` or `expect layout` (excluding `baseline`) checked once in order against each waypoint's recorded reply after the drag lifts, with `expect layout` preflighting unlisted, ambiguous, unshown or boxless operands before pointer down; `press` and `hold` advance the virtual clock, except under
 `--timing platform`, and `over` does not, so on the virtual clock a GPU surface's
 samples of one move share its time, `at_ms`: give them times with `--timing platform`,
 or with a contact's phases, each hold before the step it times, as `tap sky down`,
@@ -8923,15 +9456,17 @@ declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
 `disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the
-node holding the keyboard focus), `expect layout "id" width|height ==|<=|>= n` (its laid-out
-size in points, from the box `layout <target>` prints: `expect layout "status-mark" height <= 24`
-fails for a glyph a column stretched), `expect text "id" == "…"`
+node holding the keyboard focus), `expect layout "status-mark" height <= 24`
+(reads the presented box in viewport points), `expect layout "row" top >= layout "row-at" top + 2`
+(checks a minimum gap between boxes), `expect text "id" == "…"`
 (the node's text; a control's value, so a `select` reads its chosen value, not its
-options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value), and
+options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value),
+`expect name "id" == "…"` (the host's accessible name from `tree --ax`), and
 `expect state name == <literal>`, where `name` may go on into a record's fields
-(`board.active.present`) or a list index (`rows.0`). A literal is a number (negative
-allowed), string, bool, `none`, `some(literal)`, list (`["a", "b"]`, `[[1, -2], []]`),
-or shape with literal fields (`Point(x=1, y=-2)`). `==` and `!=` compare the whole value
+(`board.active.present`), a list index (`rows.0`) or a list's `length`
+(`rows.length`). A literal is a number (negative allowed), string, bool, `none`,
+`some(literal)`, list (`["a", "b"]`, `[[1, -2], []]`), or shape with literal fields
+(`Point(x=1, y=-2)`). `==` and `!=` compare the whole value
 structurally (`expect state shown != "hint"`). Numeric bounds use `>=` or `<=`
 (`expect state offset >= 90` and `expect state offset <= 110`); they require a number, without coercing strings or bools.
 `expect state mode in "idle" "ready"` checks literal membership; alternatives use the same
@@ -8987,7 +9522,7 @@ that restates a constant is weaker evidence than the user's actual sequence.
 | Refused or misleading form | Accepted direction |
 | --- | --- |
 | `action save writes item` | Delete the clause; effects come from the body |
-| `transform` on a box, inline or through `class`, beyond `translate`, `rotate` and `scale` in that order (`lower-attr-tag`) | A box `transform` that is those functions, each at most once, in CSS's individual-property order (translate, then rotate, then scale) lowers to the rows it equals: `transform="translate(0px, 25px) scale(0.8)"` is `translate="0px 25px" scale=0.8`; `scale(x, y)` sets x and y separately, `scaleX(x)` sets `scale="x 1"`, and `scaleY(y)` sets `scale="1 y"`; `none` is no row. The rest (`matrix`, skews, 3D scale, 3D functions, a function repeated or out of order, a bound string) is deferred (LLP 1055.000 D5): write the rows. A `transform` beside a `translate`, `rotate` or `scale` row on the same element is refused; keep one. SVG elements keep the whole property. |
+| `transform` on a box with 3D functions, percentages in `translate`, SVG grammar, > 32 functions, or a bound string (`lower-attr-tag`) | A box's `transform` takes CSS's 2D function list (`matrix`, `translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or `none`, at most 32 functions) as a literal or literal choice, composed after `translate`, `rotate` and `scale` (CSS Transforms 2 §6.1, LLP 1055.000 D5). Lengths carry CSS absolute units such as `px` or `in` (or `0`), angles carry `deg`/`rad`/`grad`/`turn` (or `0`), and arguments are comma-separated. Use `perspective`, `translate` (for percentages or z), `rotate` (for 3D axes), and `transform-origin` (for SVG's `rotate(a cx cy)`), or bind the individual rows. SVG elements keep SVG's grammar and bound strings. |
 | Component `contract` assertions | Authored `test` blocks exercised by the driver |
 | `provide theme = value` around view children | Component `provide` section, wrapper component if needed |
 | `items[0]` | `first(items)` or `items.at(0)`, an option to `match` |
@@ -9067,7 +9602,11 @@ CSS overflow accepts `visible`, `hidden`, `clip`, `scroll`, and `auto`.
 permits scrolling, with indicators shown only when content overflows. A visible
 axis beside hidden/scroll/auto computes to auto, as on the web. Beside `clip` it
 stays visible: `overflow-x="clip"` clips sideways overflow and leaves what
-overflows below showing, with square corners.
+overflows below showing, with square corners. Because `scroll` defaults to
+`overflow-y: auto`, an unsaid `overflow-x` computes to `auto` on graphical
+hosts, so it scrolls on either axis whose content overflows (the terminal
+scrolls vertically and clips sideways); write `overflow-x="hidden"` to keep a
+vertical `scroll` from scrolling sideways by touch or wheel.
 
 `filter` on a box or an `image` takes CSS's functions in order (`blur`,
 `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`,
@@ -9131,10 +9670,11 @@ Shorthands may be literal choices; computed strings are refused. A scroller
 with `min-height=0` and positive shrink fits under a bounded flex column.
 
 `display="grid"` takes `grid-template-columns` and `grid-template-rows` as
-CSS track lists: px, `rem`, %, fr, `auto`, `min-content`, `max-content`, named lines,
-`fit-content(px or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
+CSS track lists: px, the absolute lengths `in`, `cm`, `mm`, `Q`, `pt` and `pc`
+(as px), `rem`, %, fr, `auto`, `min-content`, `max-content`, named lines,
+`fit-content(px, an absolute length or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
 or `auto-fit`). Track lengths also accept `calc()`, `min()`, `max()` and
-`clamp()` over px, `rem`, % and viewport units (`vw`, `vh`, `vmin`, `vmax`, `svw`,
+`clamp()` over px, absolute lengths, `rem`, % and viewport units (`vw`, `vh`, `vmin`, `vmax`, `svw`,
 `svh`, `lvw`, `lvh`, `dvw` and `dvh`, not container units),
 including inside `minmax()` and valid repetitions:
 `grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))"`.
@@ -9195,18 +9735,18 @@ pads with them stays under the status bar
 On the web JS target the root element's `viewport-fit` and `interactive-widget` are
 literals: the page's HTML fixes the viewport policy before the app runs, so the build
 refuses a computed one (`interactive-widget=(open ? "resizes-content" : "resizes-visual")`).
-`var(--exact-safe-area-inset-top|right|bottom|left)` is the safe area where the box
-is, a term in the same places as `env()` (LLP 1123 D9). Inside a route, a tab, a
-sheet or an arranged pane it is that container's own, as UIKit's `safeAreaInsets` has
-it: the status bar, the navigation bar and a large title, the tab bar, the home
-indicator, a sheet's edges. Outside every route it is what the page itself reaches under: on
-iOS the status bar and the home indicator whenever a root stack or `tablist` takes
-the whole screen, even where `env()` is 0. On the web and a host that draws no bars
-it is `env()`'s, and a web sheet's top is 0. It takes no fallback, and it follows
-the bars as the host lays them out (a rotation, a bar shown or hidden). Any box may
-set it for its subtree, spelled as it is read:
-`--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
-itself is ignored, as a CSS cycle is).
+`var(--exact-safe-area-inset-top|right|bottom|left|start|end)` is the safe area at the box's
+final border-box edge, a term in the same places as `env()` (LLP 1123 D9). Inside a content
+owner it measures how far that edge reaches into the unsafe area (status bar, navigation bar
+and large title, tab bar, bottom toolbar, home indicator, sheet edges). An edge inside the
+safe region reads `0`. Outside every owner it is what the page itself reaches
+under: on iOS and Android the screen's status bar and home indicator or gesture bar whenever
+a root stack or `tablist` fills the screen, even where `env()` is 0. On the web it inherits
+`env(safe-area-inset-*, 0px)` from `:root` (0 at a sheet's top,
+0 at the bottom above a root bottom `tablist`). It takes an optional length fallback (applied
+when unavailable, such as `-start`/`-end` on the web), and follows bars as the host lays them
+out. It is read only: a box changes what its subtree reads by taking the band
+(`-exact-safe-area-ignore`) or adding to it (`-exact-additional-safe-area`).
 A box may also declare its own custom property, `--name="<length>"`, on the node or
 in a `style` class. The name must not start with `--exact-`. A length in its subtree reads
 the property as `var(--name)` or `var(--name, 5px)`, and the nearest node that declares
@@ -9218,6 +9758,38 @@ and gives no fallback, is invalid, and a `var()` of it takes its fallback. The c
 refuses a `var()` with no fallback whose name no node of the app declares and no design
 token has (`forma-unknown-token`), and warns `lower-var-undeclared` at one that gives a
 fallback.
+
+Raw native-target observations (LLP 1123 D9) read a native view's current `safeAreaInsets` in
+that view's coordinates.
+
+- `var(--exact-owner-safe-area-inset-<side>)` reads entry 1 of the owner's native chain
+  (`UIViewController.view.safeAreaInsets` on iOS, iPadOS and tvOS; `NSView.safeAreaInsets` on
+  macOS), including its bars and any Exact contributions written to that controller or view.
+- `var(--exact-<kind>-safe-area-inset-<side>)` names the nearest chain entry of kind `owner`,
+  `parent`, `tab`, `split`, `column` or UIKit's `navigation`.
+  `var(--exact-native-<n>-safe-area-inset-<side>)` reads the 1-based chain entry.
+- `var(--exact-<relation>-safe-area-inset-<side>)` reads a relational target.
+  Apple hosts can report `presenter`, `session`, `root` and `window`. macOS also reports
+  `window-content` and `screen`. UIKit reports `tab-content` inside a `UITabBarController`
+  on iOS, iPadOS and tvOS 26 or later.
+- `var(--exact-system-minimum-layout-margins-inset-<side>)` reads the owner controller's
+  `systemMinimumLayoutMargins` on iOS, iPadOS and tvOS.
+- `var(--exact-target-<name>-safe-area-inset-<side>)` reads a named target registered inside
+  the ExactKit package on iOS, iPadOS and macOS.
+
+Raw reads are independent of the reading box's frame, so they work inside a route without
+`-exact-safe-area-ignore` and avoid `lower-value-moves-reader`. The current inset can be 0 in a
+centered iPad form sheet. In paired search results, UIKit's raw bottom inset can include the
+keyboard and toolbar search field while Exact adjusts the ordinary layout band. Lowering
+refuses raw reads in `-exact-additional-safe-area` and `-exact-safe-area-padding`, and in the
+sizes (`width`, `height` and their `min-`/`max-` forms), padding, margins and border widths
+declared in the same element or style that sets `-exact-safe-area-bar` to an edge
+(`lower-reservation-reads-raw`, LLP 1123 D5).
+
+Android, Linux, Windows, web and terminal use the supplied fallback for these reads (LLP 1123
+D17). With a web target, omitting the fallback warns `lower-web-unavailable-read`. A fallback
+that reads the box's own inset can still warn `lower-value-moves-reader`.
+
 `var(--exact-keyboard-inset-top|right|bottom|left)` is how far the docked keyboard
 reaches into the box from that edge, and
 `var(--exact-keyboard-undocked-inset-top|right|bottom|left)` is the same reading that
@@ -9225,9 +9797,15 @@ also follows an undocked keyboard. Both take a fallback, which applies where the
 reading is unavailable: `padding-bottom="var(--exact-keyboard-inset-bottom, 8px)"`.
 UIKit's default keyboard guide composes as
 `max(var(--exact-keyboard-inset-bottom), var(--exact-safe-area-inset-bottom))`.
-On the web `--exact-keyboard-inset-bottom` is the browser's `env(keyboard-inset-height)`.
-The native hosts report none of these readings yet, so there each takes its fallback:
-write one.
+On iOS and Android these follow the software keyboard. A dismissed or unreported keyboard
+gives `0px` on native hosts, including desktop. An unplaced top-layer box takes the fallback.
+On the web, `--exact-keyboard-inset-bottom` reads `env(keyboard-inset-height)` where the browser
+supplies it. The fallback covers browsers without that value, the other edges and all
+`--exact-keyboard-undocked-inset-*` readings. For the document's own keyboard rectangle in layout
+viewport coordinates, CSS VirtualKeyboard API's
+`env(keyboard-inset-top|right|bottom|left|width|height)` is also supported (resolving to `0px` on
+native hosts while the keyboard is dismissed or outside the layout viewport, and emitted verbatim
+on the web).
 
 On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
 edge touches an edge of the page paints its background (colour and gradients, not border,
@@ -9236,29 +9814,69 @@ where its corners are square, no ancestor clips or scrolls it, and nothing scale
 or rotates it. Layout and `env()` do not change, and under `cover` there is nothing to
 reach.
 
-On the web a route's bar pads its top by the route's top inset, so its title and Back
-clear the status bar under `viewport-fit="cover"`; `padding` or `padding-top` on its
-`header` replaces that padding. The bar pads by no inset on a route that says
-`navigationBar="none"` or that the browser shows as a popover.
+On the web a route's bar pads its top by the route's top inset and its sides by
+`max(16px, var(--exact-safe-area-inset-left/right))`, so its title and Back
+clear the status bar and side bands under `viewport-fit="cover"`; `padding` or
+`padding-top` on its `header` replaces that padding. The bar pads by no top inset
+on a route that says `navigationBar="none"`, that is nested below an opaque outer
+bar, or that the browser shows as a popover.
 What follows a transparent bar reads the bar's height, which holds that inset.
 
 Use `var(--exact-bar-inset-start)` and `var(--exact-bar-inset-end)` for the width of navigation beside the route. The reading box’s direction determines start and end. On iPad a tab sidebar beside the route counts, and on iPhone Duo a visible tab rail counts, even when it occupies the device’s side inset. A side without a bar reads `0px`, as do both sides on other hosts. A split column reads the bar on the edge it adjoins. A drawer over the route and a sheet’s own margin contribute zero.
 
 In a left-to-right box, `padding-left="max(10px, calc(22px - max(env(safe-area-inset-left), var(--exact-bar-inset-start))))"` leaves 22 points where both insets are zero and 10 where either reaches 12 points. For the same physical left padding in a right-to-left box, use `--exact-bar-inset-end`.
 
-The host clears a route's content of the chrome it did not write (LLP 1123 D3), on
-every host with bars: on each edge it pads the route by that inset, or the route's
-scroller takes it as its content inset where the scroller starts at the route's top
-or ends at its bottom. The clearance adds to the route's own padding
-(`padding-top=16` under a 106-point bar puts the content at 122), except where that
-padding reads the inset itself (`env(safe-area-inset-top)` or
-`var(--exact-safe-area-inset-top)`, alone or in `calc()`, `min()`, `max()`,
-`clamp()`): then the edge is the larger of the two, so
-`padding-bottom="max(16px, var(--exact-safe-area-inset-bottom))"` is "at least 16, or
-the home indicator". Padding on a box inside the route always adds. A header the
-bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
-`tabpanel`) turns the clearance off: `none`, or the edges to turn off
-(`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+The host lays each native route out in its content root, the route's area less its safe area
+(LLP 1123 D3). The route keeps its authored padding, so `padding-top=16` under a 106-point
+bar puts the content at 122. On an edge the route clears, every box whose final border-box
+edge stays clear of the band reads `var(--exact-safe-area-inset-<edge>)` as 0. If the route
+ends at 810 in an 844-point viewport, an absolutely positioned child at `bottom="-12px"`
+relative to the route ends at 822 and reads 12 on that edge. A scroller at the route's top or bottom
+reaches into the band there and takes it as its content inset. `-exact-safe-area-ignore` on
+the route or a box inside it takes the band back:
+`container` for every edge, `container top` for one, `keyboard` for the keyboard's region. A
+box that takes an edge is extended to the band's outer side and reads the band's depth there,
+so it pads its content clear of the chrome with `padding-top="var(--exact-safe-area-inset-top)"`.
+A header the bar replaces takes no space.
+
+A reply bar whose field should sit 40 points from the screen's bottom can use
+`padding-bottom="max(6px, calc(40px - var(--foot, 0px)))"` when `--foot` measures the band
+already cleared below the bar. Declare `--foot="var(--exact-safe-area-inset-bottom)"` where
+that band is readable. A native route that keeps its bottom safe area reads 0 there.
+
+- If the native route already clears the session's bottom band, capture on an ancestor
+  outside every content owner whose border box reaches the band's outer edge. A full-height
+  `main` or a stack-holding `tabpanel` can capture it where the session's band reaches that box.
+  A scroller can capture on the same condition. Native scroll reach can extend its view past
+  its border box, so use an ancestor if the border box falls short of that edge. A
+  direct-content `tabpanel` clears its own band when the host gives it a content root (LLP 1123
+  D2). It can take and pad its bottom edge the same way as a route to capture its own band.
+  On Android, the panel's keyed route children have content roots. A session capture
+  measures the home indicator or gesture band. A route's own band can differ when a tab bar,
+  toolbar or sheet changes what it clears.
+- To reserve and capture the route's own band, add `bottom` to its ignored edges
+  (`-exact-safe-area-ignore="container top bottom"` if it already ignores `container top`).
+  Set `padding-bottom="var(--exact-safe-area-inset-bottom)"` and `--foot` on the route.
+  Use `box-sizing="border-box"` with an explicit height, or
+  `position="absolute" inset=0` with automatic height, to fit the padding inside the route.
+  An explicit `height="100%"` with `content-box` adds the padding beyond that height.
+- On Apple hosts, `var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))` reads the owner
+  view's current `safeAreaInsets.bottom` and uses `--foot` where the raw read is unavailable.
+  For subtraction, use this expression when the reading or fallback matches the cleared band.
+
+On web, use the route padding above if a full-height route has yet to clear the band, including
+when a raw owner read falls back to `--foot`. The browser can report a bottom inset under either
+`viewport-fit` policy (LLP 1123 D1, D17). If a full-height route reaches the viewport bottom
+with a 34px inset, subtracting `--foot` before reserving the band leaves the field 6px from
+the bottom. Reserving it once leaves 40px.
+
+To extend the reply bar's background into the band, keep the route's bottom safe area and
+remove any route padding used to reserve that band. Put `-exact-safe-area-ignore="container bottom"`
+on the bar and pad from the outer edge with
+`padding="8px 12px max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))"`. The web host
+writes no CSS for `-exact-safe-area-ignore`, so lay the bar flush with the viewport bottom.
+The field stays 40 points up for a band of up to 34 points and at least 6 points clear for
+a deeper band.
 
 In an Android sheet, the route clears the visible grabber and the header that the
 sheet's bar replaces. This clearance moves the origin of an absolutely positioned
@@ -9272,26 +9890,49 @@ own `frame()` measures its border box, including the area behind the chrome.
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
-- Where the route is padded, pull a box at its top up and pad it back:
-  `margin-top="calc(-1 * var(--exact-safe-area-inset-top))"
-  padding-top="var(--exact-safe-area-inset-top)"`. Its content starts below the bar
-  and the boxes beside it stay where they were.
+- At the route's top, take the band on the box that paints:
+  `-exact-safe-area-ignore="container top"` and
+  `padding-top="var(--exact-safe-area-inset-top)"`. Its background reaches the
+  screen's top and its content starts below the bar; the boxes after it stay where
+  they were. Reading a box's own inset where that length moves the box itself (its
+  `margin` or `relative`/`absolute`/`fixed` inset on that edge, a centred or
+  end-aligned box on that axis, or a box an ancestor or content-sized route sizes to)
+  warns `lower-value-moves-reader`. A read that only the web can reach is not warned,
+  because browsers resolve the property by CSS inheritance.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
   it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or
   edges such as `left`. Padding around the scroller, a border or rounded corners on it, or a box around it
-  that clips keeps it in its own box. To draw its content's background or picture under
-  the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
-  rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right. The sides are zero on an upright phone, so a screen that turns them off and
-  pads nothing shows no fault there: the build names a route that turns a side off where
-  nothing in it reads that side's inset (`lower-safe-area-unpadded`).
-- Where the route's scroller starts at its top (a list under a large title), opt the
-  top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
-  `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then
+  that clips keeps it in its own box. A vertical scroller that reaches the sides and
+  does not scroll sideways (no `overflow-x` of `auto` or `scroll`, content no wider
+  than it, no side `-exact-scroll-content-inset`, no transform, filter, clip-path or
+  mask, and no bar of its own on a side) passes the side bands to its content: a
+  horizontal scroller inside it reaches them too, a box with
+  `-exact-safe-area-extend="left right"` mirrors its picture into them, and a box with
+  `-exact-safe-area-reach="left right"` paints under them (a box with only a background
+  colour and reach left at `auto` keeps its box). On macOS a classic scrollbar's gutter
+  stops the pass on the right in LTR and on both sides in RTL. To lay the scroller's
+  content itself across the side bands instead, take them on the route
+  (`-exact-safe-area-ignore="container left right"`) and inset the rest of the content:
+  `padding-left="var(--exact-safe-area-inset-left)"`, and the same on the right. The
+  sides are zero on an upright phone, so check such a screen with a side inset: an
+  unfolded iPhone Duo or a phone held sideways.
+- Where the route's scroller starts at its top (a list under a large title), take the
+  top on the scroller and pad its first box: `-exact-safe-area-ignore="container top"`
+  on the scroller, and `padding-top="var(--exact-safe-area-inset-top)"` with
+  `-exact-safe-area-track="observed-max"` on the hero (reading it live in a vertical
+  scroller under a large title warns `lower-safe-area-observed-max`). The scroller then
   starts under the bar, at its start the hero's background reaches the screen's top
-  and its text rests below the bar. `navigationBar="transparent"` does the same and
-  also hides the bar's background until the content scrolls under it.
+  and its text rests below the bar. On the route alone, the scroller still insets its
+  content by the bar. `navigationBar="transparent"` does the same and also hides the
+  bar's background until the content scrolls under it.
+- To adjust a native scroller's insets or indicators directly (LLP 1123 D14), write
+  `-exact-scroll-content-inset` (1–4 signed lengths), `-exact-scroll-inset-adjustment`
+  (`automatic | scrollable-axes | always | never`),
+  `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`
+  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`, where
+  `auto` adds the edge's occupied depth and `none` uses only the authored indicator
+  insets).
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or
@@ -9299,7 +9940,9 @@ with `resize=<action>` (as `resize=fit` below), not the route or
 clears a bar.
 
 A box outside every route clears the status bar with
-`top="var(--exact-safe-area-inset-top)"`.
+`padding-top="var(--exact-safe-area-inset-top)"`, or by capturing
+`--status-top="var(--exact-safe-area-inset-top)"` on the root and placing the
+box with `top="var(--status-top)"`.
 
 `-exact-safe-area-aspect-fit` takes `none` or a ratio written as `aspect-ratio` writes one
 (`auto` and a ratio that is not finite and positive are refused). On iOS and tvOS it
@@ -9328,18 +9971,35 @@ A `dblclick` listener on a box there, or on one of its ancestors, runs instead o
 window's own title-bar action (zoom, minimize or fill); ground with no listener keeps the
 action the person set. The Mac agent refuses a
 held contact's `move` from there.
-Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
-(write `0px`, not `0`), a `var()` naming neither a design token, one of those four,
-nor an author's `--name` property, more than 32 values or 32 levels (LLP 1001 §2,
-"Comparisons").
+Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`).
+A length's `var()` can name a design token, a defined host observation (`--exact-*`) or an
+author's `--name` property. Length calculations require a unit where a length is expected,
+including `0px` for zero, and reject `em`. Multipliers and divisors can be unitless.
+Calculations are limited to 32 values and 32 levels (LLP 1001 §2, "Comparisons").
 
-`translate` takes one or two lengths, each in px, a percentage of the box's own
-border box, or a `calc()` of the two, as CSS's does: `left="50%" top="50%"
-translate="-50% -50%"` on an absolute box centres it, a percentage follows the box's
-size, and `translate="calc(50% - 12px) 0"` adds a px offset to it. Transitions and
-keyframes interpolate the px and the percentage separately, as CSS interpolates a
-`calc()`, so any two values interpolate. A `rem`, viewport or `env()` length, or a
-`min()`/`max()` that does not simplify to px plus a percentage, is refused.
+`translate` takes one or two lengths, each in px, `rem`, a percentage of the box's own
+border box, or a `calc()` of them, plus an optional z length in px, `rem`, or a `calc()` of
+the two, as CSS's does: `left="50%" top="50%" translate="-50% -50%"` on an absolute box
+centres it, a percentage follows the box's size, `rem` resolves against the root font size
+and updates when it changes, and `translate="calc(1rem - 4px) 0px"` or
+`translate="calc(50% - 12px) 0"` mixes them. Transitions interpolate the length and the
+percentage separately, as CSS interpolates a `calc()`, so any two values interpolate
+(`@keyframes` takes px and percentages only). Viewport, `em` and `env()` lengths, or a
+`min()`/`max()`/`clamp()` that does not simplify to px, `rem` and a percentage, are refused.
+
+A box also takes CSS `transform` as a 2D function list (at most 32 of `matrix`,
+`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or
+`none`) as a literal or literal choice, in CSS's grammar (units on non-zero lengths
+and angles, comma-separated arguments, no percentage in `translate`, no 3D functions,
+no three-argument `rotate`). It composes after the box's individual `translate`,
+`rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
+scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
+draws on the web, iOS, tvOS, macOS, Linux and Windows (on macOS an `iframe`, and a glass
+in a `glassGroup`, keep the list's translation, rotation and scale and draw upright);
+Android does not draw a box's `transform` list yet (`style-undrawn`, expo/exact#3322; a
+`transform` alone that lowers to `translate`, `rotate` and `scale` still draws
+everywhere). Animating `transform` in `keyframes` or `transition` is not built yet; use
+`translate`, `rotate` and `scale` for animated transforms.
 
 Transitions animate translate/scale/rotate/opacity, box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry
@@ -9352,8 +10012,16 @@ The diagnostic names this engine limit; `-exact-layout-transition` animates a
 change in the laid-out box using the existing measured projection.
 
 `cursor` takes CSS cursor keywords (`pointer`, `grab`, `grabbing`, etc.) and
-inherits. Web emits CSS; macOS maps to NSCursor with system artwork stand-ins
-where needed; iOS/tvOS/Linux ignore the hint (LLP 1001). URLs are refused.
+inherits, including onto SVG elements. Web emits CSS; macOS maps to `NSCursor`
+with system artwork stand-ins where needed; the Linux and Windows windows set the
+system cursor of that name (with `none` falling back to the default arrow);
+Android shows the system `PointerIcon` of that name, or its nearest (`progress`
+waits, `not-allowed` is no-drop, `move` is all-scroll and a one-sided resize is
+its axis's double arrow), under a mouse or a touchpad, and under a pen above the
+screen only where Android shows a pen's pointer icon (Android 14 and later, on a
+device that enables it); over an `iframe` or a native view, that view's own
+shows, as an iframe's page sets its own; iOS, tvOS and the Linux console ignore
+the hint (LLP 1001). URLs are refused.
 
 Omit `font-family` for the platform's font. `font-family` accepts literal CSS fallback lists and choices of them, including
 `"Inter, system-ui, sans-serif"` and quoted names. A family declared with
@@ -9529,27 +10197,34 @@ component App
 ```
 
 `:disabled` and `:checked` (`checked`, or `aria-checked`, `aria-selected` or
-`aria-pressed` true) are the runner's: they take `background-color`, `color`,
-`border-color`, `opacity`, `box-shadow` and `-exact-tint-color`, `:checked`
-under `:disabled`, and `:disabled` is your own disabled look (no default dim).
+`aria-pressed` true or `some(true)`) are the runner's: they take `background-color`, `color`,
+`border-color`, `opacity`, `box-shadow`, `-exact-tint-color`, and
+`text-decoration` (and its longhands `-line`, `-style`, `-color`, `-thickness`),
+`:checked` under `:disabled`, and `:disabled` is your own disabled look (no
+default dim).
 `:active` is the host's own press of the innermost node with a `press` or a link's
-`href` (`link href=`, `button href=`, as CSS's `a:active`): it takes
-`background-color`, `color`, `opacity`, `translate` and `-exact-press-scale`, which become the
-node's pressed paint (LLP 1061 D7). Its `opacity` is the opacity it shows
-pressed, not a share. On a custom node they replace the host's default press
-and move under Reduce Motion too. On the web, Linux, Windows and Android each
-property takes its timing from the node's `transition`: a property it does not
-cover lands at once, so `transition="none"` lands all five at once. Without a
-`transition`, each moves as the platform times a property change: GTK's button
-timing on Linux, WinUI's on Windows, Compose's default spring on Android, and
-120 ms on the web, which has no platform press timing. On Apple they ease on
-the press curve. Native buttons keep their own feedback and its timing beneath
-each authored override. On Linux, Windows and Android their authored colours
-land at once, as do their authored opacity, scale and translate unless their
-`transition` covers them. The `translate` of `:active`
+`href` (`link href=` or `button href=`). It takes `background-color`, `color`,
+absolute `opacity`, `translate`, `-exact-press-scale` and the `transition`
+shorthand (LLP 1061 D7). On a custom node the authored paint replaces the host's
+default press and moves under Reduce Motion too. Native buttons keep their own
+feedback beneath the authored paint.
+
+On every host, the `:active` list times the press going in, falling back to
+the node's list when `:active` leaves it unwritten. The node's list times the
+release, and a release partway in reverses from what shows, shortened as CSS
+shortens a reversed transition. A property left out of the selected list lands
+at once. If only `:active` writes a list, the release uses the host's platform
+timing: 120 ms on the web, iOS and macOS, GTK's button timing on Linux, WinUI's
+on Windows and Compose's default spring on Android. Write `transition="none"` on
+the node for an immediate release. Native buttons' authored colours land at once
+in both directions, as do those of an iOS list row whose press is its cell's
+highlight. With neither list written, custom nodes use that platform timing and
+native buttons' authored overrides land at once.
+
+The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow
-plate. It takes x and optional y, in pixel lengths or percentages of the
-current border box by default. A third value is refused: a press is
+plate. It takes x and optional y, in px, `rem`, percentages of the current border box, or
+a `calc()` of them (`rem` follows the root font size). A third value is refused: a press is
 a 2D offset; use transitions for 3D motion. Layout stays unchanged. On the web the hit area moves with the paint, as CSS
 does, and the browser’s click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.
@@ -9559,24 +10234,38 @@ Absolute active opacity and `-exact-press-opacity` are mutually exclusive
 (`lower-state-press-paint`), as are two declarations of the press scale. Border
 and shadow targets remain unsupported until their host paint is implemented.
 `:hover` and `:focus-visible` take `background-color`, `color`,
-`border-color`, `opacity` and `box-shadow`, shown at once while they hold (a
+`border-color`, `opacity`, `box-shadow`, and `text-decoration` (`-line`,
+`-style`, `-color`, `-thickness`), shown at once while they hold (a
 `:hover` replaces the platform's hover wash, as `:active` its press; on
 the web a `transition` of the node's own on one of those rows still times it), the
-focus's over the hover's, under the press. Each host applies them on its own
+focus's over the hover's, under the press. `:focus-visible` also takes
+`outline` (`<width> solid <color>` or `none`) and `outline-offset` to restyle
+or suppress the focus ring without losing native focus tracking (leaving them
+unset keeps the platform's focus ring; `outline` and `outline-offset` are
+refused in `:hover`, `:active`, `:checked` and `:disabled` — use `border-color`
+or `box-shadow` there). Each host applies them on its own
 tracking, over the node's rows (rows a part doesn't name show the base, also a
 base that changes while pressed); hover and focus rows are literals, tokens included. A
-disabled node takes none. The web (both targets) does this today; Apple, Linux
-and Android follow (LLP 1121 stage 8 B). A look's `color` reaches the node's text
-as its own `color` does (a descendant that writes its own keeps it), so
-`:hover color="ink"` on a link recolours its words, under a `color-scheme`
-boundary too; the web and Apple (a Mac's pointer, an iPad's) show it, and
-Linux's looks paint the box alone. They also take `scale`, which stands in for
-the node's own `scale` while the look holds: like it, it never lays out, and a
-`-exact-press-scale` multiplies onto it. It moves there and back on the node's
-own `transition` for `scale`, as a `:hover` rule's value moves in a browser, on
-every host with a pointer (the web, a Mac's, an iPad's, Linux and Windows); with
-none it snaps, and on the web so does one under a `-exact-spring`. An icon
-button that grows on hover:
+disabled node takes none. The web (both targets), Apple and painted hosts
+(Linux, Windows, Android) all honour these rows (LLP 1121 stage 8 B). A look's
+`color` and `text-decoration` reach the node's text (a descendant that writes
+its own `color` keeps it), so `:hover text-decoration="underline"` on a link or
+pressable underlines its words on every graphical host, and `:hover color="ink"`
+recolours them on the web and Apple (under a `color-scheme` boundary too;
+Linux's colour look paints the box alone, and the outlines and text lines below
+it that read `currentcolor`). A terminal entry applies a focused node's
+`:focus-visible` `text-decoration-line` (setting or clearing underline and
+strike-through on its words). It refuses (`terminal-refused`) a solid `outline`
+(`outline="none"` and `"unset"` compile), `outline-offset`, any
+`text-decoration-style`, `-color` or `-thickness`, and a `text-decoration`
+shorthand with a non-default style, colour or thickness, bare or in a state
+part. Looks also take `scale`, which stands in for the node's own `scale` while
+the look holds: like it, it never lays out, and a `-exact-press-scale`
+multiplies onto it. It moves there and back on the node's own `transition` for
+`scale`, as a `:hover` rule's value moves in a browser, on every host with a
+pointer (the web, a Mac's, an iPad's, Linux and Windows); with none it snaps,
+and on the web so does one under a `-exact-spring`. An icon button that grows
+on hover:
 `button scale=1 transition="scale 150ms ease"` with `:hover` `scale = 1.08`.
 Native buttons and list rows accept
 `:active`; their other states remain the platform's. Active properties keep a
@@ -9589,7 +10278,23 @@ confirmation action accepts only properties its native API can express. The
 host rejects an unsupported combination in the journal and keeps the native
 component. A UIKit title-only bar item supports active `color`; image bar items
 and per-item segments do not. Remove the unsupported properties.
-Other native controls refuse state parts.
+A `select` that is not a list's row accepts `:hover` and `:focus-visible`, so a
+form's text inputs and selects can share one field style. Hosts that draw the
+field box (the web, and the neutral painted look on Linux and Windows) paint
+those looks on it. That box is the web sheet's (a `1px solid` line, the
+control's corners, the field's ground) under what you write, longhand by
+longhand: a border width, style or colour, a corner radius or a background
+you write replaces the sheet's, and `none` or `0` removes the line. Hosts that
+present a platform select (AppKit `NSPopUpButton`, UIKit's pop-up `UIButton`,
+Material's select) keep it untouched, drop the looks, and journal that once per
+node. Where one of a field's looks colours its border, Linux and Windows draw
+its focus ring outside the border, where the web draws its outline;
+`outline="none"` removes it. A control whose `appearance` is a literal `"none"`
+at every width (its own, or that of the `@media` block that wins there) is an
+author-styled box and accepts all state parts. Other native controls refuse
+state parts (`lower-state-target`). A list's row keeps its non-press states for
+its cell whatever it is: make a box the row and put the styled element inside
+it.
 A node's own part whose state it never writes (`:disabled` with no
 `disabled`) is warned of (`lower-state-dead`). A component's state part is
 warned of only when no use of the component can enter that state.
@@ -9654,8 +10359,11 @@ focused node is removed; use its `FocusEvent.relatedTarget` to identify a
 subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
 further ancestor handlers (on the web, the browser goes on delivering the DOM
 event); autofocus delivers these events too, with IDs read when focus moves.
-An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its accessibility is unchanged. Only
-`none` is admitted.
+An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
+accessibility is unchanged. On an element itself, only `none` is admitted; inside
+`:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional
+`outline-offset` to restyle the focus ring (leaving them unset keeps the
+platform's ring; tvOS keeps its focus effect).
 
 `textarea rows=3` sets its preferred height in lines (default 2); explicit CSS
 height and `field-sizing="content"` override it. `maxlength=80` on text inputs
@@ -9871,6 +10579,10 @@ token as they name a role, and an expression over tokens
 (`color-mix(in oklab, accent.fill 40%, surface.card)`) is folded by the build,
 written whole, in a choice's arm or inside a shadow; a mix of colours alone
 (`color-mix(in srgb, red 35%, transparent)`) is a token in the `theme` block.
+A mix built from data at run time is mixed by the host: off the web, a
+`color-mix()` built at run time paints only when it is `in srgb` over two opaque
+colours written as hex, a name or `rgb()`; any other mix is dropped with the
+same log line as before.
 `setMode("dark-style", "dim")` sets the window's mode; `-exact-mode="dark-style=black"`
 on a node holds its subtree in one (pins are `axis=value`, by spaces or commas;
 `axis:value` is refused), and inherited text inside takes the pin's value. The
@@ -10023,19 +10735,22 @@ role or a base name, or compute over one (`color-mix`, `light-dark`,
 `calc`), never a literal (`0`/`0px` and CSS keywords such as `auto` and
 `transparent` excepted; `lower-library-literal`); a control's role is the native control's (`input`,
 `textarea`, `select`, `progress`, a native `button`) with what its platform
-needs (`checked` and `aria-label` or `aria-labelledby`, a range's
-`min`/`max`, …;
+needs (`checked` and a non-blank `aria-label` or `aria-labelledby`, a
+range's `min`/`max`, …;
 `lower-library-control`); each of its buttons (a `button`, or a node of
-`role="button"`) is named, by `aria-label`, `aria-labelledby` or a text of
-its own, and one whose look reads a state prop (a bool named `selected`,
-`current`, `pressed`, `checked`, `on`, `active` or `expanded`, in a `?:`,
+`role="button"`) is named, by a non-blank `aria-label` or `aria-labelledby`
+or a text of its own, and one whose look reads a state (a bool prop or inject named
+`selected`, `current`, `pressed`, `checked`, `on`, `active` or `expanded`, in a `?:`,
 `match` or class) says it aloud through `aria-selected`, `aria-pressed`,
 `aria-current`, `aria-checked` or `aria-expanded`, or a label that reads it
 (also `lower-library-control`; any other bool, a size or an ink, is
 presentation); and nothing in the package reads the host it runs
 on (`exactDelivery`, `exactSurface`, `exactViewport().displayMode` read
-from the viewport wherever the package passes it: an alias, a `provide`, a
-`fn`; a prop's `displayMode` is the app's data; `lower-library-platform`). Not checked yet: an injected value whose
+from the viewport wherever the package passes it: an alias, a `provide` or
+`slot` line, a `fn`, an injected action a part calls with it, and a line
+that reaches a part through another library package's component; a fill
+that is never rendered reads nothing; a prop's `displayMode` is the app's
+data; `lower-library-platform`). Not checked yet: an injected value whose
 provider is outside the package, and per-platform host entries (no syntax
 for them). A field names its active option with `aria-activedescendant`
 ([combobox recipe](recipes/combobox.md)); it is read only by the web today. Its names are its API: an app line or a Contract row naming a
@@ -10179,7 +10894,7 @@ the one that went); a style change still fades by its own winner's. On a phone w
 leave the safe area, so the content of a route moves up to the screen's top;
 elsewhere the top inset stays, as the home indicator's does at the bottom, and
 nothing moves: a route whose content must reach the screen's edges (the game's
-canvas) takes `-exact-safe-area="none"` and places its controls with
+canvas) takes `-exact-safe-area-ignore="container"` and places its controls with
 `var(--exact-safe-area-inset-*)`. On Android it hides the
 status and navigation bars (immersive mode): a swipe from the screen's edge
 shows them over the page for a moment, and the safe area loses the bars'
@@ -10253,13 +10968,14 @@ avoid `forma-two-sources`.
 
 `bun exact.mjs forma import css <file>` reads custom properties on `:root` or
 `html` and dark overrides in `@media (prefers-color-scheme: dark)`. It refuses
-`.dark` blocks. For shadcn's `:root` and `.dark` blocks or Tailwind v4's
-`@theme` blocks, use the commands below. If the app has neither a design file
-nor an inline theme, create the design file with the single line `forma app`
-first. `forma serve` and `forma tool` need the file at startup. The JavaScript
-web loop picks up the new file at the same URL. If you add the file while the
-Wasm web loop is running, as for a game, restart the loop or use
-`bun exact.mjs forma serve .` for the import.
+`.dark` blocks and writes nothing when any declaration is refused. For shadcn's
+`:root` and `.dark` blocks or Tailwind v4's `@theme` blocks, use the commands
+below. If the app has neither a design file nor an inline theme, create the
+design file with the single line `forma app` first. `forma serve` and
+`forma tool` need the file at startup. The JavaScript web loop picks up the new
+file at the same URL. If you add the file while the Wasm web loop is running,
+as for a game, restart the loop or use `bun exact.mjs forma serve .` for the
+import.
 
 Pass the loopback URL printed by the server that owns the design. This can be
 `bun exact.mjs web`, `bun exact.mjs forma serve .`, or an already-running

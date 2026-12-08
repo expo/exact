@@ -18,7 +18,6 @@ use crate::props::PropList;
 use crate::selector::SelectorIndex;
 use crate::style::{uses_env, ColorValue, Dimension, Env, Rect, RowValue};
 use crate::text::{MonospaceMeasurer, TextMeasurer, TextRun, TextStyle};
-
 use crate::txn::{self, CommitReceipt, Target};
 use crate::wire::{self, Op};
 mod alert;
@@ -26,7 +25,7 @@ pub(crate) mod area;
 pub(crate) mod bar;
 pub(crate) mod block;
 mod cover;
-mod document;
+pub(crate) mod document;
 mod edge_bar;
 mod edge_scrollers;
 mod environment;
@@ -42,7 +41,8 @@ pub(crate) mod margins;
 pub(crate) mod observe;
 mod observed_max;
 pub(crate) mod owner;
-mod owner_layout;
+#[cfg(test)]
+mod owner_layout_tests;
 mod owner_update;
 mod provenance;
 pub(crate) mod readers;
@@ -66,20 +66,20 @@ mod wide;
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
 pub use block::{
     BlockAxis, BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult,
-    FitState, FitStep, HostBlock,
+    FitState, FitStep, HostBlock, TrialState,
 };
+pub use cover::HostCover;
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,
     layout_hidden, restyle as restyle_cover, room_moves, style_changed as cover_style_changed,
 };
-pub use cover::{credited_edges, HostCover};
 pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
-pub use margins::OwnerMargins;
+pub use margins::{OwnerMargins, WindowCorners};
 pub use owner_update::{
-    decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
-    VerticalBarEdge,
+    decode_registration, encode_registration, BarRegion, KeyboardTracking, Overscan, OwnerChrome,
+    OwnerUpdate, ScrollGeometry, VerticalBarEdge,
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};
@@ -253,6 +253,11 @@ impl<'a> NodeRef<'a> {
         read(self.arena.computed_source(self.slot, id))
     }
 
+    /// The initial containing block's writing direction.
+    pub fn document_direction(&self) -> crate::Direction {
+        self.arena.document_style.direction
+    }
+
     /// The run style this node's text measures and paints with: its own text
     /// rows, else its paragraph's, else the initial values.
     pub fn text_style(&self) -> TextStyle {
@@ -397,6 +402,9 @@ pub struct Kernel {
     layouts: u64,
     /// What hosts' reports changed of the geometry facts' inputs (LLP 1123 D6).
     reports: reports::Reports,
+    /// The boxes restyled in place that no layout's receipt has named yet
+    /// ([`Kernel::restyle_readers`], [`LayoutReceipt::restyled`]).
+    restyled: crate::id::IdSet<NodeKey>,
     receipts: VecDeque<RetainedReceipt>,
     document_commit: Option<Box<txn::DocumentCommit>>,
     region: Option<crate::region::RegionState>,
@@ -420,6 +428,7 @@ pub struct Kernel {
     pub(crate) inline_image_paragraphs: Vec<NodeKey>,
     /// This kernel as a holder of wide colours, for the table's sweep.
     wide: crate::style::wide::Holder,
+    focus_watch: document::FocusWatch,
 }
 
 /// The engine tree, which a layout path has made sure of with `mirror`.
@@ -431,23 +440,37 @@ fn engine(layout: &mut Option<Box<dyn LayoutMirror>>) -> &mut LayoutTree {
 }
 
 impl Kernel {
-    /// Whether any live node has a non-identity scale row.
+    /// Whether any live node has a non-identity scale row or tracked box transform.
     pub fn has_scale(&self) -> bool {
         !self.arena.scaled.is_empty()
     }
 
     /// Whether a descendant has a non-identity scale row.
     pub fn has_scaled_descendant(&self, key: NodeKey) -> bool {
-        self.arena.scaled.iter().any(|slot| {
-            let mut parent = self.arena.parent(slot);
-            while let Some(at) = parent {
-                if self.arena.key(at) == key {
-                    return true;
-                }
-                parent = self.arena.parent(at);
-            }
-            false
-        })
+        self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
+    }
+
+    /// Whether any live node has a non-identity `scale`, `translate_z` or box `transform` list.
+    pub fn has_overflow_transform(&self) -> bool {
+        !self.arena.scaled.is_empty()
+            || !self.arena.translated_z.is_empty()
+            || !self.arena.transform_lists.is_empty()
+    }
+
+    /// Whether a descendant has a non-identity `scale`, `translate_z` or box `transform` list.
+    pub fn has_transformed_descendant(&self, key: NodeKey) -> bool {
+        self.arena.holds_below(&self.arena.scaled, key)
+            || self.arena.holds_below(&self.arena.translated_z, key)
+            || self.arena.holds_below(&self.arena.transform_lists, key)
+    }
+
+    /// For every live node whose X or Y layout position comes from a containing block rather than
+    /// its parent's normal flow, returns `(id, x_anchor, y_anchor)` in preorder.
+    pub fn layout_anchors(&self) -> Vec<(ViewId, crate::LayoutAnchor, crate::LayoutAnchor)> {
+        self.layout
+            .as_deref()
+            .and_then(LayoutMirror::tree_ref)
+            .map_or_else(Vec::new, |tree| tree.layout_anchors(&self.arena))
     }
 
     /// Nodes the layout engine holds: the live nodes, when every removal
@@ -509,6 +532,7 @@ impl Kernel {
             provisional_layouts: 0,
             layouts: 0,
             reports: Default::default(),
+            restyled: Default::default(),
             receipts: VecDeque::new(),
             document_commit: None,
             region: None,
@@ -520,6 +544,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
     }
 
@@ -654,13 +679,14 @@ impl Kernel {
         if !self.arena.is_root(slot) {
             return Err(LayoutError::NotARoot(root).into());
         }
-        self.replace_env(self.arena.env().with_viewport(offer))?;
+        self.apply_layout_viewport(offer)?;
         self.imply_blocks();
         let withheld = self.withhold_observations();
         let mut result = self.region_pass(slot, offer, inputs)?;
         self.solve_region_observations(slot, offer, inputs, &withheld, &mut result)?;
         self.layouts += 1;
         self.reports.laid_out(&self.arena);
+        result.shell.restyled = self.take_restyled(slot);
         Ok(result)
     }
 
@@ -772,7 +798,7 @@ impl Kernel {
                     return Err(LayoutError::DuplicatePresentedHeight(sample.node).into());
                 }
             }
-            self.replace_env(self.arena.env().with_viewport(offer))?;
+            self.apply_layout_viewport(offer)?;
             self.imply_blocks();
             engine(&mut self.layout).present_heights(&self.arena, presented);
             // The root, then each subtree a host gave a block (LLP 1115.002 D8.2) or aspect-fit guide (LLP 1123 D16)
@@ -804,6 +830,7 @@ impl Kernel {
             self.solve_observations(slot, relayout, &[], &mut receipt)?;
             self.layouts += 1;
             self.reports.laid_out(&self.arena);
+            receipt.restyled = self.take_restyled(slot);
             receipt.epoch = self.epoch;
             if engine(&mut self.layout).provisional_chrome() {
                 self.provisional_layouts += 1;
@@ -933,14 +960,9 @@ impl Kernel {
         Ok(true)
     }
 
-    /// Whether any live node has a hairline row.
+    /// Whether any live node has a hairline row (on its own style or a state look).
     pub fn has_hairlines(&self) -> bool {
-        use crate::style::relative::Unit;
-        let arena = &self.arena;
-        (arena.relative.all.iter()).any(|slot| {
-            let rows = &arena.style(slot).relative;
-            rows.iter().any(|(_, unit, _)| unit == Unit::Hairline)
-        })
+        self.arena.has_hairlines()
     }
 
     /// The display's scale, as last set (LLP 1115.000 D10.3).
@@ -1045,6 +1067,58 @@ impl Kernel {
             .collect()
     }
 
+    /// Of `views`, the one first in tree order (preorder from the roots in
+    /// attach order): the one `document.getElementById` finds among them.
+    /// A view under no root comes after every attached one, and a view the
+    /// kernel does not hold after those, the lowest id first in each.
+    /// `None` only for no views; one view alone is answered without a walk.
+    pub fn first_in_tree_order(&self, views: impl IntoIterator<Item = ViewId>) -> Option<ViewId> {
+        let mut views = views.into_iter();
+        let first = views.next()?;
+        let Some(second) = views.next() else {
+            return Some(first);
+        };
+        [first, second]
+            .into_iter()
+            .chain(views)
+            .min_by_key(|&view| {
+                let path = self.arena.slot_of(view).map(|slot| self.tree_path(slot));
+                let rank = match path {
+                    Some(Some(_)) => 0,
+                    Some(None) => 1,
+                    None => 2,
+                };
+                (rank, path.flatten(), view)
+            })
+    }
+
+    /// Whether `key`'s node is in the tree: a root, or under one.
+    pub fn in_tree(&self, key: NodeKey) -> bool {
+        (self.arena.resolve(key)).is_some_and(|slot| self.tree_path(slot).is_some())
+    }
+
+    /// Where `slot` stands in the tree: its root's place among the roots,
+    /// then its place among each parent's children down to it, which order
+    /// as preorder does (an ancestor's path is a prefix of its
+    /// descendants'). `None` for a slot under no root.
+    fn tree_path(&self, slot: u32) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut at = slot;
+        while let Some(parent) = self.arena.parent(at) {
+            let place = self.arena.child_index(at);
+            debug_assert_eq!(self.arena.children(parent).get(place), Some(&at));
+            path.push(place);
+            assert!(
+                path.len() < self.arena.slot_count(),
+                "a parent chain has no cycle"
+            );
+            at = parent;
+        }
+        path.push(self.arena.roots().iter().position(|&root| root == at)?);
+        path.reverse();
+        Some(path)
+    }
+
     /// Every node carrying `test_id`, in structural tree order.
     pub fn find_by_test_id(&self, test_id: &str) -> Vec<NodeKey> {
         let mut hits = crate::sorted::SlotSet::default();
@@ -1108,8 +1182,10 @@ impl Kernel {
             (!self.on_demand).then(|| Box::new(LayoutTree::new()) as Box<dyn LayoutMirror>);
         self.selectors.clear();
         self.receipts.clear();
+        self.restyled.clear();
         self.awaiting.clear();
         self.inline_image_paragraphs.clear();
+        self.focus_watch = Default::default();
         self.incarnation += 1;
         self.epoch += 1;
         self.wide_changed();
@@ -1139,6 +1215,7 @@ impl Kernel {
             provisional_layouts: self.provisional_layouts,
             layouts: self.layouts,
             reports: self.reports.clone(),
+            restyled: self.restyled.clone(),
             receipts: VecDeque::new(),
             document_commit: None,
             region: None,
@@ -1150,6 +1227,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
         .published()
     }
@@ -1183,312 +1261,7 @@ mod top_layer_tests;
 mod paragraph_domain_tests;
 
 #[cfg(test)]
-mod locality_tests {
-    use super::*;
-    use crate::{AxisOffer, NodeType, PropId, StyleId, StyleValue};
-    use std::{cell::Cell, rc::Rc};
-
-    struct Count(Rc<Cell<usize>>);
-    impl TextMeasurer for Count {
-        fn measure(&mut self, r: &crate::TextMeasureRequest<'_>) -> crate::TextMetrics {
-            self.0.set(self.0.get() + 1);
-            MonospaceMeasurer::default().measure(r)
-        }
-    }
-    fn style(id: u32, rows: &[(StyleId, StyleValue)]) -> Op {
-        let mut patch = StyleProps::default();
-        for (row, value) in rows {
-            patch.set_dynamic(*row, value).unwrap();
-        }
-        Op::SetStyle {
-            id,
-            patch: Box::new(patch),
-        }
-    }
-    fn text(id: u32, value: &str) -> Op {
-        Op::SetProp {
-            id,
-            prop: PropId::Text,
-            value: value.into(),
-        }
-    }
-    fn fixture(n: u32, extra: Vec<Op>) -> (Kernel, Rc<Cell<usize>>) {
-        let calls = Rc::new(Cell::new(0));
-        let mut k = Kernel::new(Box::new(Count(calls.clone())));
-        let mut ops = vec![];
-        for id in 1..=n + 3 {
-            ops.push(Op::CreateView {
-                id,
-                node_type: if id <= 2 {
-                    NodeType::View
-                } else {
-                    NodeType::Text
-                },
-            });
-            if id >= 3 {
-                ops.push(text(id, "short text"));
-            }
-        }
-        ops.push(style(
-            2,
-            &[
-                (StyleId::Width, StyleValue::Number(200.0)),
-                (StyleId::Height, StyleValue::Number(80.0)),
-                (StyleId::OverflowX, StyleValue::Text("hidden".into())),
-                (StyleId::OverflowY, StyleValue::Text("scroll".into())),
-            ],
-        ));
-        ops.extend(extra);
-        ops.extend([
-            Op::SetChildren {
-                id: 2,
-                children: vec![3],
-            },
-            Op::SetChildren {
-                id: 1,
-                children: std::iter::once(2).chain(4..=n + 3).collect(),
-            },
-            Op::AttachRoot { id: 1 },
-        ]);
-        k.apply(0, 1, &ops).unwrap();
-        k.compute_layout(1, Offer::definite(900.0, 700.0)).unwrap();
-        calls.set(0);
-        (k, calls)
-    }
-    fn equal_fresh(k: &Kernel, offer: Offer) {
-        let mut fresh = k.rehydrate(Box::new(MonospaceMeasurer::default()));
-        fresh.compute_layout(1, offer).unwrap();
-        for slot in k.arena.iter_live() {
-            assert!(
-                k.arena.frame(slot).bits_eq(fresh.arena.frame(slot)),
-                "frame {}",
-                k.arena.local_id(slot)
-            );
-            let bits = |(w, h): (f32, f32)| (w.to_bits(), h.to_bits());
-            assert_eq!(
-                bits(k.arena.content(slot)),
-                bits(fresh.arena.content(slot)),
-                "overflow {}",
-                k.arena.local_id(slot)
-            );
-        }
-    }
-    #[test]
-    fn native_metric_completion_remeasures_only_current_paragraph_revision() {
-        let (mut k, calls) = fixture(100, vec![]);
-        let stamp = k.node(3).unwrap().paragraph_stamp().unwrap();
-        let offer = Offer::definite(900.0, 700.0);
-        assert!(k.invalidate_text_metrics(stamp.owner(), stamp.metric_revision()));
-        k.compute_layout(1, offer).unwrap();
-        assert!(calls.get() > 0);
-        equal_fresh(&k, offer);
-        k.apply(0, 2, &[text(3, "a different source")]).unwrap();
-        k.compute_layout(1, offer).unwrap();
-        calls.set(0);
-        assert!(!k.invalidate_text_metrics(stamp.owner(), stamp.metric_revision()));
-        assert!(!k.invalidate_text_metrics(
-            NodeKey {
-                index: stamp.owner().index,
-                generation: stamp.owner().generation + 1
-            },
-            stamp.metric_revision()
-        ));
-        k.compute_layout(1, offer).unwrap();
-        assert_eq!(calls.get(), 0);
-    }
-
-    /// LLP 1008 §3: the host's line boxes round to another scale; every
-    /// paragraph is measured again, each with a new metric revision.
-    #[test]
-    fn remeasured_text_asks_the_measurer_for_every_paragraph_again() {
-        let (mut k, calls) = fixture(5, vec![]);
-        let offer = Offer::definite(900.0, 700.0);
-        let before = k.node(3).unwrap().paragraph_stamp().unwrap();
-        k.compute_layout(1, offer).unwrap();
-        assert_eq!(calls.get(), 0, "nothing owed before");
-        assert!(k.remeasure_text());
-        k.compute_layout(1, offer).unwrap();
-        assert_eq!(calls.get(), 6, "each of the six paragraphs once");
-        let after = k.node(3).unwrap().paragraph_stamp().unwrap();
-        assert!(!after.same_metrics(&before));
-        equal_fresh(&k, offer);
-    }
-
-    #[test]
-    fn contained_text_edits_visit_only_the_dirty_path_and_publish_internal_overflow() {
-        for n in [100, 2000] {
-            let (mut k, calls) = fixture(n, vec![]);
-            let offer = Offer::definite(900.0, 700.0);
-            for (i, words) in [
-                "other text".to_string(),
-                "long text ".repeat(200),
-                "tiny".into(),
-            ]
-            .iter()
-            .enumerate()
-            {
-                calls.set(0);
-                k.apply(0, i as u64 + 2, &[text(3, words)]).unwrap();
-                let r = k.compute_layout(1, offer).unwrap();
-                assert_eq!(k.tree().boundary_replays, 1);
-                assert_eq!(k.tree().publication_visits, 3, "unrelated nodes: {n}");
-                assert_eq!(calls.get(), 1);
-                assert!(r
-                    .changed
-                    .iter()
-                    .all(|key| k.node_by_key(*key).unwrap().id == 3));
-                assert!(r
-                    .updated
-                    .iter()
-                    .all(|key| [2, 3].contains(&k.node_by_key(*key).unwrap().id)));
-                if i == 1 {
-                    assert!(r.updated.contains(&k.node(2).unwrap().key));
-                }
-                equal_fresh(&k, offer);
-                assert!(!k
-                    .arena
-                    .flags(k.node(4).unwrap().key.index)
-                    .has(crate::NodeFlags::GEOMETRY_CHANGED));
-            }
-            assert!(k.compute_layout(1, offer).unwrap().updated.is_empty());
-            assert_eq!(k.tree().publication_visits, 0);
-        }
-    }
-    // Whether an edit inside the 200x80 clipping box stays there depends on
-    // what its ancestors asked of it, not on their display: a fixed-size box
-    // stays local under flex, grid, auto and percentage widths; one whose
-    // size its content decides, or that does not clip, or is out of flow,
-    // or is beside an exclusion, lays out from the root. Both equal fresh.
-    #[test]
-    fn coupled_styles_and_changed_viewports_refuse_local_replay() {
-        use StyleId::*;
-        let cases = [
-            (
-                true,
-                vec![style(
-                    1,
-                    &[
-                        (Display, StyleValue::Text("flex".into())),
-                        (AlignItems, StyleValue::Text("baseline".into())),
-                    ],
-                )],
-            ),
-            (
-                true,
-                vec![style(1, &[(Display, StyleValue::Text("grid".into()))])],
-            ),
-            (
-                false,
-                vec![style(
-                    2,
-                    &[
-                        (OverflowX, StyleValue::Text("visible".into())),
-                        (OverflowY, StyleValue::Text("visible".into())),
-                    ],
-                )],
-            ),
-            (true, vec![style(2, &[(Width, StyleValue::Auto)])]),
-            (true, vec![style(2, &[(Width, StyleValue::Percent(50.0))])]),
-            (false, vec![style(2, &[(Height, StyleValue::Auto)])]),
-            // The root's height is its content's: a percentage is auto.
-            (
-                false,
-                vec![style(2, &[(Height, StyleValue::Percent(50.0))])],
-            ),
-            (
-                false,
-                vec![style(
-                    2,
-                    &[(PositionType, StyleValue::Text("absolute".into()))],
-                )],
-            ),
-            (
-                false,
-                vec![style(
-                    4,
-                    &[
-                        (PositionType, StyleValue::Text("absolute".into())),
-                        (WrapFlow, StyleValue::Text("both".into())),
-                        (Width, StyleValue::Number(40.0)),
-                        (Height, StyleValue::Number(40.0)),
-                    ],
-                )],
-            ),
-        ];
-        for (i, (contained, extra)) in cases.into_iter().enumerate() {
-            let (mut k, _) = fixture(8, extra);
-            k.apply(0, 2, &[text(3, &"more words ".repeat(80))])
-                .unwrap();
-            let offer = Offer::definite(900.0, 700.0);
-            k.compute_layout(1, offer).unwrap();
-            assert_eq!(k.tree().boundary_replays, contained as usize, "case {i}");
-            equal_fresh(&k, offer);
-        }
-        let (mut k, _) = fixture(8, vec![]);
-        for (i, offer) in [
-            Offer::definite(800.0, 600.0),
-            Offer {
-                width: AxisOffer::MinContent,
-                height: AxisOffer::MaxContent,
-            },
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            k.apply(0, i as u64 + 2, &[text(3, &"wider ".repeat(20 + i))])
-                .unwrap();
-            k.compute_layout(1, offer).unwrap();
-            assert_eq!(k.tree().boundary_replays, 0);
-            equal_fresh(&k, offer);
-        }
-    }
-    #[test]
-    fn contained_and_coupled_edits_in_one_batch_propagate_together() {
-        let (mut k, _) = fixture(20, vec![]);
-        let offer = Offer::definite(900.0, 700.0);
-        k.apply(
-            0,
-            2,
-            &[
-                text(3, &"inside ".repeat(80)),
-                text(4, &"outside ".repeat(200)),
-            ],
-        )
-        .unwrap();
-        let r = k.compute_layout(1, offer).unwrap();
-        // The contained edit is replayed at its box though the coupled one
-        // sends a root pass after it; the result is a fresh layout's.
-        assert_eq!(k.tree().boundary_replays, 1);
-        assert!(r.changed.contains(&k.node(5).unwrap().key));
-        equal_fresh(&k, offer);
-        // Style and topology edits after deferred text invalidation must flush it.
-        k.apply(
-            0,
-            3,
-            &[
-                text(3, "small"),
-                style(2, &[(StyleId::Width, StyleValue::Number(250.0))]),
-            ],
-        )
-        .unwrap();
-        k.compute_layout(1, offer).unwrap();
-        equal_fresh(&k, offer);
-        k.apply(
-            0,
-            4,
-            &[
-                text(3, "moved"),
-                Op::SetChildren {
-                    id: 2,
-                    children: vec![4, 3],
-                },
-            ],
-        )
-        .unwrap();
-        k.compute_layout(1, offer).unwrap();
-        equal_fresh(&k, offer);
-    }
-}
+mod locality_tests;
 
 #[cfg(test)]
 mod layout_on_demand_tests;

@@ -1,9 +1,16 @@
 //! What an outcome keeps until the UI takes it, a fetch's request and
 //! headers as the transport takes and gives them, and how its failure is
 //! worded: shared by the workers and the asynchronous core.
-use super::{failed, MAX_HEADERS};
+use super::MAX_HEADERS;
 use exact_runner::{FailureKind, Outcome, Request};
 use ibex2::stdlib::abort::AbortController;
+
+pub(super) fn failed(kind: FailureKind, message: impl Into<String>) -> Outcome {
+    Outcome::Failed {
+        kind,
+        message: message.into(),
+    }
+}
 
 /// The running ceiling includes the outcome's queue record.
 pub(super) fn bounded_outcome(outcome: Outcome, limit: usize) -> Outcome {
@@ -20,7 +27,11 @@ pub(super) fn bounded_outcome(outcome: Outcome, limit: usize) -> Outcome {
 /// The bytes an outcome keeps until the UI takes it.
 pub(super) fn retained(outcome: &Outcome) -> usize {
     match outcome {
-        Outcome::Response(r) => r
+        Outcome::FetchBody(exact_runner::response_body::BodyDelivery::Chunk(bytes)) => {
+            bytes.capacity()
+        }
+        Outcome::Response(r)
+        | Outcome::FetchBody(exact_runner::response_body::BodyDelivery::Head(r, _)) => r
             .body
             .capacity()
             .saturating_add(
@@ -85,6 +96,12 @@ pub(super) fn fetch_failure(e: ibex2::boundary::HostError, abort: &AbortControll
             e.to_string().chars().take(2048).collect::<String>(),
         ),
     }
+}
+
+pub(super) fn http_option_refusal(r: &Request) -> Option<&'static str> {
+    r.timeout_refusal()
+        .or(r.keepalive_refusal())
+        .or(r.long_poll_refusal())
 }
 
 /// Validate HTTP syntax before either a transport or a driver fixture can answer.

@@ -59,15 +59,206 @@ pub fn scale(x: f32, y: f32) -> Affine {
     [x, 0.0, 0.0, y, 0.0, 0.0]
 }
 
+/// `(sin(deg°), cos(deg°))` with exact values at quarter turns (`0°`, `90°`,
+/// `180°`, `270°` mod 360°), avoiding `cos(90°) ≈ 6.12e-17` giving an edge-on
+/// 3D rotation positive width.
+fn sin_cos_deg(deg: f64) -> (f64, f64) {
+    let r = deg.rem_euclid(360.0);
+    if r == 0.0 {
+        (0.0, 1.0)
+    } else if r == 90.0 {
+        (1.0, 0.0)
+    } else if r == 180.0 {
+        (0.0, -1.0)
+    } else if r == 270.0 {
+        (-1.0, 0.0)
+    } else {
+        deg.to_radians().sin_cos()
+    }
+}
+
 /// A rotation by `deg` degrees, clockwise in SVG's y-down space.
 pub fn rotate(deg: f32) -> Affine {
-    let (s, c) = (deg as f64).to_radians().sin_cos();
+    let (s, c) = sin_cos_deg(f64::from(deg));
     [c as f32, s as f32, -s as f32, c as f32, 0.0, 0.0]
 }
 
 /// Whether `m` is the identity.
 pub fn is_identity(m: Affine) -> bool {
     m == IDENTITY
+}
+
+/// `a · b` in `f64`: apply `b`, then `a`.
+pub fn mul_f64(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+/// Whether `m` is non-invertible or non-finite (CSS Transforms 1 §6).
+pub fn is_singular_matrix(m: [f64; 6]) -> bool {
+    let d = m[0] * m[3] - m[1] * m[2];
+    d == 0.0 || !d.is_finite() || m.iter().any(|v| !v.is_finite())
+}
+
+/// Composed 2D box transform (`T(origin) · translate · rotate · scale · transform · T(−origin)`)
+/// and carried factor singularity (CSS Transforms 1 §6, 2 §6.1; LLP 1055.000 D5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxTransform {
+    /// `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
+    pub matrix: [f64; 6],
+    /// Non-invertible factor or product.
+    pub singular: bool,
+}
+
+/// Composed box transform on the `z = 0` plane, preserving `z'` for parent
+/// `perspective` projection (CSS Transforms 2 §3.1):
+/// `x' = matrix[0]·x + matrix[2]·y + matrix[4]`,
+/// `y' = matrix[1]·x + matrix[3]·y + matrix[5]`,
+/// `z' = z[0]·x + z[1]·y + z[2]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ProjectedBoxTransform {
+    pub(crate) matrix: [f64; 6],
+    pub(crate) z: [f64; 3],
+    pub(crate) singular: bool,
+}
+
+/// A box's 2D transform in border-box space against `reference` (`transform-box`, CSS Transforms 1 §5).
+pub fn box_transform(style: &crate::StyleProps, reference: (f32, f32, f32, f32)) -> BoxTransform {
+    box_transform_parts(style, reference, true)
+}
+
+/// Composed 2D box transform, omitting `style.transform` when `include_list` is
+/// `false` (for SVG child elements, whose `transform` belongs to their SVG scene).
+pub(crate) fn box_transform_parts(
+    style: &crate::StyleProps,
+    reference: (f32, f32, f32, f32),
+    include_list: bool,
+) -> BoxTransform {
+    let t = compose_box_transform(style, reference, include_list, false);
+    BoxTransform {
+        matrix: t.matrix,
+        singular: t.singular,
+    }
+}
+
+/// Like [`box_transform_parts`], preserving individual 3D `rotate` and
+/// `translate_z` in CSS drawing order (`translate · rotate · scale · transform`).
+pub(crate) fn projected_box_transform_parts(
+    style: &crate::StyleProps,
+    reference: (f32, f32, f32, f32),
+    include_list: bool,
+) -> ProjectedBoxTransform {
+    compose_box_transform(style, reference, include_list, true)
+}
+
+fn compose_box_transform(
+    style: &crate::StyleProps,
+    reference: (f32, f32, f32, f32),
+    include_list: bool,
+    project_3d: bool,
+) -> ProjectedBoxTransform {
+    use exact_motion::rotation;
+    let ((ox, oy), (_, _, rw, rh)) = (style.transform_origin.point(reference), reference);
+    let (ox, oy) = (f64::from(ox), f64::from(oy));
+    let is_3d = style.rotate_axis.is_3d();
+    let ([r00, r10, r01, r11], [r20, r21]) = if is_3d && project_3d {
+        let [ax, ay, az] = style.rotate_axis.0.map(f64::from);
+        let max = ax.abs().max(ay.abs()).max(az.abs());
+        let (ux, uy, uz) = if max > 0.0 && max.is_finite() {
+            let (nx, ny, nz) = (ax / max, ay / max, az / max);
+            let len = (nx * nx + ny * ny + nz * nz).sqrt();
+            (nx / len, ny / len, nz / len)
+        } else {
+            (0.0, 0.0, 1.0)
+        };
+        let (sin, cos) = sin_cos_deg(f64::from(style.rotate));
+        let t = 1.0 - cos;
+        (
+            [
+                t * ux * ux + cos,
+                t * ux * uy + sin * uz,
+                t * ux * uy - sin * uz,
+                t * uy * uy + cos,
+            ],
+            [t * ux * uz - sin * uy, t * uy * uz + sin * ux],
+        )
+    } else {
+        let turn = if is_3d {
+            0.0
+        } else {
+            rotation::presented(rotation::value(
+                f64::from(style.rotate),
+                style.rotate_axis.0.map(f64::from),
+            ))
+            .x
+        };
+        let (sin, cos) = sin_cos_deg(turn);
+        ([cos, sin, -sin, cos], [0.0, 0.0])
+    };
+    let s = style.scale;
+    let (sx, sy) = (f64::from(s.x), f64::from(s.y));
+    let (t, tp) = (style.translate, style.translate_percent);
+    let tx = f64::from(t.x) + f64::from(tp.x) / 100.0 * f64::from(rw);
+    let ty = f64::from(t.y) + f64::from(tp.y) / 100.0 * f64::from(rh);
+    let tz = if project_3d {
+        f64::from(style.translate_z)
+    } else {
+        0.0
+    };
+    let r = [r00 * sx, r10 * sx, r01 * sy, r11 * sy, tx, ty];
+    let (z_sx, z_sy) = (r20 * sx, r21 * sy);
+    let ([a, b, c, d, qx, qy], (zx, zy, zq), list_singular) = if include_list {
+        let list_m = style.transform.matrix_f64();
+        let [ma, mb, mc, md, mtx, mty] = list_m;
+        (
+            mul_f64(r, list_m),
+            (
+                z_sx * ma + z_sy * mb,
+                z_sx * mc + z_sy * md,
+                z_sx * mtx + z_sy * mty + tz,
+            ),
+            style.transform.is_singular(),
+        )
+    } else {
+        (r, (z_sx, z_sy, tz), false)
+    };
+    let matrix = [
+        a,
+        b,
+        c,
+        d,
+        ox + qx - a * ox - c * oy,
+        oy + qy - b * ox - d * oy,
+    ];
+    let z = [zx, zy, zq - zx * ox - zy * oy];
+    // A 3D rotation stays invertible in 3D even when its XY projection drops
+    // rank (for example `rotate: 1 1 0 90deg`, whose shifted corners still form
+    // a non-empty 2D bounding box); singularity there comes from scale, the 2D
+    // list, or non-finite entries.
+    let singular = if is_3d && project_3d {
+        sx == 0.0
+            || sy == 0.0
+            || list_singular
+            || !r.iter().all(|v| v.is_finite())
+            || !matrix.iter().all(|v| v.is_finite())
+            || !z.iter().all(|v| v.is_finite())
+    } else {
+        is_singular_matrix(r)
+            || list_singular
+            || is_singular_matrix(matrix)
+            || !z.iter().all(|v| v.is_finite())
+    };
+    ProjectedBoxTransform {
+        matrix,
+        z,
+        singular,
+    }
 }
 
 /// One transform function.
@@ -89,21 +280,45 @@ impl TransformFn {
     /// The function's matrix.
     pub fn matrix(&self) -> Affine {
         match *self {
-            TransformFn::Matrix(m) => m,
-            TransformFn::Translate(x, y) => translate(x, y),
-            TransformFn::Scale(x, y) => scale(x, y),
-            TransformFn::Rotate(a, cx, cy) => {
+            TransformFn::Rotate(a, cx, cy) if cx != 0.0 || cy != 0.0 => {
                 mul(translate(cx, cy), mul(rotate(a), translate(-cx, -cy)))
             }
-            TransformFn::Skew(ax, ay) => {
-                let t = |d: f32| (d as f64).to_radians().tan() as f32;
-                [1.0, t(ay), t(ax), 1.0, 0.0, 0.0]
+            _ => self.matrix_f64().map(|v| v as f32),
+        }
+    }
+    /// The function's matrix in `f64`, avoiding intermediate `f32` rounding.
+    pub fn matrix_f64(&self) -> [f64; 6] {
+        let t = |d: f32| f64::from(d).to_radians().tan();
+        match *self {
+            TransformFn::Matrix(m) => m.map(f64::from),
+            TransformFn::Translate(x, y) => [1.0, 0.0, 0.0, 1.0, x.into(), y.into()],
+            TransformFn::Scale(x, y) => [x.into(), 0.0, 0.0, y.into(), 0.0, 0.0],
+            TransformFn::Rotate(a, cx, cy) => {
+                let ((s, c), cx, cy) = (sin_cos_deg(f64::from(a)), f64::from(cx), f64::from(cy));
+                [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]
+            }
+            TransformFn::Skew(ax, ay) => [1.0, t(ay), t(ax), 1.0, 0.0, 0.0],
+        }
+    }
+
+    /// Whether this function is non-invertible (CSS Transforms 1 §6).
+    pub fn is_singular(&self) -> bool {
+        if let TransformFn::Skew(ax, ay) = *self {
+            let (ax, ay) = (f64::from(ax), f64::from(ay));
+            // det = 1 - tan(ax)·tan(ay) = cos(ax + ay) / (cos(ax)·cos(ay)) holds only when
+            // neither cosine is zero; a finite single-axis shear has determinant 1.
+            if ax.rem_euclid(180.0) != 90.0
+                && ay.rem_euclid(180.0) != 90.0
+                && (ax + ay).rem_euclid(180.0) == 90.0
+            {
+                return true;
             }
         }
+        is_singular_matrix(self.matrix_f64())
     }
 }
 
-/// CSS `transform` on an SVG element (`none` is empty).
+/// CSS 2D `transform` list (`none` is empty).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TransformList(pub Vec<TransformFn>);
 
@@ -189,6 +404,18 @@ impl TransformList {
         self.0.iter().fold(IDENTITY, |m, f| mul(m, f.matrix()))
     }
 
+    /// The list's matrix in `f64`, avoiding intermediate `f32` rounding.
+    pub fn matrix_f64(&self) -> [f64; 6] {
+        self.0.iter().fold([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], |a, f| {
+            mul_f64(a, f.matrix_f64())
+        })
+    }
+
+    /// Whether any factor or the composed matrix is non-invertible (CSS Transforms 1 §6).
+    pub fn is_singular(&self) -> bool {
+        self.0.iter().any(TransformFn::is_singular) || is_singular_matrix(self.matrix_f64())
+    }
+
     /// Whether every number is finite.
     pub fn is_finite(&self) -> bool {
         self.matrix().iter().all(|v| v.is_finite())
@@ -233,18 +460,26 @@ fn number(text: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
+/// `text` without the unit `unit`, which CSS matches in any ASCII case.
+pub fn strip_unit<'a>(text: &'a str, unit: &str) -> Option<&'a str> {
+    let at = text.len().checked_sub(unit.len())?;
+    text.get(at..)?
+        .eq_ignore_ascii_case(unit)
+        .then(|| &text[..at])
+}
+
 fn length(text: &str) -> Option<f32> {
-    number(text.strip_suffix("px").unwrap_or(text))
+    number(strip_unit(text, "px").unwrap_or(text))
 }
 
 fn angle(text: &str) -> Option<f32> {
-    let (n, scale) = if let Some(n) = text.strip_suffix("deg") {
+    let (n, scale) = if let Some(n) = strip_unit(text, "deg") {
         (n, 1.0)
-    } else if let Some(n) = text.strip_suffix("grad") {
+    } else if let Some(n) = strip_unit(text, "grad") {
         (n, 0.9)
-    } else if let Some(n) = text.strip_suffix("rad") {
+    } else if let Some(n) = strip_unit(text, "rad") {
         (n, 180.0 / std::f32::consts::PI)
-    } else if let Some(n) = text.strip_suffix("turn") {
+    } else if let Some(n) = strip_unit(text, "turn") {
         (n, 360.0)
     } else {
         (text, 1.0)

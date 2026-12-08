@@ -94,13 +94,17 @@ impl Collection {
         u: &mut Update<'_>,
         frames: &[Frame],
     ) -> Result<(), InstanceError> {
-        let Some(request) = self.target.as_ref().and_then(|t| t.inner.clone()) else {
+        let (Some(target), Some(position)) = (&self.target, self.target_row()) else {
             return Ok(());
         };
-        let Some(position) = self.target_row() else {
+        let Some(request) = target.inner.clone() else {
             return Ok(());
         };
-        if let Err(why) = self.inner_target_at(u, frames, position, &request)? {
+        let result = match self.resolve_text(target.key.to_string()) {
+            Ok(_) => self.inner_target_at(u, frames, position, &request)?,
+            Err(why) => Err(why),
+        };
+        if let Err(why) = result {
             u.refused.push((request.list.clone(), why.clone()));
             self.end_into_view(IntoViewStatus::Refused(why));
         }
@@ -128,7 +132,8 @@ impl Collection {
             return (0.0, 0.0);
         };
         // A newly mounted row may still be waiting for its kernel node.
-        let bound = |id| match root.bound_style(u.env.plan, u.sites, id) {
+        let value = |id| root.styled(u.env.plan, u.sites, id);
+        let bound = |id| match value(id) {
             Some(Value::Number(n)) if n.is_finite() => n,
             _ => 0.0,
         };
@@ -138,7 +143,25 @@ impl Collection {
             (ListAxis::Horizontal, Some([_, right, _, left])) => (left, right),
             (ListAxis::Vertical, None) => (bound(StyleId::MarginTop), bound(StyleId::MarginBottom)),
             (ListAxis::Horizontal, None) => {
-                (bound(StyleId::MarginLeft), bound(StyleId::MarginRight))
+                // The rows that hold its left and right margins under the
+                // direction it says (`StyleProps::physical_rows`). The list's
+                // own is not read: a virtualized row list is windowed left
+                // to right only (`lower-collection-flow`).
+                let pair = exact_kernel::style::sides::Pair::Margin;
+                let [left, right, mark] = pair.rows();
+                let mut said = exact_kernel::StyleProps::default();
+                if value(mark).is_some() {
+                    said.rare.margin_inline_sides = exact_kernel::InlineSides::Logical;
+                }
+                for side in [left, right].into_iter().filter(|s| value(*s).is_some()) {
+                    said.written.set(side);
+                }
+                let direction = match value(StyleId::Direction).as_ref().and_then(Value::as_str) {
+                    Some("rtl") => exact_kernel::Direction::Rtl,
+                    _ => exact_kernel::Direction::Ltr,
+                };
+                let [left, right] = said.physical_rows(pair, direction);
+                (bound(left), bound(right))
             }
         };
         let [top, right, bottom, left] = u
@@ -199,8 +222,8 @@ impl Collection {
         let port = self.geometry.as_ref().map_or(0.0, |g| g.port_main);
         let [padding_start, padding_end] = self.scroll_padding(u);
         let (inset_start, inset_end) = (
-            padding_start + self.covered[0],
-            padding_end + self.covered[1],
+            padding_start + self.covered[0].max(0.0),
+            padding_end + self.covered[1].max(0.0),
         );
         // The snapport, as offsets from the port's start.
         let (low, high) = (inset_start, (port - inset_end).max(inset_start));
@@ -664,6 +687,7 @@ impl Collection {
 
 /// A collection, its node's `id`, and the frames in force at it.
 type Found<'a> = (&'a mut Collection, Option<exact_plan::Str>, Vec<Frame>);
+type ListTarget<'a> = (&'a mut Collection, Vec<Frame>);
 
 /// The collections under `children`, outside other collections' rows,
 /// each with its node's `id` and the frames in force at it.
@@ -710,7 +734,7 @@ fn by_view<'a>(
     children: &'a mut [Child],
     view: ViewId,
     frames: &[Frame],
-) -> Option<(&'a mut Collection, Vec<Frame>)> {
+) -> Option<ListTarget<'a>> {
     for child in children {
         match child {
             Child::Node(node) => {
@@ -776,6 +800,9 @@ impl Collection {
     }
     fn resolve_exactly(&self, key: &Value) -> Result<String, String> {
         let text = super::super::key_text(key).ok_or("the key is not a string, number or bool")?;
+        self.resolve_text(text)
+    }
+    fn resolve_text(&self, text: String) -> Result<String, String> {
         if self.index.position(&text).is_none() {
             return Err(format!("no row keyed {text} in the list"));
         }
@@ -796,7 +823,7 @@ impl Tree {
         let Some((list, _)) = by_view(&mut self.children, view, &[]) else {
             return false;
         };
-        list.covered = covered.map(|n| if n.is_finite() { n.max(0.0) } else { 0.0 });
+        list.covered = covered.map(|n| if n.is_finite() { n } else { 0.0 });
         true
     }
 
@@ -832,71 +859,89 @@ impl Tree {
         })
     }
 
-    /// Carry out one `scrollIntoView` (LLP 1070.000 §2): resolve the list,
-    /// and for an inner one its outer row, and begin the request on each
-    /// scroller between the target and the list.
-    pub(crate) fn scroll_into_view(
+    /// Resolve the port's list before its host has to apply an earlier scroll.
+    pub(crate) fn resolve_into_view_target(
         &mut self,
-        u: &mut Update<'_>,
+        u: &Update<'_>,
         request: &IntoView,
-        continuation: &mut Option<IntoView>,
-    ) -> Result<IntoViewStatus, InstanceError> {
-        let plan = u.env.plan;
-        if request.offset.is_some_and(|n| !n.is_finite()) {
-            return Ok(IntoViewStatus::Refused(
-                "offset must be a finite number of CSS pixels".into(),
-            ));
-        }
+    ) -> Result<Result<ViewId, String>, InstanceError> {
+        Ok(self
+            .find_into_view_target(u, request)?
+            .and_then(|(list, _)| match request.row {
+                None => list.resolve(&request.key).map(|_| list.view),
+                Some(_) => Ok(list.view),
+            }))
+    }
+
+    fn find_into_view_target(
+        &mut self,
+        u: &Update<'_>,
+        request: &IntoView,
+    ) -> Result<Result<ListTarget<'_>, String>, InstanceError> {
         if let Some(view) = request.view {
             let Some((list, frames)) = by_view(&mut self.children, view, &[]) else {
-                return Ok(IntoViewStatus::Refused(format!(
+                return Ok(Err(format!(
                     "view {view} is not a mounted virtualized list"
                 )));
             };
-            return Ok(list
-                .begin_request(u, &frames, request)?
-                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
+            if let Some(row) = &request.row {
+                match list.operate(|c| c.inner_target(u, &frames, row, request))? {
+                    Some(Ok(())) => {}
+                    Some(Err(why)) => return Ok(Err(why)),
+                    None => return Ok(Err(missing_outer_row(row))),
+                }
+            }
+            return Ok(Ok((list, frames)));
         }
         let mut found = Vec::new();
-        lists(&mut self.children, (plan, u.sites), &[], &mut found);
+        lists(&mut self.children, (u.env.plan, u.sites), &[], &mut found);
         let Some(row) = &request.row else {
             let Some((list, _, frames)) = found
                 .into_iter()
                 .find(|(_, id, _)| id.as_deref() == Some(request.list.as_str()))
             else {
-                return Ok(IntoViewStatus::Refused(format!(
-                    "no virtualized list has id {}",
-                    request.list
-                )));
+                return Ok(Err(format!("no virtualized list has id {}", request.list)));
             };
-            return Ok(list
-                .begin_request(u, &frames, request)?
-                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
+            return Ok(Ok((list, frames)));
         };
         // An inner list: the outer list whose rows hold lists with this id,
         // and which holds the row.
         // The first whose row holds the inner target; refused before anything
         // moves when none does, for the first reason found.
-        let (mut selected, mut why) = (None, None);
+        let mut why = None;
         for (outer, _, frames) in found {
             match outer.operate(|c| c.inner_target(u, &frames, row, request))? {
-                Some(Ok(())) => {
-                    selected = Some((outer, frames));
-                    break;
-                }
+                Some(Ok(())) => return Ok(Ok((outer, frames))),
                 Some(Err(e)) => {
                     why.get_or_insert(e);
                 }
                 None => {}
             }
         }
-        let Some((outer, frames)) = selected else {
-            return Ok(IntoViewStatus::Refused(why.unwrap_or_else(|| {
-                format!(
-                    "no virtualized list holds a row keyed {}",
-                    super::super::key_text(row).unwrap_or_default()
-                )
-            })));
+        Ok(Err(why.unwrap_or_else(|| missing_outer_row(row))))
+    }
+
+    /// Carry out one `scrollIntoView` (LLP 1070.000 §2) on each scroller
+    /// between the target and the list.
+    pub(crate) fn scroll_into_view(
+        &mut self,
+        u: &mut Update<'_>,
+        request: &IntoView,
+        continuation: &mut Option<IntoView>,
+    ) -> Result<IntoViewStatus, InstanceError> {
+        if request.offset.is_some_and(|n| !n.is_finite()) {
+            return Ok(IntoViewStatus::Refused(
+                "offset must be a finite number of CSS pixels".into(),
+            ));
+        }
+        let (outer, frames) = match self.find_into_view_target(u, request)? {
+            Ok(target) => target,
+            Err(why) => return Ok(IntoViewStatus::Refused(why)),
+        };
+        let Some(row) = &request.row else {
+            return Ok(outer
+                .begin_request(u, &frames, request)?
+                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
         };
         let row_key = outer.resolve(row).expect("resolved");
         let align = outer.align_for(request);
@@ -923,6 +968,13 @@ impl Tree {
         });
         Ok(IntoViewStatus::Pending)
     }
+}
+
+fn missing_outer_row(row: &Value) -> String {
+    format!(
+        "no virtualized list holds a row keyed {}",
+        super::super::key_text(row).unwrap_or_default()
+    )
 }
 
 impl Tree {

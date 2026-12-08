@@ -1,18 +1,19 @@
 // The runner's evaluation bounds on the JS target (LLP 1090; runner/src/vm.rs): an app module imports what it calls from
 // here, beside rt.js, which never does. A metered body counts its own list steps in a local `$s` (code.rs); what is here
 // measures values as the runner's `Extent` does, and checks the strings the roster builds.
-import { Refusal, text, segmentOf, say } from "./rt.js";
+import { Refusal, EvaluationTrap, DEVELOPMENT_STORE, text, segmentOf, say, consoleAlert } from "./rt.js";
+import { Probing } from './rt-link.js';
 
 /** `MAX_STRING` and `MAX_VALUE_BYTES`, in UTF-8 bytes; `MAX_VALUE_NODES`. */
 const MAX = 67108864, NODES = 16777216;
 /** A trap: the runner's `Trap` at `pc`, journaled as its `Debug` text (D6). */
-export class Trap extends Refusal { constructor(kind, pc) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; } }
+export class Trap extends (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal) { constructor(kind, pc) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; } }
 const bound = x => ({ IterationLimit: ": past the 65,536 list steps one evaluation may take", CallLimit: ": past the 65,536 derive calls one evaluation may take", CallDepth: ": past 64 derive call levels", StringTooLong: ": past the 64 MiB a string may hold", ValueTooLarge: ": past the 16,777,216 nodes or 64 MiB a value may hold", ValueTooDeep: ": past 64 levels" }[x.kind] ?? "");
 /** A named evaluation refused. Labels are evaluated in the emitted catch only. */
 export function $E(x, label, instance) {
   if (!(x instanceof Trap) || x.evaluation) throw x;
   x.evaluation = label;
-  if (instance) throw new Refusal(`Instance(${x.message}) in ${label}${bound(x)}`);
+  if (instance) throw new EvaluationTrap(`Instance(${x.message}) in ${label}${bound(x)}`);
   x.message += ` in ${label}${bound(x)}`;
   throw x;
 }
@@ -22,8 +23,27 @@ export function $T(kind, pc) { throw new Trap(kind, pc); }
  * (LLP 1017.003 D3; the runner's `instance/trapped.rs`). One journal line when it starts trapping, however many writes
  * read it: the element keeps which of its rows' bindings trapped last, until one evaluates to a value. */
 export const tg = (e, site, row, f) => () => {
-  try { const v = f(); e.$tg?.delete(row); return v; }
-  catch (x) { if (!(x instanceof Trap)) throw x; const t = (e.$tg ??= new Set); if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`); } return null; }
+  try {
+    const v = f();
+    e.$tg?.delete(row);
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE) e.$tgc?.delete(row);
+    return v;
+  } catch (x) {
+    if (!(x instanceof Trap)) throw x;
+    const t = (e.$tg ??= new Set());
+    if (globalThis.__exactProduction) {
+      if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`); }
+    } else {
+      const unseen = !t.has(row);
+      const report = DEVELOPMENT_STORE && !Probing && !e.$tgc?.has(row);
+      if (unseen || report) {
+        const line = `site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`;
+        if (unseen) { t.add(row); say(line); }
+        if (report) { (e.$tgc ??= new Set()).add(row); consoleAlert(line); }
+      }
+    }
+    return null;
+  }
 };
 /** Nested reads share the outermost reader's list, call count and call depth. */
 export const $atRead = evaluate => (budget = {s: 0, n: 0, d: 0}, pc) => {
@@ -368,3 +388,33 @@ function cased(s, map, pc) {
 }
 export const x_toLowerCase = (s, pc) => cased(s, t => t.toLowerCase(), pc);
 export const x_toUpperCase = (s, pc) => cased(s, t => t.toUpperCase(), pc);
+/** `foldAccents(s)` (LLP 1017.003 §Refused): NFD without nonspacing marks, Hangul syllables kept, bounded as `cased`. */
+export const x_foldAccents = (s, pc) => /[^\x00-\x7f]/.test(s) ? cased(s, foldAccents, pc) : str(s, pc);
+// Mn less U+1734 and U+1171E, which Unicode 14 and 16 made Mc, matching the native runners' Unicode 17.
+const MN = /(?!\u1734|\u{1171e})\p{Mn}/gu;
+const foldAccents = s => s.toWellFormed().replace(/[^\uac00-\ud7a3]+/g, run =>
+  /\p{M}{32}/u.test(run) ? foldLong(run) : run.normalize("NFD").replace(MN, ""));
+// ICU's `normalize` orders long mark runs quadratically, so 32+ marks decompose per scalar and sort stably by class.
+const memo = (map, k, make) => { let v = map.get(k); if (v === undefined && (v = make(), map.size < 4096)) map.set(k, v); return v; };
+let decompositions, orders;
+const foldLong = run => {
+  const byClass = (a, b) => memo(orders ??= new Map(), a + b, () =>
+    (a + b).normalize("NFD") !== a + b ? 1 : (b + a).normalize("NFD") !== b + a ? -1 : 0);
+  const decomposed = c => memo(decompositions ??= new Map(), c, () => {
+    const parts = [];
+    for (const d of c.normalize("NFD")) {
+      const kept = d.replace(MN, "");
+      const mark = ("\u0315" + d).normalize("NFD") !== "\u0315" + d || (d + "\u0334").normalize("NFD") !== d + "\u0334";
+      if (!mark || kept) parts.push([mark, kept]);
+    }
+    return parts;
+  });
+  return run.replace(/[^\x00-\x7f]+/g, scalars => {
+    let out = "", marks = [];
+    for (const c of scalars) for (const [mark, kept] of decomposed(c)) {
+      if (mark) marks.push(kept);
+      else { if (marks.length) { out += marks.sort(byClass).join(""); marks.length = 0; } out += kept; }
+    }
+    return marks.length ? out + marks.sort(byClass).join("") : out;
+  });
+};

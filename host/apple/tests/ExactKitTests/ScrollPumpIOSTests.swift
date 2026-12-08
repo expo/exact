@@ -250,8 +250,10 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertTrue(p.owedText.contains(2))
         p.paintVisibleText()
         let key = try XCTUnwrap(node.textRasterKey)
+        let namespace = node.textRasterNamespace
         node.dropTextRaster()
         node.textRasterKey = key
+        node.textRasterNamespace = namespace
         node.textRasterFailed = true
         XCTAssertFalse(p.owedText.contains(2), "allocation fallback draws through UIKit")
         XCTAssertFalse(p.paintVisibleText())
@@ -364,6 +366,7 @@ final class ScrollPumpIOSTests: XCTestCase {
         defer { session.destroy() }
         let p = session.presenter
         addLeadText(p, ids: [3])
+        p.refreshVisibleText()
         drain(p)
         p.scrollPump.reset()
         let node = try XCTUnwrap(p.views[3])

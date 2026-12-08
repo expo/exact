@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild } from './web-build.mjs';
+import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { buildFirst, failureSummary, nativeBuild, planOverride } from './agent-build.mjs';
 import { oneScheme, webBuildFailure } from './app-cli.mjs';
@@ -153,6 +153,30 @@ test('Contract freshness compares compiled reads, including deletion and edits a
     writeFileSync(included, 'changed Rust input');
     expect(webChanges(dist, app).app).toContain(included);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a web root's source map names each file by its source's home, else its base name, else as written, and nothing else changes", () => {
+  const at = (file, line) => ({ file, line, col: 5, end_col: 9, component: 'Card' });
+  const compiled = {
+    digest: 'd'.repeat(64),
+    nodes: [{ ...at('/w/app/widgets/card.contract', 3), chain: [at('/w/app/node_modules/widgets/card.contract', 3)], bindings: [{ row: 'opacity', origin: 'own', at: at('/w/app/widgets/card.contract', 3) }] }],
+    sources: [
+      { file: '/w/app/widgets/card.contract', sha256: 'a', home: 'widgets/card.contract' },
+      { file: '/w/app/node_modules/widgets/card.contract', sha256: 'b', home: 'widgets/card.contract' },
+      { file: '/w/shared/theme.forma', sha256: 'c' },
+      { file: '/w/other/theme.forma', sha256: 'd' },
+      { file: 'exact:app', sha256: 'e', home: 'exact:app' },
+      { file: 'relative/entry.contract', sha256: 'f' },
+    ],
+    // A file the sources lack, named where it is first met.
+    derives: [{ name: 'Tint', at: at('/w/generated/theme.forma', 1) }, { name: 'Shade', at: at('/w/generated/theme.forma', 2) }],
+  };
+  const site = JSON.parse(siteSourceMap(Buffer.from(JSON.stringify(compiled))));
+  expect(site.sources.map(s => s.file)).toEqual(['widgets/card.contract', 'widgets/card.contract (2)', 'theme.forma', 'theme.forma (2)', 'exact:app', 'relative/entry.contract']);
+  expect([site.nodes[0].file, site.nodes[0].chain[0].file, site.nodes[0].bindings[0].at.file]).toEqual(['widgets/card.contract', 'widgets/card.contract (2)', 'widgets/card.contract']);
+  expect(site.derives.map(d => d.at.file)).toEqual(['theme.forma (3)', 'theme.forma (3)']);
+  const unplaced = map => JSON.stringify(map, (key, value) => (key === 'file' ? '' : value));
+  expect(unplaced(site)).toBe(unplaced(compiled));
 });
 
 test.each(['asset edit', 'asset deletion', 'Cargo alias', 'loop fallback', 'loop deletion'])('%s stays a Contract input', kind => {
@@ -605,14 +629,15 @@ test('Windows test, agent and verify allocate private outputs before preparing c
   expect(result.status, result.stderr).toBe(0);
 });
 
+// The last case's plan is fixed and makes no iframe, so it ships no web view; the others can show one.
 test.each([
-  [[], undefined, false, 'development', false],
-  [['--release'], undefined, false, 'production', true],
-  [['--release'], 'development', false, 'development', true],
-  [['--release'], undefined, true, 'production', false],
-])('Windows packaging selects executable, CRT runtime and trust for %j (trust=%p, staticCrt=%p)', async (args, trust, staticCrt, expected, expectsRuntime) => {
+  [[], undefined, false, 'development', false, true],
+  [['--release'], undefined, false, 'production', true, true],
+  [['--release'], 'development', false, 'development', true, true],
+  [['--release'], undefined, true, 'production', false, false],
+])('Windows packaging selects executable, CRT runtime, web view and trust for %j (trust=%p, staticCrt=%p)', async (args, trust, staticCrt, expected, expectsRuntime, expectsWeb) => {
   const { copyFileSync } = await import('node:fs');
-  const { assertNoVcRuntimeImports, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writeAtomic, writePackagedReceipt } = await import('../host/windows/build.mjs');
+  const { assertNoVcRuntimeImports, carriesWebView, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writeAtomic, writePackagedCompat, writePackagedReceipt } = await import('../host/windows/build.mjs');
   const { windowsBuild } = await import('./agent-build.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/windows/build.mjs'), 'utf8');
   const start = source.indexOf('if (import.meta.main) {') + 'if (import.meta.main) {'.length;
@@ -646,28 +671,36 @@ test.each([
         { path: 'msvcp140.dll', sha256: oldModifiedSha },
       ] },
     }));
-    let runtimeCalls = 0;
+    let runtimeCalls = 0, webCrt = null;
     const warnings = [];
+    const webPath = resolve(dir, 'exact_web.dll'), webSha = createHash('sha256').update('web view').digest('hex');
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
       bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
       copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, packageStaticTrees() {}, copyShaders() {},
       awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
       windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
       removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),
-      writePackagedReceipt, unclaimedNote: () => null, console: { log() {}, error(line) { warnings.push(line); } },
+      writePackagedCompat, writePackagedReceipt, unclaimedNote: () => null, console: { log() {}, error(line) { warnings.push(line); } },
+      carriesWebView,
+      buildWebView(_app, _target, _profile, crt) { webCrt = crt; writeFileSync(webPath, 'web view'); return [{ path: webPath, sha256: webSha }]; },
       buildBake(app, kind, target, options) {
         expect(options.env.EXACT_UPDATE_TRUST).toBe(expected);
         options.beforeBuild?.({ staticCrt });
-        const receipt = { products: [{ path, sha256: createHash('sha256').update('first executable').digest('hex') }], compat: {} };
+        const fixed = { trust: expected, compat: { inputs: { store: { L: '0' } } }, graph: { loads: [] } };
+        const receipt = { products: [{ path, sha256: createHash('sha256').update('first executable').digest('hex') }], ...(expectsWeb ? { compat: {} } : fixed) };
         options.capture(receipt); writeFileSync(path, 'later executable'); return receipt;
       },
     };
     await new Function('env', `return (async()=>{const {${Object.keys(env).join(',')}} = env; ${body}})();`)(env);
     expect(runtimeCalls).toBe(expectsRuntime ? 1 : 0);
+    // The web view is built with the executable's C runtime and packaged beside it.
+    expect(webCrt).toBe(expectsWeb ? staticCrt : null);
+    expect(existsSync(resolve(output, 'exact_web.dll'))).toBe(expectsWeb);
     const selected = windowsBuild(app).bin;
     expect(selected).toBe(resolve(output, 'fixture.exe'));
     expect(readFileSync(selected, 'utf8')).toBe('first executable');
     const receipt = JSON.parse(readFileSync(resolve(output, 'receipt.json'), 'utf8')).build;
+    if (expectsWeb) expect(receipt.products).toContainEqual({ path: 'exact_web.dll', sha256: webSha });
     expect(existsSync(resolve(output, 'vcruntime140.dll'))).toBe(expectsRuntime);
     if (expectsRuntime) {
       for (const dll of ['vcruntime140.dll', 'msvcp140.dll']) {
@@ -675,7 +708,7 @@ test.each([
         expect(receipt.products).toContainEqual({ path: dll, sha256: createHash('sha256').update('x64').digest('hex') });
       }
     } else {
-      expect(receipt.products.map(product => product.path)).toEqual(['fixture.exe']);
+      expect(receipt.products.map(product => product.path)).toEqual(['fixture.exe', ...(expectsWeb ? ['exact_web.dll'] : [])]);
       // User-modified replacement DLL is left untouched with a warning rather than deleted.
       expect(readFileSync(resolve(output, 'msvcp140.dll'), 'utf8')).toBe('user-replacement');
       expect(warnings.some(line => line.includes('msvcp140.dll'))).toBe(true);

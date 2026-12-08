@@ -220,7 +220,7 @@
     },
     "packages/maps": {
       "name": "@exact/maps",
-      "version": "1.0.0",
+      "version": "1.4.0",
     },
     "packages/media-capture": {
       "name": "@exact/media-capture",
@@ -268,7 +268,7 @@
     },
     "packages/push": {
       "name": "@exact/push",
-      "version": "1.0.0",
+      "version": "1.1.0",
     },
     "packages/quick-actions": {
       "name": "@exact/quick-actions",

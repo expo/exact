@@ -215,6 +215,90 @@ fn a_dialog_a_blur_opens_keeps_its_autofocus() {
     assert_eq!(host.value(node(&host, "opener")), "");
 }
 
+/// Two dialogs that end up with one computed `id`: the one mounted later is
+/// first in the tree.
+const SHARED_ID: &str = r#"component App
+  state name = "edit"
+  state early = false
+  action reveal(key: string)
+    early = true
+  action ask(key: string)
+    showModal(name)
+  action shut(key: string)
+    close(name)
+  view
+    column
+      input id="revealer" key=reveal
+      input id="asker" key=ask
+      if early
+        dialog id=name
+          input id="early" key=shut
+      dialog id=name
+        input id="late" key=shut
+"#;
+
+/// `showModal` and `close` take the first in tree order of the dialogs that
+/// share an `id`, as `document.getElementById` does, and say so in the
+/// journal.
+#[test]
+fn a_shared_id_names_the_first_dialog_in_tree_order() {
+    let plan = contract::compile_terminal(SHARED_ID).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 12).unwrap();
+    host.arm = false;
+    host.focus(Some(node(&host, "revealer")));
+    host.key(Key::Char('x'));
+    let (early, late) = (node(&host, "early"), node(&host, "late"));
+    assert!(early > late, "the early dialog mounted after the late one");
+    host.focus(Some(node(&host, "asker")));
+    host.key(Key::Char('x'));
+    assert_eq!(host.focus, Some(early), "the early dialog opened");
+    host.key(Key::Char('x'));
+    assert_eq!(host.focus, Some(node(&host, "asker")), "and closed");
+    let said = |line: &str| host.runner.journal().any(|l| l.ends_with(line));
+    let note = "\"edit\": 2 elements have that id; it names the first in tree order";
+    assert!(said(&format!("showModal {note}")));
+    assert!(said(&format!("close {note}")));
+}
+
+/// A popover that mounts later, first in the tree, and a dialog that share
+/// one computed `id`.
+const POPOVER_FIRST: &str = r#"component App
+  state name = "edit"
+  state early = false
+  action reveal(key: string)
+    early = true
+  action ask(key: string)
+    showModal(name)
+  view
+    column
+      input id="revealer" key=reveal
+      input id="asker" key=ask
+      if early
+        column id=name popover="manual"
+          input id="early"
+      dialog id=name
+        input id="late"
+"#;
+
+/// `showModal` names the first in tree order and then asks whether it is a
+/// dialog, as the web's `getElementById` and `showModal` do: a popover
+/// first is refused, though a dialog later in the tree has the `id`.
+#[test]
+fn show_modal_refuses_a_popover_first_in_tree_order() {
+    let plan = contract::compile_terminal(POPOVER_FIRST).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 12).unwrap();
+    host.arm = false;
+    host.focus(Some(node(&host, "revealer")));
+    host.key(Key::Char('x'));
+    let asker = node(&host, "asker");
+    host.focus(Some(asker));
+    host.key(Key::Char('x'));
+    assert_eq!(host.focus, Some(asker), "nothing opened");
+    assert!(host.layers.is_empty());
+    let refused = "showModal \"edit\" refused: no dialog or alertdialog popover has that id";
+    assert!(host.runner.journal().any(|l| l.ends_with(refused)));
+}
+
 #[path = "../../painted/tests/position_area_region/cases.rs"]
 mod region_cases;
 
@@ -302,6 +386,20 @@ fn an_invoker_retains_its_fitting_option_until_reopened() {
         9,
         "follows the scrolled invoker"
     );
+}
+
+#[test]
+fn logical_position_area_resolves_through_the_kernel() {
+    let plan = contract::compile_terminal(r#"component App
+  view
+    box
+      button id="anchor" popovertarget="pop" position="absolute" left="10ch" top="5lh" width="6ch" height="1lh"
+      column id="pop" popover="manual" width="10ch" height="2lh" position-area="block-end span-inline-end" position-try-fallbacks="none" margin=0 padding=0 border-width=0
+"#).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 20).unwrap();
+    host.press(node(&host, "anchor"));
+    let r = host.frame().layer.unwrap();
+    assert_eq!((r.x, r.y, r.w, r.h), (10, 6, 10, 2));
 }
 
 #[test]
@@ -393,4 +491,27 @@ fn a_popover_changed_to_sticky_releases_its_region() {
     host.act("stick");
     host.frame();
     assert!(host.kernel().host_block(pop).is_none());
+}
+
+#[test]
+fn sticky_popover_does_not_resolve_percent_margins_against_viewport() {
+    for area in ["none", "block-end"] {
+        let plan = contract::compile_terminal(&format!(
+            r#"component App
+  view
+    column width="20ch"
+      button id="anchor" popovertarget="pop" position="absolute" left="2ch" top="9lh" width="5ch" height="1lh" appearance="none" padding=0 border-width=0
+      column id="pop" popover="manual" position="sticky" position-area="{area}" margin-top="4%" width="10ch" height="2lh" padding=0 border-width=0
+"#
+        ))
+        .unwrap();
+        for cols in [50, 80] {
+            let mut host = Host::boot(plan.clone(), (), Mode::Fullscreen, cols, 20).unwrap();
+            let pop = node(&host, "pop");
+            host.press(node(&host, "anchor"));
+            assert!(host.kernel().host_block(pop).is_none());
+            let r = host.frame().layer.unwrap();
+            assert_eq!(r.y, 10, "area={area} cols={cols}");
+        }
+    }
 }

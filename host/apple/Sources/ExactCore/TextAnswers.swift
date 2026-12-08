@@ -73,12 +73,23 @@ package enum TextAnswerKey {
             fields(single(r.size), Int32(truncatingIfNeeded: r.weight), Int32(truncatingIfNeeded: r.family), r.italic,
                    r.lineHeight.map(single), single(r.letterSpacing), Int32(truncatingIfNeeded: r.numeric),
                    Int32(truncatingIfNeeded: r.ligatures), single(r.stretch), r.variations, r.features, &out)
-            // A list item's lines start at its indent (LLP 1045 D4): only an
+            // A list item's lines start at its indent (LLP 1045 D4, D5): only an
             // expanded Markdown spec has one, never a request's plain runs.
-            if r.indent != 0 || r.hang { out.append(r.hang ? 2 : 1); put(single(r.indent).bitPattern, &out) }
+            // Its tag (6 or 7 with a continuation indent) is none of `box`'s,
+            // `edges`' or `cloneEdges`' (3, 4, 5).
+            if r.indent != 0 || r.continuationIndent != 0 || r.hang {
+                out.append(r.continuationIndent != 0 ? (r.hang ? 7 : 6) : (r.hang ? 2 : 1))
+                put(single(r.indent).bitPattern, &out)
+                if r.continuationIndent != 0 { put(single(r.continuationIndent).bitPattern, &out) }
+            }
             if let b = r.box { box(single(b.width), single(b.height), b.align, single(b.shift), &out) }
             edges(single(r.inlineStart), single(r.inlineEnd), &out)
             cloneEdges(single(r.cloneEdges.start), single(r.cloneEdges.end), single(r.cloneEdges.joinStart), single(r.cloneEdges.joinEnd), &out)
+            if r.baselineOffset != 0 {
+                out.append(8)
+                put(single(r.baselineOffset).bitPattern, &out)
+            }
+            if r.ignoresStrut { out.append(9) }
         }
         out.append(spec.strut == nil ? 0 : 1)
         if let s = spec.strut {
@@ -94,6 +105,8 @@ package enum TextAnswerKey {
         out.append(spec.balance ? 1 : 0)
         put(UInt32(spec.emergencyBreaks.count), &out)
         for point in spec.emergencyBreaks { put(UInt32(point), &out) }
+        // Only an editor's spec has it, never a request's plain runs.
+        if spec.textKitLines { out.append(1) }
         return finish(out)
     }
     /// The same bytes from the kernel's request, before any `String` is made
@@ -178,8 +191,8 @@ package final class TextAnswers: @unchecked Sendable {
     private var oldest: Entry?, newest: Entry?
     private var oldestGlyph: Entry?, newestGlyph: Entry?
     private var glyphBytes = 0
-    // Glyphs save one paint, so they occupy at most a sixteenth of the answer budget.
-    private var glyphLimit: Int { min(256 * 1024, limit / 16) }
+    // Glyphs save one paint; keep enough room for a scroll wave ahead of workers.
+    private var glyphLimit: Int { min(512 * 1024, limit / 4) }
     private var stats = Stats()
 
     package init(limit: Int = TextAnswers.defaultLimit) { self.limit = limit }
@@ -228,12 +241,24 @@ package final class TextAnswers: @unchecked Sendable {
         (offer.glyphs?.bytes ?? 0) + (offer.lines.map { 64 + (($0.ranges.count * (MemoryLayout<CFRange>.stride + MemoryLayout<CGFloat>.stride)) + 31) & ~31 } ?? 0)
     }
 
-    /// What measuring the paragraph keyed `key` at `offer` answered.
-    package func metrics(hash: Int, key: [UInt8], offer: UInt64) -> ExactMetrics? {
+    /// What measuring the paragraph keyed `key` at `offer` answered. When
+    /// `greedyWidth` is given, any cached offer whose lines are identical at
+    /// that width (an unconstrained `maxContent` that fits, or a wider definite
+    /// offer whose laid-out width still fits) answers without re-typesetting.
+    package func metrics(hash: Int, key: [UInt8], offer: UInt64, greedyWidth: CGFloat? = nil, allowDefiniteGreedy: Bool = true) -> ExactMetrics? {
         lock.lock(); defer { lock.unlock() }
-        guard let e = find(hash, key), let hit = e.offers.first(where: { $0.bits == offer }) else { return nil }
-        touch(e)
-        return hit.metrics
+        guard let e = find(hash, key) else { return nil }
+        if let hit = e.offers.first(where: { $0.bits == offer }) {
+            touch(e)
+            return hit.metrics
+        }
+        if let width = greedyWidth, let hit = e.offers.first(where: {
+            (allowDefiniteGreedy || $0.bits == TextAnswerKey.maxContent) && Self.offerMatchesGreedy($0, width: width)
+        }) {
+            touch(e)
+            return hit.metrics
+        }
+        return nil
     }
     /// Whether a cached greedy layout offer `o` produces the identical line breaks at `width`:
     /// either `maxContent` fits in `width`, or `metrics.width <= width <= offerWidth`.
@@ -269,10 +294,8 @@ package final class TextAnswers: @unchecked Sendable {
         let idx: Int?
         if let exact = e.offers.firstIndex(where: { $0.bits == offer }), e.offers[exact].glyphs != nil {
             idx = exact
-        } else if fixedOrigin {
-            idx = e.offers.firstIndex(where: { $0.glyphs != nil && Self.offerMatchesGreedy($0, width: width) })
         } else {
-            idx = nil
+            idx = e.offers.firstIndex(where: { ($0.glyphs.map { fixedOrigin || $0.fixedOrigin } ?? false) && Self.offerMatchesGreedy($0, width: width) })
         }
         guard let i = idx, let glyphs = e.offers[i].glyphs else { return nil }
         if e.glyphBytes == glyphs.bytes { unlinkGlyphs(e) }
@@ -281,6 +304,43 @@ package final class TextAnswers: @unchecked Sendable {
         e.bytes -= glyphs.bytes; stats.bytes -= glyphs.bytes
         touch(e)
         return glyphs
+    }
+    /// Fetch both line breaks and optional measured glyphs under a single lock and key write.
+    package func takeLayout(hash: Int, key: [UInt8], width: CGFloat, greedy: Bool,
+                            wantGlyphs: Bool, fixedOrigin: Bool) -> (lines: LineGeometry?, glyphs: MeasuredGlyphs?) {
+        let offer = TextAnswerKey.offer(width: width)
+        lock.lock(); defer { lock.unlock() }
+        guard let e = find(hash, key) else { return (nil, nil) }
+        var lines: LineGeometry?
+        var exactIdx: Int?
+        for i in e.offers.indices where e.offers[i].bits == offer {
+            exactIdx = i
+            lines = e.offers[i].lines
+            break
+        }
+        if lines == nil, greedy {
+            if let hit = e.offers.first(where: { $0.lines != nil && Self.offerMatchesGreedy($0, width: width) }) {
+                lines = hit.lines
+            }
+        }
+        var glyphs: MeasuredGlyphs?
+        if wantGlyphs {
+            let idx: Int?
+            if let exact = exactIdx, e.offers[exact].glyphs != nil {
+                idx = exact
+            } else {
+                idx = e.offers.firstIndex(where: { ($0.glyphs.map { fixedOrigin || $0.fixedOrigin } ?? false) && Self.offerMatchesGreedy($0, width: width) })
+            }
+            if let i = idx, let g = e.offers[i].glyphs {
+                if e.glyphBytes == g.bytes { unlinkGlyphs(e) }
+                e.offers[i].glyphs = nil
+                e.glyphBytes -= g.bytes; glyphBytes -= g.bytes
+                e.bytes -= g.bytes; stats.bytes -= g.bytes
+                glyphs = g
+            }
+        }
+        if lines != nil || glyphs != nil { touch(e) }
+        return (lines, glyphs)
     }
     package func discardGlyphs() {
         lock.lock(); defer { lock.unlock() }
@@ -362,4 +422,22 @@ package final class TextAnswers: @unchecked Sendable {
         stats = Stats()
     }
     deinit { dropGlyphs(); while let e = oldest { unlink(e); e.chained = nil } }
+}
+
+extension TextEngine {
+    /// Combined lookup of measured line breaks and optional glyphs in one `TextAnswerKey` write
+    /// and one `TextAnswers` lock, avoiding `residency.identity(spec)` when `answers` hits.
+    package func measuredLayout(_ spec: Spec, width: CGFloat, wantGlyphs: Bool = true) -> (lines: LineGeometry?, glyphs: MeasuredGlyphs?) {
+        if let answers {
+            let hash = TextAnswerKey.write(spec, into: &answerKey)
+            let greedy = !spec.balance && spec.lineClamp == 0 && spec.align != 3 && !spec.ellipsis
+            let canGlyphs = wantGlyphs && spec.reusesMeasuredGlyphs
+            let fixedOrigin = !spec.balance && spec.align == 0 && spec.direction == 0 && !spec.natural
+            let hit = answers.takeLayout(hash: hash, key: answerKey, width: width, greedy: greedy,
+                                         wantGlyphs: canGlyphs, fixedOrigin: fixedOrigin)
+            if hit.lines != nil { return hit }
+            return (measuredBreaks(spec, width: width), hit.glyphs)
+        }
+        return (measuredBreaks(spec, width: width), nil)
+    }
 }

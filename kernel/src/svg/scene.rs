@@ -125,6 +125,10 @@ pub struct Item {
     pub isolate: bool,
     /// A `use`: what it draws is an instance, and hits it as the `use`.
     pub instance: bool,
+    /// Computed `cursor` when this container or `text` element hits on its
+    /// own bounding box (`pointer-events: bounding-box`, SVG 2 §15.5): for a
+    /// `text`, the union of its character cells, gaps between runs included.
+    pub bounding_box_cursor: Option<crate::generated::Cursor>,
     /// What it draws.
     pub kind: Kind,
 }
@@ -248,6 +252,8 @@ pub struct Shape {
     /// `pointer-events`, with what it reads: whether the shape is visible
     /// and which of its paints are set (LLP 1055.000 D17).
     pub pointer_events: crate::generated::PointerEvents,
+    /// Computed `cursor` in this instance (LLP 1055.000 D17).
+    pub cursor: crate::generated::Cursor,
     /// `visibility: visible`.
     pub visible: bool,
     /// Whether `fill` and `stroke` are other than `none`.
@@ -598,6 +604,10 @@ impl<'k> Resolver<'k, '_> {
                 return None;
             }
         }
+        let bounding_box_cursor =
+            (matches!(kind, Kind::Group(_) | Kind::Viewport { .. } | Kind::Text(_))
+                && style.pointer_events == crate::generated::PointerEvents::BoundingBox)
+                .then_some(style.cursor);
         Some(Item {
             id: node.id,
             uid: self.uid(node.id),
@@ -607,6 +617,7 @@ impl<'k> Resolver<'k, '_> {
             blend: style.mix_blend_mode as u8,
             isolate: style.isolation == crate::generated::Isolation::Isolate,
             instance: node.node_type == NodeType::SvgUse,
+            bounding_box_cursor,
             key,
             opacity,
             transform,
@@ -988,6 +999,7 @@ impl<'k> Resolver<'k, '_> {
             non_scaling: style.vector_effect == VectorEffect::NonScalingStroke,
             order: style.paint_order.0,
             pointer_events: style.pointer_events,
+            cursor: style.cursor,
             visible: !hidden,
             painted: (
                 !matches!(style.fill, Paint::None),

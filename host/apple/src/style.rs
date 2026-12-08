@@ -17,6 +17,7 @@
 //! what the author left unsaid, and an inherited value is never in it.
 
 use crate::gradient::gradient_json;
+use exact_kernel::position_try::area::resolve as resolve_position_area;
 use exact_kernel::style::ColorValue;
 use exact_kernel::{
     Dimension, Env, NodeRef, NodeType, Overflow, PositionArea, PropId, PropValue, RowValue,
@@ -35,6 +36,19 @@ mod kept;
 #[cfg(test)]
 mod negative_rows;
 use kept::kept_geometry;
+
+/// `thickness` with a percentage resolved to points against `font_size`, the
+/// decorating box's own (CSS Text Decoration 4 §2.4); any other unchanged.
+pub(crate) fn thickness_of_font(
+    thickness: exact_kernel::style::TextDecorationThickness,
+    font_size: f32,
+) -> exact_kernel::style::TextDecorationThickness {
+    use exact_kernel::style::TextDecorationThickness::{Length, Percent};
+    match thickness {
+        Percent(p) => Length(font_size * p / 100.0),
+        other => other,
+    }
+}
 
 /// A row this host does not lower (and why).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +234,14 @@ fn style_json_rows_into(
                 });
                 false
             }
-            // Layout only (LLP 1053 G1): the kernel sizes the box.
+            // Layout only (LLP 1053 G1): the kernel sizes the box, except
+            // projected bar badge boxes whose host reads their aspect ratio.
+            RowValue::AspectRatio(v) if keep.has(id) => v.preferred().is_some_and(|ratio| {
+                out.push('[');
+                push_num(out, ratio);
+                out.push_str(if v.content_box() { ",1]" } else { ",0]" });
+                true
+            }),
             RowValue::AspectRatio(_) => false,
             // The host claims the window's guide at it (LLP 1123 D16)
             RowValue::AspectFit(v) => {
@@ -506,10 +527,32 @@ fn style_json_rows_into(
             | RowValue::TimelineScope(_)
             | RowValue::TimelineName(_)
             | RowValue::ViewTimelineInset(_) => false,
+            // @ref LLP 1055.000 D5 — a box's `transform` list as its matrix
+            // `[a, b, c, d, e, f]`, which the presenter composes after the
+            // box's `scale`. A singular one crosses as the zero matrix: the
+            // box draws nothing and takes no press (CSS Transforms 1 §6).
+            // In `f64`, as the kernel tests hits: rounding to `f32` can make
+            // an invertible matrix singular.
+            RowValue::Transform(list) if !list.0.is_empty() => {
+                let m = match list.is_singular() {
+                    true => [0.0; 6],
+                    false => list.matrix_f64(),
+                };
+                debug_assert!(m.iter().all(|v| v.is_finite()), "{m:?}");
+                out.push('[');
+                for (i, v) in m.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "{v}");
+                }
+                out.push(']');
+                true
+            }
+            RowValue::Transform(_) => false, // `none`
             // @ref LLP 1055 D4/D7 — the `svg` scene and CA specs carry these.
             RowValue::Paint(_)
             | RowValue::DashArray(_)
-            | RowValue::Transform(_)
             | RowValue::PaintOrder(_)
             | RowValue::Marker(_) => false,
             // A route's own entrance or exit (LLP 1013.001): only that it
@@ -615,17 +658,6 @@ fn style_json_rows_into(
         out.push(']');
         *first = false;
     }
-    // @ref LLP 1123 D3 — the edges whose padding clears its own inset: what
-    // a route's scroller credits where UIKit's inset is its clearance.
-    let credit = env.map_or(0, |e| exact_kernel::credited_edges(style, e));
-    if credit != 0 {
-        if !*first {
-            out.push(',');
-        }
-        out.push_str("\"inset_credit\":");
-        push_int(out, i64::from(credit));
-        *first = false;
-    }
     skipped
 }
 
@@ -666,7 +698,6 @@ fn push_dimension(out: &mut String, d: Dimension) {
             out.push('}');
         }
         Dimension::Env(..)
-        | Dimension::Region(..)
         | Dimension::Segment(..)
         | Dimension::Viewport(..)
         | Dimension::Compare(..) => {
@@ -1104,7 +1135,7 @@ pub fn style_json_presented(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, true)
+    style_json_shown(node, env, shown, true, None)
 }
 
 /// [`style_json_presented`] with `shown` an ancestor's moving `color`,
@@ -1114,7 +1145,17 @@ pub fn style_json_inherited(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, false)
+    style_json_shown(node, env, shown, false, None)
+}
+
+/// [`style_json_for`] with `press_translate` for the node's resolved `:active
+/// translate`.
+pub(crate) fn style_json_holding_press(
+    node: &NodeRef<'_>,
+    env: &Env,
+    press_translate: exact_kernel::Vec2,
+) -> (String, Vec<Skipped>) {
+    style_json_shown(node, env, &Shown::default(), true, Some(press_translate))
 }
 
 fn style_json_shown(
@@ -1122,6 +1163,7 @@ fn style_json_shown(
     env: &Env,
     shown: &Shown,
     own: bool,
+    hold_press: Option<exact_kernel::Vec2>,
 ) -> (String, Vec<Skipped>) {
     let rows = if matches!(
         node.node_type,
@@ -1170,7 +1212,8 @@ fn style_json_shown(
     if authored_text_style_weight {
         ask.set(StyleId::FontWeight);
     }
-    let mut computed = node.computed_style(ask);
+    // A reader takes `padding_left` for the left; the marks are layout's.
+    let mut computed = node.placed_style(ask);
     // The text readers need the measured size even when it is the kernel's
     // initial 16 and the cascade leaves the row unmarked.
     if rows.has(StyleId::FontSize) {
@@ -1188,14 +1231,17 @@ fn style_json_shown(
     }
     // PlaceholderColor's and BackdropColor's initial payloads are unread
     // sentinels; absence selects the platform's placeholder colour or dim,
-    // including after a clear. So for the pressed paint: a cleared row is no
-    // pressed look (LLP 1061 D7). And for the edge effect's style and hidden
-    // edges: a form the author clears (`unset`) gives its aspect back to the
-    // retired `-exact-scroll-edge-effect` until activation, so each crosses
-    // only while the kernel holds it set (LLP 1123 D14, §"What it replaces").
+    // including after a clear. So for OutlineStyle's initial `none`: absence
+    // keeps the platform's focus ring, and only an authored `none` takes it
+    // off (LLP 1104 D6). So for the pressed paint: a cleared row is no
+    // pressed look (LLP 1061 D7). And for ControlSize and the edge effect's
+    // style and hidden edges: unset rows stay absent so only authored values
+    // cross (LLP 1069.011.001 D8, LLP 1123 D14).
     static UNWRITTEN_SENTINELS: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
         StyleMask::of(StyleId::PlaceholderColor)
             .union(StyleMask::of(StyleId::BackdropColor))
+            .union(StyleMask::of(StyleId::OutlineStyle))
+            .union(StyleMask::of(StyleId::ControlSize))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectSoft))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectHard))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectHidden))
@@ -1204,6 +1250,12 @@ fn style_json_shown(
     computed.mask = computed
         .mask
         .union(computed.written.minus(*UNWRITTEN_SENTINELS));
+    // An SVG child element's `transform` belongs to its SVG scene (LLP 1055 D4),
+    // while an outer `svg` viewport transforms its box like any other element.
+    if node.node_type.is_svg_element() {
+        computed.mask.clear(StyleId::Transform);
+        computed.written.clear(StyleId::Transform);
+    }
     computed.mask.set(StyleId::TextColor);
     // `normal` is the surrounding scheme, which a view has when it is sent
     // none: a hosted readout's, the bar's (LLP 1141.004 D3).
@@ -1211,6 +1263,10 @@ fn style_json_shown(
         computed.mask.clear(StyleId::ColorScheme);
     }
     paint_over(&mut computed, shown);
+    if let Some(pt) = hold_press {
+        debug_assert!(computed.mask.has(StyleId::PressTranslate));
+        computed.press_translate = pt;
+    }
     if own && shown.get(Property::Color).is_some() && says_moving_color(node) {
         computed.written.set(StyleId::TextColor);
     }
@@ -1248,6 +1304,10 @@ fn style_json_shown(
             computed.mask.set(id);
         }
     }
+    // A box sends no `font_size`: its percentage thickness crosses resolved.
+    let font_size = node.computed_row(StyleId::FontSize, |s| s.font_size);
+    computed.rare.text_decoration_thickness =
+        thickness_of_font(computed.rare.text_decoration_thickness, font_size);
     // `currentcolor` (feed F1) is the presented `color`, as a side's is.
     let current = computed.text_color;
     computed.background_color = Some(computed.background_color.unwrap_or(current));
@@ -1272,6 +1332,7 @@ fn style_json_shown(
         first = false;
     }
     crate::looks::push_looks(&mut json, &mut first, node, env, current);
+    crate::press::push_timing(&mut json, &mut first, node);
     let (x, y) = effective_overflow(node);
     if x != Overflow::Visible || y != Overflow::Visible {
         let name = |o: Overflow| match o {
@@ -1291,6 +1352,20 @@ fn style_json_shown(
         json.push('"');
         first = false;
     }
+    let authored_position_area = computed.position_area;
+    let resolved_position_area =
+        resolve_position_area(authored_position_area, node.document_direction());
+    if resolved_position_area != authored_position_area && computed.mask.has(StyleId::PositionArea)
+    {
+        if !first {
+            json.push(',');
+        }
+        json.push_str("\"position_area_authored\":\"");
+        json.push_str(authored_position_area.name());
+        json.push('"');
+        first = false;
+    }
+    computed.position_area = resolved_position_area;
     let resolved = computed.env_resolved(env);
     let skipped = style_json_rows_into(
         &mut json,

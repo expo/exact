@@ -3,31 +3,33 @@
 //! its laid-out border box, its layout, its children and what reads its geometry staying where they are. A scroller's
 //! claim is its reach, which grows its scrollport and the frame that takes its hits while its decoration keeps its box,
 //! and D14's content insets, which widen its scroll range; CSS `scrollTop` and `scrollLeft` stay the offsets the
-//! presenter keeps. Tests set them; activation (stage 5) sets them from the kernel's `Kernel::box_reach` and
-//! `Kernel::scroll_terms` after each layout.
+//! presenter keeps. `Presenter::sync_reach` sets them from the kernel's `Kernel::box_reach` and
+//! `Kernel::all_scroll_terms` after each layout.
 use exact_kernel::{Kernel, NodeKey, ViewId};
 use std::collections::HashMap;
 
-/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box and its content insets, each
-/// top right bottom left in points. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
+/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box, its
+/// content insets (each top right bottom left in points), and its D14 `pinned_depth` for focus
+/// reveals. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScrollClaim {
     pub(crate) reach: [f32; 4],
     pub(crate) insets: [f32; 4],
+    pub(crate) pinned_depth: f32,
 }
 
 impl ScrollClaim {
-    /// How far the scroller's content is moved at CSS offset `(left, top)`: the offset, plus the reach on the leading
-    /// edge, which moves the scrollport's origin out, less the content inset there, which moves the content's start in.
+    /// How far the scroller's content is moved at CSS offset `(left, top)`: the offset plus the net leading
+    /// displacement `(reach - inset)`, matching the reader's `offset + claim`.
     pub(crate) fn displacement(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let ([top, _, _, left], [inset_top, _, _, inset_left]) = (self.reach, self.insets);
-        (x + left - inset_left, y + top - inset_top)
+        (x + (left - inset_left), y + (top - inset_top))
     }
 
     /// The CSS offset whose displacement is `(x, y)`.
     pub(crate) fn offset(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let ([top, _, _, left], [inset_top, _, _, inset_left]) = (self.reach, self.insets);
-        (x - left + inset_left, y - top + inset_top)
+        (x - (left - inset_left), y - (top - inset_top))
     }
 
     /// How much longer the range is on each axis, x then y: the insets on its two edges less the reach there.
@@ -92,7 +94,18 @@ impl SafeArea {
         key: NodeKey,
         reach: Option<[f32; 4]>,
     ) -> bool {
+        let before = self.reach.len();
         self.reach.retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.reach.len() != before;
+        let changed = self.set_reach_live(key, reach);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_reach`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_reach_live(&mut self, key: NodeKey, reach: Option<[f32; 4]>) -> bool {
         let reach =
             reach.filter(|r| *r != [0.0; 4] && r.iter().all(|v| v.is_finite() && *v >= 0.0));
         let changed = match reach {
@@ -117,8 +130,19 @@ impl SafeArea {
         key: NodeKey,
         extension: Option<[f32; 4]>,
     ) -> bool {
+        let before = self.extension.len();
         self.extension
             .retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.extension.len() != before;
+        let changed = self.set_extension_live(key, extension);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_extension`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_extension_live(&mut self, key: NodeKey, extension: Option<[f32; 4]>) -> bool {
         let extension =
             extension.filter(|e| *e != [0.0; 4] && e.iter().all(|v| v.is_finite() && *v >= 0.0));
         let changed = match extension {
@@ -147,10 +171,31 @@ impl SafeArea {
         key: NodeKey,
         claim: Option<ScrollClaim>,
     ) -> bool {
+        let before = self.scrollers.len();
         self.scrollers
             .retain(|k, _| kernel.node_by_key(*k).is_some());
-        let finite = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).all(|v| v.is_finite());
-        let moves = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).any(|v| *v != 0.0);
+        let dropped = self.scrollers.len() != before;
+        let changed = self.set_scroll_claim_live(key, claim);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_scroll_claim`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_scroll_claim_live(
+        &mut self,
+        key: NodeKey,
+        claim: Option<ScrollClaim>,
+    ) -> bool {
+        let finite = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).all(|v| v.is_finite())
+                && c.pinned_depth.is_finite()
+                && c.pinned_depth >= 0.0
+        };
+        let moves = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).any(|v| *v != 0.0) || c.pinned_depth > 0.0
+        };
         let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0) && moves(c));
         let changed = match claim {
             Some(c) => self.scrollers.insert(key, c) != Some(c),
@@ -158,6 +203,44 @@ impl SafeArea {
         };
         self.generation += u64::from(changed);
         changed
+    }
+
+    /// Keys currently holding a non-zero box reach, colour-only extension, or scroll claim.
+    pub(crate) fn reach_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.reach.keys().copied()
+    }
+
+    pub(crate) fn extension_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.extension.keys().copied()
+    }
+
+    pub(crate) fn scroll_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.scrollers.keys().copied()
+    }
+
+    pub(crate) fn has_reach(&self) -> bool {
+        !self.reach.is_empty()
+    }
+
+    pub(crate) fn has_extension(&self) -> bool {
+        !self.extension.is_empty()
+    }
+
+    pub(crate) fn has_scrollers(&self) -> bool {
+        !self.scrollers.is_empty()
+    }
+
+    /// Drop entries whose nodes are no longer live; whether any were dropped.
+    pub(crate) fn prune_dead(&mut self, kernel: &Kernel) -> bool {
+        let before = self.reach.len() + self.extension.len() + self.scrollers.len();
+        self.reach.retain(|k, _| kernel.node_by_key(*k).is_some());
+        self.extension
+            .retain(|k, _| kernel.node_by_key(*k).is_some());
+        self.scrollers
+            .retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.reach.len() + self.extension.len() + self.scrollers.len() != before;
+        self.generation += u64::from(dropped);
+        dropped
     }
 
     /// Drop the reach and the claims of the views `renewed`, which a commit made new (LLP 1078).
@@ -174,8 +257,13 @@ impl SafeArea {
         }
     }
 
-    /// What a still frame keys this on.
-    #[cfg(any(target_os = "android", test))]
+    /// Record that a layout restyled one or more boxes in place (`LayoutReceipt::restyled`), so
+    /// a still frame painted before it is no longer reused without repainting.
+    pub(crate) fn note_restyled(&mut self) {
+        self.generation += 1;
+    }
+
+    /// What a still frame and scroll-metrics sync key this on.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }

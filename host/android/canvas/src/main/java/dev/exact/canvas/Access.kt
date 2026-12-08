@@ -21,7 +21,7 @@ import android.widget.FrameLayout
  * itself, so the view that holds it answers through an [AccessibilityNodeProvider] whose virtual nodes are exact2's
  * own statement of the tree ([Native.access], `host/painted/src/presenter/access.rs`): for each node its identity,
  * what it stands under, what it is, its state, its box, its range, its place in a set and in a table, and its name,
- * value and description, in the order a person reads.
+ * value, description and test id, in the order a person reads.
  *
  * One [Access] answers for one view. The page's is the reader's root ([Root]), which holds the page's view, the
  * bars over it and the text fields under it: its nodes are the top app bar's, then the page's, then the navigation
@@ -62,7 +62,7 @@ internal class Access(private val host: View) {
         /** Where a table's row or cell stands, from 1, and what it covers; a table's rows and columns in [rows] and
          * [columns]. 0: none. */
         val row: Int, val rows: Int, val column: Int, val columns: Int,
-        val name: String, val value: String, val hint: String,
+        val name: String, val value: String, val hint: String, val testId: String,
         val targets: List<Pair<Int, String>>,
     ) {
         val children = ArrayList<Int>(0)
@@ -106,7 +106,7 @@ internal class Access(private val host: View) {
                 nodes.add(Node(
                     w[i], w[i + 1], w[i + 2], w[i + 3], w[i + 4], w[i + 5], w[i + 6], w[i + 7], w[i + 8],
                     float(i + 9), float(i + 10), float(i + 11), w[i + 12], w[i + 13],
-                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(),
+                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(), string(),
                     List(w[at++]) { w[at++] to string() },
                 ))
             }
@@ -124,6 +124,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.hintText = node.name
+            applyId(info, host, node.testId)
         }
 
         /** A media controller's own node: its parent is the node it stands under, and the author's label, where
@@ -132,6 +133,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.contentDescription = node.name
+            applyId(info, host, node.testId)
         }
     }
 
@@ -233,6 +235,11 @@ internal class Access(private val host: View) {
                 if (what and TEXT_CHANGED != 0) types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
                 if (what and STATE != 0 && Build.VERSION.SDK_INT >= 30) types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
                 if (changed(source, types) && what and TEXT_CHANGED != 0) read.add(source)
+            }
+            if (what and TEST_ID != 0) {
+                val view = n?.let(::real)
+                if (view != null) invalidate(id, view)
+                else if (what and (SUBTREE or TEXT_CHANGED or STATE) == 0) changed(source, AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED)
             }
             if (what and STATE != 0 && n != null && was != null && n.has(SELECTED) && !was.has(SELECTED)) send(id, AccessibilityEvent.TYPE_VIEW_SELECTED)
             if (what and SCROLLED != 0 && n != null) {
@@ -359,6 +366,7 @@ internal class Access(private val host: View) {
         val info = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(host, n.id) else Legacy.node(host, n.id)
         info.packageName = host.context.packageName
         info.className = kind(n)
+        applyId(info, host, n.testId)
         if (n.parent == 0 || n.parent !in nodes) info.setParent(host) else info.setParent(host, n.parent)
         host.getLocationOnScreen(at)
         box.set(at[0] + n.x, at[1] + n.y, at[0] + n.x + n.w, at[1] + n.y + n.h)
@@ -546,7 +554,11 @@ internal class Access(private val host: View) {
             .put("role", role).put("name", name)
         if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", value)
         info.tooltipText?.let { e.put("description", it.toString()) }
-        return e.put("states", states).put("interactive", info.isClickable || info.isCheckable || field || AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions || AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions)
+        // A range steps by Android's scroll actions, as a SeekBar does. A scroller has the same actions and is a
+        // container, which needs no name, as on the web.
+        val steps = info.rangeInfo != null && (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions
+            || AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions || android.R.id.accessibilityActionSetProgress in actions)
+        return e.put("states", states).put("interactive", info.isClickable || info.isCheckable || field || steps)
             .put("frame", org.json.JSONObject().put("x", points(box.left - at[0], density)).put("y", points(box.top - at[1], density))
                 .put("w", points(box.width(), density)).put("h", points(box.height(), density)).put("source", "accessibility"))
             .put("native", native)
@@ -683,6 +695,18 @@ internal class Access(private val host: View) {
     /** Whether a service may drag [n]: it drags, on API 32 and later, where Android has the drag's actions. */
     private fun drags(n: Node) = n.has(DRAG) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2
 
+    /** Evict a self-reporting hosted view's cached [AccessibilityNodeInfo] when its `testId` changes. */
+    private fun invalidate(id: Int, view: View): Boolean {
+        if (!manager.isEnabled) return false
+        val parent = view.parent ?: return false
+        val e = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        else Legacy.event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        view.onInitializeAccessibilityEvent(e)
+        e.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+        if (log) say("event ${AccessibilityEvent.eventTypeToString(e.eventType)} from ${named(id)}")
+        return parent.requestSendAccessibilityEvent(view, e)
+    }
+
     /** An event from node [id], or from the view itself: whether its window took it. */
     private fun send(id: Int, type: Int, fill: ((AccessibilityEvent) -> Unit)? = null): Boolean {
         if (!manager.isEnabled) return false
@@ -770,6 +794,7 @@ internal class Access(private val host: View) {
         private const val STATE = 1 shl 2
         private const val SCROLLED = 1 shl 3
         private const val LIVE = 1 shl 4
+        private const val TEST_ID = 1 shl 5
 
         /** What a service asks of a node (`presenter::access::act`). */
         private const val PRESS = 1
@@ -778,6 +803,29 @@ internal class Access(private val host: View) {
         private const val BACK = 4
         private const val SET = 5
         private const val DRAG_START = 6
+
+        private val probe = View.AccessibilityDelegate()
+
+        // Native View emits package:id/name (AccessibilityNodeInfo.setViewIdResourceName), matched by UI Automator By.res(pkg, id) and Maestro id:; probe FLAG_REPORT_VIEW_IDS via Delegate.
+        private fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
+            if (testId.isEmpty() || !host.isAttachedToWindow) return
+            val content = host.rootView.findViewById<View>(android.R.id.content)
+            val view = content ?: host
+            val probed = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(view) else Legacy.node(view)
+            val saved = view.id
+            if (content == null) view.id = android.R.id.accessibilityActionShowOnScreen
+            try {
+                probe.onInitializeAccessibilityNodeInfo(view, probed)
+                if (probed.viewIdResourceName != null) {
+                    val pkg = host.context.packageName
+                    check(pkg.isNotEmpty()) { "accessibility host context has no package name" }
+                    info.viewIdResourceName = "$pkg:id/$testId"
+                }
+            } finally {
+                if (content == null) view.id = saved
+                if (Build.VERSION.SDK_INT < 34) @Suppress("DEPRECATION") probed.recycle()
+            }
+        }
 
         /** The class TalkBack knows a role by. A heading, a link and a tab are said by the node, not by a class. */
         fun kind(n: Node): String = when (n.role) {
@@ -849,5 +897,181 @@ internal class Root(context: Context) : FrameLayout(context) {
 
     override fun onDragEvent(event: android.view.DragEvent): Boolean = drags.heard(event)
 
-    override fun dispatchHoverEvent(event: MotionEvent): Boolean = (accessible && access.hover(event)) || super.dispatchHoverEvent(event)
+    /** While TalkBack explores, a finger over a node it reads is TalkBack's alone ([Access.hover]). A mouse or a pen is
+     * the page's too: exact2 and the views under it hover there ([Hover]), as a hand-built view does under a mouse
+     * while it tells the service what is under it. The service is told last, so it hears the node under the pointer
+     * entered after the root's own hover, and ends on the node. */
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        val finger = Hover.pointer(event) == Hover.NONE
+        if (finger) return (accessible && access.hover(event)) || super.dispatchHoverEvent(event)
+        val handled = super.dispatchHoverEvent(event)
+        return (accessible && access.hover(event)) || handled
+    }
+}
+
+/** One visible view hosted in [Natives] (`kind`: 1 WebView, 2 NativeView, 5 Hatch) for `tree --ax` coverage. */
+internal data class HostedAx(val id: Int, val kind: Int, val wanted: String, val module: String?)
+
+/** Whether [view] or any visible descendant/virtual node can be exposed to accessibility services. */
+internal fun viewExposedForAx(view: View): Boolean {
+    var anc: View? = view
+    var hops = 0
+    while (anc != null && hops++ < 256) {
+        if (anc.visibility != View.VISIBLE
+            || anc.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        ) return false
+        anc = anc.parent as? View
+    }
+    if (anc != null) return true
+    fun exposedSelf(v: View): Boolean = v.isImportantForAccessibility
+        || v.accessibilityNodeProvider != null
+        || v is android.webkit.WebView
+    if (exposedSelf(view)) return true
+    val root = view as? android.view.ViewGroup ?: return false
+    val groups = ArrayDeque<android.view.ViewGroup>()
+    val indices = ArrayDeque<Int>()
+    groups.addLast(root)
+    indices.addLast(0)
+    var visited = 0
+    while (groups.isNotEmpty()) {
+        val group = groups.last()
+        val index = indices.removeLast()
+        if (index >= group.childCount) {
+            groups.removeLast()
+            continue
+        }
+        indices.addLast(index + 1)
+        if (++visited > 1024) return true
+        val cur = group.getChildAt(index) ?: continue
+        if (cur.visibility != View.VISIBLE
+            || cur.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        ) continue
+        if (exposedSelf(cur)) return true
+        if (cur is android.view.ViewGroup && cur.childCount > 0) {
+            if (groups.size >= 256) return true
+            groups.addLast(cur)
+            indices.addLast(0)
+        }
+    }
+    return false
+}
+
+/** Lineage of a selected target view for scoping hosted exclusions in [axReply] before the 8-entry cap. */
+internal data class AxTargetScope(val lineage: Set<Int>, val known: Set<Int>)
+
+/** Resolve [targetId]'s ancestors and descendants in `{"op":"tree"}`; null when absent, empty `known` to fail closed. */
+internal fun axTargetScope(tree: org.json.JSONObject, targetId: Int): AxTargetScope? {
+    val nodes = tree.optJSONArray("nodes") ?: return null
+    val count = nodes.length()
+    val parentById = HashMap<Int, Int?>(count * 2)
+    val childrenById = HashMap<Int, ArrayList<Int>>(count)
+    for (i in 0 until count) {
+        val n = nodes.optJSONObject(i) ?: continue
+        if (!n.has("id") || n.isNull("id")) continue
+        val id = n.optInt("id")
+        val parent = if (!n.has("parent") || n.isNull("parent")) null else n.optInt("parent")
+        parentById[id] = parent
+        if (parent != null) childrenById.getOrPut(parent) { ArrayList() }.add(id)
+    }
+    for (i in 0 until count) {
+        val n = nodes.optJSONObject(i) ?: continue
+        val kids = n.optJSONArray("children") ?: continue
+        val id = n.optInt("id")
+        val list = childrenById.getOrPut(id) { ArrayList(kids.length()) }
+        for (k in 0 until kids.length()) if (!kids.isNull(k)) list.add(kids.optInt(k))
+    }
+    if (targetId !in parentById) return null
+    val lineage = HashSet<Int>()
+    var cur: Int? = targetId
+    var hops = 0
+    while (cur != null) {
+        if (hops++ > count || !lineage.add(cur)) return AxTargetScope(emptySet(), emptySet())
+        if (cur !in parentById) return AxTargetScope(emptySet(), emptySet())
+        cur = parentById[cur]
+    }
+    val queue = ArrayDeque<Int>()
+    queue.addLast(targetId)
+    while (queue.isNotEmpty()) {
+        val id = queue.removeFirst()
+        val kids = childrenById[id] ?: continue
+        for (child in kids) {
+            if (lineage.add(child)) queue.addLast(child)
+        }
+    }
+    return AxTargetScope(lineage, parentById.keys)
+}
+
+private const val AX_FIELD = 200
+private const val AX_EXCLUDED = 8
+
+/** Build the reader's `tree --ax` reply, naming any visible hosted views omitted by [Access.ax] on the page window. */
+internal fun axReply(
+    access: Access,
+    limit: Int,
+    surface: Boolean,
+    hosted: List<HostedAx> = emptyList(),
+    hatchWord: (Int) -> String? = { null },
+    platform: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+    scope: AxTargetScope? = null,
+): org.json.JSONObject {
+    val elements = org.json.JSONArray()
+    val more = access.ax(elements, limit)
+    var fields = 0
+    fun cut(value: String): String {
+        if (value.length <= AX_FIELD) return value
+        fields++
+        return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
+    }
+    val excluded = org.json.JSONArray()
+    var excludedMore = 0
+    if (!surface) {
+        // Scope to the selected target (when named) before applying the 8-entry cap, and list `root` before `frame`.
+        val omitted = hosted
+            .filter { it.kind == 1 || it.kind == 2 || it.kind == 5 }
+            .filter { scope == null || it.id in scope.lineage || it.id !in scope.known }
+            .sortedWith(compareBy({ if (it.kind == 1) 1 else 0 }, { it.id }))
+        for (h in omitted) {
+            if (excluded.length() >= AX_EXCLUDED) {
+                excludedMore++
+                continue
+            }
+            val entry = when (h.kind) {
+                1 -> {
+                    val src = try { org.json.JSONObject(h.wanted.ifEmpty { "{}" }).text("src").trim() } catch (_: Exception) { "" }
+                    org.json.JSONObject()
+                        .put("frame", cut(src.ifEmpty { "iframe#${h.id}" }))
+                        .put("reason", "hosted WebView is not read by tree --ax")
+                }
+                2 -> {
+                    val mod = h.module?.trim().orEmpty()
+                    org.json.JSONObject()
+                        .put("root", cut(if (mod.isNotEmpty()) "native-view:$mod" else "native-view#${h.id}"))
+                        .put("reason", "hosted native view is not read by tree --ax")
+                }
+                else -> {
+                    val word = hatchWord(h.id)?.trim().orEmpty()
+                    org.json.JSONObject()
+                        .put("root", cut(if (word.isNotEmpty()) "hatch:$word" else "hatch#${h.id}"))
+                        .put("reason", "hosted hatch view is not read by tree --ax")
+                }
+            }
+            excluded.put(entry.put("id", h.id))
+        }
+    }
+    val coverage = org.json.JSONObject()
+        .put("roots", org.json.JSONArray(listOf(if (surface) "surface window" else "window")))
+        .put("complete", more == 0 && excluded.length() == 0 && excludedMore == 0)
+        .put("visited", elements.length() + more)
+    if (excluded.length() > 0) coverage.put("excluded", excluded)
+    if (excludedMore > 0) coverage.put("excludedMore", excludedMore)
+    val ax = org.json.JSONObject().put("source", "android")
+        .put("platform", platform).put("order", "tree")
+        .put("observes", org.json.JSONArray(listOf("checked", "disabled", "expanded")))
+        .put("coverage", coverage)
+        .put("modal", org.json.JSONObject().put("present", surface).also { if (surface) it.put("by", "window") })
+        .put("elements", elements)
+    if (more > 0 || fields > 0) {
+        ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", fields))
+    }
+    return ax
 }

@@ -192,6 +192,8 @@ pub mod change {
     pub const SCROLLED: i32 = 1 << 3;
     /// A live region changed, or an alert appeared: it is spoken.
     pub const LIVE: i32 = 1 << 4;
+    /// Its `testId` changed: invalidates cached accessibility nodes without speech.
+    pub const TEST_ID: i32 = 1 << 5;
 }
 
 /// What a service asks of a node ([`Presenter::access_act`]).
@@ -255,6 +257,8 @@ pub struct Node {
     pub value: String,
     /// Its description (`aria-description`, `aria-describedby`).
     pub hint: String,
+    /// Its `testId` (`PropId::TestId`): empty when unset.
+    pub test_id: String,
     /// The authored owner, including when a grouped row lends its click to a switch.
     pub action_owner: ViewId,
     /// Actions on other elements, in authored order, with their accessible names.
@@ -290,6 +294,7 @@ struct Key {
     scroll: Vec<(ViewId, i32, i32)>,
     page: (i32, i32),
     surface: Option<(u32, u32)>,
+    alerts: Vec<u32>,
     bars: u32,
     frame: [i32; 4],
     menu: Option<(ViewId, u32)>,
@@ -340,7 +345,7 @@ pub fn identity(kernel: &Kernel, view: ViewId) -> i32 {
     (view & 0x3fff_ffff) as i32
 }
 
-fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {
+pub(in crate::presenter) fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {
     let (x0, y0) = (a.0.max(b.0), a.1.max(b.1));
     let (x1, y1) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
     (x1 - x0 > 0.5 && y1 - y0 > 0.5).then_some((x0, y0, x1 - x0, y1 - y0))
@@ -349,6 +354,10 @@ fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {
 fn number(text: Option<&str>) -> Option<f32> {
     text.and_then(|t| t.trim().parse::<f32>().ok())
         .filter(|n| n.is_finite())
+}
+
+pub(super) fn access_test_id(n: &NodeRef<'_>) -> String {
+    n.props.str(PropId::TestId).unwrap_or_default().into()
 }
 
 /// What the walk carries down the tree.
@@ -393,6 +402,7 @@ struct BarNodeInfo {
     id: i32,
     disabled: bool,
     hint: String,
+    test_id: String,
     actions: Vec<(ViewId, String)>,
 }
 
@@ -466,6 +476,7 @@ impl<D: DataSource> Presenter<D> {
             name,
             value,
             hint: self.access_hint(node),
+            test_id: access_test_id(node),
             action_owner: node.id,
             actions: self.access_actions(node),
         });
@@ -623,6 +634,7 @@ impl<D: DataSource> Presenter<D> {
                 identity(kernel, view)
             },
             disabled,
+            test_id: node.as_ref().map(access_test_id).unwrap_or_default(),
             actions: node
                 .as_ref()
                 .map(|n| self.access_actions(n))
@@ -634,7 +646,7 @@ impl<D: DataSource> Presenter<D> {
     fn access_top_bar(
         &self,
         b: &mut Build,
-        plan: &bars::Top,
+        (plan, sheet): (&bars::Top, bool),
         frame: [f32; 4],
         targets: &[bars::Target],
         texts: &[(ViewId, Rect4)],
@@ -644,7 +656,17 @@ impl<D: DataSource> Presenter<D> {
         let enabled = |on: bool| if on { flag::CLICK } else { flag::DISABLED };
         if let Some(up) = target(bars::What::Up).filter(|_| plan.up) {
             let place = (up.rect, frame);
-            self.access_bar_node(b, 0, 0, role::UP, flag::CLICK, String::new(), place);
+            let own = self.access_bar_node(b, 0, 0, role::UP, flag::CLICK, String::new(), place);
+            if let Some(id) = self
+                .bar_back_controls(plan.route, sheet)
+                .filter_map(|v| self.host.kernel().node(v))
+                .map(|n| access_test_id(&n))
+                .find(|id| !id.is_empty())
+            {
+                let emitted = b.out.last_mut().unwrap();
+                debug_assert_eq!(emitted.id, own);
+                emitted.test_id = id;
+            }
         }
         let button = |this: &Self, b: &mut Build, item: &bars::Button| {
             if let Some(t) = target(bars::What::Item(item.node)) {
@@ -703,7 +725,7 @@ impl<D: DataSource> Presenter<D> {
         // its nodes here, else title the sheet pane by its first heading.
         if let Some((route, _)) = self.top_sheet() {
             if let Some((plan, frame, targets, texts, opacity)) = self.sheet_bar_access() {
-                self.access_top_bar(b, &plan, frame, &targets, &texts, opacity);
+                self.access_top_bar(b, (&plan, true), frame, &targets, &texts, opacity);
                 return (identity(self.host.kernel(), route), plan.title);
             }
             let kernel = self.host.kernel();
@@ -728,7 +750,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let (frame, targets, texts) = (bar.frame, bar.targets.to_vec(), bar.texts);
         let opacity = self.current_top_title_opacity();
-        self.access_top_bar(b, &plan, frame, &targets, &texts, opacity);
+        self.access_top_bar(b, (&plan, false), frame, &targets, &texts, opacity);
         (identity(self.host.kernel(), plan.route), plan.title)
     }
 
@@ -870,6 +892,7 @@ impl<D: DataSource> Presenter<D> {
                 .collect(),
             page: (ten(self.page.0), ten(self.page.1)),
             surface,
+            alerts: self.alerts.iter().map(|a| a.serial).collect(),
             bars,
             frame: self.chrome().frame.map(ten),
             menu: (self.menu).map(|id| (id, self.menu_scroll.to_bits())),
@@ -892,9 +915,30 @@ impl<D: DataSource> Presenter<D> {
             limits: self.collection_scroll_limits(),
             top: Vec::new(),
         };
-        // A select list can be in front of a painted modal box.
-        if self.shape_surface_open() {
+        if self.surface_tree() {
             let serial = self.access_surface(&mut b);
+            if self.boxes_join_surface_tree() {
+                let alerts = self.surface_access_alerts();
+                if !alerts.is_empty() {
+                    let origin = self.access_origin();
+                    b.origin = (frame[0] - origin.0, frame[1] - origin.1);
+                    let all_alerts = self.alert_roots();
+                    let scope = Scope {
+                        parent: 0,
+                        hash: None,
+                        shift: (0., 0.),
+                        clip: (0., 0., self.viewport.0, self.viewport.1),
+                        inside: false,
+                        disabled: false,
+                        live: 0,
+                    };
+                    for top in alerts {
+                        b.top = all_alerts.iter().copied().filter(|&id| id != top).collect();
+                        self.access_walk(&mut b, top, scope);
+                    }
+                    self.access_sets(&mut b.out);
+                }
+            }
             return (b.out, serial, (0, String::new()));
         }
         // A modal box is the whole tree; under a popover the page is live.
@@ -914,6 +958,7 @@ impl<D: DataSource> Presenter<D> {
                 },
             );
             self.access_menu(&mut b);
+            self.access_manual_select(&mut b);
             self.access_sets(&mut b.out);
             return (b.out, 0, (0, String::new()));
         }
@@ -946,6 +991,7 @@ impl<D: DataSource> Presenter<D> {
                 name: String::new(),
                 value: String::new(),
                 hint: String::new(),
+                test_id: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });
@@ -963,6 +1009,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.access_bottom(&mut b);
         self.access_menu(&mut b);
+        self.access_manual_select(&mut b);
         self.access_sets(&mut b.out);
         (b.out, 0, pane)
     }
@@ -1013,6 +1060,9 @@ impl<D: DataSource> Presenter<D> {
             let mut what = 0;
             if was.name != node.name || was.value != node.value || was.hint != node.hint {
                 what |= change::TEXT;
+            }
+            if was.test_id != node.test_id {
+                what |= change::TEST_ID;
             }
             if was.actions != node.actions
                 || was.flags != node.flags
@@ -1125,8 +1175,8 @@ impl<D: DataSource> Presenter<D> {
     ///   as float bits its range's least, greatest and present value (a
     ///   scroller's offset along its axis and its farthest, in points),
     ///   its place in its set and the set's size, its place in its table
-    ///   ([`Node::grid`]: four words), and three strings: its name, its
-    ///   value and its description.
+    ///   ([`Node::grid`]: four words), and four strings: its name, its
+    ///   value, its description and its `testId`.
     pub fn reader_access(&mut self, scale: f32, again: bool) -> Option<Vec<i32>> {
         let scale_bits = scale.to_bits();
         let key = self.access_key(scale_bits);
@@ -1193,7 +1243,7 @@ impl<D: DataSource> Presenter<D> {
             out.extend(node.reader_range().map(|v| v.to_bits() as i32));
             out.extend([node.set.0, node.set.1]);
             out.extend(node.grid);
-            for text in [&node.name, &node.value, &node.hint] {
+            for text in [&node.name, &node.value, &node.hint, &node.test_id] {
                 string(&mut out, text);
             }
             out.push(node.actions.len() as i32);
@@ -1219,7 +1269,8 @@ impl<D: DataSource> Presenter<D> {
 
     /// A service acts on node `id` of the tree last told ([`act`]):
     /// whether anything took it. A press is the presenter's own, at the
-    /// node's middle, as the agent's `tap` is; a held press opens the
+    /// node's middle, as the agent's `tap` is, with `detail` 0, `pointerType`
+    /// `""`, and `(0, 0)` (LLP 1021 D2); a held press opens the
     /// node's context menu, as a finger held on it does; a scroller scrolls
     /// by what it shows, less a little kept in view; a range steps, or is
     /// set to `value`, and a drawn slider or spin button steps by its
@@ -1227,6 +1278,7 @@ impl<D: DataSource> Presenter<D> {
     /// opens or closes its menu, and on one of the menu's options chooses
     /// it, as a press on its row does.
     pub fn access_act(&mut self, id: i32, action: i32, value: f32, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         let Some(node) = self.access.nodes.iter().find(|n| n.id == id).cloned() else {
             return false;
         };
@@ -1245,7 +1297,7 @@ impl<D: DataSource> Presenter<D> {
                 self.access_menu_scroll(action == act::FORWARD)
             }
             (act::CLICK, _) if node.flags & flag::CLICK != 0 && live(self) => {
-                let done = self.tap(node.view);
+                let done = self.tap_as(node.view, None, false);
                 if let Err(e) = &done {
                     self.host.log(format!("accessibility: press: {e}"));
                 }

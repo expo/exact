@@ -108,6 +108,9 @@ struct StyleRow {
     /// A parser family linked when a plan binds this row (LLP 1047 D2).
     #[serde(default)]
     capability: Option<String>,
+    /// Host-known state look admission (`"all"` for `:hover` and `:focus-visible`, `"focus-visible"` for `:focus-visible` only; LLP 1121 D8).
+    #[serde(default)]
+    look: Option<String>,
     /// What a native host does with the row other than draw it (LLP 1159.000 D2).
     #[serde(default)]
     hosts: Vec<StyleHostRow>,
@@ -1270,7 +1273,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
             Codec::ColorValue => "value.color_value(id)?".to_string(),
             Codec::KeywordColor(keyword) => format!("value.keyword_color(id, {keyword:?})?"),
             Codec::Vec2 => "value.vec2(id)?".to_string(),
-            Codec::Enum(name) if matches!(name.as_str(), "GridAutoFlow" | "JustifyItems" | "TextDecorationLine" | "ScrollSnapType" | "ScrollSnapAlign") => format!(
+            Codec::Enum(name) if matches!(name.as_str(), "GridAutoFlow" | "JustifyItems" | "TextDecorationLine" | "ScrollSnapType" | "ScrollSnapAlign" | "PositionArea") => format!(
                 "{name}::from_css(value.text(id)?).ok_or(StyleValueError::UnknownEnumValue {{ style: id }})?"
             ),
             Codec::Enum(name) => format!(
@@ -1361,6 +1364,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
     )
     .unwrap();
     writeln!(w, "}}").unwrap();
+    write_look_rows(w, schema);
     // ---- OpCode ----------------------------------------------------------
     writeln!(
         w,

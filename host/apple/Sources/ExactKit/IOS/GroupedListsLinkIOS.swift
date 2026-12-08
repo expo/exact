@@ -23,8 +23,9 @@ package protocol GroupedLists: AnyObject {
     /// Where a row a list carries is drawn in its cell when layout places
     /// it at `place` in its parent; nil for a view no list carries.
     func cellFrame(of view: NodeView, at place: GridPlace) -> CGRect?
-    /// After a batch; `changed` is the touched views and their ancestors.
-    func sync(changed: Set<UInt32>?)
+    /// After a batch; `changed` is the touched views and their ancestors, and `reshaped` is those
+    /// touched by structural, prop, style, or text ops (excluding pure frame updates).
+    func sync(changed: Set<UInt32>?, reshaped: Set<UInt32>?)
     /// The list `id`'s owner changed its frame outside a batch (`setReach`): the list's geometry follows.
     func geometryChanged(_ id: UInt32)
     /// `route` moved into or out of a split's column, where its lists' grounds are the column's: each list under it
@@ -87,17 +88,26 @@ package protocol GroupedLists: AnyObject {
     // LLP 1080.001 D3: what the inspection walk accounts for.
     func inspectionOwns(_ view: UIView) -> Bool
     func hides(_ node: NodeView) -> Bool
+    func ownsCover(_ id: UInt32) -> Bool
     func hidSection(_ node: NodeView) -> Bool
     func projects(_ view: UIView) -> Bool
     /// The authored parent of a row carried into a cell.
     func logicalParent(of view: UIView) -> UIView?
     #if os(iOS)
+    /// The authored row that the standard (not carried) grouped cell holding
+    /// `view` draws; nil when `view` is itself a `NodeView` or is outside a
+    /// standard grouped cell (LLP 1094.002 D5).
+    func rowNode(at view: UIView) -> NodeView?
     /// The grouped list that projects this authored reorder grip into a UIKit accessory.
     func reorderList(for grip: NodeView) -> UInt32?
     func reorderResponder(for grip: NodeView, accessibility: Bool) -> UIView?
     /// Close the swipe actions revealed in the list that draws row `id`.
     func closeSwipe(row id: UInt32)
     #endif
+}
+
+extension GroupedLists {
+    package func sync(changed: Set<UInt32>?) { sync(changed: changed, reshaped: changed) }
 }
 
 extension NodeView {
@@ -122,9 +132,6 @@ package protocol GroupedScroller: UIScrollView {
     /// The list's node while this collection view is its `scrollView`: nil before the list
     /// mounts and after it is removed.
     var scrollingNode: NodeView? { get }
-    /// The sides it lies over past its list's box by the list's own rule, until the kernel gives a reach
-    /// (`NodeView.scrollFrame(for:)`).
-    var ownSides: UIEdgeInsets { get }
 }
 
 /// The grouped lists module's hooks, installed by the composition.
@@ -141,12 +148,6 @@ package enum GroupedListsLink {
 /// node's context popover: a grouped list's cell, or a navigation bar's title.
 package protocol GroupedMenuSurface: AnyObject {
     var menuSource: NodeView? { get }
-    /// The outline its lift takes in place of its bounds' rounded rectangle: a plain list's cell whose ground runs on
-    /// past its frame (`GroupedCell.groundPath`); nil for none
-    var liftOutline: UIBezierPath? { get }
-}
-extension GroupedMenuSurface {
-    package var liftOutline: UIBezierPath? { nil }
 }
 
 /// A navigation bar's title that stands for its header's pressable group,

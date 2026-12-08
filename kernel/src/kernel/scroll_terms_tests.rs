@@ -63,7 +63,6 @@ fn owner_with(
         }
     }
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, band, &[]).unwrap();
     if let Some((policy, top)) = keyboard {
         k.set_keyboard_policy(Some(policy));
@@ -751,16 +750,35 @@ fn the_scrollers_and_the_boxes_that_can_reach_follow_their_type_and_style() {
     };
     assert_eq!(ids(&k, k.scrollers()), [4, 6]);
     assert_eq!(ids(&k, k.reaching_boxes()), [3]);
-    // A rotation draws 3 through a transform, 5 names an edge, 4 stops scrolling and 6 goes
+    assert!(k.extending_boxes().is_empty());
+    // A rotation draws 3 through a transform, 5 names an edge and extends, 4 stops scrolling and 6 goes
+    let [r0, r1] = reach("top");
     let ops = [
         style(3, vec![], &[(StyleId::Rotate, "10deg")]),
-        style(5, vec![], &reach("top")),
+        style(5, vec![], &[r0, r1, (StyleId::SafeAreaExtend, "top")]),
         style(4, vec![], &[(StyleId::OverflowY, "visible")]),
         Op::DestroyView { id: 6 },
     ];
     k.apply(0, 2, &ops).unwrap();
     assert_eq!(ids(&k, k.scrollers()), Vec::<ViewId>::new());
     assert_eq!(ids(&k, k.reaching_boxes()), [5]);
+    assert_eq!(ids(&k, k.extending_boxes()), [5]);
+    k.apply(
+        0,
+        3,
+        &[style(5, vec![], &[(StyleId::SafeAreaExtend, "none")])],
+    )
+    .unwrap();
+    assert!(k.extending_boxes().is_empty());
+    k.apply(
+        0,
+        4,
+        &[style(5, vec![], &[(StyleId::SafeAreaExtend, "bottom")])],
+    )
+    .unwrap();
+    assert_eq!(ids(&k, k.extending_boxes()), [5]);
+    k.apply(0, 5, &[Op::DestroyView { id: 5 }]).unwrap();
+    assert!(k.extending_boxes().is_empty());
 }
 
 #[test]
@@ -1356,7 +1374,6 @@ fn page(margins: [f32; 4], root: &[(StyleId, &'static str)], held: &[(ViewId, Ro
     ops.push(children(1, &ids));
     ops.push(Op::AttachRoot { id: 1 });
     k.apply(0, 1, &ops).unwrap();
-    k.set_owner_layout(true);
     let update = crate::kernel::SessionUpdate {
         margins,
         ..Default::default()
@@ -1474,3 +1491,6 @@ fn the_first_root_takes_no_reach_for_its_colour_where_the_sessions_canvas_paints
         Some([0.0, 0.0, 34.0, 0.0])
     );
 }
+
+#[path = "scroll_terms_cross_tests.rs"]
+mod cross_axis;

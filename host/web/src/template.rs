@@ -12,13 +12,14 @@ use exact_plan::Plan;
 
 pub use super::element::{
     as_popover_position, attribute_rows, attributes_by_data, button_size_words, image_decoding,
-    is_native_button, omits_empty, tab_stop, tags_by_data,
+    is_native_button, mark_padding, omits_empty, tab_stop, tags_by_data,
 };
 pub use super::fonts::font_names;
 // A node's state looks as page rules (LLP 1121 D8), for the JS target's sheet.
 use super::mode::looks;
 pub use super::mode::looks::{
-    colour_below as look_colour_below, marked as look_marks, rules as look_rules,
+    colour_below as look_colour_below, marked as look_marks, media_outline_revert_rules,
+    rules as look_rules,
 };
 
 /// An element as the live host would create it.
@@ -65,7 +66,7 @@ pub fn parts_with(
 ) -> Option<Parts> {
     let node = kernel.node(id)?;
     let tag = tag_for(&node, in_button(kernel, &node));
-    let mut props = props_for(&node);
+    let mut props = props_for(&node, None);
     // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
     for name in ["data-decoration-styles", "data-atom-styles"] {
         if let Some(raw) = props.get(name) {

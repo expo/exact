@@ -10,12 +10,7 @@ pub(super) fn field_focus_ink(kernel: &Kernel, focus: Option<ViewId>) -> bool {
     focus.is_some_and(|id| {
         kernel.node(id).is_some_and(|node| {
             node.node_type == NodeType::TextInput
-                || (look::neutral()
-                    && node.node_type == NodeType::Control
-                    && matches!(
-                        node.props.str(PropId::Type),
-                        Some("select" | "date" | "time" | "datetime-local")
-                    ))
+                || (look::neutral() && super::control::value_field(&node))
         })
     })
 }
@@ -64,6 +59,10 @@ impl Changes {
     }
     pub fn layout(&mut self, r: &LayoutReceipt) {
         if self.full {
+            return;
+        }
+        if !r.restyled.is_empty() {
+            self.repaint();
             return;
         }
         self.flow |= !r.flow_changed.is_empty();

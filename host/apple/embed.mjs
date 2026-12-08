@@ -7,14 +7,16 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyBakeFiles } from '../../scripts/app.mjs';
+import { stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { embedLibrary, placeLibrary } from '../../scripts/package-libraries.mjs';
 import { listAssets } from '../web/serve.mjs';
 import { packageActivityArm } from './activities.mjs';
 import { assertArchiveFrameworks, bakedAssetInputs, copyNativeResources, iosAssets, wrapFramework } from './assets.mjs';
+import { shippedReceipt as defaultShippedReceipt } from './buildinfo.mjs';
 import { controlWidgetsSource, offeredControls } from './controls.mjs';
 import { shareTargetOn } from './extensions.mjs';
 import { appleFaces, intentsSource, pressesTools, searchKeys } from './intents.mjs';
-import { alarmKeys, backgroundKeys, callsKeys, mediaPlistKeys, declaredOrigin, nfcKeys, startLocation, storeKeys, updateActivation } from './plist.mjs';
+import { alarmKeys, backgroundKeys, callsKeys, mediaPlistKeys, declaredOrigin, nfcKeys, quietPush, startLocation, storeKeys, updateActivation } from './plist.mjs';
 import { associatedDomains, entitlementValue, grantEntitlements, grantEntitlementValues, merchantEntitlement, signInEntitlement } from './presence.mjs';
 import { writeEmbedPrivacyManifest, writePrivacyManifest } from './privacy.mjs';
 import { activityEntries, copyWidgetFonts, hasEntries, platformWidgetEntries, widgetAppKeys, widgetBundleSource, widgetGroup, widgetReload, widgetSwiftSources } from './widgets.mjs';
@@ -152,7 +154,7 @@ export function embedEntitlements({ app, reach, hasWidgets, ios, claimedDomains 
 export function embedInfoPlist({ app, reach, usageKeys, rosterKeys = {}, launchParts = [], alarm = null, hasWidgets = false, generation = null, ios = true }) {
   const dict = { ...usageKeys(reach), ...rosterKeys, ...searchKeys(app, ios ? 'ios' : 'macos') };
   if (app.manifest.moduleConfig) dict.ExactModuleConfig = app.manifest.moduleConfig;
-  Object.assign(dict, mediaPlistKeys(app.manifest, ios));
+  Object.assign(dict, mediaPlistKeys(app.manifest, ios), quietPush(app));
   if (launchParts.length) dict.ExactLaunchParts = launchParts;
   if (ios) {
     Object.assign(dict, backgroundKeys(app.manifest.host?.ios ?? {}, reach, app.id, false), callsKeys(app.manifest.host?.ios ?? {}, false, false), nfcKeys(app.manifest.host?.ios ?? {}, false), startLocation(app), declaredOrigin(app), updateActivation(app), storeKeys(app, 'ios'), alarmKeys(alarm, false));
@@ -302,7 +304,7 @@ export function writeEmbedBundle({
   rosterKeys = {}, launchPartsDir = null, launchModuleNames = [], nativeIntents = [],
   shared = null, alarm = null, appleReach = null, swiftc = '', linkRoot = null,
   claimedDomains = [],
-  copyAppleGpuProducts, copyAppleStaticTrees, placeAppleArtifact, receipt, writeUsageStrings, usageKeys, runApple,
+  copyAppleGpuProducts, copyAppleStaticTrees, placeAppleArtifact, receipt, shippedReceipt = defaultShippedReceipt, writeUsageStrings, usageKeys, runApple,
 }) {
   const platform = ios ? (device ? 'ios' : 'ios-simulator') : 'macos';
   const embed = mkdtempSync(resolve(paths.namespace, '.embed-'));
@@ -413,7 +415,7 @@ export function writeEmbedBundle({
     entitlements: entitlementPair,
   };
 
-  writeFileSync(resolve(embed, 'compat.json'), JSON.stringify(bakedCompat, null, 2) + '\n');
+  writeFileSync(resolve(embed, 'compat.json'), stringifyExactJson(bakedCompat, 2) + '\n');
   writeFileSync(resolve(embed, 'capabilities.json'), JSON.stringify({
     products,
     install: swiftCapabilities.map(product => `${product}.install()`),
@@ -424,7 +426,7 @@ export function writeEmbedBundle({
   }, null, 2) + '\n');
 
   const gpu = hasGpu ? (ios ? 'Frameworks/ExactGpu.framework/ExactGpu' : loadName) : null;
-  writeFileSync(resolve(embed, 'receipt.json'), receipt(app, {
+  const whole = receipt(app, {
     platform,
     target: ios ? target : (process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'),
     sdk,
@@ -435,7 +437,8 @@ export function writeEmbedBundle({
     composition,
     compatibilityId: bakedCompat.id,
     build: buildReceipt,
-  }));
+  });
+  writeFileSync(resolve(embed, 'receipt.json'), production || distribution ? shippedReceipt(whole, app.dir) : whole);
 
   const linkNote = hasWidgets
     ? 'Frameworks/ExactCore.framework (shared-core)'

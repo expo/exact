@@ -16,6 +16,38 @@ pub trait HostWork {
     const LOCAL: bool = false;
 }
 
+impl crate::Request {
+    /// Hand off a source turn to its executor.
+    #[doc(hidden)]
+    pub fn source_turn<S: HostWork>(token: u64) -> Self {
+        Self {
+            source_turn: true,
+            ..Self::continuation::<S>(token)
+        }
+    }
+
+    /// A wrapper can also schedule a source turn to resume an asynchronous answer.
+    pub(crate) fn immediate_source_turn(&self) -> bool {
+        self.source_turn && self.due_ms.is_none()
+    }
+
+    /// Yield to a host-owned executor without inventing a network URL or
+    /// grant, for a source `S` that declares it hands out such work
+    /// ([`crate::HostWork`], LLP 1047.001 D12).
+    ///
+    /// Linked native sources only: continuations do not cross the Rust Wasm
+    /// module seam (`exact-logic-abi`, LLP 1029.000 §3). Portable multi-step
+    /// work chains host requests (`Request::get`/`post`/`stream`/`auth`/`storage`)
+    /// across `answer` and `parse` (see `docs/recipes/web-rust-data.md`).
+    pub fn continuation<S: crate::HostWork + ?Sized>(token: u64) -> Self {
+        Self {
+            continuation: Some(token),
+            local: S::LOCAL,
+            ..Self::get("")
+        }
+    }
+}
+
 /// A build script may name its source by reference.
 impl<T: HostWork + ?Sized> HostWork for &T {
     const LOCAL: bool = T::LOCAL;

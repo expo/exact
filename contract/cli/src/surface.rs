@@ -3,10 +3,16 @@ use contract_syntax::Span;
 use exact_plan::Plan;
 use std::{collections::BTreeMap, path::Path};
 
+/// Where the app at `app_root` keeps the surfaces its game's last GPU build
+/// declared, which [`arguments`] reads.
+pub(crate) fn declaration(app_root: &Path) -> std::path::PathBuf {
+    app_root.join(".shells/surfaces.json")
+}
+
 pub(super) fn arguments(
     app_root: &Path,
 ) -> Result<Option<BTreeMap<String, Vec<String>>>, CompileError> {
-    let path = app_root.join(".shells/surfaces.json");
+    let path = declaration(app_root);
     let refusal = |message| CompileError {
         pass: "analyze",
         id: "analyze-surface-declaration".into(),
@@ -162,6 +168,9 @@ pub(super) fn fact_shape(
                     ),
                 });
             }
+        }
+        if source == exact_runner::viewport::SOURCE {
+            exact_runner::viewport::validate_resource(plan, row)?;
         }
     }
     Ok(())

@@ -295,5 +295,215 @@ final class ScrollAnchoringIOSTests: XCTestCase {
         for id in authored { XCTAssertEqual(p.views[UInt32(id)]!.scroll!.contentOffset.y, 500, "authored \(id)") }
         for id in followers { XCTAssertEqual(p.views[UInt32(id)]!.scroll!.contentOffset.y, 200, "follower \(id)") }
     }
+
+    /// While `scrollsItself` is true (including the drag-lift frame `isDragging` alone and a UIKit
+    /// `isScrollAnimating` animation such as status-bar tap scroll-to-top), neither `restoreScrollAnchor`
+    /// nor `scrollFollowEnd`'s `restoreScrollPosition` calls `setContentOffset` or clamps rubber-band
+    /// overscroll.
+    func testLiveDragLiftAndScrollAnimationSkipSetContentOffsetAndPreserveOverscroll() throws {
+        final class MovingScroll: ScrollView {
+            var fakeDragging = false
+            var fakeAnimating = false
+            var setOffsetCalls = 0
+            override var isDragging: Bool { fakeDragging }
+            @available(iOS 17.4, tvOS 17.4, *)
+            override var isScrollAnimating: Bool { fakeAnimating }
+            override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+                setOffsetCalls += 1
+                super.setContentOffset(contentOffset, animated: animated)
+            }
+        }
+
+        let (p, _) = fixture(top: 200)
+        let node = try XCTUnwrap(p.views[1])
+        let old = try XCTUnwrap(node.scroll)
+        let moving = MovingScroll(frame: old.frame)
+        moving.contentSize = old.contentSize
+        moving.holdChildren()
+        for sub in old.content?.subviews ?? [] { moving.content?.addSubview(sub) }
+        old.removeFromSuperview()
+        node.addSubview(moving)
+        node.scroll = moving
+
+        // Plain scroller under lift frame (`isDragging` only) shifts directly without calling `setContentOffset`
+        moving.fakeDragging = true
+        moving.contentOffset.y = 200
+        moving.setOffsetCalls = 0
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["height": 0.0]]] + rows(header: 0)))
+        XCTAssertEqual(moving.setOffsetCalls, 0, "dragging lift frame must not call setContentOffset")
+        XCTAssertEqual(moving.contentOffset.y, 152, accuracy: 0.5, "anchor shift still preserves reading position")
+
+        // `scrollFollowEnd` under lift frame (`isDragging` only) defers end follow and keeps rubber-band overscroll
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollFollowEnd": "true"]]]))
+        moving.contentOffset.y = 400
+        moving.setOffsetCalls = 0
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["height": 100.0]]] + rows(header: 100)))
+        XCTAssertEqual(moving.setOffsetCalls, 0, "scrollFollowEnd under isDragging must not call setContentOffset")
+        XCTAssertEqual(moving.contentOffset.y, 400, accuracy: 0.5, "scrollFollowEnd defers end follow until interaction ends")
+
+        moving.bounds.origin.y = -30
+        moving.setOffsetCalls = 0
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["aria-label": "Header"]]]))
+        XCTAssertEqual(moving.setOffsetCalls, 0, "top rubber band under isDragging does not call setContentOffset")
+        XCTAssertEqual(moving.contentOffset.y, -30, accuracy: 0.5, "top rubber band is not clamped")
+
+        if #available(iOS 17.4, tvOS 17.4, *) {
+            moving.fakeDragging = false
+            moving.fakeAnimating = true
+            moving.contentOffset.y = 500
+            moving.setOffsetCalls = 0
+            p.apply(wireBatch([["op": "style", "id": 2, "style": ["height": 148.0]]] + rows(header: 148)))
+            XCTAssertEqual(moving.setOffsetCalls, 0, "scrollFollowEnd under isScrollAnimating must not cancel scroll-to-top")
+            XCTAssertEqual(moving.contentOffset.y, 500, accuracy: 0.5)
+        }
+    }
+
+    /// A band/chrome-only `OwnerBlocks.tell()` update (where the owner's containing block did not
+    /// resize, e.g. UIKit's navigation bar retracting or expanding during a scroll) must not run
+    /// CSS scroll anchoring to shift `contentOffset` against live safe-area-padded layout — doing
+    /// so feeds straight back into UIKit's scroll-coupled bar observer and locks `CA::Transaction`.
+    /// When the owner's containing block actually resizes, scroll anchoring remains active.
+    func testBandOnlyOwnerUpdateSuppressesScrollAnchoringWhileResizedOwnerKeepsIt() throws {
+        let (p, sv) = fixture(top: 200)
+        defer { p.reset(); window.isHidden = true }
+
+        // Band-only update (`resizedOwners: []`): content shifts +58 pt as safe-area top grows,
+        // without changing any authored style key on the scroller's ancestors.
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "band-only owner update must not counter-scroll")
+
+        // Band-only update on an unrelated resized owner ID still suppresses anchoring for owner 1.
+        p.owners.applyFromOwners(resizedOwners: [999]) {
+            p.apply(wireBatch(rows(header: 48)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "unrelated resized owner still suppresses anchoring")
+
+        // Actual resize of owner 1 keeps CSS scroll anchoring active.
+        p.owners.applyFromOwners(resizedOwners: [1]) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 258, accuracy: 0.5, "resized owner keeps scroll anchoring")
+
+        // Ordinary non-owner batch keeps CSS scroll anchoring active.
+        p.apply(wireBatch(rows(header: 48)))
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "non-owner batch keeps scroll anchoring")
+    }
+
+    /// A `scrollFollowEnd` scroller scrolled mid-list suppresses reading-anchor shifts during a
+    /// band-only owner update, while one resting at the end still stays pinned to the end.
+    func testBandOnlyOwnerUpdateSuppressesFollowEndMidListAnchoringWhileKeepingEndPinning() throws {
+        let (p, sv) = fixture(top: 200)
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollFollowEnd": "true"]]]))
+
+        // Mid-list: band-only shift leaves contentOffset alone.
+        sv.contentOffset.y = 200
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "mid-list follow-end skips reading anchor on band-only update")
+
+        // At end: end-pinning still tracks the grown content maximum.
+        let endBefore = sv.contentSize.height - sv.bounds.height
+        sv.contentOffset.y = endBefore
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 156)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, endBefore + 50, accuracy: 0.5, "at-end follow-end stays pinned at end")
+    }
+
+    /// Simulates the unfolded `transparent-bar` feedback loop: a safe-area-padded hero (`height: 320`
+    /// with a caption child that moves ±58 pt as `safeAreaInsets.top` changes `24 <-> 82`, plus
+    /// sibling rows below) inside a scroller observed for every `contentOffset` write. Band-only
+    /// owner updates must produce zero `contentOffset` writes across repeated retract/expand cycles
+    /// for both plain and mid-list `scrollFollowEnd` scrollers.
+    func testBandOnlyBarObserverLoopWritesZeroContentOffsets() throws {
+        final class ObservedScroll: ScrollView {
+            var offsetWrites = 0
+            override var contentOffset: CGPoint {
+                didSet { if oldValue != contentOffset { offsetWrites += 1 } }
+            }
+        }
+
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { p.reset(); window.isHidden = true }
+
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "safe-hero"], "style": ["height": 320.0]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["id": "hero-caption"]],
+        ]
+        for i in 0..<16 { ops.append(["op": "create", "id": 10 + i, "kind": "view", "props": ["id": "r\(i)"]]) }
+        ops += [
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3] + Array(10..<26)],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 320.0],
+            ["op": "frame", "id": 4, "x": 16.0, "y": 32.0, "w": 368.0, "h": 44.0],
+        ]
+        for i in 0..<16 { ops.append(["op": "frame", "id": 10 + i, "x": 0.0, "y": 320.0 + Double(30 * i), "w": 400.0, "h": 30.0]) }
+        ops.append(["op": "content", "id": 2, "w": 400.0, "h": 800.0])
+        p.apply(wireBatch(ops))
+
+        let scrollerNode = try XCTUnwrap(p.views[2])
+        let old = try XCTUnwrap(scrollerNode.scroll)
+        let observed = ObservedScroll(frame: old.frame)
+        observed.contentSize = old.contentSize
+        observed.holdChildren()
+        for sub in old.content?.subviews ?? [] { observed.content?.addSubview(sub) }
+        old.removeFromSuperview()
+        scrollerNode.addSubview(observed)
+        scrollerNode.scroll = observed
+
+        func bandBatch(topInset: Double, autoHero: Bool) -> Batch {
+            let heroHeight = autoHero ? 296.0 + topInset : 320.0
+            var frames: [[String: Any]] = [
+                ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": heroHeight],
+                ["op": "frame", "id": 4, "x": 16.0, "y": topInset + 8.0, "w": 368.0, "h": 44.0],
+            ]
+            for i in 0..<16 {
+                frames.append(["op": "frame", "id": 10 + i, "x": 0.0, "y": heroHeight + Double(30 * i), "w": 400.0, "h": 30.0])
+            }
+            frames.append(["op": "content", "id": 2, "w": 400.0, "h": heroHeight + 480.0])
+            return wireBatch(frames)
+        }
+
+        for followEnd in [false, true] {
+            p.apply(wireBatch([["op": "props", "id": 2, "set": ["scrollFollowEnd": String(followEnd)]]]))
+            // Scrolled partway down so caption (id 4) is inside the scrollport (exact transparent-bar trigger)
+            observed.contentOffset = CGPoint(x: 0, y: 20)
+            observed.offsetWrites = 0
+            for step in 0..<10 {
+                let inset = step % 2 == 0 ? 82.0 : 24.0
+                p.owners.applyFromOwners(resizedOwners: []) {
+                    p.apply(bandBatch(topInset: inset, autoHero: false))
+                }
+            }
+            XCTAssertEqual(observed.offsetWrites, 0, "fixed-height hero caption shifts must trigger zero contentOffset writes (followEnd=\(followEnd))")
+            XCTAssertEqual(observed.contentOffset.y, 20, accuracy: 0.5)
+
+            // Scrolled past the hero so a sibling row is the anchor under a height:auto safe-area hero
+            observed.contentOffset = CGPoint(x: 0, y: 240)
+            observed.offsetWrites = 0
+            for step in 0..<10 {
+                let inset = step % 2 == 0 ? 82.0 : 24.0
+                p.owners.applyFromOwners(resizedOwners: []) {
+                    p.apply(bandBatch(topInset: inset, autoHero: true))
+                }
+            }
+            XCTAssertEqual(observed.offsetWrites, 0, "auto-height hero sibling shifts must trigger zero contentOffset writes (followEnd=\(followEnd))")
+            XCTAssertEqual(observed.contentOffset.y, 240, accuracy: 0.5)
+        }
+    }
 }
 #endif

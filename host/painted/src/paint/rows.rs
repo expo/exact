@@ -72,12 +72,14 @@ impl Dirty {
         self.renewed.extend(&r.renewed);
     }
 
-    /// A layout's moved frames; paragraphs whose exclusions changed, and
-    /// nodes it published anew beside a frame that stayed, as changed.
+    /// A layout's moved frames; paragraphs whose exclusions changed, boxes
+    /// the kernel restyled in place, and nodes it published anew beside a
+    /// frame that stayed, as changed.
     pub fn layout(&mut self, r: &exact_kernel::LayoutReceipt) {
         let moved: IdSet<NodeKey> = r.changed.iter().copied().collect();
         self.moved.extend(&r.changed);
         self.hard.extend(&r.flow_changed);
+        self.hard.extend(&r.restyled);
         self.hard
             .extend(r.updated.iter().filter(|key| !moved.contains(*key)));
     }
@@ -138,7 +140,7 @@ struct Row {
     sticky: Vec<RowSticky>,
     /// A fresh geometry walk can translate these hits without consulting descendants.
     can_translate_hits: bool,
-    /// Whether a box in it may have hit slop.
+    /// Whether a box or inline run in it may have hit slop.
     may_have_hit_slop: bool,
     /// Kept through a clipped fractional move. Re-record its glyphs before drawing.
     paint_stale: bool,
@@ -180,12 +182,11 @@ impl Row {
         // its hit slop.
         let (x, y, w, h) = self.bounds;
         let drawn = (x + self.origin.0, y + self.origin.1, w, h);
-        let (x, y, w, h) = self
-            .boxes
-            .iter()
-            .filter(|_| self.may_have_hit_slop)
-            .filter_map(|b| super::fragments::slop_bounds(kernel, b))
-            .fold(drawn, |u, r| union(Some(u), r));
+        let (x, y, w, h) = if self.may_have_hit_slop {
+            super::fragments::row_slop_bounds(kernel, &self.boxes, &self.inline, drawn)
+        } else {
+            drawn
+        };
         // Recorded far from the viewport, each edge rounded by up to an
         // `f32` step there: allow two.
         let far = [x, y, x + w, y + h]
@@ -249,11 +250,9 @@ pub(super) struct Rows {
     pub(super) frame: u64,
     /// [`sticky_parents`] and the walk it was found for.
     sections: Option<(u64, Rc<IdSet<ViewId>>)>,
-    sticky_scrollers: Option<IdSet<ViewId>>,
+    pub(super) sticky_scrollers: Option<IdSet<ViewId>>,
     /// Nodes that are, or contain, a vertical scroller eligible for its own group.
     pub(super) scroller_ancestors: Option<(u64, Rc<IdSet<ViewId>>)>,
-    /// The environment the kept rows resolved `env()` against.
-    env: Option<exact_kernel::Env>,
     /// The controls' own states and choices the kept rows drew
     /// ([`Scene::controls`], [`Scene::chosen`]).
     controls: std::collections::BTreeMap<ViewId, bool>,
@@ -261,6 +260,8 @@ pub(super) struct Rows {
     active: bool,
     recording: Option<Capture>,
     pub(super) uncached_drag: IdSet<ViewId>,
+    /// The nodes above a picture drawn from its part (`image::parts`).
+    pub(super) part_ancestors: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
     pins: HashMap<u32, std::rc::Weak<RowPin>>,
@@ -601,16 +602,6 @@ impl Painter {
             let all: Vec<u32> = self.rows.kept.drain().map(|(_, r)| r.id).collect();
             self.rows.freed.extend(all);
         }
-        // `Kernel::set_env` restyles the boxes that read `env()` in place,
-        // and no receipt names them, so any kept row may paint and hit by
-        // the old values.
-        let env = walk.scene.kernel.arena().env();
-        if self.rows.env.as_ref() != Some(env) {
-            for row in self.rows.kept.values_mut() {
-                row.stale = true;
-            }
-            self.rows.env = Some(env.clone());
-        }
     }
 
     /// At a walk's end: free what no longer draws.
@@ -660,20 +651,10 @@ impl Painter {
         self.rows.open_groups.push(at);
     }
 
-    /// A sticky box moves with its constraint, independently of the group.
-    pub(super) fn group_can_move(&mut self, kernel: &Kernel, id: ViewId) -> bool {
-        !self.pixel_grid
-            || !self
-                .rows
-                .sticky_scrollers
-                .get_or_insert_with(|| {
-                    kernel
-                        .sticky_nodes()
-                        .into_iter()
-                        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
-                        .collect()
-                })
-                .contains(&id)
+    /// Rows on, whatever `EXACT_ROWS` the test runs under.
+    #[cfg(test)]
+    pub(crate) fn pin_rows(&mut self) {
+        self.rows.off = Some(false);
     }
 
     pub(super) fn group_end(&mut self, walk: &Walk<'_, '_>) {
@@ -715,6 +696,8 @@ impl Painter {
         // replayed at another offset would not follow.
         self.rows.active
             && (self.rows.refer.is_some() || self.backend.rows() || self.backend.geometry_rows())
+            && node.node_type.can_hold_children()
+            && node.node_type.lays_out_children()
             && (scrolls(y) || self.rows_wrapper(node.key))
             && zoom::range(node).is_none()
     }
@@ -933,6 +916,7 @@ impl Painter {
 
     pub(super) fn row_inline(&mut self, id: ViewId, p: &Rc<inline_frame::PaintedInline>) {
         if let Some(c) = &mut self.rows.recording {
+            c.may_have_hit_slop |= c.split_sections && p.may_have_slop();
             c.inline.push((id, p.clone()));
         }
     }
@@ -1166,8 +1150,8 @@ impl Painter {
             };
             for b in &row.boxes {
                 let mut b = b.clone();
-                b.place_row(dx, dy);
-                b.clip_within(clip_rect);
+                b.place_row(dx, dy, f64::from(dx));
+                b.clip_within(clip_rect, walk.field_clip);
                 walk.boxes.push(b);
             }
             for (k, p) in &row.text {
@@ -1267,13 +1251,15 @@ impl Painter {
         if local {
             self.kept.to_page = page.pre_translate(origin.0, origin.1);
         }
+        let outer_field_clip = walk.field_clip.take();
         self.node(walk, id, walk_ts, walk_offset, None);
+        walk.field_clip = outer_field_clip;
         self.kept.to_page = page;
         let capture = self.rows.recording.take().expect("recording");
         let boxes = walk.boxes[start..].to_vec();
         if local {
             for b in &mut walk.boxes[start..] {
-                b.place_row(origin.0, origin.1);
+                b.place_row(origin.0, origin.1, walk_offset.0 - offset.0);
                 if b.projective.is_none() {
                     if let Some(field) = walk.fields.get_mut(&b.id) {
                         let field = Rc::make_mut(field);
@@ -1294,7 +1280,7 @@ impl Painter {
         let row_unsupported = std::mem::replace(&mut self.damage.unsupported, unsupported);
         self.damage.unsupported |= row_unsupported;
         for b in &mut walk.boxes[start..] {
-            b.clip_within(clip_rect);
+            b.clip_within(clip_rect, outer_field_clip);
         }
         let covered = boxes
             .iter()
@@ -1313,8 +1299,7 @@ impl Painter {
         );
         let p = (walk.scene.presented)(id);
         let rect = self.node_rect(&node, placed, &p);
-        let space =
-            ts.pre_concat(p.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)));
+        let space = ts.pre_concat(p.node_transform(&node, rect));
         let covered = self
             .kept_bounds(walk, &node, space, placed)
             .map_or(covered, |bounds| {
@@ -1487,6 +1472,14 @@ fn same_picture(now: Option<&Arc<Bitmap>>, kept: &Option<std::sync::Weak<Bitmap>
             .and_then(std::sync::Weak::upgrade)
             .is_some_and(|t| Arc::ptr_eq(&t, n))
     })
+}
+
+/// The scrollers a sticky box sticks in. On a pixel grid (the Canvas
+/// recorder's) none of them has a row group ([`Painter::group_can_move`]).
+pub(crate) fn sticky_scrollers(kernel: &Kernel) -> IdSet<ViewId> {
+    (kernel.sticky_nodes().into_iter())
+        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
+        .collect()
 }
 
 /// Whether an overflow scrolls: `scroll`, or `auto` (a scroller's default

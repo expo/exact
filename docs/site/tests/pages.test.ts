@@ -23,7 +23,8 @@ beforeAll(async () => {
       probe.close(() => done(port));
     });
   });
-  server = Bun.spawn(['bun', 'x', 'wrangler', 'pages', 'dev', '--ip', '127.0.0.1', '--port', String(port)], { cwd: site, stdout: 'pipe', stderr: 'inherit' });
+  // Wrangler runs under node and starts esbuild and workerd. A process group of the server's own lets afterAll end them all.
+  server = Bun.spawn(['bun', 'x', 'wrangler', 'pages', 'dev', '--ip', '127.0.0.1', '--port', String(port)], { cwd: site, stdout: 'pipe', stderr: 'inherit', detached: true });
   let output = '';
   for await (const chunk of server.stdout as ReadableStream<Uint8Array>) {
     output += new TextDecoder().decode(chunk);
@@ -33,7 +34,26 @@ beforeAll(async () => {
   origin = `http://127.0.0.1:${port}`;
 }, 60000);
 
-afterAll(() => server?.kill());
+afterAll(async () => {
+  if (!server) return;
+  if (groupAlive(server.pid)) process.kill(-server.pid, 'SIGKILL');
+  await server.exited;
+  // The group's other processes may outlive its leader by a moment.
+  while (groupAlive(server.pid)) await Bun.sleep(20);
+}, 10000);
+
+// macOS answers EPERM while the group's last members are exiting but not yet reaped.
+function groupAlive(group: number) {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EPERM') return true;
+    if (code === 'ESRCH') return false;
+    throw error;
+  }
+}
 
 async function get(path: string, headers: Record<string, string> = {}) {
   const response = await fetch(origin + path, { headers, redirect: 'manual' });
@@ -209,10 +229,26 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
   const body = await ard.json();
   expect(await catalog.json()).toEqual(body);
   expect(body.specVersion).toBe('1.0');
-  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').at(-1))).toEqual(['llms-txt', 'sitemap', 'agents']);
+  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'mcp:docs']);
   for (const entry of body.entries) {
-    expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:docs:[a-z0-9-]+$/);
+    expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:(docs|mcp):[a-z0-9-]+$/);
     expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);
     expect((await fetch(origin + new URL(entry.url).pathname)).status).toBe(200);
   }
+  expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
+});
+
+test('the MCP endpoint and its card reach the worker through Pages, and its tools read the build\'s Markdown and llms.txt', async () => {
+  const post = async (id: number, method: string, params: object) => {
+    const response = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
+    return [response.status, (await response.json()).result];
+  };
+  const [status, handshake] = await post(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pages-test', version: '1.0.0' } });
+  expect([status, handshake.serverInfo.name]).toEqual([200, 'dev.expo.exact/docs']);
+  const textOf = async (id: number, name: string, args: object) => (await post(id, 'tools/call', { name, arguments: args }))[1].content[0].text;
+  expect(await textOf(2, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/start.md`)).text());
+  expect(await textOf(3, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
+  const card = await fetch(`${origin}/mcp/server-card`);
+  expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
 });

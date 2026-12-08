@@ -930,3 +930,529 @@ component App
     r.act("flip_off", vec![]).unwrap();
     assert_eq!(combo(&r), (link_color, false));
 }
+
+#[test]
+fn active_transition_lowers_beside_node_transition_and_refuses_longhands_and_other_states() {
+    // Issue #3306 reproduction: two press speeds in one style.
+    let mut r = booted(
+        r#"style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component Repro
+  state n = 0
+  state fast = true
+  action hit
+    n = n + 1
+  action toggle
+    fast = !fast
+  view
+    main testId="root" padding="80px 24px"
+      button class=Press testId="press" press=hit
+        text "Press me"
+      column press=toggle testId="dyn"
+        :active
+          translate = "0px 5px"
+          transition = (fast ? "translate 60ms ease-out" : none)
+        text "Dyn"
+"#,
+    );
+    {
+        let k = r.kernel();
+        let press_node = k.node_by_key(k.find_by_test_id("press")[0]).unwrap();
+        assert_eq!(press_node.node_type, exact_kernel::NodeType::Control);
+        assert!(press_node.style.mask.has(StyleId::Transition));
+        assert!(press_node.style.mask.has(StyleId::PressTransition));
+        assert_eq!(press_node.style.transition.0.len(), 1);
+        assert!((press_node.style.transition.0[0].duration - 0.28).abs() < 1e-6);
+        assert_eq!(press_node.style.press_transition.0.len(), 1);
+        assert!((press_node.style.press_transition.0[0].duration - 0.06).abs() < 1e-6);
+
+        let dyn_node = k.node_by_key(k.find_by_test_id("dyn")[0]).unwrap();
+        assert!(dyn_node.style.mask.has(StyleId::PressTransition));
+        assert!(dyn_node.style.written.has(StyleId::PressTransition));
+    }
+    press(&mut r, "dyn");
+    {
+        let k = r.kernel();
+        let dyn_node = k.node_by_key(k.find_by_test_id("dyn")[0]).unwrap();
+        assert!(!dyn_node.style.mask.has(StyleId::PressTransition));
+        assert!(!dyn_node.style.written.has(StyleId::PressTransition));
+    }
+
+    // Transition longhands are still refused everywhere; in `:active` the message names the shorthand.
+    for longhand in [
+        "transition-duration = \"60ms\"",
+        "transition-timing-function = \"ease-out\"",
+        "transition-delay = \"10ms\"",
+        "transition-property = \"translate\"",
+        "transition-behavior = \"normal\"",
+    ] {
+        let on_node = format!(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column press=go\n      :active\n        translate = \"0px 5px\"\n        {longhand}\n"
+        );
+        let err = contract::compile(&on_node).expect_err(longhand);
+        assert_eq!(err.id, "lower-state-row", "{longhand}: {err}");
+        assert!(
+            err.message.contains("write the `transition` shorthand"),
+            "{longhand}: {}",
+            err.message
+        );
+        for in_style in [
+            format!("style Press\n  :active\n    {longhand}\n\ncomponent App\n  view\n    column class=Press\n"),
+            format!("style Unused\n  :active\n    {longhand}\n\ncomponent App\n  view\n    column\n"),
+        ] {
+            let err = contract::compile(&in_style).expect_err(longhand);
+            assert_eq!(err.id, "lower-unknown-attr", "{longhand}: {err}");
+            assert!(
+                err.message.contains("write the `transition` shorthand"),
+                "{longhand}: {}",
+                err.message
+            );
+        }
+    }
+
+    // Other state parts still refuse `transition`.
+    for state in ["hover", "focus-visible", "disabled", "checked"] {
+        let src = format!(
+            "component App\n  state on = false\n  view\n    column disabled=on aria-pressed=on\n      :{state}\n        transition = \"opacity 60ms\"\n"
+        );
+        assert_eq!(refused(&src), "lower-state-row", ":{state}");
+    }
+
+    // Lowering's press transition row is never an author's name.
+    for src in [
+        "component App\n  view\n    column -exact-press-transition=\"translate 60ms\"\n",
+        "style Press\n  -exact-press-transition = \"translate 60ms\"\n\ncomponent App\n  view\n    column class=Press\n",
+    ] {
+        assert_eq!(refused(src), "lower-unknown-attr", "{src}");
+    }
+
+    // Native button limits apply to `:active transition` too (opacity and transforms only, literal).
+    for ok in [
+        "\"translate 60ms ease-out\"",
+        "(on ? \"translate 60ms\" : \"none\")",
+    ] {
+        let src = format!(
+            "component App\n  state on = false\n  action go\n    on = !on\n  view\n    button appearance=\"auto\" press=go\n      :active\n        translate = \"0px 4px\"\n        transition = {ok}\n      text \"OK\"\n"
+        );
+        assert_eq!(refused(&src), "compiled", "{ok}");
+    }
+    for bad in ["\"background-color 60ms\"", "\"all 60ms\"", "timing"] {
+        let src = format!(
+            "component App\n  state timing = \"translate 60ms\"\n  action go\n    timing = timing\n  view\n    button appearance=\"auto\" press=go\n      :active\n        transition = {bad}\n      text \"OK\"\n"
+        );
+        assert_eq!(refused(&src), "lower-button-style-attr", "{bad}");
+    }
+    // Invalid transition property in `:active` is still refused by the transition grammar.
+    assert_eq!(
+        refused(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column press=go\n      :active\n        transition = \"width 60ms\"\n"
+        ),
+        "lower-attr-value"
+    );
+}
+
+#[test]
+fn a_native_button_checks_transitions_in_present_class_branches() {
+    let src = r#"style Timing
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms"
+
+component App
+  state enabled = true
+  action toggle
+    enabled = !enabled
+  view
+    button class=(enabled ? Timing : none) transition="translate 280ms" appearance="auto" press=toggle testId="press"
+      text "Press"
+"#;
+    let mut r = booted(src);
+    let transitions = |r: &Runner<Source>| {
+        let k = r.kernel();
+        let node = k.node_by_key(k.find_by_test_id("press")[0]).unwrap();
+        assert_eq!(node.node_type, exact_kernel::NodeType::Control);
+        [StyleId::Transition, StyleId::PressTransition].map(|id| node.style.written.has(id))
+    };
+    assert_eq!(transitions(&r), [true; 2]);
+    press(&mut r, "press");
+    assert_eq!(transitions(&r), [true, false]);
+    assert_eq!(
+        refused(&src.replace("translate 60ms", "color 60ms")),
+        "lower-button-style-attr"
+    );
+}
+
+/// Issue #3623 (LLP 1121 D8): `select` accepts `:hover` and `:focus-visible`
+/// (inline or via a shared field style with `input`), `appearance="none"`
+/// controls accept all state parts as author-styled boxes, and remaining
+/// native controls still refuse disallowed state parts with element tag, line,
+/// style origin, and escape hatches.
+#[test]
+fn select_hover_focus_and_appearance_none_controls_build() {
+    let issue_3623 = r#"style Field
+  border-radius=8
+  :hover
+    border-color="GrayText"
+  :focus-visible
+    border-color="AccentColor"
+
+component App
+  state kind = "a"
+  action pick(x: string)
+    kind = x
+  view
+    main
+      input class=Field aria-label="Name"
+      select class=Field value=kind change=pick aria-label="Kind"
+        option value="a"
+          text "A"
+        option value="b"
+          text "B"
+"#;
+    let plan = contract::compile(issue_3623).unwrap_or_else(|e| panic!("{e}"));
+    let mut by_node: std::collections::BTreeMap<u32, Vec<u8>> = Default::default();
+    for look in &plan.looks {
+        by_node.entry(look.node.0).or_default().push(look.state);
+    }
+    assert_eq!(by_node.len(), 2, "both input and select carry looks");
+    for states in by_node.values() {
+        assert_eq!(states.as_slice(), &[1, 2], "hover and focus-visible looks");
+    }
+    // Inline `:hover` and `:focus-visible` directly under `select` compile too.
+    let inline_select = r#"component App
+  state kind = "a"
+  action pick(x: string)
+    kind = x
+  view
+    select value=kind change=pick aria-label="Kind"
+      :hover
+        border-color="GrayText"
+      :focus-visible
+        border-color="AccentColor"
+      option value="a"
+        text "A"
+"#;
+    let inline_plan = contract::compile(inline_select).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        inline_plan
+            .looks
+            .iter()
+            .map(|l| l.state)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    // `appearance="none"` controls (direct or via a style) accept all state parts as boxes.
+    let bare_controls = r##"style CustomCheck
+  appearance="none"
+  border="1px solid #888888"
+  :hover
+    border-color="#ff0000"
+  :focus-visible
+    border-color="#00aa00"
+  :checked
+    background-color="#00ff00"
+
+component App
+  state on = false
+  state level = 50
+  state kind = "a"
+  state off = false
+  action toggle(v: bool)
+    on = v
+  action slide(v: number)
+    level = v
+  action pick(v: string)
+    kind = v
+  view
+    main
+      input type="checkbox" class=CustomCheck checked=on change=toggle aria-label="Agree"
+      input type="range" appearance="none" value=level change=slide aria-label="Level"
+        :hover
+          opacity=0.8
+        :focus-visible
+          border-color="#00aa00"
+      select appearance="none" value=kind change=pick disabled=off aria-label="Kind"
+        :hover
+          border-color="#ff0000"
+        :disabled
+          opacity=0.5
+        option value="a"
+          text "A"
+"##;
+    contract::compile(bare_controls).unwrap_or_else(|e| panic!("{e}"));
+    // Conditional `appearance` can still render natively, so state parts are refused.
+    let cond_bare = r##"component App
+  state bare = true
+  state on = false
+  action toggle(v: bool)
+    on = v
+  view
+    input type="checkbox" appearance=(bare ? "none" : "auto") checked=on change=toggle aria-label="Agree"
+      :hover
+        border-color="#ff0000"
+"##;
+    assert_eq!(
+        contract::compile(cond_bare).unwrap_err().id,
+        "lower-state-target"
+    );
+    // `@media` switching `appearance` back to native also refuses state parts.
+    let media_native = r##"component App
+  state on = false
+  action toggle(v: bool)
+    on = v
+  view
+    input type="checkbox" appearance="none" checked=on change=toggle aria-label="Agree"
+      @media (min-width: 900px)
+        appearance="auto"
+      :hover
+        border-color="#ff0000"
+"##;
+    assert_eq!(
+        contract::compile(media_native).unwrap_err().id,
+        "lower-state-target"
+    );
+    // The cascade decides each width: a later block that sets `none` again
+    // over every width the class's `auto` holds leaves the control bare; one
+    // that leaves a gap does not.
+    for (element_from, bare) in [(500, true), (800, false)] {
+        let src = format!(
+            "style Wide\n  @media (min-width: 700px)\n    appearance=\"auto\"\n\ncomponent App\n  state on = false\n  action toggle(v: bool)\n    on = v\n  view\n    input type=\"checkbox\" class=Wide appearance=\"none\" checked=on change=toggle aria-label=\"Agree\"\n      @media (min-width: {element_from}px)\n        appearance=\"none\"\n      :hover\n        border-color=\"#ff0000\"\n"
+        );
+        match contract::compile(&src) {
+            Ok(_) => assert!(bare, "native from 700 to {element_from}px must refuse"),
+            Err(e) => {
+                assert!(!bare, "bare at every width: {e}");
+                assert_eq!(e.id, "lower-state-target");
+            }
+        }
+    }
+    // A component's typed prop passes its literal, and an `@media` block that
+    // covers every width makes a button bare as it does a control.
+    let typed_bare = "component App\n  view\n    Check(mode=\"none\")\ncomponent Check\n  props\n    mode: enum<\"auto\", \"none\">\n  view\n    input type=\"checkbox\" appearance=mode aria-label=\"Done\"\n      :hover\n        border-color=\"#ff0000\"\n";
+    contract::compile(typed_bare).unwrap_or_else(|e| panic!("{e}"));
+    let media_button = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button press=go\n      @media (min-width: 0px)\n        appearance=\"none\"\n      :hover\n        background-color=\"#ff0000\"\n      text \"Go\"\n";
+    contract::compile(media_button).unwrap_or_else(|e| panic!("{e}"));
+    // A select or a native button that is a list's row is told the row's way
+    // out first, which builds; `appearance="none"` alone the row refuses too.
+    for (row, bare) in [
+        ("select class=Field value=kind change=pick aria-label=\"Kind\"\n          option value=\"a\"\n            text \"A\"", false),
+        ("button class=Field press=pick(\"b\")\n          text \"B\"", true),
+    ] {
+        let src = format!("style Field\n  :hover\n    border-color=\"GrayText\"\n\ncomponent App\n  state kind = \"a\"\n  action pick(x: string)\n    kind = x\n  view\n    list\n        {row}\n");
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-state-target", "{e}");
+        assert!(e.message.contains("is a list's row"), "{e}");
+        assert_eq!(e.message.contains("appearance=\"none\""), bare, "{e}");
+        let mut boxed = src.replace("    list\n", "    list\n      box\n");
+        if bare {
+            boxed = boxed.replace("class=Field", "class=Field appearance=\"none\"");
+        }
+        contract::compile(&boxed).unwrap_or_else(|e| panic!("{e}"));
+    }
+    // Native `select` still refuses `:disabled`, `:active`, and `:checked`.
+    for part in [
+        ":disabled\n        opacity=0.5",
+        ":active\n        opacity=0.8",
+        ":checked\n        opacity=0.8",
+    ] {
+        let src = format!(
+            "component App\n  state kind = \"a\"\n  state off = false\n  action pick(v: string)\n    kind = v\n  view\n    select value=kind change=pick disabled=off aria-label=\"Kind\"\n      {part}\n      option value=\"a\"\n        text \"A\"\n"
+        );
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-state-target", "{part}: {e}");
+        assert!(
+            e.message.contains("`select` (line 7)") && e.message.contains("appearance=\"none\""),
+            "{part}: {e}"
+        );
+    }
+    // Native `button` still refuses base `background-color`/`border-color`/`box-shadow` via
+    // NATIVE_ROWS, and refuses `:hover`/`:focus-visible` looks with `lower-state-target`.
+    for row in [
+        "background-color=\"#ff0000\"",
+        "border-color=\"#ff0000\"",
+        "box-shadow=\"0 2px 4px #000000\"",
+    ] {
+        let base_src = format!(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button appearance=\"auto\" press=go {row}\n      text \"Go\"\n"
+        );
+        assert_eq!(
+            contract::compile(&base_src).unwrap_err().id,
+            "lower-button-style-attr",
+            "{row}"
+        );
+        let look_src = format!(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button appearance=\"auto\" press=go\n      :hover\n        {row}\n      text \"Go\"\n"
+        );
+        assert_eq!(
+            contract::compile(&look_src).unwrap_err().id,
+            "lower-state-target",
+            "hover {row}"
+        );
+    }
+    // Date picker without `appearance="none"` still refuses state parts.
+    let date_ctrl = "component App\n  state d = \"2026-12-06\"\n  view\n    input type=\"date\" value=d aria-label=\"Due\"\n      :hover\n        border-color=\"#ff0000\"\n";
+    let date_err = contract::compile(date_ctrl).unwrap_err();
+    assert_eq!(date_err.id, "lower-state-target");
+    assert!(date_err.message.contains("`input` (line 4)"), "{date_err}");
+}
+
+#[test]
+fn a_class_state_part_refused_on_a_control_points_at_the_element() {
+    let checkbox = r#"style Field
+  border="1px solid -exact-separator"
+  :hover
+    border-color="GrayText"
+  :focus-visible
+    border-color="AccentColor"
+
+component App
+  state on = false
+  action toggle(v: bool)
+    on = v
+  view
+    main
+      input type="checkbox" class=Field checked=on change=toggle aria-label="Agree"
+"#;
+    let e = contract::compile(checkbox).unwrap_err();
+    assert_eq!(e.id, "lower-state-target", "{e}");
+    assert_eq!((e.span.line, e.span.col), (14, 7), "{e}");
+    for phrase in [
+        "`input` (line 14)",
+        "`:hover`",
+        "`style Field` (line 4)",
+        "appearance=\"none\"",
+        "wrap it in a box",
+    ] {
+        assert!(e.message.contains(phrase), "missing {phrase:?}: {e}");
+    }
+    assert!(e.related.is_empty(), "{e}");
+    // Slider (`input type="range"`) and conditional class also report element tag, line, and style.
+    let conditional = checkbox
+        .replace(
+            "style Field",
+            "style Plain\n  border=\"1px solid -exact-separator\"\n\nstyle Field",
+        )
+        .replace(
+            "input type=\"checkbox\" class=Field checked=on change=toggle aria-label=\"Agree\"",
+            "input type=\"range\" class=(on ? Field : Plain) value=50 aria-label=\"Level\"",
+        );
+    let ce = contract::compile(&conditional).unwrap_err();
+    assert_eq!(ce.id, "lower-state-target", "{ce}");
+    assert_eq!((ce.span.line, ce.span.col), (17, 7), "{ce}");
+    assert!(
+        ce.message.contains("`input` (line 17)") && ce.message.contains("`style Field` (line 7)"),
+        "{ce}"
+    );
+    // Two-function `transform` in a style keeps class attribution intact (`class_spans`).
+    let two_fn = "style Fancy\n  transform=\"translateX(2px) scale(1.05)\"\n  :hover\n    opacity=0.5\n\ncomponent App\n  view\n    input type=\"checkbox\" class=Fancy aria-label=\"A\"\n";
+    let te = contract::compile(two_fn).unwrap_err();
+    assert_eq!(te.id, "lower-state-target", "{te}");
+    assert_eq!((te.span.line, te.span.col), (8, 5), "{te}");
+    assert!(
+        te.message.contains("`input` (line 8)") && te.message.contains("`style Fancy` (line 4)"),
+        "{te}"
+    );
+    // Native button, list row, and nested text run from a class report element tag, line, and style.
+    let native_btn = "style Btn\n  :hover\n    opacity=0.5\n\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button class=Btn press=go\n      text \"Go\"\n";
+    let be = contract::compile(native_btn).unwrap_err();
+    assert_eq!(be.id, "lower-state-target", "{be}");
+    assert_eq!((be.span.line, be.span.col), (10, 5), "{be}");
+    assert!(
+        be.message.contains("`button` (line 10)")
+            && be.message.contains("`style Btn` (line 3)")
+            && be.message.contains("appearance=\"none\""),
+        "{be}"
+    );
+    let list_row = "style Row\n  :hover\n    opacity=0.5\n\ncomponent App\n  state rows = [\"a\"]\n  view\n    list flex=1\n      for r in rows key=r\n        column class=Row\n          text r\n";
+    let re = contract::compile(list_row).unwrap_err();
+    assert_eq!(re.id, "lower-state-target", "{re}");
+    assert_eq!((re.span.line, re.span.col), (10, 9), "{re}");
+    assert!(
+        re.message.contains("`column` (line 10)") && re.message.contains("`style Row` (line 3)"),
+        "{re}"
+    );
+    let text_run = "style Glow\n  :hover\n    opacity=0.5\n\ncomponent App\n  view\n    text\n      text \"x\" class=Glow\n";
+    let ne = contract::compile(text_run).unwrap_err();
+    assert_eq!(ne.id, "lower-state-target", "{ne}");
+    assert_eq!((ne.span.line, ne.span.col), (8, 7), "{ne}");
+    assert!(
+        ne.message.contains("`text` (line 8)") && ne.message.contains("`style Glow` (line 3)"),
+        "{ne}"
+    );
+    // Direct state part on a native control keeps the row's span and names element tag, line, and escape hatches.
+    let direct = "component App\n  state on = false\n  view\n    input type=\"checkbox\" checked=on aria-label=\"Agree\"\n      :hover\n        border-color=\"GrayText\"\n";
+    let de = contract::compile(direct).unwrap_err();
+    assert_eq!(de.id, "lower-state-target", "{de}");
+    assert_eq!((de.span.line, de.span.col), (6, 9), "{de}");
+    assert!(
+        de.message.contains("`:hover` on `input` (line 4)")
+            && de.message.contains("appearance=\"none\""),
+        "{de}"
+    );
+    // Imported aliased, unaliased, conditional, and imported-component styles keep authored spelling.
+    let dir = Scratch::new(format!("exact2-state-target-alias-{}", std::process::id()));
+    let imported = dir.join("action_row.contract");
+    let app = dir.join("app.contract");
+    std::fs::write(
+        &imported,
+        "style ActionButton\n  border=\"1px solid -exact-separator\"\n  :hover\n    border-color=\"GrayText\"\n",
+    )
+    .unwrap();
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    std::fs::write(
+        &app,
+        "use ActionButton as Field from \"./action_row.contract\"\n\nstyle ActionButton\n  padding=8\n\ncomponent App\n  view\n    main\n      input type=\"checkbox\" class=Field aria-label=\"Agree\"\n",
+    )
+    .unwrap();
+    let (app_canon, imported_canon) = (canon(&app), canon(&imported));
+    let ie = contract::compile_path(&app).unwrap_err();
+    assert_eq!(ie.id, "lower-state-target", "{ie}");
+    assert_eq!(ie.file.as_deref().map(canon), Some(app_canon), "{ie}");
+    assert_eq!((ie.span.line, ie.span.col), (9, 7), "{ie}");
+    assert!(
+        ie.message.contains("`input` (line 9)")
+            && ie
+                .message
+                .contains("imported class `Field` (`style ActionButton`, line 4)")
+            && !ie.message.contains("ActionButton__"),
+        "{ie}"
+    );
+    std::fs::write(
+        &app,
+        "use ActionButton from \"./action_row.contract\"\n\ncomponent App\n  view\n    main\n      input type=\"checkbox\" class=ActionButton aria-label=\"Agree\"\n",
+    )
+    .unwrap();
+    let ue = contract::compile_path(&app).unwrap_err();
+    assert_eq!(ue.id, "lower-state-target", "{ue}");
+    assert!(
+        ue.message.contains("`input` (line 6)")
+            && ue
+                .message
+                .contains("imported `style ActionButton` (line 4)"),
+        "{ue}"
+    );
+    std::fs::write(
+        &imported,
+        "style ActionButton\n  border=\"1px solid -exact-separator\"\n  :hover\n    border-color=\"GrayText\"\n\ncomponent Picker\n  view\n    input type=\"checkbox\" class=ActionButton aria-label=\"Agree\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &app,
+        "use Picker from \"./action_row.contract\"\n\nstyle ActionButton\n  padding=8\n\ncomponent App\n  view\n    main\n      Picker()\n",
+    )
+    .unwrap();
+    let oe = contract::compile_path(&app).unwrap_err();
+    assert_eq!(oe.id, "lower-state-target", "{oe}");
+    assert_eq!(oe.file.as_deref().map(canon), Some(imported_canon), "{oe}");
+    assert_eq!((oe.span.line, oe.span.col), (8, 5), "{oe}");
+    assert!(
+        oe.message.contains("`input` (line 8)")
+            && oe.message.contains("`style ActionButton` (line 4)")
+            && !oe.message.contains("ActionButton__"),
+        "{oe}"
+    );
+}

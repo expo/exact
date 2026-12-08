@@ -53,11 +53,12 @@ package final class NativeButtonIOS: UIButton {
         applyingActiveConfiguration = true
         defer { applyingActiveConfiguration = false }
         configuration = config
+        guard activeBackground != nil || activeTitle != nil || activeSubtitle != nil || activeSymbol != nil else { return }
         let native = __configuration
-        activeBackground?.installed = native?.value(forKeyPath: "background.backgroundColorTransformer") as AnyObject?
-        activeTitle?.installed = native?.value(forKey: "titleTextAttributesTransformer") as AnyObject?
-        activeSubtitle?.installed = native?.value(forKey: "subtitleTextAttributesTransformer") as AnyObject?
-        activeSymbol?.installed = native?.value(forKey: "imageColorTransformer") as AnyObject?
+        if activeBackground != nil { activeBackground?.installed = native?.value(forKeyPath: "background.backgroundColorTransformer") as AnyObject? }
+        if activeTitle != nil { activeTitle?.installed = native?.value(forKey: "titleTextAttributesTransformer") as AnyObject? }
+        if activeSubtitle != nil { activeSubtitle?.installed = native?.value(forKey: "subtitleTextAttributesTransformer") as AnyObject? }
+        if activeSymbol != nil { activeSymbol?.installed = native?.value(forKey: "imageColorTransformer") as AnyObject? }
     }
     package override var configurationUpdateHandler: UIButton.ConfigurationUpdateHandler? {
         get { super.configurationUpdateHandler }
@@ -80,7 +81,7 @@ package final class NativeButtonIOS: UIButton {
     package override func updateConfiguration() {
         super.updateConfiguration()
         if let written { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     /// Glass ignores imageColorTransformer. Own only the tinted image while
     /// active; other native configuration fields remain UIKit's and the client's.
@@ -94,22 +95,27 @@ package final class NativeButtonIOS: UIButton {
     }
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if let written { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
+        if let written, written.face.rows.title["line_clamp"] != nil { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
         refreshActiveState()
     }
     var activeBackground: TransformerBase<UIConfigurationColorTransformer>?
     var activeTitle: TransformerBase<UIConfigurationTextAttributesTransformer>?
     var activeSubtitle: TransformerBase<UIConfigurationTextAttributesTransformer>?
     var activeSymbol: TransformerBase<UIConfigurationColorTransformer>?
+    /// Last form-accessibility values written by `applyFormAccessibility`, avoiding
+    /// swizzled `UIButtonAccessibility` getters when nothing changed.
+    var formNotEnabled = false
+    var formHint: String? = nil
     func resetActiveConfiguration() {
         activeImage = nil
         activeBackground = nil; activeTitle = nil; activeSubtitle = nil; activeSymbol = nil
     }
     func refreshActiveState() {
         updateActiveImage()
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     private func updateActiveImage() {
+        guard isGlass || activeImage != nil else { return }
         guard var config = configuration else { activeImage = nil; return }
         let previous = activeImage
         let base = config.image === previous?.shown ? previous?.base : config.image
@@ -147,13 +153,15 @@ package final class NativeButtonIOS: UIButton {
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         super.touchesBegan(touches, with: event)
     }
-    /// Where the touch lifted while UIKit sends the action it ends with (in
-    /// `super.touchesEnded`): its press's point (LLP 1021 D2). VoiceOver's
-    /// activation sends the action with no touch, and has none.
+    /// Lift point and click/device while UIKit sends `.primaryActionTriggered`; none for VoiceOver.
     private(set) var lifted: CGPoint?
+    private(set) var liftedInput: PressInput?
+    func takeLifted() -> (point: CGPoint?, input: PressInput?) { defer { lifted = nil; liftedInput = nil }; return (lifted, liftedInput) }
     package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         #if os(iOS)
         if let presenter = owner?.presenter, presenter.textSelection.hasActiveSelection,
            let t = touches.first, bounds.contains(t.location(in: self)) {
@@ -161,7 +169,8 @@ package final class NativeButtonIOS: UIButton {
         }
         #endif
         lifted = touches.first?.location(in: nil)
-        defer { lifted = nil }
+        liftedInput = touches.first?.pressInput
+        defer { lifted = nil; liftedInput = nil }
         super.touchesEnded(touches, with: event)
     }
     /// What was last written, so a batch that changes nothing writes nothing.
@@ -186,10 +195,19 @@ package final class NativeButtonIOS: UIButton {
         /// accessibility reads (the face's label among them). A list's next
         /// row of the same face sets no configuration on the button it reuses.
         func draws(as other: Written) -> Bool {
+            draws(as: other, ignoringTitle: false)
+        }
+        /// Whether `other` draws identically except for its title string, so a
+        /// recycled text button can update `config.title` in place.
+        func drawsExceptTitle(as other: Written) -> Bool {
+            draws(as: other, ignoringTitle: true)
+        }
+        private func draws(as other: Written, ignoringTitle: Bool) -> Bool {
             guard raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
                 && enabled == other.enabled && traits == other.traits && interactive == other.interactive && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
+            if ignoringTitle { face.title = nil; theirs.title = nil }
             if face.rows.button["written"] != nil { face.rows.button["written"] = nil }
             if theirs.rows.button["written"] != nil { theirs.rows.button["written"] = nil }
             if face.rows.title["written"] != nil { face.rows.title["written"] = nil }
@@ -204,6 +222,8 @@ package final class NativeButtonIOS: UIButton {
     /// A native button sent no padding: every side UIKit's
     static let unsaid: [CGFloat?] = [nil, nil, nil, nil]
     var written: Written?
+    /// Its authored active properties in motion (NativeButtonState.swift).
+    var activeMotion = ActiveMotion()
     /// Its natural size, kept for what it was measured with: UIKit lays the
     /// configuration out again for each ask, and every batch asks.
     private var measured: (written: Written?, traits: [AnyHashable], size: CGSize)?
@@ -262,19 +282,32 @@ package final class NativeButtonIOS: UIButton {
     /// A native invoker of a `role="menu"` popover shows it as its own
     /// pull-down (`MenuHost.nativeMenu`), as `MenuButton` does for a custom one.
     weak var menuFocus: MenuFocus?
-    weak var popover: NodeView?
+    /// Set by its first pull-down and kept through parking, so a menu it shows for a later row is noted too.
+    weak var menus: MenuHost?
+    @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
     /// The target and heading its menu was built for.
     var menuShape: String?
-    private(set) var isMenuOpen = false
-    private var menuConfiguration: UIContextMenuConfiguration?
-    /// No menu shows from it, nor is one still leaving.
-    var menuAtRest: Bool { !isMenuOpen && menuConfiguration == nil }
+    private(set) var isMenuOpen = false { didSet { notePresenting() } }
+    private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
+    /// True once an un-displayed configuration was cancelled by `dismissMenu()` while in a window,
+    /// so the native button retires as a heavy leaf instead of parking into the next row.
+    private var menuAbandoned = false
+    /// Owner incarnation each configuration was issued for, so a late callback cannot reach a
+    /// parked (`incarnation == 0`) or rebound button.
+    private var configurationIncarnations = NSMapTable<UIContextMenuConfiguration, NSNumber>.weakToStrongObjects()
+    /// True from configuration until the menu finishes ending (including while
+    /// UIKit prepares the presentation before `willDisplayMenuFor`).
+    var isPresentingMenu: Bool { isMenuOpen || menuConfiguration != nil }
+    /// No menu shows from it, nor is one still leaving or abandoned before display.
+    var menuAtRest: Bool { !isPresentingMenu && !menuAbandoned }
     func dismissMenu() {
         let wasOpen = isMenuOpen
         guard wasOpen || menuConfiguration != nil else { return }
         isMenuOpen = false
         if !wasOpen || window == nil {
+            if !wasOpen && window != nil { menuAbandoned = true }
             menuConfiguration = nil
             if wasOpen { menuFocus?.restore() }
         }
@@ -292,13 +325,20 @@ package final class NativeButtonIOS: UIButton {
         super.willMove(toWindow: newWindow)
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard window != nil else { return nil }
+        guard window != nil, let incarnation = owner?.incarnation, incarnation != 0 else { return nil }
         guard let configuration = super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) else { return nil }
         menuConfiguration = configuration
+        configurationIncarnations.setObject(NSNumber(value: incarnation), forKey: configuration)
         return configuration
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        guard window != nil, let incarnation = owner?.incarnation, incarnation != 0 else { return }
+        if let issued = configurationIncarnations.object(forKey: configuration)?.uint64Value {
+            guard issued == incarnation else { return }
+        } else {
+            configurationIncarnations.setObject(NSNumber(value: incarnation), forKey: configuration)
+        }
         menuFocus?.setAside()
         menuConfiguration = configuration
         isMenuOpen = true
@@ -358,7 +398,7 @@ extension NodeView {
     /// resolved first; then the press's focus
     /// (`focusForPress`), and `press` when there is a target, at `lifted`,
     /// the window point a touch lifted at (none from a key or VoiceOver).
-    func activateNative(at lifted: CGPoint? = nil) {
+    func activateNative(at lifted: CGPoint? = nil, input: PressInput? = nil) {
         guard let presenter, !disabled, !inert else { return }
         // A button with its own press takes the action UIKit sent for its touch-up, which tolerates a lift a little past
         // its bounds, so it is tested at its centre; the lift point tests an ancestor
@@ -381,7 +421,7 @@ extension NodeView {
         guard !bubbled || path?.isLive(in: presenter) == true,
               lifetimes.allSatisfy({ $0() }), let target = heldTarget?.live(in: presenter), target.takesPress(bubbled: bubbled) else { return }
         presenter.menus.activating(from: self, pressing: target) {
-            presenter.press(target.id, at: lifted, bubbled: bubbled)
+            presenter.press(target.id, at: lifted, input: input, bubbled: bubbled)
         }
     }
 }
@@ -397,7 +437,9 @@ extension ControlHost {
         // identity and explicit name from its first frame as on a bare button.
         button.isAccessibilityElement = true
         button.accessibilityTraits.insert(.button)
-        button.addAction(UIAction { [weak button] _ in button?.owner?.activateNative(at: button?.lifted) }, for: .primaryActionTriggered)
+        button.addAction(UIAction { [weak button] _ in
+            if let lifted = button?.takeLifted() { button?.owner?.activateNative(at: lifted.point, input: lifted.input) }
+        }, for: .primaryActionTriggered)
         return button
     }
 
@@ -464,15 +506,27 @@ extension ControlHost {
         let redraw = previous.map { !$0.draws(as: written) } ?? true
         button.written = written
         if redraw {
-            let (_, drawn, glass) = Self.configuration(face)
-            button.isEnabled = written.enabled
-            button.isUserInteractionEnabled = written.interactive
-            ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
-                                         padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
-            button.drawn = drawn
-            if button.isGlass != glass {
-                button.isGlass = glass
-                owner.syncGlassSlot()
+            if let previous, previous.drawsExceptTitle(as: written),
+               previous.face.title?.isEmpty == false, written.face.title?.isEmpty == false,
+               face.image == nil, face.subtitle == nil,
+               var config = button.configuration {
+                config.title = face.title
+                button.applyActiveConfiguration(config)
+                if previous.active.properties(over: previous.face.rows) != written.active.properties(over: face.rows) {
+                    ButtonConfigurationIOS.syncActive(on: button)
+                }
+                if face.rows.title["line_clamp"] != nil { ButtonConfigurationIOS.titleLayout(face.rows.title, on: button) }
+            } else {
+                let (_, drawn, glass) = Self.configuration(face)
+                button.isEnabled = written.enabled
+                button.isUserInteractionEnabled = written.interactive
+                ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
+                                             padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
+                button.drawn = drawn
+                if button.isGlass != glass {
+                    button.isGlass = glass
+                    owner.syncGlassSlot()
+                }
             }
         } else if previous.map({ $0.active.properties(over: $0.face.rows) }) != written.active.properties(over: face.rows) {
             ButtonConfigurationIOS.syncActive(on: button)
@@ -518,10 +572,8 @@ extension MenuHost {
         if button.popover !== pop { button.dismissMenu() }
         button.popover = pop
         button.menuFocus = focus
-        button.toggled = { [weak self, weak presenter, weak pop] open in
-            if let pop { presenter?.popoverEvents.changed(pop, open: open) }
-            if !open, let pop, self?.presentedMenu[pop.id] != nil { self?.presentedMenu = [:] }
-        }
+        button.menus = self
+        button.toggled = menuToggle(for: pop)
         button.showsMenuAsPrimaryAction = true
         button.preferredMenuElementOrder = Self.order(v.props["menuOrder"])
         guard button.menu == nil || shape != button.menuShape else { return }
@@ -530,14 +582,26 @@ extension MenuHost {
     }
     /// `id`'s button parks with its row, its menu kept: the next sync is not
     /// to end it as no longer `id`'s.
-    func parkNativeMenu(_ id: UInt32) { nativeMenus[id] = nil }
-    /// A parked button with a menu is `id`'s now. Its menu answers only the
-    /// row it was built for (`rows(of:)` checks the incarnation), so the
-    /// sync builds `id`'s, or ends it if `id` opens no menu.
-    func adoptNativeMenu(_ button: NativeButtonIOS, of id: UInt32) {
+    func parkNativeMenu(_ id: UInt32) {
+        guard let button = nativeMenus.removeValue(forKey: id) else { return }
+        assert(button.menuAtRest, "only a native pull-down at rest parks")
+        button.popover = nil
+        button.toggled = nil
+        button.menuFocus = nil
+    }
+    /// A parked button with a menu is `node`'s now. Its menu answers only the
+    /// row it was built for (`rows(of:)` checks the incarnation), so the sync
+    /// builds `node`'s, or ends it if `node` opens no menu. A node that names
+    /// no target ends it here, since its batch may skip that sync
+    /// (`classifyListRows`).
+    func adoptNativeMenu(_ button: NativeButtonIOS, of node: NodeView) {
         guard button.menu != nil else { return }
+        guard node.props["popovertarget"] != nil || node.props["commandfor"] != nil else {
+            Self.endNativeMenu(button)
+            return
+        }
         button.menuShape = nil
-        nativeMenus[id] = button
+        nativeMenus[node.id] = button
     }
     /// The native button no longer opens a menu: its primary action is its activation again.
     static func endNativeMenu(_ button: NativeButtonIOS) {

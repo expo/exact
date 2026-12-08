@@ -13,9 +13,7 @@
 use crate::gpu::Gpu;
 use crate::host::{Host, HostError, PlanBytes};
 use crate::image::{AssetResolver, Assets, Images};
-use crate::paint::{
-    content_size, effective_overflow, Backend, Frame, PaintedBox, Painter, Rect4, Scene,
-};
+use crate::paint::{effective_overflow, Backend, Frame, PaintedBox, Painter, Rect4, Scene};
 use crate::raster::Raster;
 use crate::text::{Measurer, Shared, TextEngine};
 use exact_kernel::{NodeType, Overflow, PropId, ViewId};
@@ -80,7 +78,7 @@ mod history;
 pub mod ime;
 #[cfg(test)]
 mod launch_tests;
-mod layout_json;
+pub(crate) mod layout_json;
 mod media;
 mod number;
 mod painter;
@@ -92,7 +90,7 @@ mod reader_selection;
 mod replacement;
 #[cfg(target_os = "android")]
 pub(crate) use contact::InputClock;
-pub use frames::with_partitions;
+pub use frames::{with_partitions, WebFrame, WebFrameHeard, WebFramePlace};
 pub use present::Carried;
 use replacement::Waiting;
 pub use replacement::{ReloadResult, ReplacementOutcome};
@@ -137,7 +135,7 @@ pub(crate) mod palette;
 pub mod preferences;
 mod reach;
 pub(crate) mod remote;
-mod requests;
+pub(crate) mod requests;
 mod retained_action;
 mod reveal;
 #[cfg(test)]
@@ -209,17 +207,19 @@ pub use painter::SubmittedAppleFrame;
 pub use painter::{set_custom_painter, PainterChoice, PainterFactory, PainterInfo};
 pub(crate) use palette::reported_accent;
 pub use palette::{material, ContrastPalette, Material, Palette, ReaderPalette, MATERIAL_ROLES};
+pub use pointer::finger as secondary_pointer;
 pub use pointer::PointerKind;
 #[cfg(target_os = "android")]
 #[doc(hidden)]
 pub use requests::android::attach as attach_android_module;
+pub use requests::open_url::UrlAnswer;
 pub use requests::{AgentTurn, Handed, Haptic, Pick, Request};
-pub use scrollers::{Scroller, Under, PAGE};
+pub use scrollers::{PanSet, Scroller, Under, PAGE};
 pub use stage::SHEET_HANDLE;
-pub(crate) use stage::{sheet_full_size, sheet_handle, sheet_span};
+pub(crate) use stage::{sheet_detent, sheet_full_size, sheet_handle, sheet_span};
 pub use window::{Chrome, Window};
 
-use addressed_tap::PaintHit;
+pub(crate) use addressed_tap::PaintHit;
 
 /// The presenter: one host, its painter, and the host state.
 pub struct Presenter<D: DataSource> {
@@ -262,7 +262,7 @@ pub struct Presenter<D: DataSource> {
     /// What is pressed as the shell delivered it, whatever became of its
     /// contact, by bit: 1 the primary button or first touch
     /// ([`Presenter::pointer_down`]); 2, 4, 8 and 16 `pointer_aux`'s; 32 and
-    /// 64 a touch on the shell's top and bottom bar ([`Presenter::bar_event`]).
+    /// 64 a touch on the shell's top and bottom bar ([`Presenter::bar_tool`]).
     pub(crate) pressed: u32,
     /// A touch is down on the shell's view, by its own word
     /// ([`Presenter::set_touching`]).
@@ -297,10 +297,11 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus: Option<ViewId>,
     /// A focus command selected a node before its first presented layout.
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
+    pub(crate) focus_prevented_scroll: Option<ViewId>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
-    /// Last connected path from the focused node, for a removal commit.
-    focus_out: Vec<(ViewId, Event)>,
+    /// Last connected `focusout` path, group recovery snapshot, and focus move count.
+    pub(crate) focus_state: tabs::FocusState,
     /// The current pointer press may yield its focus to a newly mounted field.
     pub(crate) autofocus_from: Option<ViewId>,
     /// The controls commits disabled and blurred (`blur_disabled_focus`) since
@@ -324,10 +325,9 @@ pub struct Presenter<D: DataSource> {
     ime: Option<ime::Composition>,
     ime_epoch: u64,
     field_reveal: bool,
-    window_active: bool,
     window_focus: Option<exact_kernel::NodeKey>,
     clipboard: Option<Box<dyn clipboard::Clipboard>>,
-    url_opener: Option<links::UrlOpener>,
+    url_opener: Option<requests::open_url::UrlOpener>,
     file_viewer: Option<links::FileViewer>,
     window_closer: Option<Box<dyn Fn()>>,
     window_focuser: Option<Box<dyn Fn()>>,
@@ -364,20 +364,24 @@ pub struct Presenter<D: DataSource> {
     /// Where the pointer last moved for hover (`hover_at`): a frame that
     /// moves content under it hovers again there (`follow_pointer`).
     hover_point: Option<(f32, f32)>,
+    /// Engine time (seconds) of the last resting-pointer hover check for
+    /// reader-lowered SVG geometry animations (ensures one final settled check).
+    lowered_svg_hover_at: Option<f64>,
     /// The node holding the pointer's `pointerdown` until it lifts.
     pointer_held: Option<exact_kernel::NodeKey>,
-    /// Where the last pointer press was, its `clientX`/`clientY` (LLP 1021 D2).
-    pub(crate) press_point: Option<(f32, f32)>,
+    /// The last pointer press: viewport point, click count and device (LLP 1021 D2).
+    pub(crate) press_point: Option<pointer::Press>,
     /// Bubbling path from `pointer_held` up for `pointerdown`/`pointerup`/`pointercancel`.
     pointer_path: Vec<exact_kernel::NodeKey>,
     /// During a pointer or wheel walk, defer retired-contact cancel until it ends.
     pointer_walking: bool,
     /// Held primary pointer buttons (DOM bits) and active multi-touch contacts (#3002).
     pointer_buttons: u8,
-    pointers: pointer::Contacts,
+    pub(crate) pointers: pointer::Contacts,
     pub(crate) pads: crate::surfaces::controls::PadRoute,
     pub(crate) control_bindings: BTreeMap<(u32, u32), crate::surfaces::ControlBinding>,
     pub(crate) control_contact: Option<(ViewId, f32, f32)>,
+    pub(crate) agent_contact: crate::agent::contact::AgentContact,
     boxes: Vec<PaintedBox>,
     boxes_page: (f32, f32),
     /// Bumped whenever `boxes` is replaced.
@@ -394,6 +398,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    #[cfg(any(target_os = "android", test))]
+    fine_pointer: device::FinePointer,
     text_scale: f32,
     /// Pointer kind and drag slop: mouse and shared slop until a shell says (D7.4).
     pointer_kind: PointerKind,
@@ -430,6 +436,7 @@ pub struct Presenter<D: DataSource> {
     /// The executor for a request that leaves the process (LLP 1016 D2).
     executor: crate::executor::Executor,
     start_executor: crate::executor::Start,
+    fold_accents: Option<exact_runner::AccentFold>,
     /// Requests held at dispatch until a commit or source wake releases them (LLP 1027.002 D3).
     parked: BTreeMap<u64, exact_runner::RequestOut>,
     refusal_turn: bool,
@@ -485,6 +492,9 @@ pub struct Presenter<D: DataSource> {
     /// Whether the platform keeps an iframe's partition, where only the
     /// platform can say (`exactPage().iframePartition`; `presenter/frames.rs`).
     pub frame_partitions: Option<fn() -> Option<bool>>,
+    /// The frames a host shows in web views, and whether the journal has
+    /// the line for an `iframe` nothing shows (`presenter/web_frames.rs`).
+    frames: frames::Frames,
 }
 /// Two decimals, the agent API's precision.
 fn r2(x: f32) -> f64 {
@@ -510,6 +520,8 @@ fn console_line(method: exact_runner::Console, line: &str) {
         eprintln!("console: {line}");
     }
 }
+pub(super) type Hit = (ViewId, Option<exact_kernel::Cursor>);
+
 impl<D: DataSource> Presenter<D> {
     /// Boot from entry zero or one selected generation. The selected asset
     /// roster is complete: absent names cannot fall through to `root`.
@@ -543,7 +555,7 @@ impl<D: DataSource> Presenter<D> {
             Some(delivery),
             launch,
             region,
-            services,
+            services.for_compat(compat),
         )?;
         presenter.compat = compat.to_string();
         presenter.host.incoming_links = crate::app::IncomingLinks::from_compat(compat);
@@ -602,7 +614,9 @@ impl<D: DataSource> Presenter<D> {
         #[cfg(not(windows))]
         let (backend, painter) = painter.open().map_err(HostError::Painter)?;
         let mut images = (services.open_images)(assets.clone());
+        images.enable_journal();
         images.fit(viewport, scale);
+        let requests = requests::State::new();
         let (mut host, error) = Host::boot_decoded(
             decoded,
             data,
@@ -616,6 +630,8 @@ impl<D: DataSource> Presenter<D> {
             Some(text.clone()),
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
+            services.fold_accents,
+            Some(requests.inbox.clone()),
         )?;
         // Mark before the first delivery, which the presenter makes: the budget runs from the boot
         if services.marked {
@@ -646,6 +662,9 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         images.enable_decode();
+        for line in images.take_journal() {
+            host.log(line);
+        }
         // Initial selected layout and asset metadata/integrity accepted.
         // Decoded pixels and their natural dimensions arrive together later.
         // Only now may the app's queued requests reach its executor.
@@ -656,6 +675,7 @@ impl<D: DataSource> Presenter<D> {
             host.log(note.to_string());
         }
         let mut brush = Painter::new(text.clone(), scale, backend);
+        brush.set_box_transform(host.box_transform_enabled());
         brush.canvases.drawings = host.canvas_snapshots().clone();
         let mut p = Presenter {
             last_wheel: None,
@@ -664,6 +684,7 @@ impl<D: DataSource> Presenter<D> {
             host,
             executor,
             start_executor,
+            fold_accents: services.fold_accents,
             parked: BTreeMap::new(),
             refusal_turn: false,
             collection: collection::State::default(),
@@ -686,8 +707,9 @@ impl<D: DataSource> Presenter<D> {
             hosts: 0,
             focus: None,
             focus_reveal: None,
+            focus_prevented_scroll: None,
             type_ahead: Default::default(),
-            focus_out: Vec::new(),
+            focus_state: Default::default(),
             autofocus_from: None,
             disabled_blur: Vec::new(),
             edited: None,
@@ -703,7 +725,6 @@ impl<D: DataSource> Presenter<D> {
             ime: None,
             ime_epoch: 0,
             field_reveal: false,
-            window_active: true,
             window_focus: None,
             clipboard: None,
             url_opener: None,
@@ -726,6 +747,7 @@ impl<D: DataSource> Presenter<D> {
             pointer: None,
             hovered: Vec::new(),
             hover_point: None,
+            lowered_svg_hover_at: None,
             pointer_held: None,
             press_point: None,
             pointer_path: Vec::new(),
@@ -733,6 +755,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: 0,
             pointers: pointer::Contacts::default(),
             control_contact: None,
+            agent_contact: crate::agent::contact::AgentContact::None,
             pads: Default::default(),
             control_bindings: BTreeMap::new(),
             boxes: Vec::new(),
@@ -753,13 +776,15 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            #[cfg(any(target_os = "android", test))]
+            fine_pointer: Default::default(),
             text_scale: 1.0,
             pointer_kind: PointerKind::Mouse,
             slop: exact_motion::gesture::SLOP,
             window: Default::default(),
             reader: Default::default(),
             colors: Default::default(),
-            requests: requests::State::new(),
+            requests,
             hosted: Default::default(),
             top: Default::default(),
             alerts: Vec::new(),
@@ -810,13 +835,15 @@ impl<D: DataSource> Presenter<D> {
             last_region_scale: None,
             hatches: Default::default(),
             frame_partitions: None,
+            frames: Default::default(),
         };
         p.read_ranges();
-        p.set_system_scheme(false);
         // The scheme the app chose at an earlier launch, in the first frame
         // whenever the host runs the boot's commands.
         let kept = preferences::app_dark(p.host.runner().asked().scheme.as_ref());
-        p.app_scheme(kept);
+        p.init_scheme(kept, p.host.runner().viewport().preferences.dark);
+        p.prepare_boot_modules(services.shell);
+        p.watch_focus(None);
         let e = p.after_commit();
         p.booting = false;
         if let Some(reason) = p.assets.take_refusal() {
@@ -950,10 +977,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn after_commit(&mut self) -> Option<String> {
         self.dirty |= self.brush.paint_epoch != Some(self.host.kernel().epoch());
         self.sync_accent_seed();
-        self.finish_commit()
+        let (a, b) = (self.finish_commit(), self.drain_dispatch_focus_yield());
+        a.or(b)
     }
 
     fn finish_commit(&mut self) -> Option<String> {
+        self.host.acts.sync_dispatch += 1;
         let error = self.service_commit();
         self.drag_committed();
         self.size_controls();
@@ -963,6 +992,7 @@ impl<D: DataSource> Presenter<D> {
         let refined = crate::traced(c"exact refine collections", || self.refine_collections());
         let geometry = self.refresh_transform_geometry();
         self.sync_surface();
+        self.host.acts.sync_dispatch -= 1;
         error.or(refined).or(geometry)
     }
     // Collection feedback calls this directly: never recurse through refinement.
@@ -971,6 +1001,8 @@ impl<D: DataSource> Presenter<D> {
         self.service_commit()
     }
     fn service_commit(&mut self) -> Option<String> {
+        self.focus_state.servicing += 1;
+        self.host.acts.sync_dispatch += 1;
         self.sync_split();
         let top = self.stage_top();
         self.sync_stage();
@@ -1010,11 +1042,11 @@ impl<D: DataSource> Presenter<D> {
         self.sync_field_values();
         let admitted = self.host.grants();
         for r in self.host.take_requests() {
-            // A deadline the surface and auth paths can't keep, or a long poll
-            // on work that is no HTTP request (LLP 1016.000 D8): the executor
-            // refuses it at admission, fencing later ordered work.
+            // A deadline, keepalive, or long poll no non-HTTP path can keep:
+            // the executor refuses it at admission, fencing later ordered work.
             if r.request
                 .timeout_refusal()
+                .or(r.request.keepalive_refusal())
                 .or(r.request.long_poll_refusal())
                 .is_some()
             {
@@ -1102,10 +1134,7 @@ impl<D: DataSource> Presenter<D> {
                 self.fragment_armed = Some((op.activation, self.person_scrolls));
             }
         }
-        if !commands.is_empty() {
-            self.commands.extend(commands);
-            self.executor.notify();
-        }
+        self.queue_commit_commands(commands);
         let renewed = self.renew();
         let mut error = renewed.or(self.sync_images());
         if !self.booting {
@@ -1117,7 +1146,7 @@ impl<D: DataSource> Presenter<D> {
         }
         // A focusout can synchronously reveal the route this commit hid.
         self.retire_scroll_ends();
-        let (focus_sent, focus_error) = self.clear_removed_focus();
+        let (focus_sent, focus_error, recovery) = self.clear_removed_focus();
         error = error.or(focus_error);
         if !focus_sent {
             self.sync_zoom();
@@ -1130,12 +1159,16 @@ impl<D: DataSource> Presenter<D> {
             error = error.or(self.autofocus());
             self.arrive();
         }
+        let recovered = recovery.and_then(|r| self.schedule_or_recover(r));
+        error = error.or(recovered);
         // Hidden windows service commits without painting. Invalidate kept rows
         // and maintain measured text here so neither waits for a display frame.
         self.advance_snap_layout();
         let dirty = self.host.row_dirty.take_changes();
         self.brush.rows_dirty(self.host.kernel(), dirty);
         self.text.borrow_mut().maintain();
+        self.host.acts.sync_dispatch -= 1;
+        self.focus_state.servicing -= 1;
         error
     }
 
@@ -1203,7 +1236,7 @@ impl<D: DataSource> Presenter<D> {
             }
             self.scroll_end.forget(*id);
             self.wheel_snap.remove(id);
-            self.dirty |= self.scroll.remove(id).is_some();
+            self.dirty |= self.forget_scroll(*id);
         }
         self.renew_scroll_anchors(&renewed);
         self.drag_renewed(&renewed);
@@ -1215,57 +1248,6 @@ impl<D: DataSource> Presenter<D> {
         }
         self.dirty = true;
         self.host.set_intrinsics(reports)
-    }
-
-    fn clamp_scroll(&mut self) -> bool {
-        self.restore_scroll_anchors();
-        let (collection_limits, held) = (self.collection_scroll_limits(), self.hidden_scrollers());
-        let kernel = self.host.kernel();
-        let region = self.host.content_region();
-        let mut gone = Vec::new();
-        let mut clamped = Vec::new();
-        let mut changed = false;
-        for (id, off) in self.scroll.iter_mut().filter(|(id, _)| !held.contains(*id)) {
-            match kernel.node(*id) {
-                Some(n) => {
-                    let next = self
-                        .display
-                        .bounds(kernel, *id)
-                        .unwrap_or_else(|| {
-                            self.brush.scroll_bounds(
-                                kernel,
-                                region,
-                                &n,
-                                collection_limits.get(id).copied(),
-                                &|id| self.host.presented(id),
-                                self.host.scaled_presented(),
-                            )
-                        })
-                        .clamp(*off);
-                    if *off != next {
-                        clamped.push((*id, *off, next));
-                        changed = true;
-                    }
-                    *off = next;
-                }
-                None => gone.push(*id),
-            }
-        }
-        for (id, before, after) in clamped {
-            self.rebase_clamped_anchor(id, before, after);
-        }
-        changed |= !gone.is_empty();
-        for id in gone {
-            self.scroll.remove(&id);
-        }
-        let doc = self.document();
-        let viewport = self.display.viewport().unwrap_or(self.viewport);
-        let page = self.page;
-        self.page.0 = self.page.0.clamp(0.0, (doc.0 - viewport.0).max(0.0));
-        self.page.1 = self.page.1.clamp(0.0, (doc.1 - viewport.1).max(0.0));
-        self.rebase_clamped_anchor(PAGE, page, self.page);
-        self.publish_scroll();
-        changed || self.page != page
     }
 
     /// Every node's painted box, in paint order (a fresh frame when stale).
@@ -1302,7 +1284,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 collection_limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         let (min, max) = (bounds.min, bounds.max);
@@ -1335,44 +1317,12 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn hit_with_visibility(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
-        // Under an open surface of the top layer the page is inert.
-        if !self.display.contains(x, y) || self.shape_surface_open() {
-            return None;
-        }
-        self.boxes();
-        self.painted_hit(&self.boxes, x, y, mode)
-            .map(|id| self.inline_hit(id, x, y).unwrap_or(id))
+        self.hit_cursor(x, y, mode).map(|(id, _)| id)
     }
 
     /// Hit-test a slice of the latest paint, in front-to-back order.
     fn painted_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
-        boxes
-            .iter()
-            .rev()
-            .filter(|b| {
-                (mode == PaintHit::PublishedAll || self.alert_allows(b.id))
-                    && !self.host.flying(b.id)
-                    && (b.contains(x, y)
-                        && crate::paint::hits(self.host.kernel(), b, x, y)
-                        && (mode != PaintHit::ScrollbarCover
-                            || b.for_hit().inside_rounded_border(x, y))
-                        || crate::paint::slop_hits(self.host.kernel(), b, x, y))
-                    && !self.host.route_visibility(b.id).1
-                    && self.display.allows(self.host.kernel(), b.id)
-            })
-            .find_map(|b| {
-                if mode == PaintHit::Current && !self.brush.region_blocks_action(b.id) {
-                    let mut hit = b.for_hit();
-                    let node = self.host.kernel().node(b.id)?;
-                    hit.pointer_hit = node
-                        .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
-                        != exact_kernel::PointerEvents::None
-                        && crate::paint::paints(self.host.kernel(), b.id, None);
-                    self.svg_hit(&hit, x, y)
-                } else {
-                    self.svg_hit(b, x, y)
-                }
-            })
+        self.painted_hit_with_region(boxes, x, y, mode, false)
     }
 
     /// The agent's wheel: over the node's center.
@@ -1444,17 +1394,6 @@ impl<D: DataSource> Presenter<D> {
         self.host.runner_mut().admit_live(Some(&self.compat));
         self.host.runner_mut().place_controls(&self.compat);
         self.link_activities();
-    }
-
-    /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
-    /// a `delivery` resource is answered again, and the picture follows.
-    pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
-        crate::executor::configure_user_agent_from_compat(json);
-        self.compat = json.to_string();
-        self.measure();
-        let e = self.host.set_delivery_from_compat(json);
-        let after = self.after_commit();
-        e.or(after)
     }
 
     /// The box of a node, if painted.

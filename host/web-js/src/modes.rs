@@ -27,6 +27,7 @@
 //! set any of them in place ([`every`], [`design`]); a release build folds
 //! the others inline, as before, byte for byte.
 
+use exact_kernel::style::sides::Pair;
 use exact_kernel::style::theme::Kind;
 use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
@@ -209,9 +210,9 @@ impl Modes {
         plan: &Plan,
         sites: &crate::emit::Sites,
         warnings: &mut Vec<String>,
-    ) -> Result<Vec<Option<Parts>>, String> {
+    ) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
         crate::measures::refuse_inline(plan)?;
-        let mut parts = crate::style::project(plan, sites, warnings)?;
+        let (mut parts, mut media_paint) = crate::style::project_with_media(plan, sites, warnings)?;
         if !self.tokens.is_empty() {
             let plain = written(&parts);
             let kinds: Vec<Kind> = self
@@ -253,14 +254,16 @@ impl Modes {
             // The variant's own warnings are the first projection's again, but a form the browser has no
             // counterpart for that only this mode's tokens set is warned for here (LLP 1123 D17)
             let mut more = Vec::new();
-            let projected = crate::style::project(plan, sites, &mut more);
+            let projected = crate::style::project_with_media(plan, sites, &mut more);
             warnings.extend(
                 more.into_iter()
                     .filter(|w| crate::style::owner_rows::is_use(w)),
             );
             // The plan's own tokens again (an edit is the runner's, D13).
             let _ = bridge::role_overrides(plan);
-            parts = projected?;
+            let (p, mp) = projected?;
+            parts = p;
+            media_paint = mp;
             for p in parts.iter_mut().flatten() {
                 p.css = self.substitute(&p.css);
                 for (_, look) in &mut p.looks {
@@ -288,6 +291,15 @@ impl Modes {
                     self.type_rows_in(plan, m.bindings.iter(), decls);
                     self.math_rows_in(plan, m.bindings.iter(), decls, &mut uses)?;
                 }
+                let at = plan.looks.partition_point(|l| (l.node.0 as usize) < i);
+                for l in plan.looks[at..]
+                    .iter()
+                    .take_while(|l| l.node.0 as usize == i)
+                {
+                    if let Some((_, decls)) = p.looks.iter_mut().find(|(s, _)| *s == l.state) {
+                        self.math_rows_in(plan, l.bindings.iter(), decls, &mut uses)?;
+                    }
+                }
                 // A form with no browser counterpart whose value reads a token warns whatever a mode resolves it to
                 warnings.extend(
                     (uses.drain(..)).filter_map(|id| crate::style::owner_rows::warning(i, id)),
@@ -297,7 +309,7 @@ impl Modes {
                 }
             }
         }
-        Ok(parts)
+        Ok((parts, media_paint))
     }
 
     /// A node's static rows that name a type or family token the page
@@ -358,8 +370,13 @@ impl Modes {
         target: &mut String,
         uses: &mut Vec<StyleId>,
     ) -> Result<(), String> {
-        for b in bindings.map(|b| plan.binding(b)) {
-            if b.kind != BindingKind::Style {
+        let rows: Vec<_> = (bindings.map(|b| plan.binding(b)))
+            .filter(|b| b.kind == BindingKind::Style)
+            .collect();
+        for (at, b) in rows.iter().enumerate() {
+            // A row's declaration holds its last binding, as the projection
+            // and an `@media` rule apply them in order.
+            if rows[at + 1..].iter().any(|later| later.id == b.id) {
                 continue;
             }
             let Some(text) = crate::style::literal(plan, plan.code(b.expr)) else {
@@ -394,7 +411,12 @@ impl Modes {
                 continue;
             }
             let prop = crate::style::css_property(id);
-            let Some((.., at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == prop) else {
+            // A side of a pair named logically is declared by its logical
+            // name (`exact_web::css::inline_side`).
+            let logical = Pair::of(id).map(|_| exact_web::css::logical_side(id));
+            let Some((.., at)) =
+                (spans(target).into_iter().rev()).find(|(n, ..)| *n == prop || Some(*n) == logical)
+            else {
                 return Err(format!("`{prop}=\"{text}\"`: the JS target writes no `{prop}` declaration to hold it; write the token's value, or a token for the whole expression in the design"));
             };
             target.replace_range(at, &css);

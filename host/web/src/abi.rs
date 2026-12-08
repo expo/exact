@@ -52,6 +52,8 @@ pub struct Bridge<D: DataSource> {
     pan: crate::pan_velocity::PanVelocity,
     /// The page's clock while it owns time, kept for every boot (`clock.rs`)
     live_clock: Option<fn() -> f64>,
+    /// The page's scheme (`"http:"` or `"https:"`), set before boot for slashless links.
+    page_protocol: Option<&'static str>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -60,8 +62,12 @@ mod clock;
 mod geometry;
 mod midi;
 mod mode;
+mod navigation;
 mod presence;
 mod requests;
+mod store;
+#[cfg(test)]
+pub(crate) use store::page_snapshot;
 
 #[cfg(test)]
 mod refusal_tests;
@@ -82,6 +88,7 @@ impl<D: DataSource> Bridge<D> {
             links: crate::HostLinks::CORE,
             pan: crate::pan_velocity::PanVelocity::new(),
             live_clock: None,
+            page_protocol: None,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -101,14 +108,6 @@ impl<D: DataSource> Bridge<D> {
         self.links = links;
     }
 
-    /// The page's snapshot of the app's kept secrets (LLP 1018 D6): the
-    /// input buffer's first `len` bytes (`page_snapshot`), taken by the next
-    /// `boot` or `boot_plan` (a `boot_plan` beside a running host carries its
-    /// store instead).
-    pub fn store(&mut self, len: usize) {
-        self.snapshot = page_snapshot(&self.input[..len.min(self.input.len())]);
-    }
-
     /// A rendered page's digest, a newline, and its checkpoint as the page
     /// carries it (LLP 1048.000 D6): the input buffer's first `len` bytes,
     /// taken by the next `boot`.
@@ -119,23 +118,18 @@ impl<D: DataSource> Bridge<D> {
             .map(|(digest, page)| (digest.to_string(), page.to_string()));
     }
 
-    /// Display preferences occupy bits 0–7, gamut 26–27, HDR 28 and display mode 29–31.
-    /// Bit 8 is folded, 9–16 are the segment columns and 17–24 the rows (zero means one).
-    /// The browser resolves segment lengths (LLP 1078 D6). Bit 25 is reserved.
-    /// Screen orientation, screen reader and `update` arrive separately.
-    pub fn set_preferences(&mut self, bits: u32) {
-        self.preferences = exact_runner::Preferences {
-            orientation: self.preferences.orientation,
-            update: self.preferences.update,
-            screen_reader: self.preferences.screen_reader,
-            ..exact_runner::Preferences::from_bits((bits & 0xff) | ((bits >> 26) << 8))
-        };
-        self.fold = fold_bits(bits);
-    }
-
     /// Screen orientation for the next boot or resize.
     pub fn set_orientation(&mut self, code: u32) {
         self.preferences.orientation = exact_runner::ScreenOrientation::from_code(code);
+    }
+
+    /// The page's URL protocol for the next boot: 1 `http:`, 2 `https:`, 0 unknown.
+    pub fn set_page_protocol(&mut self, code: u32) {
+        self.page_protocol = match code {
+            1 => Some("http:"),
+            2 => Some("https:"),
+            _ => None,
+        };
     }
 
     /// The page's `update` media feature for the next boot or resize (0 = fast, 1 = slow, 2 = none).
@@ -253,8 +247,7 @@ impl<D: DataSource> Bridge<D> {
     /// Requests in flight refuse it unless `let_go` (the dev loop's, LLP 1007 §6):
     /// then it boots carrying state as [`Self::boot_plan`] does.
     pub fn boot_module(&mut self, lengths: [usize; 3], admitted: D, let_go: bool) -> u32 {
-        let busy = self.host.as_ref().is_some_and(|h| h.runner().has_pending());
-        if !let_go && busy {
+        if !let_go && self.requests_pending() != 0 {
             return self.refuse(
                 "module replacement waits for in-flight requests to settle; retry the update",
             );
@@ -317,29 +310,31 @@ impl<D: DataSource> Bridge<D> {
             .host
             .as_ref()
             .map(|host| host.runner().reboot_sequence());
-        let booted = exact_runner::time::launching_with(launch_facts, || match checkpoint {
-            Some((digest, page)) => Host::boot_checkpoint_linked(
-                self.links,
-                plan,
-                data,
-                &page,
-                &digest,
-                sequence.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            ),
-            None => Host::boot_linked(
-                self.links,
-                plan,
-                data,
-                sequence.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            ),
+        let booted = crate::host::with_page_protocol(self.page_protocol, || {
+            exact_runner::time::launching_with(launch_facts, || match checkpoint {
+                Some((digest, page)) => Host::boot_checkpoint_linked(
+                    self.links,
+                    plan,
+                    data,
+                    &page,
+                    &digest,
+                    sequence.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                ),
+                None => Host::boot_linked(
+                    self.links,
+                    plan,
+                    data,
+                    sequence.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                ),
+            })
         });
         match booted {
             Ok((host, batch)) => {
@@ -374,17 +369,19 @@ impl<D: DataSource> Bridge<D> {
                 .rsplit('\n')
                 .next()
                 .is_some_and(|l| !l.is_empty() && l != "/");
-        let booted = exact_runner::time::launching_with(launch_facts, || {
-            Host::boot_linked(
-                self.links,
-                &plan,
-                data,
-                carried.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            )
+        let booted = crate::host::with_page_protocol(self.page_protocol, || {
+            exact_runner::time::launching_with(launch_facts, || {
+                Host::boot_linked(
+                    self.links,
+                    &plan,
+                    data,
+                    carried.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                )
+            })
         });
         match booted {
             Ok((host, batch)) => {
@@ -443,43 +440,6 @@ impl<D: DataSource> Bridge<D> {
             .as_ref()
             .map_or_else(|| "[]".to_string(), |host| host.font_catalog().to_string());
         self.emit(out)
-    }
-
-    /// `exact_host_back`: the platform's own Back (LLP 1115 D5), a batch.
-    pub fn host_back(&mut self, id: u64, now_ms: f64) -> u32 {
-        let out = match self.host.as_mut() {
-            Some(h) => h.host_back(id, now_ms),
-            None => "{\"ops\":[],\"timers\":false,\"error\":\"not booted\"}".to_string(),
-        };
-        self.emit(out)
-    }
-
-    /// `exact_host_go`: the platform's own navigation to the location in the
-    /// input buffer (LLP 1115.000 D4.3), a batch.
-    pub fn host_go(&mut self, len: usize, now_ms: f64) -> u32 {
-        let location = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
-        let out = match self.host.as_mut() {
-            Some(h) => h.host_go(&location, now_ms),
-            None => "{\"ops\":[],\"timers\":false,\"error\":\"not booted\"}".to_string(),
-        };
-        self.emit(out)
-    }
-
-    /// Canonical location from the input URL. @ref LLP 1038 D8
-    pub fn location_of(&mut self, len: usize) -> u32 {
-        let href = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
-        self.emit(exact_route::location_of(&href))
-    }
-
-    /// Whether the location in the input buffer names a declared route
-    /// (LLP 1038 §7): the page then follows a same-origin link in place.
-    pub fn route_matches(&self, len: usize) -> u32 {
-        let location = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
-        u32::from(
-            self.host
-                .as_ref()
-                .is_some_and(|host| host.route_matches(&location)),
-        )
     }
 
     /// Resolve an opaque list key, or return the absent-index sentinel.
@@ -585,8 +545,9 @@ impl<D: DataSource> Bridge<D> {
             // their targets, toggle (50), scrollend (51), a file drag's enter
             // and leave (55, 56), a paste with files (57), an iframe's record (58), an atom's press (59),
             // a left swipe (61), a scroll drag's start (62) and release (63), a drag source's start (69) and end
-            // (70), `dragover` (71) and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73 => {
+            // (70), `dragover` (71), `keyboardgeometrychange` (73), and
+            // `compositionstart` and `compositionend` (74, 75) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73..=75 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),
@@ -812,7 +773,7 @@ impl<D: DataSource> Bridge<D> {
         self.emit(out)
     }
 
-    /// `key\nblock\ninline` in the input buffer (LLP 1070.000 §5); the key may hold a newline.
+    /// The agent's `key\nblock\ninline`, or a deferred authored reveal with view zero.
     pub fn into_view(&mut self, view: u32, len: usize) -> u32 {
         let text = String::from_utf8_lossy(self.input.get(..len).unwrap_or(&[])).into_owned();
         let mut parts = text.rsplitn(3, '\n');
@@ -822,6 +783,7 @@ impl<D: DataSource> Bridge<D> {
         );
         let key = parts.next().unwrap_or("");
         let out = match self.host.as_mut() {
+            Some(host) if view == 0 => host.scroll_into_view_command(&text),
             Some(host) => host.scroll_into_view(view, key, block, inline),
             None => crate::batch::Batch::new().finish(None, false, 0.0, Some("not booted")),
         };
@@ -849,14 +811,18 @@ impl<D: DataSource> Bridge<D> {
         }
         use exact_motion::{HoldEnd, Property, Value};
         let decoded = (|| -> Result<_, exact_plan::PlanError> {
-            let mut r = exact_plan::bytes::Reader::new(
-                self.input
-                    .get(..len)
-                    .filter(|_| len == 48)
-                    .ok_or(exact_plan::PlanError::BadCount(len as u32))?,
-            );
+            let mut r =
+                exact_plan::bytes::Reader::new(self.input.get(..len).filter(|_| len == 48).ok_or(
+                    exact_plan::PlanError::BadCount {
+                        table: "count",
+                        count: len,
+                    },
+                )?);
             if r.u32()? != 1 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             Ok((
                 r.u32()?,
@@ -982,6 +948,9 @@ impl<D: DataSource> Bridge<D> {
         // `tap @t` / `type @t` answer a held device request (LLP 1069.007
         // D4) before any view is looked up.
         let out = match self.host.as_mut() {
+            Some(h) if exact_runner::agent::source_hold_refusal(&request).is_some() => {
+                h.agent(&request)
+            }
             Some(h) => match exact_runner::agent::drop_stream(h.runner_mut(), &request) {
                 Some(Ok(drop)) => h.advanced(drop),
                 Some(Err(e)) => exact_runner::json::error(&e),
@@ -1107,13 +1076,7 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().baked_plan($compat.as_bytes()))
         }
 
-        /// The page's snapshot of the app's kept secrets (LLP 1018 D6), from
-        /// the input buffer's first `len` bytes (`name NUL value NUL …`),
-        /// for the next `exact_boot`.
-        #[no_mangle]
-        pub extern "C" fn exact_store(len: u32) {
-            EXACT_BRIDGE.with(|b| b.borrow_mut().store(len as usize))
-        }
+        $crate::store_exports!();
 
         /// A rendered page's digest and checkpoint (LLP 1048.000 D6), from
         /// the input buffer's first `len` bytes, for the next `exact_boot`.
@@ -1217,20 +1180,30 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().dispatch(view, kind, len as usize, now_ms))
         }
 
-        /// The platform's own Back from visit `id` (LLP 1115 D5); returns
-        /// the batch's length.
+        /// The platform's own Back from visit `id` (LLP 1115 D5), for the
+        /// Back or Forward `delivery` when it is not negative (LLP 1038 D7);
+        /// returns the batch's length.
         #[no_mangle]
-        pub extern "C" fn exact_host_back(id: f64, now_ms: f64) -> u32 {
-            EXACT_BRIDGE.with(|b| b.borrow_mut().host_back(id as u64, now_ms))
+        pub extern "C" fn exact_host_back(id: f64, delivery: f64, now_ms: f64) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().host_back(id as u64, delivery, now_ms))
         }
 
-        /// The platform's own navigation to a location (the input buffer),
-        /// for the browser's Forward and a link to a declared route under a
-        /// root with no `navigate` handler (LLP 1115.000 D4.3); returns the
-        /// batch's length.
+        /// The platform's own navigation to a location (the input buffer's
+        /// first `len` bytes), for the browser's Forward and a link to a
+        /// declared route under a root with no `navigate` handler (LLP
+        /// 1115.000 D4.3), answering the Back or Forward whose stamp follows
+        /// in `rlen` more (LLP 1038 §3); returns the batch's length.
         #[no_mangle]
-        pub extern "C" fn exact_host_go(len: u32, now_ms: f64) -> u32 {
-            EXACT_BRIDGE.with(|b| b.borrow_mut().host_go(len as usize, now_ms))
+        pub extern "C" fn exact_host_go(len: u32, rlen: u32, now_ms: f64) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().host_go(len as usize, rlen as usize, now_ms))
+        }
+
+        /// [`exact_dispatch`] of a press (kind 0) or a navigate (14) whose
+        /// payload is the input buffer's first `len` bytes, answering the
+        /// Back or Forward whose stamp follows in `rlen` more (LLP 1038 D7).
+        #[no_mangle]
+        pub extern "C" fn exact_dispatch_traversal(view: u32, kind: u32, len: u32, rlen: u32, now_ms: f64) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().dispatch_traversal(view, kind, len as usize, rlen as usize, now_ms))
         }
 
         /// The router's location from an incoming URL, in the output buffer.
@@ -1275,6 +1248,12 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().set_update(code))
         }
 
+        /// The page's `any-pointer` (bit 0 coarse, bit 1 fine) and `any-hover` (bit 2 hover).
+        #[no_mangle]
+        pub extern "C" fn exact_set_any_input(code: u32) {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().set_any_input(code))
+        }
+
         /// The agent's substitute for the screen reader's state, which a
         /// browser never reports (`Bridge::set_screen_reader`; LLP 1039 D10).
         #[no_mangle]
@@ -1300,6 +1279,12 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_set_page(bits: u32) -> u32 {
             EXACT_BRIDGE.with(|b| b.borrow_mut().set_page(bits))
+        }
+
+        /// The page's URL protocol for the next boot: 1 `http:`, 2 `https:`, 0 unknown.
+        #[no_mangle]
+        pub extern "C" fn exact_set_page_protocol(code: u32) {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().set_page_protocol(code));
         }
 
         /// The root font size in CSS pixels (LLP 1069.000 D3); returns the
@@ -1472,25 +1457,4 @@ macro_rules! list_exports {
             EXACT_BRIDGE.with(|b| b.borrow_mut().into_view(view, len as usize))
         }
     };
-}
-
-/// What the page holds, as `name NUL value NUL …`. `localStorage` holds
-/// text, so a kept answer's bytes are base64 there (`Batch::store`); one
-/// that is not (an older build's hex) is kept empty, so it is never used
-/// and the runner can still forget it.
-pub(crate) fn page_snapshot(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut parts = text.split('\0');
-    let mut snapshot = Vec::new();
-    while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-        let value = if name.starts_with(exact_runner::Store::KEPT) {
-            exact_runner::agent::unbase64(value).unwrap_or_default()
-        } else {
-            value.as_bytes().to_vec()
-        };
-        if !name.is_empty() {
-            snapshot.push((name.to_string(), value));
-        }
-    }
-    snapshot
 }

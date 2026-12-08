@@ -82,6 +82,8 @@ impl<D: DataSource> Presenter<D> {
             || self.host.content_region().is_some()
             || !self.brush.canvases.is_empty()
             || !self.brush.placements.is_empty()
+            || !self.alerts.is_empty()
+            || self.images.has_held_part()
         {
             return None;
         }
@@ -101,8 +103,10 @@ impl<D: DataSource> Presenter<D> {
             page: bits(self.page),
             viewport: bits(self.viewport),
             // A navigation root covering the window under `auto` keeps `env()` at 0.
-            safe: env
-                .root_local
+            safe: self
+                .host
+                .bars()
+                .window_safe
                 .unwrap_or([env.top, env.right, env.bottom, env.left]),
             dark: self.brush.dark,
             controls: self.controls.clone(),

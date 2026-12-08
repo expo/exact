@@ -198,9 +198,7 @@ impl Painter {
             & (crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM)
             == 0
         {
-            ts.pre_concat(
-                shown.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)),
-            )
+            ts.pre_concat(shown.node_transform(&node, rect))
         } else {
             ts.pre_translate(shown.layout[0], shown.layout[1])
         };
@@ -266,7 +264,9 @@ impl Painter {
             && node.computed_row(StyleId::ImageRendering, |s| s.image_rendering)
                 == exact_kernel::ImageRendering::Auto
             && node.style.rare.mask_image.gradient().is_none()
-            && !node.style.rare.clip_path.has_path()
+            && (walk.scene.clips)(id)
+                .as_ref()
+                .map_or(!node.style.rare.clip_path.has_path(), |c| !c.has_path())
             && paint.background[3] == 0
             && paint.gradients.is_empty()
             && paint.widths.iter().all(|w| *w == 0.0)

@@ -17,12 +17,14 @@
 //!
 //! An answer that awaits its own request (a fetch, a module's call) with a
 //! timer of its own armed hands that request out carrying the timer's time
-//! (`wake_ms`, and no continuation). It is I/O, so the clocks wait on it as
-//! on any request; but if an advance reaches that time before its reply,
-//! the request runs on as module work (LLP 1146 D2), its reply delivered in
-//! a module turn, and the answer's continuation goes out in its place,
-//! landing as a released wait does ([`DataSource::timer_before_reply`]). So
-//! `Promise.race([fetch, timeout])` gives up on time, as a browser's does.
+//! (`wake_ms`, and no continuation; a GET's body read has one, and stands as
+//! that GET). It is I/O, so the clocks wait on it as on any request; but if
+//! an advance reaches that time before its reply, the request runs on as
+//! module work (LLP 1146 D2), its reply delivered in a module turn, and the
+//! answer's continuation goes out in its place, landing as a released wait
+//! does ([`DataSource::timer_before_reply`]). So `Promise.race([fetch,
+//! timeout])` and `Promise.race([response.json(), timeout])` give up on
+//! time, as a browser's do.
 use super::super::{DataSource, Dispatch, RequestOut, Runner};
 
 /// What the runner keeps for answers' timers.
@@ -65,12 +67,10 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             match (r.request.wake_ms, r.request.continuation) {
-                (Some(wake), Some(token)) => {
+                (Some(wake), Some(token)) if !r.request.stands_as_request() => {
                     self.clock.data.wakes.push((r.ticket, token, wake as f64))
                 }
-                (Some(wake), None)
-                    if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) =>
-                {
+                (Some(wake), _) if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) => {
                     self.clock.data.races.push((r.ticket, wake as f64));
                 }
                 _ => {}
@@ -97,7 +97,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether request `ticket` is still its target's, awaited by its answer.
     fn racing(&self, ticket: u64) -> bool {
-        self.pending.iter().any(|p| p.ticket == ticket)
+        !self.is_superseded(ticket) && self.pending.contains_ticket(ticket)
     }
 
     /// Whether request `ticket` waits for an answer's timer not yet due: no
@@ -110,9 +110,14 @@ impl<D: DataSource> Runner<D> {
     fn data_timer_due(&self, ticket: u64) -> Option<f64> {
         let now = self.now_ms;
         let data = &self.clock.data;
+        // A request that stands as one races its timer (`races`): it is I/O, queued or handed out.
+        // Only a wake waits on the timer alone.
         let held = (data.held.iter().chain(&self.requests))
             .filter(|r| r.ticket == ticket)
-            .filter_map(|r| due(r).or(r.request.wake_ms.map(|ms| ms as f64)));
+            .filter_map(|r| {
+                let wake = r.request.wake_ms.filter(|_| !r.request.stands_as_request());
+                due(r).or(wake.map(|ms| ms as f64))
+            });
         let wakes = (data.wakes.iter())
             .filter(|(t, _, _)| *t == ticket)
             .map(|(_, _, at)| *at);
@@ -152,10 +157,14 @@ impl<D: DataSource> Runner<D> {
     /// `state.pending`: each target's name (a tool handler's, as
     /// `tool_tickets` names it), its ticket and when it is due.
     pub fn data_timer_waits(&self) -> Vec<(String, u64, f64)> {
-        let targets = (self.pending.iter()).map(|p| (self.target_name(p.target), p.ticket));
-        (targets.chain(self.tool_tickets()))
-            .filter_map(|(name, ticket)| Some((name, ticket, self.data_timer_due(ticket)?)))
-            .collect()
+        let targets = (self.pending.iter())
+            .filter(|p| !self.is_superseded(p.ticket))
+            .map(|p| (self.target_name(p.target), p.ticket));
+        (targets
+            .chain(self.tool_tickets())
+            .chain(self.module_work_tickets()))
+        .filter_map(|(name, ticket)| Some((name, ticket, self.data_timer_due(ticket)?)))
+        .collect()
     }
 
     /// Hand out every timer wait due by `at`, and release every wake due by
@@ -188,6 +197,9 @@ impl<D: DataSource> Runner<D> {
         }
         let races = std::mem::take(&mut self.clock.data.races);
         for (ticket, when) in races {
+            if !self.racing(ticket) {
+                continue;
+            }
             if when > at {
                 self.clock.data.races.push((ticket, when));
             } else {
@@ -201,10 +213,13 @@ impl<D: DataSource> Runner<D> {
     /// source can resume the answer, the request runs on as module work and
     /// the answer's continuation takes its place. Whether that went out.
     fn timer_first(&mut self, ticket: u64) -> bool {
+        // A superseded request's reply is dropped: its timer must not resume it.
+        debug_assert!(self.racing(ticket));
         // Only plain requests out with the host use this continuation path.
+        // A race is filed only for a request that stands as one
+        // (`hold_data_timers`), and its ticket names that request alone.
         let plain = |p: &&super::super::PendingReq| {
-            p.continuation.is_none()
-                && p.stream.is_none()
+            p.stream.is_none()
                 && !p.upload
                 && !p.held
                 && !p.long_poll
@@ -212,26 +227,30 @@ impl<D: DataSource> Runner<D> {
                 && !p.refused
                 && !p.unsent()
         };
-        let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && plain(&p)) else {
+        let Some(p) = self.pending.get(ticket).filter(plain) else {
             return false;
         };
-        let p = &self.pending[pos];
         let Some((token, mut request)) =
             self.data
                 .timer_before_reply(&self.store, p.source_flight(), p.fetch)
         else {
             return false;
         };
-        self.keep_running(ticket, token, self.pending[pos].fetch);
+        let fetch = p.fetch;
+        self.keep_running(ticket, token, fetch);
         let next = self.next_ticket;
         self.next_ticket += 1;
+        request.mutation_ticket = None;
         request.reach = self.reach_of(self.ticket_cause(ticket));
-        let p = &mut self.pending[pos];
-        p.ticket = next;
+        let p = self
+            .pending
+            .rekey_ticket(ticket, next)
+            .expect("checked pending ticket");
         p.completion = None;
         p.continuation = request.continuation;
         p.fetch = None;
         p.keepable = None;
+        p.replay_unsafe = p.is_replay_unsafe();
         p.effects = false;
         p.grant = None;
         let target = p.target;

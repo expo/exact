@@ -15,8 +15,11 @@ fn run_reusing(body: Asm, scratch: &mut Scratch) -> Result<Outcome, Trap> {
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -205,8 +208,11 @@ fn a_shared_string_counts_its_bytes_in_every_place() {
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -429,8 +435,11 @@ fn join_takes_a_step_per_item() {
             plan: &plan,
             strings: &strings,
             router: None,
+            traversal: None,
             lists: None,
             format: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            fold_accents: None,
             geometry: None,
             slots: &[],
             derives: &[],
@@ -486,5 +495,50 @@ fn join_prints_items_as_to_string_does() {
             4
         ),
         Err(stdlib::JoinError::TooLong)
+    );
+}
+
+#[test]
+fn machine_refuses_call_fn_as_malformed() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let num = b.primitive(exact_plan::TypeKind::Number);
+    let mut leaf = Asm::new();
+    leaf.number(42.0);
+    let f0 = b.fn_row(0, true, &leaf.finish());
+    let mut body = Asm::new();
+    body.number(1.0).simple(Opcode::Pop).call_fn(f0, 0);
+    let code = b.code(body);
+    b.derive("caller", num, code);
+    let plan = b.finish().unwrap();
+    let strings = intern(&plan);
+    let env = Env {
+        plan: &plan,
+        strings: &strings,
+        router: None,
+        traversal: None,
+        lists: None,
+        format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
+        geometry: None,
+        slots: &[],
+        derives: &[],
+        resources: (&[]).into(),
+        params: &[],
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[]).into(),
+        current_resources: (&[]).into(),
+        failed_resources: (&[]).into(),
+        failed_why: (&[]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[]).into(),
+    };
+    // Number (9) + Pop (1) = pc 10 for CallFn.
+    assert_eq!(
+        eval(plan.shared(code), &env, &[]),
+        Err(Trap::Malformed { pc: 10 })
     );
 }

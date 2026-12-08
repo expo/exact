@@ -22,7 +22,7 @@ use exact_plan::BindingKind;
 use std::fmt::Write as _;
 
 mod faults;
-pub use faults::{drop_stream, release_fetch};
+pub use faults::{drop_stream, hold_conflict, release_fetch, release_source, source_hold_refusal};
 mod lineage;
 mod looks;
 mod owned;
@@ -63,6 +63,9 @@ pub fn carried() -> bool {
 /// a host stamps on its own replies (D3). Anything else is an
 /// `{"error":…}`.
 pub fn handle<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
+    if faults::source_hold_refusal(request).is_some() {
+        return tagged(runner, faults::faults(runner, request));
+    }
     let reply = match field_str(request, "op").as_deref() {
         Some("tree") => tree_request(runner, request),
         Some("state") => state_with(runner, request),
@@ -287,11 +290,11 @@ pub fn holds<D: DataSource>(runner: &Runner<D>) -> String {
         tickets.map(|t| t.to_string()).collect::<Vec<_>>().join(",")
     };
     let mut all: Vec<u64> = runner.pending().iter().map(|(_, t)| *t).collect();
-    all.extend(runner.device_holds().iter().map(|h| h.ticket));
+    all.extend(runner.live_device_holds().map(|h| h.ticket));
     all.sort_unstable();
     format!(
         "{{\"holds\":[{}],\"tickets\":[{}]}}",
-        join(&mut runner.device_holds().iter().map(|h| h.ticket)),
+        join(&mut runner.live_device_holds().map(|h| h.ticket)),
         join(&mut all.into_iter())
     )
 }
@@ -416,7 +419,10 @@ fn answer_hold<D: DataSource>(
             None => return (error(&format!("type @{ticket} needs a value")), None),
         }
     };
-    if runner.holds(ticket) && !runner.device_holds().iter().any(|h| h.ticket == ticket) {
+    if !runner.is_superseded(ticket)
+        && runner.holds(ticket)
+        && !runner.live_device_holds().any(|h| h.ticket == ticket)
+    {
         let e = format!("@{ticket} is a network request; only a held device request is answered");
         return (error(&e), None);
     }
@@ -828,6 +834,7 @@ pub fn state_masking<D: DataSource>(
     observed_ms: f64,
     passwords: Vec<String>,
 ) -> String {
+    let reveal = field_bool(request, "reveal");
     let plan = runner.plan();
     let mut s = String::new();
     let _ = write!(
@@ -907,6 +914,7 @@ pub fn state_masking<D: DataSource>(
     );
     s.push_str(",\"displayMode\":");
     quote(media.display_mode.keyword(), &mut s);
+    let _ = write!(s, ",\"fullscreen\":{}", media.fullscreen);
     s.push_str(",\"screenReader\":");
     quote(media.screen_reader.keyword(), &mut s);
     s.push_str(",\"navigationType\":");
@@ -927,6 +935,11 @@ pub fn state_masking<D: DataSource>(
     if !runner.faults().is_empty() {
         s.push_str(",\"faults\":");
         s.push_str(&runner.faults_json());
+    }
+    // The requests `answer fetch` fixtures matched (#3518).
+    if !runner.faults().fetches_empty() {
+        s.push_str(",\"fetches\":");
+        s.push_str(&runner.faults().fetches_json(reveal));
     }
     s.push_str(",\"derives\":{");
     for (i, row) in plan
@@ -1157,7 +1170,7 @@ pub fn state_masking<D: DataSource>(
         quote(why, &mut s);
     }
     s.push_str("}}");
-    if field_bool(request, "reveal") {
+    if reveal {
         s
     } else {
         password::mask(runner, passwords, s)

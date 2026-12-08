@@ -544,6 +544,21 @@ impl Kernel {
                 .collect()
         };
         let parts = shown(row);
+        // The compiler's alignment box carries the views. The same live text
+        // as a standard cell decides whether the cell speaks for those views.
+        if row.props.bool(PropId::GroupedPlainLabel) == Some(true) {
+            out.custom = true;
+            if let [content] = parts.as_slice() {
+                let mut labels = shown(content)
+                    .into_iter()
+                    .filter(|part| part.node_type == NodeType::Text);
+                out.title = labels.next().as_ref().and_then(text_of);
+                if out.title.is_some() {
+                    out.secondary = labels.next().as_ref().and_then(text_of);
+                }
+            }
+            return out;
+        }
         // A text with inline runs, a link or a press of its own is more
         // than a cell's one label or switch can stand for: the runs keep
         // their styles, and each action stays its own element. So does an
@@ -763,7 +778,9 @@ impl Kernel {
 /// configurations put it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupedMargins {
-    /// The card's left and right insets from the list's content-box edges.
+    /// The card's left and right insets from the list's content-box edges;
+    /// `card[0]` may be negative when a full-width cell reaches past the left
+    /// edge over a side band.
     pub card: [f32; 2],
     /// The cell's left and right layout margins.
     pub cell: [f32; 2],
@@ -858,14 +875,14 @@ pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::
                 s.margin.left = Lpa::length(m.card[0]);
             }
         } else {
-            s.padding.left = Lp::length(m.card[0] + m.cell[0]);
+            s.padding.left = Lp::length((m.card[0] + m.cell[0]).max(0.0));
         }
         if written.has(StyleId::PaddingRight) {
             if !written.has(StyleId::MarginRight) && s.margin.right != Lpa::length(0.0) {
                 s.margin.right = Lpa::length(m.card[1]);
             }
         } else {
-            s.padding.right = Lp::length(m.card[1] + m.cell[1]);
+            s.padding.right = Lp::length((m.card[1] + m.cell[1]).max(0.0));
         }
         return;
     }

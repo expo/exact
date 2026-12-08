@@ -7,13 +7,14 @@ import { designPath } from '../../scripts/forma-design-path.mjs';
 import { streamFrame } from '../../scripts/forma-builds.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { availableParallelism, tmpdir } from 'node:os';
 import { builtSettings, sourceInputChanges } from '../../js/bake/src/__exact_env.mjs';
 import { changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
-import { filesystemRead } from '../../scripts/filesystem.mjs';
+import { filesystem, filesystemRead } from '../../scripts/filesystem.mjs';
 import { within } from '../../scripts/paths.mjs';
+import { currentManifest } from '../../scripts/app.mjs';
 import { compilerFrom, freshCompiler, toolEnv } from '../../scripts/tools.mjs';
 import { childTreeOptions, stopBuildTree } from '../web/dev-startup.mjs';
 import { watchDirectoryInputs } from '../web/dev-watch.mjs';
@@ -57,10 +58,21 @@ const children = new Set();
 function killChildren() {
   for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill(); } catch { /* gone */ } } }
 }
+/** Whether a frame's file server (`sharedFile`) serves a segment: not empty or dot-prefixed, no `\`, `:` or control byte. */
+const webPublicSegment = (part) => !!part && !part.startsWith('.') && !/[\\:\x00-\x1f]/.test(part);
+/** The files under `dir`'s `assets/` a frame's file server serves, listed by the filesystem helper it reads through:
+ * each directory, `assets/` included, is opened through no symbolic link, and a link refuses the list. */
+export function servedAssetNames(dir) {
+  let files;
+  try { files = filesystem({ op: 'files', root: realpathSync(dir), path: 'assets' }); }
+  catch (error) { throw new Error(`${resolve(dir, 'assets')}: ${error.message}`); }
+  return Object.keys(files ?? {}).filter((name) => name.split('/').every(webPublicSegment));
+}
+
 async function sharedFile(root, rest) {
   let path;
   try { path = decodeURIComponent(rest.slice(1)).replace(/\/$/, ''); } catch { /* invalid escape */ }
-  if (path && !/%2f/i.test(rest) && path.split('/').every(part => part && !part.startsWith('.') && !/[\\:\x00-\x1f]/.test(part))) {
+  if (path && !/%2f/i.test(rest) && path.split('/').every(webPublicSegment)) {
     for (const file of [path, path + '/index.html']) {
       try {
         const body = Buffer.from(await filesystemRead({ op: 'get', root, path: file }), 'base64');
@@ -171,6 +183,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
       rmSync(stage, { recursive: true, force: true });
       if (frame) log(`${shown}: building`);
       const started = Date.now(), webCompiler = env.EXACT_WEB_COMPILER || compiler();
+      const ownerId = (app.selector ? currentManifest(app)?.app.id : null) ?? app.id;
       const entry = frame ? [app.dir, '--frame', frame, '--serve-frame'] : [live];
       const buildEnv = { ...env };
       if (frame) buildEnv.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
@@ -179,7 +192,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
         !compilerFrom('exact-web-js', resolve(target, `debug/exact-web-js${EXE}`), env)) {
         buildEnv.CARGO_TARGET_DIR = resolve(cache, 'cargo');
       }
-      const out = await step(process.execPath, [resolve(root, 'host/web-js/build.mjs'), ...entry, '--out', stage, '--render', 'none', '--dev'], { env: buildEnv });
+      const out = await step(process.execPath, [resolve(root, 'host/web-js/build.mjs'), ...entry, ...(ownerId ? ['--resolved-app-id', ownerId] : []), '--out', stage, '--render', 'none', '--dev'], { env: buildEnv });
       if (mine !== run) return;
       if (frame) {
         if (inputs.read(frame, schedule, stage, started, out.code === 0)) again = true;
@@ -222,7 +235,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
   /** Its plan's map, by its digest, its own last few (never the app's store). */
   function keepMap() {
     try {
-      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, 'app.plan.map.json'));
+      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, '.gen', 'app.plan.map.json'));
       if (JSON.parse(bytes).digest !== digest) return;
       maps.delete(digest); maps.set(digest, bytes);
       for (const old of [...maps.keys()].slice(0, Math.max(0, maps.size - MAPS))) maps.delete(old);
@@ -484,9 +497,13 @@ export function frameBuildQueue(limit = Math.max(1, Math.floor(availableParallel
 /** Each file in frames/ runs on its own stream, after the first request for it. */
 export function frameLoops(options) {
   const loops = new Map(), queue = frameBuildQueue(), inputs = frameInputs(options.app.dir), root = realpathSync(options.app.dir);
+  // A file as the frame's server reads it (`sharedFile`): through no symbolic link below the real `root`.
   const identity = name => {
-    const info = statSync(resolve(root, name), { throwIfNoEntry: false });
-    return info?.isFile() ? [info.dev, info.ino, info.size, info.ctimeMs].join('/') : null;
+    const path = resolve(root, name);
+    try {
+      const info = lstatSync(path, { throwIfNoEntry: false });
+      return info?.isFile() && realpathSync(path) === path ? [info.dev, info.ino, info.size, info.ctimeMs].join('/') : null;
+    } catch { return null; }
   };
   const publicFiles = new Map();
   for (const { name } of options.files ?? []) if (/^(assets|deck)\//.test(name)) {
@@ -637,10 +654,15 @@ export function frameLoops(options) {
         if (/^frames\/[^/]+(?:\.contract|\.fixture\.mts)$/.test(name)) {
           if (existsSync(path)) frameSources.add(path); else frameSources.delete(path);
         }
-        if (!/^(assets|deck)\//.test(name)) continue;
-        const id = identity(name);
-        if (publicFiles.get(name) !== id) publicChanges.push(name);
-        publicFiles.set(name, id);
+        if (!/^(assets|deck)(?:\/|$)/.test(name)) continue;
+        const was = publicFiles.get(name) ?? null, id = identity(name);
+        if (was !== id) publicChanges.push(name);
+        if (id) publicFiles.set(name, id); else publicFiles.delete(name);
+        // A file added to or removed from `assets/`, alone or with a directory above it, changes `APP_ASSETS`: a rebuild.
+        const gone = [...publicFiles.keys()].filter(key => key.startsWith(name + '/') && !identity(key));
+        for (const key of gone) publicFiles.delete(key);
+        publicChanges.push(...gone);
+        if (/^assets(?:\/|$)/.test(name) && (Boolean(was) !== Boolean(id) || gone.length)) unknown = true;
       }
       for (const loop of loops.values()) {
         if (unknown || loop.state().failed) loop.schedule();

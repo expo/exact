@@ -57,6 +57,8 @@ package protocol NavigationHosting: AnyObject {
     /// A key's default: Escape or Command-period goes Back one route from a full-screen presentation painted in
     /// `window`. True when the key was its to take.
     func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool
+    /// The window of the route shown as AppKit's popover, while one is (LLP 1123 D7).
+    var popoverWindow: NSWindow? { get }
 
     // A modal route in its sheet, on the core's top-layer stack (`DialogHost`).
     /// The sheet's own rows round the route: its title, Back, cancel and confirm.
@@ -148,6 +150,8 @@ package protocol SidebarHosting: AnyObject {
     func shows(_ node: NodeView) -> Bool?
     /// Whether the sidebar shows this tablist's tabs: no segmented control is made of it.
     func adopts(_ tablist: NodeView) -> Bool
+    /// Registers the sidebar's source list for `types` while one of its rows declares `springload` (LLP 1094.002 D5)
+    func syncDragTypes(_ types: [NSPasteboard.PasteboardType])
     #if EXACT_AGENT
     func hides(_ node: NodeView) -> Bool
     func suppresses(_ node: NodeView) -> Bool
@@ -160,6 +164,7 @@ package protocol SidebarHosting: AnyObject {
 extension SidebarHosting {
     /// Read again with no batch: the window or its owner changed.
     package func sync() { sync(nil) }
+    package func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {}
 }
 
 /// The trackpad's swipe back and forward (LLP 1115.000 D5.1, D5.5).
@@ -184,9 +189,8 @@ package struct WindowSplitOptions {
     package var autosaveName: String?
     package var minimumPageWidth: CGFloat
     package var sidebar: Bool
-    package var minimumDetailWidth: CGFloat?
-    package init(autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool, minimumDetailWidth: CGFloat?) {
-        (self.autosaveName, self.minimumPageWidth, self.sidebar, self.minimumDetailWidth) = (autosaveName, minimumPageWidth, sidebar, minimumDetailWidth)
+    package init(autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool) {
+        (self.autosaveName, self.minimumPageWidth, self.sidebar) = (autosaveName, minimumPageWidth, sidebar)
     }
 }
 
@@ -285,6 +289,7 @@ package final class NoNavigation: NavigationHosting {
     package func goForward() -> Bool { false }
     package func dismiss(_ route: NodeView) -> String? { "its stack has no navigation root" }
     package func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool { false }
+    package var popoverWindow: NSWindow? { nil }
     package func makeRouteChrome() -> (any SheetChrome)? { nil }
     package func adoptRouteSheet(_ entry: DialogHost.Entry, _ sheet: DialogSheet) {}
     package func releaseRouteSheet(_ entry: DialogHost.Entry) {}

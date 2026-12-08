@@ -9,8 +9,8 @@ import { Readable } from 'node:stream';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { encodePng } from './png.mjs';
-import { join } from 'node:path';
-import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, layoutExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, propertyHolds, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
 import { axFindings } from './agent-ax.mjs';
 import { cargoEnvironment } from './cargo-check.mjs';
 import { withEpoch } from './agent-launch.mjs';
@@ -24,26 +24,6 @@ const engineTest = await engineTests();
 const scratches = [];
 const scratch = (prefix) => { const dir = mkdtempSync(join(tmpdir(), prefix)); scratches.push(dir); return dir; };
 afterAll(() => { for (const dir of scratches) rmSync(dir, { recursive: true, force: true }); });
-
-test('always predicates preserve JSON types, option kinds and the previous state', () => {
-  const state = { slots: { n: 2, flag: false, absent: null, answer: { ok: true }, empty: [], text: '2' }, derives: { doubled: 4 } };
-  const check = (name, test, rest = {}, previous) => propertyHolds({ name, test, ...rest }, state, previous);
-  expect(check('n', 'whole')).toBe(true);
-  expect(check('text', 'whole')).toBe(false);
-  expect(check('doubled', 'at-least', { number: 4 })).toBe(true);
-  expect(check('doubled', 'at-most', { number: 3 })).toBe(false);
-  expect(check('text', 'at-least', { number: 1 })).toBe(false);
-  expect(check('n', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(true);
-  expect(check('text', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(false);
-  expect(check('absent', 'in', { values: [{ kind: 'none' }] })).toBe(true);
-  expect(check('answer', 'in', { values: [{ kind: 'some' }] })).toBe(true);
-  expect(check('absent', 'in', { values: [{ kind: 'some' }] })).toBe(false);
-  expect(check('empty', 'equal', { value: { kind: 'empty-list' } })).toBe(true);
-  expect(check('missing', 'in', { values: [{ kind: 'some' }] })).toBe(false);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: true } })).toBe(false);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: false } })).toBe(true);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } })).toBe(true);
-});
 
 test('device properties see boot, typing and clock changes, and reset stays between tests', async () => {
   const dir = scratch('exact-properties-'), contract = join(dir, 'app.contract'), file = join(dir, 'app.test.contract');
@@ -177,11 +157,13 @@ test "wrong paint"
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 180_000);
 
-test('the fetch-loading-error recipe passes its own test', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url));
-  const dir = mkdtempSync(join(root, 'target/fetch-recipe-'));
-  const previousApp = process.env.EXACT_APP_DIR;
-  const dist = join(dir, 'dist'), file = join(dir, 'app.test.contract');
+engineTest.chromium.each([
+  ['docs/recipes/fetch-loading-error.md', 2],
+  ['docs/recipes/feature-sources.md', 0],
+])('%s passes its own test', async (recipeFile, expectedRequests) => {
+  const root = fileURLToPath(new URL('..', import.meta.url)), name = basename(recipeFile, '.md');
+  const dir = mkdtempSync(join(root, `target/${name}-recipe-`));
+  const dist = join(dir, 'dist'), testFiles = [];
   const posts = Array.from({ length: 10 }, (_, i) => ({ title: `Post ${i}` }));
   let requests = 0;
   const server = createServer((req, res) => {
@@ -194,29 +176,41 @@ test('the fetch-loading-error recipe passes its own test', async () => {
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const recipe = readFileSync(join(root, 'docs/recipes/fetch-loading-error.md'), 'utf8')
-      .replaceAll('https://jsonplaceholder.typicode.com', origin);
-    for (const [language, name] of [['contract', 'app.contract'], ['ts', 'app.ts'], ['contract-test', 'app.test.contract']]) {
-      const blocks = [...recipe.matchAll(new RegExp('^```' + language + '\\n([\\s\\S]*?)^```$', 'gm'))];
-      expect(blocks.length, language).toBe(1);
-      writeFileSync(join(dir, name), blocks[0][1]);
+    const recipe = readFileSync(join(root, recipeFile), 'utf8').replaceAll('https://jsonplaceholder.typicode.com', origin);
+    const defaults = { contract: 'app.contract', ts: 'app.ts', 'contract-test': 'app.test.contract' };
+    const files = new Map(), conflicts = [];
+    for (const match of recipe.matchAll(/^```(contract-test|contract|ts)(?:[ \t]+([^\n]*))?\n([\s\S]*?)^```$/gm)) {
+      const [, language, name, body] = match;
+      const at = `${recipeFile}:${recipe.slice(0, match.index).split('\n').length}`;
+      const path = resolve(dir, name?.trim() || defaults[language]);
+      expect(path.startsWith(dir + sep), `${at}: recipe file must stay inside the fixture: ${name}`).toBe(true);
+      const previous = files.get(path);
+      if (previous) conflicts.push(`${at} and ${previous.at} both write ${relative(dir, path)}`);
+      else files.set(path, { at, body });
+      if (language === 'contract-test') testFiles.push(path);
     }
+    expect(conflicts, conflicts.join('\n')).toEqual([]);
+    for (const name of [defaults.contract, defaults.ts]) {
+      expect(files.has(join(dir, name)), `${recipeFile}: missing ${name}`).toBe(true);
+    }
+    for (const [path, { body }] of files) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, body);
+    }
+    expect(testFiles).toHaveLength(1);
     writeFileSync(join(dir, 'app.json'), JSON.stringify({
-      name: 'Fetch Recipe', app: { id: 'test.fetch-recipe', name: 'Fetch Recipe' }, host: { web: {} }, rust: false,
+      name, app: { id: `test.${name}`, name }, host: { web: {} }, rust: false,
     }));
-    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'fetch-recipe', '--out', dist, '--render', 'none'], {
+    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', name, '--out', dist, '--render', 'none'], {
       cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
     });
     expect(build.status, build.stdout + build.stderr).toBe(0);
     const result = await runTests({
-      host: 'web', app: dir, file, webDist: dist, url: `${origin}/`, env: { XDG_CACHE_HOME: join(dir, 'cache') },
+      host: 'web', app: dir, file: testFiles[0], webDist: dist, url: `${origin}/`, env: { XDG_CACHE_HOME: join(dir, 'cache') },
     });
-    expect(result.results.map(t => t.failures)).toEqual([[]]);
-    expect([result.passed, result.failed]).toEqual([1, 0]);
-    expect(requests).toBe(2);
+    expect(result).toMatchObject({ passed: 1, failed: 0, results: [{ failures: [] }] });
+    expect(requests).toBe(expectedRequests);
   } finally {
-    if (previousApp === undefined) delete process.env.EXACT_APP_DIR;
-    else process.env.EXACT_APP_DIR = previousApp;
     await new Promise(resolve => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }
@@ -567,30 +561,6 @@ test('expect focused reads the node every host\'s tree marks focused, and names 
   expect(focusedExpectation(tree, 'gone').message).toBe('expected "gone" focused, no view carries that testId');
   expect(focusedExpectation([tree[0], { ...tree[3], focused: true }], 'picker').message).toBe('expected "picker" focused, View#4 has it');
   expect(focusedExpectation([tree[0]], 'picker').message).toBe('expected "picker" focused, nothing has the focus');
-});
-
-test('expect layout bounds the width or height `layout <target>` prints, and says the size it found', async () => {
-  const tree = [{ id: 2, type: 'Image', props: { testId: 'status-mark' } }, { id: 6, type: 'Image', props: { testId: 'fixed-mark' } }, { id: 7, type: 'Text', props: { testId: 'tagline' }, unshown: why }];
-  const boxes = { 2: { x: 0, y: 0, w: 420, h: 309.778 }, 6: { x: 0, y: 0, w: 47, h: 19 } }, asked = [];
-  const s = { layout: async (id) => { asked.push(id); return { node: { space: boxes[id] ? { viewport: boxes[id] } : id === 8 ? { unavailable: 'native swipe action is not revealed' } : {} } }; } };
-  const step = (target, dimension, comparison, value) => layoutExpectation(s, tree, { target, dimension, comparison, value });
-  expect(await step('fixed-mark', 'height', 'at-most', 24)).toBeNull();
-  expect(await step('fixed-mark', 'width', 'at-least', 47)).toBeNull();
-  expect(await step('fixed-mark', 'height', 'equal', 19)).toBeNull();
-  expect(await step('status-mark', 'height', 'equal', 309.78)).toBeNull(); // the two decimals a layout reply carries
-  expect((await step('status-mark', 'height', 'at-most', 24)).message).toBe('height of "status-mark" is 309.78, expected <= 24 (its box is 420×309.78)');
-  expect((await step('status-mark', 'width', 'equal', 47)).message).toBe('width of "status-mark" is 420, expected 47 (its box is 420×309.78)');
-  expect((await step('fixed-mark', 'width', 'at-least', 64)).message).toBe('width of "fixed-mark" is 47, expected >= 64 (its box is 47×19)');
-  expect(asked).toEqual([6, 6, 6, 2, 2, 2, 6]);
-  expect((await step('gone', 'height', 'at-most', 24)).message).toBe('height of "gone" is absent (no view carries that testId)');
-  expect(await step('tagline', 'height', 'at-most', 24)).toEqual({ message: `testId "tagline" is in the tree, but ${why}`, unshown: true });
-  const relative = { target: 'status-mark', dimension: 'centerY', comparison: 'equal',
-    value: { target: 'fixed-mark', dimension: 'bottom' }, tolerance: 136 };
-  expect(await layoutExpectation(s, tree, relative)).toBeNull();
-  expect((await layoutExpectation(s, tree, { ...relative, tolerance: 135 })).message).toContain('bottom of "fixed-mark" (19) within 135 pt');
-  const boxless = (id) => layoutExpectation(s, [{ id, type: 'View', props: { testId: 'boxless' } }], { target: 'boxless', dimension: 'width', comparison: 'at-most', value: 1 });
-  expect((await boxless(8)).message).toBe('width of "boxless" is unknown: native swipe action is not revealed');
-  expect((await boxless(9)).message).toBe('width of "boxless" is unknown: the host reports no box for it');
 });
 
 // LLP 1116.010 D3 (chat-rooms and password-generator, round 12): a disabled control is asserted, and pressing one fails the step.
@@ -1230,6 +1200,10 @@ test('expect perf reads a resource\'s asks and a component\'s or a view\'s work'
   expect(perfExpectation({ ...measured, whole: { sites: [] } }, { subject: 'query', target: 'a', compare: '==', value: 0 })).toContain('counts no resource asks');
   measured.whole.resources = [1, 5].map((asked, i) => ({ name: 'channelList', member: `channelList[${i + 1}]`, asked }));
   expect(at('query', 'channelList', '==', 6)).toBeNull();
+  // A read past `perf`'s bounds (LLP 1079 D2) lists some sites only: asks still count, a count over its sites is refused.
+  measured.whole = { ...measured.whole, truncated: true, walked: 513 };
+  expect([at('query', 'channelList', '==', 6), at('built', 'member-sheet', '==', 5)]).toEqual([null, null]);
+  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page past a `perf` read\'s bounds (500 sites, 20000 views; 513 walked), which leaves sites out; name the `testId` of a view that holds fewer');
 });
 
 test('a test scoped on macos runs under the mac alias and the sample host too', () => {

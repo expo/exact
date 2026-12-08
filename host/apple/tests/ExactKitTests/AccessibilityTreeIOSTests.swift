@@ -556,6 +556,9 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         box.alpha = 0
         XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
         XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
+        box.alpha = -0.01
+        XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
+        XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
         box.alpha = 0.001
         XCTAssertNotNil(element(p.axElements(roots: [p.viewport]), "inside"), "UIKit exposes even this faint subtree")
     }
@@ -599,6 +602,55 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         let limits = (kit["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
         XCTAssertTrue(limits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true }, "the sibling rule is reported as not reproduced")
         XCTAssertEqual((kit["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+        // Scoped to a view beside the UIKit modal view: the gap still covers it.
+        let scopedOutside = p.axElements(roots: [p.viewport], scope: [2])
+        let outsideLimits = (scopedOutside["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
+        XCTAssertTrue(outsideLimits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true })
+        XCTAssertEqual((scopedOutside["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+        // Scoped to a view inside a UIKit-owned modal container: its sibling-hiding gap does not cover it.
+        let insideModal = NodeView(id: 90, kind: "button", presenter: p)
+        insideModal.frame = CGRect(x: 10, y: 10, width: 80, height: 40)
+        insideModal.applyProps(set: ["testId": "in-kit-modal", "accessibilityLabel": "Done"], clear: [])
+        insideModal.handlers = ["press"]
+        insideModal.isAccessibilityElement = true
+        p.views[90] = insideModal
+        dimming.addSubview(insideModal)
+        let scopedInside = p.axElements(roots: [p.viewport], scope: [90])
+        let insideLimits = (scopedInside["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
+        XCTAssertFalse(insideLimits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true })
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((scopedInside["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+        // A UIKit-owned modal view that is the only child of a wrapper hides no sibling:
+        // a named button elsewhere on the page is not covered by its gap.
+        dimming.removeFromSuperview()
+        let wrapper = UIView(frame: CGRect(x: 0, y: 200, width: 400, height: 100))
+        let wrappedModal = UIView(frame: wrapper.bounds)
+        wrappedModal.accessibilityViewIsModal = true
+        wrapper.addSubview(wrappedModal)
+        p.viewport.addSubview(wrapper)
+        let outsideWrapper = p.axElements(roots: [p.viewport], scope: [2])
+        let outsideWrapperLimits = (outsideWrapper["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
+        XCTAssertFalse(outsideWrapperLimits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true })
+        XCTAssertEqual(element(outsideWrapper, "named")?["name"] as? String, "Play")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((outsideWrapper["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+        // A sibling inside the same wrapper is covered by the modal view's gap; the button outside is not.
+        let siblingInWrapper = NodeView(id: 91, kind: "button", presenter: p)
+        siblingInWrapper.frame = CGRect(x: 10, y: 10, width: 80, height: 40)
+        siblingInWrapper.applyProps(set: ["testId": "wrapper-sibling", "accessibilityLabel": "Sibling"], clear: [])
+        siblingInWrapper.handlers = ["press"]
+        siblingInWrapper.isAccessibilityElement = true
+        p.views[91] = siblingInWrapper
+        wrapper.addSubview(siblingInWrapper)
+        let scopedSibling = p.axElements(roots: [p.viewport], scope: [91])
+        let siblingLimits = (scopedSibling["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
+        XCTAssertTrue(siblingLimits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true })
+        XCTAssertEqual((scopedSibling["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+        let stillOutside = p.axElements(roots: [p.viewport], scope: [2])
+        let stillOutsideLimits = (stillOutside["coverage"] as? [String: Any])?["excluded"] as? [[String: Any]] ?? []
+        XCTAssertFalse(stillOutsideLimits.contains { ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true })
     }
 
     /// `aria-modal` (LLP 1080.003) is the property UIKit's rule reads, only
@@ -890,6 +942,35 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertEqual((out["coverage"] as? [String: Any])?["complete"] as? Bool, false)
         if #available(iOS 18, *) { XCTAssertTrue((ax["observes"] as? [String])?.contains("expanded") == true) }
         else { XCTAssertFalse((ax["observes"] as? [String])?.contains("expanded") == true) }
+    }
+
+    func testClearingExpandedResetsStatusEvenWhenRoleLeavesButton() throws {
+        let p = try fixture()
+        let view = try XCTUnwrap(p.views[4])
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "true", "accessibilityLabel": "Disclosure"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityRole": "img"], "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "false"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .collapsed) }
+        p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
+    }
+
+    func testChangingRoleToTreeitemPreservesAuthoredExpandedStatus() throws {
+        let p = try fixture()
+        let view = try XCTUnwrap(p.views[4])
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "true", "accessibilityLabel": "Folder"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityRole": "treeitem"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityExpanded": "false"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .collapsed) }
+        p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
     }
 }
 

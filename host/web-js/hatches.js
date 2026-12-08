@@ -318,6 +318,10 @@ export const watchComposing = () => {
   A.watching = true;
   document.addEventListener("compositionstart", ev => { A.composing = ev.target; }, true);
   document.addEventListener("compositionend", () => { A.composing = null; }, true);
+  // A `compositionstart` handler that takes the focus hands the composition, and its end, to the field that took it
+  // (Chromium), which hears its composing edits and no start; the field it left composes no more.
+  document.addEventListener("input", ev => { if (ev.isComposing) A.composing = ev.target; }, true);
+  document.addEventListener("blur", ev => { if (A.composing === ev.target) A.composing = null; }, true);
 };
 
 // The frame clock (@ref LLP 1075.003.000.001 §2.4): logical time, for what
@@ -484,6 +488,7 @@ export function ht(e) {
       if (!Unhandled.has(word)) { Unhandled.set(word, "plan"); say(`element ${word}: not handled on this platform (app.json \`hatches\`); its nodes are shown and never called`); }
       return;
     }
+    e.$exactHatch = true;
     // What a hatch asks of an element is queued (`ask`): it runs after the
     // effect or commit that called the hatch, never inside it, as on Apple.
     const what = `element ${word} #${id}`;

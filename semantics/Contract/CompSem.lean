@@ -237,7 +237,7 @@ def quiet (which : String) : Value := if which = "failure" then .none else .bool
 /-- `pending(x)` / `failed(x)` / `failure(x)` / `current(x)` in an instance's frame: about
 the resource the name stands for when it is a prop (or a derive) that is a
 name; a state or a local is no resource. A request of the instance's own
-is current while it holds arguments (`Runtime.settleOwned`), and never
+is current while it holds arguments (`settleOwned` in `Render.lean`), and never
 pending or failed. -/
 def cpending : Nat → CEnv → Frame → Locals → String → String → Result Value
   | 0, _, _, _, _, _ => .error outOfFuel
@@ -524,7 +524,7 @@ def instSlots (fuel : Nat) (cx : RCx) (C : CComponent) (f : Frame) (id : InstId)
     pure s
 
 /-- An instance's requests, settled in its frame after its states, as
-`Runtime.settleOwned` settles an arm instance's: kept while their
+`settleOwned` (`Render.lean`) settles an arm instance's: kept while their
 arguments are those their values answer, asked anew otherwise, idle (with
 their value, their placeholder before any) while their `when` is closed,
 passes repeating while one changes. -/
@@ -699,7 +699,9 @@ structure CConfig where
   poisoned : Bool := false
   commands : List (String × List Value) := []
   /-- The `then`s armed, as `Contract.Config.armed`. -/
-  armed : List (String × F64) := []
+  armed : List (String × ArmedThen) := []
+  /-- Persisted root states still at rest, as `Contract.Config.persistedRest`. -/
+  persistedRest : List (String × Value) := []
   deriving Inhabited
 
 def CConfig.empty : CConfig :=
@@ -751,7 +753,7 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
         let v ← o.ask src vs
         let ty := ((rp.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
         if !conforms rp v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-        pure (m, Value.some v)
+        pure (m, v)
       match answered with
       | .error e => refuse e
       | .ok answered =>
@@ -759,7 +761,8 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           refuse (.refused "a write of the wrong type") else
         if !(cfx.inst.all fun (_, comp, x, v) => conforms rp v (instSlotTy p comp x)) then
           refuse (.refused "a write of the wrong type") else
-        let slots := (answered ++ fx.writes).foldl (fun s (x, v) => setSlot s x v) c.slots
+        let slots := answered.foldl (fun s (m, v) => setSlot s m (.some v)) c.slots
+        let slots := fx.writes.foldl (fun s (x, v) => setSlot s x v) slots
         if !routerValid rp slots then refuse (.refused "an invalid router value") else
         let store := (applyInstWrites c.store cfx.inst).map fun (i, s) =>
           (i, s.filter fun (y, _) => !cfx.forget.any fun (j, x) => InstId.same i j && y == ownedArgs x)
@@ -770,7 +773,8 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           | .ok (view, live) =>
             ({ c with slots, settled := st, store := live, view,
                       commands := c.commands ++ hostCommands fx.commands,
-                      armed := armThens rp c.armed fx.sends c.now }, .ok)
+                      armed := armThens rp c.armed answered c.now,
+                      persistedRest := keepRest c.persistedRest slots }, .ok)
           | .error e =>
             ({ c with slots, settled := st, store, poisoned := true,
                       commands := c.commands ++ hostCommands fx.commands }, .poisoned e)
@@ -797,7 +801,9 @@ def cboot (p : CProgram) (o : Oracle) : CConfig × Outcome :=
       | .error e => (empty, .refused e)
       | .ok st =>
         match renderRoot p slots st 0 [] [] o.everyTab o with
-        | .ok (view, live) => ({ slots, settled := st, store := live, view, now := 0, timers }, .ok)
+        | .ok (view, live) =>
+          ({ slots, settled := st, store := live, view, now := 0, timers,
+             persistedRest := initialRest rp o slots }, .ok)
         | .error e => (empty, .refused e)
 
 def cfindTestId (id : String) : List CVNode → Option CVNode
@@ -855,8 +861,9 @@ def cadvance (p : CProgram) (o : Oracle) (c : CConfig) (t : F64)
       if c.poisoned then (c, .refused (.refused "poisoned")) else
       match pick c with
       | .some (m, w, a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match crunAction p o c .root a [] with
+        match crunAction p o c .root a reply.toList with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges c e (go n)
         | (c, out@(.poisoned _)) => (c, out)
@@ -896,8 +903,9 @@ def cland (p : CProgram) (o : Oracle) (c : CConfig) : CConfig × Outcome :=
       let (continuation, timer) := pending c
       match continuation, timer with
       | .some (m, _, a), _ =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m) }
-        match crunAction p o c .root a [] with
+        match crunAction p o c .root a reply.toList with
         | (c, .ok) => go n c
         | (c, out) => (c, out)
       | .none, .some (tm, i) =>
@@ -920,7 +928,7 @@ derives and resources, the commands, the view. -/
 def CConfig.toConfig (c : CConfig) : Config :=
   { slots := c.slots, settled := c.settled, store := [], view := c.view.map CVNode.toVNode,
     now := c.now, timers := c.timers, poisoned := c.poisoned, commands := c.commands,
-    armed := c.armed }
+    armed := c.armed, persistedRest := c.persistedRest }
 
 /-- `Contract.Observe.dispatchAt` for the unexpanded file: the work due by
 `c.now` first, then the event. -/

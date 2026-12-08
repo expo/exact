@@ -14,16 +14,16 @@ pub mod shared;
 use exact_kernel::{NodeType, PropId, ViewId};
 use exact_plan::Value;
 
-/// One picked file, as `change` delivers it (the `Picked` shape).
+/// One picked file, or a dropped or pasted document inside the runner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picked {
-    /// `app:/tmp/picked/<id>.<ext>`.
+    /// `app:/tmp/picked/<id>.<ext>`, or a `doc:` handle on a drop or paste.
     pub path: String,
     /// The original name, for display.
     pub name: String,
     /// The MIME type of what is at `path`.
     pub mime: String,
-    /// Bytes at `path`.
+    /// Bytes at `path` (0 for a folder).
     pub size: f64,
     /// Pixels, orientation applied, when read.
     pub width: Option<f64>,
@@ -33,9 +33,97 @@ pub struct Picked {
     pub duration: Option<f64>,
 }
 
+pub(super) fn document_name(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("doc:/")?;
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (id, tail) = rest.split_once('/')?;
+    if id.starts_with('0') || !id.bytes().all(|b| b.is_ascii_digit()) || id.parse::<u64>().is_err()
+    {
+        return None;
+    }
+    let bad = |s: &str| s.is_empty() || s == "." || s == ".." || s.contains('\0');
+    if tail.split('/').any(bad) || (tail.contains('/') && tail.contains('\\')) {
+        return None;
+    }
+    Some(tail.rsplit_once('/').map_or(tail, |(_, name)| name))
+}
+
 impl Picked {
+    /// Record for a `doc:` handle with its on-disk byte size and folder flag.
+    pub fn from_document(path: String, bytes: u64, folder: bool) -> Self {
+        let name = document_name(&path).unwrap_or("").to_owned();
+        let mime = if folder {
+            String::new()
+        } else {
+            mime_for(&name).to_owned()
+        };
+        let picked = Self {
+            path,
+            name,
+            mime,
+            size: if folder { 0.0 } else { bytes as f64 },
+            width: None,
+            height: None,
+            duration: None,
+        };
+        debug_assert!(picked.valid_document() && (!folder || bytes == 0));
+        picked
+    }
+
+    /// Decode one wasm web-wire `[path, name, type, size]` file record (ABI kinds 38 and 57).
+    pub(super) fn from_wire_json(value: &serde_json::Value) -> Option<Self> {
+        let [p, n, t, s] = value.as_array()?.as_slice() else {
+            return None;
+        };
+        let picked = Self {
+            path: p.as_str()?.to_owned(),
+            name: n.as_str()?.to_owned(),
+            mime: t.as_str()?.to_owned(),
+            size: s.as_u64()? as f64,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        picked.valid_document().then_some(picked)
+    }
+
+    /// Decode wasm web-wire `[path, name, type, size]` file records (ABI kinds 38 and 57).
+    pub(super) fn from_wire_list(entries: &[serde_json::Value]) -> Option<Vec<Self>> {
+        entries.iter().map(Self::from_wire_json).collect()
+    }
+
+    /// Resolve native `doc:` handle strings from a wire JSON array, rejecting malformed paths or invalid records.
+    pub(super) fn resolve_handles(
+        raw: &[serde_json::Value],
+        mut resolve: impl FnMut(&str) -> Option<Self>,
+    ) -> Option<Vec<Self>> {
+        let handles = raw
+            .iter()
+            .map(|v| v.as_str().filter(|p| document_name(p).is_some()))
+            .collect::<Option<Vec<_>>>()?;
+        let files: Vec<_> = handles.into_iter().filter_map(&mut resolve).collect();
+        files.iter().all(Self::valid_document).then_some(files)
+    }
+
+    /// Whether a dropped or pasted document record is complete and ready to deliver:
+    /// `path` is a `doc:/<n>/<name>` handle whose final segment equals `name`, `size`
+    /// is a non-negative integer (0 when `mime` is `""`, the folder shape), and the
+    /// three media fields are `None`.
+    pub(super) fn valid_document(&self) -> bool {
+        document_name(&self.path) == Some(self.name.as_str())
+            && self.size.is_finite()
+            && self.size >= 0.0
+            && self.size.fract() == 0.0
+            && (!self.mime.is_empty() || self.size == 0.0)
+            && matches!((self.width, self.height, self.duration), (None, None, None))
+    }
+
     /// The record, in the `Picked` shape's field order.
     pub(super) fn value(&self) -> Value {
+        debug_assert!(
+            self.size.is_finite() && self.size >= 0.0,
+            "Picked::value called with unreadable size"
+        );
         let maybe = |n: Option<f64>| n.map_or(Value::NONE, |n| Value::some(Value::Number(n)));
         Value::record(vec![
             Value::str(&self.path),

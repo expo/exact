@@ -207,6 +207,58 @@ fn a_row_whose_hit_slop_rounds_to_the_port_edge_is_walked_after_a_long_jump() {
 }
 
 #[test]
+fn a_row_whose_inline_hit_slop_rounds_to_the_port_edge_is_walked_after_a_long_jump() {
+    let make = |top: f32, height: f32| {
+        kept(&format!(
+            r#"component App
+  state n = 0
+  action go
+    n = n + 1
+  view
+    scroll testId="port" width=100 height=100
+      column
+        box width=100 height=20 flex-shrink=0 overflow="visible"
+          text position="relative" top={top} width=100 font-size=16 line-height="20px" overflow="visible"
+            text "Target" testId="word" press=go -exact-hit-slop-bottom=80
+        box width=100 height={height} flex-shrink=0 pointer-events="none"
+"#
+        ))
+    };
+    let (mut probe, _) = make(0., 200.);
+    probe.frame();
+    let word0 = view_id(&probe, "word");
+    let r0 = probe.rect_of(word0).unwrap();
+    let base_edge = r0.1 + r0.3 + 80.0;
+    let probe_x = r0.0 + r0.2 * 0.5;
+    // Both arrivals clear the 20 px row plus `MARGIN = 48.0`, so only the inline slop
+    // reaches `y = 0.` inside the port; no `env` mutation occurs, keeping `row.stale == false`.
+    let arrival_1m = base_edge.ceil();
+    let arrival_40m = (base_edge / 4.0).ceil() * 4.0;
+    for (top, recorded, arrival) in [
+        ((arrival_1m - base_edge) + 0.015625, 1_000_000., arrival_1m),
+        ((arrival_40m - base_edge) + 1.5, 40_000_000., arrival_40m),
+    ] {
+        let (mut p, heard) = make(top, recorded + 100.);
+        let (port, word) = (view_id(&p, "port"), view_id(&p, "word"));
+        assert_eq!(p.scroll_to(port, (0., recorded)), Some((0., recorded)));
+        p.frame();
+        heard.borrow_mut().geometry_without_drawing = true;
+        let replayed = p.brush.geometry_rows_replayed();
+        assert_eq!(p.scroll_to(port, (0., arrival)), Some((0., arrival)));
+        assert_eq!(
+            p.brush.geometry_rows_replayed(),
+            replayed,
+            "inline slop entering port after jump from {recorded} must walk fresh"
+        );
+        assert_eq!(
+            p.hit(probe_x, 0.),
+            Some(word),
+            "recorded at {recorded}, arrival {arrival}"
+        );
+    }
+}
+
+#[test]
 fn a_long_jump_reads_hit_slop_that_env_changed() {
     let (mut p, heard) = kept(
         r#"component App
@@ -554,4 +606,164 @@ fn renewed_row(whole_sections: bool) {
         1,
         "its old recording is freed once"
     );
+}
+
+#[test]
+fn inline_frame_retained_rows_keep_initial_and_scrolled_viewport_origins() {
+    let read_runs =
+        |p: &mut Presenter<()>, btn: ViewId| -> [exact_runner::geometry::GeometryAnswer; 2] {
+            assert!(p
+                .host
+                .dispatch_at(btn, Event::Press, p.host.now())
+                .is_none());
+            let exact_runner::Value::List(v) = p.host.runner().slot("out").unwrap() else {
+                panic!()
+            };
+            let num = |i| match v[i] {
+                exact_runner::Value::Number(n) => n,
+                _ => panic!(),
+            };
+            [0, 5].map(|o| exact_runner::geometry::GeometryAnswer {
+                x: num(o),
+                y: num(o + 1),
+                width: num(o + 2),
+                height: num(o + 3),
+                provisional: false,
+                unavailable: num(o + 4) != 0.,
+            })
+        };
+    for transform in ["", "scale=1.25 transform-origin=\"0 0\""] {
+        let source = format!(
+            r#"component App
+  state out = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  action read
+    let a = frame("first")
+    let b = frame("second")
+    out = [a.x, a.y, a.width, a.height, a.unavailable ? 1 : 0, b.x, b.y, b.width, b.height, b.unavailable ? 1 : 0]
+  view
+    column padding-left=30 padding-top=100 {transform}
+      button testId="read" press=read position="absolute" top=0 left=0 height=1
+        text "r"
+      scroll testId="port" width=200 height=200
+        column
+          text height=80
+            text "first" id="first" href="/first" testId="first"
+          text height=80
+            text "second" id="second" href="/second" testId="second"
+          box height=400
+"#
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (400., 500.),
+            1.25,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let id = |p: &Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        let (port, btn, runs) = (
+            id(&p, "port"),
+            id(&p, "read"),
+            [id(&p, "first"), id(&p, "second")],
+        );
+        let ordinary = read_runs(&mut p, btn);
+        assert!(ordinary
+            .iter()
+            .all(|r| !r.unavailable && r.x >= 30. && r.y >= 100.));
+        let heard = Rc::new(RefCell::new(Heard::default()));
+        p.reader_replaced(Box::new(Keeps {
+            heard: heard.clone(),
+            row: 0,
+        }));
+        p.frame();
+        assert_eq!(heard.borrow().begun.len(), 3, "each child is recorded");
+        let recorded = read_runs(&mut p, btn);
+        heard.borrow_mut().begun.clear();
+        p.scroll_to(port, (0., 20.)).unwrap();
+        p.frame();
+        assert!(
+            heard.borrow().begun.is_empty(),
+            "scroll replays the recordings"
+        );
+        let replayed = read_runs(&mut p, btn);
+        let shift = if transform.is_empty() { 20. } else { 25. };
+        // At a fractional device origin the first link lies above the
+        // scroll port. Its inline metadata moves, but must stay clipped.
+        heard.borrow_mut().geometry_without_drawing = true;
+        p.scroll_to(port, (0., 20.25)).unwrap();
+        let moved_before = p.brush.geometry_rows_replayed();
+        p.boxes();
+        assert_eq!(
+            p.brush.geometry_rows_replayed() - moved_before,
+            3,
+            "the links' rows and the box are moved, not walked"
+        );
+        let [first, second] = read_runs(&mut p, btn);
+        let shift_fractional = 20.25 * if transform.is_empty() { 1. } else { 1.25 };
+        assert!((first.y - (ordinary[0].y - shift_fractional)).abs() < 0.001);
+        assert_ne!(
+            p.hit((first.x + 1.) as f32, (first.y + first.height / 2.) as f32),
+            Some(runs[0])
+        );
+        assert_eq!(
+            p.hit(
+                (second.x + 1.) as f32,
+                (second.y + second.height / 2.) as f32
+            ),
+            Some(runs[1])
+        );
+        for ((expected, got), moved) in ordinary.into_iter().zip(recorded).zip(replayed) {
+            assert!(!got.unavailable && !moved.unavailable);
+            assert_eq!(
+                (got.x, got.y, got.width, got.height),
+                (expected.x, expected.y, expected.width, expected.height),
+                "recorded {transform}"
+            );
+            assert_eq!(
+                (moved.x, moved.y, moved.width, moved.height),
+                (
+                    expected.x,
+                    expected.y - shift,
+                    expected.width,
+                    expected.height
+                ),
+                "replayed {transform}"
+            );
+        }
+    }
+}
+
+/// A video's poster is drawn from a picture as an image is: its row records
+/// again when that picture changes, as when the part it was drawn from goes
+/// (`image::parts`).
+#[test]
+fn a_posters_row_records_again_when_its_picture_changes() {
+    let (mut p, heard) = kept(concat!(
+        "component App\n  view\n    scroll width=100 height=100\n      column\n",
+        "        video src=\"a.mp4\" testId=\"video\" width=100 height=50 flex-shrink=0\n",
+        "        box width=100 height=200 flex-shrink=0\n",
+    ));
+    let video = view_id(&p, "video");
+    let picture = || {
+        let charge = exact_raster::Gate::new().session().reserve_allocation(32);
+        let pixels = tiny_skia::Pixmap::new(2, 4).unwrap();
+        Arc::new(Bitmap::new(pixels, (2, 4), charge.unwrap().charge()))
+    };
+    p.images.bitmaps.insert(video, picture());
+    p.frame();
+    let recorded = heard.borrow().begun.len();
+    p.repaint();
+    p.frame();
+    assert_eq!(heard.borrow().begun.len(), recorded);
+    p.images.bitmaps.insert(video, picture());
+    p.repaint();
+    p.frame();
+    assert!(heard.borrow().begun.len() > recorded);
 }

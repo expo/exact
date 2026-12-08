@@ -331,7 +331,8 @@ final class HeaderTitleView: UIControl {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private var tap: UInt32?
+    /// The group a tap on the title presses, whose button the title is.
+    private(set) var tap: UInt32?
     #if os(iOS)
     /// The pressable group the title stands for, as mounted when the title last updated
     private weak var source: NodeView?
@@ -439,8 +440,10 @@ final class HeaderTitleView: UIControl {
         if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
         if title.alpha != titleAlpha { title.alpha = titleAlpha }
         if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
+        // A title too faint to see is no element, and neither are the labels it is drawn with.
         let accessible = visibleOpacity >= 0.01
         if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
+        if accessibilityElementsHidden == accessible { accessibilityElementsHidden = !accessible }
     }
     /// An original bitmap follows no tint: the avatar's tint parts are drawn again when the bar's
     /// tint changes, when UIKit greys it behind a modal and when it returns.
@@ -644,6 +647,17 @@ extension NavigationHost {
 
 extension NavigationHost {
 
+    /// The header of each route whose stack has a bar in the app, as that
+    /// bar projects it, whichever chrome draws it.
+    private var barShapes: [HeaderShape] {
+        let back = backName
+        return barStackRoutes.flatMap { routes in
+            routes.enumerated().compactMap { index, controller in
+                (controller as? RouteController).flatMap { HeaderShape.bar(of: $0.node, back: back, backIsUIKits: index > 0) }
+            }
+        }
+    }
+
     /// The authored header nodes the iOS navigation bar would not show
     /// (LLP 1116 D2), by id. Under the agent's own chrome the header paints
     /// as on the web, so such a node still answers `expect` and shows in a
@@ -652,35 +666,38 @@ extension NavigationHost {
     /// as the agent's chrome draws it) is judged by `HeaderShape.presents`.
     func unshownByBar() -> [UInt32: String] {
         var out: [UInt32: String] = [:]
-        let back = container?.props["navigationBack"]
-        for routes in barStackRoutes {
-            for (index, controller) in routes.enumerated() {
-                guard let c = controller as? RouteController,
-                      let shape = HeaderShape.bar(of: c.node, back: back, backIsUIKits: index > 0) else { continue }
-                func walk(_ node: NodeView) {
-                    for case let child as NodeView in node.container.subviews {
-                        if !shape.presents(child) { out[child.id] = RouteGeometry.unshownReason }
-                        walk(child)
-                    }
+        for shape in barShapes {
+            func walk(_ node: NodeView) {
+                for case let child as NodeView in node.container.subviews {
+                    if !shape.presents(child) { out[child.id] = RouteGeometry.unshownReason }
+                    walk(child)
                 }
-                walk(shape.header)
             }
+            walk(shape.header)
         }
         return out
     }
+
+    #if os(iOS)
+    /// Whether one of the app's bars shows `node`, or the control holding it, as UIKit's own, whose press carries no
+    /// touch (`BarPress`, `pressFromBar`, `pressTab`), whichever chrome draws it: what a route's header or the top
+    /// sheet's places (`HeaderShape.placed`; a sheet beneath takes no press), a route's bottom toolbar, a root tab.
+    /// The agent's chrome paints it in the page.
+    func standsForBarItem(_ node: NodeView) -> Bool {
+        let sheet = presenter.dialogs.topDialog.flatMap { DialogShape.paintsOwnSurface($0) ? nil : HeaderShape.dialogBar(of: $0) }
+        let toolbars = controllers.values.compactMap { $0.navigationController == nil ? nil : bottomRows(of: $0).first }
+        let tabs = tabBarHoldsTabs ? container.flatMap { NavigationTabs.of($0, presenter)?.tabs } ?? [] : []
+        let stands = (barShapes + (sheet.map { [$0] } ?? [])).flatMap(\.placed) + toolbars + tabs
+        return stands.contains { HeaderShape.inside(node, $0) }
+    }
+    #endif
 
     /// Under the agent's chrome, what is painted in the page that the app's
     /// bars stand for: each route's header its navigation bar projects, and
     /// the tablist its tab bar does. Empty under `--chrome platform`.
     func paintedForBars() -> [NodeView] {
         guard ExactEnv.authoredChrome else { return [] }
-        var out: [NodeView] = []
-        let back = container?.props["navigationBack"]
-        for routes in barStackRoutes {
-            for (index, controller) in routes.enumerated() {
-                if let c = controller as? RouteController, let shape = HeaderShape.bar(of: c.node, back: back, backIsUIKits: index > 0) { out.append(shape.header) }
-            }
-        }
+        var out = barShapes.map(\.header)
         if let list = adoptedTablist.flatMap({ presenter.views[$0] }) ?? container.flatMap({ NavigationTabs.of($0, presenter)?.tablist }) { out.append(list) }
         return out.filter { $0.window != nil && !$0.isHidden }
     }
@@ -784,10 +801,16 @@ extension NavigationHost {
         #if !os(tvOS)
         guard shows, !inSearch, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
         let open = { [weak self, weak presenter = livePresenter, weak c] in
-            guard let self, presenter != nil, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, presenter != nil, let c, c.navigationController?.topViewController === c,
+                  let sv = self.contentScrollView(of: c), !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             self.restAtTop(sv, in: c)
         }
-        if let transition = nav.transitionCoordinator { transition.animate(alongsideTransition: nil) { _ in open() } } else { DispatchQueue.main.async(execute: open) }
+        if let transition = nav.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { context in if !context.isCancelled { open() } }
+        } else {
+            DispatchQueue.main.async(execute: open)
+        }
         #endif
     }
 
@@ -825,8 +848,11 @@ extension NavigationHost {
         }
     }
 
-    func presentOpacity(_ id: UInt32, _ value: CGFloat) {
-        titleOpacity.presentOpacity(id)
+    func presentOpacity(_ node: NodeView, alphaBefore: CGFloat) {
+        titleOpacity.presentOpacity(node.id)
+        #if os(iOS)
+        barHosted.faded(node, alphaBefore: alphaBefore)
+        #endif
     }
 
     /// A route pushed while the root's authored tablist is hidden hides the
@@ -962,8 +988,10 @@ extension NavigationHost {
         // between the bar and More (`whileTabsChange`) is a route coming on top.
         guard #available(iOS 18.0, *), let tabs = tabController, (tabs as? TabController)?.changes ?? 0 == 0,
               selectedTabStack(tabs) === nav else { return }
-        // A cancelled pop's source comes back before it is in the stack again; More's list is not a route, so read the routes only
-        let routes = nav.stackRoutes
+        // A cancelled pop's source comes back before it is in the stack again; More's list is not a route, so read the routes only.
+        // While a stack Exact wrote animates in, read that stack: UIKit's `viewControllers` still holds the routes a pop
+        // takes away, before the route it reveals (iOS 27.2).
+        let routes = Array((stackWrites[ObjectIdentifier(nav)]?.routes ?? nav.viewControllers).drop { !($0 is RouteSurface) })
         let stack = routes.contains { $0 === c } ? routes : routes + [c]
         // However the transition ends (a custom interactive pop's cancel tells
         // the delegate nothing), the stack it leaves takes its wish then.

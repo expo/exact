@@ -16,8 +16,13 @@ pub use browserless::{browserless_form, NO_BROWSER_FORM};
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 pub use press::PRESS_ROWS;
+use press::{
+    authored_translate_axis, translate_axes, translate_lengths, translate_z_length,
+    write_translate_axes,
+};
 
 use exact_kernel::style::safe_area_properties::SafeAreaProperties;
+use exact_kernel::style::sides::Pair;
 use exact_kernel::style::ColorValue;
 use exact_kernel::{Color, Dimension, Display, Overflow, RowValue, StyleId, StyleProps};
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
@@ -73,7 +78,9 @@ pub(crate) fn css_text_in(
             {
                 (*unit, *n)
             }
-            LengthSpec::Scaled(..) | LengthSpec::Translate(..) => return false,
+            LengthSpec::Scaled(..) | LengthSpec::Translate(..) | LengthSpec::TranslateZ(..) => {
+                return false
+            }
         };
         match unit {
             Unit::Rem => {
@@ -120,18 +127,10 @@ pub(crate) fn css_text_in(
         if style.mask.has(StyleId::Translate) {
             out.push_str("--exact-base-translated:1;");
         }
-        for (axis, px, pct) in [
-            ("x", style.translate.x, style.translate_percent.x),
-            ("y", style.translate.y, style.translate_percent.y),
-            ("z", style.translate_z, 0.0),
-        ] {
-            push_text!(&mut out, "--exact-translate-{}:", axis);
-            translate_axis(&mut out, px, pct);
-            out.push(';');
-        }
+        write_translate_axes(&mut out, style);
     }
     for id in style.mask.union(style.written).iter() {
-        if !style.mask.has(id) && clears::push(&mut out, id, press) {
+        if !style.mask.has(id) && clears::push(&mut out, style, id, press) {
             continue;
         }
         let value = style.get(id);
@@ -210,6 +209,7 @@ pub(crate) fn css_text_in(
                     push_text!(&mut out, "transition:{};", text);
                 }
             }
+            (StyleId::PressTransition, RowValue::Transitions(_)) => {}
             // @ref LLP 1055 D5/D7 — the browser runs it; the rule it names
             // is in the page's stylesheet (`Batch::keyframes`).
             (StyleId::Animation, RowValue::Animations(a)) => {
@@ -426,22 +426,27 @@ pub(crate) fn css_text_in(
             }
             // A percentage is of the box's own border box, which the browser
             // resolves (chess diary #4); an axis with both is a `calc()`.
+            // Retained relative lengths stay authored so browser transitions follow resize and root font changes.
             (StyleId::Translate, RowValue::Vec2(v))
                 if style.translate_z != 0.0
                     || style.translate_percent.x != 0.0
-                    || style.translate_percent.y != 0.0 =>
+                    || style.translate_percent.y != 0.0
+                    || translate_lengths(style, StyleId::Translate).is_some()
+                    || translate_z_length(style).is_some() =>
             {
+                let [x, y] = translate_axes(style, StyleId::Translate, *v);
                 out.push_str("translate:");
-                let pct = style.translate_percent;
-                for (px, pct) in [(v.x, pct.x), (v.y, pct.y)] {
-                    translate_axis(&mut out, px, pct);
+                authored_translate_axis(&mut out, x, style.translate_percent.x);
+                out.push(' ');
+                authored_translate_axis(&mut out, y, style.translate_percent.y);
+                if let Some(z) = translate_z_length(style) {
                     out.push(' ');
-                }
-                if style.translate_z != 0.0 {
+                    authored_translate_axis(&mut out, z, 0.0);
+                } else if style.translate_z != 0.0 {
+                    out.push(' ');
                     num_into(&mut out, style.translate_z);
-                    out.push_str("px ");
+                    out.push_str("px");
                 }
-                out.pop();
                 out.push(';');
             }
             (StyleId::Perspective, RowValue::Number(n)) if *n == 0.0 => {
@@ -455,15 +460,16 @@ pub(crate) fn css_text_in(
                 out.push(';');
             }
             (StyleId::PressTranslate, RowValue::Vec2(v)) => {
-                out.push_str("--exact-press-translate:");
+                let [x, y] = translate_axes(style, StyleId::PressTranslate, *v);
                 let pct = style.press_translate_percent;
-                translate_axis(&mut out, v.x, pct.x);
+                out.push_str("--exact-press-translate:");
+                authored_translate_axis(&mut out, x, pct.x);
                 out.push(' ');
-                translate_axis(&mut out, v.y, pct.y);
+                authored_translate_axis(&mut out, y, pct.y);
                 out.push(';');
-                for (axis, px, pct) in [("x", v.x, pct.x), ("y", v.y, pct.y)] {
+                for (axis, length, pct) in [("x", x, pct.x), ("y", y, pct.y)] {
                     push_text!(&mut out, "--exact-press-{}:", axis);
-                    translate_axis(&mut out, px, pct);
+                    authored_translate_axis(&mut out, length, pct);
                     out.push(';');
                 }
             }
@@ -626,10 +632,9 @@ pub(crate) fn css_text_in(
             // Written with `rotate` and `translate` (LLP 1077 D8), never alone, and a
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
+            // Which names a pair's sides take (`inline_side`): no declaration.
+            (StyleId::PaddingInlineSides | StyleId::MarginInlineSides, _) => {}
             (StyleId::Mode, _) => {}
-            // @ref LLP 1123 §"What it replaces" — main's route clearance
-            // opt-out: the web clears no route for it to turn off.
-            (StyleId::SafeArea, _) => {}
             // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
             // written, and the build warns for one set to anything but its initial value,
             // which every box has unsaid; a relative length but `0em` is set whatever it is
@@ -675,10 +680,7 @@ pub(crate) fn css_text_in(
                 }
             }
             _ if lowered(id, &value) => {
-                match unsaid_side(style, id) {
-                    Some(logical) => out.push_str(logical),
-                    None => property(&mut out, id),
-                }
+                side_or_property(&mut out, style, id);
                 out.push(':');
                 if !authored(&mut out, id) {
                     declared(&mut out, id, &value);
@@ -792,13 +794,13 @@ pub fn press_keyframes_css(text: &str) -> String {
             else {
                 continue;
             };
-            for (name, px, pct) in [
-                ("x", translation.px.x, translation.percent.x),
-                ("y", translation.px.y, translation.percent.y),
+            for (name, length, pct) in [
+                ("x", translation.axes[0], translation.percent.x),
+                ("y", translation.axes[1], translation.percent.y),
                 ("z", translation.z, 0.0),
             ] {
                 push_text!(&mut out, "--exact-translate-{}:", name);
-                translate_axis(&mut out, px, pct);
+                authored_translate_axis(&mut out, length, pct);
                 out.push(';');
             }
         }
@@ -889,7 +891,6 @@ fn lowered(id: StyleId, value: &RowValue<'_>) -> bool {
                 | StyleId::TintAdjustment
                 | StyleId::SymbolValue
                 | StyleId::ContentTransition
-                | StyleId::ScrollEdgeEffect
                 | StyleId::HoverEffect
                 | StyleId::SmartInvert
                 | StyleId::LiftShape
@@ -935,38 +936,41 @@ pub(crate) fn translate_axis(out: &mut String, px: f32, pct: f32) {
     }
 }
 
-/// A padding or margin side only the platform's sheet set, its author
-/// writing neither side of the pair and neither naming an edge, as CSS's
-/// logical property: right to left it mirrors, as the kernel mirrors it
-/// (`style::sides::mirror_unsaid`).
-fn unsaid_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
-    let (pair, logical) = match id {
-        StyleId::PaddingLeft => (
-            [&style.padding_left, &style.padding_right],
-            "padding-inline-start",
-        ),
-        StyleId::PaddingRight => (
-            [&style.padding_left, &style.padding_right],
-            "padding-inline-end",
-        ),
-        StyleId::MarginLeft => (
-            [&style.margin_left, &style.margin_right],
-            "margin-inline-start",
-        ),
-        StyleId::MarginRight => (
-            [&style.margin_left, &style.margin_right],
-            "margin-inline-end",
-        ),
-        _ => return None,
-    };
-    let other = match id {
-        StyleId::PaddingLeft => StyleId::PaddingRight,
-        StyleId::PaddingRight => StyleId::PaddingLeft,
-        StyleId::MarginLeft => StyleId::MarginRight,
-        _ => StyleId::MarginLeft,
-    };
-    (!style.written.has(id) && !style.written.has(other) && pair.iter().all(|d| d.directionless()))
-        .then_some(logical)
+/// `style`'s row `id` as the property it is declared as, a value or a clear
+/// ([`inline_side`]).
+fn side_or_property(out: &mut String, style: &StyleProps, id: StyleId) {
+    match inline_side(style, id) {
+        Some(logical) => out.push_str(logical),
+        None => property(out, id),
+    }
+}
+
+/// A padding or margin side as CSS's logical property where its pair names
+/// the inline start and end (`StyleProps::inline_relative`: its author wrote
+/// it so, or wrote neither side and the platform's sheet set them), which the
+/// browser places by the element's direction as the kernel does.
+pub fn inline_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
+    Pair::of(id).filter(|p| style.inline_relative(*p))?;
+    Some(logical_side(id))
+}
+
+/// The logical property that names padding or margin side `id`, a pair's
+/// left or right row, as the inline start or end.
+pub fn logical_side(id: StyleId) -> &'static str {
+    debug_assert!(Pair::of(id).is_some(), "{id:?} is no side of a pair");
+    match id {
+        StyleId::PaddingLeft => "padding-inline-start",
+        StyleId::PaddingRight => "padding-inline-end",
+        StyleId::MarginLeft => "margin-inline-start",
+        _ => "margin-inline-end",
+    }
+}
+
+/// The CSS property a style row is declared as.
+pub fn property_name(id: StyleId) -> String {
+    let mut name = String::new();
+    property(&mut name, id);
+    name
 }
 
 fn property(out: &mut String, id: StyleId) {
@@ -1006,12 +1010,6 @@ fn spell_property(out: &mut String, id: StyleId) {
         // runtime's zoom module reads from the element's own style.
         StyleId::MinZoom => return out.push_str("--exact-min-zoom"),
         StyleId::MaxZoom => return out.push_str("--exact-max-zoom"),
-        // @ref LLP 1123 D17 — an owner's band, as an author sets it for
-        // what the box holds: a custom property its subtree inherits.
-        StyleId::LocalInsetTop => return out.push_str("--exact-safe-area-inset-top"),
-        StyleId::LocalInsetRight => return out.push_str("--exact-safe-area-inset-right"),
-        StyleId::LocalInsetBottom => return out.push_str("--exact-safe-area-inset-bottom"),
-        StyleId::LocalInsetLeft => return out.push_str("--exact-safe-area-inset-left"),
         StyleId::PositionType => return out.push_str("position"),
         StyleId::BackdropFilter => return out.push_str("backdrop-filter"),
         StyleId::SvgMask => return out.push_str("mask"),
@@ -1089,6 +1087,12 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         // `var(--exact-<role>, <fallback>)`, a `-exact-platform-color()` as its web colour.
         RowValue::ColorValue(c) => exact_kernel::gradient::color_css(out, *c),
         RowValue::LineHeight(v) => out.push_str(&v.css()),
+        // On empty fields (`:placeholder-shown` / `.md-empty`), `--exact-decoration-current`
+        // resolves `currentcolor` to the placeholder's foreground (`neutral.css`, `markup-editor.js`);
+        // everywhere else it falls back to `currentcolor`.
+        RowValue::Enum("currentcolor") if id == StyleId::TextDecorationColor => {
+            out.push_str("var(--exact-decoration-current,currentcolor)")
+        }
         RowValue::Enum(e) => out.push_str(e),
         RowValue::ClipPath(p) => out.push_str(&p.css()),
         RowValue::ShapeOutside(p) => out.push_str(&p.css()),
@@ -1107,7 +1111,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         RowValue::DashArray(d) => out.push_str(&d.css()),
         RowValue::Transform(t) => out.push_str(&t.css()),
         RowValue::TransformOrigin(t) => out.push_str(&t.css()),
-        RowValue::ObjectPosition(t) => exact_kernel::style::env::browser_text(&t.css(), out),
+        RowValue::ObjectPosition(t) => out.push_str(&t.css()),
         RowValue::PaintOrder(p) => out.push_str(&p.css()),
         RowValue::Marker(m) => out.push_str(&m.css()),
         RowValue::Filter(f) => out.push_str(&f.css()),
@@ -1221,10 +1225,8 @@ pub fn transition_css(t: &Transitions) -> (String, bool) {
                 let names: Vec<&str> = match tr.property {
                     // Every property no spring drives as physics, the four
                     // sides as their shorthand.
-                    TransitionProperty::All => Property::ALL
-                        .into_iter()
-                        .chain(Property::TRANSITION_ONLY)
-                        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+                    TransitionProperty::All => Property::transitionable_properties()
+                        .filter(|p| !p.springs())
                         .map(|p| match p {
                             Property::BorderTopColor => "border-color",
                             p => p.css_name(),
@@ -1309,9 +1311,9 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
             num_into(out, plus.abs());
             out.push_str("px)");
         }
-        // The browser resolves the inset itself (under `viewport-fit=cover`, which the glue sets
-        // from the root's prop; zero otherwise); a layout region is its safe area (LLP 1123 D10).
-        Dimension::Env(edge, plus) | Dimension::Region(_, edge, plus) => {
+        // The browser resolves the inset itself (non-zero when the root sets a non-`auto`
+        // `viewport-fit`, which `page.rs` emits; zero otherwise, LLP 1123 D17).
+        Dimension::Env(edge, plus) => {
             let inset = if plus == 0.0 { "env(" } else { "calc(env(" };
             out.push_str(inset);
             out.push_str("safe-area-inset-");
@@ -1328,7 +1330,7 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
         Dimension::Segment(var, x, y, plus) => exact_kernel::style::env::css(var, x, y, plus, out),
         // CSS's own `min()`, `max()` and `clamp()`: the browser resolves
         // them, the insets with the rest (LLP 1001 §2, 2026-10-07).
-        Dimension::Compare(c) => exact_kernel::style::env::browser_css(c, out),
+        Dimension::Compare(c) => c.css(out),
         Dimension::Keyword(k) => out.push_str(k.css()),
     }
 }

@@ -1,4 +1,4 @@
-# Recipe: Authenticated images and expiring presigned URLs
+# Recipe: authenticated images and expiring presigned URLs
 
 `image` stays a declarative tag without request headers or custom cache keys. On
 the web `<img src>` cannot send an `Authorization` header, and a signed URL whose
@@ -8,12 +8,11 @@ protected media into `app:/cache/...` with `exactBodyTo` instead, then bind
 
 ## 1. Fetch into a stable, account-scoped `app:/cache/` path (`app.ts`)
 
-Scope the path by account and asset id (adding a version or ETag token when
-mutable) so account switches never leak cached media and rotating presigned URLs
-reuse the cached file.
+Scope the path by account and asset id (with a version or ETag when mutable) so
+account switches never leak media and rotating presigned URLs reuse the cache.
 
 ```ts
-import type { Answer, Sources, Storage } from './app.contract.d.ts';
+import type { Sources, Storage } from './app.contract.d.ts';
 
 const ROOT = 'app:/cache/media';
 export const grants = `net.fetch https://api.example.com\nfs.read ${ROOT}\nfs.write ${ROOT}`;
@@ -76,3 +75,7 @@ test "authenticated avatar downloads and renders"
   clock settle
   expect tree has "avatar"
 ```
+
+## 4. Long lists and grids
+
+One resource per row (`mediaPath(...) for m in rows key=m.id`) commits each reply on its own: the answering member settles alone while list, keys, shared inputs, and writes stay unchanged; otherwise the family revisits. For long lists or grids, ask one resource per page to batch commits.

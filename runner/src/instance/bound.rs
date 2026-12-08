@@ -41,6 +41,32 @@ impl NodeInst {
         self.bound(plan, sites, BindingKind::Style, style as u16)
     }
 
+    /// [`Self::bound_style`], or over it what the `@media` rows that matched
+    /// when the node was last styled gave (`emit_media`): the row the node's
+    /// style holds before its kernel node can say.
+    pub(super) fn styled(
+        &self,
+        plan: &Plan,
+        sites: &SiteIndex,
+        style: exact_kernel::StyleId,
+    ) -> Option<Value> {
+        let matched = self
+            .rare
+            .as_ref()
+            .map_or(&[][..], |r| r.media_mask.as_slice());
+        let rules = plan.media_for(self.node).iter().zip(matched);
+        let constants = sites.constants.borrow();
+        let media = (rules.filter(|(_, on)| **on))
+            .flat_map(|(m, _)| m.bindings.iter())
+            .filter(|b| {
+                let row = plan.binding(*b);
+                row.kind == BindingKind::Style && row.id == style as u16
+            })
+            .filter_map(|b| constants.get(&b.0).cloned())
+            .last();
+        media.or_else(|| self.bound_style(plan, sites, style))
+    }
+
     /// The value a prop binding last emitted.
     pub(super) fn bound_prop(
         &self,
@@ -393,8 +419,10 @@ impl NodeInst {
 pub(super) fn is_plain_2d_translate(s: &str) -> bool {
     !s.contains('(')
         && (1..=2).contains(&s.split_ascii_whitespace().count())
-        && exact_kernel::style::space::translation(s, false)
-            .is_ok_and(|t| t.percent == exact_kernel::style::Vec2::default())
+        && exact_kernel::style::space::translation(s, false).is_ok_and(|t| {
+            t.percent == exact_kernel::style::Vec2::default()
+                && t.axes.iter().all(|a| !a.is_relative())
+        })
 }
 
 /// The string node `n`'s `prop` is bound to, when that binding is a literal.
@@ -429,7 +457,9 @@ mod tests {
         assert!(!is_plain_2d_translate("   "));
         assert!(!is_plain_2d_translate("10px 20px 30px"));
         assert!(!is_plain_2d_translate("50% 0px"));
+        assert!(!is_plain_2d_translate("1rem 0px"));
         assert!(!is_plain_2d_translate("calc(10px + 2px) 0px"));
+        assert!(!is_plain_2d_translate("calc(1rem - 4px) 0px"));
         assert!(!is_plain_2d_translate("unset"));
         assert!(!is_plain_2d_translate("none"));
         assert!(!is_plain_2d_translate("bad-value"));

@@ -16,6 +16,27 @@ use exact_forma as forma;
 use std::cell::RefCell;
 use std::path::Path;
 
+/// Directories consulted during lowering: `assets` holds files beside the
+/// compiled entry, and `manifest` holds the owning app's `app.json` and
+/// target crates (the same directory unless `--app` names a parent app).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Roots<'a> {
+    /// Entry directory for relative fonts, sounds, bundled files and icon SVGs.
+    pub assets: Option<&'a Path>,
+    /// Owning app directory whose manifest declares the shipped targets.
+    pub manifest: Option<&'a Path>,
+}
+
+impl<'a> Roots<'a> {
+    /// Use `root` as both the entry directory and the owning manifest directory.
+    pub fn same(root: Option<&'a Path>) -> Self {
+        Self {
+            assets: root,
+            manifest: root,
+        }
+    }
+}
+
 /// An icon as the build resolved it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Resolved {
@@ -244,10 +265,32 @@ pub fn draws(icon: &forma::Icon, root: &Path, home: Home) -> Vec<(String, Option
         .collect()
 }
 
+/// Shipped targets for `root`, computed once before resolving multiple icons.
+pub(crate) fn app_targets(root: Option<&Path>) -> Vec<Target> {
+    targets(root)
+}
+
+/// Whether `icon`'s SVG reads cleanly under `home` and every target in `targets`
+/// has a source, matching [`declare`].
+pub(crate) fn resolves(icon: &forma::Icon, home: Home<'_>, targets: &[Target]) -> bool {
+    let Ok(svg) = svg_of(icon, home) else {
+        return false;
+    };
+    targets
+        .iter()
+        .all(|t| drawn(&t.name, icon, svg.as_ref()).is_some())
+}
+
 /// The targets the app at `root` ships, by name, in order (what `draws` is
 /// keyed by).
 pub fn shipped_targets(root: &Path) -> Vec<String> {
     targets(Some(root)).into_iter().map(|t| t.name).collect()
+}
+
+/// Target names shipped by `root`, plus whether its manifest declares `watch`.
+pub(crate) fn shipped_targets_and_watch(root: &Path) -> (Vec<String>, bool) {
+    let (list, has_watch) = targets_with_watch(Some(root));
+    (list.into_iter().map(|t| t.name).collect(), has_watch)
 }
 
 /// A target the app ships, and each thing in the app that makes it shipped,
@@ -271,13 +314,17 @@ impl Target {
 /// `deploy.binaries` keys, and its target crates (`android/`, `linux/`,
 /// `web/`, `windows/`). An app with no manifest is checked for none.
 fn targets(root: Option<&Path>) -> Vec<Target> {
+    targets_with_watch(root).0
+}
+
+fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     // A game's resolved manifest first, as the build reads it (`Manifest::read`).
     let read = |file: &str| {
         let text = std::fs::read_to_string(root?.join(file)).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()
     };
     let Some(app) = read(".shells/app.json").or_else(|| read("app.json")) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let mut out: Vec<Target> = Vec::new();
     let mut add = |name: &str, from: String| match out.iter_mut().find(|t| t.name == name) {
@@ -307,7 +354,7 @@ fn targets(root: Option<&Path>) -> Vec<Target> {
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    (out, app.get("watch").is_some())
 }
 
 /// Read each icon's SVG (under its `home`) and check each target the app

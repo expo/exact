@@ -31,6 +31,7 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
             TextDecorationColor,
             TextDecorationThickness,
         ],
+        ":focus-visible outline" => &[OutlineWidth, OutlineStyle, OutlineColor],
         // @ref LLP 1093 §1
         "columns" => &[ColumnWidth, ColumnCount],
         "column-rule" => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
@@ -98,7 +99,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         Expr::Number(n, span) if name == "column-count" && *n < 1.0 => {
             return err("lower-attr-value", "`column-count` is a positive integer or `auto`", *span);
         }
-        _ if longhand && !matches!(value, Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }) => {}
+        _ if longhand && !matches!(value, Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } | Expr::Typed(..)) => {}
         Expr::Str(text, span) if name == "columns" => {
             out = columns(text, *span)?[index].clone();
         }
@@ -116,9 +117,13 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             **none = component(none, name, index)?;
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
+        // A literal given to an inline `enum<…>` prop, which expansion ascribes.
+        Expr::Typed(inner, ..) => out = component(inner, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" {
                 out = Expr::Str(decoration(text, *span)?[index].clone(), *span);
+            } else if name == ":focus-visible outline" {
+                out = Expr::Str(outline::parse(text, *span)?[index].clone(), *span);
             } else {
                 let part = border(name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
@@ -559,7 +564,9 @@ fn edge_set(words: &[&str]) -> bool {
 
 /// `unset` for each of a shorthand's `rows`, where the value is that alone.
 fn unset<const N: usize>(text: &str) -> Option<[String; N]> {
-    (text.trim() == "unset").then(|| std::array::from_fn(|_| "unset".to_string()))
+    text.trim()
+        .eq_ignore_ascii_case("unset")
+        .then(|| std::array::from_fn(|_| "unset".to_string()))
 }
 
 /// `-exact-scroll-edge-effect-style: [<edges> [automatic | soft | hard]]#` as its
@@ -640,7 +647,7 @@ fn safe_area_reach(text: &str, span: Span) -> Result<[String; 2], LowerError> {
 /// once. The host places the extension by hand at the box, so no placement
 /// word is taken.
 fn safe_area_extend(text: &str, span: Span) -> Result<String, LowerError> {
-    if text.trim() == "unset" {
+    if text.trim().eq_ignore_ascii_case("unset") {
         return Ok("unset".into());
     }
     let words: Vec<&str> = text.split_ascii_whitespace().collect();
@@ -733,6 +740,7 @@ fn text_box(name: &str, text: &str, span: Span) -> Result<[String; 2], LowerErro
 }
 
 mod decoration;
+mod outline;
 
 fn decoration(text: &str, span: Span) -> Result<[String; 4], LowerError> {
     decoration::parse(text, span)
@@ -905,19 +913,24 @@ fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
         Expr::Str(s, span) => Some(vec![(s.as_str(), *span)]),
         Expr::None(_) => Some(Vec::new()),
         Expr::Ternary(_, yes, no, _) => Some([literals(yes)?, literals(no)?].concat()),
-        Expr::Let { body, .. } => literals(body),
+        // A literal an inline `enum<…>` prop was given is read as written.
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => literals(body),
         _ => None,
     }
 }
 
 /// CSS's two-value shorthands, each value its own row in this order, one
 /// value both rows': `gap` (row, column; CSS Box Alignment 3 §8.3),
-/// `overflow` (x, y; CSS Overflow 3 §3.1) and `overscroll-behavior` (x, y;
-/// CSS Overscroll Behavior 1 §2).
-pub(crate) const PAIRS: [[StyleId; 2]; 3] = [
+/// `overflow` (x, y; CSS Overflow 3 §3.1), `overscroll-behavior` (x, y;
+/// CSS Overscroll Behavior 1 §2), and `padding-inline` and `margin-inline`
+/// (start, end; CSS Logical Properties 1 §4.2), whose rows hold the inline
+/// start and end (`logical_sides`).
+pub(crate) const PAIRS: [[StyleId; 2]; 5] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
+    [StyleId::PaddingLeft, StyleId::PaddingRight],
+    [StyleId::MarginLeft, StyleId::MarginRight],
 ];
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -929,6 +942,7 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
+        "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
             None => sides.map(|s| format!("{n}-{s}")).to_vec(),
@@ -964,6 +978,13 @@ pub fn style_values(name: &str, value: &Expr) -> Result<Vec<(StyleId, Expr)>, Lo
             .enumerate()
             .map(|(i, row)| Ok((*row, super::shorthands::component(value, name, i)?)))
             .collect(),
+        Some(tags::AttrTarget::Flex) => {
+            [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| Ok((row, crate::values::flex_component(value, i)?)))
+                .collect()
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -1176,6 +1197,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
                         "-exact-directional-layout-margins" => ("one to four", "top, leading, bottom, trailing"),
+                        "padding-inline" | "margin-inline" => ("one or two", "start, end"),
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };
@@ -1202,7 +1224,8 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
             Expr::Match { some, none, .. } => {
                 widest(name, rows, some)?.max(widest(name, rows, none)?)
             }
-            Expr::Let { body, .. } => widest(name, rows, body)?,
+            // A prop's argument may come typed (`inline::use_node`).
+            Expr::Let { body, .. } | Expr::Typed(body, ..) => widest(name, rows, body)?,
             _ => 1,
         })
     }
@@ -1259,6 +1282,9 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                 body: Box::new(side(body, i)),
                 span: *span,
             },
+            // A side is a value of its own, which the whole's type no longer
+            // describes (`"8px 16px"` is a string, its `8` a number).
+            Expr::Typed(inner, ..) => side(inner, i),
             other => other.clone(),
         }
     }

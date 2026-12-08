@@ -158,11 +158,38 @@ impl Painter {
         let port = (x + l, y + t, (w - l - r).max(0.), (h - t - b).max(0.));
         let own = super::bbox(ts, port);
         let clip = child_rect.map_or(own, |c| super::intersect(c, own));
+        let prev_field_clip = walk.field_clip;
+        walk.field_clip = super::grid::clip_layout_x(
+            walk.field_clip,
+            exact_kernel::Frame {
+                x: node.frame.x + l,
+                y: node.frame.y + t,
+                width: (node.frame.width - l - r).max(0.),
+                height: (node.frame.height - t - b).max(0.),
+            },
+            offset,
+            ts,
+        );
         self.backend.push_clip(&Shape::rect(port), ts);
         for &bar in bars {
             self.node(walk, bar, ts, offset, Some(clip));
         }
         self.backend.pop_clip();
+        walk.field_clip = prev_field_clip;
+    }
+
+    /// Whether a row group of `id`'s may move without a paint. A sticky box
+    /// moves with its constraint, independently of the group; a picture
+    /// drawn from its part is drawn from it only where the part covers what
+    /// shows (`Images::show_parts`), which a paint decides.
+    pub(super) fn group_can_move(&mut self, kernel: &Kernel, id: ViewId) -> bool {
+        if self.rows.part_ancestors.contains(&id) {
+            return false;
+        }
+        !self.pixel_grid
+            || !(self.rows.sticky_scrollers)
+                .get_or_insert_with(|| super::rows::sticky_scrollers(kernel))
+                .contains(&id)
     }
 
     /// Whether `id` is, or contains, a visible vertical scroller that can open

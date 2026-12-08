@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 25
+#define EXACT_ABI_VERSION 27
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,8 +43,17 @@ extern "C" {
  * opened: didFinishLaunching once a person is known to have opened the app.
  * Repeated or reordered calls never send a definition twice. */
 void exact_preloads_begin(uint32_t prewarm);
-void exact_preloads_launched(void);
+/* read_store: 0 leaves the store to the boot; 1 also reads the app's store
+ * on a thread of its own, for the first boot to take unless something writes
+ * the store first, protected data becomes unavailable, or the launch window
+ * expires (only when exact_preloads_begin ran at main, so pass 1 only once
+ * the composition has run and with protected data available); 2 discards any
+ * in-flight or ready early store without marking the launch. */
+void exact_preloads_launched(uint32_t read_store);
 void exact_preloads_opened(void);
+/* From then on, a Rust panic first writes {"message","location"} as JSON to path, a
+ * UTF-8 file path. The first call wins. */
+void exact_note_panics(const char *path);
 /* Absolute seconds on CACurrentMediaTime's mach_absolute_time clock, zero if
  * unobserved. committed marks the Rust batch; sequence identifies its last
  * runner commit. Read from any thread; these calls never wait for launch I/O. */
@@ -260,6 +269,28 @@ void *exact_calc_create(const uint8_t *text, size_t len, const double *values, s
 double exact_calc_resolve(const void *context, double basis);
 void exact_calc_destroy(void *context);
 
+/* A press edge's track for one property (LLP 1061 D7 "Timing" item 1), independent of runtime: pure calls
+ * the presenter makes at a touch, which never wait on the runtime's owner. `property` indexes background-color,
+ * color, opacity, translate, scale; `transition` is the item the node's `press_timing` carries for it (`count`
+ * numbers). The track moves toward progress `to` (1 pressed, 0 at rest) from `now` seconds on the host's clock:
+ * from where `previous`, the track it interrupts, is then (reversed as CSS Transitions 1 §3.1 says, a spring
+ * keeping its velocity), else from `shown`. `distance` is how far one unit of progress moves the property, which
+ * a spring settles against. Returns the track, which the next edge passes as `previous`, or NULL when nothing
+ * moves and it lands at once at `to`; exact_press_track_free consumes it once (NULL is allowed). */
+typedef struct ExactPressTrack {
+    double delay;       /* seconds from `now` until it starts moving (negative: partway) */
+    double duration;    /* seconds from there to its end */
+    double from, to;    /* its progress where its cubic begins (what shows through a delay), and at its end */
+    double bezier[4];   /* its curve from `from` to `to` (x1, y1, x2, y2) when `keyframes` is 0 */
+    uint32_t keyframes; /* else how many keyframes exact_press_track_keyframes writes: seconds from `now`,
+                         * ascending from 0 to the end, and the progress there, played straight between; two
+                         * at one time are a jump to the later */
+} ExactPressTrack;
+void *exact_press_track(uint32_t property, const double *transition, size_t count, const void *previous,
+                        double shown, double to, double now, double distance, ExactPressTrack *out);
+void exact_press_track_keyframes(const void *track, double *times, double *values, size_t count);
+void exact_press_track_free(void *track);
+
 /* LLP 1043.000 D5-D7. Same-thread TextShape lifetime, independent of runtime.
  * Non-null buffers must be aligned and valid for their stated counts. */
 typedef struct ExactFlowPair { float x, y; } ExactFlowPair;
@@ -341,6 +372,7 @@ typedef struct ExactMeasureRequest {
                               exact_text_paragraph_bases's, `direction` its fallback and alignment's */
     uint8_t has_markup_line_height_ratio; /* 1 if display pieces resolve the source's unitless line height */
     double markup_line_height_ratio;
+    uint8_t renewed; /* 1: this view was just rebound to another list item (LLP 1078) */
 } ExactMeasureRequest;
 
 /* LLP 1045 D3/D4. Markdown source into display pieces, the same for measure and paint. */
@@ -415,6 +447,14 @@ typedef struct ExactFontCatalog {
 
 typedef void (*ExactFontsFn)(void *ctx, const ExactFontCatalog *catalog);
 
+/* A declared face whose file is WOFF2, decoded to the font it compresses
+ * (LLP 1019 D5). Calls `answer` once, with `ctx`, before returning: with the
+ * font, returning 1, or with why the bytes are not a WOFF2 font this decodes,
+ * as UTF-8, returning 0. The bytes live only for that call. A null `bytes`
+ * or `answer` returns 0 and calls nothing. */
+typedef void (*ExactFontAnswerFn)(void *ctx, const uint8_t *bytes, size_t len);
+uint8_t exact_font_sfnt(const uint8_t *bytes, size_t len, void *ctx, ExactFontAnswerFn answer);
+
 /* A request's reply is queued (LLP 1016 D2): called on the executor's
  * thread, carrying only ctx; the host hops to the runtime's thread and calls
  * exact_pump. May be NULL: replies then wait for the next exact_pump. A
@@ -431,14 +471,17 @@ typedef struct {
     float size; uint16_t weight; uint8_t italic;
 } ExactControlFont;
 /* kind: 0 field/textarea, 1 mini, 2 small, 3 medium/default, 4 large button,
- * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none).
+ * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none),
+ * 6 mini, 7 small, 8 medium, 9 large single-line field (size 0 where the host
+ * keeps kind 0 for every size, e.g. iOS UITextField).
  * family_id: the font id kernel text carries for the control font; the host
  * binds it to its kind 0 font. */
 typedef ExactControlFont (*ExactControlTextFn)(void *ctx, uint8_t kind, uint16_t family_id);
 /* kind: 0 field, 1 secure, 2 search, 3 textarea; plus 4 for a field in a
- * grouped list's row (LLP 1116.005 D2), borderless in its cell on iOS. */
+ * grouped list's row (LLP 1116.005 D2), borderless in its cell on iOS.
+ * control_size: 0 mini, 1 small, 2 medium, 3 large (2 for textarea). */
 typedef struct {
-    uint8_t kind; uint16_t family_id; float size; uint16_t weight; uint8_t italic;
+    uint8_t kind; uint8_t control_size; uint16_t family_id; float size; uint16_t weight; uint8_t italic;
 } ExactFieldChromeRequest;
 typedef struct {
     float top, right, bottom, left, minimum_height; uint8_t provisional;
@@ -866,7 +909,7 @@ uint32_t exact_native_timers(ExactRuntime rt, uint32_t enabled);
  * presenter drops what it keeps by view, as a new view has none of it. */
 uint32_t exact_row_reuse(ExactRuntime rt, uint32_t on);
 /* The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
- * bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch"). */
+ * bit 1 is retired (every boot lays out by LLP 1123's content owners). */
 uint32_t exact_launch_modes(ExactRuntime rt, uint32_t bits);
 /* Deliver only this timer instance. A cancelled generation cannot fire a replacement. */
 uint32_t exact_fire_native_timer(ExactRuntime rt, uint32_t index, uint64_t generation, double now_ms);
@@ -929,8 +972,7 @@ uint32_t exact_activities(ExactRuntime rt, size_t len);
  * arm's {"ports":…} or {"messages":…}, or the agent's `prefer midi` and
  * `tap midi`. Returns the batch length. */
 uint32_t exact_midi(ExactRuntime rt, size_t len);
-/* @ref LLP 1124 D7: the agent's `prefer extension`, JSON in the input buffer:
- * a native module source's preferred value. Returns the batch length. */
+/* @ref LLP 1124 D7, LLP 1103 D5a: `prefer extension` or `release source`. */
 uint32_t exact_extension(ExactRuntime rt, size_t len);
 /* A module event the platform reported (LLP 1133.004 D6): {"extension",
  * "event", "args", "activation"} in the input buffer; the batch's length. */
@@ -1051,12 +1093,17 @@ uint32_t exact_screen(ExactRuntime rt, float width, float height);
  * exact_segments set, then, with 32, the software keyboard's overlap with the
  * viewport (exactViewport().keyboardHeight), then, with 128, the window's
  * aspect-fit guide for the first root (LLP 1123 D16), its x, y, width and
- * height in the view's points, a zero size clearing it, then, with 64, block,
+ * height in the view's points, a zero size clearing it, then, with 256 (never
+ * with 64 or 128), a preferences word whose display mode and full screen
+ * commit with the size, without a resize where no size is given or it is the
+ * viewport's, or, "refused", not at all (LLP 1039 D7), then, with 64, block,
  * placement and owner update records as exact_host_covers kinds 4, 5, 6,
  * 7, 13 and 21, each update checked and applied as exact_host_covers does.
  * The call is exact_screen, exact_insets, exact_regions, exact_resize and a
- * keyboard's segment extents in one batch under one layout. Rects off the grid, or not finite, are refused and change
- * nothing. */
+ * keyboard's segment extents in one batch under one layout. A call the runtime
+ * refuses, such as one with rects off the grid or not finite, is "refused" and
+ * changes nothing, except that the blocks (64) or the aspect-fit guide (128)
+ * it had applied stay. */
 uint32_t exact_view(ExactRuntime rt, size_t len);
 /* @ref LLP 1078 D4: the device's posture (0 continuous, 1 folded) and the
  * viewport segments a fold makes — cols × rows rects, row-major, each

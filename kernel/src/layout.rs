@@ -36,6 +36,7 @@ pub mod size_cache;
 mod table;
 pub(crate) mod text_item;
 mod titles;
+pub use hoist::LayoutAnchor;
 pub use publication::compute;
 pub(crate) use publication::overflow_extent;
 
@@ -71,6 +72,11 @@ pub struct LayoutReceipt {
     pub updated: Vec<NodeKey>,
     /// Leaves whose resolved exclusions changed bitwise, in preorder (LLP 1043.000 D4).
     pub flow_changed: Vec<NodeKey>,
+    /// Boxes under this root that the kernel restyled in place outside a commit since the last
+    /// receipt: observations, captures, native targets, owner segments, container units,
+    /// environment and viewport changes, control fonts, or bar items (LLP 1123 D5, D9, D16). One
+    /// whose frame stayed is in no other list, and a host draws and hits it again by these.
+    pub restyled: Vec<NodeKey>,
     /// Intersecting auto-height paragraphs that auto-height flow refused, in
     /// preorder; each names its `FlowRefusal` (LLP 1043.000 §8).
     pub flow_skipped: Vec<NodeKey>,
@@ -357,6 +363,11 @@ impl LayoutTree {
     /// Where a grid last placed `node`'s box from, in the grid's coordinates (patch 69).
     pub(crate) fn grid_origin(&self, node: NodeId) -> Option<taffy::geometry::Point<f32>> {
         self.taffy.grid_origin(node)
+    }
+
+    /// A scroll container's padded in-flow bounds in its padding box's frame (patch 101).
+    pub(crate) fn inflow_bounds(&self, node: NodeId) -> Option<taffy::geometry::Rect<f32>> {
+        self.taffy.inflow_bounds(node)
     }
 
     /// An empty tree. It lays out a grid once [`link_grid_layout`] has run.
@@ -1166,8 +1177,7 @@ impl LayoutTree {
                             let shared = || crate::control::shared_size(arena, slot);
                             arena.intrinsic(slot).or_else(shared).unwrap_or_else(|| {
                                 kind.map_or((0.0, 0.0), |kind| {
-                                    let font = crate::generated::StyleId::FontSize;
-                                    kind.default_size(arena.computed_source(slot, font).font_size)
+                                    crate::control::default_size(arena, slot, kind)
                                 })
                             })
                         };

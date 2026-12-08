@@ -434,8 +434,8 @@ final class StageFrames: NSObject {
 extension ExactSession {
     /// Whether a batch the runtime made still waits to apply: a stage being prepared or one behind it.
     package var batchesWaiting: Bool { stage != nil || !pending.isEmpty }
-    /// Under the agent's clock and `EXACT_FILL_SYNC` a staged batch leaves nothing to a later turn (T9, T12).
-    private var stagesAtOnce: Bool { clock != nil || !ExactEnv.postsLiveWork }
+    /// Under the agent's clock, `EXACT_FILL_SYNC`, or a hidden page a staged batch leaves nothing to a later frame (T9, T12).
+    private var stagesAtOnce: Bool { clock != nil || !ExactEnv.postsLiveWork || PageFacts.hidden }
 
     /// Begins preparing a large batch (LLP 1072 T13): true when `batch` is
     /// staged, or was prepared and published here. Under the agent's clock
@@ -564,6 +564,10 @@ extension ExactSession {
         entry.cause = coversCause
         #if os(iOS) || os(tvOS)
         entry.fromOwners = presenter.owners.isInTell
+        entry.ownerResizedIDs = presenter.owners.currentResizedOwners
+        #else
+        entry.fromOwners = presenter.blocks.isInTell
+        entry.ownerResizedIDs = presenter.blocks.currentResizedOwners
         #endif
         takeEventResults(&entry.batch)
         if entry.batch.sequence == 0 { entry.batch.sequence = runtime.sequence.next() }
@@ -684,9 +688,9 @@ extension ExactSession {
         }
         inCoversChain(entry.cause) {
             #if os(iOS) || os(tvOS)
-            if entry.fromOwners { presenter.owners.applyFromOwners(run) } else { run() }
+            if entry.fromOwners { presenter.owners.applyFromOwners(resizedOwners: entry.ownerResizedIDs, run) } else { run() }
             #else
-            run()
+            if entry.fromOwners { presenter.blocks.applyFromOwners(resizedOwners: entry.ownerResizedIDs, run) } else { run() }
             #endif
         }
     }
@@ -794,6 +798,7 @@ struct PendingBatch {
     /// A navigation correction keeps its chain across the wait. An owner publication has none.
     var cause: AnyObject?
     var fromOwners = false
+    var ownerResizedIDs: Set<UInt32> = []
     var epoch = 0
 }
 
