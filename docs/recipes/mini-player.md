@@ -20,7 +20,7 @@ component App
   action togglePlay
     paused = not paused
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column"
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" height="100%"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
@@ -39,8 +39,8 @@ component App
             text (t.name == "library" ? "Library" : "Search")
 ```
 
-- **Place.** Write the element after every tab panel the tablist links, usually just
-  before the tablist: outside the tablist, the panels and their routes, the sidebar's
+- **Place.** Write the element after every tab panel the tablist links, before the
+  tablist: outside the tablist, the panels and their routes, the sidebar's
   `footer`, a popover, a `dialog` and a `list`, and as a box, not a run of text, a part
   of an `svg` or a `select`, or a radio or a tab of its group.
 - **Size.** On iOS the element's box is the accessory's whatever `height` it says, and

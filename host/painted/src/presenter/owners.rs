@@ -546,7 +546,15 @@ impl<D: DataSource> Presenter<D> {
         ] {
             v.to_bits().hash(&mut h);
         }
-        (barred, bars.tabs.is_some()).hash(&mut h);
+        let tablist_room = bars
+            .tabs
+            .as_ref()
+            .and_then(|tabs| bars.covers.get(&tabs.tablist))
+            .and_then(|cover| match cover {
+                exact_kernel::HostCover::Room(room) => Some(room.to_bits()),
+                _ => None,
+            });
+        (barred, bars.tabs.is_some(), tablist_room).hash(&mut h);
         // Where the shell lays it out: a move into or out of a pane or a sheet starts a fresh measurement
         match placed {
             Placed::Page => 0u8.hash(&mut h),

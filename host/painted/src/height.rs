@@ -203,8 +203,11 @@ impl<D: DataSource> Host<D> {
             .bars
             .window_safe
             .unwrap_or([env.top, env.right, env.bottom, env.left]);
-        // The route's new frame determines how much of a safe-area band reaches it.
-        if changed && safe.iter().any(|&v| v > 0.0) && !self.navigation.bars.stacks.is_empty() {
+        // The route's new frame determines how much of a safe-area band or tab-bar room reaches it.
+        if changed
+            && (safe.iter().any(|&v| v > 0.0) || self.navigation.bars.room.is_some())
+            && !self.navigation.bars.stacks.is_empty()
+        {
             // Clearance can change an intrinsically sized route's box and move
             // its edges again. Use the same bound as the UIKit cover delivery.
             for _ in 0..8 {

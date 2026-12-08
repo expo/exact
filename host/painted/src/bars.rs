@@ -36,7 +36,8 @@
 use super::Host;
 use crate::navigation::{sheet_of, Presented, RouteBar};
 use exact_kernel::{
-    Appearance, Bar, Display, HeaderShape, HostCover, Kernel, PropId, StyleId, ViewId,
+    Appearance, Bar, Display, HeaderShape, HostCover, Kernel, NodeRef, Overflow, PropId, StyleId,
+    ViewId, Visibility,
 };
 use exact_plan::EventKind;
 use exact_runner::DataSource;
@@ -65,6 +66,104 @@ fn lifted(kernel: &Kernel, shape: &HeaderShape<ViewId>) -> Vec<ViewId> {
         .chain(shape.kept.iter().copied())
         .collect();
     covered(kernel, shape.header, &kept)
+}
+
+/// The bottom edge in page coordinates of `id`'s visible painted box, or `None`
+/// if `id` is metadata, a safe-area bar, hidden with no visible painted child,
+/// or empty (matching `TabBarRoomIOS.rowBox`, LLP 1083.000 D4).
+fn row_bottom(kernel: &Kernel, id: ViewId) -> Option<f32> {
+    let node = kernel.node(id)?;
+    if node.node_type.is_metadata()
+        || node.style.display == Display::None
+        || node.style.rare.safe_area_bar != 0
+    {
+        return None;
+    }
+    let visible_box = |n: &NodeRef<'_>| {
+        n.frame.width > 0.0
+            && n.frame.height > 0.0
+            && n.computed_row(StyleId::Visibility, |s| s.visibility) == Visibility::Visible
+    };
+    if visible_box(&node) {
+        return Some(node.frame.y + node.frame.height);
+    }
+    if node.children().is_empty()
+        || (node.frame.height <= 0.0 && node.style.overflow_y != Overflow::Visible)
+    {
+        return None;
+    }
+    let mut stack = node.children();
+    let mut max_y: Option<f32> = None;
+    while let Some(child_id) = stack.pop() {
+        let Some(child) = kernel.node(child_id) else {
+            continue;
+        };
+        if child.node_type.is_metadata()
+            || child.style.display == Display::None
+            || child.style.rare.safe_area_bar != 0
+        {
+            continue;
+        }
+        if visible_box(&child) {
+            let end = child.frame.y + child.frame.height;
+            max_y = Some(max_y.map_or(end, |m| m.max(end)));
+        }
+        if child.frame.height > 0.0 || child.style.overflow_y == Overflow::Visible {
+            stack.extend(child.children());
+        }
+    }
+    max_y
+}
+
+/// The room `tabs.tablist` keeps (`HostCover::Room`) so visible rows written
+/// between the panels and the tablist—including `navigationTabAccessory`, which
+/// Android renders in the page—rest flush on the navigation bar instead of
+/// behind it, or `None` when `HostCover::Whole` applies (LLP 1083.000 D4).
+fn bar_room(
+    kernel: &Kernel,
+    tabs: &exact_kernel::RootTabs,
+    below: f32,
+    viewport_height: f32,
+) -> Option<f32> {
+    if below <= 0.0 || tabs.rows_above.is_empty() {
+        return None;
+    }
+    let end = tabs
+        .rows_above
+        .iter()
+        .filter_map(|&id| row_bottom(kernel, id))
+        .reduce(f32::max)?;
+    let arena = kernel.arena();
+    let current = arena
+        .slot_of(tabs.tablist)
+        .and_then(|slot| arena.cover(slot));
+    let room = match current {
+        Some(HostCover::Room(asked)) => {
+            let laid = kernel.node(tabs.tablist).map_or(0.0, |n| n.frame.height);
+            if (laid - asked).abs() >= 0.5 {
+                return Some(asked);
+            }
+            asked
+        }
+        _ => 0.0,
+    };
+    let bar_top = viewport_height - below;
+    let needed = (room + end - bar_top).clamp(0.0, below);
+    if needed > 0.0 {
+        if matches!(current, Some(HostCover::Room(_))) && (needed - room).abs() < 0.01 {
+            return Some(room);
+        }
+        return Some(needed);
+    }
+    if matches!(current, Some(HostCover::Room(_))) {
+        let list = kernel.node(tabs.tablist)?;
+        let extra = (list.frame.y - end).max(0.0)
+            + (viewport_height - (list.frame.y + list.frame.height)).max(0.0);
+        if extra > 0.0 && end + room + extra > bar_top + 0.5 {
+            return Some(0.0);
+        }
+    }
+    None
 }
 
 /// The nodes that cover `node` but for `kept`, which stay in the page: the
@@ -274,13 +373,14 @@ impl<D: DataSource> Host<D> {
                     .is_some_and(|n| n.style.display != Display::None)
             });
             let below = if found.is_some() { below } else { 0.0 };
-            // A tablist may hold the root's panels: those, and their
-            // routes, stay in the page. Where rows or an in-page tab accessory
-            // lie between the panels and the tablist, keep the navigation bar's
-            // height (`HostCover::Room`) so they rest on the bar instead of behind it.
+            let (width, height) = self.viewport();
+            // A tablist may hold the root's panels: those, and their routes,
+            // stay in the page. Where visible rows or an in-page tab accessory
+            // between the panels and the tablist overlap the navigation bar,
+            // keep only that room (`HostCover::Room`) so they rest flush on it.
             if let Some(tabs) = &found {
-                if below > 0.0 && !tabs.rows_above_in_page(kernel).is_empty() {
-                    wanted.insert(tabs.tablist, HostCover::Room(below));
+                if let Some(room) = bar_room(kernel, tabs, below, height) {
+                    wanted.insert(tabs.tablist, HostCover::Room(room));
                 } else {
                     for id in covered(kernel, tabs.tablist, &tabs.panels) {
                         wanted.insert(id, HostCover::Whole);
@@ -293,7 +393,6 @@ impl<D: DataSource> Host<D> {
                 .bars
                 .window_safe
                 .unwrap_or([env.top, env.right, env.bottom, env.left]);
-            let (width, height) = self.viewport();
             let (sheet_margin, _) = crate::presenter::sheet_span(width);
             let sides = |x: f32, end: f32| {
                 (
