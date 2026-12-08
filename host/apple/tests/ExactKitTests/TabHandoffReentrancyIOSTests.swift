@@ -211,6 +211,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
         weak var weakOwner: UIViewController?
         weak var weakBar: UITabBar?
         weak var weakItem: UITabBarItem?
+        weak var weakStack0: UIViewController?
         let fresh = UITabBarItem(title: "Reused", image: nil, tag: 5)
         try autoreleasepool {
             let stub = TabContainerStub()
@@ -221,6 +222,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             weakBar = bar
             keptBar = bar
             stub.makeContainer = { stacks in
+                weakStack0 = stacks[0]
                 let first = stacks[0].tabBarItem!
                 retainedItem = first
                 weakItem = first
@@ -240,7 +242,9 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             session.destroy()
             sessions.removeAll { $0 === session }
         }
-        waitFor("old owner deallocated while app retains detached bar") { weakOwner == nil }
+        waitFor("old owner and stack deallocated while app retains detached bar") {
+            weakOwner == nil && weakStack0 == nil
+        }
         waitForMainQueue()
         XCTAssertTrue(keptBar?.items?.first === fresh, "guard must never clear items on a still-live detached bar")
         XCTAssertTrue(keptBar?.selectedItem === fresh, "guard must never clear selection on a still-live detached bar")
