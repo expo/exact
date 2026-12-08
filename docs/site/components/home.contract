@@ -8,14 +8,6 @@ style SectionTitle
 style Grid
   display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 16rem), 1fr))" gap=16 margin-top=24
 
-style AvatarFirst
-  margin-left=0
-
-style AvatarNext
-  margin-left=-4
-  @media (max-width: 440px)
-    margin-left=-7
-
 component Avatar
   props
     icon: string
@@ -23,7 +15,7 @@ component Avatar
     ink: string
     first: bool
   view
-    view class=(first ? AvatarFirst : AvatarNext) display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill
+    view display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill margin-left=(first ? 0 : -4)
       image icon aria-hidden=true width=12 height=12 color=ink
 
 component PrincipleCard
@@ -65,20 +57,14 @@ style Prompt
 
 style AgentPill
   display="flex" align-items="center" justify-content="center" gap=8
-  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px"
+  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px" text-align="left"
   border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
   background-color="var(--color-background-subtle)" color="var(--color-icon-default)" cursor="pointer"
-  @media (max-width: 580px)
-    padding="8px 14px 8px 12px"
-  @media (max-width: 558px)
-    justify-content="flex-start"
-  @media (max-width: 440px)
-    gap=6 padding="8px 12px"
-  @media (max-width: 380px)
-    padding="8px 12px 8px 10px"
+  @media (max-width: 600px)
+    border-radius="var(--radius-lg)" padding="10px 12px"
   :hover
     background-color="var(--color-background-element)"
-    border-color="light-dark(#8b8d98, #696e77)"
+    border-color="var(--color-icon-tertiary)"
     color="var(--color-text-default)"
   :active
     background-color="var(--color-background-selected)"
@@ -86,16 +72,7 @@ style AgentPill
     -exact-press-scale=0.985
 
 style AgentPillBody
-  display="flex" flex-direction="row" align-items="center" gap=8 min-width=0 overflow="hidden" white-space="nowrap"
-  @media (max-width: 558px)
-    flex=1 mask-image="linear-gradient(to left, transparent 0px, black 16px, black 100%)"
-  @media (max-width: 440px)
-    letter-spacing="-0.35px"
-
-style AgentPillIcon
-  flex-shrink=0 margin-left=2
-  @media (max-width: 580px)
-    margin-left=0
+  min-width=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.35 color="var(--color-text-secondary)"
 
 component Setup
   props
@@ -149,10 +126,10 @@ component Home
             Avatar(icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.openai", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.cursor", fill="light-dark(#000000, #000000)", ink="light-dark(#FFFFFF, #FFFFFF)", first=false)
-          view class=AgentPillBody
-            text "Teach your agent how to use Exact:" flex-shrink=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.3 color="var(--color-text-secondary)"
-            text nav.startLabel flex-shrink=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.3 color="var(--color-text-default)"
-          image (copiedId == "start-prompt" ? "symbol:checkmark" : "symbol:copy") class=AgentPillIcon aria-hidden=true font-size="var(--text-sm)"
+          text class=AgentPillBody
+            text "Teach your agent how to use Exact: "
+            text nav.startLabel color="var(--color-text-default)" white-space="nowrap" testId="agent-pill-path"
+          image (copiedId == "start-prompt" ? "symbol:icon.check" : "symbol:icon.copy") flex-shrink=0 aria-hidden=true width="1.05rem" height="1.05rem"
       if nav.principles.length > 0
         column margin-top=72 data-home-section="principles" testId="principles"
           h2 class=SectionTitle
