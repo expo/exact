@@ -27,8 +27,8 @@ pub use held::{reserve, Refused, Reservation};
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 const MAX_COMMANDS: usize = 10_000;
-const MAX_VALIDATED_SQL: usize = 256;
 const STATEMENT_CACHE_CAPACITY: usize = 64;
+const MAX_VALIDATED_SQL: usize = STATEMENT_CACHE_CAPACITY;
 #[derive(Default)]
 pub struct SqliteProvider;
 /// Register this provider from an app shell that links SQL storage.
@@ -38,11 +38,11 @@ pub fn link() {
 
 struct State {
     connection: Option<Connection>,
-    /// SQL strings verified (with `checking == false`) to hold exactly one
-    /// statement, mapped to whether compile-time authorization saw any action
-    /// that may advance `PRAGMA schema_version`. Every statement held in
-    /// `connection`'s prepared statement cache has an entry here, so a miss
-    /// guarantees a fresh prepare and authorizer pass.
+    /// Trimmed SQL strings verified (with `checking == false`) to hold exactly
+    /// one statement, mapped to whether `execute()` must check
+    /// `PRAGMA schema_version`. Kept at `MAX_VALIDATED_SQL ==
+    /// STATEMENT_CACHE_CAPACITY` and flushed together with `connection`'s
+    /// prepared statement cache so both stay in 1:1 correspondence.
     validated: HashMap<String, bool>,
 }
 
@@ -84,7 +84,11 @@ thread_local! {
     /// authorizer on the thread that prepares the statement, while it
     /// prepares it.
     static REFUSED: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
-    /// Whether the statement being prepared authorized any action outside pure
+    /// Whether compile-time authorization saw at least one pure DML/SELECT
+    /// action (no-op DDL such as `DROP TABLE IF EXISTS` for a missing table
+    /// emits zero authorizer callbacks and must stay marked schema-changing).
+    static SAW_SAFE_OP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether compile-time authorization saw any action outside pure
     /// DML/SELECT that could advance `PRAGMA schema_version`.
     static SAW_SCHEMA_OP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -247,18 +251,16 @@ impl sqlite::Provider for SqliteProvider {
                         format!("an operation SQLite names {code}")
                     }
                     _ => {
-                        if !matches!(
-                            ctx.action,
+                        match ctx.action {
                             AuthAction::Insert { .. }
-                                | AuthAction::Update { .. }
-                                | AuthAction::Delete { .. }
-                                | AuthAction::Select
-                                | AuthAction::Read { .. }
-                                | AuthAction::Function { .. }
-                                | AuthAction::Recursive
-                                | AuthAction::Transaction { .. }
-                        ) {
-                            SAW_SCHEMA_OP.set(true);
+                            | AuthAction::Update { .. }
+                            | AuthAction::Delete { .. }
+                            | AuthAction::Select
+                            | AuthAction::Read { .. }
+                            | AuthAction::Function { .. }
+                            | AuthAction::Recursive
+                            | AuthAction::Transaction { .. } => SAW_SAFE_OP.set(true),
+                            _ => SAW_SCHEMA_OP.set(true),
                         }
                         return Authorization::Allow;
                     }
@@ -279,7 +281,14 @@ impl sqlite::Provider for SqliteProvider {
     }
 }
 
+fn reject_nul(sql: &str) -> Result<(), HostError> {
+    if sql.as_bytes().contains(&0) {
+        return Err(error("SQL must not contain NUL bytes"));
+    }
+    Ok(())
+}
 fn validate(conn: &Connection, sql: &str) -> Result<StatementInfo, HostError> {
+    reject_nul(sql)?;
     REFUSED.take();
     let mut batch = Batch::new(conn, sql);
     let statement = batch
@@ -296,7 +305,9 @@ fn validate(conn: &Connection, sql: &str) -> Result<StatementInfo, HostError> {
     Ok(info)
 }
 fn validate_single_statement(conn: &Connection, sql: &str) -> Result<bool, HostError> {
+    reject_nul(sql)?;
     REFUSED.take();
+    SAW_SAFE_OP.set(false);
     SAW_SCHEMA_OP.set(false);
     let mut batch = Batch::new(conn, sql);
     let statement = batch
@@ -307,7 +318,7 @@ fn validate_single_statement(conn: &Connection, sql: &str) -> Result<bool, HostE
     if batch.next().map_err(sql_error)?.is_some() {
         return Err(error("expected one SQL statement"));
     }
-    Ok(SAW_SCHEMA_OP.get())
+    Ok(SAW_SCHEMA_OP.get() || !SAW_SAFE_OP.get())
 }
 enum Prepared<'a> {
     Cached(CachedStatement<'a>),
@@ -342,35 +353,40 @@ fn prepare_statement<'a>(
     checking: bool,
     sql: &str,
 ) -> Result<(Prepared<'a>, bool), HostError> {
+    reject_nul(sql)?;
+    let key = sql.trim();
+    if key.is_empty() {
+        return Err(error("expected one SQL statement"));
+    }
     if checking {
-        let may_change_schema = validate_single_statement(conn, sql)?;
+        let may_change_schema = validate_single_statement(conn, key)?;
         REFUSED.take();
-        let statement = conn.prepare(sql).map_err(prepare_error)?;
+        let statement = conn.prepare(key).map_err(prepare_error)?;
         return Ok((Prepared::Uncached(statement), may_change_schema));
     }
-    if let Some(&may_change_schema) = validated.get(sql) {
+    if let Some(&may_change_schema) = validated.get(key) {
         REFUSED.take();
-        let statement = conn.prepare_cached(sql).map_err(prepare_error)?;
+        let statement = conn.prepare_cached(key).map_err(prepare_error)?;
         return Ok((Prepared::Cached(statement), may_change_schema));
     }
-    let trimmed = sql.trim_end();
-    let body = trimmed.strip_suffix(';').unwrap_or(trimmed);
-    let may_change_schema = if body.as_bytes().contains(&b';') {
-        validate_single_statement(conn, sql)?
+    let body = key.strip_suffix(';').unwrap_or(key).trim();
+    let needs_batch = body.is_empty()
+        || body.as_bytes().contains(&b';')
+        || body.starts_with("--")
+        || body.starts_with("/*");
+    let may_change_schema = if needs_batch {
+        validate_single_statement(conn, key)?
     } else {
         if validated.len() >= MAX_VALIDATED_SQL {
             conn.flush_prepared_statement_cache();
             validated.clear();
         }
         REFUSED.take();
+        SAW_SAFE_OP.set(false);
         SAW_SCHEMA_OP.set(false);
-        let statement = conn.prepare_cached(sql).map_err(prepare_error)?;
-        if statement.expanded_sql().is_none() {
-            statement.discard();
-            return Err(error("expected one SQL statement"));
-        }
-        let may_change_schema = SAW_SCHEMA_OP.get();
-        validated.insert(sql.to_owned(), may_change_schema);
+        let statement = conn.prepare_cached(key).map_err(prepare_error)?;
+        let may_change_schema = SAW_SCHEMA_OP.get() || !SAW_SAFE_OP.get();
+        validated.insert(key.to_owned(), may_change_schema);
         return Ok((Prepared::Cached(statement), may_change_schema));
     };
     if validated.len() >= MAX_VALIDATED_SQL {
@@ -378,8 +394,8 @@ fn prepare_statement<'a>(
         validated.clear();
     }
     REFUSED.take();
-    let statement = conn.prepare_cached(sql).map_err(prepare_error)?;
-    validated.insert(sql.to_owned(), may_change_schema);
+    let statement = conn.prepare_cached(key).map_err(prepare_error)?;
+    validated.insert(key.to_owned(), may_change_schema);
     Ok((Prepared::Cached(statement), may_change_schema))
 }
 struct BoundParam<'a>(&'a Value);

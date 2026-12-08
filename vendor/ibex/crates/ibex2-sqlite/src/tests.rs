@@ -871,3 +871,53 @@ fn cached_validation_preserves_single_statement_schema_and_authorizer_rules() {
     let dropped = db.execute("DROP TABLE extra", &[]).unwrap();
     assert_eq!((dropped.changes, dropped.changed), (0, true));
 }
+
+#[test]
+fn noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir);
+
+    // No-op DROP TABLE IF EXISTS prepares with zero authorizer callbacks; once
+    // the table exists, running it again must still report changed = true.
+    let r0 = db.execute("DROP TABLE IF EXISTS ghost", &[]).unwrap();
+    assert_eq!((r0.changes, r0.changed), (0, false));
+    db.execute("CREATE TABLE ghost (id INTEGER)", &[]).unwrap();
+    let r1 = db.execute("DROP TABLE IF EXISTS ghost", &[]).unwrap();
+    assert_eq!((r1.changes, r1.changed), (0, true));
+
+    // Same for CREATE INDEX IF NOT EXISTS prepared while the index already exists.
+    db.execute("CREATE TABLE idx_t (x INTEGER)", &[]).unwrap();
+    db.execute("CREATE INDEX idx_x ON idx_t (x)", &[]).unwrap();
+    let idx0 = db
+        .execute("CREATE INDEX IF NOT EXISTS idx_x ON idx_t (x)", &[])
+        .unwrap();
+    assert_eq!((idx0.changes, idx0.changed), (0, false));
+    db.execute("DROP INDEX idx_x", &[]).unwrap();
+    let idx1 = db
+        .execute("CREATE INDEX IF NOT EXISTS idx_x ON idx_t (x)", &[])
+        .unwrap();
+    assert_eq!((idx1.changes, idx1.changed), (0, true));
+
+    // Leading/trailing whitespace variants share the same trimmed cache key as
+    // rusqlite::Connection::prepare_cached and must not lose schema tracking.
+    let ws0 = db
+        .execute("CREATE TABLE IF NOT EXISTS ws (id INTEGER)", &[])
+        .unwrap();
+    assert_eq!((ws0.changes, ws0.changed), (0, true));
+    let ws1 = db
+        .execute(" CREATE TABLE IF NOT EXISTS ws (id INTEGER)", &[])
+        .unwrap();
+    assert_eq!((ws1.changes, ws1.changed), (0, false));
+    db.execute("DROP TABLE ws", &[]).unwrap();
+    let ws2 = db
+        .execute(" CREATE TABLE IF NOT EXISTS ws (id INTEGER)", &[])
+        .unwrap();
+    assert_eq!((ws2.changes, ws2.changed), (0, true));
+
+    // Embedded NUL bytes must be rejected upfront on every entry point.
+    for bad in ["SELECT 1\0; SELECT 2", "INSERT INTO idx_t VALUES (1)\0"] {
+        assert!(db.prepare(bad).is_err(), "{bad:?}");
+        assert!(db.execute(bad, &[]).is_err(), "{bad:?}");
+        assert!(db.query(bad, &[]).is_err(), "{bad:?}");
+    }
+}

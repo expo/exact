@@ -1547,13 +1547,18 @@ path matrix and bounds. Replay on a refresh unless upstream adds
 before every `prepare_cached`, executed `PRAGMA schema_version` before (and
 often after) every `execute` regardless of statement kind, and cloned every
 `Text`/`Blob` parameter into a freshly allocated `Vec<SqlValue>`. Each
-`Session` now keeps a bounded (`MAX_VALIDATED_SQL = 256`) map of validated
-single-statement SQL strings synchronized with `connection`'s prepared
-statement cache (`STATEMENT_CACHE_CAPACITY = 64`), skips `PRAGMA schema_version`
-reads when compile-time authorization observed only DML/SELECT actions, binds
-parameters directly via `ToSqlOutput::Borrowed`, enables `foreign_keys` via
-`SQLITE_DBCONFIG_ENABLE_FKEY`, and prepares `PRAGMA schema_version` and
-`ForeignKeys::Check` statements uncached so internal or check-mode pragmas
-never enter the statement cache. `tests::cached_validation_preserves_single_statement_schema_and_authorizer_rules`
-covers empty/comment/multi-statement rejection, cache eviction, and authorizer
-enforcement. Replay on a refresh.
+`Session` now keeps a bounded map of trimmed validated single-statement SQL
+strings (`MAX_VALIDATED_SQL == STATEMENT_CACHE_CAPACITY == 64`), flushed
+together with `connection`'s prepared statement cache so both stay in 1:1
+correspondence. Embedded NUL bytes are rejected upfront. `execute()` skips
+`PRAGMA schema_version` only when compile-time authorization observed at least
+one pure DML/SELECT action and zero non-DML actions (so no-op DDL such as
+`DROP TABLE IF EXISTS` for a missing table stays marked schema-changing).
+Parameters bind directly via `ToSqlOutput::Borrowed`, `foreign_keys` is enabled
+via `SQLITE_DBCONFIG_ENABLE_FKEY`, and `PRAGMA schema_version` and
+`ForeignKeys::Check` statements prepare uncached so internal or check-mode
+pragmas never enter the statement cache.
+`tests::cached_validation_preserves_single_statement_schema_and_authorizer_rules`
+and `tests::noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate` cover
+empty/comment/multi-statement rejection, no-op DDL, trimmed cache keys, NUL
+rejection, cache eviction, and authorizer enforcement. Replay on a refresh.
