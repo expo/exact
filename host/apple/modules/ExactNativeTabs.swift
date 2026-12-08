@@ -32,10 +32,12 @@ public final class ExactTabs {
 /// shows it in, and the item its authored tab gives.
 public struct ExactTab {
     public let name: String
-    /// The controller Exact shows the tab in, for the tab's life: a
-    /// navigation controller for a tab that can push or show a header, a
-    /// plain view controller for one that shows one fixed route with no
-    /// header (LLP 1075.003 §3.7).
+    /// The controller Exact shows the tab in: a navigation controller for a
+    /// tab that can push or show a header, or a plain view controller for one
+    /// that shows one fixed route with no header (LLP 1075.003 §3.7). Always
+    /// adopt the controller delivered here rather than caching one from
+    /// `tabs(_:)`: if an iOS 18+ `UITab` still pins the prior controller at
+    /// handoff, Exact supplies a fresh controller carrying the same live routes.
     public let controller: UIViewController
     /// The tab's item, which Exact updates in place as the authored tab changes.
     public var item: UITabBarItem { controller.tabBarItem }

@@ -9,6 +9,7 @@ final class DrawnTabContainer: UIViewController {
     private(set) var controllers: [UIViewController] = []
     private(set) var selectedIndex: Int = 0
     private var visible = false
+    private weak var appearingChild: UIViewController?
 
     var selectedViewController: UIViewController? {
         controllers.indices.contains(selectedIndex) ? controllers[selectedIndex] : nil
@@ -40,23 +41,37 @@ final class DrawnTabContainer: UIViewController {
         super.viewWillAppear(animated)
         visible = true
         mountSelected()
-        selectedViewController?.beginAppearanceTransition(true, animated: animated)
+        if let child = selectedViewController, child.parent === self {
+            appearingChild = child
+            child.beginAppearanceTransition(true, animated: animated)
+        } else {
+            appearingChild = nil
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        selectedViewController?.endAppearanceTransition()
+        let child = appearingChild
+        appearingChild = nil
+        child?.endAppearanceTransition()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
-        selectedViewController?.beginAppearanceTransition(false, animated: animated)
+        if let child = selectedViewController, child.parent === self {
+            appearingChild = child
+            child.beginAppearanceTransition(false, animated: animated)
+        } else {
+            appearingChild = nil
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        selectedViewController?.endAppearanceTransition()
+        let child = appearingChild
+        appearingChild = nil
+        child?.endAppearanceTransition()
     }
 
     func setViewControllers(_ next: [UIViewController], selected: Int) {
@@ -262,6 +277,9 @@ extension NavigationHost {
         let term = tabOwnerTerm
         tabHandoff.lastDeliveredTab = (term, offeredSelected)
         retiring.detachRemainingControllers()
+        if tabOwnerTerm == term, tabOwner === owned, presenter.session != nil {
+            Self.reconcileAcceptedHandoffItems(priorItems, in: owned, stacks: tabPanels.compactMap { tabStacks[$0] })
+        }
         return TabContainerHandoff(owned: owned, retiring: retiring, parent: parent, root: root,
                                    heldInMore: false, offeredSelected: offeredSelected,
                                    offeredTabNodes: offeredTabNodes, unpinnedFreshNavs: [], term: term)

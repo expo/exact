@@ -198,8 +198,14 @@ extension NavigationHost {
         }
         tabHandoff.priorItems = []
         if let owned {
-            // Guard any bars already loaded on `owned` before `mount` / `didMove(toParent:)` can remove them.
-            Self.protectDisplayedTabBars(in: owned, stacks: navs)
+            // Reconcile and guard bars on `owned` and external scene windows before `mount` / `didMove(toParent:)`.
+            Self.reconcileAcceptedHandoffItems(mergeOfferedItems(), in: owned, stacks: navs)
+            guard tabHandoff.generation == installGen, presenter.session != nil else {
+                if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
+                    presenter.session?.natives.tabsHatch(nil, event: 3)
+                }
+                return
+            }
         }
         var unpinnedWarmNavs: [UINavigationController] = []
         if owned == nil, askedTabContainer {
@@ -278,6 +284,7 @@ extension NavigationHost {
                 } else {
                     container.setViewControllers(navs, animated: false)
                     container.selectedIndex = p.at
+                    Self.markLegacyTabControllerItems(navs.compactMap(\.tabBarItem))
                 }
             }
             if askedTabContainer {
@@ -391,18 +398,17 @@ extension NavigationHost {
         func guardAcceptedBars() {
             if isAppContainer { Self.protectDisplayedTabBars(in: holder, stacks: offeredStacks) }
         }
+        func abortIfStale() -> Bool {
+            guard stale() else { return false }
+            if tabOwner !== holder { detachFromParent(holder) }
+            return true
+        }
         parent.addChild(holder)
         guardAcceptedBars()
-        if stale() {
-            if tabOwner !== holder { detachFromParent(holder) }
-            return
-        }
+        if abortIfStale() { return }
         let view = holder.view!
         guardAcceptedBars()
-        if stale() {
-            if tabOwner !== holder { detachFromParent(holder) }
-            return
-        }
+        if abortIfStale() { return }
         if view.accessibilityIdentifier == nil {
             view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
         }
@@ -412,26 +418,17 @@ extension NavigationHost {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mount.addSubview(view)
         guardAcceptedBars()
-        if stale() {
-            if tabOwner !== holder { detachFromParent(holder) }
-            return
-        }
+        if abortIfStale() { return }
         view.setPaintForeground(aboveAuthored: false)
         fitOwner()
         guardAcceptedBars()
-        if stale() {
-            if tabOwner !== holder { detachFromParent(holder) }
-            return
+        if abortIfStale() { return }
+        if isAppContainer {
+            Self.reconcileMountedStandaloneTabBars(in: holder, items: offeredStacks.compactMap(\.tabBarItem))
+            if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
         guardAcceptedBars()
-    }
-
-    func notifyAppTabSelection(_ index: Int) {
-        guard hasAppTabContainer, tabPanels.indices.contains(index) else { return }
-        if tabHandoff.lastDeliveredTab?.term == tabOwnerTerm && tabHandoff.lastDeliveredTab?.index == index { return }
-        tabHandoff.lastDeliveredTab = (tabOwnerTerm, index)
-        presenter.session?.natives.tabsHatch(nil, event: 2, index: index)
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab
@@ -475,7 +472,11 @@ extension NavigationHost {
         // deallocation guard (`protectTabBarItems`).
         autoreleasepool {
             guard let handoff = prepareTabContainerHandoff(natives: natives) else { return }
-            guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else {
+            func stillOwned() -> Bool {
+                tabOwner === handoff.owned && tabOwnerTerm == handoff.term
+                    && self.container === handoff.root && presenter.session != nil
+            }
+            guard stillOwned() else {
                 #if os(iOS)
                 tabAccessoryHandingOff = false
                 #endif
@@ -490,12 +491,11 @@ extension NavigationHost {
             #if os(iOS)
             tabAccessoryHandingOff = false
             #endif
-            guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root,
-                  presenter.session != nil else { return }
+            guard stillOwned() else { return }
             if !replayingHatches {
                 for (panel, freshNav) in handoff.unpinnedFreshNavs where tabStacks[panel] === freshNav {
                     prepareRoutes(freshNav.stackRoutes.compactMap { $0 as? RouteController }, in: freshNav)
-                    guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+                    guard stillOwned() else { return }
                 }
             }
             if let liveTabs = NavigationTabs.of(handoff.root, presenter) {
@@ -506,7 +506,7 @@ extension NavigationHost {
                 }
             }
             notifyAppTabSelection(routerTab)
-            guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
+            guard stillOwned() else { return }
             presenter.owners.publish()
             if handoff.heldInMore { syncNextTurn() }
             presenter.session?.log("hatch: the app's \(type(of: handoff.owned)) holds the tabs; the content moved after the first frame")
