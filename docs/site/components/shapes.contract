@@ -78,6 +78,7 @@ shape Page
   title: string
   headTitle: string
   description: string
+  summary: string
   updated: string
   prev: Link
   next: Link

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { marked } from 'marked';
-import { descriptionOf, sectionDescriptionProblems } from '../tools/descriptions.ts';
+import { descriptionOf, sectionDescriptionProblems, summaryOf } from '../tools/descriptions.ts';
 import { markdownHeadings, pageMarkdown } from '../tools/markdown-headings.ts';
 
 const siteDir = resolve(import.meta.dir, '..');
@@ -274,4 +274,15 @@ test('section overrides report every empty value and unmatched key together', ()
     'reference.md: sectionDescriptions["renamed"] does not name a section of a split guide',
     'pitfalls.md: sectionDescriptions["unsplit"] does not name a section of a split guide',
   ]);
+});
+
+test('the title shows a written description only when the first paragraph does not already say it', () => {
+  const tokens = marked.lexer('# Guide\n\nA list keeps its place (LLP 1): it scrolls back to the row it `showed`.\n');
+  const written = 'A list that comes back to the row the reader left, after any route.';
+  expect([
+    summaryOf(undefined, tokens),
+    summaryOf('A list keeps its place (LLP 1).', tokens),
+    summaryOf('it scrolls back to the row it showed.', tokens),
+    summaryOf(written, tokens),
+  ]).toEqual(['', '', '', written]);
 });

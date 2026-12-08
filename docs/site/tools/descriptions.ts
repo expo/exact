@@ -62,6 +62,11 @@ export function descriptionOf(tokens: Token[], fallback: string): string {
   return boundary === undefined ? cutAtWord(fallback) : fallback.slice(0, boundary);
 }
 
+export function summaryOf(written: string | undefined, tokens: Token[]): string {
+  const opening = plain(tokens.find(t => t.type === 'paragraph')?.tokens).replace(/\s+/g, ' ');
+  return written === undefined || opening.includes(written.replace(/\s+/g, ' ').replace(/[.:…]+$/, '')) ? '' : written;
+}
+
 export function sectionDescriptionProblems(docs: { nav: Pick<NavPage, 'source' | 'split' | 'sectionDescriptions'>; sections: { anchor: string }[] }[]): string[] {
   return docs.flatMap(({ nav, sections }) => Object.entries(nav.sectionDescriptions ?? {}).flatMap(([anchor, description]) => {
     const entry = `${nav.source}: sectionDescriptions[${JSON.stringify(anchor)}]`;

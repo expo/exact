@@ -96,6 +96,15 @@ test "a page has its section, a rule under the header, previous and next, and th
   expect tree has "page-next"
   expect tree has "updated"
 
+test "a page shows its written description under its title"
+  at "/learn/contract-for-humans"
+  expect tree has "summary"
+
+test "a page shows no description taken from its text under its title"
+  at "/recipes/persisted-setting"
+  expect tree has "header-rule"
+  expect tree missing "summary"
+
 test "previous and next follow the sidebar, within its tab"
   size 1440x900
   at "/agents"
