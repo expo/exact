@@ -195,6 +195,12 @@ extension NavigationHost {
                 columns.startDetailUnchosen = routes.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
             }
             startSplit(columns, first: routes)
+            guard tabHandoff.generation == gen else {
+                columns.empty.releasePlaceholder()
+                release(columns.list)
+                release(columns.detail)
+                return owner
+            }
             return owner
         }
         guard navigation else {
