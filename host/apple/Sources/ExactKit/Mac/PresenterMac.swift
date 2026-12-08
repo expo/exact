@@ -1139,6 +1139,7 @@ package final class Presenter {
         // No view changed: no pass over the views. A correction may have scrolled a context preview's source.
         if bulkRetired?.isEmpty != false, Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }
         var reparented = Set<UInt32>()
+        var ariaVisibilityChanged = false
         let structureChanged = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.children, .roots, .destroy, .create, .renew, .style].contains($0.op) }
         if structureChanged { selection.structureChanged() }
         // A batch carries the control state it changes (`Batch.controlReads`); one without it has its faces read again.
@@ -1166,6 +1167,7 @@ package final class Presenter {
             case .paragraph:
                 applyParagraph(id, op.runs)
             case .props:
+                if op.props["accessibilityElementsHidden"] != nil || op.clear.contains("accessibilityElementsHidden") { ariaVisibilityChanged = true }
                 fragmentOffsetsWritten(op)
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
@@ -1177,6 +1179,7 @@ package final class Presenter {
                 guard let v = views[id] ?? leaving[id]?.view else { continue }
                 let color = v.style["text_color"], old = v.style
                 v.applyStyle(v.presented(op.style))
+                if v.style["display"] != old["display"] || v.style["visibility"] != old["visibility"] { ariaVisibilityChanged = true }
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
                 if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
@@ -1185,7 +1188,7 @@ package final class Presenter {
                 // a view that paints in an appearance of its own says so
                 // (LLP 1062 D4).
                 if v.style["text_color"] != color { session?.noteAppearance(v) }
-            case .children: placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
+            case .children: chrome.place(id, op.ids); placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
             case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
@@ -1219,6 +1222,7 @@ package final class Presenter {
             case .renew: renew(id)
             case .destroy: destroyOne(id, stage: stage, retired: &retired)
             case .roots:
+                chrome.place(roots: op.ids)
                 let children = op.ids.compactMap { views[$0] }
                 dialogs.children(root, children)
                 menus.children(root, children)
@@ -1276,7 +1280,8 @@ package final class Presenter {
             if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional || stage != nil {
                 textViewportIndex = nil
             }
-            fitDocument()
+            // Not to a layout the window no longer shows: the window's owner holds its extent (`ExactView.fit`)
+            if session?.view?.transitionHeld != true { fitDocument() }
         } else if batch.ops.contains(where: { $0.property != "opacity" && selection.mayMoveParagraph($0.id) }) {
             textViewportIndex = nil
         }
@@ -1328,14 +1333,17 @@ package final class Presenter {
         // The nodes this batch touched and the views above them, as iOS
         // passes them: a full pass sorted every view in the session on
         // every batch, a list's scroll included.
-        let changed = touchedAndAbove(batch.ops.lazy.filter { Self.accessibilityOps.contains($0.op) }.map(\.id)).union(reparented).union(stage?.revealAccessibility ?? [])
+        var changedIDs = Array(batch.ops.lazy.filter { Self.accessibilityOps.contains($0.op) }.map(\.id))
+        if let reads = batch.controlReads { changedIDs.append(contentsOf: reads.keys) }
+        let changed = touchedAndAbove(changedIDs).union(reparented).union(stage?.revealAccessibility ?? [])
         for id in touchedAndAbove(pressChanged) { views[id]?.endPressCrossFade() }
         let ariaProps = batch.ops.filter { $0.op == .props && ($0.props["accessibilityDisabled"] != nil || $0.clear.contains("accessibilityDisabled")) }.map(\.id)
         let disabledRoots = Set(ariaProps).union(reparented.filter { id in
             guard let node = views[id] else { return false }
             return node.isAccessibilityEnabled() != (!node.disabled && !node.ariaUnavailable)
         })
-        syncAccessibility(changed: changed, disabledRoots: disabledRoots)
+        let visibilityChanged = !reparented.isEmpty || ariaVisibilityChanged || (batch.controls && batch.controlReads == nil)
+        syncAccessibility(changed: changed, disabledRoots: disabledRoots, visibilityChanged: visibilityChanged)
         _ = chrome.takeChangedNames()
     }
 
@@ -1397,7 +1405,7 @@ package final class Presenter {
             var view: NSView? = views[id]
             while let current = view {
                 if let node = current as? NodeView, !seen.insert(node.id).inserted { break }
-                view = current.superview
+                view = (current as? DataTableCell)?.home ?? current.superview
             }
         }
         return seen

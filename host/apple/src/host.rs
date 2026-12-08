@@ -160,7 +160,7 @@ mod storage_tests;
 #[path = "svg.rs"]
 pub(crate) mod svg;
 #[path = "svg_lower.rs"]
-mod svg_lower;
+pub(crate) mod svg_lower;
 #[cfg(test)]
 #[path = "svg_tests.rs"]
 mod svg_tests;
@@ -381,6 +381,7 @@ pub struct Host<D: DataSource> {
     finished_deadline: Option<Option<f64>>,
     quiet_collection: Option<([u64; 8], String, Option<Vec<u8>>)>,
     resize_pending: bool,
+    pub(crate) in_resize: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     finish_passes: usize,
     #[cfg(test)]
@@ -619,6 +620,7 @@ impl<D: DataSource> Host<D> {
             data.configure_secrets(shared)
                 .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
         }
+        let runner_viewport = layout.runner_viewport(viewport)?;
         // A display presents its pictures: `presented` waits for the first's.
         let was = exact_runner::page::set_awaits_present(start_on_frame);
         let platform = if cfg!(target_os = "macos") {
@@ -647,7 +649,7 @@ impl<D: DataSource> Host<D> {
                 carried,
                 snapshot,
                 facts,
-                viewport,
+                runner_viewport,
                 launch,
             )
         });
@@ -793,6 +795,7 @@ impl<D: DataSource> Host<D> {
             finished_deadline: None,
             quiet_collection: None,
             resize_pending: false,
+            in_resize: Default::default(),
             #[cfg(test)]
             finish_passes: 0,
             #[cfg(test)]
@@ -869,6 +872,9 @@ impl<D: DataSource> Host<D> {
         if let Some(old) = previous {
             host.finish_replaced_motion(old, &order, &mut batch);
         }
+        host.runner.set_inline_geometry(Some(std::rc::Rc::new(
+            crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+        )));
         let (mut batch, _) = host.resize_rounds(batch, None);
         host.state_onto(&mut batch);
         let batch = host.write(batch, None);

@@ -1766,7 +1766,10 @@ Images use a bundle-relative path, an `app:/` path written by the app, or a
 remote images. A live `time` (`relative`, `timer`, `countdown`) must own its
 text paragraph, so the widget can reserve its width; calendar formats may be
 inline. Links must be their own elements, not runs among other paragraph text.
-Snapshot handlers are refused; use a link to open the app.
+Snapshot handlers are refused; use a link to open the app. So is a `:hover`,
+`:focus-visible` or `:active` part (`snapshot-state`), as a snapshot draws no
+hover, focus or press; a `:checked` or `:disabled` part's rows are admitted as
+the element's own are.
 
 On Apple platforms a widget's first rendered root gives the widget its container
 background: the root's `background-color` and gradient layers paint edge to
@@ -4186,8 +4189,10 @@ applies to the source's initial call, continuations and stream messages. Its
 wall-clock limit is ten times its budget. A snapshot keeps its own deadline.
 A resource so refused keeps its last value and reads as pending, and is asked
 again at 250 ms, then at 1 s; a third overrun in a row fails it as any refusal
-does. A mutation fails on its first overrun. `failure(x).code` is `error`
-and `failure(x).reason` is `overrun` for either failure. The app can show a
+does. One whose answer left a write in the store is not asked again, since
+that would make the write again: it fails at once. A mutation fails on its first
+overrun. `failure(x).code` is `error` and `failure(x).reason` is `overrun` for
+either failure. The app can show a
 retry button for a failed mutation. A development build also reports the
 overrun in the host console (the app’s logcat tag on Android). The Apple
 development window shows it until the next input or plan replacement. A launch
@@ -5206,23 +5211,38 @@ fails full scheme, host, path or state checks—or at the ten-minute bound; retu
 the activity without an Auth Tab result keeps it, while an action that closes the Auth
 Tab without a matching callback (such as an ordinary `singleTask` link clearing
 activities above the activity) ends it through `RESULT_CANCELED` with 499 (a matching
-callback delivered by intent on that return still settles the wait first). For a
-non-Auth-Tab wait (fallback Custom Tab, plain browser, browser chooser or App Link),
-returning after the activity stopped without a callback cancels with 499, whether by
-Back or another link that brings the activity forward. A pause without a stop—such as
-a permission dialog, a multi-window focus change, or a fallback Custom Tab closed with
-Back before the activity reaches `onStop`—keeps the wait on that resume; it still ends
-on a callback, on a later return after `onStop` without a callback (499), when the app
-releases or supersedes the request, or at the ten-minute bound. While `pending(signedIn)`
-is true, offer Cancel (`signedIn = none`) or let a new press supersede the pending
-sign-in so a fallback Custom Tab closed before `onStop` cannot block retries. Intent
+callback delivered by intent on that return still settles the wait first). A fallback
+Custom Tab for the default or sole browser opens once Exact has bound that browser's
+Custom Tabs session, or without one when the browser refuses it or has not answered
+within one second. Through the session the browser reports the tab. When it reports the
+tab hidden while the activity is in front, the wait ends with 499 half a second later,
+whether or not the activity stopped, unless the browser has reported the tab minimized
+to picture-in-picture or shown again by then. So Back ends the wait even before the
+activity stops, once the browser has reported the tab. After such a report, a return to
+the activity after `onStop` keeps the wait until the tab is reported hidden; if the
+browser's service goes away while the activity is in front after such a return, the
+wait ends with 499. A tab minimized to picture-in-picture keeps the wait until it is
+restored; closed from picture-in-picture, it is not reported, and the wait lasts until
+a callback, Cancel, supersession or the bound. Before
+the browser reports the tab, and with a browser that reports nothing, the rule for other
+waits below applies. For any other non-Auth-Tab wait (a Custom Tab without a session,
+plain browser, browser chooser or App Link), returning after the activity stopped
+without a callback cancels with 499, whether by Back or another link that brings the
+activity forward. A pause without a stop—such as a permission dialog, a multi-window
+focus change, or such a tab closed with Back before the activity reaches `onStop`—keeps
+the wait on that resume; it still ends on a callback, on a later return after `onStop`
+without a callback (499), when the app releases or supersedes the request, or at the
+ten-minute bound. While `pending(signedIn)` is true, offer Cancel (`signedIn = none`)
+or let a new press supersede the pending sign-in, so that a tab closed without a report,
+such as one closed from picture-in-picture or before its browser reported it, cannot
+block retries. Intent
 callbacks are routed by endpoint and state: a stale, wrong-state or missing-state
 callback is consumed without completing the live sign-in or cancelling it on that resume.
 A matching state with invalid callback data, such as repeated state or userinfo,
 settles with 502. Callbacks without a live session are discarded. Reload retires the old wait. A browser wait survives activity
 recreation in the live process so a callback or Auth Tab result can still complete it;
-recreating without a callback after `onStop` still cancels a non-Auth-Tab wait with 499
-on resume. Every wait expires after ten minutes, including device sleep,
+recreating without a callback after `onStop` still cancels with 499 on resume a
+non-Auth-Tab wait whose browser has not reported its tab. Every wait expires after ten minutes, including device sleep,
 with 499. A launch
 delivered while no activity is attached cancels with 499. A sign-in
 interrupted by process death must be started again.
@@ -8330,11 +8350,32 @@ UIKit's, and their `delegate` slot is Exact's, as More's is (LLP 1075.003
 passes each call on to it after its own handling (a tab's `shouldSelect` and a
 transition's animator ask it first), and sends it straight the calls Exact does
 not implement, such as an interaction controller or the supported orientations.
-Exact keeps it until another or nil is given, or the container goes. A
-`controller.delegate` written directly takes the slot from Exact, which then
-hears none of the container's calls, and a development build journals it. An
-app that needs the tab container's slot itself owns the container
-(`tabContainer`).
+Exact keeps the delegate until another or nil is given, or the container goes.
+While Exact swaps internal placeholder tabs, the app's tab delegate receives no
+`shouldSelect`, `didSelect`, `willBeginCustomizing`, `didEndCustomizing`,
+`shouldSelectTab`, `didSelectTab`, `displayOrderDidChangeFor`, or
+`visibilityDidChangeFor` callbacks. When a navigation stack ends, Exact empties
+its routes before invoking the `navigation` end callback.
+
+A `controller.delegate` written directly takes the slot from Exact, which then
+hears none of the container's calls, and a development build journals it. An app
+that needs the tab container's slot itself owns the container (`tabContainer`).
+
+In `tabContainer(_:)`, always adopt the controllers delivered in
+`ExactTabContents` rather than caching controllers from `tabs(_:)`. If app code
+still retains one of Exact's iOS 18+ `UITab` instances at handoff, or leaves a
+stack pinned inside its own `UITab` when returning `nil`, Exact supplies a fresh
+controller carrying the same live routes so UIKit never shares a controller
+across two `UITab`s.
+
+Modules that do not override `tabContainer(_:)` skip the cold-launch handoff
+entirely. On iOS 18+ `UITab`-backed cold launches, a module that overrides
+`tabContainer(_:)` and returns `nil` undergoes one detach and restore cycle that
+moves the selected stack out of and back into the window; legacy
+`viewControllers` cold launches offer stacks in place unless the callback
+detaches them. Do not mutate an offered `tabBarItem` inside `tabContainer(_:)`
+immediately after discarding a temporary `UITabBar` that held it; wait until
+`tabContainer(_:)` returns or bind the item to a live bar first.
 
 An `iframe` marked `hatch="word"` hands `element.platform` its `WKWebView` on
 macOS and iOS, or the `PDFView` of a local PDF it shows, after the arm set its
@@ -8457,7 +8498,7 @@ A data crate answers the view's sources in Rust instead of `app.ts`: an app's
 | Method | What it does |
 |---|---|
 | `query(source, args)` | Synchronous default for `answer`: no I/O, no `Store`. `answer` delegates here unless overridden; a source that overrides `answer` bypasses `query` at bake, `render=build` and run time. `Err(DataError::Unavailable(…))` leaves the resource unbaked; every host asks again at launch. |
-| `answer(store, source, args)` | Asked at bake, `render=build` and run time: `Answer::Now(value)` to answer immediately (baked into the plan at build), or `Answer::Later(request)` for the host to run (storage, `fetch`). The default calls `query`. At bake, `Answer::Later` leaves the resource unbaked; during `render=build`, the build runs `Answer::Later` requests (resolving relative URLs against the document's effective HTML base and `app.origin`; without an origin, a relative request fails and reaches `parse`). To bake compiled data and refresh it from the network once open, answer with the compiled value initially (or fall back to it in `parse` when a request fails) and refresh the resource from a task. A resource left unbaked is asked at boot, before the host has started storage. There `Err(DataError::Unavailable(…))`, `UnknownSource`, `BadArguments` or `Interface` refuses the boot: the app does not start (the agent says `the app booted with an error`; a release build shows no view). On a resource with something to show (its type's zero, or a declared placeholder), `Failed(code, …)` boots with the resource failed (`failure(x)`); `DeferredAtBake` and `Answer::Later` boot with it pending; `Overrun` boots with it pending and asks again twice, at 250 ms and 1 s, and a third fails the resource while the app runs on. An `else source()` must answer synchronously. The view shows the type's zero while an unbaked placeholder loads its source, waits for its worker turn, or waits for a device fact; `Failed`, `Overrun`, `Answer::Later`, and other `DeferredAtBake` errors refuse the placeholder. On the web's JS target the page loads a Rust module after its first frame, so the build asks a fresh module session for `/`, each static client route, any client-rendered `notfound` route, and each supported locale table in release, the dev loop and tests (passing the build's `production`, `version`, and `buildNumber` delivery facts): what it answers now is in each baked route's first frame (matched on baked routes by evaluated arguments, while `out/app.plan` and the JS server bundle stay unbaked so `render=build` and `render=request` evaluate live). Unmatched routes, answers that vary for the same arguments across launches, store-writing `else` rows, and `else` rows beside a Rust resource receiving a device-specific launch input or another Rust store reader wait for the module and run all fallbacks live in dependency order; on an unawaited launch, a browser-evaluated argument that misses the baked table on a required fallback or a preceding Rust call defers mounting and re-runs live once the module loads. Optional bakes with no Rust `else source()` row fall back to the unbaked plan if the pass bound or web-bake deadline is exceeded. A Rust-owned `else source()` row the build cannot answer deterministically on any route or locale (`Answer::Later`, an error, or an answer tainted by the ambient clock or randomness) fails the build. Beside `app.ts`, the page already loads the Rust module before mounting, so Rust-owned `else source()` rows are validated through both providers at build and executed live against the provider at launch while `app.ts` answers remain live in the page. A source that needs storage answers `Answer::Later` and finishes in `parse`. |
+| `answer(store, source, args)` | Asked at bake, `render=build` and run time: `Answer::Now(value)` to answer immediately (baked into the plan at build), or `Answer::Later(request)` for the host to run (storage, `fetch`). The default calls `query`. At bake, `Answer::Later` leaves the resource unbaked; during `render=build`, the build runs `Answer::Later` requests (resolving relative URLs against the document's effective HTML base and `app.origin`; without an origin, a relative request fails and reaches `parse`). To bake compiled data and refresh it from the network once open, answer with the compiled value initially (or fall back to it in `parse` when a request fails) and refresh the resource from a task. A resource left unbaked is asked at boot, before the host has started storage. There `Err(DataError::Unavailable(…))`, `UnknownSource`, `BadArguments` or `Interface` refuses the boot: the app does not start (the agent says `the app booted with an error`; a release build shows no view). On a resource with something to show (its type's zero, or a declared placeholder), `Failed(code, …)` boots with the resource failed (`failure(x)`); `DeferredAtBake` and `Answer::Later` boot with it pending; `Overrun` boots with it pending and asks again twice, at 250 ms and 1 s, and a third fails the resource while the app runs on; an `answer` that wrote the store fails it at once, since asking again would write again. An `else source()` must answer synchronously. The view shows the type's zero while an unbaked placeholder loads its source, waits for its worker turn, or waits for a device fact; `Failed`, `Overrun`, `Answer::Later`, and other `DeferredAtBake` errors refuse the placeholder. On the web's JS target the page loads a Rust module after its first frame, so the build asks a fresh module session for `/`, each static client route, any client-rendered `notfound` route, and each supported locale table in release, the dev loop and tests (passing the build's `production`, `version`, and `buildNumber` delivery facts): what it answers now is in each baked route's first frame (matched on baked routes by evaluated arguments, while `out/app.plan` and the JS server bundle stay unbaked so `render=build` and `render=request` evaluate live). Unmatched routes, answers that vary for the same arguments across launches, store-writing `else` rows, and `else` rows beside a Rust resource receiving a device-specific launch input or another Rust store reader wait for the module and run all fallbacks live in dependency order; on an unawaited launch, a browser-evaluated argument that misses the baked table on a required fallback or a preceding Rust call defers mounting and re-runs live once the module loads. Optional bakes with no Rust `else source()` row fall back to the unbaked plan if the pass bound or web-bake deadline is exceeded. A Rust-owned `else source()` row the build cannot answer deterministically on any route or locale (`Answer::Later`, an error, or an answer tainted by the ambient clock or randomness) fails the build. Beside `app.ts`, the page already loads the Rust module before mounting, so Rust-owned `else source()` rows are validated through both providers at build and executed live against the provider at launch while `app.ts` answers remain live in the page. A source that needs storage answers `Answer::Later` and finishes in `parse`. |
 | `parse(store, source, args, outcome)` | What the host brought back for that request: answer, or hand back one more request. |
 | `answer_for(target, store, source, args)` / `parse_for(target, store, source, args, outcome)` | Target-aware forms of `answer` and `parse`; their defaults delegate to `answer` and `parse`. Every resource, mutation and parallel send carries its `Target` (`Resource(i)`, `Mutation(i)` or `Sent(i, n)`) on native hosts (linked and replaced modules), the web `--wasm` host, the Rust renderer and the web JS target (development and production builds). Native-module `tool:` callbacks, widget snapshot refreshes and Rust-renderer `pages=` route enumeration call untargeted `answer`/`parse`. Each target names one row (or one parallel send), not an individual call: key a parked call by `store.call()`, the host's per-call id (monotonic across the runner or page, preserved through every `parse_for` and `parse_fetch_for` of the call, updated to the newer call's id when a request is kept, restored on a refused commit, and `None` in an untargeted `answer` and in `dispatch` — save `store.call()` beside the token in `answer_for` or `parse_for`, where the token is handed out). |
 | `forgotten(store, in_flight)` | Called after a commit that drops an in-flight request (newer arguments, an immediate answer, a mutation assignment, a retired component or list member, or a refused commit), listing the `InFlight` requests still held so a source can drop parked state for anything else. Called on hosts that run the source in process (linked native hosts, the web `--wasm` host and the Rust renderer); not called across the replaced-module byte seam (`exact-logic` live updates or the web JS target). |

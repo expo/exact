@@ -65,9 +65,10 @@ final class NodeLayer: CALayer {
     }
     private var passingWrites = false
     /// `body`'s writes to the layer's opacity as passing ones, put back by
-    /// the time it returns (a filter's raise to 1): none asks
-    /// its canvas to list its children again, as an author's change does
-    /// (`transparencyChanged`), which would capture again, and again.
+    /// the time it returns (a filter's raise to 1) or a read ends (its held
+    /// motion, `showHeldMotion`): none asks its canvas to list its children
+    /// again, as an author's change does (`transparencyChanged`), which
+    /// would capture again, and again.
     func passing(_ body: () -> Void) {
         let was = passingWrites
         passingWrites = true
@@ -474,17 +475,19 @@ extension NodeView {
     /// box is where it was is left alone, and one that only moved keeps
     /// its colours (parsing the gradient and making its stops was most of
     /// a fling frame's re-aim).
-    func reaimFixedGradient() {
+    func reaimFixedGradient(inTransaction: Bool = false, visibleOnly: Bool = false) {
         guard let g = boxGradient, let source = style["background_image"] else { return }
-        let bounds = ownBox, box = gradientBox, dark = drawsDark
+        let bounds = ownBox, box = gradientBox
+        if visibleOnly, !bounds.isEmpty, !box.isEmpty, !bounds.intersects(box.insetBy(dx: -box.width, dy: -box.height)) { return }
+        let dark = drawsDark
         let tint = source.namesTint ? gradientTint : nil
         let last = aimedGradient.flatMap { $0.layer === g && $0.source == source && $0.dark == dark && $0.tint == tint ? $0 : nil }
         if let last, last.bounds == bounds, last.box == box { return }
         guard let gradient = last?.gradient ?? GradientLink.gradient(source, tint: gradientTint) else { return }
         let stops = last?.stops ?? gradient.stops(dark: dark, dense: true)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if !inTransaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
         gradient.apply(g, bounds: bounds, box: box, dark: dark, limit: style["dynamic_range_limit"]?.string, stops: stops)
-        CATransaction.commit()
+        if !inTransaction { CATransaction.commit() }
         aimedGradient = AimedGradient(layer: g, source: source, dark: dark, bounds: bounds, box: box, tint: tint, gradient: gradient, stops: stops)
     }
 
@@ -522,7 +525,7 @@ extension NodeView {
            style["border_radius_bottom_right"] == nil, style["border_radius_bottom_left"] == nil,
            style["corner_shape"] == nil,
            shadowCaster == nil, !hasOwnBoxShadow, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
-           boxBorder == nil, boxFill == nil, clipBox == nil, boxExtension == nil, extras?.lentFill == nil,
+           boxBorder == nil, boxFill == nil, clipBox == nil, !materialClipsContent, boxExtension == nil, extras?.lentFill == nil,
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
@@ -592,7 +595,7 @@ extension NodeView {
         // unless none can reach it: they are clipped, scrolled, or painted
         // through a surface. Then it is the layer's own, which Core Animation
         // paints over the sublayers (never on `layer` while ancestor cover expands `bounds`).
-        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || scrollView != nil || groupedOwner || overlay != nil)
+        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || materialClipsContent || scrollView != nil || groupedOwner || overlay != nil)
         // Sides in one colour that differ only in width, square-cornered and
         // under the children (a row's `border-bottom` separator): each side
         // a rectangle of one shape layer. Where two sides meet, the web's
@@ -639,12 +642,13 @@ extension NodeView {
         applyShadow(outline: BorderPaint.roundedRect(paintBox, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
                     radii: cornerSizesCached, cover: cover,
                     direct: !coveredPastOwn && cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
+        let animateGeometry = !CATransaction.disableActions()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let box = clipBox {
-            box.layer.cornerRadius = clipsOneAxis ? 0 : cornerRadius
-            box.layer.maskedCorners = corners
-            box.layer.cornerCurve = curve
+        if let box = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) {
+            box.cornerRadius = clipsOneAxis ? 0 : cornerRadius
+            box.maskedCorners = corners
+            box.cornerCurve = curve
         }
         if layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()
@@ -652,7 +656,8 @@ extension NodeView {
         let plainFill = shapedRadii ? nil : bg
         let sublayerFill = shapedRadii || coveredPastOwn
         applyBoxFill(sublayerFill && extras?.lentFill == nil && picture == nil ? bg : nil,
-                     in: paintBox, cornerRadius: cornerRadius, maskedCorners: corners, cornerCurve: curve, shaped: shapedRadii)
+                     in: paintBox, cornerRadius: cornerRadius, maskedCorners: corners, cornerCurve: curve, shaped: shapedRadii,
+                     animateGeometry: animateGeometry)
         let layerFill = coveredPastOwn ? nil : plainFill
         if let lent = extras?.lentFill {
             // Lent to a menu's stand-in: the current fill and outline go on
@@ -698,12 +703,22 @@ extension NodeView {
         guard let border, !own || shapedRadii else { boxBorder?.removeFromSuperlayer(); boxBorder = nil; return }
         let shapeBorder = edges || shapedRadii
         if let old = boxBorder, (old is CAShapeLayer) != shapeBorder { old.removeFromSuperlayer(); boxBorder = nil }
-        let b = boxBorder ?? (shapeBorder ? CAShapeLayer() : CALayer())
-        if b.superlayer !== layer {
+        let b = boxBorder ?? (shapeBorder ? CAShapeLayer() : BoxPartLayer())
+        let borderMounted = b.superlayer === layer
+        if !borderMounted {
             boxBorder = b
             insertBoxSublayer(b)
         }
-        if b.frame != paintBox { b.frame = paintBox }
+        if b.frame != paintBox {
+            if borderMounted && animateGeometry && !shapeBorder {
+                CATransaction.begin()
+                CATransaction.setDisableActions(false)
+                b.frame = paintBox
+                CATransaction.commit()
+            } else {
+                b.frame = paintBox
+            }
+        }
         if let shape = b as? CAShapeLayer {
             let local = b.bounds
             if shapedRadii {

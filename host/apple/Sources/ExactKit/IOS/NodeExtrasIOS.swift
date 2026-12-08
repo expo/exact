@@ -927,14 +927,15 @@ extension NodeView {
     /// its author wrote it on this node, a platform colour and one equal to
     /// its parent's included. Nil leaves the control the platform's (D4).
     package func ownColor(_ key: String) -> BatchValue? { wrote(key) ? style[key] : nil }
-    /// A field's text: its own `color`, else the design's `FieldText`, else
-    /// the platform's; an inherited colour never tints a field (LLP 1115 D4,
-    /// LLP 1121 D9).
+    /// A field's text: its own `color`, or the colour around it where a
+    /// look writes `color="unset"`, else the design's `FieldText`, else the
+    /// platform's; an inherited colour does not otherwise tint a field
+    /// (LLP 1115 D4, LLP 1121 D9).
     /// A field of the author's own (`appearance="none"`) is their box, and
     /// inherits as text does.
     package var fieldInk: UIColor {
         guard isNativeTextControl else { return color("text_color", SystemColor.canvasText) }
-        return showsOwnTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
+        return usesTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
     }
 }
 extension NodeView {
@@ -984,6 +985,67 @@ extension UIView {
             view = current.superview
         }
         return true
+    }
+}
+
+extension UIScrollView {
+    /// Whether a person's scroll moves it along x, and along y, whatever its range there: a `ScrollView` keeps the
+    /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
+    package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
+    package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
+
+    /// Whether the scroll view is moving itself: the reader's drag, deceleration, or zoom, or a scroll/zoom it
+    /// animates (a status-bar tap's, a hardware keyboard's, an animated `setContentOffset` or `scrollRectToVisible`,
+    /// iOS 17.4's [`isScrollAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/isscrollanimating)
+    /// and [`isZoomAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/iszoomanimating)). Such
+    /// motion is newer than a position Exact carries (`retainScrollPosition`), which gives way to it.
+    package var scrollsItself: Bool {
+        if isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
+        return false
+    }
+}
+
+extension UINavigationItem {
+    /// Whether the bar has more to show at its scroller's top than it may elsewhere, which the offset opens and
+    /// closes: a large title, or a search field the scroll hides. tvOS's bar never changes with the offset.
+    package var barOpensAtTop: Bool {
+        #if os(iOS)
+        largeTitleDisplayMode == .always || (searchController != nil && hidesSearchBarWhenScrolling)
+        #else
+        false
+        #endif
+    }
+}
+
+extension Presenter {
+    /// The action's blur(): drop focus and the keyboard, and any focus still
+    /// waiting to be delivered; blur(html-id) only when that node holds it.
+    /// A bar's search field ends through its search, which holds the end back
+    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
+    func blurElement(_ args: [Any]) {
+        pendingFocus = nil
+        if let name = args.first as? String {
+            guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
+            let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
+            #if os(iOS)
+            cancelFocusForTabMove(of: target)
+            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
+            #endif
+            if responder.isFirstResponder { _ = responder.resignFirstResponder() }
+            return
+        }
+        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
+        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
+    }
+
+    func becomeFocused(_ responder: UIView, preventScroll: Bool) -> Bool {
+        let previous = preventingFocusScroll
+        preventingFocusScroll = preventScroll
+        defer { preventingFocusScroll = previous }
+        return preventScroll
+            ? ScrollView.suppressingFocusScroll { responder.becomeFirstResponder() }
+            : responder.becomeFirstResponder()
     }
 }
 

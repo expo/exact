@@ -660,6 +660,9 @@ extension NavigationHost {
     @discardableResult
     func hatchRoute(_ c: RouteController, in stack: UIViewController, source: BarSource, scroll: UIScrollView?,
                     afterHatch: () -> Void = {}) -> Bool {
+        // Temporary stack migration during `unpinSingleStack` / decline restoration defers `routeHatch`
+        // until the surviving stack runs `replayHatches` or `prepareUnpinnedNav`.
+        guard !tabHandoff.deferRouteHatches else { return false }
         #if os(iOS)
         // Re-entry while `backAction` or `hidesBackButton` is being written returns early (the outer
         // pass cleared `projected = nil` before the write so `hatchRoute` runs again once it settles);

@@ -29,31 +29,7 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Settle derives and resources in plan order, retrying pending inputs until
-    /// all settle or a cycle refuses the commit. At boot a resource can take a
-    /// compiled answer whose arguments match (LLP 1038 D5).
-    pub(super) fn settle(&mut self, boot: bool) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, None, &[], false)
-    }
-
-    pub(super) fn settle_with_mutations_unsynced(
-        &mut self,
-        boot: bool,
-        mutations_unsynced: bool,
-    ) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, None, &[], mutations_unsynced)
-    }
-
-    pub(super) fn settle_with_read(
-        &mut self,
-        boot: bool,
-        ordinary: Option<usize>,
-        waiting: &[usize],
-    ) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, ordinary, waiting, false)
-    }
-
-    fn settle_with_flags(
+    pub(super) fn settle_with_flags(
         &mut self,
         boot: bool,
         ordinary: Option<usize>,
@@ -65,7 +41,7 @@ impl<D: DataSource> Runner<D> {
         // LLP 1016: what an action asked to re-request, the requests this
         // pass hands the host, and the pending flags as they will be —
         // published with the rest only when the pass succeeds.
-        let force = std::mem::take(&mut self.refresh_next);
+        let force = self.take_refresh_next();
         self.prune_live_children();
         let dirty_runtime = self.collect_dirty_runtime(declared, &force, ordinary, waiting);
         let can_be_sparse = !boot
@@ -1038,6 +1014,8 @@ impl<D: DataSource> Runner<D> {
                             let ledger = self.ledger_answer(i, mark.as_ref());
                             let held = ledger.is_none()
                                 && self.faults.source_held(self.plan.str(row.source));
+                            let held_at = held
+                                .then(|| self.faults.source_failures(self.plan.str(row.source)));
                             self.note_activation_ask(i, &args);
                             let asked = match ledger.unwrap_or_else(|| self.query_caused(i, &args))
                             {
@@ -1077,7 +1055,7 @@ impl<D: DataSource> Runner<D> {
                                         i,
                                         &args,
                                         crate::failure::Failure::of(&e),
-                                        held && valid_args,
+                                        held_at.filter(|_| valid_args),
                                         &mut keep_order,
                                     )?;
                                     force.retain(|forced| *forced != i);
@@ -1205,14 +1183,22 @@ impl<D: DataSource> Runner<D> {
                                     let failure =
                                         crate::failure::Failure::source(code, why, reason);
                                     (work.effects[slot], work.pending_res[slot]) = self
-                                        .settle_failure(i, &args, failure, held, &mut keep_order)?;
+                                        .settle_failure(
+                                            i,
+                                            &args,
+                                            failure,
+                                            held_at,
+                                            &mut keep_order,
+                                        )?;
                                     kept
                                 }
                                 // A turn over its budget (`overrun.rs`): the
                                 // resource keeps what it shows and is held to be
                                 // asked again, an ask in flight; its streak
-                                // spent, it fails as any refusal does. The
-                                // asking commit stands (LLP 1027.000 D3).
+                                // spent, or the turn having written the store,
+                                // which a re-ask would write again, it fails as
+                                // any refusal does. The asking commit stands
+                                // (LLP 1027.000 D3).
                                 Err(e)
                                     if super::overrun::is_overrun(&e)
                                         && !self.streaming(i)
@@ -1235,7 +1221,9 @@ impl<D: DataSource> Runner<D> {
                                     (placeholder, value_args, answered_for) = (ph, va, af);
                                     let reasks =
                                         self.overrun_reasks(Target::Resource(i), &args, refreshed);
-                                    if super::overrun::reask_after(reasks).is_some() {
+                                    if super::overrun::reask_after(reasks).is_some()
+                                        && !self.resources[i].first_turn_wrote
+                                    {
                                         work.effects[slot] = RequestEffect::Wait {
                                             args: args.clone(),
                                             reasks,
@@ -1245,7 +1233,13 @@ impl<D: DataSource> Runner<D> {
                                         work.pending_res[slot] = true;
                                     } else {
                                         (work.effects[slot], work.pending_res[slot]) = self
-                                            .settle_failure(i, &args, why, held, &mut keep_order)?;
+                                            .settle_failure(
+                                                i,
+                                                &args,
+                                                why,
+                                                held_at,
+                                                &mut keep_order,
+                                            )?;
                                     }
                                     kept
                                 }
@@ -1446,11 +1440,13 @@ impl<D: DataSource> Runner<D> {
 
             let revision = self.store.revision();
             // A resource later in plan order may have written after an
-            // earlier reader settled. Repeat against the tentative states;
+            // earlier reader settled, or asked a failed one again
+            // (`answer_call`). Repeat against the tentative states;
             // the writer's state already carries the new revision, so it
             // does not refresh itself, and only live readers can ask again
             // (LLP 1161.002 D2).
-            if self.has_stale_store_reader(work, revision, rev_at_pass_start, &leaving) {
+            let asked = self.take_forced(&mut force);
+            if asked || self.has_stale_store_reader(work, revision, rev_at_pass_start, &leaving) {
                 // Bounded by the first pass's rows, so passes that each add rows end.
                 if passes >= *limit.get_or_insert(self.resources.len() + 1) {
                     return Err(RunnerError::Cycle);

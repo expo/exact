@@ -906,6 +906,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         if (!Poisoned) Tabs.open?.();
         if (!Poisoned) Sched?.made();
       } catch (e) {
+        Hooks.treeInPlace?.(true);
         poison(e);
         finish(false);
         return false;
@@ -916,6 +917,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       // A nested commit inside a mount hook or tab open may have poisoned the runner
       // and caught its own error; abort before finishing or running outer commands.
       if (Poisoned) {
+        Hooks.treeInPlace?.(true);
         finish(false);
         return false;
       }
@@ -1057,6 +1059,8 @@ export const Scrolls = new Map(),
 /** What a commit does once its tree is in place: authored scrolls, then the
  * loaded pieces' publications (also after a list's report, list.js). */
 export function settled(inCommit) {
+  // First, before any read here: what a list kept through its update goes (list.js `hold`)
+  Hooks.treeInPlace?.();
   Portals?.place();
   drain();
   Hooks.documentScroll?.mark();
@@ -1163,10 +1167,15 @@ export function namedActions(table) {
 }
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
-  // media.js's where a plan has media; without any, the same refusal
-  requestFullscreen: id =>
-    id === undefined ? say('requestFullscreen refused: not built on this host yet')
-    : Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
+  // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
+  requestFullscreen: id => {
+    if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
+    const root = globalThis.document?.documentElement;
+    if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
+    if (document.fullscreenElement === root) return;
+    try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
+    catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
+  },
   scrollIntoView: (id, block, inline, behavior, ...row) => {
     if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
     const e = liveById(id);

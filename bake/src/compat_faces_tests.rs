@@ -72,15 +72,21 @@ fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them()
         ("linux", "x86_64-unknown-linux-gnu"),
         ("linux", "aarch64-linux-android"),
         ("windows", "x86_64-pc-windows-gnu"),
+        ("ios", "aarch64-apple-tvos"),
+        ("ios", "aarch64-apple-watchos"),
     ]) {
-        let supported = matches!(p, "web" | "linux" | "windows" | "android");
+        let supported = !t.contains("watchos")
+            && matches!(
+                p,
+                "web" | "linux" | "windows" | "android" | "macos" | "ios" | "tvos"
+            );
         match id(p, t) {
             Ok(compat) => {
                 assert!(supported, "{p}/{t} should have refused");
                 assert_eq!(compat.inputs["compositionEvents"], serde_json::json!(true));
             }
             Err(e) => {
-                assert!(!supported && e.ends_with(msg), "{p}/{t}: {e}");
+                assert!(!supported && e.contains(msg), "{p}/{t}: {e}");
             }
         }
     }
@@ -112,19 +118,52 @@ fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them()
         serde_json::json!(true)
     );
 
-    std::fs::create_dir(dir.join("app")).unwrap();
-    std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
-    assert!(id("macos", "aarch64-apple-darwin")
-        .unwrap_err()
-        .ends_with(msg));
+    // Pre-existing Apple cohorts without `compositionEvents` get a distinct cohort id and
+    // artifact `requires.compositionEvents: true`, while watchOS still refuses at build time.
     for (p, t) in [
         ("macos", "aarch64-apple-darwin"),
         ("ios", "aarch64-apple-ios"),
+        ("ios", "aarch64-apple-tvos"),
     ] {
-        let inputs = serde_json::json!({"platform": p});
-        let err = crate::receipt::plan_graph(&bytes, &inputs, t, &dir);
-        assert!(err.unwrap_err().ends_with(msg), "{p}/{t}");
+        std::fs::write(&source, plain_src).unwrap();
+        let installed_apple = id(p, t).unwrap();
+        assert!(installed_apple.inputs.get("compositionEvents").is_none());
+        let plain_apple_graph =
+            crate::receipt::plan_graph(&plain_bytes, &installed_apple.inputs, t, &dir).unwrap();
+        assert!(plain_apple_graph["artifacts"][0]["requires"]["compositionEvents"].is_null());
+
+        std::fs::write(&source, src).unwrap();
+        let expanded_apple = id(p, t).unwrap();
+        assert_eq!(
+            expanded_apple.inputs["compositionEvents"],
+            serde_json::json!(true)
+        );
+        assert_ne!(expanded_apple.id, installed_apple.id, "{p}/{t}");
+        let apple_graph =
+            crate::receipt::plan_graph(&bytes, &installed_apple.inputs, t, &dir).unwrap();
+        assert_eq!(
+            apple_graph["artifacts"][0]["requires"]["compositionEvents"],
+            serde_json::json!(true),
+            "{p}/{t}"
+        );
     }
+
+    std::fs::create_dir(dir.join("app")).unwrap();
+    std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
+    assert!(id("ios", "aarch64-apple-watchos")
+        .unwrap_err()
+        .contains("watchos does not support compositionend, compositionstart"));
+    let watch_err = crate::receipt::plan_graph(
+        &bytes,
+        &serde_json::json!({"platform": "ios"}),
+        "aarch64-apple-watchos",
+        &dir,
+    )
+    .unwrap_err();
+    assert!(
+        watch_err.contains("watchos does not support compositionend, compositionstart"),
+        "{watch_err}"
+    );
 }
 
 /// A real table's row numbers are owed natively, as set positions are; a
@@ -263,19 +302,20 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
         &dir
     )
     .is_ok());
-    for (p, t, comp_who, set_who, apple_scroll) in [
+    for (p, t, comp_who, set_who, watch_scroll) in [
         ("linux", "x86_64-unknown-linux-gnu", None, "linux", false),
-        ("ios", "aarch64-apple-ios", Some("ios"), "ios", true),
+        ("ios", "aarch64-apple-ios", None, "ios", false),
+        ("macos", "aarch64-apple-darwin", None, "macos", false),
+        ("ios", "aarch64-apple-tvos", None, "tvos", false),
         (
-            "macos",
-            "aarch64-apple-darwin",
-            Some("macos"),
-            "macos",
+            "ios",
+            "aarch64-apple-watchos",
+            Some("watchos"),
+            "watchos",
             true,
         ),
-        ("ios", "aarch64-apple-tvos", Some("ios"), "tvos", true),
         ("windows", "x86_64-pc-windows-gnu", None, "windows", false),
-        ("ios", "aarch64-linux-android", None, "android", true),
+        ("ios", "aarch64-linux-android", None, "android", false),
     ] {
         let err = id(p, t).unwrap_err();
         let comp_ok = match comp_who {
@@ -283,7 +323,7 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
             None => !err.contains("compositionstart"),
         };
         assert!(
-            comp_ok && check_err(set_who, &err) && (err.contains("scrollBy(x, y)") == apple_scroll),
+            comp_ok && check_err(set_who, &err) && (err.contains("scrollBy(x, y)") == watch_scroll),
             "compat {p}/{t}: {err}"
         );
         let inputs = serde_json::json!({"platform": p});
@@ -293,11 +333,13 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
             None => !graph_err.contains("compositionstart"),
         };
         assert!(
-            graph_comp_ok && check_err(set_who, &graph_err),
+            (watch_scroll && graph_err.contains("scrollBy(x, y)"))
+                || (graph_comp_ok && check_err(set_who, &graph_err)),
             "graph {p}/{t}: {graph_err}"
         );
     }
-    // Set positions + `scrollBy(x, y)` without composition handlers still report both Apple refusals together.
+    // Set positions + `scrollBy(x, y)` without composition handlers reports only
+    // the set-position refusal on iOS and both refusals on watchOS.
     std::fs::write(
         &combined_path,
         "component Pair\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5\n      button \"Down\" press=down\n",
@@ -306,9 +348,15 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     let pair_err = id("ios", "aarch64-apple-ios").unwrap_err();
     assert!(
         pair_err.contains("ios does not support aria-posinset")
-            && pair_err.contains("scrollBy(x, y)")
-            && pair_err.contains("Apple hosts"),
+            && !pair_err.contains("scrollBy(x, y)"),
         "{pair_err}"
+    );
+    let watch_pair_err = id("ios", "aarch64-apple-watchos").unwrap_err();
+    assert!(
+        watch_pair_err.contains("watchos does not support aria-posinset")
+            && watch_pair_err.contains("scrollBy(x, y)")
+            && watch_pair_err.contains("watchOS"),
+        "{watch_pair_err}"
     );
     let pair_web_android = id("web", "aarch64-linux-android").unwrap();
     assert_eq!(pair_web_android.inputs["platform"], "web");

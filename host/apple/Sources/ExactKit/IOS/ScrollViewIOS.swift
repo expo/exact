@@ -66,6 +66,16 @@ package protocol SafeIndicators: UIScrollView {
     func clearPendingRewrite()
     /// Whether a layout-pass D14 rewrite is queued (`safeAreaInsetsDidChange` fired and layout has not rewritten yet).
     var hasPendingRewrite: Bool { get }
+    /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
+    var rewriteSuppressionDepth: Int { get set }
+}
+
+extension SafeIndicators {
+    package func suppressingRewrite(_ work: () -> Void) {
+        rewriteSuppressionDepth += 1
+        defer { rewriteSuppressionDepth -= 1 }
+        work()
+    }
 }
 
 /// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
@@ -177,7 +187,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if rewriteOwed, window != nil { rewriteOwed = false; rewrite?() }
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        if rewriteOwed, window != nil, rewriteSuppressionDepth == 0 { rewriteOwed = false; rewrite?() }
         fitContent() // the port's size may have changed
         SafeAreaSteps.react(self) { [weak self] in self?.settlePort() }
         syncIndicators()
@@ -222,6 +233,12 @@ package class ScrollView: UIScrollView, SafeIndicators {
             CATransaction.commit()
         }
     }
+    /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
+    package var rewriteSuppressionDepth = 0
+    #if DEBUG
+    package var hasPaddingClip: Bool { paddingClip != nil }
+    package var isRewriteOwed: Bool { rewriteOwed }
+    #endif
     /// What the padding edge's mask adds to both indicators' insets on each side: the border's widths while it
     /// masks, else none. It moves as a difference, as the keyboard's and a page band's terms do
     /// (`KeyboardAvoidanceIOS.swift`, `PageEdgesIOS.swift`), so each leaves the others' in place and the insets are
@@ -231,7 +248,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
         didSet {
             guard paddingInset != oldValue else { return }
             guard !writtenWhole else {
-                rewrite?()
+                // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled
+                // `ScrollTerms` and updated `paddingInset` immediately after `syncScrollCorner()`.
+                if rewriteSuppressionDepth == 0 { rewrite?() }
                 return
             }
             let moved = UIEdgeInsets(top: paddingInset.top - oldValue.top, left: paddingInset.left - oldValue.left,
@@ -275,7 +294,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
     /// Marks a claimed scroll view to rewrite on its next layout pass (safe-area change or window re-entry).
     package func scheduleRewrite() {
-        guard writtenWhole, rewrite != nil else { return }
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
         rewriteOwed = true
         if window != nil { setNeedsLayout() }
     }
@@ -409,6 +429,24 @@ package class ScrollView: UIScrollView, SafeIndicators {
         endContent = nil
         settled = (.zero, .zero)
         restedAtStart = false
+    }
+
+    /// Resets D14, padding-mask, queued-rewrite, and non-D14 inset state before parking in `NodePool` (`recycleScroll`).
+    package func resetForRecycle() {
+        ScrollInsetsIOS.release(self)
+        clearPendingRewrite()
+        suppressingRewrite { clip(toPaddingEdge: nil, inset: .zero) }
+        contentInset = .zero
+        verticalScrollIndicatorInsets = .zero
+        horizontalScrollIndicatorInsets = .zero
+        contentInsetAdjustmentBehavior = .never
+        automaticallyAdjustsScrollIndicatorInsets = true
+        setContentOffset(.zero, animated: false)
+        clampedLeft = nil
+        forgetEnd()
+        contentSize = .zero
+        contentShift = .zero
+        implicitRevealRoom = 0
     }
 
     /// Judges whether the port rests at its content's end, only while its geometry is as last kept or the scroll view
@@ -1028,6 +1066,10 @@ extension NodeView {
             if let sv = scrollView {
                 if groupedOwner, let anchor = readingAnchors.first(where: { presenter?.views[$0.node.id] === $0.node && scrollRect($0.node, in: sv) != nil }),
                    let rect = scrollRect(anchor.node, in: sv) {
+                    #if DEBUG
+                    assert(presenter?.owners.suppressesScrollAnchoring(for: self) != true,
+                           "readingAnchors must not shift contentOffset during a band-only owner update")
+                    #endif
                     let shift = rect.minY - anchor.y
                     // An element reveal heads for where its target now is instead (`IntoView.swift`).
                     if presenter?.elementScrolls.revealing(sv) != nil {
@@ -1079,6 +1121,10 @@ extension NodeView {
         if !prior.end, let anchor = readingAnchors.first(where: {
             presenter?.views[$0.node.id] === $0.node && scrollRect($0.node, in: sv) != nil
         }) {
+            #if DEBUG
+            assert(presenter?.owners.suppressesScrollAnchoring(for: self) != true,
+                   "scrollFollowEnd readingAnchors must not shift contentOffset during a band-only owner update")
+            #endif
             activeReadingAnchor = anchor.node
             top += (scrollRect(anchor.node, in: sv)?.minY ?? anchor.y) - anchor.y
         }
@@ -1431,66 +1477,5 @@ extension NodeView {
         control.endRefreshing()
     }
     #endif
-}
-
-extension UIScrollView {
-    /// Whether a person's scroll moves it along x, and along y, whatever its range there: a `ScrollView` keeps the
-    /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
-    package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
-    package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
-
-    /// Whether the scroll view is moving itself: the reader's drag, deceleration, or zoom, or a scroll/zoom it
-    /// animates (a status-bar tap's, a hardware keyboard's, an animated `setContentOffset` or `scrollRectToVisible`,
-    /// iOS 17.4's [`isScrollAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/isscrollanimating)
-    /// and [`isZoomAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/iszoomanimating)). Such
-    /// motion is newer than a position Exact carries (`retainScrollPosition`), which gives way to it.
-    package var scrollsItself: Bool {
-        if isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
-        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
-        return false
-    }
-}
-
-extension UINavigationItem {
-    /// Whether the bar has more to show at its scroller's top than it may elsewhere, which the offset opens and
-    /// closes: a large title, or a search field the scroll hides. tvOS's bar never changes with the offset.
-    package var barOpensAtTop: Bool {
-        #if os(iOS)
-        largeTitleDisplayMode == .always || (searchController != nil && hidesSearchBarWhenScrolling)
-        #else
-        false
-        #endif
-    }
-}
-
-extension Presenter {
-    /// The action's blur(): drop focus and the keyboard, and any focus still
-    /// waiting to be delivered; blur(html-id) only when that node holds it.
-    /// A bar's search field ends through its search, which holds the end back
-    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
-    func blurElement(_ args: [Any]) {
-        pendingFocus = nil
-        if let name = args.first as? String {
-            guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
-            let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
-            #if os(iOS)
-            cancelFocusForTabMove(of: target)
-            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
-            #endif
-            if responder.isFirstResponder { _ = responder.resignFirstResponder() }
-            return
-        }
-        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
-        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
-    }
-
-    func becomeFocused(_ responder: UIView, preventScroll: Bool) -> Bool {
-        let previous = preventingFocusScroll
-        preventingFocusScroll = preventScroll
-        defer { preventingFocusScroll = previous }
-        return preventScroll
-            ? ScrollView.suppressingFocusScroll { responder.becomeFirstResponder() }
-            : responder.becomeFirstResponder()
-    }
 }
 #endif

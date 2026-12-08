@@ -102,11 +102,10 @@ component App
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
   the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
-  painted hosts run both. Terminal and watchOS refuse `scrollBy(x, y)` at compile time.
-  iOS, macOS, tvOS and watchOS refuse it in `exact-bake` and at boot. The terminal
-  also refuses it at boot. In a dev loop an Apple client refuses a plan that adds it
-  by name at boot. `scrollBy(x, y)` neither follows nor releases a `scroll document`
-  with `scrollFollowEnd`.
+  painted hosts run both; macOS, iOS and tvOS run `scrollBy(x, y)`. Terminal and
+  watchOS refuse `scrollBy(x, y)` at compile time; watchOS also refuses it in
+  `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)`
+  neither follows nor releases a `scroll document` with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 
@@ -2265,13 +2264,11 @@ changes with ordinary app commits. `none` clears the offset. The node remains
 the containing block of its absolute descendants in either press state and
 when a computed target is `none` (LLP 1074).
 
-On the web, Linux, Windows and Android, press-in uses the `:active` list,
-falling back to the node's list and then to platform timing. The node's list
-times the release, so a press with a `transition` only in `:active` releases on
-platform timing. A property left out of the selected list lands at once. Write
-`transition="none"` on the node for an immediate release. The
-`active-transition-host` build warning names shipped targets that still use
-their earlier press timing.
+On every host, press-in uses the `:active` list, falling back to the node's
+list and then to platform timing. The node's list times the release, so a press
+with a `transition` only in `:active` releases on platform timing. A property
+left out of the selected list lands at once. Write `transition="none"` on the
+node for an immediate release.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed

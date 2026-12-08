@@ -42,7 +42,7 @@ pub struct Bridge<D: DataSource> {
     segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<Rc<std::cell::Cell<u64>>>,
     fonts_ctx: *mut c_void,
-    inline_geometry: Option<Rc<dyn exact_runner::geometry::InlineGeometry>>,
+    inline_geometry: Option<crate::geometry::InlineCallbacks>,
     /// The archive's `compat.json` (LLP 1030 D3a), from the `host!`
     /// invocation: what the runner's `delivery` resource says about this
     /// binary's cohort, its update store, and its executors.
@@ -811,12 +811,13 @@ impl<D: DataSource> Bridge<D> {
         let wall = self.live_clock;
         let ctx = hooks.ctx;
         let launch = self.launch();
+        let layout = self.replacement_layout(width, height);
         match exact_runner::time::launching_with(launch, || {
             Host::boot_stored_after_decode_mode(
                 PlanBytes::input(&plan, entry),
                 data,
                 measurer,
-                self.launch_layout.clone(),
+                layout.clone(),
                 self.boot_viewport(width, height),
                 carried.as_ref(),
                 snapshot,
@@ -859,6 +860,8 @@ impl<D: DataSource> Bridge<D> {
                     .then(crate::batch::take_binary_wire)
                     .flatten();
                 self.output = binary.clone().unwrap_or_else(|| batch.as_bytes().to_vec());
+                debug_assert_eq!(host.viewport(), (width, height));
+                debug_assert_eq!(host.runner().viewport().preferences, self.preferences);
                 self.prepared = Some(PreparedHost {
                     host,
                     batch,
@@ -870,7 +873,8 @@ impl<D: DataSource> Bridge<D> {
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
                     booted_faults,
-                    geometry: self.launch_layout.geometry.clone(),
+                    geometry: layout.geometry,
+                    preferences: self.preferences,
                 });
                 self.output.len() as u32
             }
@@ -970,8 +974,9 @@ impl<D: DataSource> Bridge<D> {
             // the history swipe the Mac tracks (60), swipeleft (61), a scroll
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
             // pinch (67) and pinchrelease (68), a drag source's start (69)
-            // and end (70), a drag's `dragover` (71), and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73 => {
+            // and end (70), a drag's `dragover` (71), `keyboardgeometrychange` (73),
+            // and plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19..=21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73..=75 => {
                 match crate::documents::decode_host_event(
                     kind,
                     &payload,

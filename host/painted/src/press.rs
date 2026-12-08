@@ -9,14 +9,8 @@ use super::*;
 use exact_kernel::StyleId;
 use exact_motion::{Easing, SpringConfig, TimingFunction, Transition, TransitionProgress, Value};
 
-/// What a press moves, each on its own timing (D7 "Timing").
-const PROPERTIES: [Property; 5] = [
-    Property::BackgroundColor,
-    Property::Color,
-    Property::Opacity,
-    Property::Translate,
-    Property::Scale,
-];
+// What a press moves, each on its own timing (D7 "Timing").
+use exact_kernel::motion::PRESS_PROPERTIES as PROPERTIES;
 
 /// How far each of [`PROPERTIES`] is toward its pressed value: 0 at rest, 1
 /// pressed, and past either while a spring overshoots.
@@ -179,13 +173,6 @@ enum Timing {
     Platform(Transition),
 }
 
-fn writes_press_transition(style: &exact_kernel::StyleProps) -> bool {
-    style
-        .mask
-        .union(style.written)
-        .has(StyleId::PressTransition)
-}
-
 /// How a press moves `property` of `node` at an edge, or `None` when it
 /// lands at once.
 fn timing(
@@ -194,45 +181,17 @@ fn timing(
     down: bool,
     platform: Platform,
 ) -> Option<Timing> {
+    use exact_kernel::motion::{press_timing, presses, writes_press_transition, PressTiming};
     let style = node.style;
-    let authored = match property {
-        Property::BackgroundColor => style.mask.has(StyleId::PressBackgroundColor),
-        Property::Color => style.mask.has(StyleId::PressColor),
-        Property::Opacity => {
-            style.mask.has(StyleId::PressOpacity) || style.mask.has(StyleId::PressOpacityTo)
-        }
-        Property::Translate => {
-            style.mask.has(StyleId::PressTranslate)
-                || style.mask.has(StyleId::PressTranslatePercent)
-        }
-        Property::Scale => style.press_scale != 1.,
-        _ => unreachable!(),
-    };
     let platform = || Timing::Platform(platform.timing(property, down));
-    let written = style.mask.union(style.written);
-    let press_written = writes_press_transition(style);
-    let edge = if down && press_written {
-        Some((StyleId::PressTransition, &style.press_transition))
-    } else if written.has(StyleId::Transition) {
-        Some((StyleId::Transition, &style.transition))
-    } else {
-        None
-    };
-    let covered = |(row, list): (StyleId, &exact_motion::Transitions)| {
-        if !style.mask.has(row) {
-            return None;
-        }
-        list.matching(property)
-            .map(|t| Timing::Authored(t.governing(property)))
-    };
+    let timed = || press_timing(style, property, down);
     if !native_button(node) {
         // Items 1 and 2: the entering state's written `transition` governs, a
         // property it does not cover landing at once; else the platform's.
-        return match (authored, edge) {
-            (false, _) => None,
-            (true, Some(list)) => covered(list),
-            (true, None) => Some(platform()),
-        };
+        return timed().map(|t| match t {
+            PressTiming::Authored(t) => Timing::Authored(t.governing(property)),
+            PressTiming::Platform => platform(),
+        });
     }
     // Item 6: the button's own pressed look moves on the platform's row
     // whatever the node writes; authored colours land at once, and authored
@@ -240,13 +199,12 @@ fn timing(
     // (`lower-button-style-attr`).
     match property {
         Property::BackgroundColor | Property::Color => {
-            (!authored && crate::paint::look::neutral()).then(platform)
+            (!presses(style, property) && crate::paint::look::neutral()).then(platform)
         }
-        _ if authored => match edge {
-            Some(list) => covered(list),
-            None => press_written.then(platform),
-        },
-        _ => None,
+        _ => timed().and_then(|t| match t {
+            PressTiming::Authored(t) => Some(Timing::Authored(t.governing(property))),
+            PressTiming::Platform => writes_press_transition(style).then(platform),
+        }),
     }
 }
 
@@ -436,7 +394,8 @@ pub(crate) fn paints(style: &exact_kernel::StyleProps) -> bool {
 
 /// Whether the host may paint `property` over `node`'s own: a press's
 /// paint, or a `:hover` or `:focus-visible` look naming it. A look's `color`
-/// is not one: this host's looks paint the box alone (`BoxPaint::looked`).
+/// is not one: this host's looks paint the box alone (`BoxPaint::looked`),
+/// but a look that paints in `currentcolor` reads the node's colour.
 pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) -> bool {
     use exact_kernel::StyleId::*;
     let (rows, row): (&[exact_kernel::StyleId], _) = match property {
@@ -451,18 +410,32 @@ pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) 
         _ => return false,
     };
     // A look's `currentcolor` (a colour row set with no value, or a side it
-    // clears) reads the node's colour as that moves too.
+    // clears; a solid outline or a decoration it draws in no colour of its
+    // own) reads the node's colour as that moves too.
     let current = |l: &exact_kernel::StyleProps| {
+        let names = |id| l.mask.union(l.written).has(id);
         let sides = [
             (BorderColorTop, l.border_color_top),
             (BorderColorRight, l.border_color_right),
             (BorderColorBottom, l.border_color_bottom),
             (BorderColorLeft, l.border_color_left),
         ];
+        let decoration = [
+            TextDecorationLine,
+            TextDecorationStyle,
+            TextDecorationColor,
+            TextDecorationThickness,
+        ];
+        let decoration_color = match names(TextDecorationColor) {
+            true => l.rare.text_decoration_color,
+            false => node.style.rare.text_decoration_color,
+        };
         (l.mask.has(BackgroundColor) && l.background_color.is_none())
-            || sides
-                .iter()
-                .any(|(id, c)| l.mask.union(l.written).has(*id) && c.is_none())
+            || sides.iter().any(|(id, c)| names(*id) && c.is_none())
+            || (l.mask.has(OutlineStyle)
+                && l.outline_style == exact_kernel::OutlineStyle::Solid
+                && l.rare.outline_color.is_none())
+            || (decoration.into_iter().any(names) && decoration_color.is_none())
     };
     rows.iter().any(|r| node.style.mask.has(*r))
         || row

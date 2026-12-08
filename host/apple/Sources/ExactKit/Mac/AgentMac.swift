@@ -342,7 +342,8 @@ extension Agent {
             space["baseline"] = Agent.r2(box(host, region: CGRect(origin: baseline, size: .zero)).minY)
         }
         if let w = host.window, let content = w.contentView {
-            let inWindow = host.convert(local, to: nil)
+            // Drawn, as `viewport` is: AppKit's conversion leaves out each box's layer transform.
+            let inWindow = host.drawnRect(local)
             space["window"] = rect(NSRect(x: inWindow.origin.x, y: content.frame.height - inWindow.maxY, width: inWindow.width, height: inWindow.height))
             let onScreen = w.convertToScreen(inWindow)
             let top = NSScreen.screens.first?.frame.maxY ?? onScreen.maxY
@@ -358,7 +359,7 @@ extension Agent {
         while let s = above {
             if let n = s as? NodeView {
                 if let sv = n.scroll { let o = sv.contentView.bounds.origin; chain.append(["id": Int(n.id), "sx": Agent.r2(o.x - sv.contentShift.x), "sy": Agent.r2(o.y - sv.contentShift.y)].merging(Agent.range(of: sv)) { a, _ in a }) }
-                if n.clipsToBounds || n.clipBox != nil { clippers.append((n, "overflow")) }
+                if n.clipsToBounds || n.clipBox != nil || n.materialClipsContent { clippers.append((n, "overflow")) }
                 if n.clipPath != nil { clippers.append((n, "clip-path")) }
             }
             above = s.superview

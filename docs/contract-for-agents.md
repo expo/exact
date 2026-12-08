@@ -402,7 +402,7 @@ compile complete examples, parse authored tests, and check local links.
 | `fn name(arg: T): U = expr` | File | Effect-free, nonrecursive expression function |
 | `style Name` | File | Literal style attributes |
 | `keyframes Name` | File | Constant animation frames |
-| `font "Family" = "path.ttf"` | File | Bundled family; block form supports faces |
+| `font "Family" = "path.ttf"` | File | Bundled family from a TTF, OTF or WOFF2 file; block form supports faces |
 | `routes nav` | Root file | Route table and implicit router state |
 | `component Name` | File | Root (first component) or reusable child |
 | `test "description"` | Test file, normally | Agent interaction steps; not a plan assertion block |
@@ -1708,7 +1708,9 @@ A large response needs a parse that yields. On native hosts each turn of an
 answer has 100 ms of its own (CPU) time by default: from its call, or from the `fetch` or
 storage step it awaited, until it next awaits one. A turn over that is refused;
 a resource keeps its value and is asked again twice before it fails, so a parse
-that passes its tests on a 300 KB thread fails on a 1 MB one. For an indivisible
+that passes its tests on a 300 KB thread fails on a 1 MB one. An answer that has
+written the store fails at once, since asking it again would repeat the write.
+For an indivisible
 call such as signing, `app.ts` can set one source’s budget with
 `export const turnBudgets = { signOrder: 400 }` (100 to 1000 ms).
 `await scheduler.yield()` (the web's [Prioritized Task
@@ -1980,7 +1982,17 @@ on a development build's `local-network` line (LLP 1133.036 D5) is another thing
 A token, a password or a key the module keeps is a secret, not a file: grant
 `secret.keep <name>` (one line per name, `secret.keep signal.token`) and use
 `store.set(name, value)`, `store.get(name)` (a string, or `null`) and
-`store.forget(name)` in an answer (LLP 1018). It is the Keychain on Apple; on the
+`store.forget(name)` in an answer (LLP 1018). A write the answer makes after an
+`await` stands, as a `localStorage` write does: every host keeps it whether
+the answer rejects, answers outside its shape or the commit that asked is
+refused, and the resources that read the name are asked again, a
+failed one too. On native hosts the code after an `await` of an already settled
+promise runs before the commit that asked ends; if that code reads a name the
+commit wrote before the `await`, a refusal of the commit undoes all of that
+turn's writes past that `await`.
+A write before the answer's first `await` goes with the commit
+that asked: it stands when the answer fails its resource, a failed reader of the
+name stays failed, and a refusal of that commit undoes it. It is the Keychain on Apple; on the
 web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,
@@ -2049,9 +2061,14 @@ source whose answer doesn't depend on it, or its first frame waits for the modul
 format times in Contract (`formatTime(at, time.utcOffset, "short")`). A package
 source (one an `exact.json` declares, such as `getBattery()`) answers for the
 device, so the bake compiles no first-frame value for it, for a resource whose
-argument, `when` gate or `for` list is made from it, or for a resource under an
+argument, `when` gate or `for` list is made from it (directly, or through a
+derive, another resource or a state that its initial value, an action, a task or
+a mutation sets from it or under a condition on it), or for a resource under an
 `if`, `match` or `for` it decides: each shows its placeholder until it answers on
-the device. A `send` an action makes before the module loads (a
+the device. On Linux, Windows and Android, a source whose package that host does
+not implement routes to its `substitute` at launch instead, which answers,
+refuses or waits as it declares. A `send` an action
+makes before the module loads (a
 document opened at launch) waits for it, `pending` meanwhile (`logs`: `send <name>:
 waits until the data source is ready`). Live requests run after that under host scheduling. Do not assume a secret store, disk database,
 or authenticated network session is available while baking. See
@@ -3533,7 +3550,13 @@ component expansion — two `dialog` elements not on exclusive arms of one `if` 
 its own `id` (a component takes it as a prop; under a `for`, build it from the
 row's key like ``id=`edit-${e.id}` `` and pass the same string to `showModal`),
 or move the `dialog` out of the repetition. An `id` computed at run time is
-never refused.
+never refused. If two mounted elements do end up with one, `showModal`,
+`close`, the popover commands and a button's `commandfor` or `popovertarget`
+take the first in tree order on every host, as `document.getElementById` does,
+and then act only if that element is one they act on. On every host an
+action's command says so in the journal, for its `id` and for a popover
+command's `source`. A button's `commandfor` or `popovertarget` journals
+nothing, as in the browser.
 
 On the Mac a `dialog` that is not a confirmation is a sheet on its window, as
 iOS's is a sheet (LLP 1115.002 D7.2): AppKit centres it, dims the window under
@@ -3560,7 +3583,7 @@ window` to include the sheet and the dimmed parent window. The screenshot
 reply lists the windows it drew in `attached`. Both presentations support
 `tap`, `type` and `tree`.
 
-`popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on the web, macOS and the painted hosts (Linux, Windows, Android), HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). On the web, macOS and painted hosts, showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On macOS a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`), while iOS still reads `"hint"` and any runtime word other than exact `"manual"` as `"auto"`. On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page.
+`popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on the web, macOS and the painted hosts (Linux, Windows, Android), HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). On the web, macOS and painted hosts, showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On macOS a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`), while iOS and tvOS still read `"hint"` and any runtime word other than exact `"manual"` as `"auto"`. On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page.
 
 `popover` also accepts an optional string. For example,
 `popover=(expanded ? some("manual") : none)` keeps the same mounted box:
@@ -6723,8 +6746,9 @@ Mounting an interactive descendant returns a running transform to sampling.
 On macOS, a box with `backdrop-filter` keeps its transform sampled so the
 blur's sampling region follows it. Rounded background colours stay sampled
 because AppKit can paint their fill on a separate layer or into an image.
-The agent's clock still seeks these animations; taking the clock returns
-transitions to the engine.
+The agent's clock still seeks these animations, and `layout` and `sample`
+read them where they are shown; taking the clock returns transitions to the
+engine.
 
 As in CSS, a `transition` or `animation` value's units, keywords and function
 names read in any ASCII case (`0.3S EASE` is `0.3s ease`), as do a `keyframes`
@@ -6875,13 +6899,14 @@ a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
 Escape handler at a field skips `e.isComposing`, as web code does: on the web
 the Enter that picks an input method's candidate arrives composing. On the web an Escape
 that an input method sends while it composes text in a sheet's field cancels the
-composition and leaves the sheet open. On the web, Linux, Windows and Android targets,
+composition and leaves the sheet open. On the web, macOS, iOS, tvOS, Linux,
+Windows and Android targets,
 `compositionstart=` and `compositionend=` on a plain text `input` or plain
 `textarea` each pass the field's full value; the end follows any `input` from
 the same commit and precedes `change`, except on the web JS target when
 reconciliation takes focus from a composing field (for example by disabling
-it), where `change` runs first, as before `blur` (macOS, iOS, tvOS, the
-terminal and watchOS refuse both attributes by name). Track a held modifier as a
+it), where `change` runs first, as before `blur` (the terminal and watchOS
+refuse both attributes by name). Track a held modifier as a
 page does: set it from the event on every keydown and keyup, and forget it when
 the window loses the focus, since a key let go in another app sends no keyup
 (the page's `window` `blur`). `exactPage().hasFocus` turning false gates the task
@@ -7835,14 +7860,17 @@ or on the web the document's root element (`document.fullscreenElement ===
 document.documentElement`) — holds the full screen `exitFullscreen()` leaves.
 A `video` or any other element in full screen leaves it `false`, as do the
 browser's own full screen (such as F11) and `prefer display-mode fullscreen`.
-`state.device.fullscreen` reports it too. Reported on the web now; native
-hosts report `false` until Windows and macOS report their window state. On the
-web, entering or leaving full screen delivers `resize` and `fullscreenchange`
-as the browser's two events, in whichever order the engine sends them, and
-Exact commits each without delay (LLP 1039 D2, D7) — so an app must not assume
-`fullscreen` and the viewport's size change in the same commit on the web (on
-Windows and macOS, where Exact owns the window notification, they change in one
-commit).
+`state.device.fullscreen` reports it too. Reported on the web and macOS; iOS,
+tvOS and other native hosts report `false` for now. On macOS it is the window's
+`.fullScreen` style mask, read at mount and at
+`didEnterFullScreen`/`didExitFullScreen`, and `prefer display-mode` leaves it
+alone. On the web, entering or leaving full screen delivers `resize` and
+`fullscreenchange` as the browser's two events, in whichever order the engine
+sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
+must not assume `fullscreen` and the viewport's size change in the same commit
+on the web. On Windows, and in the windows Exact's Mac app opens, they change in
+one commit; a Mac app that puts Exact's view in a window of its own gets the
+new size first.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
@@ -7915,8 +7943,8 @@ on iOS; Android reads them as `"on-drag"` and `"interactive"`.
 `exactViewport().pointer` (`fine`, `coarse`, `none`) and `.hover` (`hover`,
 `none`) are CSS's media features for the primary input: the web's media queries;
 `fine` and `hover` on macOS, Linux and Windows, and `coarse` and `none` on
-Android's touch screen and on a Linux one with no mouse or touchpad, read once
-at launch; on iOS `coarse` and `none`, or `fine` and `hover` while an iPad has
+Android's touch screen and on a Linux or Windows touch device with no mouse or
+touchpad; on iOS `coarse` and `none`, or `fine` and `hover` while an iPad has
 a trackpad or mouse attached; `none` and `none` on tvOS and on Android TV.
 `exactViewport().anyPointer` (`string[]`, `"coarse"` then `"fine"` for whichever
 are present, or `[]`) and `.anyHover` (`"hover"` or `"none"`) are CSS's
@@ -7928,18 +7956,24 @@ device class, and snapshots refuse both fields. On iPadOS, `anyPointer` keeps
 "fine"]` and `"hover"`); a Mac running an iPad app and Mac Catalyst answer
 `["fine"]` and `"hover"`. Android reports a mouse or touchpad that is
 connected, on phones and tablets; a television answers `[]`, `none` whatever is
-attached, and a drive answers the device class alone. Linux and Windows answer
-their primary input alone for now. Use
+attached. Linux (DRM/KMS evdev, Wayland `wl_seat` capabilities, and X11 evdev
+or touch events) and Windows (`GetSystemMetrics(SM_DIGITIZER)` /
+`SM_MOUSEPRESENT` and `GetPointerDevices`, refreshed on `WM_DEVICECHANGE`)
+report touch screens beside mice and touchpads (`["coarse", "fine"]`, `"hover"`)
+and touch-only devices (`["coarse"]`, `"none"`). Under the agent each starts at
+the device class's reading without probing host hardware. Use
 `anyPointer.includes("coarse")` to keep a custom control finger-sized while an
 iPad's trackpad comes and goes, as the web's neutral look does with
 `any-pointer: coarse`; use `pointer == "coarse"` for primary-input controls such
 as a game's on-screen stick (`game/recipes/touch-controls.md`), never by
-platform. Under the agent each is the device class's from launch; `prefer
-pointer coarse` and `prefer hover none` substitute the primary pair (and the
-two `any` fields follow it), while `prefer` cannot substitute `any-pointer` or
-`any-hover` separately yet. Chrome emulates a touch screen, so it takes
-`coarse` with `none` and `fine` with `hover`, and refuses `pointer none`; the
-Firefox and WebKit carriers refuse both.
+platform. Under the agent, `prefer pointer coarse` and `prefer hover none`
+substitute the primary pair (and the two `any` fields follow when omitted);
+`prefer any-pointer <none|coarse|fine|"coarse fine">` and `prefer any-hover
+<hover|none>` substitute them separately (refusing combinations that exclude
+the primary input). Chrome emulates a touch screen for the primary pair
+(`coarse` with `none` and `fine` with `hover`, refusing `pointer none`) and
+substitutes `any-pointer` and `any-hover` in the page; the Firefox and WebKit
+carriers refuse all four.
 `exactViewport().accessibilityTextSize` is true while the person's text size is one
 of iOS's accessibility sizes (AX1 to AX5, UIKit's `isAccessibilityCategory`), where
 UIKit's own views drop decoration and stack what sat side by side; it is an Exact
@@ -8386,6 +8420,122 @@ and a tap on it names the setting and says to remove it; on the Mac, choosing th
 does. The core has fixed
 storage for up to 16 collectors per UI thread and does no per-callback allocation;
 these bounds do not substitute for measuring whole-hook overhead on real devices.
+
+### Expo Observe
+
+An app turns Expo Observe on in `app.json` with `"launch": ["observe"]` and
+`moduleConfig.observe`, as the [Expo Observe recipe](recipes/observe.md)
+shows. `projectId` is the app's EAS project ID, the ID that
+`extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
+platforms, Android, Linux and the web, and none for Windows: an app that
+declares Windows or builds for it stops with `app.json launch: observe has no
+windows launch part`. These settings are optional:
+
+- `endpoint`: the server that receives the data. The default is
+  `https://o.expo.dev`.
+- `environment`: the environment that Observe files the data under. The
+  default is `development` in a development build and `production` otherwise.
+- `sampleRate`: the part of installs that send data, from 0 to 1. Each install
+  is in the sample or out of it. An install out of the sample sends only
+  feedback.
+- `dispatchingEnabled`: `false` sends nothing.
+- `dispatchInDebug`: a development build sends nothing unless this is `true`.
+
+Observe groups the data by app version and build number. An iOS or Android
+build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with
+(`0.1.0` and `1` when they are not set).
+Linux and the web report `app.json`'s `version` and no build number.
+
+Exact keeps the data on the device and sends it 5 seconds after the first row
+it queues. It also sends at once when the app leaves the foreground: when it
+resigns active or goes to the background on iOS and tvOS, when it hides on
+macOS, and when the page hides on Android and the web. Linux has no such
+trigger.
+
+Observe drops a record that breaks its rules and still answers 200, so check
+what arrived with `npx eas-cli observe:metrics-summary` and
+`npx eas-cli observe:events`. Pass each one `--project-id` with the
+`projectId` above; without it, they read `extra.eas.projectId` from the app's
+Expo config (`app.config.js`, else `app.json`). `observe:metrics-summary`
+shows Android and iOS, and the other Apple platforms with `--platform apple`;
+it has no Linux or web rows. Bare `observe:events` lists each event name with
+its count; `observe:events <name>` lists that event's records.
+
+Exact sends these metrics:
+
+| Metric | From | To |
+| --- | --- | --- |
+| `expo.app_startup.cold_launch_time`, `expo.app_startup.warm_launch_time` | process start | the end of launch: `didFinishLaunching` on Apple platforms, the host's start on Android, the display's opening on Linux |
+| `expo.app_startup.ttr` | the end of launch (on the web, the page's activation) | the first frame on screen |
+| `expo.app_startup.tti` | the end of launch (on the web, the page's activation) | the first frame where nothing on screen is loading |
+| `expo.navigation.cold_ttr`, `expo.navigation.warm_ttr`, `expo.navigation.tti` | the input or the commit that changed the route | the new screen's first frame (`ttr`), or its first frame where nothing is loading (`tti`) |
+| `expo.updates.download_time` (Apple platforms) | the first file request | the staged update |
+
+`expo.navigation.tti` comes only with `cold_ttr`. A screen that showed before,
+for example after Back or on a tab that the person saw before, has no `tti`.
+
+Time to interactive ends at the first frame where nothing on screen is
+loading. Exact counts these as loading:
+
+- a resource that shows its placeholder (its `else`), until its answer
+  arrives;
+- a stream, until its first message;
+- an `after(ms)` task with `ms` of 1000 or less, until it runs;
+- images, a canvas or SVG that the host still draws;
+- an element with `aria-busy="true"`.
+
+A refresh of a resource that already shows an answer does not delay time to
+interactive, and neither does a mutation that the app sends.
+
+An action sends the app's own data with these commands:
+
+- `observe(name)`, `observe(name, Attributes(...))` or
+  `observe(name, Attributes(...), severity)` sends an event. A severity needs
+  the attributes before it. The severity is `trace`, `debug`, `info` (the
+  default), `warn`, `error` or `fatal`.
+- `observeAttributes(Attributes(...))` sets the attributes that each later
+  event, feedback and metric carries. Each call replaces the whole set; it
+  does not add to it.
+- `observeError(message, type)` reports an error. Only the message is
+  necessary. An error does not carry the attributes that `observeAttributes`
+  set.
+- `observeFeedback(id, message, rating, min, max, Attributes(...))` sends
+  feedback that the person wrote. The `id` says where the app asked for it.
+  The rating, its scale and the attributes are optional. The app draws the
+  form.
+
+Observe's rules apply:
+
+- An event name has 1 to 256 characters and does not start with `expo.`.
+- Exact drops attribute keys that start with `expo.`, and the keys
+  `session.id` and `event.name`. It keeps up to 128 attributes.
+- Feedback needs an `id` that is not blank, and a message or a rating. A
+  rating is a whole number on its scale. The scale's ends are whole numbers,
+  with 0 ≤ min < max ≤ 10. Without a scale, the rating is from 0 to 10. Exact
+  cuts the message to 4096 characters.
+- Exact drops feedback that breaks a rule, and writes a line on stderr (on the
+  web, in the console).
+
+Feedback can hold personal data. Declare it in the iOS privacy manifest
+(`NSPrivacyCollectedDataTypeOtherUserContent`), in the App Store privacy label
+and in the Google Play Data safety form.
+
+The hosts differ in these ways:
+
+- Android and Linux send no navigation metrics.
+- Android does not report battery or connectivity data.
+- Crash capture records:
+  - on iOS and macOS, fatal signals, Rust panics and MetricKit's crash
+    diagnostics;
+  - on tvOS and the iOS simulator, fatal signals and Rust panics;
+  - on Android, Rust panics, uncaught Kotlin and Java exceptions and, on
+    Android 11 and later, fatal native signals;
+  - on Linux, Rust panics only.
+- The web sends no crashes. It reports an uncaught error or an unhandled
+  promise rejection as an error whose `expo.error.source` is `global`.
+
+`modules/observe/README.md` tells how each host stores, samples and sends the
+data.
 
 ### Startup marks of any build: `EXACT_OBSERVE_LOG=1`
 
@@ -8841,8 +8991,12 @@ points are refused. Mouse clicks also require held contacts to be released.
 Windows' headless agent refuses a field's native editing menu before changing
 its focus or selection; authored menus and handler cancellation still work.
 The CLI forms are `tap world mouse [at <x> <y>]` and `tap world contextmenu
-[at <x> <y>]`. `tap <target> auxclick` is the middle button and `clicks 3` a triple
-click (each press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
+[at <x> <y>]`. `tap <target> hover [at <x> <y>]` moves the pointer with no
+button down. On an `svg`, `tap <target> hover at <x> <y>` and, except under
+iOS `--touch platform`, `tap <target> at <x> <y>` may name a point outside its
+box to reach a shape that `overflow="visible"` draws past it.
+`tap <target> auxclick` is the middle button and `clicks 3` a triple click (each
+press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
 `modifiers Shift+Meta`, and `down … modifiers Shift` or `drag … modifiers Shift` holds
 them to the lift. Chrome and macOS deliver these as a hand's (on macOS through the
 application, so its local event monitors see them). Other carriers answer
@@ -9214,7 +9368,12 @@ loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
 without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
 admitted requests across `clock data` and `clock settle`, then advance virtual
 time with `clock +<ms>` or dispatch parked requests against the current fault
-table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). To see a
+screen where one source has not answered and others have, `hold source <name>`
+keeps the results of the resources that read it, leaving them pending and showing
+what they showed (a fresh ask, what it shows before any answer) until `release source
+<name>` publishes them in the order they became ready (LLP 1103 D5a; native hosts
+only). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.
@@ -10073,8 +10232,10 @@ component App
 
 `:disabled` and `:checked` (`checked`, or `aria-checked`, `aria-selected` or
 `aria-pressed` true or `some(true)`) are the runner's: they take `background-color`, `color`,
-`border-color`, `opacity`, `box-shadow` and `-exact-tint-color`, `:checked`
-under `:disabled`, and `:disabled` is your own disabled look (no default dim).
+`border-color`, `opacity`, `box-shadow`, `-exact-tint-color`, and
+`text-decoration` (and its longhands `-line`, `-style`, `-color`, `-thickness`),
+`:checked` under `:disabled`, and `:disabled` is your own disabled look (no
+default dim).
 `:active` is the host's own press of the innermost node with a `press` or a link's
 `href` (`link href=` or `button href=`). It takes `background-color`, `color`,
 absolute `opacity`, `translate`, `-exact-press-scale` and the `transition`
@@ -10082,19 +10243,17 @@ shorthand (LLP 1061 D7). On a custom node the authored paint replaces the host's
 default press and moves under Reduce Motion too. Native buttons keep their own
 feedback beneath the authored paint.
 
-On the web, Linux, Windows and Android, the `:active` list times the press going
-in, falling back to the node's list when `:active` leaves it unwritten. The
-node's list times the release. A property left out of the selected list lands at
-once. If only `:active` writes a list, the release uses the host's platform
-timing: 120 ms on the web, GTK's button timing on Linux, WinUI's on Windows and
-Compose's default spring on Android. Write `transition="none"` on the node for an
-immediate release. Native buttons' authored colours land at once in both
-directions. With neither list written, custom nodes use that platform timing and
+On every host, the `:active` list times the press going in, falling back to
+the node's list when `:active` leaves it unwritten. The node's list times the
+release, and a release partway in reverses from what shows, shortened as CSS
+shortens a reversed transition. A property left out of the selected list lands
+at once. If only `:active` writes a list, the release uses the host's platform
+timing: 120 ms on the web, iOS and macOS, GTK's button timing on Linux, WinUI's
+on Windows and Compose's default spring on Android. Write `transition="none"` on
+the node for an immediate release. Native buttons' authored colours land at once
+in both directions, as do those of an iOS list row whose press is its cell's
+highlight. With neither list written, custom nodes use that platform timing and
 native buttons' authored overrides land at once.
-
-Apple hosts ease authored press paint over 120 ms both ways. A build warning
-(`active-transition-host`) names shipped Apple targets when a style writes
-`transition` in `:active`.
 
 The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow
@@ -10109,24 +10268,41 @@ Absolute active opacity and `-exact-press-opacity` are mutually exclusive
 (`lower-state-press-paint`), as are two declarations of the press scale. Border
 and shadow targets remain unsupported until their host paint is implemented.
 `:hover` and `:focus-visible` take `background-color`, `color`,
-`border-color`, `opacity` and `box-shadow`, shown at once while they hold (a
+`border-color`, `opacity`, `box-shadow`, and `text-decoration` (`-line`,
+`-style`, `-color`, `-thickness`), shown at once while they hold (a
 `:hover` replaces the platform's hover wash, as `:active` its press; on
 the web a `transition` of the node's own on one of those rows still times it), the
-focus's over the hover's, under the press. Each host applies them on its own
+focus's over the hover's, under the press. `:focus-visible` also takes
+`outline` (`<width> solid <color>` or `none`) and `outline-offset` to restyle
+or suppress the focus ring without losing native focus tracking (leaving them
+unset keeps the platform's focus ring; `outline` and `outline-offset` are
+refused in `:hover`, `:active`, `:checked` and `:disabled` — use `border-color`
+or `box-shadow` there). Each host applies them on its own
 tracking, over the node's rows (rows a part doesn't name show the base, also a
 base that changes while pressed); hover and focus rows are literals, tokens included. A
-disabled node takes none. The web (both targets) does this today; Apple, Linux
-and Android follow (LLP 1121 stage 8 B). A look's `color` reaches the node's text
-as its own `color` does (a descendant that writes its own keeps it), so
-`:hover color="ink"` on a link recolours its words, under a `color-scheme`
-boundary too; the web and Apple (a Mac's pointer, an iPad's) show it, and
-Linux's looks paint the box alone. They also take `scale`, which stands in for
-the node's own `scale` while the look holds: like it, it never lays out, and a
-`-exact-press-scale` multiplies onto it. It moves there and back on the node's
-own `transition` for `scale`, as a `:hover` rule's value moves in a browser, on
-every host with a pointer (the web, a Mac's, an iPad's, Linux and Windows); with
-none it snaps, and on the web so does one under a `-exact-spring`. An icon
-button that grows on hover:
+disabled node takes none. The web (both targets), Apple and painted hosts
+(Linux, Windows, Android) all honour these rows (LLP 1121 stage 8 B). A look's
+`color` and `text-decoration` reach the node's text (a descendant that writes
+its own `color` keeps it), so `:hover text-decoration="underline"` on a link or
+pressable underlines its words on every graphical host, and `:hover color="ink"`
+recolours them on the web and Apple (under a `color-scheme` boundary too;
+Linux's colour look paints the box alone, and the outlines and text lines below
+it that read `currentcolor`). A terminal entry applies a focused node's
+`:focus-visible` `text-decoration-line` (setting or clearing underline and
+strike-through on its words). It refuses (`terminal-refused`) a solid
+`:focus-visible` `outline` (`outline="none"` and `"unset"` compile) and a
+`:focus-visible` `outline-offset`; anywhere else, the compiler refuses both on
+every target. It also refuses a `text-decoration-style`, `-color` or
+`-thickness`, and a `text-decoration` shorthand with a non-default style, colour
+or thickness, bare or in a state part, unless a later declaration overrides it
+or it sits in a class arm that can never apply.
+Looks also take `scale`, which stands in for the node's own `scale` while
+the look holds: like it, it never lays out, and a `-exact-press-scale`
+multiplies onto it. It moves there and back on the node's own `transition` for
+`scale`, as a `:hover` rule's value moves in a browser, on every host with a
+pointer (the web, a Mac's, an iPad's, Linux and Windows); with none it snaps,
+and on the web so does one under a `-exact-spring`. An icon button that grows
+on hover:
 `button scale=1 transition="scale 150ms ease"` with `:hover` `scale = 1.08`.
 Native buttons and list rows accept
 `:active`; their other states remain the platform's. Active properties keep a
@@ -10220,8 +10396,11 @@ focused node is removed; use its `FocusEvent.relatedTarget` to identify a
 subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
 further ancestor handlers (on the web, the browser goes on delivering the DOM
 event); autofocus delivers these events too, with IDs read when focus moves.
-An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its accessibility is unchanged. Only
-`none` is admitted.
+An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
+accessibility is unchanged. On an element itself, only `none` is admitted; inside
+`:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional
+`outline-offset` to restyle the focus ring (leaving them unset keeps the
+platform's ring; tvOS keeps its focus effect).
 
 `textarea rows=3` sets its preferred height in lines (default 2); explicit CSS
 height and `field-sizing="content"` override it. `maxlength=80` on text inputs

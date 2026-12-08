@@ -143,18 +143,21 @@ extension NavigationHost {
         return split
     }
 
-    private func prepareSplitColumns(_ wanted: [RouteController], in columns: SplitIOS) -> [RouteController]? {
+    private func prepareSplitColumns(_ wanted: [RouteController], in columns: SplitIOS, forTab: Bool = false) -> [RouteController]? {
+        let gen = tabHandoff.generation
         let initialList = columns.list.stackRoutes.compactMap { $0 as? RouteController }
         let initialDetail = columns.detail.stackRoutes.compactMap { $0 as? RouteController }
         let wantedList = Array(wanted.prefix(1))
         let wantedDetail = Array(wanted.dropFirst())
         let firstDetail = wantedDetail.first
         var finalList = prepareRoutes(wantedList, in: columns.list, splitDetail: .incoming(firstDetail), replacesRoutes: true)
+        if forTab, tabHandoff.generation != gen { return nil }
         guard stacks[ObjectIdentifier(columns.list)] != nil, stacks[ObjectIdentifier(columns.detail)] != nil else { return nil }
         let liveDetailAfterList = columns.detail.stackRoutes.compactMap { $0 as? RouteController }
         let detailForPrepare = !liveDetailAfterList.elementsEqual(initialDetail, by: ===) ? liveDetailAfterList : wantedDetail
         let listBeforeDetail = columns.list.stackRoutes.compactMap { $0 as? RouteController }
         let finalDetail = prepareRoutes(detailForPrepare, in: columns.detail, splitListRoot: finalList.first, replacesRoutes: true)
+        if forTab, tabHandoff.generation != gen { return nil }
         guard stacks[ObjectIdentifier(columns.list)] != nil, stacks[ObjectIdentifier(columns.detail)] != nil else { return nil }
         let liveListAfterDetail = columns.list.stackRoutes.compactMap { $0 as? RouteController }
         if !liveListAfterDetail.elementsEqual(listBeforeDetail, by: ===) {
@@ -166,9 +169,9 @@ extension NavigationHost {
         return [listRoot] + finalDetail
     }
 
-    func startSplit(_ split: SplitIOS, first: [RouteController]) {
+    func startSplit(_ split: SplitIOS, first: [RouteController], forTab: Bool = false) {
         let list = split.list, detail = split.detail
-        guard let finalFirst = prepareSplitColumns(first, in: split) else { return }
+        guard let finalFirst = prepareSplitColumns(first, in: split, forTab: forTab) else { return }
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
         let hidden = !barShows(detail)
         detail.setNavigationBarHidden(hidden, animated: false)

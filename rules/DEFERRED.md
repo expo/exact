@@ -169,8 +169,8 @@ keyboard fact or Tab stop is admitted.
 `compositionend=`, each handing its action the field's full value when an
 input method's session opens and when it ends (by commit or cancellation),
 with `compositionend` delivered after any `input` that commit causes. The web
-JS, web wasm, Linux, Windows and Android targets deliver both; macOS, iOS,
-tvOS, the terminal and watchOS refuse them by name pending their slices. The
+JS, web wasm, macOS, iOS, tvOS, Linux, Windows and Android targets deliver
+both; the terminal and watchOS refuse them by name. The
 admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 
@@ -308,6 +308,18 @@ when the non-base tables together cost at least 4 KiB gzipped (AM2a, LLP 1071 §
 takes a string expression for the virtualized list's `id`, evaluated once when
 the command runs. This lets a combobox reveal rows in a list named by its caller.
 A miss is journaled and leaves every scroller in place (LLP 1070.000 §1–3).
+
+**State-part `text-decoration` and `:focus-visible` `outline` (Charlie, 2026-12-06, waiver, #3615):**
+`text-decoration` and its longhands (`-line`, `-color`, `-style`, `-thickness`)
+are admitted in `:checked`, `:disabled`, `:hover` and `:focus-visible` (`:active`
+stays on press paint), and `outline` (`<width> solid <color>`, `none` or `unset`)
+beside optional `outline-offset` is admitted in `:focus-visible` only (amending
+LLP 1121 D8 and LLP 1104 D6; panel 5–0 `text-decoration`, 3–2 `outline` +
+`outline-offset`; take waived). Bare-node `outline` stays `none`-only, `outline`
+and `outline-offset` stay refused in other states, and compound or negated states
+(`:hover:not(:checked)`) remain out (use `if`/`else` when `:hover` or
+`:focus-visible` varies by state, and conditional `class=` for base, `:checked`,
+`:disabled` or `:active` styles).
 
 **Expanded (Charlie, 2026-09-17: one impressive demo on iPhone, macOS and web):**
 Exact Live combines crew chat, photos, a runbook and background jobs in one
@@ -1082,9 +1094,8 @@ to the ideal end state). Still out: `rotate` and `translate` in a look, and
 **Expanded (Charlie, 2026-12-05, expo/exact#3306; LLP 1061 D7; take waived):**
 `:active` takes `transition`, which times the press going in, as CSS's
 `:active { transition }` does; the node's own times the release. Consumer: a
-press that goes down in 60 ms and springs back in 280. The web and the painted
-hosts show it; the build warns, naming the target, while an Apple host does
-not time an authored press by any `transition`. Still out: a `transition` in
+press that goes down in 60 ms and springs back in 280. Every host shows it.
+Still out: a `transition` in
 `:hover`, `:focus-visible`, `:disabled` or `:checked`, and the transition
 longhands.
 
@@ -2467,16 +2478,18 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   **Amended (Charlie, 2026-11-24, "recs ok"):** A cancelled contact fires
   `pointercancel` in place of `pointerup`, before `panrelease(0, 0)`.
   It bubbles along the held path. Unblocks restoring a cancelled drag while committing a drop at rest.
-  **Amended (Charlie, 2026-12-05, waived; #2778):** On the web, a node removed
-  while it holds a pointer hears nothing more and nothing takes its place, and
-  a node still mounted hears the contact's real end: losing pointer capture
-  ends a contact only when a `pan` took it, as before. A `pointerdown` that
-  reuses a held `pointerId` first cancels that stale contact, and the JS
-  target's `on()` runs a pointer handler only for a node still in the tree
-  after the work due at the event's arrival. Unblocks drags that re-render
-  under a mounted ancestor or reorder a keyed `for` row. Take: none offered;
-  waived by Charlie. Still out: painted hosts (landing R2), following a
-  detached target's events, and mouse drags past the window edge.
+  **Amended (Charlie, 2026-12-05, waived; #2778):** On the web and painted
+  hosts (Linux, Windows, Android), a node removed while it holds a pointer
+  hears nothing more and nothing takes its place, and a mounted ancestor
+  holding the pointer hears the contact's real end: losing pointer capture on
+  the web or retiring the pressed descendant on painted hosts ends a contact
+  only when a native gesture (such as `pan`) took it, as before. On the web, a
+  `pointerdown` that reuses a held `pointerId` first cancels that stale
+  contact, and the JS target's `on()` runs a pointer handler only for a node
+  still in the tree after the work due at the event's arrival. Unblocks drags
+  that re-render under a mounted ancestor or reorder a keyed `for` row. Take:
+  none offered; waived by Charlie. Still out: following a detached target's
+  events, and mouse drags past the window edge.
   **Built (2026-10-04, LLP 1056 §8.6; the widening confirmed by Charlie the
   same day):** stage 3's pointer coordinates, which Canvas 2D's acceptance
   admitted for a canvas's handlers, as a `PointerEvent` record (DOM's
@@ -2972,7 +2985,7 @@ bounded event, browser executors and the shared AppKit/UIKit/Linux geometry
 slice; native qualification remains open. Container
 queries, derive-time frame and general live-position feedback stay deferred.
 
-**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm) and Painted (Linux, Windows, Android) answer for any mounted, visible scrollport (excluding platform-hosted single-line inputs on Android and Windows until their native editors supply all six fields); Apple remains textarea-only until its slice lands.
+**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm), Painted (Linux, Windows, Android) and Apple (macOS, iOS, tvOS) answer for any mounted, visible scrollport, excluding platform-hosted single-line text inputs whose native editors do not expose live scrollport metrics.
 
 **Expo Build compatibility (Charlie, 2026-11-12, #48; LLP 1030.003 D6, D8):**
 "Def want to make Exact work well w EAS Build" ([issue comment](https://github.com/expo/exact/issues/48#issuecomment-6807074446)).
@@ -3043,13 +3056,12 @@ in source.
 **Admitted (Charlie, 2026-12-05, #2785 item 6; LLP 1010 §6.5, LLP 1101.004 R3):**
 `scrollBy(x, y)` (two numeric arguments, no `id`) scrolls the current window's
 document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does.
-Zero travel accepts the command and moves zero. Both web targets (JS and wasm)
-and painted hosts (Linux, Android, Windows) run it. The terminal (which has no
-page scroller) and watchOS refuse it by name in lowering. iOS, macOS, tvOS and
-watchOS refuse it in `exact-bake` and at boot. The terminal also refuses it at
-boot. In a dev loop a save that adds it reaches an Apple client, which refuses the
-plan at boot. The command neither follows nor releases a `scroll document` with
-`scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple, `scrollTo` and
-document `scrollMetrics` remain deferred.
+Zero travel accepts the command and moves zero. Every graphical host runs it: both
+web targets (JS and wasm), painted hosts (Linux, Android, Windows) and Apple hosts
+(macOS, iOS, tvOS). The terminal (which has no page scroller) and watchOS refuse it
+by name in lowering; watchOS also refuses it in `exact-bake` and the terminal
+refuses it at boot. On the web it neither follows nor releases a `scroll document`
+with `scrollFollowEnd`. Reserved document IDs, `scrollBy(id, x, y)` on Apple,
+`scrollTo` and document `scrollMetrics` remain deferred.
 
 **Admitted (Charlie, 2026-12-06; take waived; #3606; LLP 1016 D4, LLP 1162):** `Request::keepalive()` (Rust module ABI 16, wrapper tag 21) and TypeScript `fetch(url, { keepalive: true })` / `Request.keepalive` (`typescriptRuntime` 27) pass Fetch `keepalive: true` on the web for plain HTTP requests with bodies up to 64 KiB so small teardown beacons can survive page close (with no guaranteed `parse` after teardown), and act as a validated no-op natively where `Runner::must_finish` and `@exact/background-transfer` handle background persistence; streams, `exactBodyFrom`, `exactBodyTo`, non-HTTP work and bodies over 64 KiB are refused.

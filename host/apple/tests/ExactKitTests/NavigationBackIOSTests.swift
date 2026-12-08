@@ -1365,6 +1365,7 @@ final class RouteHatchBackStub: NativeModuleHosting {
     var hatchIncarnation: UInt32 { 1 }
     var isEmpty: Bool { false }
     var hatchesConnected = true
+    var hasTabContainerHatch: Bool { false }
     var hasAppModule: Bool { true }
     var onHatchesConnected: (() -> Void)?
     func connect() {

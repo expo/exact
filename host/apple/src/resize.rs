@@ -239,11 +239,12 @@ impl<D: DataSource> Host<D> {
             ..self.runner.viewport()
         };
         if let Err(e) = candidate.validate() {
-            return self.finish(Batch::new(), Some(format!("viewport: {e:?}")));
+            return self.refuse_call(format!("viewport: {e:?}"));
         }
         self.now_ms = now_ms.max(self.now_ms);
         let (batch, error) = self.settle_resize_clock(Batch::new(), None);
-        self.resize_inner(width, height, None, batch, error, None)
+        self.resize_inner((width, height), None, None, true, batch, error, None)
+            .0
     }
 
     pub(super) fn settle_resize_clock(
@@ -291,17 +292,27 @@ impl<D: DataSource> Host<D> {
             };
             depth = shallowest + 1;
             let mut receipts = Vec::new();
-            for (view, rect, _) in due {
-                if !self.runner.resize_delivered(view, rect) {
-                    continue;
+            {
+                let prev = self.in_resize.replace(true);
+                struct Reset<'a>(&'a std::cell::Cell<bool>, bool);
+                impl Drop for Reset<'_> {
+                    fn drop(&mut self) {
+                        self.0.set(self.1);
+                    }
                 }
-                match self.runner.dispatch(view, Event::Resize(rect)) {
-                    Ok(receipt) => receipts.push(Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }),
-                    Err(e) => {
-                        error.get_or_insert(format!("{e:?}"));
+                let _guard = Reset(&self.in_resize, prev);
+                for (view, rect, _) in due {
+                    if !self.runner.resize_delivered(view, rect) {
+                        continue;
+                    }
+                    match self.runner.dispatch(view, Event::Resize(rect)) {
+                        Ok(receipt) => receipts.push(Timed {
+                            at_ms: self.now_ms,
+                            receipt,
+                        }),
+                        Err(e) => {
+                            error.get_or_insert(format!("{e:?}"));
+                        }
                     }
                 }
             }

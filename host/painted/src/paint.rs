@@ -62,7 +62,7 @@ mod visibility;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
 mod ground;
-pub(crate) use visibility::{accent_of, accent_scope, paints};
+pub(crate) use visibility::{accent_of, accent_scope, paints, tree_accent_scope};
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -77,7 +77,7 @@ pub use native::NativeKind;
 mod bleed;
 mod order;
 mod placed;
-mod presented;
+pub(crate) mod presented;
 mod shared;
 pub use shared::{SharedElement, SharedState};
 mod prose;
@@ -95,7 +95,7 @@ pub(crate) use svg::{paint_symbol, svg_text_cell_bounds, svg_text_hit};
 mod motion;
 pub(crate) mod symbol_effect;
 mod text_clip;
-mod text_decoration;
+pub(crate) mod text_decoration;
 mod text_shadow;
 mod text_stroke;
 mod tint;
@@ -242,7 +242,8 @@ pub struct PaintedBox {
     pub(crate) editing_fit: Option<Box<grid::EditingFitX>>,
     /// The clip, `None` when unclipped.
     pub clip: Option<Rect4>,
-    /// The scroll offset for a scroll container.
+    /// For a scroll container, the offset its content is painted at: a claimed scroller's claim's displacement of
+    /// its CSS offset (`ScrollClaim::displacement`), else that offset.
     pub scroll: Option<(f32, f32)>,
     /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
     pub(crate) claim: Option<Box<crate::safe_area::ScrollClaim>>,
@@ -592,9 +593,13 @@ impl Painter {
 
     /// Paint exactly the registered selected branch. An accepted publication
     /// requires its native snapshot; live candidate text is never a fallback.
+    /// `offsets` are the scrollers' CSS offsets; `scene.scroll` holds each
+    /// claimed one displaced by its live claim (LLP 1123 D14), and a retained
+    /// picture paints at the claim it was captured with.
     pub(crate) fn paint_region(
         &mut self,
         scene: &Scene<'_>,
+        offsets: &BTreeMap<ViewId, (f32, f32)>,
         viewport: (f32, f32),
         region: &crate::content_region::ContentRegionState,
         collection_limits: &BTreeMap<ViewId, f32>,
@@ -630,6 +635,7 @@ impl Painter {
                     region::Picture::capture(
                         self,
                         scene,
+                        offsets,
                         region,
                         publication,
                         collection_limits,
@@ -647,6 +653,7 @@ impl Painter {
                 let replay = region::Replay::prepare(
                     &picture,
                     scene,
+                    offsets,
                     receipt.origin,
                     region.binding().content,
                     viewport,
@@ -1099,7 +1106,7 @@ impl Painter {
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
             .field_sheet(node, self.dark)
             .presented(&shown.colors)
-            .states(node, shown, self.dark)
+            .states_in(walk, node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
         if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
             paint.background = color;
@@ -1158,7 +1165,7 @@ impl Painter {
                 feedback,
             );
             let focused = walk.scene.focus == Some(node.id);
-            self.pressable(node, &surface.outer, focused, ts);
+            self.pressable(walk.scene.kernel, node, &surface.outer, focused, shown, ts);
         }
         let (outer, content) = (geometry.outer, geometry.content);
         // Clipped by this box when its overflow is not visible: its children,
@@ -1191,21 +1198,15 @@ impl Painter {
             NodeType::Text => {
                 let origin = grid::paint_origin((node.frame.x, node.frame.y), child_offset);
                 walk.boxes[owner].text_origin = Some(origin);
-                if let Some(clip) = &clip {
-                    self.backend.push_clip(clip, ts);
-                }
-                let clips = (clip.as_ref(), clip_rect);
                 let placement = fragments::TextPlacement {
                     rect,
                     origin,
                     scroll: (sx as f32, sy as f32),
                     transform: ts,
                 };
+                let clips = (clip.as_ref(), clip_rect);
                 let baseline = self.text_node(walk, node, &paint, &geometry, placement, clips);
                 walk.boxes[owner].baseline = baseline;
-                if clip.is_some() {
-                    self.backend.pop_clip();
-                }
             }
             NodeType::NativeView if !paints_self => self.held_module(walk.scene.kernel, node),
             // The rest is this element's own paint (its picture, field, or control).

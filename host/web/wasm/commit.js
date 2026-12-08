@@ -213,7 +213,8 @@ function apply(batch) {
             surface.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1";
             el.append(surface);
           }
-          applyProps(el, op.props, [], !!adopted);
+          const clear = adopted && op.tag === "a" ? ["target", "rel"].filter((k) => !(k in op.props) && el.hasAttribute(k)) : [];
+          applyProps(el, op.props, clear, !!adopted);
           const css = op.css + (el.hasAttribute("data-action") ? ";touch-action:none" : "");
           // An adopted element may hold the glue's owned declarations already, which the write carries (inputs.js)
           if ((el.getAttribute("style") ?? "") !== css) {
@@ -973,7 +974,9 @@ function runCommand(op, openingOffsets) {
       });
     }
   } else if (op.name === "requestFullscreen" && !op.args?.length) {
-    log("requestFullscreen refused: not built on this host yet");
+    const root = globalThis.document?.documentElement;
+    if (!root?.requestFullscreen) log("requestFullscreen refused: fullscreen API is unavailable");
+    else if (document.fullscreenElement !== root) try { root.requestFullscreen()?.catch?.((e) => log(`requestFullscreen refused: ${e?.name ?? e}`)); } catch (e) { log(`requestFullscreen refused: ${e?.name ?? e}`); }
   } else if (op.name === "requestFullscreen") {
     const el = [...views.values()].find((el) => el.id === op.args?.[0] && el.exactMedia);
     if (!el) {

@@ -269,6 +269,28 @@ void *exact_calc_create(const uint8_t *text, size_t len, const double *values, s
 double exact_calc_resolve(const void *context, double basis);
 void exact_calc_destroy(void *context);
 
+/* A press edge's track for one property (LLP 1061 D7 "Timing" item 1), independent of runtime: pure calls
+ * the presenter makes at a touch, which never wait on the runtime's owner. `property` indexes background-color,
+ * color, opacity, translate, scale; `transition` is the item the node's `press_timing` carries for it (`count`
+ * numbers). The track moves toward progress `to` (1 pressed, 0 at rest) from `now` seconds on the host's clock:
+ * from where `previous`, the track it interrupts, is then (reversed as CSS Transitions 1 §3.1 says, a spring
+ * keeping its velocity), else from `shown`. `distance` is how far one unit of progress moves the property, which
+ * a spring settles against. Returns the track, which the next edge passes as `previous`, or NULL when nothing
+ * moves and it lands at once at `to`; exact_press_track_free consumes it once (NULL is allowed). */
+typedef struct ExactPressTrack {
+    double delay;       /* seconds from `now` until it starts moving (negative: partway) */
+    double duration;    /* seconds from there to its end */
+    double from, to;    /* its progress where its cubic begins (what shows through a delay), and at its end */
+    double bezier[4];   /* its curve from `from` to `to` (x1, y1, x2, y2) when `keyframes` is 0 */
+    uint32_t keyframes; /* else how many keyframes exact_press_track_keyframes writes: seconds from `now`,
+                         * ascending from 0 to the end, and the progress there, played straight between; two
+                         * at one time are a jump to the later */
+} ExactPressTrack;
+void *exact_press_track(uint32_t property, const double *transition, size_t count, const void *previous,
+                        double shown, double to, double now, double distance, ExactPressTrack *out);
+void exact_press_track_keyframes(const void *track, double *times, double *values, size_t count);
+void exact_press_track_free(void *track);
+
 /* LLP 1043.000 D5-D7. Same-thread TextShape lifetime, independent of runtime.
  * Non-null buffers must be aligned and valid for their stated counts. */
 typedef struct ExactFlowPair { float x, y; } ExactFlowPair;
@@ -424,6 +446,14 @@ typedef struct ExactFontCatalog {
 } ExactFontCatalog;
 
 typedef void (*ExactFontsFn)(void *ctx, const ExactFontCatalog *catalog);
+
+/* A declared face whose file is WOFF2, decoded to the font it compresses
+ * (LLP 1019 D5). Calls `answer` once, with `ctx`, before returning: with the
+ * font, returning 1, or with why the bytes are not a WOFF2 font this decodes,
+ * as UTF-8, returning 0. The bytes live only for that call. A null `bytes`
+ * or `answer` returns 0 and calls nothing. */
+typedef void (*ExactFontAnswerFn)(void *ctx, const uint8_t *bytes, size_t len);
+uint8_t exact_font_sfnt(const uint8_t *bytes, size_t len, void *ctx, ExactFontAnswerFn answer);
 
 /* A request's reply is queued (LLP 1016 D2): called on the executor's
  * thread, carrying only ctx; the host hops to the runtime's thread and calls
@@ -1063,12 +1093,17 @@ uint32_t exact_screen(ExactRuntime rt, float width, float height);
  * exact_segments set, then, with 32, the software keyboard's overlap with the
  * viewport (exactViewport().keyboardHeight), then, with 128, the window's
  * aspect-fit guide for the first root (LLP 1123 D16), its x, y, width and
- * height in the view's points, a zero size clearing it, then, with 64, block,
+ * height in the view's points, a zero size clearing it, then, with 256 (never
+ * with 64 or 128), a preferences word whose display mode and full screen
+ * commit with the size, without a resize where no size is given or it is the
+ * viewport's, or, "refused", not at all (LLP 1039 D7), then, with 64, block,
  * placement and owner update records as exact_host_covers kinds 4, 5, 6,
  * 7, 13 and 21, each update checked and applied as exact_host_covers does.
  * The call is exact_screen, exact_insets, exact_regions, exact_resize and a
- * keyboard's segment extents in one batch under one layout. Rects off the grid, or not finite, are refused and change
- * nothing. */
+ * keyboard's segment extents in one batch under one layout. A call the runtime
+ * refuses, such as one with rects off the grid or not finite, is "refused" and
+ * changes nothing, except that the blocks (64) or the aspect-fit guide (128)
+ * it had applied stay. */
 uint32_t exact_view(ExactRuntime rt, size_t len);
 /* @ref LLP 1078 D4: the device's posture (0 continuous, 1 folded) and the
  * viewport segments a fold makes — cols × rows rects, row-major, each

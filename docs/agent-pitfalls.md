@@ -992,7 +992,7 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **A `dialog` with a literal `id` in a shared component or under a `for` fails the build (`lower-duplicate-id`).**
   Cause: tab stacks stay mounted, and a `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021).
   After component expansion, two `dialog` elements with the same literal `id` not on exclusive arms of one `if` or `match`, or a single literal-`id` `dialog` under a `for` (including a tab's stack `for e in t.stack`), can be mounted twice at once and are refused.
-  Fix: give each dialog its own `id` — pass `id: string` as a prop to a shared component, or under a `for` build it from the row's key such as ``id=`edit-${e.id}` `` and pass that string to `showModal`, `close` and `commandfor` — or move an app-wide `dialog` out of the repetition. Computed `id`s are never refused. (LLP 1021, #3364.)
+  Fix: give each dialog its own `id` — pass `id: string` as a prop to a shared component, or under a `for` build it from the row's key such as ``id=`edit-${e.id}` `` and pass that string to `showModal`, `close` and `commandfor` — or move an app-wide `dialog` out of the repetition. Computed `id`s are never refused; where two mounted elements end up with one, every host takes the first in tree order, as `document.getElementById` does, and an action's command journals the `id`. (LLP 1021, #3364.)
 
 ## Porting a React Native app
 
@@ -1770,6 +1770,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (Authoring bench, LLP 1087, t2-todo on iOS: about 20 minutes, 2026-10-05.)
 
 ## Driving and testing
+
+- **A screen works under `clock data` but, on a device, reads one resource's
+  placeholder after another has answered.** Sources answer in no fixed order,
+  and a test that waits for all of them never sees the moment between. A view
+  that made a list from `window` once `live.active` was true made it from
+  `window`'s `else empty()` (an `estimated-item-height` of 0) when `live`
+  answered first, and the runner refused it. Reach that state with `hold source
+  feedWindow` leading the test: `window` stays pending in its placeholder while
+  `liveRow` answers, and `release source feedWindow` publishes the kept result
+  (native hosts; [grammar](contract-grammar.md#authored-tests)). (expo/exact#3073.)
 
 - **`bun test` fails on an `@exact/*` import with `Export named '…' not found in module '…/exact.json'`.**
   Capability packages export `./exact.json` from `package.json`, and Exact's build generates their
@@ -2936,11 +2946,13 @@ once, then reports it again only after its valid bindings disappear and return. 
   so manual `top`/`left` coordinates on the menu box are overridden or drift. Anchor
   the menu via `popovertarget` on its trigger button instead of explicit offsets.
 
-- **A `:hover` rule can override `:checked` or active button styling.** When a `:hover`
-  background or color shares specificity with (or follows) a selected/checked state, it
-  paints over the active state while the pointer stays on the control. Narrow hover
-  selectors with `:not(:checked)` or `:not([aria-pressed="true"])`, or omit custom
-  hover paint on platform controls.
+- **A `:hover` look paints over `:checked` while the pointer stays on the control.**
+  Because `:hover` composes over the base (which `:checked` folds into) and Contract
+  refuses compound or negated state parts such as `:hover:not(:checked)` (LLP 1121 D8),
+  express "hover unless selected" by choosing between two elements or a face child with
+  `if`/`else` (a conditional `class=` refuses arms whose `:hover` or `:focus-visible`
+  looks differ, `lower-state-class`, while working for base, `:checked`, `:disabled`,
+  or `:active` rows); omit custom hover paint on platform controls.
 
 - **Same-origin absolute `href` links open outside the router unless `target="_self"` is set.**
   A `link` with an `http(s)://` URL opens externally by default even on the same origin.

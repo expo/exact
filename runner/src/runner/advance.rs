@@ -736,6 +736,8 @@ impl<D: DataSource> Runner<D> {
                 a.needs_apply = self.focus_yield(mark);
                 a.receipts
                     .extend(woke.into_iter().map(|receipt| Timed { at_ms, receipt }));
+                // The wakes and calls read a live clock again: report where they left it.
+                a.now_ms = self.now_ms;
                 a.error = error;
             }
             return a;
@@ -749,6 +751,7 @@ impl<D: DataSource> Runner<D> {
         let (expired, error) = self.expire_wake();
         a.receipts
             .extend(expired.into_iter().map(|receipt| Timed { at_ms, receipt }));
+        a.now_ms = self.now_ms;
         if error.is_some() {
             a.error = error;
             return a;
@@ -804,9 +807,27 @@ impl<D: DataSource> Runner<D> {
         if before.is_some() && before != self.trace_configuration() {
             self.clock.untraced_change = true;
         }
+        // The settlement a refused commit's kept writes owe their readers,
+        // before anything else: a browser commits after a write it makes
+        // outside every commit (`module_work.rs`).
+        let ticket = self.next_ticket;
+        match self.ask_owed_readers() {
+            Some(Ok(receipt)) => {
+                receipts.push(Timed {
+                    at_ms: self.now_ms,
+                    receipt,
+                });
+                if until_request && self.next_ticket != ticket {
+                    landed = self.now_ms;
+                    stopped_on_request = true;
+                }
+            }
+            Some(Err(e)) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
+            None => {}
+        }
         let mut work_spent = None;
         let mark = self.focus_yield_mark();
-        loop {
+        while !stopped_on_request {
             if self.focus_yield(mark) {
                 return Advanced::yielded(receipts, self.now_ms, false);
             }

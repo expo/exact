@@ -322,7 +322,8 @@ struct PendingReq {
     effects: bool,
     /// A held HTTP write may reach its server after handoff even if let go.
     held_http_write: bool,
-    /// An earlier round may have changed its server; the answer cannot be replayed.
+    /// An earlier round may have changed its server, or left a store write
+    /// standing (`reply.rs`): the answer cannot be replayed.
     replay_unsafe: bool,
     /// The sequence when its answer was first asked; its later rounds keep
     /// it. Only an answer asked after a write landed retires that write.
@@ -343,6 +344,10 @@ struct PendingReq {
     reask_at: Option<f64>,
     /// Never sent: the result kept while its source is held (`advance/kept.rs`).
     kept: Option<advance::kept::Kept>,
+    /// A driver fault failed this request or an earlier turn of its ask
+    /// (`Runner::fault_failed`): a failure the ask ends with under a hold
+    /// is then the test's (LLP 1103 D5a).
+    faulted: bool,
     /// The launch's own ask (its target was in `Runner::launch` when asked),
     /// and what its replies ask for next: a wait for it, at the ask or after
     /// its reply's turn over its budget, asks again as the launch's. A refresh

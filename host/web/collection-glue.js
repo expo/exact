@@ -332,6 +332,18 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     s.exact = !smooth && at >= 0 && at <= max && Math.abs(at - read) < 1 ? { at, read } : null;
     echo(s);
   }
+  // A correction or jump clamped to the end of a DOM extent shorter than `snapshot.totalExtent`
+  // (newly mounted rows that laid out shorter than their estimate) keeps the unclamped position
+  // for the next report so measuring those rows does not subtract the shrink twice.
+  function noteClamp(s, g, target, at) {
+    if (!(target > at)) return;
+    const A = AXES[s.axis], max = refreshMaxOffset(s);
+    if (!(target > max) || Math.abs(at - max) > 1) return;
+    const expected = s.snapshot.totalExtent;
+    const shortfall = Number.isFinite(expected) ? Math.max(0, expected + g.padding[0] + g.padding[1] - s.el[A.scrollSize]) : 0;
+    const from = Math.min(target, max + shortfall);
+    if (from > max) { s.clamp = { from, at }; s.clampAt = at; }
+  }
   // A smooth correction (LLP 1070.000 §6.2) is the browser's smooth scroll
   // to `s.animating`. While it runs the sequence stays, nothing is sampled
   // as travel, and reports say where it is headed (`s.owed ?? s.animating`).
@@ -510,7 +522,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         s.perRow = Math.max(cost, (s.perRow ?? cost) * 0.75 + cost * 0.25); s.lastRows = created;
       }
       // An anchor correction in the reply already moved the port there.
-      if (jump != null) { s.jump = null; if (s.offset === at) move(s, jump); }
+      if (jump != null) { s.jump = null; if (s.offset === at) { move(s, jump); noteClamp(s, g, jump, s.offset); } }
       if (accepted) {
         s.actOrigin = null;
         s.viewOffset = viewOffset;
@@ -528,7 +540,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     const name = AXES[s.axis].offset, was = s.port[name];
     clearRelative(s.activity);
     s.actOrigin = null;
-    s.port[name] = at; s.offset = s.port[name]; s.travel = null; s.exact = null;
+    s.port[name] = at; s.offset = s.port[name]; s.travel = null; s.exact = null; s.clamp = s.clampAt = null;
     if (s.offset !== was) s.owesScroll = s.positionEventPending = s.activity.ownEnd = true;
     echo(s);
   }
@@ -808,12 +820,14 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
               const base = s.exact && s.exact.read === read ? s.exact.at : read;
               const was = s.clamp?.at === read ? s.clamp.from : base;
               s.clamp = s.clampAt = null;
-              const before = read;
-              place(s, was + correction.offset - done, false);
-              s.offset = port[name]; // consume the programmatic scroll echo
+              const before = read, target = was + correction.offset - done;
+              place(s, target, false);
+              const at = port[name];
+              s.offset = at; // consume the programmatic scroll echo
+              noteClamp(s, g, target, at);
               // Not the reader's travel: its velocity reads on from here (by what the browser moved,
               // never a residual `s.exact` carries).
-              if (s.travel) s.travel.at += port[name] - before;
+              if (s.travel) s.travel.at += at - before;
             }
           }
         } else
@@ -834,12 +848,15 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
             s.corrected = snapshot.revision;
             // Relative conversion also handles a list below siblings in its port.
             const to = port[name] + correction.offset - g.raw;
+            s.clamp = s.clampAt = null;
             // Smooth where the browser says where it lands (`scrollend`); without it, at once
             if (correction.smooth === true && !agent && 'onscrollend' in port) animate(s, to);
             else {
               stopAnimation(s);
               place(s, to, false);
-              s.offset = port[name]; // consume the programmatic scroll echo
+              const at = port[name];
+              s.offset = at; // consume the programmatic scroll echo
+              noteClamp(s, g, to, at);
             }
             s.travel = null; // a correction is not the reader's travel (LLP 1070.000 §2.5)
           }
@@ -893,6 +910,17 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         const css = getComputedStyle(s.el);
         if (s.snapshot.fixed?.length || number(css[A.padStart]) !== f.padding[0] || number(css[A.padEnd]) !== f.padding[1]) enqueue(s, true);
       }
+    },
+    // Lists that kept the extent their update gave up through the tree update (the JS target's list.js `hold`), which
+    // let it go (`release`) before anything else reads layout: each port is read with it, where a move is the
+    // reader's as at every read, and without it, where a move back to the end is the browser's clamp to the shorter
+    // list. Recorded as one (`scrollChanged`'s `s.clamp`), a correction lands from where the port was though a later
+    // write in the commit lengthens the list again, and an absolute one keeps its sequence.
+    releasing(views, release) {
+      const held = views.map(view => states.get(view)).filter(s => s?.el.isConnected);
+      for (const s of held) readScroll(s);
+      release();
+      for (const s of held) readScroll(s);
     },
     // An authored offset on a collection (glue.js): on the list's own axis
     // (`scrollTop` for y, `scrollLeft` for x) its rows are built at the

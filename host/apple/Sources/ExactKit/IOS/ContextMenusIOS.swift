@@ -150,7 +150,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     private func live(_ node: NodeView) -> Bool { presenter?.views[node.id] === node }
     private func popover(named name: String) -> NodeView? {
-        presenter?.carrying("popover").first { $0.props["id"] == name }
+        presenter?.element(named: name).flatMap { $0.props["popover"] != nil ? $0 : nil }
     }
     private func ours(_ view: UIView) -> [UIContextMenuInteraction] {
         view.interactions.compactMap { $0 as? UIContextMenuInteraction }.filter { $0.delegate === self }
@@ -559,7 +559,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         guard rows.count <= 1 else { log("context menu \(owner.name) refused a preview: \(rows.count) contextPreview rows; at most one"); return nil }
         guard let row = rows.first, !row.isHidden, !row.cssVisibilityHidden, row.bounds.width > 0, row.bounds.height > 0
         else { return owner.rowPicture.map(Self.preview(showing:)) }
-        let controller = PreviewController()
+        let controller = PreviewController(presenter: presenter)
         owner.homePopover = pop
         owner.container = pop.container; owner.inPopover = true
         owner.index = pop.container.subviews.firstIndex(of: row) ?? 0
