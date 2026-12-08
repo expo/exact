@@ -13,8 +13,10 @@
 
 use crate::runner::DataError;
 
+mod facts;
 mod presence;
 mod socket;
+pub use facts::CallFacts;
 pub use socket::{Socket, SocketCall};
 
 /// Durable client state as the runner holds it (LLP 1018 D1): the host's
@@ -914,8 +916,9 @@ impl Store {
         self.web_callback.as_deref()
     }
 
-    /// Take the delivery's `web_callback` (at boot, and when the host sets delivery).
-    pub(crate) fn set_web_callback(&mut self, page: Option<String>) {
+    /// Take the delivery's `web_callback` (at boot, when the host sets
+    /// delivery, and in a logic module's mirror).
+    pub fn set_web_callback(&mut self, page: Option<String>) {
         self.web_callback = page;
     }
 

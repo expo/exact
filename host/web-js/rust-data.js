@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 15,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 16,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,7 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 15, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+const ABI = 16, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
 // The page's call ids (LLP 1029.000 §3), outside every module instance, so a replacement never sees one twice.
 let lastCall = 0n;
 const newCall = () => {
@@ -361,6 +361,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       w.u8(target?.[0] ?? 0);
       if (target) { w.u32(target[1]); if (target[0] === 3) w.u64(target[2]); }
       if (callId == null) w.u8(0); else { w.u8(1); w.u64(callId); }
+      w.u8(0); // no moved web callback: a Rust source on the web names no callback (data/src/auth.rs)
       const names = globalThis.__exactRender ? [] : rustGrantSet.entries.filter(([, , grant]) => grant?.[0] === 'secret-keep').map(([, , grant]) => grant[1]);
       w.u32(names.length); for (const name of names) w.str(name);
       const pairs = globalThis.__exactRender ? [] : [...store.map].filter(([k]) => admitsSecret(rustGrantSet, k));
