@@ -84,6 +84,8 @@ extension NavigationHost {
         let accessibilityViewIsModal: Bool
         let shouldGroupAccessibilityChildren: Bool
         let accessibilityRespondsToUserInteraction: Bool
+        let accessibilityNavigationStyle: UIAccessibilityNavigationStyle
+        let accessibilityContainerType: UIAccessibilityContainerType
         let accessibilityUserInputLabels: [String]?
         let accessibilityAttributedUserInputLabels: [NSAttributedString]?
         let accessibilityCustomActions: [UIAccessibilityCustomAction]?
@@ -94,6 +96,9 @@ extension NavigationHost {
         let preferredPlacement: UITab.Placement
         let userInfo: Any?
         #if os(iOS)
+        let accessibilityDirectTouchOptions: UIAccessibility.DirectTouchOptions
+        let accessibilityDragSourceDescriptors: [UIAccessibilityLocationDescriptor]?
+        let accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]?
         let isSpringLoaded: Bool
         let automaticallyActivatesSearch: Bool?
         #endif
@@ -121,6 +126,8 @@ extension NavigationHost {
             accessibilityViewIsModal = tab.accessibilityViewIsModal
             shouldGroupAccessibilityChildren = tab.shouldGroupAccessibilityChildren
             accessibilityRespondsToUserInteraction = tab.accessibilityRespondsToUserInteraction
+            accessibilityNavigationStyle = tab.accessibilityNavigationStyle
+            accessibilityContainerType = tab.accessibilityContainerType
             accessibilityUserInputLabels = tab.accessibilityUserInputLabels
             accessibilityAttributedUserInputLabels = tab.accessibilityAttributedUserInputLabels
             accessibilityCustomActions = tab.accessibilityCustomActions
@@ -131,6 +138,9 @@ extension NavigationHost {
             preferredPlacement = tab.preferredPlacement
             userInfo = tab.userInfo
             #if os(iOS)
+            accessibilityDirectTouchOptions = tab.accessibilityDirectTouchOptions
+            accessibilityDragSourceDescriptors = tab.accessibilityDragSourceDescriptors
+            accessibilityDropPointDescriptors = tab.accessibilityDropPointDescriptors
             isSpringLoaded = tab.isSpringLoaded
             if #available(iOS 26.0, *), let search = tab as? UISearchTab {
                 automaticallyActivatesSearch = search.automaticallyActivatesSearch
@@ -161,6 +171,8 @@ extension NavigationHost {
             tab.accessibilityViewIsModal = accessibilityViewIsModal
             tab.shouldGroupAccessibilityChildren = shouldGroupAccessibilityChildren
             tab.accessibilityRespondsToUserInteraction = accessibilityRespondsToUserInteraction
+            tab.accessibilityNavigationStyle = accessibilityNavigationStyle
+            tab.accessibilityContainerType = accessibilityContainerType
             if let attributed = accessibilityAttributedUserInputLabels { tab.accessibilityAttributedUserInputLabels = attributed }
             else { tab.accessibilityUserInputLabels = accessibilityUserInputLabels }
             tab.accessibilityCustomActions = accessibilityCustomActions
@@ -171,6 +183,9 @@ extension NavigationHost {
             tab.preferredPlacement = preferredPlacement
             tab.userInfo = userInfo
             #if os(iOS)
+            tab.accessibilityDirectTouchOptions = accessibilityDirectTouchOptions
+            tab.accessibilityDragSourceDescriptors = accessibilityDragSourceDescriptors
+            tab.accessibilityDropPointDescriptors = accessibilityDropPointDescriptors
             tab.isSpringLoaded = isSpringLoaded
             if #available(iOS 26.0, *), let search = tab as? UISearchTab, let activates = automaticallyActivatesSearch {
                 search.automaticallyActivatesSearch = activates

@@ -939,6 +939,7 @@ extension NavigationHost {
         var owned: UIViewController?
         let explicitlyResignedResponder = Self.observeExplicitResign(
             of: snapshot.builtState == nil ? snapshot.firstResponder : nil,
+            selected: snapshot.selected,
             in: retiring as? TabController
         ) {
             autoreleasepool {

@@ -140,9 +140,7 @@ extension NavigationHost {
                             release(nav)
                         } else if let columns = tabSplits[panel.id], columns.controller === stack {
                             tabSplits.removeValue(forKey: panel.id)
-                            columns.empty.releasePlaceholder()
-                            release(columns.list)
-                            release(columns.detail)
+                            releaseSplitColumns(columns)
                         } else {
                             (stack as? PlainTab)?.show(nil)
                         }

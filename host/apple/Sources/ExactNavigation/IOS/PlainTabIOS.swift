@@ -182,9 +182,7 @@ extension NavigationHost {
             let rule = splitRule(routes.first) ?? nil
             let columns = makeSplit(first: routes, rule: rule ?? requested)
             guard tabHandoff.generation == gen else {
-                columns.empty.releasePlaceholder()
-                release(columns.list)
-                release(columns.detail)
+                releaseSplitColumns(columns)
                 return columns.controller
             }
             tabSplits[panel] = columns
@@ -206,9 +204,10 @@ extension NavigationHost {
             }
             startSplit(columns, first: routes, forTab: true)
             guard tabHandoff.generation == gen else {
-                columns.empty.releasePlaceholder()
-                release(columns.list)
-                release(columns.detail)
+                if tabSplits[panel] === columns { tabSplits.removeValue(forKey: panel) }
+                if split === columns { split = nil }
+                if primaryNavigation === columns.list || primaryNavigation === columns.detail { primaryNavigation = nil }
+                releaseSplitColumns(columns)
                 return owner
             }
             return owner

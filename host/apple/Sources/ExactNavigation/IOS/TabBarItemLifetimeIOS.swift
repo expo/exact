@@ -23,13 +23,15 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     var bar: UITabBar
     private var observations: [NSKeyValueObservation] = []
     private var isReclaiming = false
-    private var pendingPostBars: [WeakTabBarBox] = []
+    private var pendingPostStandalone: [WeakTabBarBox] = []
+    private var pendingPostControllers: [WeakTabBarBox] = []
+    private var watchEpoch: UInt64 = 0
     private var missedScansThisTurn = 0
     private var missedTurns = 0
     private var turnResetScheduled = false
     private var deferredRetryNeeded = false
-    private static let maxSyncScansPerTurn = 4
-    private static let maxMissedTurns = 2
+    private static let maxSyncScansPerTurn = 1
+    private static let maxFullScanTurns = 2
 
     var isWatching: Bool { !observations.isEmpty }
 
@@ -38,11 +40,14 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     deinit { invalidate() }
 
     func invalidate() {
+        watchEpoch &+= 1
         for obs in observations { obs.invalidate() }
         observations = []
-        pendingPostBars = []
+        pendingPostStandalone = []
+        pendingPostControllers = []
         missedScansThisTurn = 0
         missedTurns = 0
+        turnResetScheduled = false
         deferredRetryNeeded = false
     }
 
@@ -50,38 +55,31 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     func watchForDeferredStandaloneBar(on item: UITabBarItem) {
         invalidate()
         let onPrior: @Sendable () -> Void = { [weak self, weak item] in
-            guard let self, let item else { return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self.prepareBeforeWrite(item) }
-            } else {
-                DispatchQueue.main.async { [weak self, weak item] in
-                    guard let self, let item else { return }
-                    MainActor.assumeIsolated { self.prepareBeforeWrite(item) }
-                }
-            }
+            guard let self, let item, Thread.isMainThread else { return }
+            MainActor.assumeIsolated { self.prepareBeforeWrite(item) }
         }
         let onPost: @Sendable () -> Void = { [weak self, weak item] in
-            guard let self, let item else { return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self.finishAfterWrite(item) }
-            } else {
-                DispatchQueue.main.async { [weak self, weak item] in
-                    guard let self, let item else { return }
-                    MainActor.assumeIsolated { self.finishAfterWrite(item) }
-                }
-            }
+            guard let self, let item, Thread.isMainThread else { return }
+            MainActor.assumeIsolated { self.finishAfterWrite(item) }
         }
         let handle: @Sendable (Bool) -> Void = { isPrior in
             if isPrior { onPrior() } else { onPost() }
         }
-        observations = [
+        var obs: [NSKeyValueObservation] = [
             item.observe(\.title, options: [.prior]) { _, change in handle(change.isPrior) },
             item.observe(\.badgeValue, options: [.prior]) { _, change in handle(change.isPrior) },
             item.observe(\.image, options: [.prior]) { _, change in handle(change.isPrior) },
             item.observe(\.selectedImage, options: [.prior]) { _, change in handle(change.isPrior) },
             item.observe(\.isEnabled, options: [.prior]) { _, change in handle(change.isPrior) },
             item.observe(\.badgeColor, options: [.prior]) { _, change in handle(change.isPrior) },
+            item.observe(\.titlePositionAdjustment, options: [.prior]) { _, change in handle(change.isPrior) },
+            item.observe(\.imageInsets, options: [.prior]) { _, change in handle(change.isPrior) },
+            item.observe(\.standardAppearance, options: [.prior]) { _, change in handle(change.isPrior) },
         ]
+        #if os(iOS)
+        obs.append(item.observe(\.scrollEdgeAppearance, options: [.prior]) { _, change in handle(change.isPrior) })
+        #endif
+        observations = obs
     }
 
     @MainActor
@@ -90,12 +88,10 @@ private final class RetiredTabBarBox: @unchecked Sendable {
         bar.layoutIfNeeded()
         bar.selectedItem = nil
         bar.setItems(nil, animated: false)
-        bar.setNeedsLayout()
-        bar.layoutIfNeeded()
     }
 
     @MainActor
-    private func findLiveBars(containing item: UITabBarItem) -> (controller: [UITabBar], standalone: [UITabBar]) {
+    private func findLiveBars(containing item: UITabBarItem, shallowOnly: Bool) -> (controller: [UITabBar], standalone: [UITabBar]) {
         var controller: [UITabBar] = []
         var hidden: [UITabBar] = []
         var visible: [UITabBar] = []
@@ -111,13 +107,43 @@ private final class RetiredTabBarBox: @unchecked Sendable {
                 hidden.append(candidate)
             }
         }
+        func scanLayersShallow(_ root: CALayer) {
+            guard let firstLevel = root.sublayers else { return }
+            let descend = firstLevel.count <= 16
+            for layer in firstLevel {
+                if let candidate = layer.delegate as? UITabBar { visit(candidate) }
+                if descend, let secondLevel = layer.sublayers, secondLevel.count <= 8 {
+                    for nested in secondLevel {
+                        if let candidate = nested.delegate as? UITabBar { visit(candidate) }
+                    }
+                }
+            }
+        }
+        func scanLayersFull(_ root: CALayer) {
+            var stack: [CALayer] = [root]
+            while let layer = stack.popLast() {
+                if let candidate = layer.delegate as? UITabBar { visit(candidate) }
+                if let children = layer.sublayers, !children.isEmpty {
+                    stack += children
+                }
+            }
+        }
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
-                var views: [UIView] = [window]
-                while let view = views.popLast() {
-                    if let candidate = view as? UITabBar { visit(candidate) }
-                    views += view.subviews
+                if shallowOnly {
+                    scanLayersShallow(window.layer)
+                    var controllers: [UIViewController] = window.rootViewController.map { [$0] } ?? []
+                    var seenVCs = Set<ObjectIdentifier>()
+                    while let vc = controllers.popLast() {
+                        guard seenVCs.insert(ObjectIdentifier(vc)).inserted else { continue }
+                        if let tbc = vc as? UITabBarController { visit(tbc.tabBar) }
+                        if let view = vc.viewIfLoaded { scanLayersShallow(view.layer) }
+                        if let presented = vc.presentedViewController { controllers.append(presented) }
+                        controllers += vc.children
+                    }
+                } else {
+                    scanLayersFull(window.layer)
                 }
             }
         }
@@ -162,85 +188,135 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     }
 
     @MainActor
+    func rebindAnchorAndLimitToShallow(_ item: UITabBarItem) {
+        guard !isReclaiming, !observations.isEmpty else { return }
+        isReclaiming = true
+        rebindAnchor(item)
+        isReclaiming = false
+        missedTurns = Self.maxFullScanTurns
+        deferredRetryNeeded = false
+    }
+
+    @MainActor
+    private func reclaimControllerBars(_ found: [UITabBar], for item: UITabBarItem) {
+        for cb in found {
+            guard let tbc = cb.delegate as? UITabBarController, tbc.tabBar === cb else { continue }
+            var hasModernTabs = false
+            var candidates: [UIViewController] = tbc.viewControllers ?? []
+            if #available(iOS 18.0, tvOS 18.0, *), !tbc.tabs.isEmpty {
+                hasModernTabs = true
+                func collect(_ tabs: [UITab]) {
+                    for tab in tabs {
+                        if let vc = tab.viewController { candidates.append(vc) }
+                        if let group = tab as? UITabGroup { collect(group.children) }
+                    }
+                }
+                collect(tbc.tabs)
+            }
+            let barItemIDs = Set((cb.items ?? []).map(ObjectIdentifier.init))
+            if barItemIDs.contains(ObjectIdentifier(item)) {
+                var seen = Set<ObjectIdentifier>()
+                let matching = candidates.filter {
+                    $0.tabBarItem === item && seen.insert(ObjectIdentifier($0)).inserted
+                }
+                if !matching.isEmpty {
+                    NavigationHost.reclaimTabBarItems(matching, in: tbc)
+                }
+                #if os(iOS)
+                if !hasModernTabs, (tbc.viewControllers?.count ?? 0) > 5,
+                   tbc.moreNavigationController.tabBarItem === item {
+                    NavigationHost.reclaimMoreTabBarItem(in: tbc)
+                }
+                #endif
+            }
+            var finalItems = cb.items ?? []
+            if !hasModernTabs {
+                NavigationHost.mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &finalItems)
+            }
+            if !finalItems.isEmpty { NavigationHost.protectTabBarItems(finalItems, bar: cb) }
+        }
+    }
+
+    @MainActor
     private func prepareBeforeWrite(_ item: UITabBarItem) {
         guard !isReclaiming, !observations.isEmpty else { return }
-        if missedScansThisTurn >= Self.maxSyncScansPerTurn {
-            deferredRetryNeeded = true
-            scheduleTurnReset(for: item)
-            return
-        }
-        let found = findLiveBars(containing: item)
-        for cb in found.controller {
-            let cbItems = cb.items ?? []
-            if !cbItems.isEmpty { NavigationHost.protectTabBarItems(cbItems, bar: cb) }
-        }
+        let useShallow = missedTurns >= Self.maxFullScanTurns || missedScansThisTurn >= Self.maxSyncScansPerTurn
+        let found = findLiveBars(containing: item, shallowOnly: useShallow)
         if !found.standalone.isEmpty {
             isReclaiming = true
             defer { isReclaiming = false }
             // Rebind onto the anchor bar before UIKit's setter runs so any freed intermediate
             // bar cannot trap; `finishAfterWrite` re-attaches and refreshes the live standalone bar.
             rebindAnchor(item)
-            pendingPostBars = found.standalone.map(WeakTabBarBox.init)
+            pendingPostStandalone = found.standalone.map(WeakTabBarBox.init)
+            pendingPostControllers = found.controller.map(WeakTabBarBox.init)
             return
         }
         if !found.controller.isEmpty {
-            invalidate()
+            isReclaiming = true
+            defer { isReclaiming = false }
+            // Rebind before UIKit's setter runs in case a scratch standalone bar touched `item`
+            // and freed while `tbc` held it; `finishAfterWrite` reclaims `item` into `tbc.tabBar`.
+            rebindAnchor(item)
+            pendingPostControllers = found.controller.map(WeakTabBarBox.init)
             return
         }
         // No live bar holds `item`: overwrite any freed standalone bar reference onto our live
-        // anchor bar before UIKit's setter executes (`swift_abortRetainUnowned` on iOS 27.2).
+        // anchor bar before UIKit's setter executes (`swift_abortRetainUnowned` on iOS 27.2),
+        // even past the full-tree scan budget.
         isReclaiming = true
         rebindAnchor(item)
         isReclaiming = false
-        missedScansThisTurn += 1
-        scheduleTurnReset(for: item)
+        if missedTurns < Self.maxFullScanTurns {
+            if missedScansThisTurn >= Self.maxSyncScansPerTurn {
+                deferredRetryNeeded = true
+            } else {
+                missedScansThisTurn += 1
+            }
+            scheduleTurnReset(for: item)
+        }
     }
 
     @MainActor
     private func finishAfterWrite(_ item: UITabBarItem) {
-        guard !isReclaiming, !pendingPostBars.isEmpty else { return }
-        let found = pendingPostBars.compactMap(\.bar)
-        pendingPostBars = []
+        guard !isReclaiming, !pendingPostStandalone.isEmpty || !pendingPostControllers.isEmpty else { return }
+        let standalone = pendingPostStandalone.compactMap(\.bar)
+        let controllers = pendingPostControllers.compactMap(\.bar)
+        pendingPostStandalone = []
+        pendingPostControllers = []
         isReclaiming = true
         defer { isReclaiming = false }
         invalidate()
-        reclaimStandaloneBars(found, for: item)
+        if !controllers.isEmpty { reclaimControllerBars(controllers, for: item) }
+        if !standalone.isEmpty { reclaimStandaloneBars(standalone, for: item) }
     }
 
     @MainActor
     private func scheduleTurnReset(for item: UITabBarItem) {
         guard !turnResetScheduled else { return }
         turnResetScheduled = true
+        let scheduledEpoch = watchEpoch
         DispatchQueue.main.async { [weak self, weak item] in
             guard let self else { return }
             MainActor.assumeIsolated {
+                guard self.watchEpoch == scheduledEpoch else { return }
                 self.turnResetScheduled = false
                 self.missedScansThisTurn = 0
                 let shouldRetry = self.deferredRetryNeeded
                 self.deferredRetryNeeded = false
                 guard !self.observations.isEmpty else { return }
                 if shouldRetry, let item {
-                    let found = self.findLiveBars(containing: item)
-                    for cb in found.controller {
-                        let cbItems = cb.items ?? []
-                        if !cbItems.isEmpty { NavigationHost.protectTabBarItems(cbItems, bar: cb) }
-                    }
-                    if !found.standalone.isEmpty {
+                    let found = self.findLiveBars(containing: item, shallowOnly: false)
+                    if !found.standalone.isEmpty || !found.controller.isEmpty {
                         self.isReclaiming = true
                         self.invalidate()
-                        self.reclaimStandaloneBars(found.standalone, for: item)
+                        if !found.controller.isEmpty { self.reclaimControllerBars(found.controller, for: item) }
+                        if !found.standalone.isEmpty { self.reclaimStandaloneBars(found.standalone, for: item) }
                         self.isReclaiming = false
-                        return
-                    }
-                    if !found.controller.isEmpty {
-                        self.invalidate()
                         return
                     }
                 }
                 self.missedTurns += 1
-                if self.missedTurns >= Self.maxMissedTurns {
-                    self.invalidate()
-                }
             }
         }
     }
@@ -337,7 +413,7 @@ private final class StandaloneTabBarLiveSync: @unchecked Sendable {
         for item in items {
             let id = ObjectIdentifier(item)
             if entries[id]?.item != nil { continue }
-            let obs: [NSKeyValueObservation] = [
+            var obs: [NSKeyValueObservation] = [
                 item.observe(\.title, options: [.old, .new]) { [weak self, weak item] _, change in
                     guard (change.oldValue ?? nil) != (change.newValue ?? nil), let item else { return }
                     self?.scheduleRefresh(for: item)
@@ -362,7 +438,25 @@ private final class StandaloneTabBarLiveSync: @unchecked Sendable {
                     guard (change.oldValue ?? nil) != (change.newValue ?? nil), let item else { return }
                     self?.scheduleRefresh(for: item)
                 },
+                item.observe(\.titlePositionAdjustment, options: [.old, .new]) { [weak self, weak item] _, change in
+                    guard change.oldValue != change.newValue, let item else { return }
+                    self?.scheduleRefresh(for: item)
+                },
+                item.observe(\.imageInsets, options: [.old, .new]) { [weak self, weak item] _, change in
+                    guard change.oldValue != change.newValue, let item else { return }
+                    self?.scheduleRefresh(for: item)
+                },
+                item.observe(\.standardAppearance, options: [.old, .new]) { [weak self, weak item] _, change in
+                    guard (change.oldValue ?? nil) != (change.newValue ?? nil), let item else { return }
+                    self?.scheduleRefresh(for: item)
+                },
             ]
+            #if os(iOS)
+            obs.append(item.observe(\.scrollEdgeAppearance, options: [.old, .new]) { [weak self, weak item] _, change in
+                guard (change.oldValue ?? nil) != (change.newValue ?? nil), let item else { return }
+                self?.scheduleRefresh(for: item)
+            })
+            #endif
             entries[id] = Entry(item: item, observations: obs)
         }
     }
@@ -445,15 +539,13 @@ extension NavigationHost {
     }
 
     static func attachStandaloneLiveSync(for items: [UITabBarItem], to bar: UITabBar) {
-        guard !(bar.delegate is UITabBarController) else { return }
-        let legacy = items.filter(isLegacyTabControllerItem)
-        guard !legacy.isEmpty else { return }
+        guard !(bar.delegate is UITabBarController), !items.isEmpty else { return }
         let sync = (objc_getAssociatedObject(bar, &standaloneLiveSyncKey) as? StandaloneTabBarLiveSync) ?? {
             let made = StandaloneTabBarLiveSync(bar: bar)
             objc_setAssociatedObject(bar, &standaloneLiveSyncKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return made
         }()
-        sync.track(legacy)
+        sync.track(items)
     }
     static func collectTabBarItems(_ navs: [UIViewController], in container: UITabBarController) -> [UITabBarItem] {
         var items: [UITabBarItem] = []
@@ -940,32 +1032,69 @@ extension NavigationHost {
     }
 
     /// After `owner` completes `didMove(toParent:)`, protect any lazily built tab bars (`viewDidLoad`
-    /// or `didMove(toParent:)`), disarm deferred standalone watchers on items now owned by a
-    /// `UITabBarController`, and reclaim any standalone `UITabBar` added during `didMove(toParent:)`.
+    /// or `didMove(toParent:)`), reclaim any watched items adopted by a lazy `UITabBarController`
+    /// (clearing any scratch standalone bar touched during `viewDidLoad`/`didMove`) before disarming
+    /// their deferred watchers, and reclaim any standalone `UITabBar` added during `didMove(toParent:)`.
     static func reconcilePostMountAppTabBars(in owner: UIViewController, stacks: [UIViewController]) {
         protectDisplayedTabBars(in: owner, stacks: stacks)
         var controllerOwned: [UITabBarItem] = []
         var lateStandaloneItems: [UITabBarItem] = []
         for bar in discoveredTabBars(in: owner, stacks: stacks) {
             if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar {
-                var ownedByTBC = bar.items ?? []
-                mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &ownedByTBC)
-                for stack in stacks {
+                var hasModernTabs = false
+                if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !tbc.tabs.isEmpty }
+                let barItems = bar.items ?? []
+                let barItemIDs = Set(barItems.map(ObjectIdentifier.init))
+                var adoptedStacks: [UIViewController] = []
+                var seenStacks = Set<ObjectIdentifier>()
+                for vc in (tbc.viewControllers ?? []) + stacks {
                     let adoptedByTBC: Bool
-                    if stack.tabBarController === tbc {
+                    if vc.tabBarController === tbc {
                         adoptedByTBC = true
-                    } else if #available(iOS 18.0, tvOS 18.0, *), stack.tab?.tabBarController === tbc {
+                    } else if #available(iOS 18.0, tvOS 18.0, *), vc.tab?.tabBarController === tbc {
                         adoptedByTBC = true
                     } else {
                         adoptedByTBC = false
                     }
-                    if adoptedByTBC, let item = stack.tabBarItem {
-                        mergeTabBarItems([item], into: &ownedByTBC)
-                    }
+                    guard adoptedByTBC, seenStacks.insert(ObjectIdentifier(vc)).inserted else { continue }
+                    adoptedStacks.append(vc)
                 }
-                if !ownedByTBC.isEmpty {
-                    protectTabBarItems(ownedByTBC, bar: bar)
-                    mergeTabBarItems(ownedByTBC, into: &controllerOwned)
+                let inBarWatched = adoptedStacks.filter { stack in
+                    guard let item = stack.tabBarItem else { return false }
+                    return barItemIDs.contains(ObjectIdentifier(item)) && hasDeferredStandaloneWatcher(item)
+                }
+                if !inBarWatched.isEmpty {
+                    reclaimTabBarItems(inBarWatched, in: tbc)
+                }
+                #if os(iOS)
+                if !hasModernTabs, (tbc.viewControllers?.count ?? 0) > 5,
+                   let moreItem = tbc.moreNavigationController.tabBarItem,
+                   barItemIDs.contains(ObjectIdentifier(moreItem)),
+                   hasDeferredStandaloneWatcher(moreItem) {
+                    reclaimMoreTabBarItem(in: tbc)
+                }
+                #endif
+                for stack in adoptedStacks {
+                    guard let item = stack.tabBarItem,
+                          !barItemIDs.contains(ObjectIdentifier(item)),
+                          let box = objc_getAssociatedObject(item, &retiredTabBarsKey) as? RetiredTabBarBox,
+                          box.isWatching else { continue }
+                    // Items not displayed in `tbc.tabBar.items` (UITab-backed stacks or >5 overflow
+                    // stacks) cannot be reclaimed into `tbc.tabBar`; rebind onto the live anchor
+                    // and cap future scans to shallow so later scratch standalone bars stay safe
+                    // with zero deep hierarchy scans.
+                    box.rebindAnchorAndLimitToShallow(item)
+                }
+                let finalBarItems = bar.items ?? []
+                var guardedItems = finalBarItems
+                if !hasModernTabs {
+                    mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &guardedItems)
+                }
+                if !guardedItems.isEmpty {
+                    protectTabBarItems(guardedItems, bar: bar)
+                }
+                if !finalBarItems.isEmpty {
+                    mergeTabBarItems(finalBarItems, into: &controllerOwned)
                 }
             } else if bar.window != nil, let barItems = bar.items, barItems.contains(where: hasDeferredStandaloneWatcher) {
                 mergeTabBarItems(barItems, into: &lateStandaloneItems)
@@ -980,26 +1109,43 @@ extension NavigationHost {
     }
 
     /// Observe whether `responder` was explicitly resigned during `body` rather than involuntarily
-    /// losing first responder because its view was removed from `container`. Measured on iOS 27.2
-    /// across `UITextField`, `UITextView`, and custom `UIView` responders: UIKit queries
-    /// `TabController.canBecomeFirstResponder` while `responder.isFirstResponder` is still `true`
-    /// during explicit `resignFirstResponder()`, and only after clearing `isFirstResponder` (`false`)
-    /// during involuntary removal (`removeFromSuperview()`).
-    static func observeExplicitResign(of responder: UIResponder?, in container: TabController?, during body: () -> Void) -> Bool {
+    /// losing first responder because its view or selected tab controller was detached from `container`.
+    /// Measured on iOS 27.2 across `UITextField`, `UITextView`, custom `UIView`, and `UIViewController`
+    /// responders: explicit `resignFirstResponder()` queries `TabController.canBecomeFirstResponder`
+    /// while `responder.isFirstResponder` is `true` and `selected`/its view are still owned by `container`,
+    /// whereas `removeFromSuperview()` queries after clearing `isFirstResponder` and containment stealing
+    /// (`thief.addChild(tab); thief.view.addSubview(tab.view)`) queries after detaching `selected`/view.
+    static func observeExplicitResign(of responder: UIResponder?, selected: UIViewController?,
+                                      in container: TabController?, during body: () -> Void) -> Bool {
         guard let responder, responderWindow(responder) != nil else {
             body()
             return false
         }
         #if os(iOS)
+        var explicitResignObserved = false
         var involuntaryRebase = false
         let prevHook = container?.onFirstResponderRebaseQuery
-        container?.onFirstResponderRebaseQuery = { [weak responder] in
-            if responder?.isFirstResponder == false { involuntaryRebase = true }
+        container?.onFirstResponderRebaseQuery = { [weak responder, weak selected, weak container] in
+            if !explicitResignObserved && !involuntaryRebase {
+                let stillOwned: Bool
+                if let container, let containerView = container.viewIfLoaded, let responder {
+                    let inView = responderIsDescendant(responder, of: containerView)
+                    let inParent = selected.map { $0.parent === container } ?? true
+                    stillOwned = inView && inParent
+                } else {
+                    stillOwned = false
+                }
+                if responder?.isFirstResponder == true && stillOwned {
+                    explicitResignObserved = true
+                } else {
+                    involuntaryRebase = true
+                }
+            }
             prevHook?()
         }
         defer { container?.onFirstResponderRebaseQuery = prevHook }
         body()
-        return !responder.isFirstResponder && !involuntaryRebase
+        return !responder.isFirstResponder && explicitResignObserved && !involuntaryRebase
         #else
         body()
         return false

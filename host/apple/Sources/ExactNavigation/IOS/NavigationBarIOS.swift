@@ -501,9 +501,15 @@ extension NavigationHost {
                               more retiringMore: UINavigationController?) -> [(UINavigationController, NavigationStack)] {
         var hatched: [(UINavigationController, NavigationStack)] = []
         for columns in splits {
+            #if os(iOS)
+            FrameClock.shared.drop(columns.searchState)
+            columns.searchState.showInstalledDetail()
+            columns.searchOwner?.detachSearch()
+            #endif
             columns.empty.releasePlaceholder()
-            if let s = detachReleasedStack(columns.list) { hatched.append((columns.list, s)) }
-            if let s = detachReleasedStack(columns.detail) { hatched.append((columns.detail, s)) }
+            for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+                if let s = detachReleasedStack(nav) { hatched.append((nav, s)) }
+            }
         }
         for owner in retiringStacks {
             let stack = (owner as? PendingTab)?.children.first ?? owner

@@ -111,9 +111,14 @@ final class DrawnTabContainer: UIViewController {
         }
         if isViewLoaded {
             let showCurrent = visible && (current !== previous || !previousOwned) && current?.parent === self
-            if showCurrent { current?.beginAppearanceTransition(true, animated: false) }
+            if showCurrent, let current {
+                appearingChild = current
+                current.beginAppearanceTransition(true, animated: false)
+            }
             mountSelected()
-            if showCurrent { current?.endAppearanceTransition() }
+            if showCurrent, let current {
+                finishPendingAppearance(for: current)
+            }
         }
         refreshSystemChrome()
     }
@@ -135,21 +140,30 @@ final class DrawnTabContainer: UIViewController {
         }
         if isViewLoaded {
             let showCurrent = visible && current?.parent === self
-            if showCurrent { current?.beginAppearanceTransition(true, animated: false) }
+            if showCurrent, let current {
+                appearingChild = current
+                current.beginAppearanceTransition(true, animated: false)
+            }
             mountSelected()
-            if showCurrent { current?.endAppearanceTransition() }
+            if showCurrent, let current {
+                finishPendingAppearance(for: current)
+            }
         }
         refreshSystemChrome()
     }
 
     private func mountSelected() {
         guard isViewLoaded, let child = selectedViewController, child.parent === self else { return }
-        if child.view.superview !== view {
-            child.view.frame = view.bounds
-            child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.addSubview(child.view)
-        } else if child.view.frame != view.bounds {
-            child.view.frame = view.bounds
+        let childView = child.view!
+        // Re-check selection and containment after loading `child.view` because `viewDidLoad`
+        // may synchronously select another tab or reparent `child` into an app container.
+        guard isViewLoaded, selectedViewController === child, child.parent === self else { return }
+        if childView.superview !== view {
+            childView.frame = view.bounds
+            childView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(childView)
+        } else if childView.frame != view.bounds {
+            childView.frame = view.bounds
         }
     }
 
@@ -197,6 +211,8 @@ extension NavigationHost {
         }
         let offeredSelected = routerTab
         let offeredTabNodes = tabs.tabs.map(\.id)
+        let savedFirstResponder = Self.findFirstResponder(in: retiring.selectedViewController)
+        let preAskSceneResponder = Self.findFirstResponderInScene(of: retiring.viewIfLoaded?.window)
         var owned: UIViewController?
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
@@ -214,6 +230,11 @@ extension NavigationHost {
                 Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                 return nil
             }
+            let postAskResponder = Self.findFirstResponderInScene(of: retiring.viewIfLoaded?.window)
+            let callbackResponder: UIResponder? = (postAskResponder != nil
+                && postAskResponder !== preAskSceneResponder
+                && !(postAskResponder is ExactView)) ? postAskResponder : nil
+            let responderStolen = savedFirstResponder.map { !Self.responderIsDescendant($0, of: retiring.view) } == true
             var navs = tabPanels.compactMap { tabStacks[$0] }
             let hadStolen = detachStolenStacks(navs, in: retiring)
             guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
@@ -257,6 +278,12 @@ extension NavigationHost {
             let missingChild = navs.contains { $0.parent !== retiring }
             if hadStolen || hadUnpinned || selectedMissing || missingChild || retiring.controllers.count != navs.count {
                 retiring.setViewControllers(navs, selected: routerTab)
+                let responderToRestore = callbackResponder ?? (responderStolen ? savedFirstResponder : nil)
+                if let responder = responderToRestore, !responder.isFirstResponder,
+                   Self.responderWindow(responder) != nil, responder.canBecomeFirstResponder,
+                   callbackResponder != nil || Self.responderIsDescendant(responder, of: retiring.view) {
+                    responder.becomeFirstResponder()
+                }
             }
             if !replayingHatches {
                 for newNav in unpinnedNewNavs {
