@@ -26,7 +26,8 @@ impl<D: DataSource> Presenter<D> {
             zooms,
             page,
             focus_reveal,
-            focus_out,
+            focus_prevented_scroll,
+            focus_state,
             type_ahead,
             autofocus_from,
             disabled_blur,
@@ -45,6 +46,7 @@ impl<D: DataSource> Presenter<D> {
             controls,
             chosen,
             hovered,
+            lowered_svg_hover_at,
             pointer_held,
             pointer_path,
             pointers,
@@ -123,6 +125,7 @@ impl<D: DataSource> Presenter<D> {
             pending_launch: _,
             make_text: _,
             start_executor: _,
+            fold_accents: _,
             live_clock: _,
             presents: _,
             native_timers: _,
@@ -140,7 +143,6 @@ impl<D: DataSource> Presenter<D> {
             reader_drew_after_paint: _,
             viewport: _,
             compat: _,
-            window_active: _,
             clipboard: _,
             url_opener: _,
             file_viewer: _,
@@ -159,6 +161,8 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            #[cfg(any(target_os = "android", test))]
+                fine_pointer: _,
             text_scale: _,
             pointer_kind: _,
             slop: _,
@@ -195,7 +199,8 @@ impl<D: DataSource> Presenter<D> {
         *zooms = zoom::Zooms::kept(zooms);
         *page = (0.0, 0.0);
         *focus_reveal = None;
-        focus_out.clear();
+        *focus_prevented_scroll = None;
+        *focus_state = Default::default();
         *type_ahead = Default::default();
         *autofocus_from = None;
         disabled_blur.clear();
@@ -222,16 +227,20 @@ impl<D: DataSource> Presenter<D> {
         controls.clear();
         chosen.clear();
         hovered.clear();
+        *lowered_svg_hover_at = None;
         *pointer_held = None;
         pointer_path.clear();
         pointers.fingers.clear();
+        pointers.clear_page_down(true);
+        pointers.held_mask = [0; 4];
+        pointers.down_primary = None;
         pointers.primary_at = None;
         pointers.cancelled = 0;
         pads.replaced();
         control_bindings.clear();
         *control_contact = None;
-        if agent_contact.take_held().is_some() {
-            *pressed &= !1;
+        if let Some((_, _, kind)) = agent_contact.take_held() {
+            *pressed &= !kind.press_bit();
         }
         *agent_contact = crate::agent::contact::AgentContact::None;
         parked.clear();
@@ -276,5 +285,18 @@ impl<D: DataSource> Presenter<D> {
         self.hosts += 1;
         self.host.runner_mut().set_console(console_line);
         self.measure();
+    }
+}
+
+impl<D: DataSource> Presenter<D> {
+    /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
+    /// a `delivery` resource is answered again, and the picture follows.
+    pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
+        self.compat = json.to_string();
+        self.measure();
+        let e = self.host.set_delivery_from_compat(json);
+        let after = self.after_commit();
+        e.or(after)
     }
 }

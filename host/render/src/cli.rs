@@ -189,7 +189,7 @@ pub fn main_with<D: DataSource + 'static>(
     let decoded = match Plan::decode(&plan) {
         Ok(decoded) => decoded,
         Err(e) => {
-            eprintln!("render: the plan: {e:?}");
+            eprintln!("render: the plan: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -322,6 +322,7 @@ pub fn main_with<D: DataSource + 'static>(
             &delivery,
             None,
             active_tables,
+            shell.as_deref(),
         )
         .and_then(|rendered| {
             let page = shell

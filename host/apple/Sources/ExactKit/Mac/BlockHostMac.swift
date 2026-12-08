@@ -114,6 +114,21 @@ package final class BlockHost {
     /// its authored parent leaves it there.
     package func owns(_ node: NodeView) -> Bool { entries[node.id]?.node === node }
 
+    /// Whether `container` currently hosts at least one content-owner entry (excluding non-owner popovers/sidebars).
+    func isOwnerContainer(_ container: NSView) -> Bool {
+        entries.values.contains { $0.owner && $0.node.superview === container }
+    }
+
+    /// The topmost visible content-owner root mounted in `container`, if any.
+    func activeOwner(in container: NSView) -> UInt32? {
+        for subview in container.subviews.reversed() {
+            guard let node = subview as? NodeView, !node.isHidden,
+                  let entry = entries[node.id], entry.owner, entry.node === node else { continue }
+            return node.id
+        }
+        return nil
+    }
+
     /// The subtrees in containers of their own, in the order they were
     /// shown: the page a walk of the root does not reach.
     var shown: [NodeView] { entries.values.sorted { $0.turn < $1.turn }.map(\.node) }
@@ -209,7 +224,16 @@ package final class BlockHost {
     /// Take an owner's update from its container where it changed since the last (`samplesOwners`).
     private func sample(_ node: NodeView, in container: NSView) {
         guard samplesOwners, entries[node.id]?.owner == true else { return }
-        let update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        var update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        if let presenter, container.window != nil {
+            var facts: [OwnerUpdateWire.ScrollFact] = []
+            for (id, child) in presenter.views {
+                guard let sv = child.scroll, sv.window === container.window, sv.isDescendant(of: node) else { continue }
+                facts.append(.init(view: id, geometry: OwnerUpdateMac.scrollGeometry(of: sv)))
+            }
+            facts.sort { $0.view < $1.view }
+            update.scrollFacts = facts
+        }
         guard toldUpdates[node.id] != update else { return }
         toldUpdates[node.id] = update
         pending[node.id] = update
@@ -279,6 +303,29 @@ package final class BlockHost {
     /// a sheet keeps what it showed while it leaves (SheetsMac.swift).
     var onDestroyed: ((NodeView) -> Void)?
 
+    /// True while applying a batch returned by `BlockHost.tell()`, with the owner IDs whose containing block changed.
+    private var inTell = false
+    private var tellResizedOwners: Set<UInt32> = []
+    var isInTell: Bool { inTell }
+    var currentResizedOwners: Set<UInt32> { tellResizedOwners }
+
+    func applyFromOwners(resizedOwners: Set<UInt32> = [], _ work: () -> Void) {
+        let prevInTell = inTell
+        let prevResized = tellResizedOwners
+        inTell = true
+        tellResizedOwners = resizedOwners
+        defer {
+            inTell = prevInTell
+            tellResizedOwners = prevResized
+        }
+        work()
+    }
+
+    func suppressesScrollAnchoring(for node: NodeView) -> Bool {
+        guard inTell else { return false }
+        return !tellResizedOwners.contains { presenter?.views[$0].map { node.isDescendant(of: $0) } == true }
+    }
+
     /// The runtime is replaced: every hosted block leaves its container and no state carries over.
     func reset() {
         for entry in entries.values {
@@ -293,6 +340,13 @@ package final class BlockHost {
         pending.removeAll()
         toldSession = nil
         turns = 0
+        inTell = false
+        tellResizedOwners.removeAll()
+    }
+
+    /// Whether `view` lies inside any hosted content owner's subtree.
+    func isInsideOwner(_ view: NSView) -> Bool {
+        entries.values.contains { $0.owner && view.isDescendant(of: $0.node) }
     }
 
     /// Whether any block table currently tracks `id`.
@@ -341,7 +395,8 @@ package final class BlockHost {
                     return
                 }
             }
-            session.apply(batch)
+            let resized = Set(blocks.compactMap { $0.1 == nil ? nil : $0.0 })
+            self.applyFromOwners(resizedOwners: resized) { session.apply(batch) }
         }
     }
 

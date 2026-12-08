@@ -3,7 +3,6 @@ package dev.exact.canvas
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.RenderNode
 import android.net.Uri
 import android.view.Choreographer
@@ -566,7 +565,7 @@ class Natives internal constructor(
 
     /** Op 28 seen while ingesting a stream: make or update the element; [row] draws it (0: not in a row). */
     fun ensure(id: Int, kind: Int, w: Int, h: Int, props: String, row: Int, fullWindow: Boolean = false, layer: Int? = null,
-               hidden: Boolean = false) {
+               hidden: Boolean = false, parse: (String) -> JSONObject = { JSONObject(it) }) {
         if (kind == 3 && props.contains("\"taped\":true")) {
             val taped = elements[id] ?: return
             tapedCanvases.add(id)
@@ -575,7 +574,7 @@ class Natives internal constructor(
             return
         }
         if (kind == 3) liveCanvases.add(id)
-        val json = if (kind in 0..2) JSONObject(props) else null
+        val json = if (kind in 0..2) parse(props) else null
         // A top-level WebView cannot enforce an iframe's sandbox (LLP 1020 D2); a partitioned one is refused by [Partitions].
         if (kind == 1 && json?.isNull("sandbox") == false && json.partition() == null) {
             elements[id]?.let { release(it, reuse = false) }
@@ -963,6 +962,9 @@ class Natives internal constructor(
 
     /** The profiles the frames shown now were made in ([Partitions.flush]). */
     fun profiles(): Set<String> = elements.values.mapNotNullTo(HashSet()) { it.profile }
+    /** The hosted views here an accessibility service can reach, which `tree --ax` does not read ([axReply]). */
+    internal fun hostedForAx(): List<HostedAx> = elements.values.filter { !it.hidden && !it.parked
+        && (it.frameWindow?.reaches ?: bounds.reaches(it.view)) && viewExposedForAx(it.view) }.map { HostedAx(it.id, it.kind, it.wanted, it.module) }
 
     private fun readyWeb(): Int = webPool.indexOfLast { (it.webViewClient as FrameClient).readyToLend }
 

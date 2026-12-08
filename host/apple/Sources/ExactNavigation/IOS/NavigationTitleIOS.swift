@@ -331,7 +331,8 @@ final class HeaderTitleView: UIControl {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private var tap: UInt32?
+    /// The group a tap on the title presses, whose button the title is.
+    private(set) var tap: UInt32?
     #if os(iOS)
     /// The pressable group the title stands for, as mounted when the title last updated
     private weak var source: NodeView?
@@ -439,8 +440,10 @@ final class HeaderTitleView: UIControl {
         if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
         if title.alpha != titleAlpha { title.alpha = titleAlpha }
         if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
+        // A title too faint to see is no element, and neither are the labels it is drawn with.
         let accessible = visibleOpacity >= 0.01
         if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
+        if accessibilityElementsHidden == accessible { accessibilityElementsHidden = !accessible }
     }
     /// An original bitmap follows no tint: the avatar's tint parts are drawn again when the bar's
     /// tint changes, when UIKit greys it behind a modal and when it returns.
@@ -798,10 +801,16 @@ extension NavigationHost {
         #if !os(tvOS)
         guard shows, !inSearch, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
         let open = { [weak self, weak presenter = livePresenter, weak c] in
-            guard let self, presenter != nil, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, presenter != nil, let c, c.navigationController?.topViewController === c,
+                  let sv = self.contentScrollView(of: c), !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             self.restAtTop(sv, in: c)
         }
-        if let transition = nav.transitionCoordinator { transition.animate(alongsideTransition: nil) { _ in open() } } else { DispatchQueue.main.async(execute: open) }
+        if let transition = nav.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { context in if !context.isCancelled { open() } }
+        } else {
+            DispatchQueue.main.async(execute: open)
+        }
         #endif
     }
 
@@ -810,37 +819,43 @@ extension NavigationHost {
     /// or a subtitle before iOS 26, is a drawn title view. A tablist's
     /// segments take the title view first (§9.8). What a hatch set instead —
     /// another title view, its own subtitle — is left alone.
-    func richTitle(_ shape: HeaderShape?, in c: RouteController) {
+    @discardableResult
+    func richTitle(_ shape: HeaderShape?, in c: RouteController) -> Bool {
         let item = c.navigationItem
         let group = HeaderShape.presented(shape?.group, segments: shape?.segments)
         let drawn = group?.drawn ?? false
+        var wrote = false
         // tvOS's navigation item has no subtitle.
         #if !os(tvOS)
         if #available(iOS 26.0, *) {
             let subtitle = drawn ? nil : group?.subtitle
             if subtitle != c.subtitle {
-                if item.subtitle == c.subtitle { item.subtitle = subtitle }
+                if item.subtitle == c.subtitle { item.subtitle = subtitle; wrote = true }
                 c.subtitle = subtitle
             }
         }
         #endif
         guard drawn, let group, let shape else {
             titleOpacity.unbind(route: c)
-            if let old = c.titleView, item.titleView === old { item.titleView = nil }
+            if let old = c.titleView, item.titleView === old { item.titleView = nil; wrote = true }
             c.titleView = nil
-            return
+            return wrote
         }
         let view = c.titleView ?? HeaderTitleView(host: self)
         view.update(group, title: shape.title, ink: shape.heading?.ownUIColor("text_color") ?? .label)
         titleOpacity.bind(route: c, nodeIDs: group.opacityNodeIDs)
         if c.titleView !== view {
             c.titleView = view
-            if item.titleView == nil { item.titleView = view }
+            if item.titleView == nil { item.titleView = view; wrote = true }
         }
+        return wrote
     }
 
-    func presentOpacity(_ id: UInt32, _ value: CGFloat) {
-        titleOpacity.presentOpacity(id)
+    func presentOpacity(_ node: NodeView, alphaBefore: CGFloat) {
+        titleOpacity.presentOpacity(node.id)
+        #if os(iOS)
+        barHosted.faded(node, alphaBefore: alphaBefore)
+        #endif
     }
 
     /// A route pushed while the root's authored tablist is hidden hides the
@@ -976,8 +991,10 @@ extension NavigationHost {
         // between the bar and More (`whileTabsChange`) is a route coming on top.
         guard #available(iOS 18.0, *), let tabs = tabController, (tabs as? TabController)?.changes ?? 0 == 0,
               selectedTabStack(tabs) === nav else { return }
-        // A cancelled pop's source comes back before it is in the stack again; More's list is not a route, so read the routes only
-        let routes = nav.stackRoutes
+        // A cancelled pop's source comes back before it is in the stack again; More's list is not a route, so read the routes only.
+        // While a stack Exact wrote animates in, read that stack: UIKit's `viewControllers` still holds the routes a pop
+        // takes away, before the route it reveals (iOS 27.2).
+        let routes = Array((stackWrites[ObjectIdentifier(nav)]?.routes ?? nav.viewControllers).drop { !($0 is RouteSurface) })
         let stack = routes.contains { $0 === c } ? routes : routes + [c]
         // However the transition ends (a custom interactive pop's cancel tells
         // the delegate nothing), the stack it leaves takes its wish then.

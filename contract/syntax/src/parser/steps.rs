@@ -11,7 +11,7 @@ impl Parser {
         let name = self.str_lit("a declared family name")?;
         self.names.names.insert(span, name_span);
         if self.eat_punct("=") {
-            let source = self.str_lit("a TTF or OTF source path")?;
+            let source = self.str_lit("a TTF, OTF or WOFF2 source path")?;
             self.newline()?;
             return Ok(FontDecl {
                 name,
@@ -67,7 +67,7 @@ impl Parser {
                 false
             };
             p.expect_punct("=")?;
-            let source = p.str_lit("a TTF or OTF source path")?;
+            let source = p.str_lit("a TTF, OTF or WOFF2 source path")?;
             p.newline()?;
             Ok(FontFaceDecl {
                 weight: Some([low, high]),
@@ -124,6 +124,7 @@ impl Parser {
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
                         | Step::HoldFetch { .. }
+                        | Step::HoldSource { .. }
                         | Step::Prefer { .. }
                         | Step::PreferExtension { .. }
                 )
@@ -1003,6 +1004,17 @@ impl Parser {
                 self.expect_word("stream")?;
                 let prefix = self.launch_str("drop stream", "a URL prefix")?;
                 Step::DropStream { prefix, span }
+            }
+            // @ref LLP 1103 D5a — `hold source <name>`, `release source <name>`.
+            "hold" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("hold source")?;
+                Step::HoldSource { source, span }
+            }
+            "release" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("release source")?;
+                Step::ReleaseSource { source, span }
             }
             "hold" => self.hold_or_release_fetch(true, span)?,
             "release" => self.hold_or_release_fetch(false, span)?,

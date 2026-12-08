@@ -385,26 +385,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         Ok(answer)
     }
 
-    /// Record an ordered member's call; it runs at dispatch, one turn at a
-    /// time per set, against the store as committed then.
-    fn record(&mut self, set: usize, k: Key, recorded: Recorded) -> Result<Answer, DataError> {
-        let instance = self.generations[k.0 as usize].clone();
-        let token = self.token()?;
-        let fetch = match &recorded {
-            Recorded::Resume { fetch, .. } => *fetch,
-            _ => None,
-        };
-        self.recorded.insert(token, (set, recorded));
-        self.stages
-            .entry((k, fetch))
-            .or_default()
-            .push_back(Stage::Turn(token));
-        let mut request = Request::continuation::<crate::host_work::OrderedTurn>(token);
-        request.fetch = fetch;
-        request.module = instance;
-        Ok(Answer::Later(request))
-    }
-
     /// Start a recorded turn: a worker child records and dispatches its own
     /// job; a main child computes here, now, against a snapshot, and its
     /// envelope goes round through the host like any other reply.
@@ -429,7 +409,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             let mut scratch = Store::new(&grants, []);
             scratch.set_call(call);
             let answer = match recorded {
-                Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::continuation::<
+                Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::source_turn::<
                     crate::host_work::WorkerTurn,
                 >(child))),
                 Recorded::Answer {
@@ -479,6 +459,23 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     );
                     Dispatch::Run(Work::Now(Box::new(move || outcome)))
                 }
+                // Keepalive on a member's own work: refused by rule, so its stand-in crosses to `parse`.
+                Ok(Answer::Later(request))
+                    if request.continuation.is_some() && request.keepalive =>
+                {
+                    let child = request.continuation.expect("checked");
+                    if rust {
+                        self.rust.discard(child);
+                    } else {
+                        self.javascript.discard(child);
+                    }
+                    let (_, stand_in) = request
+                        .refused_stand_in()
+                        .expect("work is refused keepalive");
+                    let outcome =
+                        envelope::encode(Ok(Answer::Later(stand_in)), &mut scratch, Vec::new());
+                    Dispatch::Run(Work::Now(Box::new(move || outcome)))
+                }
                 Ok(Answer::Later(request)) if request.continuation.is_some() => {
                     let child = request.continuation.expect("checked");
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {
@@ -510,6 +507,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             };
         }
         let mut local = turns::child_store(&grants, store, call);
+        let first = matches!(recorded, Recorded::Answer { .. });
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),
             Recorded::Answer {
@@ -538,6 +536,9 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 outcome,
             ),
         };
+        if first {
+            envelope::first_turn(&result, &mut local);
+        }
         self.record_turn_obs(token, rust, &local, &result);
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
@@ -590,9 +591,13 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         self.rust.set_document_owner(owner);
     }
 
-    fn render_web(&mut self) {
-        self.javascript.render_web();
-        self.rust.render_web();
+    fn rendering_document(&self) -> bool {
+        self.javascript.rendering_document() || self.rust.rendering_document()
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
+        self.javascript.render_web(render.clone());
+        self.rust.render_web(render);
     }
 
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
@@ -1304,9 +1309,9 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                 let next = self.token()?;
                 self.deliveries.insert(next, (token, outcome));
                 self.delivery_phases.insert(token, false);
-                return Ok(Some(
-                    Request::continuation::<crate::host_work::OrderedTurn>(next),
-                ));
+                return Ok(Some(Request::source_turn::<crate::host_work::OrderedTurn>(
+                    next,
+                )));
             }
             Some(false) => {
                 self.take_delivery_obs(token, envelope::is_turn(&outcome));
@@ -1395,9 +1400,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     /// which delivers to that member. A Rust member makes none.
     fn take_reports(&mut self) -> Vec<exact_runner::Report> {
         let reports = DataSource::take_reports(&mut self.javascript);
-        (reports.into_iter())
-            .map(|report| self.route_report(report))
-            .collect()
+        reports.into_iter().map(|r| self.route_report(r)).collect()
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
@@ -1416,10 +1419,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn replacement(&self, plan: &[u8], receipt: &str, module: Vec<u8>) -> Result<Self, DataError> {
-        if receipt.len() > 1024 * 1024
-            || module.len() > 32 * 1024 * 1024
-            || plan.len() > 32 * 1024 * 1024
-        {
+        if receipt.len() > 1 << 20 || module.len() > 32 << 20 || plan.len() > 32 << 20 {
             return Err(unavailable("mixed replacement exceeds its byte limit"));
         }
         let metadata: Json = serde_json::from_str(receipt)

@@ -36,7 +36,7 @@ import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
-import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
+import { parseJson, sealEnvelope, stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { webPackageBinding, webPackageEntries } from '../../js/bake/src/package-config.mjs';
@@ -53,7 +53,7 @@ import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { BINARYEN_DOWNLOAD, optimizeWasm, placeholderImports, splitStages, stripWasm, Unsplittable, unsplitReason } from './stages.mjs';
 import { interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from './look.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
-import { appManifestDigest, appSources, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
+import { appManifestDigest, appSources, assetNames, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
 import { hostingNotes } from './hosting-rule.mjs';
 import { foreignBeside } from './generations.mjs';
 import { writeLinkFiles } from './association.mjs';
@@ -169,6 +169,11 @@ export function webSourceRoots(app, js, render = 'rust') {
   closure(recorded ?? webMetadata(SDK_ROOT), WEB_CRATES);
   const names = [];
   const data = rustDataOf(app.manifest);
+  // The JS build of an app with a Rust module bakes through exact-logic-bake (web-js/module.mjs `bakeRustPlan`),
+  // which no set holds.
+  const hasRust = Boolean(data || app.manifest.rust?.module);
+  const baker = js && !missing && hasRust ? ['exact-logic-bake'] : [];
+  if (baker.length) closure(webMetadata(SDK_ROOT), baker);
   if (data) names.push(data.krate);
   if (app.crate) {
     if (!js || authoredWebBake(resolve(app.dir, 'web'))) names.push(app.crate('web'));
@@ -229,7 +234,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     if (kinds.some(k => builtKind.has(k))) return true;
     if (!kinds.includes('bin') || target['required-features']?.length) return false;
     if (renderBin && target.name === renderBin) return true;
-    return rootNames.has(pkg.name) && WEB_CRATES.includes(pkg.name);
+    return rootNames.has(pkg.name) && (WEB_CRATES.includes(pkg.name) || baker.includes(pkg.name));
   };
   const targetsOf = [];
   for (const { packages, rootNames } of workspaces) {
@@ -358,8 +363,10 @@ export async function buildPackageViews(appDir, placed, provided, stage, product
     }
     const runtime = resolve(SDK_ROOT, 'host/web/wasm/package-views.js');
     const entry = resolve(gen, 'views.js');
+    // Web-served files under `assets/`, every name not dot-prefixed, for `context.asset` (LLP 1067.001 D5).
+    const assets = assetNames(stage, ['assets'], name => !name.startsWith('.')).map(name => name.slice('assets/'.length));
     writeFileSync(entry, `import { packageHost } from ${JSON.stringify(runtime)};
-globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production});
+globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production}, ${JSON.stringify(assets)});
 `);
     const { rolldown } = await import('rolldown');
     const { bundleOptions } = await import('../../js/bake/src/typescript.mjs');
@@ -415,6 +422,9 @@ if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
 const app = resolveApp(process.argv.slice(2).find((a) => !a.startsWith('-')));
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
+}
+if (app.manifest.host?.web?.authCallback !== undefined && (target === '--wasm' || app.manifest.game)) {
+  throw new Error('host.web.authCallback: the wasm target returns to /.exact/auth/callback; remove the key or build the JS target');
 }
 const outRoot = explicitOut && outPath(explicitOut);
 const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(app));
@@ -748,7 +758,7 @@ if (!bakeOnly) {
   if (typeof exports.exact_compat !== 'function') throw new Error('the web wasm exposes no baked receipt');
   const compatLen = exports.exact_compat();
   const embeddedCompat = Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), compatLen)).toString('utf8');
-  if (JSON.stringify(JSON.parse(embeddedCompat)) !== JSON.stringify(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
+  if (stringifyExactJson(parseJson(embeddedCompat)) !== stringifyExactJson(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
 }
 // Storage is an app capability, including apps whose only logic is Rust.
 if (pairedModule || /^\s*(?:fs\.|sqlite\.)/m.test(bakedReceipt.inputs.grantCeiling ?? '')) {
@@ -769,7 +779,7 @@ if (rustPackage(app) && rustPolicy(app.manifest, 'web', buildEnv.EXACT_UPDATE_TR
   pairedRust = rustCards(files);
   copyHostFiles('rust');
 }
-writeFileSync(resolve(stage, 'bake.json'), JSON.stringify(buildReceipt) + '\n');
+writeFileSync(resolve(stage, 'bake.json'), stringifyExactJson(buildReceipt) + '\n');
 const sealed = sealEnvelope({ ...webEnvelope(app, planBytes, copiedAssets), ...(pairedModule ? { module: pairedModule } : {}), ...(pairedRust ? { rust: pairedRust } : {}) });
 if (sealed.index) writeFileSync(resolve(stage, 'assets.json'), sealed.index);
 writeFileSync(resolve(stage, 'exact.json'), sealed.bytes);
@@ -862,11 +872,11 @@ const renderBin = crate.replace(/-web$/, '-render');
 const renderAt = webRendererHost(app.dir, renderBin);
 // Pay for what you use: an app that renders nothing at build builds and runs
 // no render entry (the wasm says which locations it renders, from its plan).
-// `--bake` has no wasm to ask: the entry, where there is one, renders what the plan declares.
+// `--bake` builds a target-neutral snapshot (no wasm, no browser HTML documents).
 const locationsLen = typeof exports.exact_build_locations === 'function' ? exports.exact_build_locations() : null;
-const buildLocations = bakeOnly ? (renderAt ? ['the plan\'s'] : []) : locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
+const buildLocations = bakeOnly || locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
 if (buildLocations.error) throw new Error(`the plan's render=build routes: ${buildLocations.error}`);
-let documentNote = buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
+let documentNote = bakeOnly ? 'none (--bake)' : buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
 if (buildLocations.length && renderAt) {
   const renderCrate = renderAt === 'web' ? crate : app.crate('linux');
   // A build-time tool, never shipped: it renders the plan it is handed, so
@@ -876,6 +886,7 @@ if (buildLocations.length && renderAt) {
   // reran its build script and relinked it.
   const renderEnv = { ...buildEnv, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target, EXACT_UPDATE_TRUST: 'development' };
   delete renderEnv.EXACT_BAKE_OUTPUT;
+  delete renderEnv.EXACT_BAKE_SNAPSHOT;
   const rendered = spawnSync('cargo', ['run', '-q', '-p', renderCrate, '--bin', renderBin, '--', '--plan', planOut,
     '--name', webManifest.name, ...(app.origin ? ['--origin', app.origin] : []), '--shell', resolve(stage, 'index.html'), '--build'],
   { cwd: app.dir, env: renderEnv, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });

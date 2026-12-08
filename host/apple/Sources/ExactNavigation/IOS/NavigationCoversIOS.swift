@@ -154,7 +154,7 @@ extension NavigationHost {
     /// it is (LLP 1123 D1).
     func unsafeEdges(of node: NodeView) -> HostCover.Edges? {
         guard wantsWholeView, presenter.viewportFit != "cover", let view = presenter.session?.view, view.window != nil else { return nil }
-        let rect = node.convert(node.bounds, to: view).intersection(view.bounds)
+        let rect = node.convert(node.laidOutBox, to: view).intersection(view.bounds)
         guard !rect.isNull, !rect.isEmpty else { return nil }
         let safe = view.bounds.inset(by: view.safeAreaInsets)
         let edges = HostCover.Edges(top: max(0, min(rect.height, safe.minY - rect.minY)), right: max(0, min(rect.width, rect.maxX - safe.maxX)),
@@ -188,11 +188,10 @@ extension NavigationHost {
     /// Whether the scroller rests at its top under the bar as UIKit lays it out now: nothing moving it (the reader, a
     /// deceleration, an animation) and no refresh holding it open.
     static func restsAtTop(_ sv: UIScrollView) -> Bool {
-        guard !sv.isTracking, !sv.isDragging, !sv.isDecelerating else { return false }
+        guard !sv.scrollsItself else { return false }
         #if os(iOS)
         if sv.refreshControl?.isRefreshing == true { return false }
         #endif
-        if #available(iOS 17.4, tvOS 17.4, *), sv.isScrollAnimating { return false }
         return abs(sv.contentOffset.y + sv.adjustedContentInset.top) < 0.5
     }
 
@@ -520,17 +519,19 @@ extension NavigationHost {
     }
 
     /// The tabs and their controllers Exact made with its container, hooked
-    /// or not (LLP 1075.003 §3.7): Exact never replaces a tab's controller,
-    /// and makes a container's `UITab`s again only when an app's
-    /// `tabContainer` took their stacks and returned no container
+    /// or not (LLP 1075.003 §3.7): Exact never replaces a tab's controller
+    /// except when an externally retained `UITab` still pins the old controller
+    /// during `replayTabs`, `installTabs`, or `DrawnTabContainer` decline recovery (`unpinSingleStack`), and
+    /// rebuilds a container's `UITab`s only when `replayTabs` releases them for
+    /// `tabContainer` and restores them after a declined handoff
     /// (`restoreBuiltTabs`). They are compared as members, since More's Edit
     /// reorders them as UIKit lets a person do. A container built from
     /// `UITab`s holds them in its `tabs`, and its `viewControllers` reads nil,
     /// so it is compared by its tabs. One built from controllers is compared
     /// by its `viewControllers`, which reads nil once the app sets `tabs` on it.
     private func checkTabs() {
-        // Skip during a sync, which can set `builtTabs` before the container's tabs: the next batch checks them
-        guard !syncing, let tabs = tabController, tabOwner === tabs else { return }
+        // Skip during a sync or transient `UITab` handoff detach: the next batch checks them once settled.
+        guard !syncing, tabHandoff.detachedBuiltSearch == nil, let tabs = tabController, tabOwner === tabs else { return }
         // Skip within UIKit's change of its tabs, where it can list the moving tab twice
         if let changing = tabs as? TabController, changing.changes > 0 || changing.ends > 0 { return }
         // Compare by identity as sets: Exact's are distinct, so equal counts and equal sets are the same members
@@ -567,10 +568,11 @@ extension RouteController {
     /// the next turn, after UIKit's layout, as a title that turns large
     /// again in place is (`restAtTop`).
     func reopenTitle() {
-        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.isTracking, !sv.isDecelerating,
+        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.scrollsItself,
               sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
         DispatchQueue.main.async { [weak self, weak sv] in
-            guard let self, let sv, let host = self.host, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, let sv, let host = self.host, !sv.scrollsItself,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             host.restAtTop(sv, in: self)
         }
     }

@@ -8,26 +8,28 @@
 use exact_kernel::{Kernel, NodeKey, ViewId};
 use std::collections::HashMap;
 
-/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box and its content insets, each
-/// top right bottom left in points. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
+/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box, its
+/// content insets (each top right bottom left in points), and its D14 `pinned_depth` for focus
+/// reveals. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScrollClaim {
     pub(crate) reach: [f32; 4],
     pub(crate) insets: [f32; 4],
+    pub(crate) pinned_depth: f32,
 }
 
 impl ScrollClaim {
-    /// How far the scroller's content is moved at CSS offset `(left, top)`: the offset, plus the reach on the leading
-    /// edge, which moves the scrollport's origin out, less the content inset there, which moves the content's start in.
+    /// How far the scroller's content is moved at CSS offset `(left, top)`: the offset plus the net leading
+    /// displacement `(reach - inset)`, matching the reader's `offset + claim`.
     pub(crate) fn displacement(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let ([top, _, _, left], [inset_top, _, _, inset_left]) = (self.reach, self.insets);
-        (x + left - inset_left, y + top - inset_top)
+        (x + (left - inset_left), y + (top - inset_top))
     }
 
     /// The CSS offset whose displacement is `(x, y)`.
     pub(crate) fn offset(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let ([top, _, _, left], [inset_top, _, _, inset_left]) = (self.reach, self.insets);
-        (x - left + inset_left, y - top + inset_top)
+        (x - (left - inset_left), y - (top - inset_top))
     }
 
     /// How much longer the range is on each axis, x then y: the insets on its two edges less the reach there.
@@ -186,8 +188,14 @@ impl SafeArea {
         key: NodeKey,
         claim: Option<ScrollClaim>,
     ) -> bool {
-        let finite = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).all(|v| v.is_finite());
-        let moves = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).any(|v| *v != 0.0);
+        let finite = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).all(|v| v.is_finite())
+                && c.pinned_depth.is_finite()
+                && c.pinned_depth >= 0.0
+        };
+        let moves = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).any(|v| *v != 0.0) || c.pinned_depth > 0.0
+        };
         let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0) && moves(c));
         let changed = match claim {
             Some(c) => self.scrollers.insert(key, c) != Some(c),
@@ -255,8 +263,7 @@ impl SafeArea {
         self.generation += 1;
     }
 
-    /// What a still frame keys this on.
-    #[cfg(any(target_os = "android", test))]
+    /// What a still frame and scroll-metrics sync key this on.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }

@@ -269,7 +269,7 @@ final class NodePool {
         }
         views.append(view)
         out.append(view.kind); out.append("(")
-        for sub in container.subviews where !(container === view && own(sub)) {
+        for sub in container.subviews where !(container === view && own(sub)) && !(container === view.clipBox && (sub === view.textView || (view.isParagraph && sub === view.vibrancyView))) {
             guard let child = sub as? NodeView, appendShape(child, into: &out, &views, &leaves, &lists, &menuOverlays) else { return false }
         }
         if menuOverlay != nil { menuOverlays.append(view) }
@@ -283,13 +283,17 @@ final class NodePool {
         guard let sv = list.scroll else { return false }
         #if os(tvOS)
         // tvOS has no refresh control.
-        return !sv.isTracking && !sv.isDragging && !sv.isDecelerating && !presenter.collections.correcting
+        return !sv.scrollsItself && !presenter.collections.correcting
+            && !presenter.collections.animating.contains(list.id)
+            && !list.authoredScrollAnimating && !list.followingEndAnimated
             && presenter.elementScrolls.revealing(sv) == nil
             && sv.zoomScale == 1
             && list.pendingScrollTop == nil && list.pendingScrollLeft == nil
             && sv.layer.animationKeys()?.isEmpty ?? true
         #else
-        return !sv.isTracking && !sv.isDragging && !sv.isDecelerating && !presenter.collections.correcting
+        return !sv.scrollsItself && !presenter.collections.correcting
+            && !presenter.collections.animating.contains(list.id)
+            && !list.authoredScrollAnimating && !list.followingEndAnimated
             && presenter.elementScrolls.revealing(sv) == nil
             && sv.refreshControl?.isRefreshing != true && sv.zoomScale == 1
             && list.pendingScrollTop == nil && list.pendingScrollLeft == nil
@@ -692,6 +696,10 @@ extension NodeView {
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
         if raster != nil { raster = nil }
+        if let il = imageLayer {
+            il.contents = nil
+            il.sublayers?.forEach { $0.contents = nil }
+        }
         imageSource = nil; hasPresenterFrame = false
         if symbolView == nil { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
@@ -709,8 +717,22 @@ extension NodeView {
         if layer.contents != nil { layer.contents = nil }
         if hasOwnBoxShadow { clearOwnBoxShadow() }
         drewFallbackText = false
-        // Nor an extension: the next node's is set for it (`setExtension`)
+        // Nor an extension, reach, or ancestor cover: the next node's is set for it (`setExtension`, `setReach`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
+        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero {
+            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero
+            extras.reach = .zero
+            extras.reachGiven = false
+            extras.cover = .zero
+            extras.laidOutOrigin = .zero
+            extras.appliedParentOrigin = .zero
+            if hadOutset, let place = grid { frame = place.drawn }
+        }
+        if bounds.origin != .zero { bounds.origin = .zero }
+        if let extras {
+            extras.scrollTerms = nil
+            extras.scrollEventQueued = false
+        }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
         if materialView != nil {
@@ -720,6 +742,8 @@ extension NodeView {
         // `glassGroupAuto` with it: a row recycled onto a numeric group must
         // not report the old one's `auto` (LLP 1053.000.000.000).
         if glassGroupView != nil { props["glassGroup"] = nil; props["glassGroupAuto"] = nil; syncGlassGroup() }
+        // A parked view must not keep `NodeView.regionBars` above zero.
+        if isRegionBar { style["safe_area_bar"] = nil }
         #if os(iOS)
         if portalRelay != nil { props["declaredParent"] = nil; syncPortalRelay() }
         #endif
@@ -728,26 +752,28 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        afterScrollAnimation = nil
+        if let e = extras { e.afterScrollToken &+= 1 }
+        authoredScrollAnimating = false
         presenter?.pinnedRoom.forget(sv, node: self)
         resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
-        sv.setContentOffset(.zero, animated: false)
-        (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
-        (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
+        sv.resetForRecycle()
         presenter?.elementScrolls.forget(sv)
-        sv.contentSize = .zero
-        (sv as? ScrollView)?.contentShift = .zero
         sv.delegate = delegate
         content = .zero
         contentOrigin = .zero
         if let e = extras {
             e.beforeLayoutScroll = nil; e.hiddenScroll = nil; e.followedScroll = nil
+            e.followsEndAfterInteraction = false; e.followingEndAnimated = false; e.authoredScrollUntil = 0
             e.anchoredScrollTop = nil; e.retainedScrollTop = nil; e.lastScrollEvent = []
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
-            e.pendingScrollTop = nil; e.pendingScrollLeft = nil
-            e.afterScrollAnimation = nil; e.lastScrollAsk = 0
+            e.pendingScrollTop = nil; e.pendingScrollLeft = nil; e.pendingScrollTransfer = false
+            e.heldSize = nil; e.toTopBegan = nil; e.scrollWritten = nil
+            e.lastScrollAsk = 0
+            e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }
     }
     /// Taken for `newID`: a fresh view's state, before its create ops, and
@@ -759,7 +785,9 @@ extension NodeView {
         id = newID
         incarnation = NodePool.issue()
         scrollEnd?.reset()
-        if let e = extras { e.afterScrollAnimation = nil; e.lastScrollAsk = 0 }
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
+        if let e = extras { e.lastScrollAsk = 0 }
         #if os(iOS)
         extras?.reportingPinch?.resetForRecycle()
         extras?.reportingIndirectPinch?.resetForRecycle()

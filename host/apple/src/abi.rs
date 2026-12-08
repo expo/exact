@@ -42,7 +42,7 @@ pub struct Bridge<D: DataSource> {
     segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<Rc<std::cell::Cell<u64>>>,
     fonts_ctx: *mut c_void,
-    inline_geometry: Option<Rc<dyn exact_runner::geometry::InlineGeometry>>,
+    inline_geometry: Option<crate::geometry::InlineCallbacks>,
     /// The archive's `compat.json` (LLP 1030 D3a), from the `host!`
     /// invocation: what the runner's `delivery` resource says about this
     /// binary's cohort, its update store, and its executors.
@@ -322,6 +322,7 @@ impl<D: DataSource> Bridge<D> {
                 // request (LLP 1016.000 D8): the executor refuses it, fencing ordered work.
                 if r.request
                     .timeout_refusal()
+                    .or(r.request.keepalive_refusal())
                     .or(r.request.long_poll_refusal())
                     .is_some()
                 {
@@ -774,7 +775,10 @@ impl<D: DataSource> Bridge<D> {
         // Build the candidate beside the live host. A decode, app-identity,
         // or runner refusal must not turn a reload into an empty window.
         let carried = carried.or_else(|| self.host.as_ref().map(Host::carry));
-        let measurer = self.measurer(&hooks);
+        let booted_faults = carried
+            .as_ref()
+            .and_then(exact_runner::Carried::fault_snapshot);
+        let (measurer, renewed_measures) = self.measurer(&hooks);
         // A reload carries the running store (`Carried::store`). A fresh
         // session takes the granted platform snapshot before its first query,
         // just like boot_fresh; neither path releases effects until commit.
@@ -807,12 +811,13 @@ impl<D: DataSource> Bridge<D> {
         let wall = self.live_clock;
         let ctx = hooks.ctx;
         let launch = self.launch();
+        let layout = self.replacement_layout(width, height);
         match exact_runner::time::launching_with(launch, || {
             Host::boot_stored_after_decode_mode(
                 PlanBytes::input(&plan, entry),
                 data,
                 measurer,
-                self.launch_layout.clone(),
+                layout.clone(),
                 self.boot_viewport(width, height),
                 carried.as_ref(),
                 snapshot,
@@ -845,6 +850,7 @@ impl<D: DataSource> Bridge<D> {
             )
         }) {
             Ok((mut host, batch)) => {
+                host.renewed_measures = Some(renewed_measures);
                 host.launch_store = launch_store;
                 if let Some(why) = unbound {
                     host.log(&format!("{why}; every request is refused"));
@@ -854,6 +860,8 @@ impl<D: DataSource> Bridge<D> {
                     .then(crate::batch::take_binary_wire)
                     .flatten();
                 self.output = binary.clone().unwrap_or_else(|| batch.as_bytes().to_vec());
+                debug_assert_eq!(host.viewport(), (width, height));
+                debug_assert_eq!(host.runner().viewport().preferences, self.preferences);
                 self.prepared = Some(PreparedHost {
                     host,
                     batch,
@@ -864,7 +872,9 @@ impl<D: DataSource> Bridge<D> {
                     module: false,
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
-                    geometry: self.launch_layout.geometry.clone(),
+                    booted_faults,
+                    geometry: layout.geometry,
+                    preferences: self.preferences,
                 });
                 self.output.len() as u32
             }
@@ -911,7 +921,7 @@ impl<D: DataSource> Bridge<D> {
             });
             return self.emit(out);
         }
-        let mut event = match kind {
+        let event = match kind {
             // A press, with the modifiers held as a chord prefix (gallery F20).
             0 => {
                 let Some(event) = Event::press(&payload) else {
@@ -964,10 +974,23 @@ impl<D: DataSource> Bridge<D> {
             // the history swipe the Mac tracks (60), swipeleft (61), a scroll
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
             // pinch (67) and pinchrelease (68), a drag source's start (69)
-            // and end (70), a drag's `dragover` (71), and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73 => {
-                match Event::of_host_kind(kind, &payload) {
-                    Ok(event) => event,
+            // and end (70), a drag's `dragover` (71), `keyboardgeometrychange` (73),
+            // and plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19..=21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73..=75 => {
+                match crate::documents::decode_host_event(
+                    kind,
+                    &payload,
+                    self.document_owner,
+                    &mut self.host,
+                ) {
+                    Ok(Some(event)) => event,
+                    Ok(None) => {
+                        let out = self
+                            .host
+                            .as_ref()
+                            .map_or_else(not_booted, |h| h.refused(None));
+                        return self.emit(out);
+                    }
                     Err(error) => return self.refuse(error),
                 }
             }
@@ -1010,10 +1033,7 @@ impl<D: DataSource> Bridge<D> {
             _ => return self.refuse(&format!("unknown event kind {kind}")),
         };
         let out = match self.host.as_mut() {
-            Some(h) => {
-                crate::documents::size_event(&mut event, self.document_owner);
-                h.dispatch_at(view, event.acted(act), now_ms)
-            }
+            Some(h) => h.dispatch_at(view, event.acted(act), now_ms),
             None => not_booted(),
         };
         self.emit(out)
@@ -1373,6 +1393,9 @@ impl<D: DataSource> Bridge<D> {
         // `tap @t` / `type @t` answer a held device request (LLP 1069.007
         // D4) before any view is looked up.
         let out = match self.host.as_mut() {
+            Some(h) if exact_runner::agent::source_hold_refusal(&request).is_some() => {
+                exact_runner::agent::handle(h.runner(), &request)
+            }
             Some(h)
                 if exact_runner::json::field_str(&request, "op").as_deref() == Some("actions")
                     && exact_runner::json::field_bool(&request, "drain") =>

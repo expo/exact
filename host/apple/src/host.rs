@@ -87,7 +87,7 @@ mod root_tabs;
 #[cfg(test)]
 #[path = "root_tabs_tests.rs"]
 mod root_tabs_tests;
-use paragraph::props_for;
+use paragraph::{fit_scale, handler_name, props_for};
 #[path = "forma.rs"]
 mod forma;
 #[path = "persistence.rs"]
@@ -160,7 +160,7 @@ mod storage_tests;
 #[path = "svg.rs"]
 pub(crate) mod svg;
 #[path = "svg_lower.rs"]
-mod svg_lower;
+pub(crate) mod svg_lower;
 #[cfg(test)]
 #[path = "svg_tests.rs"]
 mod svg_tests;
@@ -194,8 +194,9 @@ pub enum HostError {
     /// The plan uses capabilities this archive doesn't link, by name
     /// (LLP 1047.001 D5): `Unlinked("grouped_lists")`.
     Unlinked(String),
-    /// The plan runs a command this host does not support (LLP 1010 §6.5).
-    Unsupported(&'static str),
+    /// The plan runs a command or binds a prop no Apple host supports (LLP
+    /// 1010 §6.5; LLP 1166.001 D3).
+    Unsupported(String),
     RuntimeIdExhausted,
 }
 
@@ -224,6 +225,7 @@ pub(crate) struct Mirror {
     /// Whether the block is the kernel's (a popover's, the viewport): a
     /// host that gives the popover its own is sent the used size again.
     implied: bool,
+    overflow_transform: bool,
 }
 
 /// What a source's `captureCanvas` is answered with where canvases are not
@@ -275,6 +277,10 @@ pub struct Host<D: DataSource> {
     /// This session's display scale for Canvas 2D (LLP 1056 D4).
     canvas_scale: f64,
     dirty_paragraphs: BTreeSet<ViewId>,
+    /// Views rebound to another list item in this commit (`renew.rs`, LLP 1078),
+    /// shared with [`crate::measure::CallbackMeasurer`] so layout measurement
+    /// discards retained reader geometry before framing the replacement item.
+    pub(crate) renewed_measures: Option<std::rc::Rc<std::cell::RefCell<IdSet<ViewId>>>>,
     pending_layout: IdSet<NodeKey>,
     pending_restyle: IdSet<NodeKey>,
     layout_withheld: bool,
@@ -375,6 +381,7 @@ pub struct Host<D: DataSource> {
     finished_deadline: Option<Option<f64>>,
     quiet_collection: Option<([u64; 8], String, Option<Vec<u8>>)>,
     resize_pending: bool,
+    pub(crate) in_resize: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     finish_passes: usize,
     #[cfg(test)]
@@ -580,12 +587,8 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5).
-        if exact_runner::uses::runs_document_scroll_by(&plan) {
-            return Err(HostError::Unsupported(
-                "`scrollBy(x, y)` is unavailable on Apple hosts",
-            ));
-        }
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8; LLP 1166.001 D3).
+        crate::link::check_supported(&plan)?;
         if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
             return Err(HostError::Unlinked(names));
         }
@@ -617,6 +620,7 @@ impl<D: DataSource> Host<D> {
             data.configure_secrets(shared)
                 .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
         }
+        let runner_viewport = layout.runner_viewport(viewport)?;
         // A display presents its pictures: `presented` waits for the first's.
         let was = exact_runner::page::set_awaits_present(start_on_frame);
         let platform = if cfg!(target_os = "macos") {
@@ -628,15 +632,13 @@ impl<D: DataSource> Host<D> {
         } else {
             exact_runner::page::Platform::Ios
         };
+        // The boot sends the window archive, empty or not, exactly when the plan
+        // declares `persist window`: its absence tells Swift that the window keeps
+        // no state (`finishWindowState`, LLP 1018 D2).
         let window_state_changed = plan
             .slots
             .iter()
-            .any(|row| row.persist == exact_plan::PersistScope::Window)
-            || carried.is_some_and(|c| {
-                c.store
-                    .iter()
-                    .any(|(k, _)| k.starts_with(exact_runner::Store::WINDOW_STATE))
-            });
+            .any(|row| row.persist == exact_plan::PersistScope::Window);
         let runner = platform.boot(|| {
             Runner::boot_with_delivery_linked(
                 links.runner,
@@ -647,7 +649,7 @@ impl<D: DataSource> Host<D> {
                 carried,
                 snapshot,
                 facts,
-                viewport,
+                runner_viewport,
                 launch,
             )
         });
@@ -793,6 +795,7 @@ impl<D: DataSource> Host<D> {
             finished_deadline: None,
             quiet_collection: None,
             resize_pending: false,
+            in_resize: Default::default(),
             #[cfg(test)]
             finish_passes: 0,
             #[cfg(test)]
@@ -813,6 +816,7 @@ impl<D: DataSource> Host<D> {
             holds_told: Default::default(),
             closed: Default::default(),
             declared_told: Vec::new(),
+            renewed_measures: None,
         };
         let mut batch = Batch::new();
         host.native_prepare_candidate().map_err(HostError::Layout)?;
@@ -868,6 +872,9 @@ impl<D: DataSource> Host<D> {
         if let Some(old) = previous {
             host.finish_replaced_motion(old, &order, &mut batch);
         }
+        host.runner.set_inline_geometry(Some(std::rc::Rc::new(
+            crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+        )));
         let (mut batch, _) = host.resize_rounds(batch, None);
         host.state_onto(&mut batch);
         let batch = host.write(batch, None);
@@ -1179,7 +1186,11 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         let a = self.runner.dispatch_at(view, event, self.now_ms);
         let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
+        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
+        if a.needs_apply {
+            crate::batch::mark_needs_apply(&mut out);
+        }
+        out
     }
 
     /// The platform's own Back from visit `id` (LLP 1115 D5), at `now_ms`.
@@ -1274,7 +1285,11 @@ impl<D: DataSource> Host<D> {
             (canvas.frame)(self);
         }
         let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
+        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
+        if a.needs_apply {
+            crate::batch::mark_needs_apply(&mut out);
+        }
+        out
     }
 
     /// The viewport changed: lay out again; the batch carries the frames
@@ -1479,20 +1494,5 @@ fn kind_for(node: &NodeRef<'_>) -> &'static str {
         NodeType::Video => "video",
         // A head takes no space and draws nothing; its title is the window's (LLP 1048.003 D1).
         NodeType::Head => "head",
-    }
-}
-
-/// @ref LLP 1116.001 D1.4 — Swift's run-size multiplier for a fitted paragraph; none at full size.
-pub(super) fn fit_scale(node: &NodeRef<'_>) -> Option<String> {
-    let scale = node.fit_scale();
-    (node.node_type == NodeType::Text && scale != 1.0).then(|| style::num(scale))
-}
-
-fn handler_name(e: EventKind) -> Option<&'static str> {
-    match e {
-        // The runner raises these itself, after collection feedback and
-        // after layout: nothing for the presenter to listen for.
-        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
-        _ => Some(e.name()),
     }
 }

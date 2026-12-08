@@ -9,7 +9,9 @@ use exact_kernel::StyleId;
 /// unmapped `:active` rows stay for their own passes.
 fn rows(a: &Attr) -> Vec<StyleId> {
     let n = a.name.as_str();
-    if crate::states::row_name(n) != n {
+    if contract_syntax::state::state_of(n).is_some_and(|(s, _)| s != "active")
+        || crate::states::row_name(n) != n
+    {
         return Vec::new();
     }
     crate::tags::rows(a)
@@ -60,8 +62,9 @@ fn tint(id: StyleId) -> bool {
 /// Validate a `button`'s authored `appearance` attribute (`"auto"` or `"none"`).
 pub(crate) fn explicit_appearance(attrs: &[Attr]) -> Result<Option<&str>, LowerError> {
     match attrs.iter().rev().find(|a| a.name == "appearance") {
+        _ if crate::states::bare_appearance(attrs) => Ok(Some("none")),
         None => Ok(None),
-        Some(a) => match &a.value {
+        Some(a) => match crate::controls::without_ascriptions(&a.value) {
             Expr::Str(v, _) if v == "auto" || v == "none" => Ok(Some(v.as_str())),
             _ => err("lower-appearance", "a `button`'s `appearance` is a literal: `\"auto\"` (the platform's own button) or `\"none\"` (the bare box). To switch between them, write `if` with two buttons", a.span),
         },

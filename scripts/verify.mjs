@@ -8,7 +8,8 @@
 // width (iOS: the simulator's own size, with UIKit's bars), and runs `check` light and dark there, having read the screen's
 // accessibility tree once (verify-ax.mjs). Each test's end screen is checked the same way inside the test's own session (the web at both
 // widths, resized to each), so its secondary screens and populated states are in the report. An end on a system alert
-// gets one finding asking the test to answer it; its screen is left unjudged, including at the largest text size. Then the app
+// gets an `alert` finding asking the test to answer it and skips `check` and largest-text judging (on Android, `tree --ax`
+// still reads the front alert window, reporting any findings there with incomplete coverage). Then the app
 // relaunches once on the store a passing test left, on real time (at most REAL_MS) and under the zone, locale and seed
 // the test launched with and the date it had reached (its launch date plus its `clock` steps, as a `reload` relaunches,
 // LLP 1116.007 D3.4, LLP 1116.009 D1), and its first screen is compared with a fresh launch's under the same (the
@@ -58,7 +59,7 @@ import { holderOf } from './port-lock.mjs';
 import { selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { contractVerify, semanticsSummary } from './verify-semantics.mjs';
 import { rustVerify } from './verify-rust.mjs';
-import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
+import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, readsAx, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
 import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import { duoLeg, resolveDuoChoice, startParallelDuo } from './verify-duo.mjs';
 export { byRule, groups, ruleOf, largeRemedy };
@@ -371,10 +372,6 @@ async function reloadEnd(s, t, persisted = []) {
 /** `check both` on the session at each of `sizes` (null: as it is; else resized to it first), a run per size and scheme
  * tagged with its `screen`; a resource that failed is a line of each. `shot(viewport, scheme)` names a capture to keep.
  * With `ax`, the screen's accessibility tree is read once first, as it stands, and kept as the runs' `ax` (LLP 1166.002 D1). */
-/** Whether a launch verify reads the accessibility tree of asks the host to load its accessibility runtime: UIKit's
- * loads only for an assistive technology, and a simulator has none, so every screen's tree would come back unread
- * (`open`'s `ax`, as a drive that asks `tree --ax` passes it; LLP 1156.006.000 D15). */
-const readsAx = (host) => host === 'ios' && 'try'; // if the simulator allows: `withAccessibilityRuntime`
 async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) {
   const [{ checkOp }, { axHere }] = await Promise.all([import('./agent-check.mjs'), import('./verify-ax.mjs')]);
   const failed = Object.entries(state?.failed ?? {}).map(([name, why]) => `  failed   resource ${name}: ${why}; the screen shows its placeholder or last value`);
@@ -384,9 +381,8 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
     if (kept) await s.screenshot(kept);
     return [{ screen, size: [vp.w, vp.h], scheme: 'light', unchecked: true, ...(kept ? { shot: kept } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] }];
   }
-  const runs = [];
-  if (s.host === 'android') return (await import('./agent-android.mjs')).androidCaptures(s, { screen, shot, failed });
   const read = ax ? await axHere(s, screen, ACCEPT) : null;
+  const runs = [];
   for (const size of sizes) {
     if (size) { await s.resize(...size); await s.clock('settle'); }
     const r = await checkOp(s, ['both'], { shots: shot, accept: ACCEPT });
@@ -400,8 +396,8 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
   return Object.defineProperty(runs, 'ax', { value: read });
 }
 
-/** What verify android does not do yet (agent-android.mjs `androidCaptures`), said in its report. */
-const ANDROID = 'not on Android yet: check\'s findings (each screen is captured unjudged, light and dark: look at them), a read of the accessibility tree (tree --ax), the largest text size, the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)';
+/** What verify android does not do yet, said in its report. */
+const ANDROID = 'not on Android yet: the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)';
 
 // LLP 1116.019 D2: each screen verify visits is read again at the largest text size, and what spills is reported, counted
 // and never failing the run (LLP 1116.020 D4: uncounted, half of the builders who saw them stopped at "verify: clean"): the
@@ -411,7 +407,7 @@ const ANDROID = 'not on Android yet: check\'s findings (each screen is captured 
 // a remedy that keeps the text's size: a smaller font is the platform tell this pass exists to prevent. The web omits
 // what iOS projects into its navigation bar and its tab bar: the web's boxes there do not measure UIKit's title, items
 // and tabs.
-export const LARGEST = 'accessibility-extra-extra-extra-large', LARGEST_PX = 53;
+export const LARGEST = 'accessibility-extra-extra-extra-large', LARGEST_PX = 53, ANDROID_LARGEST_PX = 32;
 const LARGE_KINDS = new Set(['overflow', 'clipped', 'overlap', 'squeezed']), PAGES = 6;
 /** LLP 1116.020 D4: each font size the app's own Contract fixes (no-tells.mjs `fixedSizesIn`), which no spill shows (a fixed
  * size never grows to spill), and LLP 1116.021 D6's two like it: a symbol sized in points beside text that grows
@@ -420,7 +416,7 @@ const LARGE_KINDS = new Set(['overflow', 'clipped', 'overlap', 'squeezed']), PAG
  * `fixed-symbol` or `broken-words`, the node's testId) apart, and how many lines are font sizes. Exact's parts that are
  * fixed on purpose are the library's, not here. */
 export async function fixedType(dir, host, accept = ACCEPT) {
-  const { contractFiles, fixedSizesIn, fixedSymbolsIn, brokenWordsIn } = await import('./no-tells.mjs'), unit = host === 'ios' ? 'pt' : 'px', lines = [], accepted = [];
+  const { contractFiles, fixedSizesIn, fixedSymbolsIn, brokenWordsIn } = await import('./no-tells.mjs'), unit = host === 'ios' ? 'pt' : host === 'android' ? 'dp' : 'px', lines = [], accepted = [];
   let fonts = 0;
   const add = (finding, testId, said) => {
     const takes = testId != null && accept.find((e) => e.finding === finding && (/^[^*]+\*$/.test(e.node) ? testId.startsWith(e.node.slice(0, -1)) : e.node === testId));
@@ -477,29 +473,30 @@ export function systemAlert(state) {
 
 export async function largestText(s, screen, { baseline = null, recordPath = null, io = contentSize, pollMs = 3000 } = {}) {
   if (systemAlert(await s.state())) return null;
-  const web = s.host === 'web', udid = s.carrier?.udid;
-  const rec = !web && udid ? (recordPath ?? contentSizeRecord(udid)) : null;
-  let was = web ? null : baseline;
-  if (!web && !was && udid) {
+  const web = s.host === 'web', android = s.host === 'android', udid = s.carrier?.udid;
+  const rec = !web && !android && udid ? (recordPath ?? contentSizeRecord(udid)) : null;
+  let was = web || android ? null : baseline;
+  if (!web && !android && !was && udid) {
     try { was = JSON.parse(readFileSync(rec, 'utf8')).baseline ?? null; } catch {}
     was ??= io(udid).stdout?.trim() || null;
   }
-  if (!web && !was) return null;
+  if (!web && !android && !was) return null;
   const started = Date.now(), body = async () => (await s.prefer({})).page?.['root-font-size'];
   const before = web ? null : await body();
   const restore = () => {
-    if (!web && was !== LARGEST) {
+    if (!web && !android && was !== LARGEST) {
       const r = io(udid, was);
       if (!baseline && rec && r?.status === 0) rmSync(rec, { force: true });
     }
   };
-  const forget = web ? () => {} : whenEnded(restore);
+  const forget = web || android ? () => {} : whenEnded(restore);
   try {
     if (web) {
       // Each session it reads closes after it, so the page's own size is not put back.
       await s.resize(...WEB_SIZES[0]);
       await s.prefer({ 'root-font-size': LARGEST_PX });
-    } else if (was !== LARGEST) {
+    } else if (android) await s.prefer({ 'root-font-size': ANDROID_LARGEST_PX });
+    else if (was !== LARGEST) {
       if (rec) { mkdirSync(dirname(rec), { recursive: true }); writeFileSync(rec, JSON.stringify({ baseline: was })); }
       const set = io(udid, LARGEST);
       if (set.status !== 0) return { screen, error: `simctl ui content_size: ${firstLine(set.stderr)}` };
@@ -527,7 +524,7 @@ export async function largestText(s, screen, { baseline = null, recordPath = nul
       for (const a of obs.advice ?? []) if (a.kind === 'menu') omit(a.id);
       const before = found.size;
       const compared = { ...obs, items: (obs.items ?? []).filter(it => !projected.has(it.id) && !projected.has(it.of)) };
-      for (const f of judge(compared, null, { host: web ? 'web' : 'ios' })) {
+      for (const f of judge(compared, null, { host: web ? 'web' : android ? 'android' : 'ios' })) {
         const key = `${f.kind} ${f.id} ${f.detail?.axis ?? ''}`;
         if (LARGE_KINDS.has(f.kind) && !accepts(ACCEPT, f, nodes) && !found.has(key)) found.set(key, f);
       }
@@ -543,9 +540,9 @@ export async function largestText(s, screen, { baseline = null, recordPath = nul
     }
     const parents = new Map((tree.nodes ?? []).flatMap((n) => (n.children ?? []).map((c) => [c, n.id])));
     const inRow = (id) => { for (let at = parents.get(id); at != null; at = parents.get(at)) if (nodes.get(at)?.type === 'List') return true; return false; };
-    return { screen, ...(shots.length ? { shots } : {}), size: [obs.viewport.w, obs.viewport.h], rootFontSize: web ? LARGEST_PX : await body(), lines: [...found.values()].map((f) => line({ ...f, hint: largeRemedy(f, { inRow: inRow(f.id) || (f.of != null && inRow(f.of)) }) }, nodes)), ms: Date.now() - started };
+    return { screen, ...(shots.length ? { shots } : {}), size: [obs.viewport.w, obs.viewport.h], rootFontSize: web ? LARGEST_PX : android ? (await body() ?? ANDROID_LARGEST_PX) : await body(), lines: [...found.values()].map((f) => line({ ...f, hint: largeRemedy(f, { inRow: inRow(f.id) || (f.of != null && inRow(f.of)) }) }, nodes)), ms: Date.now() - started };
   } catch (e) { return { screen, error: e.message }; }
-  finally { restore(); forget(); }
+  finally { if (android && before != null && before !== ANDROID_LARGEST_PX) await s.prefer({ 'root-font-size': before }).then(() => s.clock('settle')).catch(() => {}); restore(); forget(); }
 }
 
 /** An iOS test end whose window the test sized (`size 1100x800`) is that window scaled to fit the phone (ExactViewIOS.swift):
@@ -580,10 +577,12 @@ export const testEnd = (host, shots, persisted, capture = true, { baseline = nul
   const shot = (vp, scheme) => (scheme === 'light' && (host !== 'web' || vp.w === near[0]) ? path : undefined);
   if (systemAlert(state)) {
     const vp = (await s.layout()).viewport, scheme = (await s.prefer({})).media?.['prefers-color-scheme'] ?? 'light';
+    const read = host === 'android' ? await (await import('./verify-ax.mjs')).axHere(s, t.name, ACCEPT) : null;
     await s.screenshot(path);
     const line = '  alert    the test ends on a system alert: the screen under it is not checked; answer the alert before the test ends to check it';
-    return { ...kept, shot: path, refusals: await refusalsIn(s, t.expectedRefusals), runs: [{ screen: t.name, size: [vp.w, vp.h], scheme, shot: path,
-      findings: [{ kind: 'alert', line }], accepted: [], lines: [line], hidden: 0, advice: [] }], reloaded: await reloadEnd(s, t, persisted) };
+    const runs = [{ screen: t.name, size: [vp.w, vp.h], scheme, shot: path, findings: [{ kind: 'alert', line }], accepted: [], lines: [line], hidden: 0, advice: [] }];
+    if (read) Object.defineProperty(runs, 'ax', { value: read });
+    return { ...kept, shot: path, refusals: await refusalsIn(s, t.expectedRefusals), runs, reloaded: await reloadEnd(s, t, persisted) };
   }
   const runs = await checkHere(s, { screen: t.name, sizes: host === 'web' ? WEB_SIZES : [null], shot, state });
   if (host === 'ios') scaledEnd(runs, t.size);
@@ -734,12 +733,12 @@ async function checkAt(host, app, size, store, shots, { baseline = null, appServ
     await s.clock('settle');
     const state = await s.state().catch(() => ({}));
     const facts = !size || size === WEB_SIZES[0] ? await seen(s, state) : null;
-    const runs = await checkHere(s, { screen: FIRST, shot: (vp, scheme) => resolve(shots, `${host}-${vp.w}x${vp.h}-${scheme}.png`), state, ax: !size || size === WEB_SIZES[0] });
+    const runs = await checkHere(s, { screen: FIRST, shot: (vp, scheme) => resolve(shots, `${host}-${Math.round(vp.w)}x${Math.round(vp.h)}-${scheme}.png`), state, ax: !size || size === WEB_SIZES[0] });
     if (facts) Object.defineProperty(runs, 'seen', { value: facts });
     Object.defineProperty(runs, 'refusals', { value: await refusalsIn(s) });
     // Read tallContent before largestText so the height check sees normal text size, not LARGEST.
     const tall = host === 'ios' ? await tallContent(s) : undefined;
-    if (host === 'ios' || size === WEB_SIZES[0]) Object.defineProperty(runs, 'large', { value: await largestText(s, FIRST, { baseline }) });
+    if (host === 'ios' || host === 'android' || size === WEB_SIZES[0]) Object.defineProperty(runs, 'large', { value: await largestText(s, FIRST, { baseline }) });
     if (host === 'ios') Object.defineProperties(runs, { tall: { value: tall }, udid: { value: s.carrier?.udid ?? null } });
     return runs;
   } finally {
@@ -1105,7 +1104,7 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   if (large.length) {
     const read = large.filter((l) => !l.error), failedLarge = large.filter((l) => l.error), shown = distinctFindings(read.map((l) => ({ ...l, scheme: 'light' })));
     const root = [...new Set(read.map((l) => l.rootFontSize).filter(Boolean))].join(', ');
-    const size = host === 'ios' ? `${LARGEST}${root ? `, body ${root} pt` : ''}` : `root font size ${root || LARGEST_PX} px at ${WEB_SIZES[0].join('x')}, iOS's body at its largest`;
+    const size = host === 'ios' ? `${LARGEST}${root ? `, body ${root} pt` : ''}` : host === 'android' ? `fontScale 2.0, body ${root || ANDROID_LARGEST_PX} dp` : `root font size ${root || LARGEST_PX} px at ${WEB_SIZES[0].join('x')}, iOS's body at its largest`;
     const largeStatus = shown.length ? `${plural(shown.length, 'finding')} (the app's own layout: give the text room; a smaller or fixed font is the tell)` : read.length ? 'nothing spills' : 'not read';
     out.push(`largest text size (${size}), ${plural(read.length, 'screen')}: ${largeStatus}`, ...byRule(shown));
     largeCount = shown.length; for (const l of shown) counted(`${ruleOf(l)} at the largest text size`);

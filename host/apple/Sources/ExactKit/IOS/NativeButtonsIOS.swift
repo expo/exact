@@ -81,7 +81,7 @@ package final class NativeButtonIOS: UIButton {
     package override func updateConfiguration() {
         super.updateConfiguration()
         if let written { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     /// Glass ignores imageColorTransformer. Own only the tinted image while
     /// active; other native configuration fields remain UIKit's and the client's.
@@ -112,7 +112,7 @@ package final class NativeButtonIOS: UIButton {
     }
     func refreshActiveState() {
         updateActiveImage()
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     private func updateActiveImage() {
         guard isGlass || activeImage != nil else { return }
@@ -222,6 +222,8 @@ package final class NativeButtonIOS: UIButton {
     /// A native button sent no padding: every side UIKit's
     static let unsaid: [CGFloat?] = [nil, nil, nil, nil]
     var written: Written?
+    /// Its authored active properties in motion (NativeButtonState.swift).
+    var activeMotion = ActiveMotion()
     /// Its natural size, kept for what it was measured with: UIKit lays the
     /// configuration out again for each ask, and every batch asks.
     private var measured: (written: Written?, traits: [AnyHashable], size: CGSize)?
@@ -280,12 +282,15 @@ package final class NativeButtonIOS: UIButton {
     /// A native invoker of a `role="menu"` popover shows it as its own
     /// pull-down (`MenuHost.nativeMenu`), as `MenuButton` does for a custom one.
     weak var menuFocus: MenuFocus?
+    /// Set by its first pull-down and kept through parking, so a menu it shows for a later row is noted too.
+    weak var menus: MenuHost?
     @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
     /// The target and heading its menu was built for.
     var menuShape: String?
-    private(set) var isMenuOpen = false
-    private var menuConfiguration: UIContextMenuConfiguration?
+    private(set) var isMenuOpen = false { didSet { notePresenting() } }
+    private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
     /// True once an un-displayed configuration was cancelled by `dismissMenu()` while in a window,
     /// so the native button retires as a heavy leaf instead of parking into the next row.
     private var menuAbandoned = false
@@ -567,6 +572,7 @@ extension MenuHost {
         if button.popover !== pop { button.dismissMenu() }
         button.popover = pop
         button.menuFocus = focus
+        button.menus = self
         button.toggled = menuToggle(for: pop)
         button.showsMenuAsPrimaryAction = true
         button.preferredMenuElementOrder = Self.order(v.props["menuOrder"])
@@ -583,13 +589,19 @@ extension MenuHost {
         button.toggled = nil
         button.menuFocus = nil
     }
-    /// A parked button with a menu is `id`'s now. Its menu answers only the
-    /// row it was built for (`rows(of:)` checks the incarnation), so the
-    /// sync builds `id`'s, or ends it if `id` opens no menu.
-    func adoptNativeMenu(_ button: NativeButtonIOS, of id: UInt32) {
+    /// A parked button with a menu is `node`'s now. Its menu answers only the
+    /// row it was built for (`rows(of:)` checks the incarnation), so the sync
+    /// builds `node`'s, or ends it if `node` opens no menu. A node that names
+    /// no target ends it here, since its batch may skip that sync
+    /// (`classifyListRows`).
+    func adoptNativeMenu(_ button: NativeButtonIOS, of node: NodeView) {
         guard button.menu != nil else { return }
+        guard node.props["popovertarget"] != nil || node.props["commandfor"] != nil else {
+            Self.endNativeMenu(button)
+            return
+        }
         button.menuShape = nil
-        nativeMenus[id] = button
+        nativeMenus[node.id] = button
     }
     /// The native button no longer opens a menu: its primary action is its activation again.
     static func endNativeMenu(_ button: NativeButtonIOS) {

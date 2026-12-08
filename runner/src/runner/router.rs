@@ -105,6 +105,10 @@ pub trait Routing {
     /// (LLP 1038 D8): `Ok(target)` to open (possibly redirected to a declared
     /// fallback) or `Err(reason)` when refused without a fallback.
     fn resolve_external(&self, location: &str) -> Result<String, String>;
+    /// The canonical location an external entry at `location` keeps
+    /// (`RouterChange::external`); `None` when the table redirects or
+    /// refuses it. Journals nothing.
+    fn admitted_external(&self, location: &str) -> Option<String>;
     /// Whether the table declares one location: a single route besides
     /// `notfound`, which is then the root `/` (`Table::check`).
     fn one_location(&self) -> bool;
@@ -172,18 +176,7 @@ pub fn routing(plan: &Plan) -> Result<Option<Box<dyn Routing>>, RunnerError> {
     Ok(RouterContext::from_plan(plan)?.map(|r| Box::new(r) as Box<dyn Routing>))
 }
 
-/// Whether a launch at `location` lands on a route, asked before boot so a
-/// command line refuses a location before anything starts (LLP 1101.003
-/// D3): a declared pattern matches it, or the table declares `notfound`.
-/// A plan with no router has one location, `/`, with any query.
-pub fn launch_matches(plan: &Plan, location: &str) -> Result<bool, RunnerError> {
-    match RouterContext::from_plan(plan)? {
-        Some(router) => {
-            Ok(router.matches_pattern(location) || router.table.routes.iter().any(|r| r.notfound))
-        }
-        None => Ok(exact_route::canonical(location).split(['?', '#']).next() == Some("/")),
-    }
-}
+pub use router_context::launch_matches;
 
 /// The checked table and shape metadata shared by the runner's VM evaluations.
 /// Constructed by boot from the plan; no additional declaration authority.
@@ -761,6 +754,10 @@ impl Routing for RouterContext {
         self.resolve_external_loc("external", location)
     }
 
+    fn admitted_external(&self, location: &str) -> Option<String> {
+        self.admitted_external_loc(location)
+    }
+
     fn change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
         // A committed value was validated, so it holds no NaN: the same
         // object is an equal one.
@@ -815,6 +812,7 @@ impl Routing for RouterContext {
         Ok(Some(RouterChange {
             top: top.id,
             url: top.url.clone(),
+            external: self.opens_external(&top.url),
             fragment: top.fragment.clone(),
             scroll,
             activation: 0,
@@ -870,6 +868,7 @@ impl Routing for RouterContext {
             (scroll || traversed.is_some()).then(|| RouterChange {
                 top: top.id,
                 url: top.url.clone(),
+                external: self.opens_external(&top.url),
                 fragment: top.fragment.clone(),
                 scroll,
                 activation: 0,
@@ -1110,12 +1109,18 @@ impl<D: DataSource> Runner<D> {
     fn init_slot(&mut self, i: usize, carried: Option<&Carried>) -> Result<(), RunnerError> {
         let row = &self.plan.slots[i];
         let name = self.plan.str(row.name);
-        let kept = carried
+        let mut kept = carried
             .and_then(|c| c.slots.iter().find(|(n, _)| n == name))
             .map(|(_, v)| v.clone())
             .filter(|v| v.conforms(&self.plan, row.ty));
-        let carried = kept.is_some();
-        let v = match kept {
+        // A persisted slot's initial value, which `forget` restores, is
+        // evaluated once and carried while it fits (LLP 1018 D2).
+        let initial = match row.is_persisted() {
+            true => carried.and_then(|c| self.carried_value(i, &c.persist_initial)),
+            false => kept.take(),
+        };
+        let evaluated = initial.is_none();
+        let v = match initial {
             Some(v) => v,
             None => self
                 .eval(row.init, &[], &[])
@@ -1124,12 +1129,15 @@ impl<D: DataSource> Runner<D> {
         if !v.conforms(&self.plan, row.ty) {
             return Err(RunnerError::slot_type(&self.plan, &v, row.ty, name));
         }
-        // A persisted slot takes the store's value over its initializer's
+        if row.late && evaluated && self.data.rendering_document() {
+            let facts = crate::instance::InitializerFacts::provenance(self, row.init, &[]);
+            self.render_initializer_facts.insert(i, facts);
+        }
+        // A persisted slot takes the store's value over its initial one
         // (LLP 1116 D5); a carried value is this session's and wins.
-        self.slots[i] = if carried {
-            v
-        } else {
-            self.restore_persisted(i, v)
+        self.slots[i] = match row.is_persisted() {
+            true => self.init_persisted(i, v, kept, carried),
+            false => v,
         };
         Ok(())
     }
@@ -1156,6 +1164,13 @@ impl<D: DataSource> Runner<D> {
             context.commit(value, change, self.clock.due, self.clock.delivery);
         }
         self.log_router_refusals();
+    }
+
+    pub(in crate::runner) fn fragment_ready(&self) -> bool {
+        self.router.as_ref().is_some_and(|r| r.fragment_due())
+            && self.data_source_ready()
+            && !self.has_pending()
+            && !self.commands.iter().any(|c| c.name == "scrollIntoView")
     }
 
     /// The host's scroll to the selected visit's fragment, as the command
@@ -1190,7 +1205,9 @@ impl<D: DataSource> Runner<D> {
             Value::Number(activation as f64),
         ];
         let lineage = self.issued_with_lineage();
-        (self.commands).push(super::Command::own("scrollToFragment", args, lineage));
+        let mut command = super::Command::own("scrollToFragment", args, lineage);
+        command.batch = self.batch;
+        self.commands.push(command);
     }
 
     /// A refused commit's navigation intent goes with it (LLP 1153 D5).

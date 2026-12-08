@@ -140,6 +140,9 @@ fn to_lower_case_links_the_case_tables_and_slice_links_nothing() {
     assert_eq!(lower.to_string(), "text_transform");
     let upper = used("component A\n  state s = \"Ab\"\n  view\n    text s.toUpperCase()\n");
     assert_eq!(upper.to_string(), "text_transform");
+    let fold = used("component A\n  state s = \"é\"\n  view\n    text foldAccents(s)\n");
+    assert_eq!(fold.to_string(), "fold_accents");
+    assert!(!cut.has(Capability::FoldAccents));
 }
 
 #[test]
@@ -212,6 +215,10 @@ fn css_animations_are_linked_by_use() {
         used("component A\n  view\n    box -exact-exit-animation=\"none\"\n")
             .has(Capability::Animations)
     );
+    // expo/exact#3616: keyframes that move `clip-path` link no `effects`;
+    // the engine's value is drawn without its grammar.
+    let reveal = used("keyframes reveal\n  from clip-path=\"inset(0 100% 0 0)\"\n  to clip-path=\"inset(0 0 0 0)\"\ncomponent A\n  view\n    box animation=\"reveal 600ms ease-out\"\n");
+    assert_eq!(reveal.to_string(), "animations");
 }
 
 #[test]

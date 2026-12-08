@@ -907,13 +907,13 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   Cause: under the default `viewport-fit="auto"`, a root that holds a native
   container (a root `tablist`, a navigation stack) covers the whole screen so its
   bars reach under the status bar, but `env()` stays 0; the host clears each route's
-  content of the status bar and its bars instead, by padding the route or by UIKit's
-  inset on its scroller (LLP 1123 D1). The same `env()` padding inside a route only
-  seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
-  `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
-  inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--status-top) + 8px)"`, with
-  `--status-top="var(--exact-safe-area-inset-top)"` on the root. A `top` that reads
+  content of the status bar and its bars in its content root instead (LLP 1123 D1, D3).
+  Padding by `env()` inside a route adds 0 to that clearance. To place the banner,
+  use `top="calc(var(--status-top) + 8px)"` with
+  `--status-top="var(--exact-safe-area-inset-top)"` on the full-height root outside all
+  owners (LLP 1123 D9). The route itself reads 0 on every edge it keeps cleared.
+  Add `-exact-safe-area-ignore` to take an edge, or read the raw owner's inset on
+  Apple with `var(--exact-owner-safe-area-inset-top, 0px)`. A `top` that reads
   the banner's own inset warns `lower-value-moves-reader`. A box that covers the
   screen pads its top with the inset and its bottom with `var(--exact-safe-area-inset-bottom)`: its
   background still reaches the screen's edges, and its rows start below the status
@@ -989,6 +989,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   platform's Material surface, or use `light-dark(...)` / system color roles so light and
   dark modes both look right. Non-uniform or elliptical `border-radius` falls back to
   Material's 4 dp and logs once. (LLP 1115.001 D10, #1956.)
+- **A `dialog` with a literal `id` in a shared component or under a `for` fails the build (`lower-duplicate-id`).**
+  Cause: tab stacks stay mounted, and a `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021).
+  After component expansion, two `dialog` elements with the same literal `id` not on exclusive arms of one `if` or `match`, or a single literal-`id` `dialog` under a `for` (including a tab's stack `for e in t.stack`), can be mounted twice at once and are refused.
+  Fix: give each dialog its own `id` — pass `id: string` as a prop to a shared component, or under a `for` build it from the row's key such as ``id=`edit-${e.id}` `` and pass that string to `showModal`, `close` and `commandfor` — or move an app-wide `dialog` out of the repetition. Computed `id`s are never refused; where two mounted elements end up with one, every host takes the first in tree order, as `document.getElementById` does, and an action's command journals the `id`. (LLP 1021, #3364.)
 
 ## Porting a React Native app
 
@@ -1420,6 +1424,18 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   ends the page first. Fix: navigate in the mutation's `then`, which runs once the
   write has answered. (Authoring bench, LLP 1087, a2-contacts and t2-todo, 2026-10-05.)
 
+- **A URL opened in a mutation's `then` may open no window on the web.** An
+  action that awaits a request (a checkout session, a share link) and then runs
+  `openURL(url, id)` hears `failed` once the press is a few seconds old, opens
+  nothing, and the journal says `openURL refused: https: outside a press …`.
+  Cause: a browser's pop-up blocker opens a new tab only inside a press (HTML's
+  transient activation), and a `noopener` open cannot say whether it did, so
+  the web asks the browser only inside one. Fix: when `id`'s `change` hears
+  `failed`, show the URL as a link the person presses, or open it with
+  `target="_self"`. In a drive a `tap` is a press, and the drive's `clock` does
+  not age it: the browser counts real seconds. Native hosts have no such rule.
+  (expo/exact#3714.)
+
 - **Import a module event where its attribute is written.** After `use reading
   as tagEvent from "@exact/nfc"`, write `main tagEvent=tagRead` on the root.
   The attribute uses the imported name; `reading=` is unknown unless imported
@@ -1755,6 +1771,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Driving and testing
 
+- **A screen works under `clock data` but, on a device, reads one resource's
+  placeholder after another has answered.** Sources answer in no fixed order,
+  and a test that waits for all of them never sees the moment between. A view
+  that made a list from `window` once `live.active` was true made it from
+  `window`'s `else empty()` (an `estimated-item-height` of 0) when `live`
+  answered first, and the runner refused it. Reach that state with `hold source
+  feedWindow` leading the test: `window` stays pending in its placeholder while
+  `liveRow` answers, and `release source feedWindow` publishes the kept result
+  (native hosts; [grammar](contract-grammar.md#authored-tests)). (expo/exact#3073.)
+
 - **`bun test` fails on an `@exact/*` import with `Export named '…' not found in module '…/exact.json'`.**
   Capability packages export `./exact.json` from `package.json`, and Exact's build generates their
   TypeScript binding from that declaration. Outside Exact's build, register `mock.module` (throwing on
@@ -1989,6 +2015,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Windows serves its frames), fires the frame's `error`, and a `partition` its
   `navigateerror`.
 
+- **On Linux an `iframe` needs the system's WPE WebKit 2.54 or later.** Debian
+  testing (forky) and unstable (sid) package it (`libwpewebkit-2.0-1`); Debian 13
+  (trixie) has 2.48, and Ubuntu and Fedora do not package it yet. There the
+  frame keeps its box, draws nothing, `tree` calls it `unavailable`, and the
+  journal says why once. WebKit's sandbox (bubblewrap) must be allowed to make
+  namespaces: in a container with Docker's default confinement the frame is
+  unavailable, and the journal says so. The guest loads on real time: drive it
+  with `clock +N real`, not `clock settle`. The agent's `tap` and `type` act on the
+  app, never on the guest; only the person's own pointer and keys reach it, and
+  a press in a frame gives it the keyboard (Tab leaves a frame but does not
+  enter one). The
+  sources and refusals are Windows' (`app:/` and `exact.invalid` fire `error`, a
+  `partition` its `navigateerror`), and an app's pages are served at
+  `exact-app://app`, as on Apple.
+
 - **`EXACT_MAC_BIN` overrides the bundled macOS launch and skips the freshness
   check.** A bare executable named by this override has no bundled App Transport
   Security policy. An executable inside an `.app` reads its assets (bundled pages,
@@ -2061,8 +2102,10 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   frame without `partition=` answers `NotSupportedError`, an `evaluate` that
   opens `alert`, `confirm` or `prompt` answers only once the dialog is answered
   (so call `handleUserPrompt` after `userpromptopened=` without awaiting it
-  first), `expression` is one expression (`callFunction` takes statements), and
-  `result` is typed as a record (`as unknown as string`).
+  first), `expression` is one expression (`callFunction` takes statements),
+  `functionDeclaration` (in `addPreloadScript` and `callFunction`) is a string
+  of source, since natively `fn.toString()` gives Hermes's `[bytecode]` stub,
+  and `result` is typed as a record (`as unknown as string`).
   (LLP 1020.002, stage 4, 2026-10-25; updated for `rust.data.packages` in #2291.)
 
 - **A local PDF in an `iframe` is no web page on Apple.** An unsandboxed,
@@ -2344,10 +2387,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   is `font-size` on the image, not `width`, `height` or `object-fit`. Its own
   colour is `-exact-tint-color`; the title's is `color`. Use a custom `button`
   without `appearance="auto"` for aligned image frames or arbitrary children.
-  `-exact-control-size` and `-exact-corner-style` are admitted only on an
-  explicit native button, including through classes, and `-exact-control-size`
-  also written on a segmented control, a `tablist` or `radiogroup`.
-  (LLP 1069.011.001 D8, D12–D14.)
+  `-exact-corner-style` is admitted only on a native button, including through
+  classes. `-exact-control-size` is admitted on a native button, a native
+  `select` or single-line `input` (directly or in a `control` part alongside
+  `accent-color`; refused on `input type="file"` by Apple hosts, on
+  `input type="color"` by native hosts, and on terminal and watchOS), and a
+  segmented control
+  (`tablist` or `radiogroup`); `textarea` and `appearance="none"` controls
+  refuse it. On iOS, `select` maps to `UIButton.Configuration.buttonSize` while
+  `UITextField` keeps Dynamic Type `.body` as a declared platform stand-in.
+  (LLP 1069.011.001 D8, D12–D14; LLP 1104 D3; LLP 1139 D2/D6.)
 
 - **`Request::continuation` does not compile: "type annotations needed"**, or
   an Apple production build answers a source's request with `Unlinked("io")`.
@@ -2460,6 +2509,18 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   tool on the web door, an undeclared route whose page would wait for the reader activates `idle`
   instead, and registers its tools once the page has loaded and is idle. (Exact Bistro, a WebMCP
   demo site, 2026-11-12.)
+
+- **A Rust `else source()` row that cannot answer deterministically at build fails the web build.** The
+  page loads a Rust module after its first frame, so the web build asks a fresh module session for `/`,
+  each static client route, any client-rendered `notfound` route, and each supported locale table, keeping
+  pure launch answers for each baked route's first frame while leaving `out/app.plan` and the JS server
+  bundle unbaked for `render=build` and `render=request` (running all fallbacks live when any `else` row
+  writes the store or depends on device inputs, and deferring boot if a browser-evaluated argument misses
+  the baked table; beside `app.ts`, Rust-owned `else` rows validate through both providers and run live
+  once the module loads). A Rust `else` source that answers `Answer::Later`, fails, reads the ambient clock,
+  or draws randomness (directly, through module state, through a tainted argument, or by reading a tainted
+  `secret.keep` key) on any route or locale fails the build by name. Answer it with `Answer::Now` from
+  compiled data, or write `else empty(…)`. (expo/exact#3608, 2026-12-06.)
 
 ## Working on Exact itself
 
@@ -2736,6 +2797,14 @@ are in [Pitfalls when writing Exact games](game-pitfalls.md).
   `export function window(w)` is the window hatch, and inside that file
   `window.innerWidth` is then the function's property. Reach the global as
   `globalThis` (the hatch's `w.window` is it too).
+- **An anchor a web module or a hatch creates itself resolves against `<base>`.**
+  Exact sets `<base>` to the app's file root, including the development
+  generation when there is one. For a page-relative link in a module, include
+  the page's path in `href` and preserve its query for a fragment. A Contract
+  link written with just the fragment or query follows the page's address.
+  Exact's server supplies the request path and query for prebuilt pages even
+  with scripts disabled. On a plain static file host with scripts disabled,
+  a prebuilt page's links use the build-time path and query.
 - **On Linux, Windows and Android `changed` also means the node's size
   changed.** A hatch that acts whenever `element` is called again (a click, an
   input) loops when its act changes the node's own size, a label's width, say.
@@ -2877,11 +2946,13 @@ once, then reports it again only after its valid bindings disappear and return. 
   so manual `top`/`left` coordinates on the menu box are overridden or drift. Anchor
   the menu via `popovertarget` on its trigger button instead of explicit offsets.
 
-- **A `:hover` rule can override `:checked` or active button styling.** When a `:hover`
-  background or color shares specificity with (or follows) a selected/checked state, it
-  paints over the active state while the pointer stays on the control. Narrow hover
-  selectors with `:not(:checked)` or `:not([aria-pressed="true"])`, or omit custom
-  hover paint on platform controls.
+- **A `:hover` look paints over `:checked` while the pointer stays on the control.**
+  Because `:hover` composes over the base (which `:checked` folds into) and Contract
+  refuses compound or negated state parts such as `:hover:not(:checked)` (LLP 1121 D8),
+  express "hover unless selected" by choosing between two elements or a face child with
+  `if`/`else` (a conditional `class=` refuses arms whose `:hover` or `:focus-visible`
+  looks differ, `lower-state-class`, while working for base, `:checked`, `:disabled`,
+  or `:active` rows); omit custom hover paint on platform controls.
 
 - **Same-origin absolute `href` links open outside the router unless `target="_self"` is set.**
   A `link` with an `http(s)://` URL opens externally by default even on the same origin.

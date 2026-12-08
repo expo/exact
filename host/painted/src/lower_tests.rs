@@ -365,7 +365,7 @@ component App
         assert!(h.dispatch_at(id, Event::Press, 0.).is_none());
         assert_eq!(h.lowered_mask(strip), LOWER_TRANSFORM);
         for (size, expected) in [((200., 100.), [-90., 21.]), ((360., 40.), [-170., 6.])] {
-            let tracks = read_tracks(&h.layer_tracks(strip, &Presented::IDENTITY, size));
+            let tracks = read_tracks(&h.layer_tracks(strip, &Presented::IDENTITY, size, &[]));
             for (code, end) in [TX, TY].into_iter().zip(expected) {
                 let keys = &tracks.iter().find(|t| t.prop == code).unwrap().keys;
                 assert_eq!(keys.first().unwrap().1, 0.);
@@ -489,6 +489,38 @@ fn a_press_scale_keeps_its_nodes_transform_from_the_reader() {
     }
 }
 
+/// A symbol's effect multiplies its opacity or its scale where the painter
+/// draws it (LLP 1077 D12): keyframes of what it multiplies stay with the
+/// engine, and those of anything else go to the reader.
+#[test]
+fn a_symbols_effect_keeps_what_it_multiplies_from_the_reader() {
+    for (effect, keyframes, lowered) in [
+        ("pulse", "fade", 0),
+        ("bounce", "grow", 0),
+        ("scale", "grow", 0),
+        ("bounce", "fade", LOWER_OPACITY),
+        ("pulse", "grow", LOWER_TRANSFORM),
+        ("none", "fade", LOWER_OPACITY),
+    ] {
+        let source = format!("keyframes fade\n  from opacity=0.2\n  to opacity=1\nkeyframes grow\n  from scale=0.5\n  to scale=1\ncomponent App\n  view\n    image \"symbol:heart-fill\" testId=\"t\" width=40 height=40 -exact-symbol-effect=\"{effect}\" animation=\"{keyframes} 1s linear both\"\n");
+        let (mut h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            300.,
+            300.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.pin_lowering(true);
+        let key = h.kernel().find_by_test_id("t")[0];
+        let mut sync = MotionSync::default();
+        h.kernel().motion_sync_node(key, &mut sync);
+        h.lower_eligibility(&sync);
+        assert_eq!(h.lowered_mask(key), lowered, "{effect} {keyframes}");
+    }
+}
+
 /// A look's `color` leaves the node's colour track to the reader: this host
 /// paints no look's text colour, so nothing composes on the engine's sample.
 /// A look's background still takes its track.
@@ -520,6 +552,52 @@ fn a_looks_color_leaves_the_colour_track_to_the_reader() {
         &node,
         Property::BackgroundColor
     ));
+}
+
+/// A look's outline or text decoration in `currentcolor` reads the node's
+/// colour as it moves, so the engine samples that track: the reader would
+/// recolour the glyphs and leave the line at the target colour.
+#[test]
+fn a_looks_currentcolor_line_keeps_the_colour_track_on_the_engine() {
+    let paints_over = |look: &str| {
+        let source = format!(
+            r##"component App
+  view
+    text "Docs" href="/docs" testId="t" color="#0000cc" transition="color 1s linear"
+      {look}
+"##
+        );
+        let (h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            500.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let node = h
+            .kernel()
+            .node_by_key(h.kernel().find_by_test_id("t")[0])
+            .unwrap();
+        crate::host::press::paints_over(&node, Property::Color)
+    };
+    let outline = ":focus-visible\n        outline = \"2px solid currentcolor\"";
+    assert!(paints_over(outline));
+    assert!(paints_over(
+        ":hover\n        text-decoration = \"underline\""
+    ));
+    assert!(paints_over(
+        ":hover\n        text-decoration-color = \"currentcolor\""
+    ));
+    // A line in a colour of its own reads none.
+    assert!(!paints_over(
+        ":focus-visible\n        outline = \"2px solid #ff0000\""
+    ));
+    assert!(!paints_over(
+        ":hover\n        text-decoration = \"underline #ff0000\""
+    ));
+    assert!(!paints_over(":focus-visible\n        outline = \"none\""));
 }
 
 /// A blended SVG element is drawn alone into an island and blended onto
@@ -573,6 +651,55 @@ fn a_blended_svg_backdrop_is_sampled_not_the_readers() {
             let mask = if played { LOWER_OPACITY } else { 0 };
             assert_eq!(h.lowered_mask(target), mask, "{blend}");
         }
+    }
+}
+
+/// The reader plays each animation over the node's own value, so a box
+/// whose second animation's undeclared `0%` reads the first is sampled.
+#[test]
+fn an_animation_that_reads_the_one_below_it_is_sampled_not_the_readers() {
+    for (second, stacks) in [("dim", true), ("fade", false)] {
+        let source = format!(
+            r##"keyframes hold
+  from opacity=0.4
+  to opacity=0.4
+keyframes dim
+  to opacity=0.8
+keyframes fade
+  from opacity=1
+  to opacity=0
+component App
+  state on = false
+  action go
+    on = true
+  view
+    box width=400 height=500
+      box testId="target" width=100 height=100 background-color="#3366cc" animation=(on ? "hold 1s linear, {second} 1s linear" : "none")
+      button testId="go" press=go
+        text "Go"
+"##
+        );
+        let (mut h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            500.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.lowering = true;
+        let target = h.kernel().find_by_test_id("target")[0];
+        let go = h.kernel().find_by_test_id("go")[0];
+        let go = h.kernel().node_by_key(go).unwrap().id;
+        assert!(h.dispatch_at(go, Event::Press, 0.).is_none());
+        assert_eq!(
+            h.engine.node_sampled(motion_node(target)),
+            stacks,
+            "{second}"
+        );
+        let mask = if stacks { 0 } else { LOWER_OPACITY };
+        assert_eq!(h.lowered_mask(target), mask, "{second}");
     }
 }
 
@@ -971,7 +1098,7 @@ component App
             scale: (1., 0.5),
             ..Presented::IDENTITY
         };
-        let tracks = read_tracks(&h.layer_tracks(key, &base, (100., 100.)));
+        let tracks = read_tracks(&h.layer_tracks(key, &base, (100., 100.), &[]));
         let x = tracks.iter().find(|t| t.prop == SCALE).unwrap();
         let y = tracks.iter().find(|t| t.prop == SCALE_Y).unwrap();
         assert_eq!((sample(x, 0.5), sample(y, 0.5)), (2., 0.25));

@@ -906,24 +906,24 @@ fn person_window_display_renews_only_on_an_installed_change() {
 
     // Non-person display update (e.g. a queued full-screen command) never renews the budget.
     assert!(p
-        .set_window_display((960., 540.), 1., DisplayMode::Fullscreen, None)
+        .set_window_display((960., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent);
 
     // Refused and unchanged person updates renew nothing.
     let now = p.host.now();
     assert!(p
-        .person_window_display(now, (0., 540.), 1., DisplayMode::Fullscreen, None)
+        .person_window_display(now, (0., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_some());
     assert_eq!(hero(&p), spent);
     assert!(p
-        .person_window_display(now, (960., 540.), 1., DisplayMode::Fullscreen, None)
+        .person_window_display(now, (960., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent);
 
     // An installed native scale-and-size change renews once even when mode and area stay equal.
     assert!(p
-        .person_window_display(now, (640., 360.), 1.5, DisplayMode::Fullscreen, None)
+        .person_window_display(now, (640., 360.), 1.5, DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent + 8.);
 }
@@ -1111,4 +1111,142 @@ component App
     );
     assert_eq!(rp.host.presented(rmover).translate.1, 250.);
     assert!(rp.host.motion());
+}
+
+#[test]
+fn deferred_held_tap_carries_act_lineage_and_person_window_ignores_keyboard_only() {
+    // A touch tap inside a zoomable container is held for DOUBLE_TAP_MS before firing `press`:
+    // when started inside `person`, the timer `press` arms carries lineage and renews the budget;
+    // an unmarked tap does not.
+    let zoom_src = GROWING.replace(
+        "      button \"Arm\" press=arm testId=\"arm\"\n",
+        "      scroll width=300 height=120 -exact-max-zoom=3\n        box testId=\"arm\" width=200 height=80 press=arm\n",
+    );
+    for person in [true, false] {
+        let mut p = boot_source(&zoom_src);
+        p.set_pointer_kind(crate::presenter::PointerKind::Touch);
+        assert!(p.resize(400., 700.).is_none());
+        let arm = view(&p, "arm");
+        let (x, y, w, h) = p.rect_of(arm).unwrap();
+        let (cx, cy) = (x + w / 2., y + h / 2.);
+        let t0 = p.host.now();
+        if person {
+            p.person(t0, |p| p.pointer_down(cx, cy, t0)).unwrap();
+            p.person(t0 + 10., |p| p.pointer_up(cx, cy, t0 + 10.))
+                .unwrap();
+        } else {
+            p.pointer_down(cx, cy, t0).unwrap();
+            p.pointer_up(cx, cy, t0 + 10.).unwrap();
+        }
+        assert_eq!(
+            p.host.runner().slot("armed"),
+            Some(&Value::Bool(false)),
+            "held for double tap"
+        );
+        assert!(p.advance(t0 + 400.).is_none());
+        assert_eq!(
+            p.host.runner().slot("armed"),
+            Some(&Value::Bool(true)),
+            "released after window"
+        );
+        let before = hero(&p);
+        assert!(p.advance(t0 + 1_000.).is_none());
+        assert_eq!(p.host.runner().slot("grows"), Some(&Value::Number(1.)));
+        assert_eq!(
+            hero(&p),
+            before + if person { 8. } else { 0. },
+            "person={person}"
+        );
+    }
+
+    // `person_window`: keyboard-only inset change renews nothing; resize/hinge change renews once
+    let mut p = boot();
+    let base = crate::presenter::Window {
+        size: (400., 800.),
+        bars: [0.; 4],
+        cutout: [0.; 4],
+        keyboard: [0.; 4],
+        gestures: [0.; 4],
+    };
+    assert!(p.set_window(base).is_none());
+    assert!(p.resize(400., 700.).is_none());
+    let spent = hero(&p);
+    let t = p.host.now();
+    // Keyboard-only change must NOT renew the spent budget
+    assert!(p
+        .person_window(
+            t,
+            None,
+            (0, 0, [0., 0.]),
+            crate::presenter::Window {
+                keyboard: [0., 0., 280., 0.],
+                ..base
+            },
+        )
+        .is_none());
+    assert_eq!(
+        hero(&p),
+        spent,
+        "keyboard-only window change must not renew"
+    );
+    // Size change renews the budget once
+    assert!(p
+        .person_window(
+            t + 10.,
+            None,
+            (0, 0, [0., 0.]),
+            crate::presenter::Window {
+                size: (400., 650.),
+                ..base
+            },
+        )
+        .is_none());
+    assert_eq!(hero(&p), spent + 8., "window resize renews budget");
+}
+
+#[test]
+fn authored_viewport_translate_and_press_follow_resize() {
+    let src = r#"component App
+  action go
+    let x = 1
+  view
+    column width="100%" height="100%"
+      view press=go testId="card" width=40 height=40 translate="1rem 50vh"
+        :active
+          translate = "5vw 10dvh"
+"#;
+    let (mut p, err) = Presenter::boot_with(
+        &crate::test_plan(src),
+        (),
+        (400., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        crate::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    let card = view(&p, "card");
+    assert_eq!(p.host.presented(card).translate, (16., 100.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 20., y: 20. }
+    );
+    assert_eq!(p.resize(800., 600.), None);
+    assert_eq!(p.host.presented(card).translate, (16., 300.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 40., y: 60. }
+    );
 }

@@ -125,7 +125,9 @@ impl HitClip {
     }
 }
 
-/// The clip a box shows at its size: the one a transition moves (LLP 1003.003 D7), else its row's.
+/// The clip a box shows at its size: the one a transition or keyframe animation
+/// moves (LLP 1003.003 D7), else its row's. Basic shapes resolve at the box's
+/// current size.
 pub(super) fn shown_clip<'n>(
     scene: &super::Scene<'_>,
     node: &'n exact_kernel::NodeRef<'_>,
@@ -133,8 +135,7 @@ pub(super) fn shown_clip<'n>(
     height: f32,
 ) -> std::borrow::Cow<'n, exact_kernel::clip::ClipPath> {
     match (scene.clips)(node.id) {
-        // A moving clip is a path, which its size does not resolve
-        Some(moving) => std::borrow::Cow::Owned(moving),
+        Some(moving) => std::borrow::Cow::Owned(moving.resolved(width, height).into_owned()),
         None => node.style.rare.clip_path.resolved(width, height),
     }
 }
@@ -233,7 +234,8 @@ impl super::PaintedBox {
             None => (x, y),
         };
         let rect = self.scroll_rect();
-        Some((lx - rect.0, ly - rect.1))
+        let (lx, ly) = (lx - rect.0, ly - rect.1);
+        (lx.is_finite() && ly.is_finite()).then_some((lx, ly))
     }
 
     /// Whether the point survives the border's corner cutouts, in hit space.
@@ -252,6 +254,38 @@ impl super::PaintedBox {
                 inverse.map_point(&mut point);
                 outline.contains((point.x, point.y), false)
             })
+    }
+
+    /// Whether a viewport point passes every rectangular and shape clip on this box.
+    pub(crate) fn clips_allow(&self, x: f32, y: f32) -> bool {
+        if self.hit.is_some() {
+            return self.for_hit().clips_allow(x, y);
+        }
+        let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        self.clip.is_none_or(inside)
+            && self.shape_clips.iter().all(|clip| {
+                clip.inverse.is_some_and(|inv| {
+                    clip.path
+                        .contains(crate::placement::map(&inv, x, y), clip.even_odd)
+                })
+            })
+    }
+
+    /// Whether a point (viewport points) survives every clip on this box
+    /// (ancestor overflow clips, own/ancestor `clip-path`, and projective clips).
+    pub(crate) fn within_clips(&self, x: f32, y: f32) -> bool {
+        if self.hit.is_some() {
+            return self.for_hit().within_clips(x, y);
+        }
+        self.clips_allow(x, y)
+            && self
+                .projective
+                .as_deref()
+                .is_none_or(|&(inv, _, clip, planes)| {
+                    let (x, y) = crate::placement::map(&inv, x, y);
+                    let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+                    clip.is_none_or(inside) && crate::placement::accepts(&planes, x, y)
+                })
     }
 
     /// Whether a point (viewport points) is inside the box and its clip.
@@ -275,14 +309,8 @@ impl super::PaintedBox {
             })
         });
         affine_hit
-            && self.shape_clips.iter().all(|clip| {
-                clip.inverse.is_some_and(|inv| {
-                    clip.path
-                        .contains(crate::placement::map(&inv, x, y), clip.even_odd)
-                })
-            })
             && inside(self.rect)
-            && self.clip.is_none_or(inside)
+            && self.clips_allow(x, y)
             && self
                 .projective
                 .as_deref()

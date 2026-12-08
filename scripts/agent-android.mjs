@@ -28,7 +28,7 @@ import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
-import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
+import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, checkUpdateTrustGate, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { linuxBin } from './app-shells.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
 import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSeparateBake, assertAndroidReleaseReceipt, androidSdk, androidAdb as adb, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
@@ -50,6 +50,7 @@ import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './
 import { packageStaticTrees } from '../host/web/serve.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
+import { stringifyExactJson } from './deploy-signing.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -1180,12 +1181,13 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
     sources: [...icons.files, ...launch.files] }) + '\n');
   // What its bake inlined of each setting (LLP 1153 D4), bound to the APK, for a drive to compare with their sources.
   recordBuiltSettings(apk, app, out);
-  for (const receipt of bakes) {
-    const path = resolve(bakeOutput(app, env), `android-${receipt.compat.target}.build.json`);
-    writeFileSync(`${path}.${process.pid}.tmp`, JSON.stringify(receipt) + '\n');
-    renameSync(`${path}.${process.pid}.tmp`, path);
-  }
+  writeAndroidBuildReceipts(app, env, bakes);
   return apk;
+}
+/** Write Android's `.build.json` receipts preserving exact JSON numbers (e.g. `1.0`). */
+export function writeAndroidBuildReceipts(app, env, bakes) {
+  const dir = bakeOutput(app, env); mkdirSync(dir, { recursive: true });
+  for (const r of bakes) { const p = resolve(dir, `android-${r.compat.target}.build.json`); writeFileSync(`${p}.${process.pid}.tmp`, `${stringifyExactJson(r)}\n`); renameSync(`${p}.${process.pid}.tmp`, p); }
 }
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
@@ -1325,7 +1327,7 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
   // The App Links `handle_links` claims (LLP 1038 D8), its https auth callbacks excluded.
   const links = androidLinkFilters(app.manifest, callbacks);
   for (const note of androidLinkNotes(app.manifest, links, { callbacks, signsIn: !!reach?.auth?.sessions || callbacks.some((c) => c.startsWith('https:')) })) console.warn(`${app.name}: ${note}`);
-  const fragment = withAuthCallbacks(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), callbacks), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
+  const fragment = withAuthCallbacks(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), callbacks, app.manifest), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
   rmSync(fragmentFile, { force: true });
   if (fragment) { mkdirSync(dirname(fragmentFile), { recursive: true }); writeFileSync(fragmentFile, fragment); }
   return [...(bound.length ? [`-PextensionDirs=${[...bound.flatMap((b) => b.dirs), generated].join(',')}`] : []), ...(permissions.length ? [`-Ppermissions=${permissions.join(',')}`] : []),
@@ -1375,6 +1377,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
 /** `verify android`'s build (scripts/verify.mjs): the APK, built when it is missing or older than its sources, as a
  * drive would refuse it. Null when fresh, else what the build said (its last lines when it failed). */
 export async function apkBuildFirst(app) {
+  if (process.env.EXACT_ANDROID_BIN) return null;
   const { apkChanges } = await import('./agent-stdio.mjs'), { bakedSettingChanges } = await import('./agent-launch.mjs'), apk = readerApk(app);
   const why = !existsSync(apk) ? 'no APK yet' : apkChanges(app, apk).length ? 'the APK is older than its sources'
     : bakedSettingChanges(apk, app).length ? 'a setting changed since the APK was built'
@@ -1385,24 +1388,6 @@ export async function apkBuildFirst(app) {
   const started = Date.now(), r = spawnSync(process.execPath, [import.meta.path, 'build', app.dir, '--apk', '--abis', abis.join(',')], { encoding: 'utf8', maxBuffer: 256 << 20 });
   const lines = `${r.stdout ?? ''}${r.stderr ?? ''}`.split('\n').filter((l) => l.trim());
   return { ms: Date.now() - started, code: r.status ?? 1, said: r.status ? lines.slice(-20) : [`built the APK in ${((Date.now() - started) / 1000).toFixed(1)} s`], warnings: [] };
-}
-
-/** `verify android`'s look at a screen: the host has no `check` observation yet, so each scheme's screen is captured,
- * `unchecked`, as Windows' is (the device's pixels, shrunk to a pixel a point as check keeps an iOS capture). */
-export async function androidCaptures(s, { screen, shot, failed }) {
-  const [{ decodePng, encodePng, shrink }, { tmpdir }] = await Promise.all([import('./png.mjs'), import('node:os')]);
-  const seen = (await s.layout().catch(() => null))?.viewport ?? {}, vp = { w: Math.round(seen.w), h: Math.round(seen.h) }, runs = [];
-  for (const scheme of ['light', 'dark']) {
-    await s.prefer({ 'prefers-color-scheme': scheme });
-    await s.clock('settle');
-    const path = shot?.(vp, scheme) ?? resolve(tmpdir(), `exact-verify-${process.pid}-${scheme}.png`);
-    await s.carrier.screenshot(path);
-    const png = decodePng(readFileSync(path)), scale = vp.w ? png.width / vp.w : 1;
-    if (scale > 1) writeFileSync(path, encodePng(shrink(png, Math.round(png.width / scale), Math.round(png.height / scale))));
-    runs.push({ screen, size: [vp.w, vp.h], scheme, asked: scheme, unchecked: true, ...(shot?.(vp, scheme) ? { shot: path } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] });
-  }
-  await s.prefer({ 'prefers-color-scheme': 'light' });
-  return runs;
 }
 
 if (import.meta.main && process.argv[2] === 'reverse') {
@@ -1483,7 +1468,13 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     process.exit(code);
   }
   const [cmd, ...rest] = androidBuild(app, hostBin), binary = androidBinary(app, hostBin, false);
-  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: applyScaledBuildJobs(env).env, stdio: 'inherit' })));
+  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => {
+    const buildEnv = applyScaledBuildJobs(env).env;
+    delete buildEnv.EXACT_UPDATE_TRUST_GATE;
+    try { checkUpdateTrustGate(app, { kind: 'linux', target: ANDROID_TARGET, env: buildEnv }); }
+    catch (error) { console.error(error.message); return { status: 1 }; }
+    return spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: buildEnv, stdio: 'inherit' }));
+  });
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }
   if (built.status === 0) { recordBuiltSettings(binary, app); console.log(binary); if (args.includes('--json')) reportBuilt({ path: binary, target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
   process.exit(built.status ?? 1);

@@ -55,6 +55,8 @@ final class DropAcceptIOSTests: XCTestCase {
         }
         p.viewport.frame = frame ?? win.bounds
         win.addSubview(p.viewport)
+        // Stands in for the session: each drop is heard as kind 38, and the runner takes it
+        p.onDrop = { [unowned p] id, line in p.onClipboard?(id, 38, line); return true }
         p.apply(wireBatch(ops))
         return (p, win)
     }
@@ -1370,6 +1372,30 @@ final class DropAcceptIOSTests: XCTestCase {
             let malformed = drag.agentDrag(["drop": [f.path], "text": "ok", "items": items], over: box)
             XCTAssertEqual(malformed["malformed"] as? Bool, true, "\(malformed)")
         }
+    }
+
+    func testChromeDropHandlerIndexTracksNodePoolReuse() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "handlers": ["drop", "dragover"], "props": ["dropAccept": "text", "springload": "true"]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        XCTAssertTrue(p.chrome.dropHandlerIDs.contains(2))
+        XCTAssertTrue(p.chrome.dragoverHandlerIDs.contains(2))
+        XCTAssertTrue(p.chrome.ids("dropAccept").contains(2))
+        XCTAssertTrue(p.chrome.ids("springload").contains(2))
+        // Destroy & recreate with identical handlers (exercises NodePool rebinding).
+        p.apply(wireBatch([["op": "children", "id": 1, "ids": []], ["op": "destroy", "id": 2]]))
+        XCTAssertFalse(p.chrome.dropHandlerIDs.contains(2))
+        XCTAssertFalse(p.chrome.dragoverHandlerIDs.contains(2))
+        p.apply(wireBatch([
+            ["op": "create", "id": 3, "kind": "view", "handlers": ["drop", "dragover"], "props": ["dropAccept": "text"]],
+            ["op": "children", "id": 1, "ids": [3]],
+        ]))
+        XCTAssertTrue(p.chrome.dropHandlerIDs.contains(3))
+        XCTAssertTrue(p.chrome.dragoverHandlerIDs.contains(3))
+        XCTAssertTrue(p.chrome.ids("dropAccept").contains(3))
     }
 }
 

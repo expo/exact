@@ -556,6 +556,9 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         box.alpha = 0
         XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
         XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
+        box.alpha = -0.01
+        XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
+        XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
         box.alpha = 0.001
         XCTAssertNotNil(element(p.axElements(roots: [p.viewport]), "inside"), "UIKit exposes even this faint subtree")
     }
@@ -940,6 +943,35 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         if #available(iOS 18, *) { XCTAssertTrue((ax["observes"] as? [String])?.contains("expanded") == true) }
         else { XCTAssertFalse((ax["observes"] as? [String])?.contains("expanded") == true) }
     }
+
+    func testClearingExpandedResetsStatusEvenWhenRoleLeavesButton() throws {
+        let p = try fixture()
+        let view = try XCTUnwrap(p.views[4])
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "true", "accessibilityLabel": "Disclosure"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityRole": "img"], "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "false"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .collapsed) }
+        p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
+    }
+
+    func testChangingRoleToTreeitemPreservesAuthoredExpandedStatus() throws {
+        let p = try fixture()
+        let view = try XCTUnwrap(p.views[4])
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [
+            "accessibilityRole": "button", "accessibilityExpanded": "true", "accessibilityLabel": "Folder"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityRole": "treeitem"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .expanded) }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityExpanded": "false"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .collapsed) }
+        p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
+        if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
+    }
 }
 
 private final class InvalidFrameContainer: UIView {
@@ -978,6 +1010,53 @@ final class FieldTraitsIOSTests: XCTestCase {
             let field = try XCTUnwrap(p.views[UInt32(input.id)]?.field, input.props["accessibilityLabel"]!)
             XCTAssertEqual(field.accessibilityTraits, plain, input.props["accessibilityLabel"]!)
         }
+    }
+
+    func testIncrementalLabelledByUpdatesOnTextRenameVisibilityAndInlineExit() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityLabelledBy": "lbl"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "text", "props": ["id": "lbl", "text": "First"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 100.0, "h": 30.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 40.0, "w": 200.0, "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 200.0, "h": 30.0],
+        ]))
+        let carrier = try XCTUnwrap(p.views[2])
+        XCTAssertEqual(carrier.accessibilityLabel, "First")
+        // Target text update
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["text": "Second"]]]))
+        XCTAssertEqual(carrier.accessibilityLabel, "Second")
+        // Ancestor display:none then reset back to initial (omitted)
+        p.apply(wireBatch([["op": "style", "id": 3, "style": ["display": "none"]]]))
+        p.apply(wireBatch([["op": "style", "id": 3, "style": [:]]]))
+        XCTAssertEqual(carrier.accessibilityLabel, "Second")
+        // Target id renamed away and restored
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["id": "other"]]]))
+        XCTAssertNil(carrier.accessibilityLabel)
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["id": "lbl"]]]))
+        XCTAssertEqual(carrier.accessibilityLabel, "Second")
+        // Inline run id on a paragraph that starts exiting
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Inline"]],
+            ["op": "paragraph", "id": 5, "runs": [["id": 6, "parent": 5, "text": "Inline", "props": ["id": "inlbl"], "handlers": [], "style": [:]]]],
+            ["op": "props", "id": 2, "set": ["accessibilityLabelledBy": "inlbl"]],
+            ["op": "children", "id": 1, "ids": [2, 3, 5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 80.0, "w": 200.0, "h": 30.0],
+        ]))
+        XCTAssertEqual(carrier.accessibilityLabel, "Inline")
+        p.apply(wireBatch([["op": "exit", "id": 5]]))
+        XCTAssertNil(carrier.accessibilityLabel, "exiting paragraph's inline id clears labelledBy immediately")
     }
 }
 #endif

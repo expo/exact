@@ -269,7 +269,6 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private weak var presenter: Presenter?
     private(set) weak var drops: WindowDrops?
     lazy var springLoad: SpringLoadIOS? = presenter.map { SpringLoadIOS($0, target: self) }
-    private static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
     /// The agent's drag, a session of its own.
     private static let agent = NSObject()
 
@@ -460,16 +459,14 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         logDropRuleRefusals(in: presenter)
         validateFieldProposals(in: presenter)
         springLoad?.sync()
-        let listens = presenter.views.values.contains {
-            !$0.handlers.isDisjoint(with: Self.events) || $0.props["springload"] != nil
-        }
+        let chrome = presenter.chrome
+        let hasSpringLoad = !chrome.ids("springload").isEmpty
+        let listens = !chrome.dropHandlerIDs.isEmpty || hasSpringLoad
         // Look again at a drag held still while a node hears `dragover` or its answer to the drag can change (LLP 1094.002 D2)
-        hovers = listens && presenter.views.values.contains {
-            $0.handlers.contains("dragover")
-                || $0.props["dropAccept"] != nil
-                || $0.props["dropReject"] != nil
-                || $0.props["springload"] != nil
-        }
+        hovers = listens && (!chrome.dragoverHandlerIDs.isEmpty
+            || !chrome.ids("dropAccept").isEmpty
+            || !chrome.ids("dropReject").isEmpty
+            || hasSpringLoad)
         let window = listens ? presenter.viewport.window.map(WindowDrops.of) : nil
         if window !== drops {
             drops?.handoffIfFollowing(self)
@@ -524,14 +521,21 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private func logDropRuleRefusals(in presenter: Presenter) {
-        let liveIds = Set(presenter.views.keys)
-        loggedDropRuleProps = loggedDropRuleProps.filter { liveIds.contains($0.key) }
-        for view in presenter.views.values {
+        let acceptIDs = presenter.chrome.ids("dropAccept")
+        let rejectIDs = presenter.chrome.ids("dropReject")
+        if acceptIDs.isEmpty && rejectIDs.isEmpty {
+            if !loggedDropRuleProps.isEmpty { loggedDropRuleProps.removeAll(keepingCapacity: true) }
+            return
+        }
+        let ids = acceptIDs.union(rejectIDs)
+        if !loggedDropRuleProps.isEmpty { loggedDropRuleProps = loggedDropRuleProps.filter { ids.contains($0.key) && presenter.views[$0.key] != nil } }
+        for id in ids {
+            guard let view = presenter.views[id] else { continue }
             let pair = (view.props["dropAccept"], view.props["dropReject"])
-            guard pair.0 != nil || pair.1 != nil else { loggedDropRuleProps[view.id] = nil; continue }
-            let prev = loggedDropRuleProps[view.id]
+            guard pair.0 != nil || pair.1 != nil else { loggedDropRuleProps[id] = nil; continue }
+            let prev = loggedDropRuleProps[id]
             guard prev?.0 != pair.0 || prev?.1 != pair.1 else { continue }
-            loggedDropRuleProps[view.id] = pair
+            loggedDropRuleProps[id] = pair
             for refusal in DragAccept.rule(of: view.props).refusals { presenter.session?.log(refusal) }
         }
     }
@@ -806,29 +810,22 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             reject: release.reject,
             log: { [weak presenter] in presenter?.session?.log($0) }
         ) { [weak self] files, text, url, items, folder in
-            var delivered = false
-            defer { own?.landed(delivered: delivered) }
             own?.starting()
-            guard let self else { return }
+            guard let self else { own?.landed(delivered: false); return }
             // Check again that the taker lives as the loads settle (LLP 1094.002 D3)
             let appSession = presenter.session
-            let stillMounted = self.view(release.target) != nil
             let live = self.takes(release.target)
             if live, let appSession, !files.isEmpty { PastedImages.held(folder, by: appSession) }
             else { try? FileManager.default.removeItem(at: folder) }
-            let docs = live ? files.compactMap { appSession?.mintDocument($0) } : []
-            delivered = live && self.deliver(
-                docs, text, url,
-                types: release.types,
-                items: items,
-                to: release.target,
-                line: release.line
-            )
-            // Send the taker its `dragleave` when the drop failed and its incarnation is still mounted
-            if !delivered, stillMounted, let takerLeave = release.takerLeave {
-                self.leave([takerLeave])
+            let docs = live ? files.compactMap { appSession?.mintHanded($0, "drop") } : []
+            let settled: (Bool) -> Void = { [weak self] delivered in
+                defer { own?.landed(delivered: delivered) }
+                // Send the taker its `dragleave` when the drop failed and its incarnation is still mounted
+                if !delivered, self?.view(release.target) != nil, let takerLeave = release.takerLeave { self?.leave([takerLeave]) }
+                self?.lands([release.target])
             }
-            self.lands([release.target])
+            guard live else { return settled(false) }
+            self.deliver(docs, text, url, types: release.types, items: items, to: release.target, line: release.line, settled: settled)
         }
         // Send the other entered nodes still in the tree their `dragleave` on this turn, after the loads started
         if !release.nonOwnerLeaves.isEmpty {
@@ -1037,13 +1034,13 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             return ["error": "view \(view.id) is covered at that point: a drag there reaches what is over it"]
         }
 
-        // Offer what another app's drag of these files, words and custom entries would
-        var offerItems: [DragAccept.OfferItem] = []
-        for path in paths {
+        // Offer what another app's drag of these files, words and custom entries would: a file's types by
+        // its extension, and its name only at the drop, as UIKit gives it
+        let pathMimes: [[String]] = paths.map { path in
             let ext = (path as NSString).pathExtension
-            let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
-            offerItems.append(DragAccept.OfferItem(hasFile: true, fileMimes: mimes))
+            return ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
         }
+        var offerItems = pathMimes.map { DragAccept.OfferItem(hasFile: true, fileMimes: $0, unknownFileName: true) }
         if !text.isEmpty || !url.isEmpty {
             offerItems.append(DragAccept.OfferItem(hasText: !text.isEmpty, hasUrl: !url.isEmpty))
         }
@@ -1091,13 +1088,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         var docs: [String] = []
         if live, release.rule.allowsAnyFile {
             for path in paths {
-                let ext = (path as NSString).pathExtension
-                let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
-                let permitted: Bool
-                if release.rule == .omitted { permitted = true }
-                else if case .tokens(let toks) = release.rule, toks.contains(.files) { permitted = true }
-                else { permitted = mimes.contains { release.rule.allowsFileMime($0) } }
-                if permitted, let minted = presenter?.session?.mintDocument(URL(fileURLWithPath: path)) { docs.append(minted) }
+                if let taken = DropItems.acceptedFile(URL(fileURLWithPath: path), rule: release.rule),
+                   let minted = presenter?.session?.mintHanded(taken, "drop") { docs.append(minted) }
             }
         }
         let outText = (live && release.rule.allowsText) ? text : ""
@@ -1119,13 +1111,10 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         }
         let (admittedItems, skippedBudget) = DragAccept.filterAndBudgetCustomItems(decoded, reject: release.reject)
         if skippedBudget > 0 { presenter?.session?.log("drop: skipped \(skippedBudget) custom items past the 1 MiB limit") }
-        let delivered = live && deliver(
-            docs, outText, outUrl,
-            types: release.types,
-            items: admittedItems,
-            to: release.target,
-            line: release.line
-        )
+        var taken: Bool?
+        if live { deliver(docs, outText, outUrl, types: release.types, items: admittedItems, to: release.target, line: release.line) { taken = $0 } }
+        // A drop waiting for the batch being applied is taken as the presenter's other waiting events are
+        let delivered = live && taken != false
         if !release.nonOwnerLeaves.isEmpty { leave(release.nonOwnerLeaves) }
         if !delivered {
             if self.view(release.target) != nil, let takerLeave = release.takerLeave { leave([takerLeave]) }
@@ -1437,7 +1426,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         for record in records { hear(record.node, 56, record.line + "\n" + record.typesJSON) }
     }
 
-    /// Delivers kind 38 (`drop`) with `[files, text, url, types, items]` (LLP 1094.002 D7)
+    /// Delivers kind 38 (`drop`) with `[files, text, url, types, items]` (LLP 1094.002 D7); `settled` hears
+    /// whether the runner took it, now or after the batch being applied (`Presenter.drop`)
     private func deliver(
         _ files: [String],
         _ text: String,
@@ -1445,11 +1435,13 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         types: [String],
         items: [DragAccept.DecodedCustomItem],
         to node: Node,
-        line: String
-    ) -> Bool {
-        guard !files.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty, takes(node),
-              let json = DragAccept.dropJSON(files: files, text: text, url: url, types: types, items: items) else { return false }
-        return hear(node, 38, line + "\n" + json)
+        line: String,
+        settled: @escaping (Bool) -> Void
+    ) {
+        guard !files.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty, takes(node), view(node) != nil, let presenter,
+              let json = DragAccept.dropJSON(files: files, text: text, url: url, types: types, items: items) else { return settled(false) }
+        own?.starting()
+        presenter.drop(node.id, line + "\n" + json, settled: settled)
     }
 
     @discardableResult

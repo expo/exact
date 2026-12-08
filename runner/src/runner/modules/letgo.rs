@@ -41,16 +41,22 @@ impl<D: DataSource> Runner<D> {
         if !request.is_native() {
             return;
         }
-        let Ok(mut v) = serde_json::from_slice::<Json>(&request.body) else {
+        let Ok(v) = serde_json::from_slice::<Json>(&request.body) else {
             return;
         };
         if v["send"].as_str().is_none() || !v["request"].is_null() {
             return;
         }
-        if self.called(&request.body).is_none() {
+        let Some(row) = self.called(&request.body) else {
             return;
-        }
+        };
         self.extensions.requests += 1;
+        let exact = self.exact_capture_numbers(&row, false);
+        let mut v = if exact {
+            super::bound::parse_json(&request.body, true).unwrap_or(v)
+        } else {
+            v
+        };
         v["request"] = json!(self.extensions.requests);
         request.body = v.to_string().into_bytes();
     }
@@ -75,7 +81,7 @@ impl<D: DataSource> Runner<D> {
     /// (a scan let go is stopped, LLP 1133.035 §6), else its `cancel`.
     pub(super) fn let_go_data_calls(&mut self) {
         let gone: Vec<u64> = (self.extensions.letgo.held.iter())
-            .filter(|(_, t)| !self.pending.iter().any(|p| p.ticket == **t))
+            .filter(|(_, t)| !self.pending.contains_ticket(**t))
             .map(|(token, _)| *token)
             .collect();
         for token in gone {

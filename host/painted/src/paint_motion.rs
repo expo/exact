@@ -39,8 +39,8 @@ impl<D: DataSource> Host<D> {
         self.engine.presented_filter(motion_node(key))
     }
 
-    /// A box's `clip-path` while a transition moves it (LLP 1003.003 D7);
-    /// `None` paints the row.
+    /// A box's `clip-path` while a transition or `@keyframes` move it (LLP
+    /// 1003.003 D4, D7); `None` paints the row.
     pub fn presented_clip(&self, id: ViewId) -> Option<exact_kernel::clip::ClipPath> {
         let key = self.runner.kernel().node(id)?.key;
         let clip = self.engine.presented_clip(motion_node(key))?;
@@ -101,17 +101,56 @@ impl<D: DataSource> Host<D> {
     /// Report the session's appearance: first quietly, then transitioning
     /// `light-dark()` targets under their rows (LLP 1062 D4).
     pub fn set_scheme(&mut self, dark: bool) {
-        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
-        if let Some(retired) = self.paint.set_scheme(
-            self.runner.kernel(),
-            &mut self.engine,
-            dark,
-            self.now_ms / 1000.0,
-        ) {
-            self.flow_damage.repaint();
-            self.retire_paint(retired);
-            self.present();
+        if let Some(first) = self.begin_scheme(dark) {
+            self.finish_scheme(first);
         }
+    }
+
+    fn begin_scheme(&mut self, dark: bool) -> Option<bool> {
+        self.paint.set_scheme_target(&mut self.engine, dark)
+    }
+
+    fn finish_scheme(&mut self, first: bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
+        let now = (self.now_ms / 1000.0).max(self.engine.now());
+        let retired = self
+            .paint
+            .resync_scheme(self.runner.kernel(), &mut self.engine, now, first);
+        self.flow_damage.repaint();
+        self.retire_paint(retired);
+        self.present();
+    }
+
+    /// The display preferences (LLP 1061 D5), updating the session appearance
+    /// to `scheme` after the runner accepts them and before the commit starts
+    /// animations or adopts paint targets. When `at_ms` carries a live-clock
+    /// timestamp, a committed change or appearance switch advances the host
+    /// clock before motion starts so transitions begin at the report's time
+    /// rather than an idle earlier frame's.
+    pub(crate) fn set_preferences_with_scheme(
+        &mut self,
+        preferences: exact_runner::Preferences,
+        scheme: Option<bool>,
+        at_ms: Option<f64>,
+    ) -> Option<String> {
+        let was = self.runner.viewport().preferences.reduced_motion;
+        let answer = self.runner.set_preferences(preferences);
+        let first = match (&answer, scheme) {
+            (Ok(_), Some(dark)) => self.begin_scheme(dark),
+            _ => None,
+        };
+        if let Some(at_ms) = at_ms.filter(|t| t.is_finite()) {
+            if matches!(answer, Ok(Some(_))) || first.is_some() {
+                self.now_ms = at_ms.max(self.now_ms);
+            }
+        }
+        debug_assert!(self.now_ms.is_finite() && self.now_ms >= 0.0);
+        let error = self.told(answer, "preferences");
+        if let Some(first) = first {
+            self.finish_scheme(first);
+        }
+        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
+        error
     }
 
     /// The platform's colours resolve differently (the device's shell
@@ -319,6 +358,11 @@ impl<D: DataSource> Host<D> {
         self.restated_motion = false;
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
+        // A transition that kept held nodes from a reader layer has ended:
+        // before the frame, so that it presents the nodes that move.
+        if (self.awaited.iter()).any(|&(node, p)| !self.engine.is_active(node, p)) {
+            self.relower(std::iter::empty());
+        }
         self.play_transitions();
         let mut presented_changed = false;
         for p in self.engine.frame() {
@@ -333,9 +377,9 @@ impl<D: DataSource> Host<D> {
             if p.property == Property::Height || self.presents_nothing(view, &p) {
                 continue;
             }
-            // A path's `d` and a `filter` are read from the engine where
-            // they are painted.
-            if Property::TRANSITION_ONLY.contains(&p.property) {
+            // A path's `d`, a `filter`, and a box's `clip-path` are read from
+            // the engine where they are painted.
+            if p.property.is_list() {
                 presented_changed = true;
                 self.row_dirty.moving(key);
                 continue;
@@ -366,11 +410,6 @@ impl<D: DataSource> Host<D> {
                 }
                 Property::Scale => {
                     entry.scale = (p.value.x as f32, p.value.y as f32);
-                    if entry.scale == (1., 1.) {
-                        self.scaled_presented.remove(&view);
-                    } else {
-                        self.scaled_presented.insert(view);
-                    }
                 }
                 Property::Rotate => {
                     entry.rotate = p.value.x as f32;
@@ -380,6 +419,20 @@ impl<D: DataSource> Host<D> {
                 }
                 Property::Opacity => entry.opacity = p.value.x as f32,
                 _ => unreachable!("height is projected through layout; paint and SVG are above"),
+            }
+            if matches!(
+                p.property,
+                Property::Translate | Property::Scale | Property::Rotate
+            ) {
+                if entry.scale == (1., 1.)
+                    && entry.translate == (0., 0.)
+                    && entry.translate_percent == (0., 0.)
+                    && entry.rotate == 0.
+                {
+                    self.transformed_presented.remove(&view);
+                } else {
+                    self.transformed_presented.insert(view);
+                }
             }
         }
         let landed = self.land_flights();

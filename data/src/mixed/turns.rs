@@ -30,12 +30,13 @@ pub(super) fn recorded_key(recorded: &Recorded) -> Key {
 }
 
 /// The store a child is called with: `store`'s entries its `grants` admit,
-/// the runner's clock, and the id of the call being made.
+/// its facts, and the id of the call being made.
 pub(super) fn child_store(grants: &str, store: &Store, call: Option<u64>) -> Store {
     let mut local = Store::new(grants, envelope::snapshot(store, grants));
-    local.set_clock_ms(store.clock_ms());
-    local.set_epoch_at_zero(store.epoch_at_zero());
-    local.set_call(call);
+    local.set_facts(exact_runner::CallFacts {
+        call,
+        ..store.facts()
+    });
     local
 }
 
@@ -277,6 +278,31 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             }
         }
         report
+    }
+
+    /// Record an ordered member's call; it runs at dispatch, one turn at a
+    /// time per set, against the store as committed then.
+    pub(super) fn record(
+        &mut self,
+        set: usize,
+        k: Key,
+        recorded: Recorded,
+    ) -> Result<Answer, DataError> {
+        let instance = self.generations[k.0 as usize].clone();
+        let token = self.token()?;
+        let fetch = match &recorded {
+            Recorded::Resume { fetch, .. } => *fetch,
+            _ => None,
+        };
+        self.recorded.insert(token, (set, recorded));
+        self.stages
+            .entry((k, fetch))
+            .or_default()
+            .push_back(Stage::Turn(token));
+        let mut request = Request::source_turn::<crate::host_work::OrderedTurn>(token);
+        request.fetch = fetch;
+        request.module = instance;
+        Ok(Answer::Later(request))
     }
 
     pub(super) fn child_answer(
@@ -559,6 +585,27 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A child's store took the clock and the call id but not the page, so its `authCallback()` picked the browser's.
+    #[test]
+    fn a_child_store_takes_every_fact_of_the_call() {
+        let mut store = Store::new("", []);
+        store.set_facts(exact_runner::CallFacts {
+            clock_ms: 5.,
+            epoch_at_zero: 7.,
+            call: Some(1),
+            web_callback: Some("https://app.example/oauth/callback".into()),
+        });
+        let child = child_store("", &store, Some(2));
+        assert_eq!(
+            child.facts(),
+            exact_runner::CallFacts {
+                call: Some(2),
+                ..store.facts()
+            }
+        );
+    }
+
     /// The host work these tests hand out (LLP 1047.001 D12).
     struct TestWork;
     impl exact_runner::HostWork for TestWork {}

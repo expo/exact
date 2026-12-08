@@ -20,8 +20,11 @@ use exact_plan::{Plan, TypesId, Value};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-/// Maximum staged or live issued listed Contract mutation requests retained at once.
+/// Maximum staged or live issued Contract requests retained at once.
 const MAX_ISSUED: usize = 256;
+
+/// Compatibility revision of the listed input-origin reader ([`read_listed`]).
+pub const LISTED_INPUT_REVISION: u32 = 1;
 
 /// Input kinds admitted by a listed row (`"origin": {"input": [...]}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +51,9 @@ impl ListedKinds {
 pub(in crate::runner) struct Listed {
     rows: Vec<Option<ListedKinds>>,
     any: bool,
+    /// The runner's own requests whose dispatch keeps its ask's cause
+    /// (`module_call_cause`), by source and body until `append_request`
+    /// numbers them, then by ticket, each taken once.
     staged: Vec<(String, Vec<u8>, Cause)>,
     issued: BTreeMap<u64, (Vec<u8>, Cause)>,
 }
@@ -58,6 +64,16 @@ pub fn read_listed(plan: &Plan, index: usize) -> Result<Option<ListedKinds>, Str
     assert!(index < plan.modules.len(), "row {index} out of bounds");
     let parsed = parse_object(plan.str(plan.modules[index].substitute))?;
     read_listed_with(plan, index, &parsed, None)
+}
+
+/// Validate every module row through [`read_listed`] and return the first listed row's
+/// `package.declared` name. Target-neutral: the web's refusal is the caller's.
+pub fn scan_listed(plan: &Plan) -> Result<Option<String>, String> {
+    let rows = read_rows(plan).map_err(|e| format!("{e:?}"))?;
+    Ok(rows.iter().position(Option::is_some).map(|i| {
+        let r = &plan.modules[i];
+        format!("{}.{}", plan.str(r.package), plan.str(r.declared))
+    }))
 }
 
 fn read_listed_with(
@@ -196,25 +212,39 @@ fn read_listed_with(
     Ok(Some(ListedKinds(bits)))
 }
 
-/// Validate every module row's settings under its own name, then validate listed rows.
-pub(in crate::runner) fn listed_rows(plan: &Plan) -> Result<Listed, RunnerError> {
-    let err = |r: &ModulesRow, reason| RunnerError::InvalidModuleSettings {
-        module: format!("{}.{}", plan.str(r.package), plan.str(r.declared)),
+fn settings_error(plan: &Plan, row: &ModulesRow, reason: String) -> RunnerError {
+    RunnerError::InvalidModuleSettings {
+        module: format!("{}.{}", plan.str(row.package), plan.str(row.declared)),
         reason,
-    };
+    }
+}
+
+/// Validate every module row's settings under its own name, then read each row's listed kinds.
+fn read_rows(plan: &Plan) -> Result<Vec<Option<ListedKinds>>, RunnerError> {
     let objects = (plan.modules.iter())
-        .map(|r| parse_object(plan.str(r.substitute)).map_err(|e| err(r, e)))
+        .map(|r| parse_object(plan.str(r.substitute)).map_err(|e| settings_error(plan, r, e)))
         .collect::<Result<Vec<_>, _>>()?;
     let rows = (0..plan.modules.len())
         .map(|i| {
             read_listed_with(plan, i, &objects[i], Some(&objects))
-                .map_err(|e| err(&plan.modules[i], e))
+                .map_err(|e| settings_error(plan, &plan.modules[i], e))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let any = rows.iter().any(Option::is_some);
+    debug_assert_eq!(rows.len(), plan.modules.len());
+    Ok(rows)
+}
+
+/// [`read_rows`] for a boot, which refuses a listed row on the web.
+pub(in crate::runner) fn listed_rows(plan: &Plan) -> Result<Listed, RunnerError> {
+    let rows = read_rows(plan)?;
+    let first = rows.iter().position(Option::is_some);
+    if let (crate::page::Platform::Web, Some(i)) = (crate::page::Platform::at_boot(), first) {
+        let msg = "[web-listed-input] listed `origin.input` is unavailable on the web";
+        return Err(settings_error(plan, &plan.modules[i], msg.into()));
+    }
     Ok(Listed {
         rows,
-        any,
+        any: first.is_some(),
         staged: Vec::new(),
         issued: BTreeMap::new(),
     })
@@ -269,7 +299,9 @@ impl<D: DataSource> Runner<D> {
         })
     }
 
-    /// Stage a runner-issued listed Contract mutation forward until `append_request` assigns its ticket.
+    /// Stage a Contract forward until `append_request` assigns its ticket:
+    /// a listed mutation's, and a registration's read (`declared/desktop.rs`),
+    /// whose dispatch joins the registration under the ask's cause.
     pub(super) fn stage_listed_forward(
         &mut self,
         row: &ModulesRow,
@@ -277,7 +309,11 @@ impl<D: DataSource> Runner<D> {
         body: &[u8],
         cause: Cause,
     ) {
-        if self.listed_kinds(row).is_some() && target.mutation().is_some() {
+        let staged = match target {
+            Target::Mutation(_) | Target::Sent(..) => self.listed_kinds(row).is_some(),
+            Target::Resource(_) => self.registers(row),
+        };
+        if staged {
             let src = self.plan.str(self.plan.sources[row.source.0 as usize].name);
             if self.listed.staged.len() >= MAX_ISSUED {
                 self.listed.staged.remove(0);
@@ -298,14 +334,20 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Bind a staged listed Contract mutation forward to its `append_request` ticket.
-    pub(super) fn bind_listed_forward(&mut self, ticket: u64, source: &str, body: &[u8]) {
-        if self.listed.staged.is_empty() || !self.is_listed_source(source) {
-            return;
+    /// Bind a staged Contract forward to its `append_request` ticket:
+    /// whether one was.
+    pub(in crate::runner) fn bind_listed_forward(
+        &mut self,
+        ticket: u64,
+        source: &str,
+        body: &[u8],
+    ) -> bool {
+        if self.listed.staged.is_empty() {
+            return false;
         }
         let Some(i) = (self.listed.staged.iter()).position(|(s, b, _)| s == source && b == body)
         else {
-            return;
+            return false;
         };
         let (_, body, cause) = self.listed.staged.remove(i);
         self.prune_listed_issued();
@@ -314,6 +356,7 @@ impl<D: DataSource> Runner<D> {
             self.listed.issued.remove(&oldest);
         }
         self.listed.issued.insert(ticket, (body, cause));
+        true
     }
 
     fn prune_listed_issued(&mut self) {
@@ -324,50 +367,47 @@ impl<D: DataSource> Runner<D> {
         let aborts = &self.module_aborts;
         self.listed.issued.retain(|ticket, _| {
             !aborts.contains(ticket)
-                && pending.iter().any(|p| {
-                    p.ticket == *ticket
-                        && p.target.mutation().is_some()
-                        && !p.refused
-                        && p.refusal.is_none()
-                })
+                && pending
+                    .iter()
+                    .any(|p| p.ticket == *ticket && !p.refused && p.refusal.is_none())
         });
     }
 
     /// Clear `mutation_ticket` on any outgoing request that is not a live mutation's own
-    /// native call (`append_request`), so no data-source request can forge another ticket.
+    /// native call or an issued forward (`append_request`), so no data-source request can
+    /// forge another ticket.
     pub(in crate::runner) fn clear_unowned_mutation_tickets(
         &self,
         requests: &mut [crate::RequestOut],
     ) {
         for r in requests {
+            let issued = self.listed.issued.contains_key(&r.ticket);
             let owned = r.request.mutation_ticket == Some(r.ticket)
                 && r.request.is_native()
                 && self
                     .pending
                     .iter()
-                    .any(|p| p.ticket == r.ticket && p.target.mutation().is_some());
+                    .any(|p| p.ticket == r.ticket && (p.target.mutation().is_some() || issued));
             if !owned {
                 r.request.mutation_ticket = None;
             }
         }
     }
 
-    /// Cause for `module_call_linked`: a runner-issued listed Contract mutation request keeps its
-    /// exact bound cause once at dispatch; data-code, forged, replayed and unlisted calls fall
-    /// through to `arriving_data_cause`.
+    /// Cause for `module_call_linked`: a runner-issued listed Contract mutation request, or a
+    /// registration's read, keeps its exact bound cause once at dispatch; data-code, forged,
+    /// replayed and other calls fall through to `arriving_data_cause`.
     pub(super) fn module_call_cause(&mut self, row: &ModulesRow, native: &crate::Request) -> Cause {
         let ticket = native.mutation_ticket;
-        if let (Some(_), Some(t)) = (self.listed_kinds(row), ticket) {
+        let issues = self.listed_kinds(row).is_some() || self.registers(row);
+        if let (true, Some(t)) = (issues, ticket) {
             self.prune_listed_issued();
             let src = self.plan.str(self.plan.sources[row.source.0 as usize].name);
             let own = !self.module_aborts.contains(&t)
-                && self.pending.iter().any(|p| {
-                    p.ticket == t
-                        && p.source == src
-                        && p.target.mutation().is_some()
-                        && !p.refused
-                        && p.refusal.is_none()
-                });
+                && self
+                    .pending
+                    .iter()
+                    .any(|p| p.ticket == t && p.source == src && !p.refused && p.refusal.is_none());
             if own
                 && self
                     .listed
@@ -440,6 +480,7 @@ impl<D: DataSource> Runner<D> {
         }
         let fault = self.faults.take_source(source, false)?;
         if let Target::Resource(i) = target {
+            self.source_fault_ask = Some(i);
             let res = self.plan.str(self.resource_row(i).name).to_owned();
             self.log(super::super::lines::query(&res, source));
             self.count_ask(i);

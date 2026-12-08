@@ -325,6 +325,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2",
@@ -334,6 +335,7 @@ dependencies = [
 name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "exact-motion",
  "serde_json",
  "sha2",
@@ -640,6 +642,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-update",
+ "exact-update-trust",
  "ibex2",
  "serde",
  "serde_json",
@@ -881,6 +884,8 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "icu_normalizer",
+ "icu_properties",
  "serde_json",
  "sha2",
 ]
@@ -925,6 +930,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-update-trust"
+version = "0.1.0"
+
+[[package]]
 name = "exact-ureq"
 version = "3.4.0"
 dependencies = [
@@ -939,6 +948,13 @@ dependencies = [
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]

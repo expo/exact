@@ -427,6 +427,7 @@ final class FieldCell: NSTextFieldCell {
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(fieldNode?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }
+        drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// A borderless cell puts the field editor at the rect it is given (the
     /// field's bounds), not at its drawing rect: an author-drawn field's
@@ -478,6 +479,7 @@ final class SecureFieldCell: NSSecureTextFieldCell {
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(fieldNode?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }
+        drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// As `FieldCell`'s.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
@@ -515,7 +517,6 @@ extension NodeView {
             let url = role == "link" ? linkDestination.flatMap { URL(string: $0) } : nil
             if accessibilityURL() != url { setAccessibilityURL(url) }
             setAccessibilitySelected(props["accessibilitySelected"] == "true")
-            if let expanded = props["accessibilityExpanded"] { setAccessibilityExpanded(expanded == "true") }
         } else if kind == "image" || role == "img" { lastAccessibilityWrite.text = nil
             let labelled = authoredLabel != nil
             setAccessibilityElement(labelled)
@@ -831,11 +832,12 @@ extension Presenter {
     /// views a batch touched and their ancestors — a button's name reads its
     /// subtree — plus every live region and pending autofocus; nil reads
     /// every view.
-    package func syncAccessibility(changed: Set<UInt32>? = nil, disabledRoots: Set<UInt32> = []) {
+    package func syncAccessibility(changed: Set<UInt32>? = nil, disabledRoots: Set<UInt32> = [], visibilityChanged: Bool = false) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.syncAccessibility() }
             return
         }
+        let changedNames = chrome.takeChangedAccessibilityNames()
         #if !os(macOS)
         for id in chrome.inlineActionOwners { views[id]?.updateTextAccessibility() }
         #endif
@@ -872,7 +874,13 @@ extension Presenter {
         let described = changed == nil ? [] : chrome.ids("accessibilityDescribedBy").union(chrome.ids("accessibilityActions")).subtracting(nodes.map(\.id)).compactMap { views[$0] }
         for node in described { node.applyFormAccessibility() }
         // A name read from other elements follows their text (ledger2 Rough 3).
-        for node in chrome.ids("accessibilityLabelledBy").compactMap({ views[$0] }) {
+        let labelledByIDs: Set<UInt32>
+        if let changed, !visibilityChanged, disabledRoots.isEmpty {
+            labelledByIDs = chrome.affectedLabelledBy(changed: changed, changedNames: changedNames, views: views)
+        } else {
+            labelledByIDs = chrome.ids("accessibilityLabelledBy")
+        }
+        for node in labelledByIDs.compactMap({ views[$0] }) {
             if node.isNativeButton {
                 #if os(macOS)
                 guard let button = controls.controls[node.id] as? NativeButtonMac else { continue }
@@ -888,17 +896,19 @@ extension Presenter {
                 button.written?.label = name
             } else if let control = controls.controls[node.id], control.superview != nil {
                 // A native control is its node's accessibility element (`ControlsIOS`, `ControlsMac`).
+                let label = node.authoredLabel
                 #if os(macOS)
-                if control.accessibilityLabel() != node.authoredLabel { control.setAccessibilityLabel(node.authoredLabel) }
+                if control.accessibilityLabel() != label { control.setAccessibilityLabel(label) }
                 #else
-                if control.accessibilityLabel != node.authoredLabel { control.accessibilityLabel = node.authoredLabel }
+                if control.accessibilityLabel != label { control.accessibilityLabel = label }
                 if node.props["type"] == "select" { assign(control, \.accessibilityValue, controls.selectValue(for: node)) }
                 #endif
             } else {
+                let name = node.accessibleName
                 #if os(macOS)
-                if node.accessibilityLabel() != node.accessibleName { node.setAccessibilityLabel(node.accessibleName) }
+                if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
                 #else
-                if node.accessibilityLabel != node.accessibleName { node.accessibilityLabel = node.accessibleName }
+                if node.extras?.storedAccessibilityLabel != name { node.accessibilityLabel = name }
                 node.updateImageAccessibility()
                 #endif
                 node.video?.update()
@@ -1124,13 +1134,14 @@ extension Presenter {
                     guard sibling !== view, let cover = sibling as? NodeView,
                           !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
                           !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
-                          layer.opacity == 1, layer.backgroundColor?.alpha == 1,
-                          layer.cornerRadius == 0, layer.mask == nil, CATransform3DIsIdentity(layer.transform)
+                          layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
+                          layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
+                          layer.mask == nil, CATransform3DIsIdentity(layer.transform)
                     else { return false }
                     // Only a painted opaque rectangle covering the entire
                     // dialog establishes occlusion. Intersecting boxes do not.
                     // AppKit's visibleRect can extend beyond an unclipped box.
-                    return cover.convert(cover.visibleRect.intersection(cover.bounds), to: node).contains(node.bounds) && inFront(cover, of: view)
+                    return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox) && inFront(cover, of: view)
                 }) { return false }
                 if view === viewport { break }
             }
@@ -1173,12 +1184,12 @@ extension Presenter {
                       cover.alpha == 1, cover.layer.shownOpacity == 1,
                       cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
                       cover.backgroundClip == "border-box", fill?.alpha == 1,
-                      cover.cornerRadii(in: cover.bounds).allSatisfy({ $0 == 0 }),
+                      cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
                       cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
                       CATransform3DIsIdentity(cover.layer.transform)
                 else { return false }
                 // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
-                return cover.convert(cover.bounds, to: modal).contains(modal.bounds)
+                return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
             }
             guard sibling.next is UIViewController, sibling.alpha > 0 else { return false }
             return sibling.convert(sibling.bounds, to: modal).contains(modal.bounds)
@@ -1351,7 +1362,7 @@ extension Presenter {
         if let v = obj as? NSView {
             var f = AxFacts(role: v.accessibilityRole()?.rawValue, subrole: v.accessibilitySubrole()?.rawValue, label: v.accessibilityLabel(), title: v.accessibilityTitle(),
                            help: v.accessibilityHelp(), value: v.accessibilityValue(), enabled: v.accessibilityAttributeValue(.enabled) as? Bool ?? true, focused: v.isAccessibilityFocused(),
-                           selected: v.isAccessibilitySelected(), element: v.isAccessibilityElement(), expanded: v.isAccessibilityExpanded(), frame: v.accessibilityFrame(), identifier: v.accessibilityIdentifier(),
+                           selected: v.isAccessibilitySelected(), element: v.isAccessibilityElement(), expanded: v.accessibilityAttributeValue(.expanded) as? Bool ?? v.isAccessibilityExpanded(), frame: v.accessibilityFrame(), identifier: v.accessibilityIdentifier(),
                            children: navigationOrder(v) ?? v.accessibilityChildren() ?? [], required: v.isAccessibilityRequired())
             f.aria { v.accessibilityAttributeValue(NSAccessibility.Attribute(rawValue: $0)) }
             return f

@@ -121,6 +121,7 @@ routes nav
   recipeNumberField "/recipes/number-field" render=build activate=idle
   recipeNumericReadout "/recipes/numeric-readout" render=build activate=idle
   recipeOauth "/recipes/oauth" render=build activate=idle
+  recipeObserve "/recipes/observe" render=build activate=idle
   recipeOverTheAirUpdates "/recipes/over-the-air-updates" render=build activate=idle
   recipePerformance "/recipes/performance" render=build activate=idle
   recipePermissions "/recipes/permissions" render=build activate=idle
@@ -269,11 +270,12 @@ component App
   // Which chrome a reader can reach: the CSS clamp() layout draws it, and these keep what it hides
   // out of the tab order and the accessibility tree.
   resource viewport = exactViewport() as shape Viewport
-  derive wide = viewport.width >= wideFrom()
+  state layoutProbe = -1
+  derive wide = layoutProbe < 0 ? viewport.width >= wideFrom() : layoutProbe >= 0.5
   derive still = viewport.prefersReducedMotion
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
-  derive roomy = viewport.width >= roomyFrom()
+  derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 1.5
   derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
   derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
@@ -299,6 +301,7 @@ component App
   state sliding = false
   state opened: string[] = []
   state navToggled: string[] = []
+  state navScrolled = false
   state copied = false
   state linked = false
   state copiedId = ""
@@ -335,6 +338,8 @@ component App
     returns navigationError != "" ? navigationError : failed(page) ? `The page at ${top(nav).url} did not load.` : `Opened ${top(nav).url}.`
     fails when navigationError != "" or failed(page)
     available when not searchOpen
+  action measureLayout(width: number, height: number)
+    layoutProbe = width
   action askTool(tool: string, path: string, text: string, count: number)
     askedTool = tool
     askedPath = path
@@ -471,6 +476,8 @@ component App
     setScheme(value)
   action toggleNav(route: string)
     navToggled = navToggled.includes(route) ? navToggled.filter(x => x != route) : navToggled.concat([route])
+  action scrollNav(left: number, top: number)
+    navScrolled = top > 0
   action openSearch
     if searchOpen
       staleCloses = staleCloses + 1
@@ -549,6 +556,7 @@ component App
             scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
             margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
             Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+      view aria-hidden=true pointer-events="none" position="fixed" top=0 left=0 height=0 width=`calc(${atLeast(wideFrom(), "1px")} + ${atLeast(roomyFrom(), "1px")})` resize=measureLayout testId="layout-probe"
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
       // the box is larger than the window, so its edges, and what lies outside them, are off-screen.
@@ -593,9 +601,10 @@ component App
             text "Search" flex=1 text-align="left" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
             text "⌘K" aria-hidden=true font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         row width=266 box-sizing="border-box"
-          Tabs(nav=site, tab=tab, prefix="", raised=true)
-        scroll flex=1 min-height=0 min-width=266 box-sizing="border-box" overscroll-behavior="contain" padding-bottom="var(--exact-safe-area-inset-bottom)"
-          Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="", still=still)
+          Tabs(nav=site, tab=tab, prefix="", raised=navScrolled)
+        scroll scroll=scrollNav flex=1 min-height=0 min-width=266 box-sizing="border-box" overflow-x="hidden" overscroll-behavior="contain" padding-bottom="var(--exact-safe-area-inset-bottom)" testId="sidebar-list"
+          view width=266
+            Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="", still=still)
       column width=atLeast(wideFrom(), "calc(48px + var(--exact-safe-area-inset-left))") box-sizing="border-box" padding-left=atLeast(wideFrom(), "var(--exact-safe-area-inset-left)") translate=(still or not sidebar ? "0px 0" : "-6px 0") opacity=(sidebar ? 0 : 1) pointer-events=(sidebar ? "none" : "auto")
         transition=(not sidebarAnimated ? "none" : still ? (sidebar ? "none" : "opacity 120ms cubic-bezier(0.23, 1, 0.32, 1)") : sidebar ? "opacity 70ms cubic-bezier(0.23, 1, 0.32, 1), translate 100ms cubic-bezier(0.23, 1, 0.32, 1)" : "opacity 140ms 80ms cubic-bezier(0.23, 1, 0.32, 1), translate 160ms 80ms cubic-bezier(0.23, 1, 0.32, 1)")
         overflow="hidden" inert=(not wide or sidebar) padding-top=18 align-items="center" testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="fixed" top=0 bottom=0 left=0

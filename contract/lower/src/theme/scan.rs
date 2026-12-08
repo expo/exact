@@ -47,7 +47,7 @@ pub(crate) fn colour_codec(row: StyleId) -> bool {
 /// (`border`, `outline`, `background`) that sets one.
 fn colour_attr(name: &str) -> bool {
     // A state part's row (LLP 1121 D8) or `@media` row is the row it is.
-    let name = contract_syntax::media::base_attr(name);
+    let name = crate::states::row_name(name);
     match crate::tags::attr(name) {
         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().any(|r| colour_codec(*r)),
         Some(crate::tags::AttrTarget::Shorthand) => true,
@@ -318,7 +318,10 @@ fn prepared(
     let canonical_type = crate::controls::canonical_type_attrs(tag, expanded);
     let expanded = canonical_type.as_deref().unwrap_or(expanded);
     crate::controls::check_search_results_placement(tag, parent, expanded).ok()?;
-    let control = crate::controls::control(tag, expanded, native_button).ok()?;
+    let empty_spans = std::collections::BTreeSet::new();
+    let empty_styles = std::collections::BTreeMap::new();
+    let branches = crate::controls::ClassBranches::new(&[], &empty_spans, &empty_styles);
+    let control = crate::controls::control(tag, expanded, native_button, &branches).ok()?;
     crate::media::check_session(tag, expanded).ok()?;
     crate::media::audio_rows(tag, expanded, span).ok()?;
     let next_menu_parent = crate::menu_rows::Parent::of_children(
@@ -1181,7 +1184,7 @@ impl Read {
 /// (`rows::Left`).
 fn leave(left: &mut super::rows::Left, a: &Attr) {
     leave_expr(left, &a.value);
-    let name = contract_syntax::media::base_attr(&a.name);
+    let name = crate::states::row_name(&a.name);
     let style = a.name == "atomFaces"
         || matches!(
             crate::tags::attr(name),
@@ -1205,7 +1208,7 @@ fn leave_expr(left: &mut super::rows::Left, e: &Expr) {
 
 /// An attribute that sets a row a length or number token may name.
 fn measure_attr(name: &str) -> bool {
-    let name = contract_syntax::media::base_attr(name);
+    let name = crate::states::row_name(name);
     match crate::tags::attr(name) {
         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().any(|r| {
             use exact_kernel::style::theme::{admits, Kind};
@@ -1218,6 +1221,7 @@ fn measure_attr(name: &str) -> bool {
             .into_iter()
             .any(|k| admits(k, *r))
         }),
+        Some(crate::tags::AttrTarget::Shorthand) if name == ":focus-visible outline" => true,
         _ => false,
     }
 }

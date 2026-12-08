@@ -11,8 +11,10 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { awaitBuildOutput, bakeTarget, buildBake, copyShaders, developmentBuildEnv, resolveApp, windowsFile } from '../../scripts/app.mjs';
+import { awaitBuildOutput, bakeTarget, buildBake, carriesWebView, copyShaders, developmentBuildEnv, resolveApp, windowsFile } from '../../scripts/app.mjs';
+import { buildHasTypescript } from '../../js/bake/src/__exact_env.mjs';
 import { buildCommand } from '../../scripts/cargo-check.mjs';
+import { stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { namesPlatform } from '../../scripts/app-shells.mjs';
 import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
@@ -149,14 +151,9 @@ public static class ExactDesktop {
   }
 }
 
-/** Whether the package carries an iframe's web view, `exact_web.dll` (`host/windows/web`, LLP 1020 D3): as an Apple
- * build carries its web arm, only where the bake says the plan can make an `iframe` (`graph.loads`), and in any build
- * whose plan can change after it is packaged. */
-export function carriesWebView(build) {
-  const loads = build.graph?.loads;
-  const settled = build.trust === 'production' && build.compat?.inputs?.store?.L === '0' && Array.isArray(loads);
-  return !settled || loads.includes('web');
-}
+/** Whether the package carries the iframe's web view, `exact_web.dll` (`host/windows/web`): the rule a Linux build's
+ * module follows too. */
+export { carriesWebView };
 
 /** Cargo's arguments for the web view for `target` in `profile`, built in this checkout. */
 export const webViewArgs = (target, profile) =>
@@ -298,13 +295,30 @@ export function readPackagedProducts(output) {
   } catch { return null; }
 }
 
+/** The packaged copy's compatibility receipt, written with the exact numbers the bake recorded. */
+export function writePackagedCompat(output, compat) {
+  writeAtomic(resolve(output, 'compat.json'), stringifyExactJson(compat, 2) + '\n');
+}
+
 /** Beside a packaged copy in `output`, the backend `build` was baked for and each executable and DLL it copied there,
  * by digest: the driver reads it there (agent-launch.mjs `refuseBinaryBackend`), as the bake cache keeps only the
  * latest build of the target and another package would replace it. */
 export function writePackagedReceipt(app, build, output, runtime = []) {
   const products = build.products.filter((product) => /\.(exe|dll)$/.test(product.path)).concat(runtime)
     .map((product) => ({ path: windowsFile(app, product.path), sha256: product.sha256 }));
-  writeAtomic(resolve(output, 'receipt.json'), JSON.stringify({ build: { backendOrigin: build.backendOrigin ?? null, products } }, null, 2) + '\n');
+  const compatFile = resolve(output, 'compat.json');
+  const compatSha256 = existsSync(compatFile)
+    ? createHash('sha256').update(readFileSync(compatFile)).digest('hex')
+    : undefined;
+  const typescript = buildHasTypescript(build);
+  writeAtomic(resolve(output, 'receipt.json'), JSON.stringify({
+    build: {
+      ...(typescript !== undefined ? { typescript } : {}),
+      backendOrigin: build.backendOrigin ?? null,
+      ...(compatSha256 ? { compatSha256 } : {}),
+      products,
+    },
+  }, null, 2) + '\n');
 }
 
 /** Remove DLLs from `previousProducts` (captured before publishing the new `receipt.json`) that this packaging
@@ -430,7 +444,7 @@ if (import.meta.main) {
     executable = resolve(output, windowsFile(app, exe.path));
     packageStaticTrees(app.dir, output, ['assets', 'deck']);
     copyShaders(app, resolve(output, 'shaders'), {replace:true});
-    writeAtomic(resolve(output, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
+    writePackagedCompat(output, build.compat);
     // Remove stale DLLs while the prior receipt still records their ownership so a retry after EBUSY/EPERM
     // still knows to delete them; publish the new receipt once cleanup completes.
     removeStalePackagedDlls(output, previousProducts, packagedNames, { staticCrt: useStaticCrt });

@@ -871,6 +871,7 @@ dependencies = [
  "exact-apple-update",
  "exact-bake",
  "exact-logic",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -904,6 +905,7 @@ dependencies = [
  "exact-logic",
  "exact-painted",
  "exact-render",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -1274,6 +1276,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
@@ -1283,6 +1286,7 @@ dependencies = [
 name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "exact-motion",
  "serde_json",
  "sha2 0.10.9",
@@ -1861,6 +1865,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-textflow",
+ "exact-woff2",
  "foldhash 0.2.0",
  "group",
  "ibex2",
@@ -1930,6 +1935,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-update",
+ "exact-update-trust",
  "ibex2",
  "libc",
  "serde",
@@ -2247,6 +2253,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-linux-web"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libloading",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "exact-listen"
 version = "0.1.0"
 dependencies = [
@@ -2338,6 +2354,7 @@ name = "exact-logic-bake"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-data",
  "exact-logic",
  "exact-runner",
  "libc",
@@ -2401,6 +2418,7 @@ dependencies = [
  "exact-svg-raster",
  "exact-textflow",
  "exact-update",
+ "exact-woff2",
  "fontconfig-parser",
  "fontique",
  "getrandom 0.3.4",
@@ -2444,8 +2462,10 @@ dependencies = [
 name = "exact-painted-update"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "caltrain",
  "caltrain-data",
+ "ed25519-dalek",
  "exact-kernel",
  "exact-painted",
  "exact-runner",
@@ -2519,6 +2539,8 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "icu_normalizer",
+ "icu_properties",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2596,6 +2618,14 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-update-trust"
+version = "0.1.0"
+
+[[package]]
+name = "exact-update-trust-gate"
+version = "0.1.0"
 
 [[package]]
 name = "exact-ureq"
@@ -2730,6 +2760,13 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]

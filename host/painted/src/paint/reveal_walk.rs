@@ -43,6 +43,9 @@ pub(crate) struct VisiblePicture {
     pub on_screen: bool,
     pub rank: u32,
     pub zoom: f32,
+    /// Axis-aligned and unscaled by the transforms above it: its box is
+    /// where the picture's pixels are drawn.
+    pub on_pixel_grid: bool,
     pub decoding_sync: bool,
     pub depends_on_natural_size: bool,
 }
@@ -293,14 +296,14 @@ impl State<'_, '_> {
         // 3D spatial island: project its bounding box through the plane homography.
         if !flat && (p.rotate_axis.is_3d() || node.style.translate_z != 0.0) {
             let (x, y, w, h) = grid::paint_rect(node.frame, offset);
-            if w <= 0.0 || h <= 0.0 {
+            if w <= 0.0 || h <= 0.0 || p.is_singular() {
                 return;
             }
             let parent = self.painter.split_parent(self.scene.kernel, &node);
             let m = space::spatial_matrix(parent, &node, &p, (x, y, w, h), offset);
-            let facing = m[2][2] * if m[3][3] < 0.0 { -1.0 } else { 1.0 };
-            let turned = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * m[3][3] < 0.0 || facing < 0.0;
-            if turned && node.style.backface_visibility == BackfaceVisibility::Hidden {
+            if node.style.backface_visibility == BackfaceVisibility::Hidden
+                && space::is_backface(ts, &m)
+            {
                 return;
             }
             let own = crate::placement::compose(space::plane(&m), ts, 0.0, 0.0);
@@ -321,25 +324,27 @@ impl State<'_, '_> {
                     score_rect(pic.rect, pic.clip, self.scene.viewport, (0.0, 0.0));
                 pic.on_screen = on_screen;
                 pic.rank = rank;
+                pic.on_pixel_grid = false;
             }
             return;
         }
 
         let transformed = grid::leaves_grid(&node, &p);
         let rect = self.node_rect(&node, offset, &p);
-        let (x, y, w, h) = rect;
         let surface = p.surface(rect);
-        let origin = node.style.transform_origin.resolve(w, h);
         let ts = if p.moves() && !flat {
-            ts.pre_concat(p.transform((x, y, w, h), origin))
+            ts.pre_concat(p.node_transform(&node, rect))
         } else {
             ts
         };
+        if !flat && (p.is_singular() || space::is_singular_affine(ts)) {
+            return;
+        }
 
         // CSS clip-path: a clip that draws no area hides the whole box.
         let (_, _, sw, sh) = surface;
         let css = match (self.scene.clips)(node.id) {
-            Some(moving) => std::borrow::Cow::Owned(moving),
+            Some(moving) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             None => node.style.rare.clip_path.resolved(sw, sh),
         };
         if css.draws_nothing() {
@@ -550,7 +555,9 @@ impl State<'_, '_> {
                 .props
                 .str(PropId::ImageSource)
                 .is_some_and(crate::image::is_symbol),
-            NodeType::Video => node.props.str(PropId::Poster).is_some(),
+            NodeType::Video => {
+                node.props.str(PropId::Poster).is_some() && !self.painter.poster_hidden(node)
+            }
             _ => false,
         };
         if !is_picture {
@@ -568,6 +575,7 @@ impl State<'_, '_> {
             on_screen,
             rank,
             zoom,
+            on_pixel_grid: !grid::changes_axes(ts),
             decoding_sync,
             depends_on_natural_size,
         });

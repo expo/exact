@@ -241,6 +241,10 @@ class Cause internal constructor(
     }
 }
 
+/** The phase of the activity that shows the app, as its [Activity.onStart], [Activity.onResume], [Activity.onPause] and
+ * [Activity.onStop] leave it. */
+internal enum class ActivityPhase { STOPPED, STARTING, RESUMED, PAUSED }
+
 /** What an extension may use of the host. */
 class ExtensionContext internal constructor(
     val application: Context,
@@ -315,6 +319,9 @@ class ExtensionContext internal constructor(
     /** A directory for the module to fill or empty ([place]): a directory, or nothing there yet; null for a file. */
     fun directory(path: String): java.io.File? = place(path)?.takeUnless { it.isFile }
 
+    /** A readable regular file for an app asset under `assets/` in the running generation (LLP 1067.001 D1, D5). */
+    fun asset(path: String): java.io.File? = AssetRoot.packageAsset(application, path)
+
     /** Open an admitted `app:/` regular file for reading relative to its app root, through no symbolic link. */
     fun openRead(path: String): android.os.ParcelFileDescriptor? =
         try { Native.openApp(path) } catch (_: UnsatisfiedLinkError) { null }
@@ -368,6 +375,10 @@ class ExtensionContext internal constructor(
      * another (["Restrictions on starting activities from the background"](https://developer.android.com/guide/components/activities/background-starts)),
      * as Credential Manager starts its sheet. */
     val visible: Boolean get() = Extensions.visibleNow
+
+    /** Whether the activity is starting, or resumed and has not had window focus since: focus is still to come, as it
+     * is not for an activity paused under another or one that lost focus to the notification shade. */
+    val awaitingWindowFocus: Boolean get() = Extensions.awaitingFocusNow
 
     /**
      * [go] with the activity once it is resumed, on the main thread: at once when it is; asked while it shows but is
@@ -807,6 +818,9 @@ internal object Extensions {
     private var foreground = false
     /** The activity shows: started and not stopped ([started], [stopped]). */
     private var visible = false
+    private var phase = ActivityPhase.STOPPED
+    /** The activity has had window focus since it last resumed ([windowFocusChanged]). */
+    private var focusSeen = false
     /** The activity that shows the app; a test sets its own. */
     internal var front: () -> Activity? = { Exact.reader?.get() }
     private val permissions = PermissionRequests { names, code ->
@@ -1059,6 +1073,12 @@ internal object Extensions {
      * a start from the foreground reads, an app with a visible activity. */
     val visibleNow: Boolean get() = visible
 
+    /** [ExtensionContext.awaitingWindowFocus]. */
+    val awaitingFocusNow: Boolean
+        get() = phase == ActivityPhase.STARTING ||
+            (phase == ActivityPhase.RESUMED && !focusSeen &&
+                runCatching { front()?.window?.decorView?.hasWindowFocus() != true }.getOrDefault(false))
+
     /** The extension that serves the authenticator entry (LLP 1133.010 D13), made if need be. */
     fun authenticator(): ExactAuthenticator? = roster.keys.firstNotNullOfOrNull { extension(it) as? ExactAuthenticator }
 
@@ -1188,6 +1208,8 @@ internal object Extensions {
     /** [Activity.onStart]. */
     fun started() {
         visible = true
+        phase = ActivityPhase.STARTING
+        focusSeen = false
         credentials.advance()
     }
 
@@ -1195,6 +1217,8 @@ internal object Extensions {
      * (the activity was made again) is read as the state now. */
     fun resumed() {
         foreground = true
+        phase = ActivityPhase.RESUMED
+        focusSeen = runCatching { front()?.window?.decorView?.hasWindowFocus() == true }.getOrDefault(false)
         credentials.resumed()
         val starts = waiting.toList()
         waiting.clear()
@@ -1209,6 +1233,7 @@ internal object Extensions {
     /** [Activity.onPause]. */
     fun paused() {
         foreground = false
+        phase = ActivityPhase.PAUSED
         permissions.paused()
         made.values.forEach { it.paused() }
     }
@@ -1217,6 +1242,8 @@ internal object Extensions {
      * stops to be made again for a configuration change ([changing]), whose successor makes them. */
     fun stopped(changing: Boolean) {
         visible = false
+        phase = ActivityPhase.STOPPED
+        focusSeen = false
         if (changing) return
         val starts = waiting.toList()
         waiting.clear()
@@ -1224,5 +1251,10 @@ internal object Extensions {
         val calls = resumes.toList()
         resumes.clear()
         calls.forEach { it.failed("AbortError") }
+    }
+
+    /** [Activity.onWindowFocusChanged]. */
+    fun windowFocusChanged(hasFocus: Boolean) {
+        if (hasFocus && phase == ActivityPhase.RESUMED) focusSeen = true
     }
 }

@@ -126,7 +126,7 @@ extension NodeView {
             // where the box shows now, reaching nowhere, with no animation, so that the animation grows it from the box's
             // edges as the box moves. Placed by the animation alone it grew from a zero frame at the box's corner, the
             // picture with it, which the mirror draws.
-            if UIView.inheritedAnimationDuration > 0, let shown = layer.presentation()?.bounds.size {
+            if Presenter.animationMayBeOpen, let shown = layer.presentation()?.bounds.size {
                 let outsets = made.outsets
                 made.outsets = .zero
                 UIView.performWithoutAnimation {
@@ -234,7 +234,7 @@ extension NodeView {
     /// with `shown`, for a box of that size, as it shows before an animation moves it.
     func placeExtension(shown: CGSize? = nil) {
         guard let e = boxExtension, var frame = extensionFrame else { return }
-        let laid = shown.map { CGRect(origin: .zero, size: $0) } ?? laidOutBox
+        let laid = shown.map { CGRect(origin: laidOutBox.origin, size: $0) } ?? laidOutBox
         if shown != nil {
             let o = e.outsets
             frame = laid.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
@@ -296,10 +296,13 @@ extension UIView {
         return subviews.filter { $0 !== mirror }
     }
 
-    /// The fill its own picture paints: its layer's, or, while it extends, its extension picture's (LLP 1123 D13), as
-    /// a lifted copy that leaves out the view's own fill takes it for its ground.
+    /// The fill its own picture paints: its layer's, its cover-confined `boxFill`'s, or, while it
+    /// extends, its extension picture's (LLP 1123 D13), as a lifted copy that leaves out the view's
+    /// own fill takes it for its ground.
     package var ownFill: CGColor? {
-        NodeView.extensions.object(forKey: self)?.picture?.layer.backgroundColor ?? layer.backgroundColor
+        NodeView.extensions.object(forKey: self)?.picture?.layer.backgroundColor
+            ?? layer.backgroundColor
+            ?? (self as? NodeView)?.boxFill?.backgroundColor
     }
 
     /// Whether it is a box's extension view, which paints its own frame and holds UIKit's own views.

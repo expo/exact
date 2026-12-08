@@ -31,7 +31,7 @@ import {
   netFlags,
 } from './agent-launch.mjs';
 import { worldFile } from './agent-inspect.mjs';
-import { LAUNCH_MEDIA, preferWeb } from './agent-prefer.mjs';
+import { LAUNCH_MEDIA, anyInputCarrier, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -559,16 +559,13 @@ async function openWebUnlocked({
     await installFaults(facts.failFetch);
     // `prefer display-mode`'s substitute (LLP 1039 D7), set in each new document before the page's scripts run, as
     // CDP's emulated media are in place at boot: a reload keeps it, and a new session starts without it.
-    let displayScript;
-    const carryDisplayMode = async value => {
-      if (displayScript) await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: displayScript });
-      displayScript = value == null ? undefined : (await call('Page.addScriptToEvaluateOnNewDocument', {
-        source: `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactDisplayMode = ${JSON.stringify(value)};`,
-      })).identifier;
-    };
+    const carrierState = { touch: false, displayMode: null, anyInput: null, safeArea: undefined, fold: { posture: 'continuous', cols: 1, rows: 1, gap: 0 } };
+    const carryDisplayMode = displayModeCarrier(call, carrierState, value =>
+      `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactDisplayMode = ${JSON.stringify(value)};`);
+    const carryAnyInput = anyInputCarrier(call, carrierState, value =>
+      `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactAnyInput = ${JSON.stringify(value)};`);
     // Display preferences are the agent's from launch, never the machine's (LLP 1069.007 D2); `prefer` changes them.
     const emulated = { ...LAUNCH_MEDIA };
-    let safeArea;
     await call('Emulation.setEmulatedMedia', {
       features: Object.entries(emulated).map(([name, value]) => ({ name, value })),
     });
@@ -629,6 +626,8 @@ async function openWebUnlocked({
           deviceScaleFactor: scale ? 0 : 1,
           mobile: false,
         });
+        // Omitting displayFeature above clears Chromium's single-divider fold override.
+        carrierState.fold = { ...carrierState.fold, cols: 1, rows: 1, gap: 0 };
         size = [...pair]; // a later screenshot reports this size, not the launch's
         await frame();
         return { resized: pair, viewport: await evaluate('[innerWidth, innerHeight]'), delivery: 'browser-viewport' };
@@ -676,17 +675,19 @@ async function openWebUnlocked({
        * never the last session's `prefer` (LLP 1069.007 D2; agent-prefer.mjs). */
       async reset({ keep = false, failFetch, substitutes, epoch, session = false } = {}) {
         if (session) {
-          if (safeArea !== undefined) {
+          if (carrierState.safeArea !== undefined) {
             await call('Emulation.setSafeAreaInsetsOverride', { insets: {} });
-            safeArea = undefined;
+            carrierState.safeArea = undefined;
           }
           await carryDisplayMode(null);
+          await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];
           Object.assign(emulated, LAUNCH_MEDIA);
           await call('Emulation.setEmulatedMedia', {
             features: Object.entries(emulated).map(([name, value]) => ({ name, value })),
           });
           await call('Emulation.setTouchEmulationEnabled', { enabled: false });
+          carrierState.touch = false;
         }
         // Release browser-owned input while its original document still exists.
         for (const key of heldKeys.values())
@@ -738,24 +739,8 @@ async function openWebUnlocked({
         return r;
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
-      async prefer(media, page, fold, mode) {
-        if (media['display-mode'] != null) await carryDisplayMode(media['display-mode']);
-        const { 'safe-area': edges, ...otherPage } = page;
-        if (edges !== undefined) {
-          const [top, right, bottom, left] = edges.split(' ').map(Number);
-          try {
-            await call('Emulation.setSafeAreaInsetsOverride', { insets: { top, right, bottom, left } });
-          } catch (error) {
-            throw new Error(`prefer safe-area: this browser could not set the insets: ${error.message}`);
-          }
-          safeArea = edges;
-          // CDP changes the CSS insets without a window resize to refresh the viewport facts.
-          await evaluate(() => dispatchEvent(new Event('resize')));
-          await frame();
-        }
-        const reply = await preferWeb({ media, page: otherPage, fold, mode, emulated, call, evaluate, frame, ask, scale });
-        if (safeArea !== undefined) reply.page = { ...reply.page, 'safe-area': safeArea };
-        return reply;
+      prefer(media, page, fold, mode) {
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {
@@ -791,7 +776,7 @@ async function openWebUnlocked({
         }
         const r = id == null ? null : (await ask({ op: 'layout' })).nodes.find(n => n.id === id);
         if (id != null && (!r || (r.w === 0 && r.h === 0))) throw new Error(`view ${id} has no box on screen`);
-        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press', 'drop', 'dragenter'].includes(kind)
+        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press', 'hover', 'drop', 'dragenter'].includes(kind)
           ? opts.at
           : null;
         // CDP's bits for the modifiers held: Alt 1, Control 2, Meta 4, Shift 8.
@@ -835,12 +820,13 @@ async function openWebUnlocked({
             return { ...guest, at: [x, y] };
           }
         }
-        if (id != null && ['press', 'contextmenu', 'dblclick', 'auxclick', 'clicks', 'mouse'].includes(kind)) {
+        const outOfBox = r != null && point != null && (point[0] < 0 || point[1] < 0 || point[0] >= r.w || point[1] >= r.h);
+        if (id != null && (['press', 'contextmenu', 'dblclick', 'auxclick', 'clicks', 'mouse'].includes(kind) || (kind === 'hover' && outOfBox))) {
           // An ancestor under the point takes the press itself, never the target's handlers: a miss, unless the target
           // passes its presses through (`pointer-events: none`), as a person's would be (reader: a tap between a run's
-          // lines reported success).
+          // lines reported success). Out-of-box points (candidate SVG overflow) must hit the target or a descendant.
           const why = await evaluate(
-            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || hit.contains(el) && getComputedStyle(el).pointerEvents === 'none' ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the press: no box the target draws is there' : name + ' covers its middle'; })()`,
+            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || (!${outOfBox} && hit.contains(el) && getComputedStyle(el).pointerEvents === 'none') ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the ${kind === 'hover' ? 'hover' : 'press'}: no box the target draws is there' : name + ' covers its middle'; })()`,
           );
           if (why) throw new Error(`tap #${id} at (${x}, ${y}): ${why}`);
         }

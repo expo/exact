@@ -237,7 +237,7 @@ def quiet (which : String) : Value := if which = "failure" then .none else .bool
 /-- `pending(x)` / `failed(x)` / `failure(x)` / `current(x)` in an instance's frame: about
 the resource the name stands for when it is a prop (or a derive) that is a
 name; a state or a local is no resource. A request of the instance's own
-is current while it holds arguments (`Runtime.settleOwned`), and never
+is current while it holds arguments (`settleOwned` in `Render.lean`), and never
 pending or failed. -/
 def cpending : Nat → CEnv → Frame → Locals → String → String → Result Value
   | 0, _, _, _, _, _ => .error outOfFuel
@@ -524,7 +524,7 @@ def instSlots (fuel : Nat) (cx : RCx) (C : CComponent) (f : Frame) (id : InstId)
     pure s
 
 /-- An instance's requests, settled in its frame after its states, as
-`Runtime.settleOwned` settles an arm instance's: kept while their
+`settleOwned` (`Render.lean`) settles an arm instance's: kept while their
 arguments are those their values answer, asked anew otherwise, idle (with
 their value, their placeholder before any) while their `when` is closed,
 passes repeating while one changes. -/
@@ -700,6 +700,8 @@ structure CConfig where
   commands : List (String × List Value) := []
   /-- The `then`s armed, as `Contract.Config.armed`. -/
   armed : List (String × ArmedThen) := []
+  /-- Persisted root states still at rest, as `Contract.Config.persistedRest`. -/
+  persistedRest : List (String × Value) := []
   deriving Inhabited
 
 def CConfig.empty : CConfig :=
@@ -771,7 +773,8 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           | .ok (view, live) =>
             ({ c with slots, settled := st, store := live, view,
                       commands := c.commands ++ hostCommands fx.commands,
-                      armed := armThens rp c.armed answered c.now }, .ok)
+                      armed := armThens rp c.armed answered c.now,
+                      persistedRest := keepRest c.persistedRest slots }, .ok)
           | .error e =>
             ({ c with slots, settled := st, store, poisoned := true,
                       commands := c.commands ++ hostCommands fx.commands }, .poisoned e)
@@ -798,7 +801,9 @@ def cboot (p : CProgram) (o : Oracle) : CConfig × Outcome :=
       | .error e => (empty, .refused e)
       | .ok st =>
         match renderRoot p slots st 0 [] [] o.everyTab o with
-        | .ok (view, live) => ({ slots, settled := st, store := live, view, now := 0, timers }, .ok)
+        | .ok (view, live) =>
+          ({ slots, settled := st, store := live, view, now := 0, timers,
+             persistedRest := initialRest rp o slots }, .ok)
         | .error e => (empty, .refused e)
 
 def cfindTestId (id : String) : List CVNode → Option CVNode
@@ -923,7 +928,7 @@ derives and resources, the commands, the view. -/
 def CConfig.toConfig (c : CConfig) : Config :=
   { slots := c.slots, settled := c.settled, store := [], view := c.view.map CVNode.toVNode,
     now := c.now, timers := c.timers, poisoned := c.poisoned, commands := c.commands,
-    armed := c.armed }
+    armed := c.armed, persistedRest := c.persistedRest }
 
 /-- `Contract.Observe.dispatchAt` for the unexpanded file: the work due by
 `c.now` first, then the event. -/

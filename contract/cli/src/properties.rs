@@ -112,6 +112,12 @@ pub fn check_and_resolve_test_substitutes(
                 Step::PassSource { source, span, .. } => {
                     out.push(("pass source", source.as_str(), *span))
                 }
+                Step::HoldSource { source, span } => {
+                    out.push(("hold source", source.as_str(), *span))
+                }
+                Step::ReleaseSource { source, span } => {
+                    out.push(("release source", source.as_str(), *span))
+                }
                 Step::Perf { steps, .. } => collect_source_faults(steps, out),
                 _ => {}
             }
@@ -200,7 +206,10 @@ pub fn check_and_resolve_test_substitutes(
     }
 }
 
-/// Refuse `fail source` / `pass source` targeting unknown or runner-owned sources.
+/// Refuse `fail source` / `pass source` targeting unknown or runner-owned
+/// sources, and `hold source` / `release source` naming a source no resource
+/// reads: only a resource's result is held (LLP 1103 D5a), so the step would
+/// test nothing.
 fn check_test_source_faults(
     plan: &exact_plan::Plan,
     steps: &[(&'static str, &str, contract_syntax::Span)],
@@ -212,22 +221,45 @@ fn check_test_source_faults(
     let mut known: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for s in &plan.sources {
         let name = plan.str(s.name);
-        if !exact_plan::runner_owned_source(name) {
+        if exact_plan::data_module_source(name) {
             known.insert(name);
         }
     }
+    let mut read: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for r in &plan.resources {
         let name = plan.str(r.source);
-        if !exact_plan::runner_owned_source(name) {
+        if exact_plan::data_module_source(name) {
             known.insert(name);
+            read.insert(name);
         }
     }
     for &(verb, source, span) in steps {
-        if exact_plan::runner_owned_source(source) {
+        let holds = verb == "hold source" || verb == "release source";
+        if !exact_plan::data_module_source(source) {
+            let kind = if exact_plan::is_geometry_source(source) {
+                "a geometry fact"
+            } else {
+                "a runner-owned source"
+            };
+            let done = if holds { "held" } else { "failed" };
             errors.push(crate::modules::error(
                 "test-source-fault",
                 format!(
-                    "`{verb} {source}`: `{source}` is a runner-owned source and cannot be failed; use `prefer` to control host facts"
+                    "`{verb} {source}`: `{source}` is {kind} and cannot be {done}; use `prefer` to control host facts"
+                ),
+                span,
+            ));
+        } else if holds && known.contains(source) && !read.contains(source) {
+            let readers = if read.is_empty() {
+                String::from("this app's resources read no source")
+            } else {
+                let read: Vec<_> = read.iter().copied().collect();
+                format!("its resources read {}", read.join(", "))
+            };
+            errors.push(crate::modules::error(
+                "test-source-fault",
+                format!(
+                    "`{verb} {source}`: no resource reads `{source}`, and a hold keeps only a resource's result (a mutation's reply is not held); {readers}"
                 ),
                 span,
             ));
@@ -916,13 +948,22 @@ pub fn check_suggestions_path(
     properties: &[PropertyDecl],
 ) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let (file, expanded) = property_program(path)?;
+    check_suggestions(&file, &expanded, properties)
+}
+
+/// Check observed suggestions against a loaded program before printing them.
+pub fn check_suggestions(
+    file: &contract_syntax::File,
+    expanded: &contract_syntax::Expanded,
+    properties: &[PropertyDecl],
+) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let mut resolved = properties.to_vec();
-    let errors = contract_analyze::resolve_actions(&expanded, &mut resolved);
+    let errors = contract_analyze::resolve_actions(expanded, &mut resolved);
     if !errors.is_empty() {
         return Err(errors.into_iter().map(CompileError::from).collect());
     }
     Ok(contract_analyze::check_suggestions(
-        &expanded, &file, &resolved,
+        expanded, file, &resolved,
     ))
 }
 
