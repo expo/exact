@@ -8328,20 +8328,22 @@ A navigation controller (`navigation`) and Exact's tab container (`tabs`) are
 UIKit's, and their `delegate` slot is Exact's, as More's is (LLP 1075.003
 §3.5). Give a delegate to `navigation.delegate` or `tabs.delegate`: Exact
 passes each call on to it after its own handling (a tab's `shouldSelect` and a
-transition's animator ask it first), and sends it straight the calls Exact does
-not implement, such as an interaction controller or the supported orientations.
-Exact keeps it until another or nil is given, or the container goes. A
-`controller.delegate` written directly takes the slot from Exact, which then
-hears none of the container's calls, and a development build journals it. An
-app that needs the tab container's slot itself owns the container
-(`tabContainer`). Always adopt the controllers delivered in `ExactTabContents`
-rather than caching controllers from `tabs(_:)`: if app code still retains one
-of Exact's iOS 18+ `UITab` instances at handoff (or leaves a stack pinned inside
-its own `UITab` when returning `nil`), Exact supplies a fresh controller carrying
-the same live routes so UIKit never shares a controller across two `UITab`s. On
-iOS 18+ `UITab`-backed cold launches, linked Swift modules undergo one `UITab`
-detach/restore cycle (temporarily moving the selected stack out of and back into
-the window) if `tabContainer` returns `nil`.
+transition's animator ask it first; Exact suppresses its own implemented tab
+delegate methods during internal placeholder cycles), and sends it straight the
+calls Exact does not implement, such as an interaction controller or the
+supported orientations. Exact keeps it until another or nil is given, or the
+container goes. A `controller.delegate` written directly takes the slot from
+Exact, which then hears none of the container's calls, and a development build
+journals it. An app that needs the tab container's slot itself owns the
+container (`tabContainer`). Always adopt the controllers delivered in
+`ExactTabContents` rather than caching controllers from `tabs(_:)`: if app code
+still retains one of Exact's iOS 18+ `UITab` instances at handoff (or leaves a
+stack pinned inside its own `UITab` when returning `nil`), Exact supplies a
+fresh controller carrying the same live routes so UIKit never shares a
+controller across two `UITab`s. Modules that do not override `tabContainer(_:)`
+never trigger a cold-launch handoff; a module that overrides `tabContainer(_:)`
+and returns `nil` undergoes one detach/restore cycle (temporarily moving the
+selected stack out of and back into the window).
 
 An `iframe` marked `hatch="word"` hands `element.platform` its `WKWebView` on
 macOS and iOS, or the `PDFView` of a local PDF it shows, after the arm set its
