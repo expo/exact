@@ -10,9 +10,11 @@ import XCTest
 final class TabContainerHandoffIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
+    private var wasAnimationsEnabled = true
 
     override func setUp() {
         super.setUp()
+        wasAnimationsEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
     }
 
@@ -24,7 +26,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         window?.windowScene = nil
         window = nil
         NativeViews.uninstallTable()
-        UIView.setAnimationsEnabled(true)
+        UIView.setAnimationsEnabled(wasAnimationsEnabled)
         super.tearDown()
     }
 
@@ -353,24 +355,25 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             let stub = TabContainerStub()
             var session: ExactSession!
             weak var retired: UITabBarController?
+            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            let owner = UIViewController()
+            var item: UITabBarItem?
             try autoreleasepool {
                 let (booted, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "deferred-bar-uitab", natives: stub)
                 session = booted
                 retired = booted.presenter.navigationHost.tabController
+                stub.makeContainer = { stacks in
+                    let first = stacks[0].tabBarItem!
+                    owner.addChild(stacks[0])
+                    stacks[0].didMove(toParent: owner)
+                    item = first
+                    bar.items = [first]
+                    bar.layoutIfNeeded()
+                    return owner
+                }
+                stub.connect()
+                waitForMainQueue()
             }
-            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
-            let owner = UIViewController()
-            var item: UITabBarItem?
-            stub.makeContainer = { stacks in
-                let first = stacks[0].tabBarItem!
-                owner.addChild(stacks[0])
-                stacks[0].didMove(toParent: owner)
-                item = first
-                bar.items = [first]
-                bar.layoutIfNeeded()
-                return owner
-            }
-            autoreleasepool { stub.connect() }
             waitFor("UITab path: retired Exact TabController deallocated") { retired == nil }
             owner.view.addSubview(bar)
             let held = try XCTUnwrap(item)
@@ -394,24 +397,25 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             let stub = TabContainerStub()
             var session: ExactSession!
             weak var retired: UITabBarController?
+            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            let owner = UIViewController()
+            var item: UITabBarItem?
             try autoreleasepool {
                 let (booted, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "deferred-bar-legacy", natives: stub)
                 session = booted
                 retired = booted.presenter.navigationHost.tabController
+                stub.makeContainer = { stacks in
+                    let first = stacks[0].tabBarItem!
+                    owner.addChild(stacks[0])
+                    stacks[0].didMove(toParent: owner)
+                    item = first
+                    bar.items = [first]
+                    bar.layoutIfNeeded()
+                    return owner
+                }
+                stub.connect()
+                waitForMainQueue()
             }
-            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
-            let owner = UIViewController()
-            var item: UITabBarItem?
-            stub.makeContainer = { stacks in
-                let first = stacks[0].tabBarItem!
-                owner.addChild(stacks[0])
-                stacks[0].didMove(toParent: owner)
-                item = first
-                bar.items = [first]
-                bar.layoutIfNeeded()
-                return owner
-            }
-            autoreleasepool { stub.connect() }
             waitFor("legacy path: retired Exact TabController deallocated") { retired == nil }
             owner.view.addSubview(bar)
             let held = try XCTUnwrap(item)
@@ -609,7 +613,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // UINavigationController tab under More ("tab-five") survives both declined steal and accepted handoff.
+        // UINavigationController tab under More ("tab-five") survives declined steal and accepted handoff.
         do {
             let stub = TabContainerStub()
             let (session, window) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "nav-under-more-decline", natives: stub)
@@ -629,6 +633,34 @@ final class TabContainerHandoffIOSTests: XCTestCase {
                 nav.routerTab == 4 && nav.primaryNavigation != nil && nav.tabController === tabs
             }
             XCTAssertTrue(nav.primaryNavigation === nav.more || nav.primaryNavigation === nav.tabStack(4))
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "nav-under-more-accept", natives: stub)
+            let nav = session.presenter.navigationHost
+            try tapTab(session, "tab-five")
+            waitFor("tab-five selected under More before accept") { nav.routerTab == 4 }
+            let appOwner = UIViewController()
+            var adoptedNav: UINavigationController?
+            stub.makeContainer = { stacks in
+                let target = stacks[4]
+                adoptedNav = target as? UINavigationController
+                appOwner.addChild(target)
+                target.view.frame = appOwner.view.bounds
+                appOwner.view.addSubview(target.view)
+                target.didMove(toParent: appOwner)
+                return appOwner
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            let tabFiveNav = try XCTUnwrap(adoptedNav)
+            waitFor("accepted More nav tab rehomed routes back to its own stack") {
+                nav.tabOwner === appOwner && nav.primaryNavigation === tabFiveNav && !tabFiveNav.viewControllers.isEmpty
+            }
+            stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
         }
@@ -788,6 +820,206 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         let first = try XCTUnwrap(nav.tabStack(0))
         first.tabBarItem.title = "MutatedAfterLegacyScratch"
         XCTAssertEqual(first.tabBarItem.title, "MutatedAfterLegacyScratch")
+        stub.makeContainer = nil
+    }
+
+    func testStandaloneCustomUITabBarDeallocationLeavesRetainedItemCrashFree() throws {
+        var retainedItem: UITabBarItem?
+        weak var weakOwner: UIViewController?
+        weak var weakBar: UITabBar?
+        weak var weakItem: UITabBarItem?
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "standalone-bar-lifetime", natives: stub)
+            let owner = UIViewController()
+            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            weakOwner = owner
+            weakBar = bar
+            stub.makeContainer = { stacks in
+                let first = stacks[0].tabBarItem!
+                retainedItem = first
+                weakItem = first
+                owner.addChild(stacks[0])
+                owner.view.addSubview(stacks[0].view)
+                stacks[0].didMove(toParent: owner)
+                bar.items = [first]
+                owner.view.addSubview(bar)
+                bar.layoutIfNeeded()
+                return owner
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+            self.window?.isHidden = true
+            self.window?.rootViewController = nil
+            self.window?.windowScene = nil
+            self.window = nil
+        }
+        waitFor("standalone custom container deallocated after session destroy") { weakOwner == nil }
+        waitForMainQueue()
+        try autoreleasepool {
+            let held = try XCTUnwrap(retainedItem)
+            held.title = "AfterCustomBarOwnerGone"
+            held.badgeValue = "99"
+            XCTAssertEqual(held.title, "AfterCustomBarOwnerGone")
+            XCTAssertEqual(held.badgeValue, "99")
+            retainedItem = nil
+        }
+        waitFor("item and anchored standalone bar deallocate cleanly with no retain cycle") {
+            weakItem == nil && weakBar == nil
+        }
+    }
+
+    func testWarmInstallNavigationHatchRetirementDoesNotCrash() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "warm-nav-retire", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.connect()
+        nav.retireTabs()
+        var retiredDuringMake = false
+        weak var abortedNav: AnyObject?
+        var abortedEvents: [Bool] = []
+        stub.onNavigation = { controller, built in
+            if built, !retiredDuringMake {
+                retiredDuringMake = true
+                abortedNav = controller
+                abortedEvents.append(built)
+                nav.retireTabs()
+                return
+            }
+            if controller === abortedNav {
+                abortedEvents.append(built)
+            }
+        }
+        nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        XCTAssertTrue(retiredDuringMake, "warm install must have hit navigationHatch(built: true)")
+        XCTAssertEqual(abortedEvents, [true, false], "aborted stack must be retired cleanly without continuing installTabs")
+        XCTAssertEqual(nav.tabPanels.count, nav.tabStacks.count, "host tab tables must stay consistent after aborted warm install")
+        XCTAssertFalse(nav.tabStacks.values.contains(where: { $0 === abortedNav }), "aborted stack must never be published into tabStacks")
+        stub.onNavigation = nil
+    }
+
+    func testRetiringNavigationHatchInstallingSuccessorDoesNotFireStaleEvent3() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "retire-nav-successor", natives: stub)
+        let nav = session.presenter.navigationHost
+        let firstOwner = UIViewController()
+        let successorOwner = UIViewController()
+        var offerCount = 0
+        var eventsAfterSuccessor: [UInt32] = []
+        var installedSuccessor = false
+        stub.makeContainer = { _ in
+            offerCount += 1
+            return offerCount == 1 ? firstOwner : successorOwner
+        }
+        stub.onTabsEvent = { _, event, _ in
+            if installedSuccessor { eventsAfterSuccessor.append(event) }
+        }
+        stub.connect()
+        XCTAssertTrue(nav.tabOwner === firstOwner)
+        stub.onNavigation = { _, built in
+            if !built, !installedSuccessor {
+                installedSuccessor = true
+                nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            }
+        }
+        nav.retireTabs()
+        XCTAssertTrue(installedSuccessor)
+        XCTAssertTrue(nav.tabOwner === successorOwner, "successor container must remain live tabOwner")
+        XCTAssertNotNil(successorOwner.parent)
+        XCTAssertFalse(eventsAfterSuccessor.contains(3), "stale event 3 must not invalidate successor (\(eventsAfterSuccessor))")
+        stub.onNavigation = nil
+        stub.onTabsEvent = nil
+        stub.makeContainer = nil
+    }
+
+    func testAcceptedOfferSelectionChangeNotifiesNewAppContainer() throws {
+        for key in ["EXACT_SEARCH_TAB_FORMS_PLAN", "EXACT_FIXTURE_PLAN"] {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch(key, label: "accept-select-\(key)", natives: stub)
+            let nav = session.presenter.navigationHost
+            let root = try XCTUnwrap(nav.container)
+            let secondTab = try XCTUnwrap(NavigationTabs.of(root, session.presenter)?.tabs.dropFirst().first)
+            let appOwner = UIViewController()
+            var selectEvents: [Int] = []
+            stub.onTabsEvent = { _, event, index in
+                if event == 2 { selectEvents.append(index) }
+            }
+            stub.makeContainer = { _ in
+                session.presenter.press(secondTab.id)
+                XCTAssertEqual(nav.routerTab, 1)
+                return appOwner
+            }
+            stub.connect()
+            XCTAssertTrue(nav.tabOwner === appOwner)
+            XCTAssertEqual(nav.routerTab, 1)
+            XCTAssertEqual(selectEvents, [1], "\(key): accepted app container must receive event 2 for selection change during offer")
+            stub.onTabsEvent = nil
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testDeclinedMoreOrderAndCustomizableViewControllersSurviveForeignUITabUnpin() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "more-order-unpin", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        let original = try XCTUnwrap(tabs.viewControllers)
+        XCTAssertGreaterThan(original.count, 5)
+        let reordered = [original[5], original[1], original[2], original[3], original[4], original[0]]
+        tabs.setViewControllers(reordered, animated: false)
+        tabs.customizableViewControllers = [original[0], original[5]]
+        var retainedForeign: UITab?
+        stub.makeContainer = { stacks in
+            let foreign = UITab(title: "ForeignPin", image: nil, identifier: "foreign-more-pin") { _ in stacks[0] }
+            _ = foreign.viewController
+            retainedForeign = foreign
+            return nil
+        }
+        stub.connect()
+        window.layoutIfNeeded()
+        let replacement0 = try XCTUnwrap(nav.tabStack(0))
+        XCTAssertTrue(replacement0 !== original[0], "retained foreign UITab must unpin stack 0")
+        let restored = try XCTUnwrap(tabs.viewControllers)
+        let expectedOrder = [original[5], original[1], original[2], original[3], original[4], replacement0]
+        XCTAssertEqual(restored.map(ObjectIdentifier.init), expectedOrder.map(ObjectIdentifier.init),
+                       "declined restore must preserve More tab ordering with unpinned replacement")
+        let restoredCustom = try XCTUnwrap(tabs.customizableViewControllers)
+        XCTAssertEqual(restoredCustom.map(ObjectIdentifier.init), [replacement0, original[5]].map(ObjectIdentifier.init),
+                       "customizableViewControllers must remap discarded stack to its replacement")
+        withExtendedLifetime(retainedForeign) {}
+        stub.makeContainer = nil
+    }
+
+    func testDetachFromParentRedetachesAfterReadoptAndReretire() throws {
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "detach-redetach", natives: stub)
+        let nav = session.presenter.navigationHost
+        let holder = UIViewController()
+        let probe = HandoffWindowLeaveProbe()
+        var triggered = false
+        stub.makeContainer = { _ in holder }
+        stub.connect()
+        XCTAssertTrue(nav.tabOwner === holder)
+        holder.view.addSubview(probe)
+        window.layoutIfNeeded()
+        probe.onLeave = {
+            guard !triggered else { return }
+            triggered = true
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            XCTAssertTrue(nav.tabOwner === holder)
+            nav.retireTabs()
+        }
+        nav.retireTabs()
+        XCTAssertTrue(triggered)
+        XCTAssertNil(nav.tabOwner)
+        XCTAssertNil(holder.parent, "re-retired container must not remain parented")
+        XCTAssertNil(holder.viewIfLoaded?.superview, "re-retired container view must not remain stuck onscreen")
         stub.makeContainer = nil
     }
 }

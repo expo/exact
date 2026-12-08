@@ -1133,6 +1133,7 @@ final class TabContainerStub: NativeModuleHosting {
     var onTabs: ((AnyObject?, UInt32) -> Void)?
     var onNavigation: ((AnyObject, Bool) -> Void)?
     var makeContainer: (([UIViewController]) -> UIViewController?)?
+    var onTabsEvent: ((AnyObject?, UInt32, Int) -> Void)?
     var hasTabHatchesOverride: Bool?
     private(set) var hatchesConnected = false
     weak var session: ExactSession?
@@ -1177,7 +1178,10 @@ final class TabContainerStub: NativeModuleHosting {
     func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
     var hasTabHatches: Bool { hasTabHatchesOverride ?? hatchesConnected }
-    func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) { onTabs?(controller, event) }
+    func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) {
+        onTabs?(controller, event)
+        onTabsEvent?(controller, event, index)
+    }
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject? {
         makeContainer?(controllers.compactMap { $0 as? UIViewController })
     }
