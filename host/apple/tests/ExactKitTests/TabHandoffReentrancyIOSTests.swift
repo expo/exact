@@ -413,6 +413,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             let nav = p.navigationHost
             let tablist = try XCTUnwrap(nav.adoptedTablist.flatMap { p.views[$0] })
             var asks = 0
+            var retiredSecond = false
             stub.makeContainer = { stacks in
                 asks += 1
                 if asks == 1 {
@@ -420,6 +421,8 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
                                         "style": ["appearance": "none", "written": ["appearance"]]]]))
                     return nil
                 }
+                guard asks == 2 else { return nil }
+                retiredSecond = true
                 let owned = UIViewController()
                 let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
                 weakOwned = owned
@@ -435,7 +438,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
                 return owned
             }
             stub.connect()
-            waitFor("deferred DrawnTabContainer offer ran and retired") { asks == 2 }
+            waitFor("deferred DrawnTabContainer offer ran and retired") { retiredSecond }
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -448,7 +451,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             XCTAssertEqual(item.title, "SafeAfterDrawnAbort")
             retainedItem = nil
         }
-        XCTAssertNil(weakItem, "retained item must deallocate cleanly after drawn offer abort")
+        waitFor("retained item deallocated cleanly after drawn offer abort") { weakItem == nil }
     }
 
     func testDeclinedUITabOfferRestoresFirstResponderAndDeduplicatesDuplicateTabIdentifiers() throws {
@@ -473,7 +476,8 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. Duplicate tab identifiers in displayOrder must not pass duplicate UITab instances to setTabs.
+        // 2. Duplicate tab identifiers in displayOrder must not pass duplicate UITab instances to setTabs
+        // and must preserve selection when the second colliding tab is selected.
         do {
             let stub = TabContainerStub()
             let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-dup-ids", natives: stub)
@@ -490,13 +494,196 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             let beforeCount = tabs.tabs.count
             XCTAssertGreaterThanOrEqual(beforeCount, 2)
             XCTAssertEqual(tabs.tabs[0].identifier, tabs.tabs[1].identifier)
+            tabs.selectedTab = tabs.tabs[1]
+            XCTAssertTrue(tabs.selectedTab === tabs.tabs[1])
             stub.makeContainer = { _ in nil }
             stub.connect()
             XCTAssertEqual(tabs.tabs.count, beforeCount)
             XCTAssertEqual(Set(tabs.tabs.map(ObjectIdentifier.init)).count, beforeCount,
                            "restoreBuiltTabs must never pass duplicate UITab instances when identifiers collide")
+            XCTAssertTrue(tabs.selectedTab === tabs.tabs[1],
+                          "declined offer with colliding identifiers must keep the second tab selected")
             stub.makeContainer = nil
         }
+    }
+
+    func testDeclinedOfferRebindsDisplacedPreOfferItemAfterTemporaryScratchBar() throws {
+        var displacedItem: UITabBarItem?
+        weak var weakDisplaced: UITabBarItem?
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "displaced-prior-item", natives: stub)
+            stub.makeContainer = { stacks in
+                let original = stacks[0].tabBarItem!
+                displacedItem = original
+                weakDisplaced = original
+                stacks[0].tabBarItem = UITabBarItem(title: "Replaced", image: nil, tag: 99)
+                autoreleasepool {
+                    let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    scratch.items = [original]
+                    scratch.layoutIfNeeded()
+                }
+                return nil
+            }
+            stub.connect()
+            let held = try XCTUnwrap(displacedItem)
+            held.title = "DisplacedStillSafe"
+            held.badgeValue = "5"
+            XCTAssertEqual(held.title, "DisplacedStillSafe")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        autoreleasepool { displacedItem = nil }
+        waitFor("displaced pre-offer item deallocated cleanly") { weakDisplaced == nil }
+    }
+
+    func testRetiringPlainTabDoesNotRemoveRouteMovedToSuccessorPlainTab() throws {
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "plain-tab-successor", natives: stub)
+        let p = session.presenter
+        let nav = p.navigationHost
+        let root = try XCTUnwrap(nav.container)
+        let sixthTab = try XCTUnwrap(NavigationTabs.of(root, p)?.tabs.last)
+        p.press(sixthTab.id)
+        waitFor("sixth plain tab selected") { nav.routerTab == 5 && (nav.tabStack(5) as? PlainTab)?.route != nil }
+        let oldPlain = try XCTUnwrap(nav.tabStack(5) as? PlainTab)
+        let route = try XCTUnwrap(oldPlain.route)
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        var installedSuccessor = false
+        stub.onNavigation = { _, built in
+            guard !built, !installedSuccessor else { return }
+            installedSuccessor = true
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        }
+        nav.retireTabs()
+        window.layoutIfNeeded()
+        XCTAssertTrue(installedSuccessor)
+        let newPlain = try XCTUnwrap(nav.tabStack(5) as? PlainTab)
+        XCTAssertTrue(newPlain !== oldPlain)
+        XCTAssertTrue(route.parent === newPlain, "retiring old PlainTab must not detach route from successor PlainTab")
+        XCTAssertTrue(route.view.isDescendant(of: newPlain.view), "successor PlainTab must keep route view mounted")
+        stub.onNavigation = nil
+        stub.makeContainer = nil
+    }
+
+    func testGuardedSiblingBarDeallocPreservesOffscreenSiblingAndReclaimsLiveMountedBar() throws {
+        // 1. Two guarded standalone sibling bars holding distinct items: releasing bar2 keeps offscreen bar1 live-updating.
+        do {
+            var keptBar1: UITabBar?
+            var item0: UITabBarItem?
+            weak var weakBar2: UITabBar?
+            try autoreleasepool {
+                let stub = TabContainerStub()
+                let (session, window) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "sibling-offscreen-bars", natives: stub)
+                let owner = UIViewController()
+                let bar1 = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                let bar2 = UITabBar(frame: CGRect(x: 0, y: 60, width: 390, height: 58))
+                keptBar1 = bar1
+                weakBar2 = bar2
+                stub.makeContainer = { stacks in
+                    let first = stacks[0].tabBarItem!
+                    let second = stacks[1].tabBarItem!
+                    item0 = first
+                    bar1.items = [first]
+                    bar1.selectedItem = first
+                    bar2.items = [second]
+                    owner.view.addSubview(bar1)
+                    owner.view.addSubview(bar2)
+                    bar1.layoutIfNeeded()
+                    bar2.layoutIfNeeded()
+                    return owner
+                }
+                stub.connect()
+                window.layoutIfNeeded()
+                session.presenter.navigationHost.retireTabs()
+                // Detach bar1 offscreen (retained by app), drop bar2.
+                bar1.removeFromSuperview()
+                bar2.removeFromSuperview()
+                stub.makeContainer = nil
+                session.destroy()
+                sessions.removeAll { $0 === session }
+            }
+            waitFor("bar2 deallocated") { weakBar2 == nil }
+            let liveBar1 = try XCTUnwrap(keptBar1)
+            let liveItem0 = try XCTUnwrap(item0)
+            let mountHost = UIViewController()
+            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+            let mountWindow = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            mountWindow.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            mountWindow.rootViewController = mountHost
+            mountWindow.makeKeyAndVisible()
+            mountHost.view.addSubview(liveBar1)
+            liveItem0.title = "SiblingUpdated"
+            liveBar1.setNeedsLayout()
+            liveBar1.layoutIfNeeded()
+            let labels = renderedLabels(in: liveBar1)
+            XCTAssertTrue(labels.contains("SiblingUpdated"), "surviving offscreen sibling bar must keep live updates (\(labels))")
+            XCTAssertTrue(liveBar1.selectedItem === liveItem0)
+            mountWindow.isHidden = true
+            mountWindow.rootViewController = nil
+            mountWindow.windowScene = nil
+            keptBar1 = nil
+            item0 = nil
+        }
+
+        // 2. Dying guarded bar that last laid out an item already in a live mounted standalone bar reclaims cleanly.
+        do {
+            let liveBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            let host = UIViewController()
+            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+            let win = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            win.rootViewController = host
+            win.makeKeyAndVisible()
+            host.view.addSubview(liveBar)
+            let item = UITabBarItem(title: "Start", image: nil, tag: 1)
+            liveBar.items = [item]
+            liveBar.selectedItem = item
+            liveBar.layoutIfNeeded()
+            autoreleasepool {
+                let dying = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                dying.items = [item]
+                dying.layoutIfNeeded()
+                NavigationHost.protectTabBarItems([item], bar: dying)
+                // Also register liveBar as candidate so this works identically with or without a windowScene.
+                NavigationHost.protectTabBarItems([item], bar: liveBar)
+            }
+            item.title = "LiveReclaimed"
+            item.badgeValue = "6"
+            liveBar.layoutIfNeeded()
+            let labels = renderedLabels(in: liveBar)
+            XCTAssertTrue(labels.contains("LiveReclaimed"), "live bar must render reclaimed title without trapping (\(labels))")
+            XCTAssertTrue(labels.contains("6"))
+            XCTAssertTrue(liveBar.selectedItem === item)
+            win.isHidden = true
+            win.rootViewController = nil
+            win.windowScene = nil
+        }
+    }
+
+    func testColdNavigationHatchRetiringTabsEmitsBalancedBuiltAndRetired() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "cold-nav-hatch-retire", natives: stub)
+        let nav = session.presenter.navigationHost
+        var firstNav: AnyObject?
+        var eventsForFirst: [Bool] = []
+        stub.makeContainer = { _ in nil }
+        stub.onNavigation = { controller, built in
+            if firstNav == nil, built {
+                firstNav = controller
+                eventsForFirst.append(true)
+                nav.retireTabs()
+            } else if controller === firstNav {
+                eventsForFirst.append(built)
+            }
+        }
+        stub.connect()
+        XCTAssertEqual(eventsForFirst, [true, false],
+                       "retiring tabs inside cold navigationHatch(built: true) must still deliver built: false")
+        stub.onNavigation = nil
+        stub.makeContainer = nil
     }
 }
 

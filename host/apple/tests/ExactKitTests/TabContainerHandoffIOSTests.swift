@@ -339,8 +339,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             retainedItem?.title = "AfterRunLoopAnchor"
             XCTAssertEqual(retainedItem?.title, "AfterRunLoopAnchor")
             autoreleasepool { retainedItem = nil }
-            XCTAssertNil(weakItem)
-            XCTAssertNil(appBar, "app UITabBar must deallocate once retained item releases")
+            waitFor("retained item and app UITabBar deallocated") { weakItem == nil && appBar == nil }
         }
     }
 
