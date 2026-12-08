@@ -158,14 +158,20 @@ extension NavigationHost {
     }
 
     /// The tabs for `navs`, the stacks in tab order: a `UISearchTab` for
-    /// the search tab, else a `UITab` whose identifier is its panel's `id`.
+    /// the search tab, else a `UITab` whose identifier is its panel's unique `id`.
     @available(iOS 18.0, tvOS 18.0, *)
     func makeTabs(_ navs: [UIViewController], _ tabs: NavigationTabs) -> [UITab] {
         let search = Self.searchTab(tabs)
+        var usedIDs = Set<String>()
         return zip(tabs.panels, navs).enumerated().map { index, pair in
             let (panel, nav) = pair
-            if index == search { return UISearchTab { _ in nav } }
-            return UITab(title: "", image: nil, identifier: panel.props["id"] ?? "panel-\(panel.id)") { _ in nav }
+            if index == search {
+                let tab = UISearchTab { _ in nav }
+                usedIDs.insert(tab.identifier)
+                return tab
+            }
+            let id = Self.uniqueTabIdentifier(panel.props["id"] ?? "panel-\(panel.id)", panelID: panel.id, used: &usedIDs)
+            return UITab(title: "", image: nil, identifier: id) { _ in nav }
         }
     }
 
@@ -442,6 +448,13 @@ extension NavigationHost {
                 guard tabHandoff.generation == expectedGen, tabController === container else { return }
                 container.viewIfLoaded?.layoutIfNeeded()
             }
+            guard tabHandoff.generation == expectedGen, tabController === container else { return }
+            let responderToRestore = callbackResponder ?? snapshot.firstResponder
+            if let responder = responderToRestore, !responder.isFirstResponder,
+               responder.window != nil, responder.canBecomeFirstResponder,
+               callbackResponder != nil || responder.isDescendant(of: container.view) {
+                responder.becomeFirstResponder()
+            }
         } else {
             // Even when containment was untouched, a declining offer may have laid out an item in
             // a temporary standalone `UITabBar` that has since deallocated; reclaim items into
@@ -453,122 +466,6 @@ extension NavigationHost {
                 guard tabHandoff.generation == expectedGen, tabController === container else { break }
                 prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
             }
-        }
-    }
-
-    @available(iOS 18.0, tvOS 18.0, *)
-    private struct BuiltTabSnapshot {
-        weak var existing: UITab?
-        let identifier: String
-        let title: String
-        let subtitle: String?
-        let image: UIImage?
-        let selectedImage: UIImage?
-        let badgeValue: String?
-        let isEnabled: Bool?
-        let accessibilityIdentifier: String?
-        let accessibilityLabel: String?
-        let accessibilityAttributedLabel: NSAttributedString?
-        let accessibilityHint: String?
-        let accessibilityAttributedHint: NSAttributedString?
-        let accessibilityValue: String?
-        let accessibilityAttributedValue: NSAttributedString?
-        let accessibilityLanguage: String?
-        let accessibilityTraits: UIAccessibilityTraits
-        let isAccessibilityElement: Bool
-        let accessibilityElementsHidden: Bool
-        let accessibilityViewIsModal: Bool
-        let shouldGroupAccessibilityChildren: Bool
-        let accessibilityRespondsToUserInteraction: Bool
-        let accessibilityUserInputLabels: [String]?
-        let accessibilityAttributedUserInputLabels: [NSAttributedString]?
-        let accessibilityCustomActions: [UIAccessibilityCustomAction]?
-        let isHidden: Bool
-        let isHiddenByDefault: Bool
-        let allowsHiding: Bool
-        let preferredPlacement: UITab.Placement
-        let userInfo: Any?
-        #if os(iOS)
-        let isSpringLoaded: Bool
-        let automaticallyActivatesSearch: Bool?
-        #endif
-
-        init(_ tab: UITab) {
-            existing = tab
-            identifier = tab.identifier
-            title = tab.title
-            subtitle = tab.subtitle
-            image = tab.image
-            if #available(iOS 26.1, tvOS 26.1, *) { selectedImage = tab.selectedImage } else { selectedImage = nil }
-            badgeValue = tab.badgeValue
-            if #available(iOS 18.4, tvOS 18.4, *) { isEnabled = tab.isEnabled } else { isEnabled = nil }
-            accessibilityIdentifier = tab.accessibilityIdentifier
-            accessibilityLabel = tab.accessibilityLabel
-            accessibilityAttributedLabel = tab.accessibilityAttributedLabel
-            accessibilityHint = tab.accessibilityHint
-            accessibilityAttributedHint = tab.accessibilityAttributedHint
-            accessibilityValue = tab.accessibilityValue
-            accessibilityAttributedValue = tab.accessibilityAttributedValue
-            accessibilityLanguage = tab.accessibilityLanguage
-            accessibilityTraits = tab.accessibilityTraits
-            isAccessibilityElement = tab.isAccessibilityElement
-            accessibilityElementsHidden = tab.accessibilityElementsHidden
-            accessibilityViewIsModal = tab.accessibilityViewIsModal
-            shouldGroupAccessibilityChildren = tab.shouldGroupAccessibilityChildren
-            accessibilityRespondsToUserInteraction = tab.accessibilityRespondsToUserInteraction
-            accessibilityUserInputLabels = tab.accessibilityUserInputLabels
-            accessibilityAttributedUserInputLabels = tab.accessibilityAttributedUserInputLabels
-            accessibilityCustomActions = tab.accessibilityCustomActions
-            isHidden = tab.isHidden
-            isHiddenByDefault = tab.isHiddenByDefault
-            allowsHiding = tab.allowsHiding
-            preferredPlacement = tab.preferredPlacement
-            userInfo = tab.userInfo
-            #if os(iOS)
-            isSpringLoaded = tab.isSpringLoaded
-            if #available(iOS 26.0, *), let search = tab as? UISearchTab {
-                automaticallyActivatesSearch = search.automaticallyActivatesSearch
-            } else {
-                automaticallyActivatesSearch = nil
-            }
-            #endif
-        }
-
-        func apply(to tab: UITab) {
-            tab.title = title
-            tab.subtitle = subtitle
-            tab.image = image
-            if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = selectedImage }
-            tab.badgeValue = badgeValue
-            if #available(iOS 18.4, tvOS 18.4, *), let isEnabled { tab.isEnabled = isEnabled }
-            tab.accessibilityIdentifier = accessibilityIdentifier
-            if let attributed = accessibilityAttributedLabel { tab.accessibilityAttributedLabel = attributed }
-            else { tab.accessibilityLabel = accessibilityLabel }
-            if let attributed = accessibilityAttributedHint { tab.accessibilityAttributedHint = attributed }
-            else { tab.accessibilityHint = accessibilityHint }
-            if let attributed = accessibilityAttributedValue { tab.accessibilityAttributedValue = attributed }
-            else { tab.accessibilityValue = accessibilityValue }
-            tab.accessibilityLanguage = accessibilityLanguage
-            tab.accessibilityTraits = accessibilityTraits
-            tab.isAccessibilityElement = isAccessibilityElement
-            tab.accessibilityElementsHidden = accessibilityElementsHidden
-            tab.accessibilityViewIsModal = accessibilityViewIsModal
-            tab.shouldGroupAccessibilityChildren = shouldGroupAccessibilityChildren
-            tab.accessibilityRespondsToUserInteraction = accessibilityRespondsToUserInteraction
-            if let attributed = accessibilityAttributedUserInputLabels { tab.accessibilityAttributedUserInputLabels = attributed }
-            else { tab.accessibilityUserInputLabels = accessibilityUserInputLabels }
-            tab.accessibilityCustomActions = accessibilityCustomActions
-            tab.isHidden = isHidden
-            tab.isHiddenByDefault = isHiddenByDefault
-            tab.allowsHiding = allowsHiding
-            tab.preferredPlacement = preferredPlacement
-            tab.userInfo = userInfo
-            #if os(iOS)
-            tab.isSpringLoaded = isSpringLoaded
-            if #available(iOS 26.0, *), let search = tab as? UISearchTab, let activates = automaticallyActivatesSearch {
-                search.automaticallyActivatesSearch = activates
-            }
-            #endif
         }
     }
 
@@ -603,7 +500,6 @@ extension NavigationHost {
                 newNav.setViewControllers(routes, animated: false)
                 watchPops(newNav)
             }
-            if primaryNavigation === oldNav { primaryNavigation = newNav }
             fresh = newNav
         } else if let oldPlain = old as? PlainTab {
             let route = oldPlain.route
@@ -640,6 +536,9 @@ extension NavigationHost {
         guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
             if let nav = fresh as? UINavigationController { release(nav) }
             return nil
+        }
+        if let oldNav = old as? UINavigationController, let newNav = fresh as? UINavigationController, primaryNavigation === oldNav {
+            primaryNavigation = newNav
         }
         tabStacks[panel] = fresh
         return fresh
@@ -697,6 +596,11 @@ extension NavigationHost {
                     }
                     if !routes.isEmpty {
                         origNav.setViewControllers(routes, animated: false)
+                        guard tabHandoff.generation == expectedGen, tabController === container else {
+                            release(freshNav)
+                            release(origNav)
+                            continue
+                        }
                         watchPops(origNav)
                     }
                     if primaryNavigation === freshNav { primaryNavigation = origNav }
@@ -707,6 +611,10 @@ extension NavigationHost {
                     freshPlain.show(nil)
                     guard tabHandoff.generation == expectedGen, tabController === container else { continue }
                     origPlain.show(route)
+                    guard tabHandoff.generation == expectedGen, tabController === container else {
+                        origPlain.show(nil)
+                        continue
+                    }
                     tabStacks[panel] = original
                 } else if let origPending = original as? PendingTab, let freshPending = replacement as? PendingTab {
                     let child = freshPending.children.first
@@ -714,7 +622,13 @@ extension NavigationHost {
                         detachFromParent(child)
                         guard tabHandoff.generation == expectedGen, tabController === container else { continue }
                     }
-                    if let child { origPending.install(child) }
+                    if let child {
+                        origPending.install(child)
+                        guard tabHandoff.generation == expectedGen, tabController === container else {
+                            if child.parent === origPending { detachFromParent(child) }
+                            continue
+                        }
+                    }
                     tabStacks[panel] = original
                 } else if replacement is PendingTab, tabSplits[panel]?.controller === original {
                     detachFromParent(original)
@@ -843,13 +757,15 @@ extension NavigationHost {
         var unpinnedNewNavs: [UINavigationController] = []
         var made: [UITab] = []
         made.reserveCapacity(tabs.panels.count)
+        var usedIDs = Set<String>()
         for (index, (panel, initialNav)) in zip(tabs.panels, navs).enumerated() {
             var nav = initialNav
             if snapshots.indices.contains(index), let reused = snapshots[index].existing,
                reused.parent == nil,
                reused.tabBarController == nil || reused.tabBarController === container,
                nav.tab == nil || nav.tab === reused,
-               reused.viewController === nav {
+               reused.viewController === nav,
+               usedIDs.insert(reused.identifier).inserted {
                 // Keep live app mutations made on a retained `UITab` during the offer rather than overwriting them.
                 made.append(reused)
                 continue
@@ -866,10 +782,16 @@ extension NavigationHost {
                 if let newNav = unpinned as? UINavigationController { unpinnedNewNavs.append(newNav) }
                 nav = unpinned
             }
-            let identifier = snapshots.indices.contains(index) ? snapshots[index].identifier : (panel.props["id"] ?? "panel-\(panel.id)")
-            let tab: UITab = index == search
-                ? UISearchTab { _ in nav }
-                : UITab(title: "", image: nil, identifier: identifier) { _ in nav }
+            let rawID = snapshots.indices.contains(index) ? snapshots[index].identifier : (panel.props["id"] ?? "panel-\(panel.id)")
+            let tab: UITab
+            if index == search {
+                let searchTab = UISearchTab { _ in nav }
+                usedIDs.insert(searchTab.identifier)
+                tab = searchTab
+            } else {
+                let identifier = Self.uniqueTabIdentifier(rawID, panelID: panel.id, used: &usedIDs)
+                tab = UITab(title: "", image: nil, identifier: identifier) { _ in nav }
+            }
             if snapshots.indices.contains(index) {
                 snapshots[index].apply(to: tab)
             } else {
@@ -1077,7 +999,7 @@ extension NavigationHost {
             let wasInMoreList = more != nil && selected === more
             let preAskRouterTab = routerTab
             let preAskTabItems = tabItems
-            let firstResponder = hasBuiltTabs ? Self.findFirstResponder(in: selected?.viewIfLoaded) : nil
+            let firstResponder = Self.findFirstResponder(in: selected?.viewIfLoaded)
             let builtState = detachBuiltTabsForHandoff(initialContainer)
             return DeclinedTabSnapshot(
                 viewControllers: legacyOrder,
@@ -1138,6 +1060,7 @@ extension NavigationHost {
         let offeredSelected = routerTab
         let offeredTabNodes = tabs.tabs.map(\.id)
         let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
+        let preAskSceneResponder = Self.findFirstResponderInScene(of: retiring?.viewIfLoaded?.window)
         var owned: UIViewController?
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
@@ -1151,7 +1074,10 @@ extension NavigationHost {
         guard let owned else {
             siblings.rowStacksHeld = false
             if let container = retiring, isStillRetiring(container, root: root), tabHandoff.generation == installGen {
-                let callbackResponder = Self.findFirstResponderInScene(of: container.viewIfLoaded?.window)
+                let postAskResponder = Self.findFirstResponderInScene(of: container.viewIfLoaded?.window)
+                let callbackResponder: UIView? = (postAskResponder != nil
+                    && postAskResponder !== preAskSceneResponder
+                    && !(postAskResponder is ExactView)) ? postAskResponder : nil
                 let replaced = tabHandoff.replacedPinnedStacks
                 tabHandoff.replacedPinnedStacks = []
                 restoreUnpinnedTabsAfterDecline(replaced, in: container, expectedGen: installGen)
@@ -1162,8 +1088,8 @@ extension NavigationHost {
                     tabHandoff.detachedBuiltSearch = nil
                 }
                 if isStillRetiring(container, root: root), tabHandoff.generation == installGen {
-                    // Rebind any pre-offer items displaced by `stack.tabBarItem = ...` during the declined
-                    // offer without disturbing active bar items (including UIKit's More item and reused `UITab` items).
+                    // Reconcile any pre-offer items displaced by `stack.tabBarItem = ...` during the declined
+                    // offer without disturbing active bar items or surviving live window bars.
                     var activeItems = Self.collectTabBarItems(tabPanels.compactMap { tabStacks[$0] }, in: container)
                     #if os(iOS)
                     if tabPanels.count > 5, let moreItem = container.moreNavigationController.tabBarItem {
@@ -1172,7 +1098,7 @@ extension NavigationHost {
                     #endif
                     let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
                     let displaced = priorItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
-                    Self.rebindRetiredTabBarItems(displaced)
+                    Self.reconcileRetiredTabBarItems(displaced, excluding: ObjectIdentifier(container.tabBar))
                 } else {
                     Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                 }
@@ -1264,6 +1190,7 @@ extension NavigationHost {
         if let owned {
             Self.protectTabBarItems(protected, in: owned, stacks: stacks)
         }
+        Self.reconcileRetiredTabBarItems(protected)
         if !tabHandoff.replacedPinnedStacks.isEmpty {
             let replaced = tabHandoff.replacedPinnedStacks
             tabHandoff.replacedPinnedStacks = []
@@ -1403,7 +1330,7 @@ extension NavigationHost {
                    destVCs.contains(where: { navIDs.contains(ObjectIdentifier($0)) }) {
                     let destSelected = dest.selectedViewController
                     #if os(iOS)
-                    let selectedMore = destSelected === dest.moreNavigationController
+                    let selectedMore = destVCs.count > 5 && destSelected === dest.moreNavigationController
                     let destCustomizable = dest.customizableViewControllers
                     #endif
                     UIView.performWithoutAnimation {

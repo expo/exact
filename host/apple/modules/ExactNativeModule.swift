@@ -1231,7 +1231,7 @@ private let moduleTabs: @convention(c) (UnsafeMutableRawPointer?, UInt32, Unsafe
         hatches.tabs = tabs
         m.tabs(tabs)
     case 1:
-        if controller == nil || hatches.tabs?.controller === Unmanaged<UITabBarController>.fromOpaque(controller!).takeUnretainedValue() { hatches.tabs = nil }
+        if controller.map({ hatches.tabs?.controller === Unmanaged<UITabBarController>.fromOpaque($0).takeUnretainedValue() }) ?? true { hatches.tabs = nil }
     case 3:
         hatches.contents?.isLive = false
         hatches.contents = nil

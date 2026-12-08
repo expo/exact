@@ -182,7 +182,9 @@ extension NavigationHost {
         guard tabHandoff.generation == installGen else {
             tabHandoff.priorItems = []
             if let owned {
-                Self.protectTabBarItems(mergeOfferedItems(), in: owned, stacks: offeredNavs)
+                let offeredItems = mergeOfferedItems()
+                Self.protectTabBarItems(offeredItems, in: owned, stacks: offeredNavs)
+                Self.reconcileRetiredTabBarItems(offeredItems)
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
                 }
@@ -247,7 +249,7 @@ extension NavigationHost {
             let declinedItems = mergeOfferedItems()
             if authored && navs.count > 5 {
                 if askedTabContainer {
-                    Self.rebindRetiredTabBarItems(declinedItems)
+                    Self.reconcileRetiredTabBarItems(declinedItems)
                 }
                 let drawn = DrawnTabContainer()
                 drawn.setViewControllers(navs, selected: p.at)
@@ -300,6 +302,9 @@ extension NavigationHost {
         if owned != nil { tabHandoff.lastDeliveredTab = (term, offeredSelected) }
         ApplyProfile.time("nav.tabs.mount") { mount(holder, in: parent, at: p.root, term: term) }
         guard tabOwner === holder, tabOwnerTerm == term else { return }
+        if owned != nil {
+            Self.protectDisplayedTabBars(in: holder, stacks: navs)
+        }
         let liveTabs = NavigationTabs.of(p.root, presenter) ?? tabs
         if owned != nil, hasAppTabContainer {
             if liveTabs.tabs.map(\.id) != tabs.tabs.map(\.id) {
@@ -427,8 +432,8 @@ extension NavigationHost {
         guard let natives = presenter.session?.natives, natives.hatchesConnected,
               tabController != nil || tabOwner is DrawnTabContainer else { return }
         // One pool spanning `prepare` and `mount` so `retiring` stays live through `owned.viewDidLoad()`
-        // and deallocates before `replayTabsOnce()` returns, while its `UITabBar` stays anchored to
-        // any retained `UITabBarItem`s (`protectTabBarItems`).
+        // and deallocates before `replayTabsOnce()` returns, while its `UITabBar` carries a non-retaining
+        // deallocation guard (`protectTabBarItems`).
         autoreleasepool {
             guard let handoff = prepareTabContainerHandoff(natives: natives) else { return }
             guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else {
@@ -440,7 +445,9 @@ extension NavigationHost {
             }
             siblings.rowStacksHeld = false
             mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term)
-            Self.recordCandidateTabBars(in: handoff.owned, stacks: tabPanels.compactMap { tabStacks[$0] })
+            if tabOwner === handoff.owned, tabOwnerTerm == handoff.term {
+                Self.protectDisplayedTabBars(in: handoff.owned, stacks: tabPanels.compactMap { tabStacks[$0] })
+            }
             #if os(iOS)
             tabAccessoryHandingOff = false
             #endif

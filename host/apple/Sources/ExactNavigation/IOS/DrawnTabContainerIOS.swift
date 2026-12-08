@@ -85,7 +85,9 @@ final class DrawnTabContainer: UIViewController {
         let current = selectedViewController
         if let previous, previous !== current, next.contains(where: { $0 === previous }) {
             if visible { previous.beginAppearanceTransition(false, animated: false) }
-            previous.viewIfLoaded?.removeFromSuperview()
+            if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
+                previous.viewIfLoaded?.removeFromSuperview()
+            }
             if visible { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
@@ -103,7 +105,9 @@ final class DrawnTabContainer: UIViewController {
         let current = selectedViewController
         if let previous, previous !== current {
             if visible { previous.beginAppearanceTransition(false, animated: false) }
-            previous.viewIfLoaded?.removeFromSuperview()
+            if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
+                previous.viewIfLoaded?.removeFromSuperview()
+            }
             if visible { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
@@ -222,7 +226,7 @@ extension NavigationHost {
             var rebindItems = priorItems
             Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &rebindItems)
             Self.mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &rebindItems)
-            Self.rebindRetiredTabBarItems(rebindItems)
+            Self.reconcileRetiredTabBarItems(rebindItems)
             let selectedMissing = navs.indices.contains(routerTab)
                 && navs[routerTab].viewIfLoaded?.isDescendant(of: retiring.view) != true
             let missingChild = navs.contains { $0.parent !== retiring }
