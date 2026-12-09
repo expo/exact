@@ -69,6 +69,9 @@ package struct TabFace: Equatable {
         accessibilityDisabled = tab.ariaUnavailable
         springload = tab.props["springload"] == "true" && !tab.disabled && !tab.inert
     }
+    /// The title the bar draws: `barTitle` once its glyph is there, else the
+    /// name it holds, so a glyph that failed to load does not leave it blank.
+    package func drawnTitle(glyph: Bool) -> String { glyph ? barTitle : title }
     /// `symbol` without a `.fill` ending (`base`); a path token as it is.
     package static func base(_ symbol: String) -> String {
         symbol.hasSuffix(".fill") && !FaceSymbol.isCustom(symbol) ? String(symbol.dropLast(5)) : symbol

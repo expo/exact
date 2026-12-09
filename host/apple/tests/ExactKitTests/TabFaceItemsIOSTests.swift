@@ -33,15 +33,16 @@ final class TabFaceItemsIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fixture() throws -> ExactSession {
+    private func fixture(withRaster: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env["EXACT_TAB_FACES_PLAN"],
                                                                           "build.mjs --test --ios compiles EXACT_TAB_FACES_PLAN")))
-        // The raster the third tab draws, at a root the session's resolver reads.
+        // The raster the third tab draws, at a root the session's resolver reads. The root is
+        // recorded first so `tearDown` removes it even if writing the image throws.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("assets"), withIntermediateDirectories: true)
-        try XCTUnwrap(png()).write(to: root.appendingPathComponent("assets/tab-icon.png"))
         assets = root
+        if withRaster { try XCTUnwrap(png()).write(to: root.appendingPathComponent("assets/tab-icon.png")) }
         ExactApp.shared.assetRoot = root
         let session = ExactApp.shared.makeSession(label: "tab-face-items")
         sessions.append(session)
@@ -126,6 +127,38 @@ final class TabFaceItemsIOSTests: XCTestCase {
         XCTAssertTrue(tabs[4] is UISearchTab)
         XCTAssertTrue(tabs[4].title.isEmpty, "an image-only search tab keeps no title")
         XCTAssertEqual(tabs[4].accessibilityLabel, "Search")
+    }
+
+    /// A raster that cannot be read leaves the tab its name rather than nothing to show.
+    func testATabWhoseRasterDoesNotLoadDrawsItsName() throws {
+        let session = try fixture(withRaster: false)
+        let items = try items(session)
+        XCTAssertNil(items[2].image)
+        XCTAssertEqual(items[2].title, "Photo", "the name stands in for the glyph that did not load")
+        XCTAssertEqual(items[2].accessibilityLabel, "Photo")
+        guard #available(iOS 18.0, *) else { return }
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController?.tabs)
+        XCTAssertNil(tabs[2].image)
+        XCTAssertEqual(tabs[2].title, "Photo")
+    }
+
+    /// A cold launch writes the faces before the container is the host's, so the sidebar is
+    /// read from the container being built, not `tabController`.
+    func testAColdLaunchSidebarKeepsTheNameAnImageOnlyTabSpeaks() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let container = TabController()
+        container.mode = .tabSidebar
+        XCTAssertTrue(NavigationHost.drawsSidebar(container))
+        let host = NavigationHost()
+        let tab = UITab(title: "", image: nil, identifier: "panel-agent") { _ in UIViewController() }
+        host.builtTabs = [tab]
+        let item = UITabBarItem(title: nil, image: nil, tag: 0)
+        XCTAssertNil(host.tabController, "the build writes the faces before the container is the host's")
+        host.writeBuiltTab(0, item: item, title: "", accessibilityLabel: "Agent",
+                           sidebar: NavigationHost.drawsSidebar(container))
+        XCTAssertEqual(tab.title, "Agent", "a sidebar draws the name an image-only tab speaks")
+        host.writeBuiltTab(0, item: item, title: "", accessibilityLabel: "Agent", sidebar: false)
+        XCTAssertEqual(tab.title, "", "a tab bar centres the glyph and draws no title")
     }
 
     /// A sidebar draws a tab's title as its row's text, so an image-only tab is named there;

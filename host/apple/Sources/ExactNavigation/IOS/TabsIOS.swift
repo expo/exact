@@ -122,6 +122,15 @@ extension NavigationHost {
         #endif
     }
 
+    /// Whether a tab container presents as a sidebar (`mode == .tabSidebar`),
+    /// whose rows draw each tab's name; never on tvOS, which has no mode.
+    static func drawsSidebar(_ container: UITabBarController) -> Bool {
+        #if os(iOS)
+        if #available(iOS 18.0, *) { return container.mode == .tabSidebar }
+        #endif
+        return false
+    }
+
     /// The app's search tab: the first whose `rel` holds the token `search`,
     /// ASCII case-insensitively (LLP 1141.002 D1, `Kernel::root_tabs`).
     static func searchTab(_ tabs: NavigationTabs) -> Int? {
@@ -176,15 +185,18 @@ extension NavigationHost {
             // Before the faces, which draw a sidebar's rows by their titles
             container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
             #endif
+            // Read from the new container, not `tabController`, which is assigned after this build
+            let sidebar = Self.drawsSidebar(container)
             // The faces `syncItems` already wrote on each stack's item
             for (index, nav) in navs.enumerated() {
                 let face = tabs.tabs.indices.contains(index) ? TabFace(tabs.tabs[index]) : nil
                 #if os(iOS)
                 nav.tabBarItem.isSpringLoaded = false
                 #endif
-                writeBuiltTab(index, item: nav.tabBarItem, title: face?.barTitle ?? nav.title ?? "",
+                let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
+                writeBuiltTab(index, item: nav.tabBarItem, title: title,
                               accessibilityLabel: face.flatMap { $0.barTitle.isEmpty && !$0.title.isEmpty ? $0.title : nil },
-                              springload: face?.springload ?? false)
+                              sidebar: sidebar, springload: face?.springload ?? false)
             }
             container.setTabs(made, animated: false)
             if made.indices.contains(selected) { container.selectedTab = made[selected] }
@@ -225,12 +237,13 @@ extension NavigationHost {
         guard container.mode != mode else { return }
         container.mode = mode
         // The titles the new presentation shows: a sidebar draws each tab's name as its row.
-        for index in builtTabs.indices where tabs.tabs.indices.contains(index) {
-            guard let item = container.tabControllers?[index].tabBarItem else { continue }
+        // The stacks are looked up in authored order, not UIKit's `tabControllers` order.
+        for index in tabs.panels.indices where tabs.tabs.indices.contains(index) {
+            guard let item = tabStacks[tabs.panels[index].id]?.tabBarItem else { continue }
             let face = TabFace(tabs.tabs[index])
-            writeBuiltTab(index, item: item, title: face.barTitle,
+            writeBuiltTab(index, item: item, title: face.drawnTitle(glyph: item.image != nil),
                           accessibilityLabel: face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil,
-                          springload: face.springload)
+                          sidebar: mode == .tabSidebar, springload: face.springload)
         }
         presenter.session?.log("navigation: the tabs are \(mode == .tabSidebar ? "a sidebar on a regular width" : "a tab bar") now")
         #endif
@@ -711,8 +724,10 @@ extension NavigationHost {
             #if os(iOS)
             nav.tabBarItem.isSpringLoaded = false
             #endif
-            writeBuiltTab(index, item: nav.tabBarItem, title: face?.barTitle ?? nav.title ?? "",
+            let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
+            writeBuiltTab(index, item: nav.tabBarItem, title: title,
                           accessibilityLabel: face.flatMap { $0.barTitle.isEmpty && !$0.title.isEmpty ? $0.title : nil },
+                          sidebar: tabController.map(Self.drawsSidebar) ?? false,
                           springload: face?.springload ?? false)
         }
         UIView.performWithoutAnimation {
@@ -760,14 +775,10 @@ extension NavigationHost {
     /// and its test id. A search tab with no symbol or label has UIKit's
     /// magnifying glass and "Search" (LLP 1141.002 D1), again once the
     /// author's are gone: those of a search tab nobody has customized.
-    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, accessibilityLabel: String? = nil, springload: Bool = false) {
+    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, accessibilityLabel: String? = nil,
+                       sidebar: Bool, springload: Bool = false) {
         guard #available(iOS 18.0, tvOS 18.0, *), builtTabs.indices.contains(index), let tab = builtTabs[index] as? UITab else { return }
         let platform = tab is UISearchTab && (title.isEmpty || item.image == nil) ? UISearchTab(viewControllerProvider: nil) : nil
-        #if os(iOS)
-        let sidebar = tabController?.mode == .tabSidebar
-        #else
-        let sidebar = false
-        #endif
         let wanted = Self.builtTabTitle(title, accessibilityLabel: accessibilityLabel,
                                         sidebar: sidebar, platform: platform?.title)
         if tab.title != wanted { tab.title = wanted }

@@ -32,4 +32,4 @@ component TabFaces
           image "assets/tab-icon.png" -exact-symbol-rendering="multicolor"
         button role="tab" aria-controls="panel-notes" aria-selected=(nav.tab == "notes") press=pick("notes") testId="tab-notes" flex=1 aria-label="Notes"
         button role="tab" rel="search" aria-controls="panel-find" aria-selected=(nav.tab == "find") press=pick("find") testId="tab-find" flex=1 aria-label="Search"
-          image "symbol:magnifyingglass"
+          image "symbol:search"
