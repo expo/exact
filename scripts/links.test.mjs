@@ -525,6 +525,9 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\\.\\./b'] }] } } }, /dot segment/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/x{0}\\./b'] }] } } }, /dot segment/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a'.repeat(2050)}`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/[${'a'.repeat(1024)}]`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a{1}'.repeat(410)}`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a{1,}'.repeat(410)}`] }] } } }, /PatternMatcher buffer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\u0007b'] }] } } }, /control characters/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/accounts/'], pathAdvancedPatterns: ['/accounts/[^/]+/builds/[^/]+'] }] } } }, /already covered by pathPrefix "\/accounts\/"/],
       [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['https://expo.dev'] } } }, /includes a scheme/],
@@ -534,6 +537,10 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['x..example'] } } }, /valid DNS hostname/],
       [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['-bad.example'] } } }, /valid DNS hostname/],
       [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['a%20b.example'] } } }, /bare hostname/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['expo\u0007.dev'] } } }, /control characters/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['0x7f.1'] } } }, /canonical IPv4/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['0177.0.0.1'] } } }, /canonical IPv4/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['2130706433'] } } }, /canonical IPv4/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -608,6 +615,15 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
     assert.deepEqual(noMatchFilters[0].exclude, []);
     const dashMatchFilters = androidLinkFilters(classParsed, ['https://expo.dev/x/-']);
     assert.deepEqual(dashMatchFilters[0].exclude, ['/x/-']);
+
+    // An external callback decoding to /.exact/ stays an exact android:path exclusion rather than a pathPrefix.
+    const externalExactCb = ['https://expo.dev/%2Eexact%2F'];
+    const externalExactXml = withAppLinks('', androidLinkFilters({
+      ...parsed,
+      host: { ...parsed.host, android: { minimumOS: '15', appLinks: [{ host: 'expo.dev', pathPrefixes: ['/'] }] } },
+    }, externalExactCb));
+    assert.match(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/" \/>/);
+    assert.doesNotMatch(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/\.exact\/" \/>/);
 
     // Percent-encoded callbacks remain encoded for Apple AASA while decoding for Android filters.
     const encodedCallbacks = ['https://notes.example/notes/a%20b', 'https://notes.example/notes/a%2Ab'];

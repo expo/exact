@@ -60,12 +60,16 @@ const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
  * normalized through `claimedOrigin` and checked for valid DNS A-labels. */
 export function claimedHost(text) {
   if (typeof text !== 'string' || !text.trim()) return { problem: 'is not a hostname' };
+  if (/[\x00-\x1f\x7f]/.test(text)) return { problem: 'contains control characters' };
   if (/:\/\//.test(text)) return { problem: 'includes a scheme; name the hostname alone' };
   if (/[/?#@:\s\\'%"]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query, quote, percent-escape or whitespace)' };
   if (text.includes('*')) return { problem: 'is a wildcard host; name each concrete host' };
   if (text.startsWith('.') || text.endsWith('.') || text.includes('..')) return { problem: 'is not a valid DNS hostname' };
   const parsed = claimedOrigin(`https://${text}`);
   if (parsed.problem) return { problem: `is not a valid hostname (${parsed.problem})` };
+  if (/^\d+(?:\.\d+){3}$/.test(parsed.host) && text !== parsed.host) {
+    return { problem: 'is not a canonical IPv4 address' };
+  }
   if (parsed.host.length > 253 || parsed.host.split('.').some((label) => !DNS_LABEL.test(label))) {
     return { problem: 'is not a valid DNS hostname' };
   }
@@ -185,29 +189,33 @@ function parseAdvancedPattern(pattern) {
       if (j >= pattern.length) return { problem: 'has an unclosed "["' };
       if (!rawItems.length) return { problem: 'has an empty character class' };
       const singles = new Set(), ranges = [];
+      let classPairs = 0;
       for (let k = 0; k < rawItems.length; k++) {
         if (k + 2 < rawItems.length && !rawItems[k + 1].escaped && rawItems[k + 1].ch === '-') {
           const lo = rawItems[k].ch, hi = rawItems[k + 2].ch;
           if (lo > hi) return { problem: `has an inverted character range "${lo}-${hi}"` };
           ranges.push([lo, hi]);
+          classPairs++;
           k += 2;
         } else {
           singles.add(rawItems[k].ch);
+          classPairs++;
         }
       }
-      tokens.push({ kind: 'set', neg, singles, ranges, min: 1, max: 1 });
+      tokens.push({ kind: 'set', neg, singles, ranges, classPairs, min: 1, max: 1, quant: null });
       i = j;
       canQuantify = true;
     } else if (c === ']' || c === '}') {
       return { problem: `contains an unmatched "${c}"` };
     } else if (c === '.') {
-      tokens.push({ kind: 'any', min: 1, max: 1 });
+      tokens.push({ kind: 'any', min: 1, max: 1, quant: null });
       canQuantify = true;
     } else if (c === '*' || c === '+') {
       if (!canQuantify) return { problem: `has an unexpected "${c}" quantifier` };
       const last = tokens[tokens.length - 1];
       last.min = c === '*' ? 0 : 1;
       last.max = Infinity;
+      last.quant = 'op';
       canQuantify = false;
     } else if (c === '{') {
       if (!canQuantify) return { problem: 'has an unexpected "{" quantifier' };
@@ -226,17 +234,19 @@ function parseAdvancedPattern(pattern) {
       const last = tokens[tokens.length - 1];
       last.min = min;
       last.max = max;
+      last.quant = 'range';
       i = end;
       canQuantify = false;
     } else {
-      tokens.push({ kind: 'lit', ch: c, min: 1, max: 1 });
+      tokens.push({ kind: 'lit', ch: c, min: 1, max: 1, quant: null });
       canQuantify = true;
     }
   }
   let storage = 1;
   for (const t of tokens) {
-    storage += t.kind === 'set' ? 2 + 2 * (t.singles.size + t.ranges.length) : 1;
-    if (t.min !== 1 || t.max !== 1) storage += t.max === Infinity && (t.min === 0 || t.min === 1) ? 1 : 3;
+    storage += t.kind === 'set' ? 2 + 2 * t.classPairs : 1;
+    if (t.quant === 'op') storage += 1;
+    else if (t.quant === 'range') storage += 4;
     if (storage > ANDROID_PATTERN_MAX_STORAGE) {
       return { problem: `exceeds Android's PatternMatcher buffer limit (${ANDROID_PATTERN_MAX_STORAGE})` };
     }
@@ -276,7 +286,7 @@ export function rawAndroidAppLinks(manifest, callbacks = []) {
     const paths = [...(entry.paths ?? [])].sort();
     const pathAdvancedPatterns = [...(entry.pathAdvancedPatterns ?? [])].sort();
     if (!pathPrefixes.length && !paths.length && !pathAdvancedPatterns.length) return [];
-    const exclude = excluded(own?.host === target.host ? ownPaths(manifest, base) : [], target.origin, callbacks);
+    const exclude = excluded(own?.origin === target.origin ? ownPaths(manifest, base) : [], target.origin, callbacks);
     return [{
       ...target,
       scope: pathPrefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length ? pathPrefixes[0] : null,
@@ -304,14 +314,14 @@ const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c)
 const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
 
 /** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). For a directory prefix
- * ending in `/.exact/`, any `pathAdvancedPattern` not provably disjoint via its leading literal prefix is treated as
- * intersecting so Android 15+ emits the `allow="false"` deny group. */
-const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = []) => pathPrefixes.some((p) => target.startsWith(p))
-  || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)))
+ * (`isDir`, Exact's `/.exact/` tree on `app.origin`), any `pathAdvancedPattern` not provably disjoint via its leading
+ * literal prefix is treated as intersecting so Android 15+ emits the `allow="false"` deny group. */
+const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = [], isDir = target.endsWith(EXACT_PATHS)) => pathPrefixes.some((p) => target.startsWith(p))
+  || paths.some((p) => p === target || (isDir && p.startsWith(target)))
   || pathAdvancedPatterns.some((p) => {
     const parsed = parseAdvancedPattern(p);
     if (!parsed.tokens) return false;
-    if (target.endsWith(EXACT_PATHS)) {
+    if (isDir) {
       return target.startsWith(parsed.literalPrefix) || parsed.literalPrefix.startsWith(target);
     }
     return matchAdvancedGlob(parsed.tokens, target);
@@ -361,23 +371,29 @@ export function appleComponents(claim) {
  * Single-prefix claims preserve the `{ host, pathPrefix, exclude, allow, claimed }` shape; multi-prefix or exact-path
  * claims emit `{ host, pathPrefix: null, pathPrefixes, paths, exclude, allow: null, allowPrefixes, allowPaths, claimed }`
  * so `withAppLinks` keeps one `<intent-filter>` per host without outer `<data>` bypassing Android 15+ exclusions. */
-function androidFilterFor(claim, from15) {
+function androidFilterFor(claim, from15, ownDir = null) {
   const prefixes = claim.pathPrefixes ?? (claim.scope ? [claim.scope] : []);
   const paths = claim.paths ?? [];
   const pathAdvancedPatterns = claim.pathAdvancedPatterns ?? [];
   const excludes = [...new Set(claim.exclude.map(decodePath))];
-  const inside = excludes.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns));
+  const inside = excludes.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns, p === ownDir));
+  const exactOf = (list) => {
+    const exact = list.filter((p) => p.endsWith(EXACT_PATHS) && p !== ownDir);
+    return exact.length ? { excludeExact: exact } : {};
+  };
   if (prefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length) {
     const scope = prefixes[0], grouped = inside.length > 0 && (scope === '/' || from15);
-    return { host: claim.host, pathPrefix: scope === '/' || grouped ? null : scope, exclude: grouped ? inside : [], allow: scope, claimed: grouped ? [] : inside };
+    const exclude = grouped ? inside : [];
+    return { host: claim.host, pathPrefix: scope === '/' || grouped ? null : scope, exclude, ...exactOf(exclude), allow: scope, claimed: grouped ? [] : inside };
   }
   const grouped = inside.length > 0 && from15;
+  const exclude = grouped ? inside : [];
   return {
     host: claim.host, pathPrefix: null,
     pathPrefixes: grouped ? [] : prefixes,
     paths: grouped ? [] : paths,
     ...(pathAdvancedPatterns.length ? { pathAdvancedPatterns: grouped ? [] : pathAdvancedPatterns } : {}),
-    exclude: grouped ? inside : [], allow: null,
+    exclude, ...exactOf(exclude), allow: null,
     allowPrefixes: grouped ? prefixes : [],
     allowPaths: grouped ? paths : [],
     ...(pathAdvancedPatterns.length ? { allowAdvancedPatterns: grouped ? pathAdvancedPatterns : [] } : {}),
@@ -392,7 +408,10 @@ function androidFilterFor(claim, from15) {
  * (default 12) is 15 or newer. */
 export function androidLinkFilters(manifest, callbacks = []) {
   const from15 = Number(manifest.host?.android?.minimumOS ?? '12') >= 15;
-  return [...linkClaims(manifest, callbacks), ...rawAndroidAppLinks(manifest, callbacks)].map((c) => androidFilterFor(c, from15));
+  const own = manifest.app?.origin ? claimedOrigin(manifest.app.origin) : null;
+  const base = manifest.host?.web?.base ?? '/';
+  const ownDir = (c) => own?.origin === c.origin ? withBase(EXACT_PATHS, base) : null;
+  return [...linkClaims(manifest, callbacks), ...rawAndroidAppLinks(manifest, callbacks)].map((c) => androidFilterFor(c, from15, ownDir(c)));
 }
 
 /** `host.ios.associatedDomains`'s removed boolean, refused by name. */
