@@ -92,6 +92,7 @@ extension Presenter {
         if let run = hoveredInline, inlineOwners[run]?.owner == id { hoveredInline = nil }
         if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
         selection.renewed(view)
+        menus.renewed(view)
         elements.destroyed(id)
         elements.created(view)
         let hadSvgCursor = view.hasSvgShapeCursor

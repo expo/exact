@@ -94,9 +94,12 @@ package final class TextSelection {
     /// A view renewed for another list item (LLP 1078, RenewMac.swift): its
     /// paragraphs are that item's. A selection in a list is the items' and
     /// is placed again (`structureChanged`); one held by the view itself
-    /// ends with its item, as it would with the view.
+    /// ends with its item, as it would with the view. What its paragraph and
+    /// runs last reported was the old item's: the new one starts with none.
     func renewed(_ node: NodeView) {
         positions.removeValue(forKey: node.id)
+        reported[node.id] = nil
+        for run in node.inlineText { reported[run.id] = nil }
         guard list == nil, anchor === node || focus === node else { return }
         anchor = nil; focus = nil
     }

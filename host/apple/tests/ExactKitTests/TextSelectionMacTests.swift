@@ -299,6 +299,21 @@ final class TextSelectionMacTests: XCTestCase {
         XCTAssertEqual(heard.count, count)
     }
 
+    /// A paragraph a list renews for another item (LLP 1078) is a new one to
+    /// `selectionchange`, as a new view is: the old item's selection ending
+    /// is no change of the new item's.
+    func testARenewedParagraphHearsNoEndOfTheOldItemsSelection() throws {
+        let p = fixture()
+        var heard: [String] = []
+        p.onSelectionChange = { id, text, start, end, _ in heard.append("\(id) \(start)-\(end):\(text)") }
+        try select(p)
+        XCTAssertEqual(heard.last, "2 0-16:Alpha beta gamma")
+        heard = []
+        p.renew(2)
+        click(try XCTUnwrap(p.views[5]), at: NSPoint(x: 2, y: 10))
+        XCTAssertEqual(heard, [])
+    }
+
     func testAClickOnTextOrIntoAFieldStillClears() throws {
         let p = fixture()
         var heard: [String] = []

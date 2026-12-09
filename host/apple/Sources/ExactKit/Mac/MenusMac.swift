@@ -933,6 +933,15 @@ package final class MenuHost: NSObject {
         closeByIDs(PopoverStacks.closeDependents(of: pop.id, in: stackItems(open), nestedIn: { self.isNested($0, in: $1, open: open) }),
                    restoreFocus: restoreFocus)
     }
+    /// A source a list renewed for another item (LLP 1078, RenewMac.swift):
+    /// what it opened was the old item's, and closes as it would with the
+    /// view. Focus goes back where it was unless that was the row.
+    func renewed(_ view: NodeView) {
+        if let menu = itemMenu, menu.source === view, let pop = menu.shows { close(pop, restoreFocus: false) }
+        for entry in entries where entry.source === view || entry.invoker === view {
+            close(entry.popover, restoreFocus: entry.previous.map { !$0.isDescendant(of: view) } ?? true)
+        }
+    }
     func close(_ pop: NodeView, restoreFocus: Bool = true, cancelling: Bool = true) {
         closeDependents(of: pop, restoreFocus: restoreFocus)
         closeEntry(pop, restoreFocus: restoreFocus, cancelling: cancelling)

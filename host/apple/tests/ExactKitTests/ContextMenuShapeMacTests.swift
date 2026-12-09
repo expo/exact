@@ -87,5 +87,20 @@ final class ContextMenuShapeMacTests: XCTestCase {
             }
         }
     }
+
+    /// A source a list renews for another item (LLP 1078) closes the popover
+    /// it opened, as its destroy would: the new item opened nothing.
+    func testAPopoverClosesWhenItsSourceIsRenewed() throws {
+        let p = presenter(), window = try XCTUnwrap(windows.last)
+        defer { p.menus.reset() }
+        p.apply(wireBatch([["op": "create", "id": 20, "kind": "view", "props": ["popover": "manual", "id": "card"]],
+                           ["op": "children", "id": 9, "ids": [1, 2, 20]], ["op": "frame", "id": 20, "x": 200, "y": 0, "w": 100, "h": 40]]))
+        let source = try XCTUnwrap(p.views[1]), card = try XCTUnwrap(p.views[20])
+        window.orderFrontRegardless()
+        p.menus.show(card, from: source)
+        XCTAssertTrue(p.menus.isOpen(card))
+        p.renew(1)
+        XCTAssertFalse(p.menus.isOpen(card), "the old item's popover closes")
+    }
 }
 #endif
