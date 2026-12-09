@@ -115,10 +115,12 @@ final class TabFaceItemsIOSTests: XCTestCase {
         XCTAssertEqual(tabs[1].accessibilityLabel, "Agent")
         XCTAssertTrue(tabs[2].title.isEmpty)
         XCTAssertEqual(tabs[2].accessibilityLabel, "Photo")
-        XCTAssertEqual((tabs[2].selectedImage ?? tabs[2].image)?.renderingMode, .alwaysOriginal,
-                       "the raster keeps its own colours")
-        XCTAssertNotEqual((tabs[1].selectedImage ?? tabs[1].image)?.renderingMode, .alwaysOriginal,
-                          "a symbol still takes the bar's tint")
+        XCTAssertEqual(tabs[2].image?.renderingMode, .alwaysOriginal, "the raster keeps its own colours")
+        XCTAssertNotEqual(tabs[1].image?.renderingMode, .alwaysOriginal, "a symbol still takes the bar's tint")
+        if #available(iOS 26.1, *) {
+            XCTAssertEqual(tabs[2].selectedImage?.renderingMode, .alwaysOriginal, "and its selected image does too")
+            XCTAssertNotEqual(tabs[1].selectedImage?.renderingMode, .alwaysOriginal, "a symbol's still takes the bar's tint")
+        }
         XCTAssertEqual(tabs[3].title, "Notes", "a text-only tab draws the name it is named by")
         XCTAssertNil(tabs[3].accessibilityLabel)
         XCTAssertTrue(tabs[4] is UISearchTab)
