@@ -4780,9 +4780,10 @@ accessible name when the drawn label is not what a screen reader should say,
 with no button stop and no `atompress`, while a press still selects it), and hear
 `atompress=`
 ([inline atoms](contract-grammar.md#inline-atoms-atom-atoms-atomfaces-atompress)).
-On the web a `text` or `textarea` without `markup="markdown"` (or with `markup="none"`)
-draws the same pills in literal text. Apple hosts, Linux, Windows, Android and the
-terminal refuse `atoms` without `markup="markdown"` at build or boot.
+On the web and Apple hosts (macOS, iOS, tvOS) a `text` or `textarea` without
+`markup="markdown"` (or with `markup="none"`) draws the same pills in literal
+text. watchOS, Linux, Windows, Android and the terminal refuse `atoms` without
+`markup="markdown"` at build or boot.
 Unsaid, a pill is the platform's token; when the design draws its chips another
 way, write that on the `atom` as CSS (`padding-inline`, `border`,
 `border-radius`, an icon's size and the gap after it with `-exact-icon-size` and
@@ -7821,7 +7822,6 @@ set at a tall `line-height` takes a tap in the space between lines. A run with s
 front of the runs without it, as the web's positioned slop does, so it takes a tap on a
 plain neighbour's glyphs. Where two runs' slop overlaps, the later run takes the tap; to
 send a tap between lines to the nearer line, keep the vertical slop within half the gap.
-iOS and macOS do not apply slop to inline runs yet.
 
 Haptics are already there (LLP 1077 D14). `-exact-press-haptic` (`selection`,
 `impact-light|medium|heavy|soft|rigid`) plays at touch-down without a round
@@ -9312,10 +9312,12 @@ request in flight (or each named) has had one reply, the server's own timeout an
 data` lands what that reply started. Past its bound (20 s) it answers `settled: false, reason: "held"`,
 naming the targets that had none.
 A stream counts as landed when its first mapped value commits, so for state it
-reaches later (a socket's READY after HELLO),
-wait with `clock until state <path> == <literal> within <ms>`: real time with the clock frozen, polling `state`
-until it equals the literal; a miss fails naming the last value. The literal is JSON, compared whole: a string
-in double quotes, a number, true, false, null or a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
+reaches later (a socket's READY after HELLO), wait with
+`clock until state <path> == <literal> within <ms>` (or `state.<record>` for a
+record of the `state` reply): real time with the clock frozen, polling `state`
+until it equals the literal; a miss fails naming the last value. The literal is
+JSON, compared whole: a string in double quotes, a number, true, false, null or
+a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
 anything else.
 `clock settle` can advance virtual time for running finite, unpaused transitions
 and animations, firing timers due on the way. It can also advance to a task
@@ -9593,10 +9595,11 @@ the down, then every 83 ms),
 above; paths are the test file's), `clock settle|data|+ms|+ms real|ms` (`data`:
 what is in flight lands, with each answer's `then`, the clock unmoved), `clock held [<resource>…] [<n>s|<n>ms]`
 (the driver's: real time with the clock frozen until each held request, or each named, has had a reply, such as a
-long poll's after a push the test caused, within the bound, 20 s unless given; then `clock data`), `clock until
-state <path> == <literal> within <ms>` (real time with the clock frozen until `expect state`'s path equals a
-string, number, `true`, `false` or `null`), `resize
-800x600` (the window, mid-test), `reload`
+long poll's after a push the test caused, within the bound, 20 s unless given;
+then `clock data`), `clock until state <path> == <literal> within <ms>` (or
+`state.<record>` for a record of the `state` reply; real time with the clock
+frozen until it equals a string, number, `true`, `false`, `null` or a list of
+them), `resize 800x600` (the window, mid-test), `reload`
 (the app restarts on the store it had, including a `secret.keep`, its state and
 clock starting over, so a test shows what persists; the web reloads its current
 URL, including its agent launch facts; on Linux, Windows, macOS and iOS a

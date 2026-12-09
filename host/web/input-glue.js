@@ -1,6 +1,6 @@
-import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
+import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination, menuRowFocusable } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
-import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -14,7 +14,7 @@ const WASM_HOST = true;
 // pan, a tablist's and a menu's keys, a radio group's, and keyboard shortcuts. The JS target's build writes false each
 // one its plan cannot make (input.flag), and the bundler drops its code. The hourly conformance check fails a page
 // holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
-const PRESS_PAINT = true, STATE_LOOKS = true, PANS = true, ROVING = true, RADIO_GROUPS = true, SHORTCUTS = true;
+const PRESS_PAINT = true, STATE_LOOKS = true, PANS = true, ROVING = true, RADIO_GROUPS = true, SHORTCUTS = true, NAV_ROOTS = true;
 const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.includes("press") === true;
 /** An element whose `press` the keyboard reaches only through its tabindex:
  * not one the browser activates itself (the wasm host's handler list, or the
@@ -62,7 +62,7 @@ function roveArrow(root, event) {
   if (!group || !root.contains(group)) return false;
   // An arrow steps from the focused member whatever its state; Home and End go to the first and last usable one, as
   // Down and Up do into a menu.
-  const menu = group.matches(MENUS), all = roversOf(group), usable = all.filter(radioUsable), live = all.filter(item => item === el || usable.includes(item));
+  const menu = group.matches(MENUS), all = roversOf(group), usable = all.filter(item => radioUsable(item) && (!menu || menuRowFocusable(item))), live = all.filter(item => item === el || usable.includes(item));
   if (!open && !all.includes(el)) return false;
   const vertical = menu || group.getAttribute("aria-orientation") === "vertical" || group.hasAttribute("data-exact-sidebar-tabs"), rtl = getComputedStyle(group).direction === "rtl";
   const step = (vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 })[key];
@@ -78,16 +78,17 @@ function roveArrow(root, event) {
  * goes on to the next item it starts, wrapping, past disabled ones. The items are the menu's `menuitem`s, whether the
  * author or the host (menu-rows.js) gave the role. Space starts no search (it presses), and a field in the menu keeps
  * its keys. Whether it moved the focus. */
-let typed = "", typedAt = -Infinity;
+let typed = "", typedAt = -Infinity, typedMenu = null, typedOpened;
 function typeAhead(root, event) {
   const el = event.target, menu = el?.closest?.('[role="menu"]'), key = event.key;
-  if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || event.timeStamp - typedAt > 500 && key === " ") return false;
-  typed = (event.timeStamp - typedAt > 500 ? "" : typed) + key.toLocaleLowerCase();
-  typedAt = event.timeStamp;
+  const fresh = menu !== typedMenu?.deref() || menu?.exactOpened !== typedOpened || event.timeStamp - typedAt > 500;
+  if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || fresh && key === " ") { if (fresh && menu) typed = "", typedMenu = null; return false; }
+  typed = (fresh ? "" : typed) + key.toLocaleLowerCase();
+  typedAt = event.timeStamp; typedMenu = new WeakRef(menu); typedOpened = menu.exactOpened;
   // One letter, or the same one again, steps on from the focused item; more letters refine the match from it. A menu
   // with no highlight yet has no item to step from: the search starts at its top, over its usable items.
   const quiet = menu.hasAttribute("data-exact-quiet"), again = [...typed].every(c => c === typed[0]);
-  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el && !quiet || radioUsable(item)));
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el && !quiet || radioUsable(item) && menuRowFocusable(item)));
   const prefix = again ? typed[0] : typed, at = quiet ? 0 : items.indexOf(el) + (again ? 1 : 0);
   const label = item => (item.getAttribute("aria-label") ?? item.textContent).trim().toLocaleLowerCase();
   const next = [...items.slice(at), ...items.slice(0, at)].find(item => (quiet || !again || item !== el) && label(item).startsWith(prefix));
@@ -876,22 +877,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // before (the menu's button, where Escape leaves it too), so the arrows enter the menu again from its ends. What
   // held it is noted as the focus comes into the menu, by the pointer or by the arrows.
   if (ROVING) {
-    const ROW = 'button, a[href], [role^="menuitem"]';
-    let focusBefore = null;
-    root.addEventListener("focusin", e => { const menu = e.target.closest?.(MENUS); if (menu && !menu.contains(e.relatedTarget)) focusBefore = e.relatedTarget; }, true);
-    root.addEventListener("pointerover", e => {
-      const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(ROVES);
-      if (!menu || menu !== topMenu(root) || !radioUsable(row)) return;
-      menu.removeAttribute("data-exact-quiet");
-      if (document.activeElement !== row) row.focus({ preventScroll: true, focusVisible: false });
-    }, true);
-    root.addEventListener("pointerout", e => {
-      const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(MENUS);
-      if (!menu || row !== document.activeElement || elementOf(e.relatedTarget)?.closest(ROW)?.closest(MENUS) === menu) return;
-      if (focusBefore?.isConnected && focusBefore !== document.body) focusBefore.focus({ preventScroll: true, focusVisible: false });
-      else row.blur();
-      focusBefore = null;
-    }, true);
+    watchMenuHover(root, topMenu);
+    root.addEventListener("focusin", e => { if (typedMenu && e.target.closest?.('[role="menu"]') !== typedMenu.deref()) typed = "", typedMenu = null; }, true);
   }
   if (STATE_LOOKS) {
     const deepFocus = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
@@ -1313,10 +1300,14 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       mouse(el, kind, e, fire) {
         if (!ready()) return;
         if (kind === "beforeunload") return el.isConnected && fire(36, "");
-        if (el.matches(":disabled") || (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false") || inertAncestor(el)) return;
+        if (el.matches(":disabled") || inertAncestor(el)) return;
         if (kind === "wheel") return e.exactStopped || fire(37, `${pointerLine(el, e).split(",").slice(0, 2)},${e.deltaX},${e.deltaY},${e.deltaMode},${modifiers(e)}`);
         const live = () => el.isConnected && !retiredViews.has(el);
-        if (dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log })) return;
+        if (/^(dragenter|dragover-heard|drop)$/.test(kind)) {
+          if (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false") return;
+          dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log });
+          return;
+        }
         // A field keeps the browser's own double-click, and a text field its edit menu (navigation.js `editMenu`); a control's input has no edit menu, so its node's `contextmenu` runs.
         if (kind === "contextmenu" ? editMenu(e.target) : e.target.closest("input,textarea,[contenteditable]")) return;
         // The browser's menu is a `contextmenu`'s default, which only the action's `preventDefault()` stops: `fire` runs it with the event (LLP 1021 §5.1).
@@ -1488,7 +1479,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
 // The visible Back that stands for a hidden route control. The hiding mark belongs only to bar items;
 // author-hidden controls keep their styles. Input uses only the selected route; geometry can read a covered route.
 export function backButton(el, selectedOnly = true) {
-  if (!el?.id || el.checkVisibility?.({ visibilityProperty: true }) !== false) return null;
+  if (!NAV_ROOTS || !el?.id || el.checkVisibility?.({ visibilityProperty: true }) !== false) return null;
   const route = el.closest("[navigationkey]"), nav = route?.parentElement?.closest("[navigationback]");
   if (!nav || nav.getAttribute("navigationBack") !== el.id || (selectedOnly && nav.getAttribute("navigationKey") !== route.getAttribute("navigationKey"))
     || route.querySelector(`[id="${CSS.escape(el.id)}"]`) !== el) return null;

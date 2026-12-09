@@ -40,7 +40,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     weak var ghostParent: NodeView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    var inlineText: [InlineText] = [] { didSet { inlineAccessibility = nil } }
+    var inlineText: [InlineText] = [] { didSet { inlineAccessibility = nil; hasInlineHitSlop = inlineText.contains(where: \.hasHitSlop) } }
+    private(set) var hasInlineHitSlop = false
     /// Its runs' elements, kept until the runs change, and what else made
     /// them (`textAccessibilityChildren`).
     var inlineKeyViews: [UInt32: InlineKeyView] = [:]
@@ -358,6 +359,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// under the pointer.
     static var hitInert: [ObjectIdentifier: Bool]?
     static var hitDepth = 0
+    /// Runs `body` with the ancestor walk's answers kept, as a hit test keeps them, for a pass over
+    /// many nodes that changes nothing that decides whether one is inert.
+    static func askingInertOnce<T>(_ body: () -> T) -> T {
+        let outermost = hitInert == nil
+        if outermost { hitInert = [:] }
+        defer { if outermost { hitInert = nil } }
+        return body()
+    }
     /// `aria-hidden` on this node or an ancestor: off the accessibility tree.
     var accessibilityHiddenByProp: Bool {
         sequence(first: self as NSView, next: { self.presenter?.authoredSuperview(of: $0) ?? $0.superview }).contains { ($0 as? NodeView)?.props["accessibilityElementsHidden"] == "true" }
@@ -477,9 +486,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // Per-shape SVG cursors update dynamically on move and `cursorUpdate` (LLP 1055.000 D17).
         if hasSvgShapeCursor { return }
         if let cursor = boxCursor { addCursorRect(ownBox, cursor: cursor); return }
-        // An inline link has a pointing hand over its own fragments (LLP 1115 §3).
-        for run in inlineText where run.isLink && !run.hidden {
-            for rect in inlineRects(run) { addCursorRect(rect, cursor: .pointingHand) }
+        // An inline link has a pointing hand over its own fragments and slop (LLP 1115 §3).
+        for run in inlineText where run.isLink && isInlinePointerTarget(run) {
+            for rect in inlineHitRects(run) { addCursorRect(rect, cursor: .pointingHand) }
         }
     }
     package override func cursorUpdate(with event: NSEvent) {
