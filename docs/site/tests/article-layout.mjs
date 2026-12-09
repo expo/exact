@@ -155,9 +155,9 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     expect(platformsCopied).toContain('bun exact.mjs ios --run');
     expect(platformsCopied).toContain('bun exact.mjs mac --run');
 
-    await visit(page, '/_components');
-    const iosTab = page.getByTestId('tab-tabs-0-1');
-    await iosTab.focus();
+    await visit(page, '/docs/modules');
+    const secondTab = page.getByTestId('tab-tabs-0-1');
+    await secondTab.focus();
     await page.keyboard.press('Enter');
     const articleTab = await page.evaluate(() => {
       const tab = document.querySelector('[data-testid="tab-tabs-0-1"]');
