@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { androidLinkFilters, androidLinkNotes, appleLinkDomains, claimedOrigin, defaultScope, linkClaims, processedId, webAuthCallback } from './links.mjs';
+import { androidLinkFilters, androidLinkNotes, appleComponents, appleLinkDomains, claimedOrigin, defaultScope, linkClaims, processedId, webAuthCallback } from './links.mjs';
 const webAuthCallbackOf = (url, manifest) => webAuthCallback(new URL(url), manifest);
 import { appleAssociation, androidStatements, elsewhereFiles, writeLinkFiles } from '../host/web/association.mjs';
 
@@ -518,9 +518,13 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/[]/builds'] }] } } }, /empty character class/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a{3,1}'] }] } } }, /inverted "\{3,1\}"/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a{2147483648}'] }] } } }, /32-bit integer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/accounts/a{1,${'9'.repeat(320)}}`] }] } } }, /32-bit integer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/accounts/a{${'9'.repeat(320)}}`] }] } } }, /32-bit integer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a++'] }] } } }, /unexpected "\+" quantifier/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/foo\\'] }] } } }, /trailing|unescaped backslash/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\\.\\./b'] }] } } }, /dot segment/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/x{0}\\./b'] }] } } }, /dot segment/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a'.repeat(2050)}`] }] } } }, /PatternMatcher buffer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\u0007b'] }] } } }, /control characters/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/accounts/'], pathAdvancedPatterns: ['/accounts/[^/]+/builds/[^/]+'] }] } } }, /already covered by pathPrefix "\/accounts\/"/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
@@ -597,6 +601,15 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
     assert.deepEqual(noMatchFilters[0].exclude, []);
     const dashMatchFilters = androidLinkFilters(classParsed, ['https://expo.dev/x/-']);
     assert.deepEqual(dashMatchFilters[0].exclude, ['/x/-']);
+
+    // Percent-encoded callbacks remain encoded for Apple AASA while decoding for Android filters.
+    const encodedCallbacks = ['https://notes.example/notes/a%20b', 'https://notes.example/notes/a%2Ab'];
+    const appleExcludes = appleComponents(linkClaims(notes, encodedCallbacks)[0]).filter((c) => c.exclude).map((c) => c['/']);
+    assert.ok(appleExcludes.includes('/notes/a%20b'));
+    assert.ok(appleExcludes.includes('/notes/a%2Ab'));
+    const androidDecoded = androidLinkFilters({ ...notes, host: { ...notes.host, android: { minimumOS: '15' } } }, encodedCallbacks)[0].exclude;
+    assert.ok(androidDecoded.includes('/notes/a b'));
+    assert.ok(androidDecoded.includes('/notes/a*b'));
 
     const app = appOf(parsed);
     const root = mkdtempSync(resolve(tmpdir(), 'exact-android-advanced-out-'));

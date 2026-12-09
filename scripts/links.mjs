@@ -96,6 +96,7 @@ export function baseIdentity(manifest) {
 export const rawAppleDomains = (manifest) => Array.isArray(manifest.host?.ios?.associatedDomains) ? manifest.host.ios.associatedDomains : [];
 
 const ANDROID_INT32_MAX = 2147483647;
+const ANDROID_PATTERN_MAX_STORAGE = 2048;
 
 /** Match a parsed Android `PATTERN_ADVANCED_GLOB` token list greedily without backtracking (AOSP `PatternMatcher`). */
 function matchAdvancedGlob(tokens, text) {
@@ -129,6 +130,7 @@ function matchAdvancedGlob(tokens, text) {
 function hasLiteralDotSegment(tokens) {
   const segments = [[]];
   for (const t of tokens) {
+    if (t.max === 0) continue;
     if (t.kind === 'lit' && t.ch === '/' && t.min === 1 && t.max === 1) segments.push([]);
     else segments[segments.length - 1].push(t);
   }
@@ -206,9 +208,10 @@ function parseAdvancedPattern(pattern) {
       const body = pattern.slice(i + 1, end);
       const match = /^(\d+)(?:,(\d*))?$/.exec(body);
       if (!match) return { problem: `has an invalid "{${body}}" quantifier` };
+      const open = match[2] === '';
       const min = Number(match[1]);
-      const max = match[2] === undefined ? min : match[2] === '' ? Infinity : Number(match[2]);
-      if (min > ANDROID_INT32_MAX || (Number.isFinite(max) && max > ANDROID_INT32_MAX)) {
+      const max = match[2] === undefined ? min : open ? Infinity : Number(match[2]);
+      if (!Number.isFinite(min) || min > ANDROID_INT32_MAX || (!open && (!Number.isFinite(max) || max > ANDROID_INT32_MAX))) {
         return { problem: `has a "{${body}}" quantifier exceeding Android's 32-bit integer limit (${ANDROID_INT32_MAX})` };
       }
       if (max < min) return { problem: `has an inverted "{${body}}" quantifier` };
@@ -220,6 +223,14 @@ function parseAdvancedPattern(pattern) {
     } else {
       tokens.push({ kind: 'lit', ch: c, min: 1, max: 1 });
       canQuantify = true;
+    }
+  }
+  let storage = 1;
+  for (const t of tokens) {
+    storage += t.kind === 'set' ? 2 + 2 * (t.singles.size + t.ranges.length) : 1;
+    if (t.min !== 1 || t.max !== 1) storage += t.max === Infinity && (t.min === 0 || t.min === 1) ? 1 : 3;
+    if (storage > ANDROID_PATTERN_MAX_STORAGE) {
+      return { problem: `exceeds Android's PatternMatcher buffer limit (${ANDROID_PATTERN_MAX_STORAGE})` };
     }
   }
   if (hasLiteralDotSegment(tokens)) return { problem: 'has a dot segment' };
@@ -266,9 +277,9 @@ export function appleCovers(domain, host) {
 
 const decodePath = (p) => { try { return decodeURIComponent(p); } catch { return p; } };
 /** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes.
- * Decoded to match Android `IntentFilter` path matching (`withAuthCallbacks`). */
+ * Kept percent-encoded for Apple AASA (`appleComponents`); Android decodes them in `androidFilterFor`. */
 const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c) === origin)
-  .map((c) => decodePath(new URL(c).pathname)).filter((p) => !p.startsWith(EXACT_PATHS));
+  .map((c) => new URL(c).pathname).filter((p) => !p.startsWith(EXACT_PATHS));
 /** A claim's `exclude`: `own` (`ownPaths` on the app's origin) and the callback paths on `origin`, each once. */
 const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
 
@@ -334,7 +345,8 @@ function androidFilterFor(claim, from15) {
   const prefixes = claim.pathPrefixes ?? (claim.scope ? [claim.scope] : []);
   const paths = claim.paths ?? [];
   const pathAdvancedPatterns = claim.pathAdvancedPatterns ?? [];
-  const inside = claim.exclude.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns));
+  const excludes = [...new Set(claim.exclude.map(decodePath))];
+  const inside = excludes.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns));
   if (prefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length) {
     const scope = prefixes[0], grouped = inside.length > 0 && (scope === '/' || from15);
     return { host: claim.host, pathPrefix: scope === '/' || grouped ? null : scope, exclude: grouped ? inside : [], allow: scope, claimed: grouped ? [] : inside };
