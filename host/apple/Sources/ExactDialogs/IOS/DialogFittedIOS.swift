@@ -343,12 +343,15 @@ extension DialogSheetController {
         guard !topLayer, let fitted, fitted.hasAccepted, !settlingInitialFit, !steppingFit,
               let sheet = presentedSheet, let dialog,
               let host, let presenter = host.presenter, let session = presenter.session,
-              session.state != .destroyed, !presenter.applying else { return }
-        // Wait for UIKit's sample of the offered candidate, as `ModalController.stepOrRefreshFit` does.
-        if !fromLayout && fitted.awaitingSample {
+              session.state != .destroyed else { return }
+        // Track UIKit's owed layout sample as `ModalController.stepOrRefreshFit` does.
+        if fromLayout {
+            fitted.awaitingSample = false
+        } else if fitted.awaitingSample {
             viewIfLoaded?.setNeedsLayout()
             return
         }
+        guard !presenter.applying else { return }
         if FittedSheetTransaction.isServingMain {
             DispatchQueue.main.async { [weak self] in self?.refreshFittedSheet() }
             return
