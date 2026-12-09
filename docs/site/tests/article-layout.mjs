@@ -50,4 +50,20 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     expect(trail).toEqual({ homeIconOpensHome: true, wraps: true, overflows: false, separators: trail.separators.map(([title]) => [title, true]) });
     expect(trail.separators.length).toBeGreaterThan(1);
   }));
+
+  for (const width of [1440, 390]) test(`at ${width}px a lone Previous or Next card has the width and column it has in a pair`, () => withPage({ viewport: { width, height: 900 } }, async page => {
+    const cards = async path => {
+      await visit(page, path);
+      return page.evaluate(() => {
+        const pager = document.querySelector('[data-testid="pager"]');
+        const pagerLeft = pager.getBoundingClientRect().left;
+        return Object.fromEntries([...pager.querySelectorAll('[data-testid^="page-"]')].map(card => {
+          const box = card.getBoundingClientRect();
+          return [card.dataset.testid, { left: Math.round(box.left - pagerLeft), width: Math.round(box.width) }];
+        }));
+      });
+    };
+    const pair = await cards('/reference/contract-grammar');
+    expect([await cards('/learn/contract-for-humans'), await cards('/agents')]).toEqual([{ 'page-next': pair['page-next'] }, { 'page-previous': pair['page-previous'] }]);
+  }));
 }
