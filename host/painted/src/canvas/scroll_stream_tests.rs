@@ -663,8 +663,11 @@ fn a_sideways_strip_in_a_feed_moves_without_a_paint() {
     }
 }
 
-/// A strip below the fold stays in its feed row's kept drawing, which a fling
-/// moves with the feed; once it shows, a paint gives it its own group.
+/// A strip below the fold stays in its feed row's kept drawing, which a move
+/// of the feed shifts with it. The first swipe of the strip, which no group
+/// holds, paints; that paint gives the strip its own group, and the next swipe
+/// moves only that group (`pixel_delta`: where it was painted less where it is,
+/// in device pixels).
 #[test]
 fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
     use crate::presenter::{PainterChoice, Presenter};
@@ -693,19 +696,85 @@ fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.frame();
-    FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    let paint = |p: &mut Presenter<()>| {
+        p.frame();
+        FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        scroll::Painted::capture(p).expect("painted snapshot")
+    };
     let k = p.host().kernel();
     let feed = k.node_by_key(k.find_by_test_id("feed")[0]).unwrap().id;
     let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
-    let groups = |p: &Presenter<()>| scroll::Painted::capture(p).unwrap().groups;
-    assert!(!groups(&p).iter().any(|(id, _)| *id == strip));
+    let is_group = |painted: &scroll::Painted| painted.groups.iter().any(|(id, _)| *id == strip);
+
+    let mut painted = paint(&mut p);
+    assert!(!is_group(&painted), "out of view, the strip is no group");
     assert!(p.scroll_by(feed, 400.));
+    assert!(
+        painted.shift(&mut p, None, 2., false).is_some(),
+        "the feed moves with the strip in its row"
+    );
+
+    // The strip now shows at 200 to 360 points down.
+    p.reader_under(200., 500., 2.);
+    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    assert!(
+        painted.shift(&mut p, None, 2., false).is_none(),
+        "the first swipe paints"
+    );
+    let mut painted = paint(&mut p);
+    assert!(is_group(&painted), "{:?}", painted.groups);
+
+    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    let shift = painted
+        .shift(&mut p, None, 2., false)
+        .expect("the second swipe moves without a paint");
+    let moved = shift[2..]
+        .chunks(3)
+        .find(|g| g[0] == strip)
+        .map(|g| (f32::from_bits(g[1]), f32::from_bits(g[2])));
+    assert_eq!(moved, Some((-80., 0.)));
+}
+
+/// A carousel that is its feed's only child keeps its own group: it is no
+/// wrapper whose children are the feed's rows (`wraps_rows`).
+#[test]
+fn a_feeds_only_child_carousel_keeps_its_own_group() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      scroll testId="strip" overflow-x="scroll" overflow-y="hidden" display="flex" flex-direction="row" gap=8
+        for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+          column width=130 height=160 flex-shrink=0 background-color="#445566"
+            text `Tile ${i}`
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (360., 400.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
     p.frame();
     FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    let k = p.host().kernel();
+    let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
     assert!(
-        groups(&p).iter().any(|(id, _)| *id == strip),
-        "the strip shows and is a group: {:?}",
-        groups(&p)
+        painted.groups.iter().any(|(id, _)| *id == strip),
+        "{:?}",
+        painted.groups
     );
+    p.reader_under(200., 100., 2.);
+    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    let shift = painted
+        .shift(&mut p, None, 2., false)
+        .expect("a swipe moves without a paint");
+    assert!(shift[2..]
+        .chunks(3)
+        .any(|g| g[0] == strip && f32::from_bits(g[1]) == -80.));
 }

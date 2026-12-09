@@ -251,9 +251,8 @@ pub(super) struct Rows {
     /// [`sticky_parents`] and the walk it was found for.
     sections: Option<(u64, Rc<IdSet<ViewId>>)>,
     pub(super) sticky_scrollers: Option<IdSet<ViewId>>,
-    /// Nodes that are, or contain, a scroller eligible for its own group: one
-    /// that scrolls down, then one that scrolls only across.
-    pub(super) scroller_ancestors: Option<(u64, Rc<IdSet<ViewId>>, Rc<IdSet<ViewId>>)>,
+    /// Nodes that are, or contain, a scroller eligible for its own group.
+    pub(super) scroller_ancestors: Option<super::lift::ScrollerAncestors>,
     /// The controls' own states and choices the kept rows drew
     /// ([`Scene::controls`], [`Scene::chosen`]).
     controls: std::collections::BTreeMap<ViewId, bool>,
@@ -738,11 +737,16 @@ impl Painter {
             !std::env::var("EXACT_WRAPPED_ROWS").is_ok_and(|v| v == "0")
         });
         let [only] = children else { return false };
+        // A sole child that keeps rows of its own (a carousel) is no wrapper.
+        let keeps_rows = |n: &NodeRef<'_>| {
+            let (x, y) = effective_overflow(n);
+            scrolls(y) || (scrolls(x) && self.backend.sideways_rows())
+        };
         *ON && walk
             .scene
             .kernel
             .node(*only)
-            .is_some_and(|n| n.children().len() > 1 && !scrolls(effective_overflow(&n).1))
+            .is_some_and(|n| n.children().len() > 1 && !keeps_rows(&n))
     }
 
     /// A column with a sticky heading keeps its body rows apart.

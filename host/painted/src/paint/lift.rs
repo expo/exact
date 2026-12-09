@@ -38,6 +38,15 @@ pub(crate) struct Ghost {
     pub(crate) shadow: f32,
 }
 
+/// [`Painter::holds_nested_group`]'s answers for one walk (`frame`): the
+/// nodes that are, or contain, a scroller that scrolls down (`down`) or only
+/// across (`across`) and can open its own group.
+pub(super) struct ScrollerAncestors {
+    pub(super) frame: u64,
+    pub(super) down: std::rc::Rc<exact_kernel::id::IdSet<ViewId>>,
+    pub(super) across: std::rc::Rc<exact_kernel::id::IdSet<ViewId>>,
+}
+
 impl Painter {
     /// A row kept before a ghost stood for its wrapper holds the wrapper's players, which
     /// are the ghost's from this frame: record it again.
@@ -198,13 +207,8 @@ impl Painter {
     /// scrolls down, then one that scrolls only across.
     pub(super) fn holds_nested_group(&mut self, kernel: &Kernel, id: ViewId) -> (bool, bool) {
         let frame = self.rows.frame;
-        if let Some((_, down, across)) = self
-            .rows
-            .scroller_ancestors
-            .as_ref()
-            .filter(|(f, ..)| *f == frame)
-        {
-            return (down.contains(&id), across.contains(&id));
+        if let Some(known) = (self.rows.scroller_ancestors.as_ref()).filter(|a| a.frame == frame) {
+            return (known.down.contains(&id), known.across.contains(&id));
         }
         let mut down = exact_kernel::id::IdSet::default();
         let mut across = exact_kernel::id::IdSet::default();
@@ -251,8 +255,11 @@ impl Painter {
             ancestors.extend(chain);
         }
         let hit = (down.contains(&id), across.contains(&id));
-        self.rows.scroller_ancestors =
-            Some((frame, std::rc::Rc::new(down), std::rc::Rc::new(across)));
+        self.rows.scroller_ancestors = Some(ScrollerAncestors {
+            frame,
+            down: std::rc::Rc::new(down),
+            across: std::rc::Rc::new(across),
+        });
         hit
     }
 
@@ -271,6 +278,17 @@ impl Painter {
         let (down, across) = self.holds_nested_group(walk.scene.kernel, node.id);
         if down || !across {
             return down;
+        }
+        // A row its own transform moves may show where its layout does not:
+        // walked, as if it showed.
+        let shown = (walk.scene.presented)(node.id);
+        if shown.translate != (0., 0.)
+            || shown.translate_percent != (0., 0.)
+            || shown.scale != (1., 1.)
+            || shown.rotate != 0.
+            || shown.transform.is_some()
+        {
+            return true;
         }
         let r = self.drawn_rect(node, offset);
         let (x, y) = (ts.sx * r.0 + ts.tx, ts.sy * r.1 + ts.ty);
