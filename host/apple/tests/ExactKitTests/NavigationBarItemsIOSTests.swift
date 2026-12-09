@@ -146,6 +146,70 @@ extension NavigationBarIOSTests {
         XCTAssertEqual(try box(avatar), CGSize(width: 42, height: 42), "the face reports its authored 42 pt")
     }
 
+    /// A bar button's direct child face keeps its authored 24 pt size across the wire: the bar draws
+    /// it in the button's 44 pt box, not filling the 42 pt content box (LLP 1115).
+    func testAnAuthoredChildFaceSizeSurvivesTheWire() throws {
+        let session = try fixture("bar-authored-face", module: false, plan: "BAR_AUTHORED_FACE")
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        nav.view.layoutIfNeeded()
+        let filter = try node(session, "filter")
+        let controller = try XCTUnwrap(nav.topViewController as? RouteController)
+        let made = try XCTUnwrap(controller.barItemsMade[filter.id], "the leading item is drawn")
+        XCTAssertEqual(made.item.badge?.size, CGSize(width: 24, height: 24),
+                       "the child's authored size crossed the wire")
+        XCTAssertEqual(made.item.faceBox?.size, CGSize(width: 44, height: 44))
+        XCTAssertEqual(made.item.image(dimmed: false)?.size, CGSize(width: 44, height: 44),
+                       "the bar draws the authored control, not the face alone")
+    }
+
+    /// A face box whose width is zero draws no face, though the face's own authored box is 24 pt:
+    /// the control's authored geometry stands (LLP 1115).
+    func testAZeroAxisFaceBoxDrawsNoFace() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "button", "handlers": ["press"], "style": [
+                "width": 0, "height": 44, "box_sizing": "border-box", "written": ["width", "height"],
+            ]],
+            ["op": "create", "id": 2, "kind": "view", "style": [
+                "background_color": [239, 68, 68, 255], "width": 24, "height": 24,
+                "written": ["width", "height"],
+            ]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "A"]],
+            ["op": "children", "id": 2, "ids": [3]], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let item = HeaderShape.Item(try XCTUnwrap(p.views[1]))
+        XCTAssertEqual(item.faceBox?.size, CGSize(width: 0, height: 44))
+        XCTAssertEqual(item.badge?.size, CGSize(width: 24, height: 24), "the face's own size")
+        XCTAssertEqual(try XCTUnwrap(item.image(dimmed: false)).size, .zero, "no extent, no face")
+    }
+
+    /// Insets move a face that already fills the authored box: a 44 pt face in a 44 pt box whose
+    /// 8 pt left padding leaves 36 pt of content sits 4 pt right of where the face alone would
+    /// (LLP 1115).
+    func testInsetsMoveAFaceThatFillsTheAuthoredBox() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "button", "handlers": ["press"], "style": [
+                "width": 44, "height": 44, "box_sizing": "border-box", "written": ["width", "height"],
+                "padding_left": 8,
+            ]],
+            ["op": "create", "id": 2, "kind": "view", "style": [
+                "background_color": [239, 68, 68, 255], "width": 44, "height": 44,
+                "written": ["width", "height"],
+            ]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "A"]],
+            ["op": "children", "id": 2, "ids": [3]], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let item = HeaderShape.Item(try XCTUnwrap(p.views[1]))
+        XCTAssertEqual(item.faceBox?.insets, UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 0))
+        XCTAssertEqual(item.badge?.size, CGSize(width: 44, height: 44), "the face fills the box's size")
+        let image = try XCTUnwrap(try XCTUnwrap(item.image(dimmed: false)?.cgImage))
+        XCTAssertEqual(try XCTUnwrap(SharePictureCase.rgba(image, x: 2, y: image.height / 2)).3, 0,
+                       "the inset leaves the face's left edge clear")
+        XCTAssertEqual(try XCTUnwrap(SharePictureCase.rgba(image, x: image.width - 2, y: image.height / 2)).3, 255,
+                       "the face still reaches the right edge")
+    }
+
     /// UIKit gives a tab's button its identifier only once an accessibility client asks, so one it makes after that (a
     /// tab out of More, as the bar widens) has its name alone.
     func testATouchAimsAtATabsButtonThatHasNoIdentifier() throws {

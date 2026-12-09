@@ -344,9 +344,13 @@ struct HeaderShape: Equatable {
                 let face = badge.image(dimmed: dimmed)
                 // The item's control is the button's authored border box, and its face sits in
                 // the content box the border and padding leave: UIKit's glass capsule fits the
-                // authored box (LLP 1115).
-                guard let faceBox, faceBox.size.width > 0, faceBox.size.height > 0, faceBox.size != face.size else { return face }
+                // authored box (LLP 1115). An authored box with no extent draws no face.
+                guard let faceBox else { return face }
+                guard faceBox.size.width > 0, faceBox.size.height > 0 else { return UIImage() }
+                // The face already fills the whole box only when no inset moves it.
+                if faceBox.insets == .zero, faceBox.size == face.size { return face }
                 return UIGraphicsImageRenderer(size: faceBox.size).image { _ in
+                    guard face.size.width > 0, face.size.height > 0 else { return }
                     face.draw(in: faceBox.faceFrame(face.size, in: CGRect(origin: .zero, size: faceBox.size)))
                 }.withRenderingMode(.alwaysOriginal)
             }

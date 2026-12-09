@@ -34,6 +34,8 @@ mod crossing_tests;
 mod flow_tests;
 mod kept;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod negative_rows;
 use kept::kept_geometry;
 

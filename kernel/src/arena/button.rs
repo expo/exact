@@ -594,6 +594,18 @@ impl NodeArena {
             segment: self.segment_place(slot),
         })
     }
+
+    /// A bar button that draws its face from the box its author gave it: a
+    /// pressable or native button inside a bar with a width and a height
+    /// written. A header the bar replaces is laid out as `display: none`, so
+    /// no frame tells the host the points (LLP 1115: the author's geometry
+    /// wins).
+    pub(crate) fn bar_face_button(&self, slot: u32) -> bool {
+        (self.is_native_button(slot) || self.node_type(slot) == NodeType::Pressable)
+            && self.inside_bar(slot)
+            && self.style(slot).written.has(StyleId::Width)
+            && self.style(slot).written.has(StyleId::Height)
+    }
 }
 
 impl crate::NodeRef<'_> {
@@ -608,16 +620,18 @@ impl crate::NodeRef<'_> {
         })
     }
 
-    /// A bar button that draws its face from the box its author gave it: a
-    /// pressable or native button inside a bar with a width and a height
-    /// written. A header the bar replaces is laid out as `display: none`, so
-    /// no frame tells the host the points (LLP 1115: the author's geometry
-    /// wins).
+    /// [`Self::is_bar_face_button`]'s face: a direct child of one, whose own
+    /// authored size the bar draws inside the button's authored box.
+    pub fn is_bar_face_button_child(&self) -> bool {
+        self.arena
+            .parent(self.slot)
+            .is_some_and(|parent| self.arena.bar_face_button(parent))
+    }
+
+    /// Whether this bar button draws its face from the box its author gave
+    /// it (LLP 1115: the author's geometry wins).
     pub fn is_bar_face_button(&self) -> bool {
-        (self.arena.is_native_button(self.slot) || self.node_type == NodeType::Pressable)
-            && self.arena.inside_bar(self.slot)
-            && self.style.written.has(StyleId::Width)
-            && self.style.written.has(StyleId::Height)
+        self.arena.bar_face_button(self.slot)
     }
 
     /// Whether a reader of what a button shows reads this node, as

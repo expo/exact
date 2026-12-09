@@ -169,10 +169,12 @@ package struct BadgeFace: Equatable {
     package func image(dimmed: Bool, in view: UIView? = nil) -> UIImage {
         draw(darkScheme ? dark : light, dimmed: dimmed, in: view).withRenderingMode(.alwaysOriginal)
     }
+    /// Whether any part is the tint, and so changes when UIKit dims or returns it.
+    package var hasTintShare: Bool { shares.contains { $0 != nil } }
     /// The face drawn again once its view's tint or traits have changed, or UIKit has dimmed the
     /// tint or returned it; nil for a face with no tint part, which looks the same either way.
     package func redrawn(dimmed: Bool, in view: UIView? = nil) -> UIImage? {
-        shares.contains { $0 != nil } ? image(dimmed: dimmed, in: view) : nil
+        hasTintShare ? image(dimmed: dimmed, in: view) : nil
     }
     private func draw(_ c: [[Double]], dimmed: Bool, in view: UIView?) -> UIImage {
         let rect = CGRect(origin: .zero, size: size)

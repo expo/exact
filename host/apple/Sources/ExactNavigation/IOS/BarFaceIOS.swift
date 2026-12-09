@@ -584,7 +584,8 @@ extension NavigationHost {
         for route in nav.viewControllers.compactMap({ $0 as? RouteController }) {
             for made in route.barItemsMade.values {
                 // The item's whole image: its authored box too, not the face alone (`Item.image`).
-                if made.item.badge?.redrawn(dimmed: dimmed) != nil { made.bar.image = made.item.image(dimmed: dimmed) }
+                // `image` draws the face again, so only a face with tint ink redraws here.
+                if made.item.badge?.hasTintShare == true { made.bar.image = made.item.image(dimmed: dimmed) }
                 #if os(tvOS)
                 if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
                 #endif
