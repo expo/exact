@@ -28,6 +28,7 @@ mod media_session;
 mod per_axis_scale;
 mod position_fixed;
 mod presence;
+mod renewed_rows;
 mod show_file;
 mod svg;
 mod timeline;
