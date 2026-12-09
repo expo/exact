@@ -304,6 +304,7 @@ impl<D: DataSource> Presenter<D> {
         // View reports are paint state, outside the kernel's commit epoch.
         if before != self.host.presented(view).dark {
             self.window.status_bar.invalidate();
+            self.bars.invalidate_scheme();
         }
         self.dirty = true;
     }

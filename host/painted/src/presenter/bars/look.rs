@@ -235,9 +235,7 @@ pub(super) struct BarFill {
     pub ground: [u8; 4],
 }
 
-/// How a bar's primary content ink was determined (LLP 1115.001 D11):
-/// explicitly written via `color` on the bar element, or derived from an
-/// authored `background-color` for legibility.
+/// Authored `color`, or ink derived from an authored `background-color`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BarInk {
     Authored([u8; 4]),
@@ -258,35 +256,6 @@ pub(super) struct BarColors {
     pub container: Option<BarFill>,
     pub ink: Option<BarInk>,
     pub seed: Option<([u8; 3], f32)>,
-}
-
-/// Secondary ink on an authored bar background (LLP 1115.001 D11): keeps the
-/// ground scheme's `onSurfaceVariant` (else Material's baseline when no
-/// contrast theme is active) while it reads at 4.5:1 on `ground`, falling
-/// back to `plain` on midtones and saturated fills.
-fn subtitle_ink_on(ground: [u8; 4], plain: [u8; 4]) -> [u8; 4] {
-    let ground_dark = plain[0] == 255;
-    let bg = crate::paint::look::luminance(ground) + 0.05;
-    let reads = |ink: [u8; 4]| {
-        let fg = crate::paint::look::luminance(over(ink, ground)) + 0.05;
-        fg.max(bg) / fg.min(bg) >= ink::TEXT
-    };
-    let variant = Role::OnSurfaceVariant.color(ground_dark);
-    if reads(variant) {
-        return variant;
-    }
-    if crate::paint::look::contrast().is_none() {
-        let baseline = told(
-            Material::OnSurfaceVariant,
-            ground_dark,
-            0xFF49_454F,
-            0xFFCA_C4D0,
-        );
-        if reads(baseline) {
-            return baseline;
-        }
-    }
-    plain
 }
 
 impl BarColors {
@@ -869,16 +838,14 @@ impl Layout {
             let slot = Some((left + edge, y0, room, h));
             let heading_ink = top.title_color.unwrap_or(title_ink);
             if let Some((sub_node, sub_p, _)) = sub {
-                let sub_ink = top
-                    .subtitle_color
-                    .unwrap_or_else(|| match inputs.colors.ink {
-                        None => Role::OnSurfaceVariant.color(dark),
-                        Some(BarInk::Authored(ink)) => ink,
-                        Some(BarInk::Derived(plain)) => match inputs.colors.container {
-                            Some(fill) => subtitle_ink_on(fill.ground, plain),
-                            None => plain,
-                        },
-                    });
+                let sub_ink = top.subtitle_color.unwrap_or_else(|| {
+                    match (inputs.colors.ink, inputs.colors.container) {
+                        (None, _) => Role::OnSurfaceVariant.color(dark),
+                        (Some(BarInk::Authored(ink)), _) => ink,
+                        (Some(BarInk::Derived(_)), Some(fill)) => ink::subtitle_ink_on(fill.ground),
+                        (Some(BarInk::Derived(plain)), None) => plain,
+                    }
+                });
                 let col_y = middle(p.height + sub_p.height);
                 items.push(Item::Text(
                     p.clone(),

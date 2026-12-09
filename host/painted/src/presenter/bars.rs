@@ -66,12 +66,25 @@ struct Shown<P> {
 struct Seen {
     /// The top bar's scheme and the bottom bar's: each its node's.
     dark: [bool; 2],
+    contrast: bool,
     font_scale: f32,
     window: (f32, f32),
     edges: [f32; 4],
     /// The colours a bar is drawn in, light and dark, which a new palette
     /// changes.
     colors: [[[u8; 4]; 9]; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SheetKey {
+    route: ViewId,
+    epoch: u64,
+    width_bits: u32,
+    scrolled: bool,
+    scroller: Option<ViewId>,
+    dark: bool,
+    roles_gen: u64,
+    contrast: bool,
 }
 
 /// A bar's picture and its frame in the window.
@@ -96,6 +109,9 @@ pub(super) struct State {
     /// Decoded picture identities (`Arc::as_ptr`) for active top-bar badge
     /// pictures, so an avatar finishing decode repaints the top bar in place.
     pictures: Vec<(ViewId, usize)>,
+    /// Role table generation last read by `sync_bars`, outside `Seen` so an
+    /// unused role edit re-reads plans without forcing a repaint or dropping holds.
+    roles_gen: u64,
     seed: Option<([u8; 3], f32)>,
     seen: Option<Seen>,
     authored: [BarColors; 2],
@@ -108,8 +124,7 @@ pub(super) struct State {
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
     sheet_top: Option<(ViewId, Shown<Top>)>,
-    /// Cache key `(route, epoch, width_bits, scrolled, scroller)` for `sheet_top` layout.
-    sheet_key: Option<(ViewId, u64, u32, bool, Option<ViewId>)>,
+    sheet_key: Option<SheetKey>,
     /// The target a finger holds: the bar, and its place among the targets.
     pressed: Option<(i32, usize)>,
     /// The ripple of the last target a finger held (LLP 1115.001 D9), and
@@ -130,13 +145,21 @@ impl State {
     /// A replacement invalidates node references held by the old bars.
     pub(super) fn replaced(&mut self) {
         self.read = None;
+        self.roles_gen = 0;
         self.pictures.clear();
         self.scroller = None;
         self.title_opacity = TitleOpacity::OPAQUE;
         self.sheet_top = None;
+        self.sheet_key = None;
         self.pressed = None;
         self.focused = None;
         self.ripple = None;
+    }
+
+    /// A per-view scheme change happens outside the kernel epoch.
+    pub(super) fn invalidate_scheme(&mut self) {
+        self.read = None;
+        self.sheet_key = None;
     }
 }
 
@@ -294,33 +317,46 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn bar_colors(&self, id: Option<ViewId>, dark: bool) -> BarColors {
-        let Some(node) = id.and_then(|id| self.host.kernel().node(id)) else {
+        self.bar_colors_over(id, dark, || self.window_background())
+    }
+
+    fn bar_colors_over(
+        &self,
+        id: Option<ViewId>,
+        dark: bool,
+        backdrop: impl FnOnce() -> [u8; 4],
+    ) -> BarColors {
+        let kernel = self.host.kernel();
+        let Some(node) = id.and_then(|id| kernel.node(id)) else {
             return BarColors::default();
         };
         use exact_kernel::StyleId;
-        let _accent = crate::paint::accent_scope(&node);
-        let written = node.style.written;
-        let container = written.has(StyleId::BackgroundColor).then(|| {
-            let paint = crate::paint::rgba(
-                node.style
-                    .background_color
-                    .unwrap_or_else(|| node.text_color())
-                    .resolve(dark),
-            );
+        let has = |style: StyleId| node.style.written.has(style) && node.style.mask.has(style);
+        let (paint, authored_ink) = {
+            let _accent = crate::paint::tree_accent_scope(kernel, &node);
+            let paint = has(StyleId::BackgroundColor).then(|| {
+                crate::paint::rgba(
+                    node.style
+                        .background_color
+                        .unwrap_or_else(|| node.text_color())
+                        .resolve(dark),
+                )
+            });
+            let authored_ink = has(StyleId::TextColor)
+                .then(|| crate::paint::rgba(node.text_color().resolve(dark)));
+            (paint, authored_ink)
+        };
+        let container = paint.map(|paint| {
             let ground = if paint[3] == 255 {
                 paint
             } else {
-                over(paint, self.window_background())
+                over(paint, backdrop())
             };
             look::BarFill { paint, ground }
         });
-        let ink = if written.has(StyleId::TextColor) {
-            Some(BarInk::Authored(crate::paint::rgba(
-                node.text_color().resolve(dark),
-            )))
-        } else {
+        let ink = authored_ink.map(BarInk::Authored).or_else(|| {
             container.map(|fill| BarInk::Derived(crate::paint::look::ink_on(fill.ground)))
-        };
+        });
         BarColors {
             container,
             ink,
@@ -431,9 +467,7 @@ impl<D: DataSource> Presenter<D> {
         let row = shape::row(kernel, &node, false);
         // The colour its author wrote on it wins (LLP 1115: author >
         // platform); one it only inherits leaves Material's.
-        let _accent = crate::paint::accent_scope(&node);
-        let tint = (node.style.written.has(exact_kernel::StyleId::TextColor))
-            .then(|| crate::paint::rgba(node.text_color().resolve(dark)));
+        let tint = self.authored_text_color(Some(id));
         let item_badge = if badge.is_none() {
             kernel
                 .press_face(id)
@@ -520,17 +554,17 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The colour the author wrote directly on `id`, resolving roles and light-dark
-    /// in that node's own scheme; inherited text colour leaves the bar's role intact.
+    /// in that node's own scheme; inherited or cleared text colour leaves the bar's role intact.
     fn authored_text_color(&self, id: Option<ViewId>) -> Option<[u8; 4]> {
         let id = id?;
-        let node = self.host.kernel().node(id)?;
-        node.style
-            .written
-            .has(exact_kernel::StyleId::TextColor)
-            .then(|| {
-                let _accent = crate::paint::accent_scope(&node);
-                crate::paint::rgba(node.text_color().resolve(self.dark_at(id)))
-            })
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
+        (node.style.written.has(exact_kernel::StyleId::TextColor)
+            && node.style.mask.has(exact_kernel::StyleId::TextColor))
+        .then(|| {
+            let _accent = crate::paint::tree_accent_scope(kernel, &node);
+            crate::paint::rgba(node.text_color().resolve(self.dark_at(id)))
+        })
     }
 
     fn top_plan(&self, r: &crate::navigation::RouteBar) -> Top {
@@ -675,11 +709,13 @@ impl<D: DataSource> Presenter<D> {
         });
         let seen = Seen {
             dark,
+            contrast: crate::paint::look::contrast().is_some(),
             font_scale,
             window,
             edges: safe,
             colors,
         };
+        let roles_gen = exact_kernel::style::roles::generation();
         let pictures = self.sync_bar_badge_images();
         let title_opacity = self.current_top_title_opacity();
         let title_opacity_changed = self.bars.title_opacity != title_opacity;
@@ -688,8 +724,14 @@ impl<D: DataSource> Presenter<D> {
         // The same look as before: a bar that says the same is not
         // measured again, so a commit elsewhere in the tree shapes no text.
         let same = self.bars.seen.as_ref() == Some(&seen);
+        let same_geometry = self.bars.seen.as_ref().is_some_and(|prev| {
+            prev.font_scale == seen.font_scale
+                && prev.window == seen.window
+                && prev.edges == seen.edges
+        });
         let inks = std::mem::take(&mut self.bars.ink_changed);
         if same
+            && self.bars.roles_gen == roles_gen
             && !inks.contains(&true)
             && !seed_changed
             && self.bars.authored == authored
@@ -791,7 +833,7 @@ impl<D: DataSource> Presenter<D> {
                 }
             });
         }
-        (self.bars.read, self.bars.seen) = (Some(read), Some(seen));
+        (self.bars.read, self.bars.seen, self.bars.roles_gen) = (Some(read), Some(seen), roles_gen);
         self.bars.pictures = pictures;
         if top_changed || bottom_changed {
             let valid = |which: i32, idx: usize| match which {
@@ -799,14 +841,14 @@ impl<D: DataSource> Presenter<D> {
                     old_top.as_ref().or(self.bars.top.as_ref()),
                     self.bars.top.as_ref(),
                     top_changed,
-                    same,
+                    same_geometry,
                     idx,
                 ),
                 BOTTOM => keep_target(
                     old_bottom.as_ref().or(self.bars.bottom.as_ref()),
                     self.bars.bottom.as_ref(),
                     bottom_changed,
-                    same,
+                    same_geometry,
                     idx,
                 ),
                 _ => false,
