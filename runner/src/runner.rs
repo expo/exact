@@ -459,6 +459,8 @@ pub struct Runner<D: DataSource> {
     shown: crate::list_api::RowsShown,
     /// Retiring list rows are rebound to new items ([`Runner::set_row_reuse`]).
     reuse: bool,
+    /// And rows whose items left the data ([`Runner::set_row_reuse_on_update`]).
+    reuse_on_update: bool,
     /// Exact rows built or rebound by the last collection feedback or continuation turn.
     last_collection_built: usize,
     /// The 2D canvases (LLP 1056 D4), when Canvas 2D is linked.
@@ -1012,6 +1014,7 @@ impl<D: DataSource> Runner<D> {
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
+            reuse_on_update: false,
             last_collection_built: 0,
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),

@@ -477,6 +477,13 @@ fn replacing() -> String {
         )
 }
 
+/// A runner that also rebinds the rows whose items an update took out.
+fn updating(source: &str) -> Runner<Source> {
+    let mut r = boot(source, true);
+    r.set_row_reuse_on_update(true);
+    r
+}
+
 /// Press the button that replaces the items: the commit's receipt.
 fn replace(r: &mut Runner<Source>) -> exact_kernel::CommitReceipt {
     let k = r.kernel();
@@ -490,7 +497,7 @@ fn replace(r: &mut Runner<Source>) -> exact_kernel::CommitReceipt {
 /// for its item shows.
 #[test]
 fn an_update_that_replaces_the_items_rebinds_their_rows() {
-    let (mut fresh, mut reused) = (boot(&replacing(), false), boot(&replacing(), true));
+    let (mut fresh, mut reused) = (boot(&replacing(), false), updating(&replacing()));
     report(&mut fresh, 0.);
     report(&mut reused, 0.);
     let before: Vec<ViewId> = reused.collections()[0]
@@ -520,7 +527,7 @@ fn an_update_that_replaces_the_items_rebinds_their_rows() {
 /// the item that takes its place is built.
 #[test]
 fn a_focused_row_whose_item_left_is_not_rebound() {
-    let mut r = boot(&replacing(), true);
+    let mut r = updating(&replacing());
     report(&mut r, 0.);
     let mounted = r.collections()[0].rows.clone();
     let mut f = facts(&r, 0.);
@@ -542,11 +549,26 @@ fn a_row_whose_media_names_an_exit_is_not_rebound_when_its_item_leaves() {
             "{root}      @media (min-width: 0px)\n        -exact-exit-animation=\"fade 1s\"\n"
         ),
     );
-    let mut r = boot(&source, true);
+    let mut r = updating(&source);
     r.set_viewport(640., 900.).unwrap();
     report(&mut r, 0.);
     let mounted = r.collections()[0].rows.len();
     let receipt = replace(&mut r);
     assert_eq!(r.last_instance_work().rows_rebound, 0);
     assert_eq!(receipt.exits.len(), mounted);
+}
+
+/// Row reuse alone rebinds on a scroll: an update that replaces the items
+/// builds their rows and destroys the old ones, as without reuse.
+#[test]
+fn row_reuse_alone_does_not_rebind_on_an_update() {
+    let mut r = boot(&replacing(), true);
+    report(&mut r, 0.);
+    let before: Vec<ViewId> = r.collections()[0].rows.iter().map(|row| row.view).collect();
+    let receipt = replace(&mut r);
+    assert_eq!(r.last_instance_work().rows_rebound, 0);
+    assert!(receipt.renewed.is_empty());
+    let rows = &r.collections()[0].rows;
+    assert_eq!(rows.len(), before.len());
+    assert!(rows.iter().all(|row| !before.contains(&row.view)));
 }

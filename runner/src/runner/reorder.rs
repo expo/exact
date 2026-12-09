@@ -316,6 +316,7 @@ impl<D: DataSource> Runner<D> {
         let result = {
             let mut u = self.instance_update(&mut ids);
             u.reuse = self.reuse;
+            u.reuse_on_update = self.reuse_on_update;
             tree.edit_collection(id, &mut u, edit)
                 .map(|r| (r, u.ops, u.notes, u.renewed, u.shown))
         };

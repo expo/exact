@@ -282,6 +282,15 @@ pub(crate) struct NoLists;
 impl<D: DataSource> Lists<D> for NoLists {}
 
 impl<D: DataSource> Runner<D> {
+    /// With row reuse on, also rebind the rows whose items a data update took
+    /// out to the items it brought (off by default). Those rows are often on
+    /// screen, under the pointer, pressed or holding a text selection: a host
+    /// turns this on only when it resets that too for a renewed view, as it
+    /// would lose it with a destroyed one.
+    pub fn set_row_reuse_on_update(&mut self, on: bool) {
+        self.reuse_on_update = on;
+    }
+
     /// Nearest unmounted row snap area in a collection, along its axis, using
     /// its measured sizes or current estimates. At most 64 local rows are
     /// evaluated; no row is mounted. `geometry`: the snapport start's
@@ -602,6 +611,7 @@ impl<D: DataSource> Runner<D> {
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
             update.reuse = self.reuse;
+            update.reuse_on_update = self.reuse_on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);
@@ -700,6 +710,7 @@ impl<D: DataSource> Runner<D> {
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
             update.reuse = self.reuse;
+            update.reuse_on_update = self.reuse_on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);

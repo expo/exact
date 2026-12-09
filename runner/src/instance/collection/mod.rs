@@ -992,10 +992,11 @@ impl Collection {
                     leaving.push((self.distance(p, top, end).1, text, mounted))
                 }
                 // A row whose item left is a spare for the rows the update
-                // needs (LLP 1078), unless it holds focus or a press: a
-                // window never rebinds a pinned row.
+                // needs (LLP 1078) where the host asks for that, unless it
+                // holds focus or a press: a window never rebinds a pinned row.
                 (_, None)
                     if reusing
+                        && u.reuse_on_update
                         && self.spare(&mounted)
                         && !pins.iter().flatten().any(|&v| {
                             v == mounted.wrapper || super::find::contains(&mounted.row.roots, v)
