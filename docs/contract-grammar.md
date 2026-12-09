@@ -4639,14 +4639,14 @@ argument validation. Use the working implementation when selecting arguments:
 | `playSound(src, at=, gain=, group=, playbackRate=, pan=)`: a new voice of a declared sound (a literal `src` must be declared, `type-sound-undeclared`), starting at `at` on the runner's clock (`performanceNow()`'s milliseconds; the past and the default are the commit's time), at a linear `gain` 0–1 (default 1; a literal outside is refused, a computed one clamped), in a `group` that is monophonic by start time, read at `playbackRate` 0.25–4 (default 1; pitch and length move together, so the voice lasts its file's length divided by it) and placed at `pan` −1 to 1 (default 0, centred; Web Audio's equal-power `StereoPannerNode`), each refused as a literal outside its range and clamped when computed, as `gain` is (LLP 1125 D10). `playSounds(hits)`: one voice per item of a list of a shape whose fields are, in order, `src: string`, `at: number`, `gain: number`, `group: string`, then optionally `playbackRate: number` and then `pan: number`. `stopSounds()`, `stopSounds(group=)`: what sounds stops, what waits is cancelled. `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`: what sounds and waits (in `group` when given; a sequence's next steps keep theirs) moves to each value given, at least one of the three, ranges and clamping as `playSound`'s, linearly over `ramp` ms from the commit's time (default 20, a literal below 0 refused, a computed one clamped); one not yet started, or made by the same commit, takes them outright (LLP 1096 D14). The runner keeps the voice table (`state sounds`); the web and Apple play it, Linux and Windows keep the record (LLP 1096) | [sound tests](../contract/cli/tests/it/sound.rs), [sounds conformance](../host/web-js/conformance/sounds/app.contract) |
 | `requestMIDIAccess()`, `sendMIDI(output, data, at=)`: ask for the MIDI ports `exactMIDI()` answers; send whole MIDI 1.0 messages to an output by `id` at `at` on the runner's clock. The runner keeps the queue (`state midi`); a host hands each message to its output 50 ms before it is due ([MIDI](#midi-exactmidi-sendmidi-midimessage), LLP 1125 D6, D7) | [MIDI tests](../contract/cli/tests/it/midi.rs), [MIDI conformance](../host/web-js/conformance/midi/app.contract), [Metronome](../apps/metronome/app.contract) |
 
-Derive a viewer's full-screen state from the host's confirmed `fullscreen` flag
-on `exactViewport()`. On Windows and in desktop Linux windows on Wayland the new
-mode, `fullscreen` flag, viewport size and display scale (and on Windows, the
-title-bar area) take effect together; an X11 window commits the mode and
-`fullscreen` flag first and its new size when the window manager resizes it; in
-the windows Exact's Mac app opens, the mode, `fullscreen`
-flag, size and title-bar area do; on the web, `fullscreen` tracks root
-`fullscreenchange`.
+Derive a viewer's full-screen state from the host's `fullscreen` flag on
+`exactViewport()`, which on X11 is the requested state. On Windows and in
+desktop Linux windows on Wayland the new mode, `fullscreen` flag, viewport size
+and display scale (and on Windows, the title-bar area) take effect together; an
+X11 window may commit the mode and `fullscreen` flag before the window manager
+resizes it, and its new size after; in the windows Exact's Mac app opens, the
+mode, `fullscreen` flag, size and title-bar area do; on the web, `fullscreen`
+tracks root `fullscreenchange`.
 
 ```contract
 shape Viewport

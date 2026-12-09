@@ -240,12 +240,12 @@ bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized 
 `test --only <pattern>` runs only the tests whose name contains that text.
 `verify` runs named test files as a partial, unrecorded run. In headless
 Chrome, `test web` runs tests in parallel, `--jobs <n>` at a time (default
-the CPU count, at most 4; or `EXACT_TEST_JOBS`), and reports them in file
-order; a shared backend (an app server, a Snapback dev server, or a test's
-`fresh`), a page at an http(s) `--url`, or a fixed port (`--port` or
-`EXACT_PORT`) runs them one at a time. `test web` and `agent web` reuse the
-last web build when no input changed; `--no-cache` (or `EXACT_NO_CACHE=1`)
-rebuilds.
+the CPU count, at most 4; or `--workers <n>`, `EXACT_TEST_JOBS` or
+`EXACT_TEST_WORKERS`), and reports them in file order. A local backend the app
+calls (an app server, or a Snapback dev server, which `fresh` needs), a page at
+an http(s) `--url`, or a fixed port (`--port` or `EXACT_PORT`) runs every test
+one at a time. `test web` and `agent web` reuse the last web build when no
+input changed; `--no-cache` (or `EXACT_NO_CACHE=1`) rebuilds.
 
 `bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
 `gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
@@ -3126,12 +3126,13 @@ ARIA attributes (`aria-selected`, `aria-expanded`, `aria-disabled`, `aria-busy`,
 accept `option<bool>`: `none` omits or removes the attribute on every host (e.g.
 `aria-expanded=(hasChildren ? some(open) : none)` on a tree leaf), and `some(true)` /
 `some(false)` writes the state. `aria-multiselectable` needs a literal `role` of `listbox`,
-`tree`, `grid`, `treegrid` or `tablist`. `aria-readonly` needs a `select`, a `th`, or a
-literal `role` that takes it (such as `grid`, `listbox`, `slider` or `textbox`); `input` and
-`textarea` refuse it and take HTML's `readonly`. `aria-checked` also takes `"mixed"`; a
-literal `"mixed"` is refused on `radio`, `menuitemradio` and `switch`, including
-`input type="radio"` and a `switch` checkbox. A checkbox `input`'s state is its `checked`
-on every host, whatever its `aria-checked` says, as a browser exposes it.
+`tree`, `grid`, `treegrid` or `tablist`. `aria-readonly` needs a literal `role` that
+takes it (such as `grid`, `listbox`, `slider` or `textbox`), or a `select` or `th`
+without a `role`; `input` and `textarea` refuse it and take HTML's `readonly`.
+`aria-checked` also takes `"mixed"`; a literal `"mixed"` is refused on `radio`,
+`menuitemradio` and `switch`, including `input type="radio"` and a `switch`
+checkbox. A checkbox `input`'s state is its `checked` on every host, whatever its
+`aria-checked` says, as a browser exposes it.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
@@ -7907,8 +7908,8 @@ sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
 must not assume `fullscreen` and the viewport's size change in the same commit
 on the web. On Windows, in desktop Linux windows on Wayland, and in the windows
 Exact's Mac app opens, they change in one commit. A Mac app that puts Exact's
-view in a window of its own gets the new size first; an X11 window gets
-`fullscreen` first and its new size when the window manager resizes it.
+view in a window of its own gets the new size first. An X11 window may commit
+`fullscreen` before the window manager resizes it, and its new size after.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
