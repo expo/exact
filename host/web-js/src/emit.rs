@@ -665,14 +665,27 @@ pub fn emit_with_answers(
             )
         })
         .collect();
+    let persisted: [Vec<&str>; 2] = [
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::App)
+            .map(|s| plan.str(s.name))
+            .collect(),
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::Window)
+            .map(|s| plan.str(s.name))
+            .collect(),
+    ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
         crate::facts::activation(plan),
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
+        serde_json::to_string(&persisted).unwrap(),
         em.uses.commit_trap
     );
     let action_names = em.action_names();
@@ -725,7 +738,7 @@ pub fn emit_with_answers(
             (em.follow, "import\"./follow.js\";"),
             (em.zoom, "import{zoom as $zoom}from\"./zoom.js\";"),
             (em.media, "import{mediaUse as $media}from\"./media.js\";"),
-            (em.portals, "import{portal as $portal}from\"./portal.js\";"),
+            (em.portals, "import{portal as $portal,claim as $claim}from\"./portal.js\";"),
             (links, "import{linkUse as $links}from\"./links.js\";"),
             (document_scroll, "import{installDocumentScroll as $installDocumentScroll}from\"./document-scroll.js\";"),
             (iframes, "import\"./iframes.js\";"),
@@ -1028,6 +1041,12 @@ impl Em<'_> {
                 heading[slot] = Some((k, read));
             }
         }
+        // @ref LLP 1013.002 D7 — adopting, a mover's declaration claims its served element first.
+        let bears = regions::bears_portal(plan, exact_plan::NodesId(i));
+        let parent = &match bears {
+            true => format!("$claim({parent},{})", self.site_number(scope, i)),
+            false => parent.to_owned(),
+        };
         if heading.iter().any(Option::is_some) {
             let [role, level] = heading
                 .each_ref()
@@ -1113,8 +1132,8 @@ impl Em<'_> {
             }
             // @ref LLP 1013.002 D6 — placement is portal.js's, after each flush.
             if b.kind == BindingKind::Prop && b.id == PropId::Portal as u16 {
-                let f = self.bound(i, &e, &b, scope)?;
-                let _ = write!(self.out, "$portal({e},{f});");
+                let (f, site) = (self.bound(i, &e, &b, scope)?, self.site_number(scope, i));
+                let _ = write!(self.out, "$portal({e},{f},{site});");
                 continue;
             }
             // tvOS's focus guide has no DOM property, whether literal or bound.
