@@ -437,6 +437,53 @@ impl<D: DataSource> Runner<D> {
         out
     }
 
+    /// [`Runner::with_source_store`] for a call that answers or parses for
+    /// `source`. While measuring (a development build), a call that held
+    /// this thread, which the UI waits on, past a TypeScript turn's default
+    /// budget is journaled as exact-js journals such a turn (`turn.rs`), so
+    /// a Rust source's slow `answer` or `parse` is named as a TypeScript
+    /// one's is. wasm32 has no `Instant::now`; a release build times nothing.
+    pub(super) fn source_turn<T>(
+        &mut self,
+        call: Option<u64>,
+        source: &str,
+        run: impl FnOnce(&mut Self) -> Result<T, DataError>,
+    ) -> Result<T, DataError> {
+        if self.ids.work.sites.is_empty() || cfg!(target_arch = "wasm32") {
+            return self.with_source_store(call, run);
+        }
+        let started = std::time::Instant::now();
+        let out = self.with_source_store(call, run);
+        let ended = std::time::Instant::now();
+        // Time the page spent in the background is no UI's wait. Only this
+        // thread moves the page there, so it is all of the call or none.
+        let slot = self.native_slot();
+        let background =
+            (slot.background_time_at(ended)).saturating_sub(slot.background_time_at(started));
+        let held = ended
+            .saturating_duration_since(started)
+            .saturating_sub(background);
+        let held_ms = held.as_secs_f64() * 1e3;
+        // A TypeScript turn refused as an overrun has its own alert.
+        if held_ms <= lines::HELD_MS || matches!(out, Err(DataError::Overrun(_))) {
+            return out;
+        }
+        // A TypeScript executor journals its own turn's hold, as a runtime
+        // line (`console: …`): say it once.
+        let logs = self.data.take_logs();
+        let said = (logs.iter()).any(|line| {
+            line.strip_prefix("console: ")
+                .is_some_and(|l| l.starts_with(lines::HELD))
+        });
+        for line in logs {
+            self.journal_module_line(line);
+        }
+        if !said {
+            self.log(lines::held(held_ms, source));
+        }
+        out
+    }
+
     /// Ask for `target` as a new call, whose id the request it answers with
     /// carries to its ticket.
     pub(super) fn answer_call(
@@ -453,7 +500,7 @@ impl<D: DataSource> Runner<D> {
         };
         let writes_before = self.store.writes().len();
         self.store.take_continued();
-        let answer = self.with_source_store(Some(call), |r| {
+        let answer = self.source_turn(Some(call), source, |r| {
             r.store.set_resource_site(site);
             let out = r
                 .data
