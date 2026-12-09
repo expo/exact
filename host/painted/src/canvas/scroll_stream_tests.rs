@@ -664,9 +664,9 @@ fn a_sideways_strip_in_a_feed_moves_without_a_paint() {
 }
 
 /// A strip below the fold stays in its feed row's kept drawing, which a move
-/// of the feed shifts with it. The first swipe of the strip, which no group
-/// holds, paints; that paint gives the strip its own group, and the next swipe
-/// moves only that group (`pixel_delta`: where it was painted less where it is,
+/// of the feed shifts with it. The strip's first move, which no group holds,
+/// paints; that paint gives the strip its own group, and the next swipe moves
+/// only that group (`pixel_delta`: where it was painted less where it is,
 /// in device pixels).
 #[test]
 fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
@@ -714,16 +714,17 @@ fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
         "the feed moves with the strip in its row"
     );
 
-    // The strip now shows at 200 to 360 points down.
-    p.reader_under(200., 500., 2.);
-    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    // The strip now shows at 200 to 360 points down. Its first move is the
+    // app's: a reader's drag needs the hit boxes of a paint that shows it.
+    assert!(p.scroll_to(strip, (40., 0.)).is_some());
     assert!(
         painted.shift(&mut p, None, 2., false).is_none(),
-        "the first swipe paints"
+        "the strip's first move paints"
     );
     let mut painted = paint(&mut p);
     assert!(is_group(&painted), "{:?}", painted.groups);
 
+    p.reader_under(200., 500., 2.);
     assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
     let shift = painted
         .shift(&mut p, None, 2., false)

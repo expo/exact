@@ -281,13 +281,7 @@ impl Painter {
         }
         // A row its own transform moves may show where its layout does not:
         // walked, as if it showed.
-        let shown = (walk.scene.presented)(node.id);
-        if shown.translate != (0., 0.)
-            || shown.translate_percent != (0., 0.)
-            || shown.scale != (1., 1.)
-            || shown.rotate != 0.
-            || shown.transform.is_some()
-        {
+        if (walk.scene.presented)(node.id).moves() {
             return true;
         }
         let r = self.drawn_rect(node, offset);
