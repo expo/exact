@@ -671,6 +671,18 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
     assert.match(mountedCbXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/cb" \/>/);
     assert.doesNotMatch(mountedCbXml, /android:path="\/mount\/\.exact\/auth\/callback"/);
 
+    // Apple AASA keeps literal external /.exact/ callbacks exact (never widened to /.exact/*) and only widens app.origin's ownDir.
+    const externalAasa = elsewhereFiles(appOf(notes), { callbacks: ['https://share.example/.exact/'] })
+      .find((e) => e.origin === 'https://share.example').files['apple-app-site-association'].applinks.details[0].components;
+    assert.deepEqual(externalAasa, [{ '/': '/.exact/', exclude: true }, { '/': '/*' }]);
+    const mountedNotes = { ...notes, host: { ...notes.host, web: { base: '/mount/' } } };
+    const mountedAasa = appleAssociation(appOf(mountedNotes), { callbacks: ['https://notes.example/.exact/'] }).applinks.details[0].components;
+    assert.deepEqual(mountedAasa, [
+      { '/': '/mount/.exact/*', exclude: true },
+      { '/': '/.exact/', exclude: true },
+      { '/': '/mount/notes/*' },
+    ]);
+
     // Percent-encoded callbacks remain encoded for Apple AASA while decoding for Android filters.
     const encodedCallbacks = ['https://notes.example/notes/a%20b', 'https://notes.example/notes/a%2Ab'];
     const appleExcludes = appleComponents(linkClaims(notes, encodedCallbacks)[0]).filter((c) => c.exclude).map((c) => c['/']);

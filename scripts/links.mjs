@@ -361,9 +361,12 @@ export function linkClaims(manifest, callbacks = []) {
 export const appleLinkDomains = (manifest) => linkClaims(manifest).map((c) => `applinks:${c.host}`);
 
 /** An `apple-app-site-association` `applinks` entry's `components` for `claim`: each excluded path first, then
- * exact paths and prefix matchers (Apple, "Supporting associated domains": the first matching component decides). */
-export function appleComponents(claim) {
-  const excludes = (claim.exclude ?? []).map((p) => ({ '/': p.endsWith(EXACT_PATHS) ? `${p}*` : p, exclude: true }));
+ * exact paths and prefix matchers (Apple, "Supporting associated domains": the first matching component decides).
+ * Pass `ownDir` (`withBase(EXACT_PATHS, base)` on `app.origin`, `null` on external origins) so only Exact's own
+ * directory widens to `*`; omitting `ownDir` falls back to `p.endsWith(EXACT_PATHS)` for direct callers. */
+export function appleComponents(claim, ownDir = undefined) {
+  const isDir = (p) => ownDir === undefined ? p.endsWith(EXACT_PATHS) : p === ownDir;
+  const excludes = (claim.exclude ?? []).map((p) => ({ '/': isDir(p) ? `${p}*` : p, exclude: true }));
   const prefixes = claim.pathPrefixes ?? (claim.scope ? [claim.scope] : []);
   const exact = claim.paths ?? [];
   return [...excludes, ...exact.map((p) => ({ '/': p })), ...prefixes.map((p) => ({ '/': `${p}*` }))];
