@@ -1250,3 +1250,47 @@ fn authored_viewport_translate_and_press_follow_resize() {
         exact_kernel::Vec2 { x: 40., y: 60. }
     );
 }
+
+#[test]
+fn a_reader_scroll_that_crosses_no_threshold_finishes_two_commits() {
+    // Each of the reader's samples runs `slid`, which writes `far` only past 300 points. A sample
+    // short of that finishes the scroll's own commit and the act's end. The sample that passes it
+    // draws what `far` changes
+    let rows = (0..70)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut p = boot_source(&format!(
+        "component App
+  state far = false
+  action slid(x: number, y: number)
+    if y > 300
+      far = true
+  view
+    main width=\"100%\" height=\"100%\"
+      column testId=\"mark\" width=10 height=(far ? 30 : 10)
+      list virtualized=true estimated-item-height=20 height=200 testId=\"items\" scroll=slid
+        for n in [{rows}] key=n
+          text `${{n}}` height=20
+"
+    ));
+    let items = view(&p, "items");
+    let b = p.box_of(items).unwrap();
+    let rev = p.reader_under(b.rect.0 + 10., b.rect.1 + 10., 1.)[5] as u32;
+    let sample = |p: &mut Presenter<()>, by: f32| {
+        let (at, before) = (p.host.now() + 16., p.finished_commits);
+        let went = p.person(at, |p| p.reader_sample_at(items, (0., by), rev, at));
+        assert_eq!(went, Some((0., by)));
+        p.finished_commits - before
+    };
+    let mark = |p: &Presenter<()>| {
+        let kernel = p.host().kernel();
+        let key = kernel.find_by_test_id("mark")[0];
+        kernel.node_by_key(key).unwrap().frame.height
+    };
+    let short = [50., 50., 50.].map(|by| sample(&mut p, by));
+    assert_eq!((short, mark(&p)), ([2; 3], 10.));
+    sample(&mut p, 200.);
+    assert_eq!(p.host.runner().slot("far"), Some(&Value::Bool(true)));
+    assert_eq!(mark(&p), 30.);
+}

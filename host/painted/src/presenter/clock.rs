@@ -233,12 +233,19 @@ impl<D: DataSource> Presenter<D> {
         release_overdue: bool,
     ) -> (Option<String>, bool, bool) {
         let (needs_apply, focus_yield) = (advanced.needs_apply, self.host.has_focus_yield());
+        let committed = !advanced.receipts.is_empty() || advanced.error.is_some();
         let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint || extra_dirty;
         if release_overdue {
             self.release_overdue();
         }
-        let after = self.finish_commit();
+        let idle = self.host.acts.settling
+            && !committed
+            && !paint
+            && !extra_dirty
+            && !focus_yield
+            && self.focus_state.pending.is_none();
+        let after = if idle { None } else { self.finish_commit() };
         if focus_yield || self.focus_state.pending.is_some() {
             self.finish_removed_commit();
         }
