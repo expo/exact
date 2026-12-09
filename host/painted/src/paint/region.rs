@@ -34,17 +34,12 @@ pub(crate) struct ActionNode {
     swipe_policy: Option<(exact_kernel::TouchAction, Option<exact_motion::Transition>)>,
 }
 impl ActionNode {
-    pub(crate) fn swipe_matches(
-        &self,
-        node: &NodeRef<'_>,
-        kernel: &Kernel,
-        box_transform: bool,
-    ) -> bool {
+    pub(crate) fn swipe_matches(&self, node: &NodeRef<'_>, kernel: &Kernel) -> bool {
         self.swipe_policy
             .as_ref()
             .is_some_and(|(touch, transition)| {
                 *touch == node.style.touch_action
-                    && Presented::from_node_with(node, box_transform) == Presented::IDENTITY
+                    && Presented::from_node(node) == Presented::IDENTITY
                     && node
                         .style
                         .transition
@@ -63,7 +58,6 @@ impl ActionNode {
         scene: &Scene<'_>,
         actions: &mut RegionActions<'_>,
         budget: &mut ActionBudget,
-        box_transform: bool,
     ) -> Result<Self, String> {
         let mut slot = |kind| -> Result<ActionSlot, String> {
             let slot = match (actions.capture)(node.key, kind) {
@@ -82,7 +76,7 @@ impl ActionNode {
         let swipe_policy = ([&swipe, &swipe_left]
             .iter()
             .any(|s| matches!(s, ActionSlot::Bound(_)))
-            && Presented::from_node_with(node, box_transform) == Presented::IDENTITY
+            && Presented::from_node(node) == Presented::IDENTITY
             && !node.children().iter().any(|id| {
                 scene
                     .kernel
@@ -231,7 +225,6 @@ impl ScrollBounds {
         collection_max: Option<f32>,
         presented: &dyn Fn(ViewId) -> Presented,
         transformed_presented: &std::collections::BTreeSet<ViewId>,
-        box_transform: bool,
     ) -> Self {
         let axes = effective_overflow(node);
         let client = Self::client_size(kernel, node);
@@ -242,13 +235,8 @@ impl ScrollBounds {
         {
             return Self::empty(axes, client);
         }
-        let (min_x, min_y, width, height) = super::space::content_extent_with(
-            node,
-            kernel,
-            presented,
-            transformed_presented,
-            box_transform,
-        );
+        let (min_x, min_y, width, height) =
+            super::space::content_extent_with(node, kernel, presented, transformed_presented);
         // A claimed scroller's range is its content and its insets past its reached scrollport (LLP 1123 D14)
         let ([t, r, b, l], [it, ir, ib, il]) = presented(node.id)
             .scroll
@@ -361,7 +349,6 @@ pub(super) struct Picture {
     nodes: Vec<NodePaint>,
     scroll: Rc<BTreeMap<NodeKey, ScrollBounds>>,
     dark: bool,
-    box_transform: bool,
     scale: u32,
     incarnation: Rc<()>,
     owner: ViewId,
@@ -390,11 +377,9 @@ impl Picture {
         collection_limits: &BTreeMap<ViewId, f32>,
         actions: &mut RegionActions<'_>,
     ) -> Result<Rc<Self>, String> {
-        let box_transform = painter.box_transform_enabled();
         if let Some(p) = &painter.region_picture {
             if p.matches(publication)
                 && p.dark == painter.dark
-                && p.box_transform == box_transform
                 && p.scale == painter.scale.to_bits()
                 && p.motion == painter.region_motion
             {
@@ -406,9 +391,7 @@ impl Picture {
         // actions it captured and their identity: a press or a swipe begun
         // on it goes on across the pixels and outlines it takes again.
         let kept = (painter.region_picture.as_ref())
-            .filter(|p| {
-                p.matches(publication) && p.belongs_to(region) && p.box_transform == box_transform
-            })
+            .filter(|p| p.matches(publication) && p.belongs_to(region))
             .cloned();
         if publication.frames().len() > exact_kernel::region::REGION_NODES {
             return Err("content mounted node limit".into());
@@ -444,7 +427,6 @@ impl Picture {
                         collection_limits.get(&node.id).copied(),
                         scene.presented,
                         scene.transformed_presented,
-                        box_transform,
                     ),
                 );
             }
@@ -530,7 +512,13 @@ impl Picture {
                             .paragraph()
                             .ok_or("intrinsic answer cannot paint final content")?;
                         let palette = native.palette(painter.dark).to_vec();
-                        let inline = inline_frame::Captured::new(scene.kernel, &node, p, &palette);
+                        let inline = inline_frame::Captured::new(
+                            scene.kernel,
+                            Some(scene.presented),
+                            &node,
+                            p,
+                            &palette,
+                        );
                         // The accepted source's opacities, except where the
                         // engine presents another (an animation, a transition,
                         // a press look), which the live painter shows too.
@@ -553,7 +541,13 @@ impl Picture {
                             })
                             .collect();
                         let groups = inline_opacity::Groups::new(node.id, &chains);
-                        let backgrounds = text_backgrounds(scene.kernel, &node, painter.dark, None);
+                        let backgrounds = text_backgrounds(
+                            scene.kernel,
+                            Some(scene.presented),
+                            &node,
+                            painter.dark,
+                            None,
+                        );
                         let mut commands = Vec::new();
                         groups.visit(&mut |paint| match paint {
                             inline_opacity::Paint::Begin(index, alpha) => {
@@ -671,7 +665,7 @@ impl Picture {
                     budget.keep(action)?;
                     action.clone()
                 }
-                None => ActionNode::capture(&node, scene, actions, &mut budget, box_transform)?,
+                None => ActionNode::capture(&node, scene, actions, &mut budget)?,
             };
             if let Payload::Text(_, Some(inline), _) = &payload {
                 let mut views: Vec<ViewId> = inline.views().collect();
@@ -692,13 +686,7 @@ impl Picture {
                             budget.keep(action)?;
                             action.clone()
                         }
-                        None => ActionNode::capture(
-                            &inline_node,
-                            scene,
-                            actions,
-                            &mut budget,
-                            box_transform,
-                        )?,
+                        None => ActionNode::capture(&inline_node, scene, actions, &mut budget)?,
                     };
                     inline_actions.insert(view, inline_action);
                 }
@@ -711,7 +699,7 @@ impl Picture {
                 pointer_hit: node
                     .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                     != exact_kernel::PointerEvents::None,
-                visible: super::paints(scene.kernel, id, None),
+                visible: super::visibility::paints_with(scene.kernel, scene.presented, id, None),
                 scrollbar: node.style.scrollbar_width != exact_kernel::ScrollbarWidth::None,
                 paint,
                 payload,
@@ -735,7 +723,6 @@ impl Picture {
             nodes,
             scroll: Rc::new(scroll),
             dark: painter.dark,
-            box_transform,
             scale: painter.scale.to_bits(),
             incarnation: region.incarnation().clone(),
             owner: scene
@@ -755,12 +742,6 @@ pub(super) struct Published {
     pub selection: Option<(Rc<RegionPublication>, exact_kernel::Frame)>,
 }
 impl Painter {
-    pub(crate) fn box_transform_enabled(&self) -> bool {
-        !cfg!(target_os = "android") && self.backend.name() != "canvas" && self.box_transform
-    }
-    pub(crate) fn set_box_transform(&mut self, enabled: bool) {
-        self.box_transform = enabled;
-    }
     pub(crate) fn retained_action_node(
         &self,
         region: &crate::content_region::ContentRegionState,
@@ -837,7 +818,6 @@ impl Painter {
             collection_max,
             presented,
             transformed_presented,
-            self.box_transform_enabled(),
         )
     }
     pub(super) fn validate_region_presentation(
@@ -977,11 +957,7 @@ impl<'a> Replay<'a> {
                             }
                             moving += 1;
                             if moving > 1
-                                || !n.action.swipe_matches(
-                                    &node,
-                                    scene.kernel,
-                                    picture.box_transform,
-                                )
+                                || !n.action.swipe_matches(&node, scene.kernel)
                                 || !(actions.motion)(n.key, &picture.action_identity)
                                 || !p.translate.0.is_finite()
                                 || !p.translate.1.is_finite()

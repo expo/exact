@@ -679,7 +679,6 @@ impl<D: DataSource> Presenter<D> {
             host.log(note.to_string());
         }
         let mut brush = Painter::new(text.clone(), scale, backend);
-        brush.set_box_transform(host.box_transform_enabled());
         brush.canvases.drawings = host.canvas_snapshots().clone();
         let mut p = Presenter {
             last_wheel: None,
@@ -1263,12 +1262,39 @@ impl<D: DataSource> Presenter<D> {
         &self.boxes
     }
 
+    /// Resolve enclosing reader-played `LOWER_TRANSFORM` layers onto `b`.
+    pub(crate) fn resolved_box(&self, b: &PaintedBox) -> PaintedBox {
+        if b.has_played_hit() {
+            let at_s = self.svg_hit_time_s();
+            b.resolve_played_box(|id| self.host.hit_presented(id, at_s))
+        } else {
+            b.clone()
+        }
+    }
+
+    /// Every painted box with any reader-played `LOWER_TRANSFORM` resolved at
+    /// the current observation time.
+    pub(crate) fn resolved_boxes(&self) -> Vec<PaintedBox> {
+        let mut hit_at_s = None;
+        self.boxes
+            .iter()
+            .map(|b| {
+                if b.has_played_hit() {
+                    let at_s = *hit_at_s.get_or_insert_with(|| self.svg_hit_time_s());
+                    b.resolve_played_box(|id| self.host.hit_presented(id, at_s))
+                } else {
+                    b.clone()
+                }
+            })
+            .collect()
+    }
+
     fn box_of(&mut self, id: ViewId) -> Option<PaintedBox> {
         self.boxes();
         self.boxes
             .iter()
             .find(|b| b.id == id && self.display.allows(self.host.kernel(), id))
-            .cloned()
+            .map(|b| self.resolved_box(b))
             .or_else(|| {
                 self.inline_box(id)
                     .or_else(|| self.svg_box(id))
