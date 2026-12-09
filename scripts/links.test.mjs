@@ -524,9 +524,9 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/foo\\'] }] } } }, /trailing|unescaped backslash/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\\.\\./b'] }] } } }, /dot segment/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/x{0}\\./b'] }] } } }, /dot segment/],
-      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a'.repeat(2050)}`] }] } } }, /PatternMatcher buffer limit/],
-      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/[${'a'.repeat(1024)}]`] }] } } }, /PatternMatcher buffer limit/],
-      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a{1}'.repeat(410)}`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a'.repeat(2046)}`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/[${'a'.repeat(1022)}]`] }] } } }, /PatternMatcher buffer limit/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a'.repeat(2041)}b{1}`] }] } } }, /PatternMatcher buffer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: [`/${'a{1,}'.repeat(410)}`] }] } } }, /PatternMatcher buffer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\u0007b'] }] } } }, /control characters/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/accounts/'], pathAdvancedPatterns: ['/accounts/[^/]+/builds/[^/]+'] }] } } }, /already covered by pathPrefix "\/accounts\/"/],
@@ -616,14 +616,60 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
     const dashMatchFilters = androidLinkFilters(classParsed, ['https://expo.dev/x/-']);
     assert.deepEqual(dashMatchFilters[0].exclude, ['/x/-']);
 
-    // An external callback decoding to /.exact/ stays an exact android:path exclusion rather than a pathPrefix.
-    const externalExactCb = ['https://expo.dev/%2Eexact%2F'];
-    const externalExactXml = withAppLinks('', androidLinkFilters({
+    // Boundary: compiled PatternMatcher storage at 2046 ints (AOSP max) is accepted (2047 is refused above).
+    for (const pattern of [`/${'a'.repeat(2045)}`, `/[${'a'.repeat(1021)}]`, `/${'a'.repeat(2040)}b{1}`]) {
+      writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+        ...manifest,
+        host: { ...manifest.host, android: { minimumOS: '12', certificates: [CERT], appLinks: [{ host: 'expo.dev', pathAdvancedPatterns: [pattern] }] } },
+      }));
+      assert.equal(androidLinkFilters(readManifest(dir, 'services')).length, 1);
+    }
+
+    // External literal and percent-encoded /.exact/ callbacks stay exact android:path exclusions (never dropped or widened to pathPrefix).
+    for (const externalExactCb of [
+      ['https://expo.dev/%2Eexact%2F'],
+      ['https://expo.dev/.exact/'],
+    ]) {
+      const externalExactXml = withAppLinks('', androidLinkFilters({
+        ...parsed,
+        host: { ...parsed.host, android: { minimumOS: '15', appLinks: [{ host: 'expo.dev', pathPrefixes: ['/'] }] } },
+      }, externalExactCb));
+      assert.match(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/" \/>/);
+      assert.doesNotMatch(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/\.exact\/" \/>/);
+    }
+    const externalCallbackXml = withAppLinks('', androidLinkFilters({
       ...parsed,
       host: { ...parsed.host, android: { minimumOS: '15', appLinks: [{ host: 'expo.dev', pathPrefixes: ['/'] }] } },
-    }, externalExactCb));
-    assert.match(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/" \/>/);
-    assert.doesNotMatch(externalExactXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/\.exact\/" \/>/);
+    }, ['https://expo.dev/.exact/auth/callback']));
+    assert.match(externalCallbackXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/auth\/callback" \/>/);
+
+    // A claimed pathPrefix nested inside a mounted app.origin's ownDir still triggers the allow="false" deny group.
+    const nestedOwnXml = withAppLinks('', androidLinkFilters({
+      ...parsed,
+      app: { ...parsed.app, origin: 'https://notes.example' },
+      host: {
+        ...parsed.host,
+        web: { base: '/mount/' },
+        android: { minimumOS: '15', appLinks: [{ host: 'notes.example', pathPrefixes: ['/mount/.exact/auth/'] }] },
+      },
+    }));
+    assert.match(nestedOwnXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/mount\/\.exact\/" \/>/);
+    assert.match(nestedOwnXml, /<uri-relative-filter-group>\n\s*<data android:pathPrefix="\/mount\/\.exact\/auth\/" \/>/);
+    assert.doesNotMatch(nestedOwnXml, /<data android:host="notes\.example" \/>\n\s*<data android:pathPrefix=/);
+
+    // On a mounted app.origin, a callback under /.exact/ (outside /mount/.exact/) stays an exact exclusion.
+    const mountedCbXml = withAppLinks('', androidLinkFilters({
+      ...parsed,
+      app: { ...parsed.app, origin: 'https://notes.example' },
+      host: {
+        ...parsed.host,
+        web: { base: '/mount/' },
+        android: { minimumOS: '15', appLinks: [{ host: 'notes.example', pathPrefixes: ['/'] }] },
+      },
+    }, ['https://notes.example/.exact/cb', 'https://notes.example/mount/.exact/auth/callback']));
+    assert.match(mountedCbXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/mount\/\.exact\/" \/>/);
+    assert.match(mountedCbXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/\.exact\/cb" \/>/);
+    assert.doesNotMatch(mountedCbXml, /android:path="\/mount\/\.exact\/auth\/callback"/);
 
     // Percent-encoded callbacks remain encoded for Apple AASA while decoding for Android filters.
     const encodedCallbacks = ['https://notes.example/notes/a%20b', 'https://notes.example/notes/a%2Ab'];
@@ -713,12 +759,18 @@ test('host.android.webCredentials emits asset_statements, string resource, and b
       },
     ]);
 
-    // Non-default-HTTPS app.origin (custom port or http) does not absorb https://expo.dev webCredentials.
+    // Non-default-HTTPS app.origin (custom port or http) does not absorb https://expo.dev webCredentials or raw appLinks.
     for (const nonDefaultOrigin of ['https://expo.dev:8443', 'http://expo.dev']) {
-      const otherOriginApp = appOf({ ...parsed, app: { ...parsed.app, origin: nonDefaultOrigin } });
+      const otherOriginApp = appOf({
+        ...parsed,
+        app: { ...parsed.app, origin: nonDefaultOrigin },
+        host: { ...parsed.host, android: { ...parsed.host.android, appLinks: [{ host: 'expo.dev', pathPrefixes: ['/accounts/'] }] } },
+      });
       assert.deepEqual(androidStatements(otherOriginApp), []);
       const listed = elsewhereFiles(otherOriginApp).find((e) => e.origin === 'https://expo.dev');
-      assert.equal(listed.files['assetlinks.json'].length, 2);
+      assert.equal(listed.files['assetlinks.json'].length, 3);
+      assert.ok(listed.files['assetlinks.json'].some((s) => s.relation.includes('delegate_permission/common.handle_all_urls')));
+      assert.ok(listed.files['assetlinks.json'].some((s) => s.target.namespace === 'web' && s.target.site === 'https://expo.dev'));
     }
 
     // Missing host.android.certificates warns for both own-origin and external webCredentials.

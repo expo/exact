@@ -242,12 +242,14 @@ function parseAdvancedPattern(pattern) {
       canQuantify = true;
     }
   }
-  let storage = 1;
+  // AOSP PatternMatcher.parseAndVerifyAdvancedPattern checks `it > MAX_PATTERN_STORAGE - 3` (2045) before each
+  // iteration and emits no trailing EOS token, so the maximum accepted compiled length is MAX_PATTERN_STORAGE - 2 (2046).
+  let storage = 0;
   for (const t of tokens) {
     storage += t.kind === 'set' ? 2 + 2 * t.classPairs : 1;
     if (t.quant === 'op') storage += 1;
     else if (t.quant === 'range') storage += 4;
-    if (storage > ANDROID_PATTERN_MAX_STORAGE) {
+    if (storage > ANDROID_PATTERN_MAX_STORAGE - 2) {
       return { problem: `exceeds Android's PatternMatcher buffer limit (${ANDROID_PATTERN_MAX_STORAGE})` };
     }
   }
@@ -306,17 +308,17 @@ export function appleCovers(domain, host) {
 }
 
 const decodePath = (p) => { try { return decodeURIComponent(p); } catch { return p; } };
-/** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes.
+/** The https callback paths on `origin` (`auth.callback` grants), outside `ownDir` when claiming `app.origin`.
  * Kept percent-encoded for Apple AASA (`appleComponents`); Android decodes them in `androidFilterFor`. */
-const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c) === origin)
-  .map((c) => new URL(c).pathname).filter((p) => !p.startsWith(EXACT_PATHS));
+const callbackPaths = (origin, callbacks, ownDir = null) => callbacks.filter((c) => originOf(c) === origin)
+  .map((c) => new URL(c).pathname).filter((p) => !ownDir || !p.startsWith(ownDir));
 /** A claim's `exclude`: `own` (`ownPaths` on the app's origin) and the callback paths on `origin`, each once. */
-const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
+const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks, own[0] ?? null)])];
 
 /** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). For a directory prefix
  * (`isDir`, Exact's `/.exact/` tree on `app.origin`), any `pathAdvancedPattern` not provably disjoint via its leading
  * literal prefix is treated as intersecting so Android 15+ emits the `allow="false"` deny group. */
-const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = [], isDir = target.endsWith(EXACT_PATHS)) => pathPrefixes.some((p) => target.startsWith(p))
+const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = [], isDir = target.endsWith(EXACT_PATHS)) => pathPrefixes.some((p) => target.startsWith(p) || (isDir && p.startsWith(target)))
   || paths.some((p) => p === target || (isDir && p.startsWith(target)))
   || pathAdvancedPatterns.some((p) => {
     const parsed = parseAdvancedPattern(p);

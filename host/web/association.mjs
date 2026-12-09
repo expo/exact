@@ -70,7 +70,7 @@ export const webCredentialAssociation = (origin) => ({
 export function androidStatements(app, { passkeys = false, callbacks = [] } = {}) {
   const manifest = view(app), host = app.origin ? hostOf(app.origin) : null, own = ownOrigin(app);
   const links = !!host && (linkClaims(manifest).some((c) => c.host === host)
-    || rawAndroidAppLinks(manifest).some((c) => c.host === host)
+    || (!!own && rawAndroidAppLinks(manifest).some((c) => c.origin === own))
     || authOrigins(callbacks, manifest).includes(own));
   const webCredHere = !!own && rawAndroidWebCredentials(manifest).some((c) => c.origin === own);
   return [
@@ -120,7 +120,7 @@ export function elsewhereFiles(app, { callbacks = [], passkeys = [], webManifest
     add(`https://${host}`, 'apple-app-site-association', appleFile(manifest, team, { components: appleComponents({ scope: '/', exclude: [] }), clip: !wildcard }));
   }
   for (const claim of rawAndroidAppLinks(manifest, callbacks)) {
-    if (derived.has(claim.host) || claim.host === own) continue;
+    if (derived.has(claim.host) || claim.origin === ownOrig) continue;
     addAndroid(claim.origin, HANDLE_ALL_URLS);
   }
   for (const cred of rawAndroidWebCredentials(manifest)) {
