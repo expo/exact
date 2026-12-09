@@ -430,7 +430,7 @@ const listed = pages.filter(p => !p.hidden);
 const headTitleOf = (p: SitePage) => headTitles[p.path] ?? p.title;
 const firstPage = (section: (typeof sections)[number]) => section.pages.find(p => !p.hidden && !p.landing);
 const AGENT_INTRO = 'Give your coding agent these docs, or let it read any page as Markdown.';
-const agentLinks = agentRows.map((r, i) => ({ id: `${i}`, title: r.title, detail: r.detail, href: `/agents#${r.anchor}` }));
+const agentLinks = agentRows.map((r, i) => ({ id: `${i}`, title: r.title, detail: r.detail, href: `/docs/agents#${r.anchor}` }));
 const exploreCards = homeCards.length
   ? homeCards.map((c, i) => ({ id: `${i}`, title: c.title, description: c.description, href: c.path, route: c.route, icon: c.icon }))
   : sections.filter(s => s.card && firstPage(s)).map((s, i) => ({
@@ -445,8 +445,8 @@ const exploreCards = homeCards.length
 const homeMarkdown = () => {
   const md = (path: string, anchor = '') => `${ORIGIN}${path === '/' ? '/index' : path}.md${anchor ? `#${anchor}` : ''}`;
   const cards = exploreCards.map(c => `- [${c.title}](${md(c.href)}): ${c.description}`);
-  const rows = agentRows.map(r => `- [${r.title}](${md('/agents', r.anchor)}): ${r.detail}.`);
-  return `\n## Explore the docs\n\n${cards.join('\n')}\n\n## For AI agents\n\n${AGENT_INTRO} [See all agent resources](${md('/agents')}).\n\n${rows.join('\n')}\n`;
+  const rows = agentRows.map(r => `- [${r.title}](${md('/docs/agents', r.anchor)}): ${r.detail}.`);
+  return `\n## Explore the docs\n\n${cards.join('\n')}\n\n## For AI agents\n\n${AGENT_INTRO} [See all agent resources](${md('/docs/agents')}).\n\n${rows.join('\n')}\n`;
 };
 const [homeTab] = tabs;
 const trailOf = (page: (typeof pages)[number]) => {

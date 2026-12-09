@@ -65,13 +65,61 @@ async function get(path: string, headers: Record<string, string> = {}) {
 test('a page answers at its path, and every other spelling of it redirects there once', async () => {
   const page = { status: 200, type: 'text/html', location: null };
   expect(await get('/')).toEqual(page);
-  expect(await get('/start')).toEqual(page);
-  expect(await get('/learn/contract-for-humans')).toEqual(page);
-  expect(await get('/learn/contract-for-humans/run-an-app')).toEqual(page);
-  expect(await get('/start/')).toMatchObject({ status: 301, location: '/start' });
-  expect(await get('/start.html')).toMatchObject({ status: 308, location: '/start' });
-  expect(await get('/start-here')).toMatchObject({ status: 301, location: '/start' });
+  expect(await get('/docs/start')).toEqual(page);
+  expect(await get('/docs/learn/contract-for-humans')).toEqual(page);
+  expect(await get('/docs/learn/contract-for-humans/run-an-app')).toEqual(page);
+  expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
+  expect(await get('/docs')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/docs/')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/start')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/start/')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/start-here')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/developers')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/recipes/website')).toMatchObject({ status: 301, location: '/docs/recipes/website' });
+  expect(await get('/agents')).toMatchObject({ status: 301, location: '/docs/agents' });
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
+});
+
+test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md', async () => {
+  const asksMarkdown = { Accept: 'text/markdown, text/html;q=0.8' };
+  for (const [oldPath, targetMd] of [
+    ['/docs', '/docs/start.md'],
+    ['/docs/', '/docs/start.md'],
+    ['/start', '/docs/start.md'],
+    ['/start/', '/docs/start.md'],
+    ['/start-here', '/docs/start.md'],
+    ['/recipes/website', '/docs/recipes/website.md'],
+    ['/agents', '/docs/agents.md'],
+  ]) {
+    expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
+  }
+  for (const [oldMd, targetMd] of [
+    ['/docs.md', '/docs/start.md'],
+    ['/start.md', '/docs/start.md'],
+    ['/start-here.md', '/docs/start.md'],
+    ['/recipes/website.md', '/docs/recipes/website.md'],
+    ['/agents.md', '/docs/agents.md'],
+  ]) {
+    expect([oldMd, await get(oldMd)]).toMatchObject([oldMd, { status: 301, location: targetMd }]);
+  }
+});
+
+test('static redirect fallbacks carry canonical /docs/... and noindex, and sitemap.xml/llms.txt/redirects stay within Pages caps', async () => {
+  for (const [oldPath, targetPath] of [['start', '/docs/start'], ['recipes/website', '/docs/recipes/website'], ['docs', '/docs/start']]) {
+    const html = await Bun.file(resolve(site, 'dist', oldPath, 'index.html')).text();
+    expect(html).toContain(`<link rel="canonical" href="${siteConfig.origin}${targetPath}">`);
+    expect(html).toContain('<meta name="robots" content="noindex">');
+  }
+  const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
+  const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
+  expect(redirectCount).toBeGreaterThan(0);
+  expect(redirectCount).toBeLessThanOrEqual(2000);
+  const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
+  const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
+  expect(locs).toContain(`${siteConfig.origin}/`);
+  expect(locs).toContain(`${siteConfig.origin}/docs/start`);
+  expect(locs.filter(loc => loc !== `${siteConfig.origin}/`).every(loc => loc.startsWith(`${siteConfig.origin}/docs/`))).toBe(true);
 });
 
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
@@ -82,7 +130,7 @@ test('a path that is not a page redirects by its rule in constants/redirects.ts'
 test('Recipes lists every Markdown recipe in name order', () => {
   const expected = readdirSync(resolve(site, '../recipes'), { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
-    .map(entry => `/recipes/${entry.name.slice(0, -3)}`)
+    .map(entry => `/docs/recipes/${entry.name.slice(0, -3)}`)
     .sort();
   expect(pages.filter(page => page.section === 'Recipes').map(page => page.path)).toEqual(expected);
 });
@@ -108,7 +156,7 @@ test('a page nests below a guide only when it is one of the pages the guide was 
 test('every recipe has a Markdown prompt that names its source', async () => {
   const problems: string[] = [];
   for (const page of pages.filter(page => page.section === 'Recipes')) {
-    const source = `docs${page.path}.md`;
+    const source = `docs/${page.source}`;
     const markdown = await Bun.file(resolve(site, 'dist.pages', `${page.path.slice(1)}.md`)).text();
     const prompt = marked.lexer(markdown).find(token => token.type === 'code' && token.lang?.split(/\s+/, 1)[0] === 'prompt');
     if (!prompt?.text.includes(source)) problems.push(`${source} has no prompt naming its source`);
@@ -152,13 +200,13 @@ test('a recipe uses its own prompt or expands both source references in the fold
 
 test('a chat fetcher gets Markdown at a published page path', async () => {
   const fetcher = { Accept: 'text/html', 'User-Agent': 'Claude-User/1.0' };
-  expect(await get('/learn/contract-for-humans/run-an-app', fetcher)).toEqual({ status: 200, type: 'text/markdown', location: null });
-  expect(await get('/start/', fetcher)).toMatchObject({ status: 301, location: '/start' });
+  expect(await get('/docs/learn/contract-for-humans/run-an-app', fetcher)).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/start/', fetcher)).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/sitemap', fetcher)).toEqual({ status: 404, type: 'text/html', location: null });
 });
 
 test("a page sends the site's WebMCP origin trial token next to the discovery headers", async () => {
-  const response = await fetch(`${origin}/start`, { method: 'HEAD' });
+  const response = await fetch(`${origin}/docs/start`, { method: 'HEAD' });
   expect([response.status, response.headers.get('Origin-Trial'), response.headers.get('X-Llms-Txt')])
     .toEqual([200, siteConfig.webmcpOriginTrialToken, '/llms.txt']);
   expect(response.headers.get('Link')).toContain('</llms.txt>; rel="llms-txt"');
@@ -179,23 +227,23 @@ test('a JSON HEAD 404 carries the Pages discovery headers', async () => {
 });
 
 test('a page answers 406 with the Pages discovery headers when Accept names no type the site serves', async () => {
-  const response = await fetch(`${origin}/start`, { headers: { Accept: 'application/x-content-negotiation-probe' } });
+  const response = await fetch(`${origin}/docs/start`, { headers: { Accept: 'application/x-content-negotiation-probe' } });
   expect([response.status, response.headers.get('Content-Type'), response.headers.get('Vary'), response.headers.get('X-Llms-Txt'), response.headers.get('Access-Control-Allow-Origin')])
     .toEqual([406, 'text/plain; charset=utf-8', 'Accept, User-Agent', '/llms.txt', '*']);
   expect(response.headers.get('Link')).toContain('</llms.txt>; rel="llms-txt"');
-  expect(await response.text()).toContain(`text/markdown: ${origin}/start.md`);
+  expect(await response.text()).toContain(`text/markdown: ${origin}/docs/start.md`);
 });
 
 test('Markdown, the worker and the files it does not see', async () => {
-  const response = await fetch(`${origin}/start`, { headers: { Accept: 'text/markdown' } });
+  const response = await fetch(`${origin}/docs/start`, { headers: { Accept: 'text/markdown' } });
   // The build writes sitemap.xml only with an origin, and names it only then.
   const link = existsSync(resolve(site, 'dist.pages/sitemap.xml')) ? '</llms.txt>; rel="llms-txt", </sitemap.xml>; rel="sitemap"' : '</llms.txt>; rel="llms-txt"';
   expect([response.status, response.headers.get('Content-Type'), response.headers.get('Vary'), response.headers.get('Link'), response.headers.get('X-Llms-Txt'), response.headers.get('X-Robots-Tag')])
     .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', link, '/llms.txt', 'noindex']);
   expect((await response.text()).startsWith('---\ntitle: ')).toBe(true);
-  expect(await get('/start.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
-  const copy = await fetch(`${origin}/start.md`);
-  expect(copy.headers.get('Link')).toBe(siteConfig.origin ? `${link}, <${siteConfig.origin}/start>; rel="canonical"` : link);
+  expect(await get('/docs/start.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  const copy = await fetch(`${origin}/docs/start.md`);
+  expect(copy.headers.get('Link')).toBe(siteConfig.origin ? `${link}, <${siteConfig.origin}/docs/start>; rel="canonical"` : link);
   expect(await get('/nope.md')).toEqual({ status: 404, type: 'text/markdown', location: null });
 
   const file = await fetch(`${origin}/app.plan`);
@@ -256,8 +304,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   const [status, handshake] = await post(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pages-test', version: '1.0.0' } });
   expect([status, handshake.serverInfo.name]).toEqual([200, 'dev.expo.exact/docs']);
   const textOf = async (id: number, name: string, args: object) => (await post(id, 'tools/call', { name, arguments: args }))[1].content[0].text;
-  expect(await textOf(2, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/start.md`)).text());
-  expect(await textOf(3, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  expect(await textOf(2, 'get_page_markdown', { path: '/docs/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
+  expect(await textOf(3, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
+  expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
+  expect(await textOf(5, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
