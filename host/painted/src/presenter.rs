@@ -1233,16 +1233,13 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Views commits renewed (LLP 1078) start as new ones: a scroller at its
-    /// start, a picture only of the source its node names, out of the hover
-    /// path (the next hit test enters the new item) and of a text selection.
+    /// start, a picture only of the source its node names.
     fn renew(&mut self) -> Option<String> {
         let renewed = self.host.take_renewed();
         if renewed.is_empty() {
             return None;
         }
         self.renew_reach(&renewed);
-        self.hovered.retain(|id| !renewed.contains(id));
-        self.renew_reader_selection(&renewed);
         for id in &renewed {
             self.ime_forget(*id);
             self.field_history.invalidate(*id);

@@ -271,39 +271,6 @@ impl<D: DataSource> Presenter<D> {
         self.report_selection(events);
     }
 
-    /// Views a rebind renewed (LLP 1078) show another item: their paragraphs
-    /// leave a selection as destroyed ones do, unpainted and refusing a
-    /// copy, and a drag anchored in one, or a touch selection in one, ends.
-    pub(in crate::presenter) fn renew_reader_selection(&mut self, renewed: &[ViewId]) {
-        let kernel = self.host.kernel();
-        let keys: Vec<NodeKey> = (renewed.iter())
-            .filter_map(|id| kernel.node(*id).map(|n| n.key))
-            .collect();
-        #[cfg(any(target_os = "android", test))]
-        if (self.reader_selection.as_ref()).is_some_and(|s| keys.contains(&s.key)) {
-            self.reader_selection = None;
-        }
-        if (self.mouse_selection.anchor.as_ref()).is_some_and(|a| keys.contains(&a.key)) {
-            self.mouse_selection.release();
-        }
-        let gone: Vec<NodeKey> = (self.brush.reader_highlights.keys())
-            .filter(|key| keys.contains(key))
-            .copied()
-            .collect();
-        if gone.is_empty() {
-            return;
-        }
-        for key in gone {
-            self.brush.reader_highlights.remove(&key);
-            self.mouse_selection.reports.remove(&key);
-            self.host.row_dirty.node(key);
-        }
-        let dirty = self.host.row_dirty.take_changes();
-        self.brush.rows_dirty(self.host.kernel(), dirty);
-        self.host.flow_damage.repaint();
-        self.dirty = true;
-    }
-
     pub(in crate::presenter) fn copy_reader_key(&mut self, name: &str) -> bool {
         if self.mouse_selection.order.is_empty()
             || self.clipboard.is_none()
@@ -335,9 +302,7 @@ impl<D: DataSource> Presenter<D> {
             else {
                 return false;
             };
-            let Some(mark) = self.brush.reader_highlights.get(key) else {
-                return false;
-            };
+            let mark = &self.brush.reader_highlights[key];
             if mark.value != shaped.value {
                 return false;
             }
