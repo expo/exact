@@ -344,6 +344,11 @@ extension DialogSheetController {
               let sheet = presentedSheet, let dialog,
               let host, let presenter = host.presenter, let session = presenter.session,
               session.state != .destroyed, !presenter.applying else { return }
+        // Wait for UIKit's sample of the offered candidate, as `ModalController.stepOrRefreshFit` does.
+        if !fromLayout && fitted.awaitingSample {
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
         if FittedSheetTransaction.isServingMain {
             DispatchQueue.main.async { [weak self] in self?.refreshFittedSheet() }
             return
@@ -376,8 +381,6 @@ extension DialogSheetController {
                     scheduleNextSampleIfLaidOut()
                     return
                 }
-            } else if fitted.awaitingSample && !fromLayout {
-                return
             }
         } else {
             guard movedToFitted || inputs != fitted.acceptedInputs else {

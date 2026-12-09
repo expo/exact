@@ -3,6 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
+@testable import ExactDialogs
 
 /// LLP 1123 D7: iOS fitted-sheet transactions on a real
 /// `UISheetPresentationController` in a hosted window scene.
@@ -129,6 +130,32 @@ final class FittedSheetOwnerIOSTests: XCTestCase {
             if case .size? = session.presenter.owners.told[route.id]?.block.height { return true }
             return false
         }
+    }
+
+    /// A refresh while UIKit owes a layout sample for an offered candidate leaves the candidate in
+    /// place and asks for that layout, which picks up the changed inputs.
+    @MainActor
+    func testFittedModalWaitsForLayoutBeforeRestartingAfterAnInputChange() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit lays out sheets in a scene window") }
+        let session = try fixture("owner-fit-awaiting-layout", in: scene)
+        try tap(session, "open-fit")
+        until("fitted sheet is presented") { self.sheet()?.sheetPresentationController != nil && !session.presenter.modalHost.inTransition }
+        let presented = try XCTUnwrap(sheet() as? ModalController)
+        let fitted = try XCTUnwrap(presented.fitted)
+        until("the initial fit settles") { fitted.hasAccepted && !fitted.running && !presented.isMidDragOrTransition }
+        let accepted = try XCTUnwrap(fitted.acceptedValue)
+        let inputs = try XCTUnwrap(fitted.acceptedInputs)
+        let candidate = accepted / 2
+        // Model a trial already offered to UIKit whose layout callback has yet to arrive.
+        XCTAssertTrue(fitted.begin(inputs: inputs, maximum: candidate, below: presented.presentationBottomSafeArea))
+        fitted.awaitingSample = true
+
+        session.presenter.owners.noteExternalInput()
+        XCTAssertEqual(fitted.currentCandidate, candidate, "a refresh must leave the trial with UIKit until layout")
+        XCTAssertEqual(fitted.acceptedInputs?.contentEpoch, inputs.contentEpoch)
+
+        try tap(session, "grow-320")
+        until("layout picks up the changed content") { fitted.acceptedValue == 320 && !fitted.running }
     }
 
     /// `fit-content large`: opens at `fit-content` (`AtMost`), switches to `.size` at `large`, updates
@@ -407,6 +434,31 @@ final class FittedSheetOwnerIOSTests: XCTestCase {
         until("dialog content detent grows to 300", facts: {
             "detent=\(String(describing: fitted.resolvedValue(in: Context(800)))) dialog=\(dialog.bounds)"
         }) { fitted.resolvedValue(in: Context(800)) == 300 }
+        p.dialogCommand("close", "fitted-rests")
+        until("fitted dialog closed") { self.sheet() == nil && !p.menus.inTransition }
+    }
+
+    /// The dialog form of `testFittedModalWaitsForLayoutBeforeRestartingAfterAnInputChange`.
+    @MainActor
+    func testFittedDialogWaitsForLayoutBeforeRestartingAfterAnInputChange() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit resolves dialog sheets in a scene window") }
+        let session = try fixture("owner-dialog-fit-awaiting-layout", in: scene, planKey: "EXACT_DIALOG_SHEET_READS_PLAN")
+        let p = session.presenter
+        p.dialogCommand("showModal", "fitted-rests")
+        until("fitted dialog presented") { self.sheet() != nil && !p.menus.inTransition }
+        let presented = try XCTUnwrap(sheet() as? DialogSheetController)
+        let fitted = try XCTUnwrap(presented.fitted)
+        until("the initial fit settles") { fitted.acceptedValue == 100 && !fitted.running && !presented.isMidDragOrTransition }
+        let inputs = try XCTUnwrap(fitted.acceptedInputs)
+        XCTAssertTrue(fitted.begin(inputs: inputs, maximum: 50, below: 0))
+        fitted.awaitingSample = true
+
+        p.owners.noteExternalInput()
+        XCTAssertEqual(fitted.currentCandidate, 50, "a refresh must leave the trial with UIKit until layout")
+        XCTAssertEqual(fitted.acceptedInputs?.contentEpoch, inputs.contentEpoch)
+
+        try tap(session, "grow-fitted")
+        until("layout picks up the changed content") { fitted.acceptedValue == 300 && !fitted.running }
         p.dialogCommand("close", "fitted-rests")
         until("fitted dialog closed") { self.sheet() == nil && !p.menus.inTransition }
     }

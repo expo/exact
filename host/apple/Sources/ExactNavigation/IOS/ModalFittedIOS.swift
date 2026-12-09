@@ -382,6 +382,14 @@ extension ModalController {
               let route, let routeController = sheetRootRoute,
               let host, let session = host.presenter.session,
               session.state != .destroyed, !host.presenter.applying else { return }
+        // UIKit owes a layout sample for the offered candidate. Restarting now would invalidate detents
+        // again before that layout, so leave the candidate: the sample reads the latest inputs and
+        // restarts there if they changed. Request it, since a layout during a drag or transition
+        // returns without stepping.
+        if !fromLayout && fitted.awaitingSample {
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
         if FittedSheetTransaction.isServingMain {
             DispatchQueue.main.async { [weak self] in self?.refreshFittedSheet() }
             return
@@ -416,8 +424,6 @@ extension ModalController {
                     scheduleNextSampleIfLaidOut()
                     return
                 }
-            } else if fitted.awaitingSample && !fromLayout {
-                return
             }
         } else {
             guard movedToFitted || inputs != fitted.acceptedInputs else {
