@@ -816,7 +816,9 @@ as an argument (`type-call-action-arg`; an alias of an action is refused too, an
 or option that holds an action is `type-action-held`), and never recurses, directly or through
 other actions (`syntax-call-cycle`). An action whose calls would expand past
 1,024 statements is `syntax-call-size`, which gives the size it would reach,
-the statements it holds itself and what its calls of each action hold. `let` is recognized as the
+the statements it holds itself and what its calls of the three largest
+callees hold, the rest summed; an action that reaches a call back to one
+on the way is told the cycle instead. `let` is recognized as the
 local-declaration statement when followed by a name; a writable slot named `let`
 can still appear in an ordinary assignment.
 

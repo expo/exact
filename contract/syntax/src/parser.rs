@@ -969,9 +969,12 @@ impl Parser {
         if self.stmt_depth >= MAX_STMT_DEPTH {
             let mut message = format!("statements nest more than {MAX_STMT_DEPTH} levels deep");
             if self.else_ifs > 0 {
+                let which = match self.else_ifs {
+                    1 => "one of them an `else if`".to_string(),
+                    n => format!("{n} of them `else if`s"),
+                };
                 message += &format!(
-                    ", {} of them `else if`s: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest",
-                    self.else_ifs
+                    ", {which}: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest"
                 );
             }
             return self.err("syntax-statement-depth", message);

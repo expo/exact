@@ -561,6 +561,15 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
         message(nested_ifs(64)),
         "statements nest more than 64 levels deep"
     );
+    // One `else if`, at the bottom of 62 nested `if`s.
+    let mut one = nested_ifs(62).replace("  view\n    text `${n}`\n", "");
+    one = one.trim_end_matches("n = 1\n").to_string();
+    let indent = " ".repeat(4 + 62 * 2);
+    one += &format!("if n == 0\n{indent}  n = 1\n{indent}else if n == 1\n{indent}  n = 2\n  view\n    text `${{n}}`\n");
+    assert_eq!(
+        message(one),
+        "statements nest more than 64 levels deep, one of them an `else if`: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest"
+    );
 
     std::thread::Builder::new()
         .stack_size(2 << 20)
