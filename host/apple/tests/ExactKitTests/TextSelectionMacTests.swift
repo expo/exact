@@ -314,6 +314,19 @@ final class TextSelectionMacTests: XCTestCase {
         XCTAssertEqual(heard, [])
     }
 
+    /// Nor does the old item's selection reach the new one when the reader's
+    /// geometry lands after the renew (`readerGeometryReady`).
+    func testARenewedParagraphHearsNoOldSelectionWhenGeometryLands() throws {
+        let p = fixture()
+        var heard: [String] = []
+        p.onSelectionChange = { id, text, start, end, _ in heard.append("\(id) \(start)-\(end):\(text)") }
+        try select(p)
+        heard = []
+        p.renew(2)
+        p.selection.readerGeometryReady()
+        XCTAssertEqual(heard, [])
+    }
+
     func testAClickOnTextOrIntoAFieldStillClears() throws {
         let p = fixture()
         var heard: [String] = []

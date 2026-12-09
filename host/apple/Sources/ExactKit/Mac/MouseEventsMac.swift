@@ -79,9 +79,10 @@ extension Presenter {
     func unansweredContextMenu(at point: NSPoint, from start: NSView?, in window: NSWindow) -> Bool {
         guard contextUnanswered(start), let down = Self.keyboardClick(.rightMouseDown, at: point, in: window),
               let up = Self.keyboardClick(.rightMouseUp, at: point, in: window) else { return false }
-        let found = keyboardMenu(for: down, in: window)
+        let found = keyboardMenu(for: down, in: window), incarnation = keyTarget(found?.0)?.incarnation
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            guard let self else { return }
+            // A list may renew the view for another item before then: its menu was the old item's.
+            guard let self, self.keyTarget(found?.0)?.incarnation == incarnation else { return }
             if let (view, menu) = found { return NSMenu.popUpContextMenu(menu, with: down, for: view) }
             let past = self.session?.view ?? self.viewport
             past.rightMouseDown(with: down)

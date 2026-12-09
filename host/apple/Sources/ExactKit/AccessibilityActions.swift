@@ -113,10 +113,11 @@ extension NodeView {
                 return true
             }
             #if os(macOS)
-            let action = ReferencedAction(name: name) {
-                guard let accepted = currentTarget()?.id else { return false }
+            let action = ReferencedAction(name: name) { [weak self] in
+                guard let accepted = currentTarget()?.id, let incarnation = self?.incarnation else { return false }
                 // Updating a control's AX properties inside AppKit's action callback can fail the client's request.
-                DispatchQueue.main.async { _ = press(accepted) }
+                // A list may renew the row for another item before then.
+                DispatchQueue.main.async { if self?.incarnation == incarnation { _ = press(accepted) } }
                 return true
             }
             #else

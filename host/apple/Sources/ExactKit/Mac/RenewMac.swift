@@ -93,6 +93,8 @@ extension Presenter {
         if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
         selection.renewed(view)
         menus.renewed(view)
+        dialogs.renewed(view)
+        if tabStart === view { tabStart = nil }
         elements.destroyed(id)
         elements.created(view)
         let hadSvgCursor = view.hasSvgShapeCursor
@@ -161,6 +163,10 @@ extension NodeView {
     /// `scroll` and `scrollend` its move would send the new item.
     private func renewScroll() {
         guard let sv = scroll else { return }
+        // Its zoom and a gesture under way were the old item's: the batch's `settleZoom` starts a new zoom.
+        dropZoom(sv)
+        sv.dragTrack = nil
+        if ChainingScrollView.latch.owner === sv { ChainingScrollView.latch = .init() }
         let clip = sv.contentView, easing = sv.snapSettling
         cancelElementScroll()
         scrollEnd?.reset()

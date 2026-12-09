@@ -98,6 +98,7 @@ package final class TextSelection {
     /// runs last reported was the old item's: the new one starts with none.
     func renewed(_ node: NodeView) {
         positions.removeValue(forKey: node.id)
+        painted.removeValue(forKey: node.id)
         reported[node.id] = nil
         for run in node.inlineText { reported[run.id] = nil }
         guard list == nil, anchor === node || focus === node else { return }
