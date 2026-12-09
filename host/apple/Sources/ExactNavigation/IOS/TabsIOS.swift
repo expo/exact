@@ -174,11 +174,13 @@ extension NavigationHost {
             builtTabs = made
             // The faces `syncItems` already wrote on each stack's item
             for (index, nav) in navs.enumerated() {
-                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+                let face = tabs.tabs.indices.contains(index) ? TabFace(tabs.tabs[index]) : nil
                 #if os(iOS)
                 nav.tabBarItem.isSpringLoaded = false
                 #endif
-                writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+                writeBuiltTab(index, item: nav.tabBarItem, title: face?.barTitle ?? nav.title ?? "",
+                              accessibilityLabel: face.flatMap { $0.barTitle.isEmpty && !$0.title.isEmpty ? $0.title : nil },
+                              springload: face?.springload ?? false)
             }
             #if os(iOS)
             container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
@@ -747,11 +749,13 @@ extension NavigationHost {
     /// and its test id. A search tab with no symbol or label has UIKit's
     /// magnifying glass and "Search" (LLP 1141.002 D1), again once the
     /// author's are gone: those of a search tab nobody has customized.
-    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, springload: Bool = false) {
+    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, accessibilityLabel: String? = nil, springload: Bool = false) {
         guard #available(iOS 18.0, tvOS 18.0, *), builtTabs.indices.contains(index), let tab = builtTabs[index] as? UITab else { return }
         let platform = tab is UISearchTab && (title.isEmpty || item.image == nil) ? UISearchTab(viewControllerProvider: nil) : nil
         let wanted = title.isEmpty ? platform?.title ?? title : title
         if tab.title != wanted { tab.title = wanted }
+        // An image-only tab speaks the name `aria-label` gives it; its bar item draws no title.
+        if tab.accessibilityLabel != accessibilityLabel { tab.accessibilityLabel = accessibilityLabel }
         tab.image = item.image ?? platform?.image
         if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.image == nil ? platform?.selectedImage : item.selectedImage }
         if tab.badgeValue != item.badgeValue { tab.badgeValue = item.badgeValue }
