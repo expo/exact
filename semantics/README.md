@@ -515,9 +515,9 @@ source sites. Lean and JS compare the complete steps before a list refusal
 (LLP 1151 D2, D5). `--types` also runs the Lean checker on the program.
 `--prove <Module>` regenerates
 `Apps/<Module>.lean` and builds `Apps/Proofs/<Module>.lean` (the next
-section). `contract verify` runs `cargo run -p contract-difftest --
-verify` in the checkout it was built from. Warm on a small app it takes
-a few seconds.
+section). `contract verify` runs `cargo run --profile verify -p
+contract-difftest -- verify` in the checkout it was built from. The first
+run builds `target/verify` cold; warm on a small app it takes a few seconds.
 
 An unsupported first difference remains `OUTSIDE` when an oracle reply
 is missing later in the script: the unsupported input can leave the two
@@ -1301,10 +1301,11 @@ What it does not carry:
 ## A child's tasks (LLP 1035.005.004 D6)
 
 Expansion lifts each task with its owning arm and its action's captured props.
-In a program with a computed `after` delay, the components `pruningComponents`
-selects pass each lifted action only the props it or its callees read, as
-`use_node.rs` `computed_delay_components` does: one that declares such a delay,
-every `slot` component, and every one whose view uses a selected one. A delay's
+For a component instance whose own view or rendered `slot` fill encloses a
+non-root computed `after` delay (`selfComputedDelayComponents` and per-instance
+fill tracking, matching `use_node.rs`), each lifted action takes only the props
+and curried action-prop arguments it or its callees read. Unrelated `slot`
+instances keep every capture unchanged. A delay's
 prop is then read when its task arms, not when its action fires. A child's
 delay reads only names the child declares and the app's locale and format
 slots. As written, it must be a number in the child's own scope, and each
@@ -1353,10 +1354,10 @@ the device's, as every answer there is: `Reachable` quantifies over it, so
 every theorem holds whatever a device kept, and `SlotOrigin` gains the
 stored value of its type as a third origin of a persisted state's boot value
 (`restore_cases`, `restore_conforms`). Each step's observation adds a
-`store <name> <value>` line per persisted state after the slots: what the
-runner's store keeps for it, decoded (`Runner::persisted`), against the
-slot's value in the semantics, since after every commit that stands the
-store holds the slot's value. The oracle text carries the store as
+`store <name> <value>` line per persisted state after the slots: `-` while
+a state absent at launch stays at its boot value, else what the store keeps
+for it, decoded (`Runner::persisted`), matching the semantics' `persistedRest`
+and `slots` (LLP 1018 D2). The oracle text carries the store as
 `stored <name> <value>` lines.
 
 A corpus test starts from an empty store, as an authored test does. Each
@@ -1366,12 +1367,9 @@ type, or one of another kind (`Oracle::with_store`), with the case's events
 and no `expect`s. Random programs mark about a third of the root states of a
 persistable type `persist` (drawn apart from the program's own generator)
 and always run on a filled store. `--js` hands the JS target the same store
-as its `localStorage` (`persist.js`) and compares its `store` lines too.
-Until JS first stores a key that was absent at launch, an absent key (`getItem() === null`)
-matches the runner's store while the runner holds the slot's initial value; present
-unparseable bytes never count as absent.
+as its `localStorage` (`persist.js`) and compares its `store` lines directly.
 
-The store's text, its 16 KB bound, and the compiler's refusal of `persist`
+The store's text, its 16 KB bound, `forget`, and the compiler's refusal of `persist`
 on other types (`type-persist-type`, `type-persist-child`) are the runner's
 and the compiler's: the semantics takes decoded values and any type.
 
@@ -1389,10 +1387,11 @@ closed, held or failed, whose placeholder is no answer) is unsupported, and a
 step where a read no longer holds its boot answer carries `# outside: a
 module's answer moved`, from which a first difference is `OUTSIDE`, a poll
 the trace leaves out included. `sendMIDI` and
-`requestMIDIAccess` are in, as commands. `toLowerCase` and `toUpperCase`
-(LLP 1088 D2) are typed but left out: their mappings are Unicode's case
-tables, which the semantics does not carry, and the generator writes
-neither. The corpus checks them against the values Bun gives
+`requestMIDIAccess` are in, as commands. `toLowerCase`, `toUpperCase`
+(LLP 1088 D2) and `foldAccents` (LLP 1017.003 §Refused) are typed but left
+out: their mappings are Unicode's tables, which the semantics does not carry,
+and the generator writes none of them. The corpus checks `toLowerCase` and
+`toUpperCase` against the values Bun gives
 (`corpus/typescript/lowercase.contract`, `uppercase.contract`), the runner
 and the web runtime agreeing. Routes are in
 (`Contract/Route.lean`, the `exact_route` crate and the runner's plan

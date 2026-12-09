@@ -10,6 +10,12 @@ import { serveBuildTree } from '../../../host/web/serve.mjs';
 import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
+import { registerFragmentLinkTests } from './fragment-links.mjs';
+import { registerAgentPillTests } from './agent-pill.mjs';
+import { registerArticleLayoutTests } from './article-layout.mjs';
+import { registerBottomDividerTests } from './bottom-dividers.mjs';
+import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
+import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -55,6 +61,8 @@ test('a table-of-contents link scrolls the article to its heading', () => withPa
   await headingInView(page);
   expect(new URL(page.url()).hash).toBe('#a-deep-link');
 }));
+
+registerFragmentLinkTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();
@@ -124,7 +132,7 @@ test('the main container keeps equal top, right and bottom margins in the wide l
     const frame = document.querySelector('[data-testid="page-frame"]').getBoundingClientRect();
     const heading = document.querySelector('[data-testid="h-the-markup"]').getBoundingClientRect();
     return {
-      margins: [Math.round(frame.top), Math.round(innerWidth - frame.right), Math.round(innerHeight - frame.bottom)],
+      margins: [Math.round(frame.top), Math.round(document.documentElement.getBoundingClientRect().right - frame.right), Math.round(innerHeight - frame.bottom)],
       headingClear: Math.round(heading.top - (frame.top + 1)) >= 0,
       scrollPaddingTop: getComputedStyle(document.documentElement).scrollPaddingTop,
     };
@@ -257,7 +265,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
           standPosition: stand ? getComputedStyle(stand).position : null,
           standZIndex: stand ? getComputedStyle(stand).zIndex : null,
           top: Math.round(shown.top),
-          right: Math.round(shown.right),
+          right: Math.round(shown.right), edge: Math.round(document.documentElement.getBoundingClientRect().right),
           bottom: Math.round(shown.bottom),
           mainRight: Math.round(main.right),
           tocLeft: toc ? Math.round(toc.left) : null,
@@ -295,7 +303,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
       for (const [direction, samples] of [['close', close], ['open', open]]) {
         for (const s of samples) {
           if (s.standPosition) expect([label, direction, s.standPosition, s.standZIndex !== '-1']).toEqual([label, direction, 'fixed', true]);
-          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, viewport.width - 16, viewport.height - 16]);
+          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, s.edge - 16, viewport.height - 16]);
           expect([label, direction, s.mainRight <= s.right]).toEqual([label, direction, true]);
           if (s.tocLeft !== null) expect([label, direction, s.mainRight <= s.tocLeft]).toEqual([label, direction, true]);
         }
@@ -409,6 +417,10 @@ test('the sidebar divider sits centered between the section tabs and the navigat
     expect(await gaps(page, 'menu-')).toEqual([10, 10]);
   });
 });
+
+registerBottomDividerTests({ visit, withPage });
+registerSidebarShadowTests({ visit, withPage });
+registerScrollbarLayoutTests({ visit });
 
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
@@ -533,7 +545,7 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
       const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
       return labels.map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
     }, labels);
-    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
+    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful?'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘'], ['[data-testid="search-open"]', 'K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
     await page.getByTestId('search-open').click();
     await page.getByTestId('search-section-Get started').waitFor();
     const inDialog = await ratios(['Home › Get started', 'to select', 'to navigate', 'to close', 'Search by'].map(text => ['dialog', text]));
@@ -669,7 +681,7 @@ test('the home page copies the instruction to read the repository guide, and the
     });
   });
   await visit(page, '/');
-  await page.getByTestId('agent-pill').getByRole('button').click();
+  await page.getByTestId('agent-pill').click();
   await page.waitForFunction(() => typeof window.copiedText === 'string');
   const guide = await page.evaluate(() => window.copiedText);
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
@@ -681,6 +693,9 @@ test('the home page copies the instruction to read the repository guide, and the
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
   expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
 }));
+
+registerAgentPillTests({ visit, withPage });
+registerArticleLayoutTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
   await visit(page, '/', false);

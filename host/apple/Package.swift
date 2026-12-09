@@ -107,6 +107,8 @@ let agentSources = development ? [] : [
     "Agent.swift",
     "AgentAccessibility.swift",
     "AgentAddressedTap.swift",
+    "AgentClock.swift",
+    "AgentHeldMotion.swift",
     "AgentMediaSession.swift",
     "AgentNative.swift",
     "AgentParts.swift",

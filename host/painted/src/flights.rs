@@ -47,6 +47,7 @@ pub(crate) struct Flights {
     pub landed: bool,
     /// The node a `focus()` named while it flew, focused when it lands.
     pub focus: Option<NodeKey>,
+    pub focus_prevent_scroll: bool,
 }
 
 impl<D: DataSource> Host<D> {
@@ -313,6 +314,11 @@ impl<D: DataSource> Host<D> {
                 frame
             })
             .collect()
+    }
+
+    /// Whether any shared-element flight is running under active motion.
+    pub(crate) fn has_flights(&self) -> bool {
+        !self.flights.running.is_empty() && !self.runner.viewport().preferences.reduced_motion
     }
 
     /// Whether a flight to `to` runs.

@@ -44,9 +44,9 @@ package final class MenuHost {
     var pendingConfirmations: [PendingConfirmation] = []
     private var waitingShows = 0 // `showModal`'s retries behind a leaving menu or sheet: in flight for `clock settle`
     /// Under the agent, the popovers open in their painted presentation
-    /// (LLP 1021 D4), by `id`: each in the top layer while open, as macOS's
+    /// (LLP 1021 D4), by node: each in the top layer while open, as macOS's
     /// and the web's are, out of its parent and back at its index after.
-    package var agentOpen: [String: Lifted] = [:]
+    package var agentOpen: [UInt32: Lifted] = [:]
     private var checking = false
     func beginCheck() {
         checking = true
@@ -83,6 +83,13 @@ package final class MenuHost {
     #endif
     /// The layers lifted over a dialog's sheet: outside the viewport and the route mounts.
     var sheetLayers: [UIView] { agentOpen.values.sorted { $0.order < $1.order }.map(\.layer).filter { $0.sheet != nil && $0.superview != nil } }
+    var contextPreviewSurface: UIView? {
+        #if os(iOS)
+        context.previewSurface
+        #else
+        nil
+        #endif
+    }
     func logicalParent(of view: UIView) -> UIView? {
         #if os(iOS)
         if let parent = context.logicalParent(of: view) { return parent }
@@ -103,7 +110,7 @@ package final class MenuHost {
     var choosing: Bool { confirmation?.finishing == true }
     var nativeConfirmation: NodeView? { confirmation?.finishing == false ? confirmation?.popover : pendingConfirmations.first?.popover }
     /// How many popovers the agent has opened: each one's place in the stack.
-    private var opened = 0
+    var opened = 0
     package final class Lifted {
         var placement = PositionArea.History()
         /// The region its option sized it in, as the kernel was told it (`PositionArea.place`).
@@ -117,11 +124,16 @@ package final class MenuHost {
         weak var parent: UIView?
         var index: Int
         let center: CGPoint
+        /// Computed HTML popover state and the dismissible stack it joined (`nil` for `manual`).
+        let kind: PopoverKind
+        let stack: PopoverStack?
         /// Its place in HTML's popover stack: when it opened, and the open
         /// popover it is nested in (its opener or its parent inside that
         /// one), which hiding hides it with (LLP 1021 §5, "Submenus").
         let order: Int
-        let ancestor: String?
+        let ancestor: UInt32?
+        /// The `id` it opened under: renamed, it closes (`sync`).
+        let name: String
         /// Opened as a context menu (`agentContext`), not by an invoker.
         let context: Bool
         /// This opening stands in for UIKit's menu; `source` only positions it.
@@ -130,8 +142,13 @@ package final class MenuHost {
         #if os(iOS)
         var relay: MountRelay?
         #endif
-        init(source: UInt32?, popover: NodeView, order: Int, ancestor: String?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
-            self.source = source; self.popover = popover; self.order = order; self.ancestor = ancestor; self.context = context
+        init(source: UInt32?, popover: NodeView, name: String, kind: PopoverKind? = nil, stack: PopoverStack? = nil, order: Int, ancestor: UInt32?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
+            let resolvedKind = kind ?? popover.popoverKind ?? .manual
+            let resolvedStack: PopoverStack? = stack ?? (resolvedKind == .manual ? nil : (resolvedKind == .hint ? .hint : .auto))
+            assert(resolvedKind == .manual ? resolvedStack == nil : resolvedStack != nil, "an auto or hint popover joins a stack, a manual one joins none")
+            assert(resolvedKind != .hint || resolvedStack == .hint, "a hint always joins the hint stack")
+            self.source = source; self.popover = popover; self.name = name; self.kind = resolvedKind; self.stack = resolvedStack
+            self.order = order; self.ancestor = ancestor; self.context = context
             self.substitutesMenu = substitutesMenu
             layer = PopoverLayer(presenter: presenter, order: order, popover: popover)
             parent = popover.superview
@@ -145,6 +162,9 @@ package final class MenuHost {
     #if os(iOS)
     /// The context menus (LLP 1021 §5.1, ContextMenusIOS.swift).
     private(set) lazy var context = ContextMenuHost(presenter: presenter!, menus: self)
+    var hasOpenContext: Bool { context.open != nil }
+    #else
+    var hasOpenContext: Bool { false }
     #endif
     /// The focus a native menu sets aside while it shows (MenuFocusIOS.swift).
     private(set) package lazy var focus = MenuFocus(presenter: presenter!)
@@ -155,7 +175,7 @@ package final class MenuHost {
     /// Whether `id` is a `dialog` or popover, whose cover only the menus tell: the kernel opens one told `nil` (`layOut`)
     func ownsCover(_ id: UInt32) -> Bool { presenter?.views[id].map { $0.props["popover"] != nil || isDialog($0) } == true }
     package func isConfirmation(_ node: NodeView) -> Bool {
-        isDialog(node) || node.props["accessibilityRole"] == "alertdialog"
+        isDialog(node) || (node.props["accessibilityRole"] == "alertdialog" && (node.props["popover"] == nil || node.platformMayDismiss))
     }
     /// The `id` of what `source` invokes, as HTML resolves it (`Invocation`).
     private func target(of source: NodeView) -> String? { presenter?.invocation(of: source)?.target.props["id"] }
@@ -178,7 +198,7 @@ package final class MenuHost {
         // Paint ordinary menus for the agent; confirmations use UIKit with either input carrier (LLP 1021 D4).
         guard let presenter else { return }
         for pop in presenter.carrying("popover") where pop.props["accessibilityRole"] == "menu" {
-            rejectActiveMenuProperties(in: pop)
+            rejectActiveMenuProperties(in: pop); noteMenuShape(pop, noted: &kept.notedShapes)
         }
         observeTouches()
         discardPendingConfirmations { !live($0.popover) || !$0.matches($0.popover) }
@@ -189,18 +209,18 @@ package final class MenuHost {
         }
         sheets.sync(); endLeftBarMenu()
         var popovers: [String: NodeView] = [:]
-        for (name, entry) in agentOpen {
+        for (id, entry) in agentOpen {
             guard let pop = entry.popover, presenter.views[pop.id] === pop,
-                  pop.props["id"] == name, pop.props["popover"] != nil else { drop(name); continue }
+                  pop.props["id"] == entry.name, pop.popoverKind == entry.kind else { drop(id); continue }
         }
         var lifting: [Lifted] = []
         for v in presenter.carrying("popover") + presenter.carrying("tag:dialog").filter({ $0.props["popover"] == nil }) {
             // The agent's painted presentation: in the top layer while open,
             // hidden while closed, as on the web and macOS, so a closed
             // popover covers nothing (`agentTap`).
-            if !isConfirmation(v), ExactEnv.agentPaints || v.props["id"].map({ agentOpen[$0] != nil }) == true {
+            if !isConfirmation(v), ExactEnv.agentPaints || agentOpen[v.id] != nil {
                 if v.props["popover"] != nil {
-                    if let name = v.props["id"], let entry = agentOpen[name], entry.popover === v { lifting.append(entry) }
+                    if let entry = agentOpen[v.id], entry.popover === v { lifting.append(entry) }
                     else if !v.isHidden { v.isHidden = true }
                 }
                 continue
@@ -208,8 +228,8 @@ package final class MenuHost {
             // UIKit's setter is not free, even to the same value: every batch.
             // A dialog in its sheet shows there (LLP 1115.000 D11.5).
             if !v.isHidden, !sheets.owns(v) { v.isHidden = true }
-            // The lowest id among several with one `id`, as `invocation(of:)` resolves it.
-            if let name = v.props["id"], popovers[name] == nil { popovers[name] = v }
+            // Among several with one `id`, the one `invocation(of:)` names: the first in tree order.
+            if let name = v.props["id"], presenter.element(named: name) === v { popovers[name] = v }
         }
         // In the order they opened, so a submenu stays above its menu.
         for entry in lifting.sorted(by: { $0.order < $1.order }) { lift(entry) }
@@ -222,8 +242,8 @@ package final class MenuHost {
             else { continue }
             if v.isNativeButton {
                 #if os(iOS)
-                if pop.props["accessibilityRole"] == "menu", !isConfirmation(pop), let native = presenter.controls.controls[v.id] as? NativeButtonIOS {
-                    let heading = pop.props["accessibilityLabel"] ?? ""
+                if pop.platformMayDismiss, pop.props["accessibilityRole"] == "menu", !isConfirmation(pop), let native = presenter.controls.controls[v.id] as? NativeButtonIOS {
+                    let heading = pop.menuTitle ?? ""
                     nativeMenu(native, of: v, popover: pop, shape: "\(target)|\(heading)", heading: heading)
                     nativeMenus[v.id] = native; liveNative.insert(v.id)
                 }
@@ -235,7 +255,7 @@ package final class MenuHost {
             // is the platform's pull-down); its tap invokes after its press
             // (`activating`, `invoke`). tvOS's remote has no such path: the overlay stays.
             #if os(iOS)
-            let keepMenu = !isConfirmation(pop)
+            let keepMenu = pop.platformMayDismiss && !isConfirmation(pop)
                 && ((overlays[v.id] as? MenuButton)?.isPresentingMenu == true
                     || (pop.props["accessibilityRole"] == "menu" && pop.menuRows.isEmpty))
             if !pullsDown(pop) && !keepMenu { continue }
@@ -296,8 +316,8 @@ package final class MenuHost {
             // each time it opens, so a batch (a poll's answer, every second)
             // has nothing to change in it, and replacing it would reload a
             // menu that is open — UIKit shows its "Loading…" row again each time.
-            // The popover's `aria-label` titles the menu ("Open location in").
-            let heading = pop.props["accessibilityLabel"] ?? ""
+            // The popover's leading text or authored label titles the menu ("Open location in").
+            let heading = pop.menuTitle ?? ""
             let shape = "\(target)|\(heading)"
             if menuShapes[v.id] != shape || button.menu == nil {
                 menuShapes[v.id] = shape
@@ -316,10 +336,10 @@ package final class MenuHost {
     /// A custom hide-only control inside a lifted content popover has the
     /// same default activation as a native invoker, with or without a handler.
     func closesPresentedContent(_ source: NodeView) -> Bool {
-        guard source.isButton, let name = target(of: source) else { return false }
+        guard source.isButton, let pop = presenter?.invocation(of: source)?.target else { return false }
         // A dialog's own close button, in its sheet (LLP 1115.000 D11.5).
-        if let dialog = sheets.topDialog, dialog.props["id"] == name { return closes(source, dialog, modal: true) && eligible(source) }
-        guard let pop = agentOpen[name]?.popover else { return false }
+        if let dialog = sheets.topDialog, dialog.props["id"] == pop.props["id"] { return closes(source, dialog, modal: true) && eligible(source) }
+        guard agentOpen[pop.id]?.popover === pop else { return false }
         return !isConfirmation(pop) && closes(source, pop, modal: false) && eligible(source)
     }
     /// D13: activation finished; now read the surviving control's live target.
@@ -359,16 +379,16 @@ package final class MenuHost {
             // HTML's dialog commands act only on a modal dialog, and its
             // popover commands only on a popover.
             if let modally, modally != (action == .close || action == .showModal) { return }
-            if action == .close, agentOpen[name] != nil { return }
+            if action == .close, agentOpen[pop.id] != nil { return }
             if action == .hide || action == .close || action == .toggle && open {
                 hideConfirmation(pop)
             } else if !open {
                 _ = openConfirmation(from: source, popover: pop, modal: action == .showModal, dispatchPress: false)
             }
         } else {
-            let open = agentOpen[name] != nil
-            if action == .hide || action == .toggle && open { drop(name) }
-            else if !open { agentShow(pop, named: name, from: source.id, invoked: true) }
+            let open = agentOpen[pop.id]?.popover === pop
+            if open, action == .hide || action == .toggle { drop(pop.id) }
+            else if !open, action != .hide { agentShow(pop, named: name, from: source.id, invoked: true) }
         }
     }
 
@@ -387,17 +407,18 @@ package final class MenuHost {
     }
 
     func action(_ command: String, _ args: [Any]) {
+        presenter?.noteSharedIDs(command, args)
         guard let presenter, let name = args.first as? String, let pop = popover(named: name), pop.props["popover"] != nil else {
             self.presenter?.session?.log("\(command) refused: no popover has that id"); return
         }
         if openModally(pop) == true { presenter.session?.log("\(command) ignored: \(name) is open as a modal dialog"); return }
         let sourceId = args.count > 1 ? args[1] as? String : nil
-        let source = sourceId.flatMap { id in presenter.views.values.first { $0.props["id"] == id } }
+        let source = sourceId.flatMap(presenter.element(named:))
         if sourceId != nil && source == nil { presenter.session?.log("\(command) refused: no source has that id"); return }
         if command == "hidePopover" || command == "togglePopover" && isOpen(pop) {
             discardPendingConfirmations { $0.matches(pop) }
             if let owner = confirmation, owner.popover === pop { finish(owner, chosen: nil) }
-            else { drop(name) }
+            else { drop(pop.id) }
             if barMenu?.popover === pop { barMenuClosed(dismissing: true) }
             #if os(iOS)
             for case let button as MenuButton in overlays.values where button.popover === pop { button.dismissMenu() }
@@ -409,9 +430,9 @@ package final class MenuHost {
             else { agentShow(pop, named: name, from: source?.id) }
         }
     }
-    /// A live popover by its id.
+    /// The popover or dialog an `id` names (`Presenter.element(named:)`).
     private func popover(named name: String) -> NodeView? {
-        presenter?.views.values.first { $0.props["id"] == name && ($0.props["popover"] != nil || isDialog($0)) }
+        presenter?.element(named: name).flatMap { $0.props["popover"] != nil || isDialog($0) ? $0 : nil }
     }
 
     /// Whether the button over `node` is highlighted: it holds the press look.
@@ -669,11 +690,11 @@ package final class MenuHost {
     func reset() {
         focus.reset(); resetConfirmation(); sheets.reset(); barMenuClosed(dismissing: true)
         for id in Array(overlays.keys) { dropOverlay(id) }
-        overlays.removeAll(); menuShapes.removeAll()
+        overlays.removeAll(); menuShapes.removeAll(); kept.notedShapes.removeAll()
         #if os(iOS)
         nativeMenus.values.forEach(Self.endNativeMenu); nativeMenus.removeAll(); touchedMenuInvokers.removeAllObjects(); context.reset()
         #endif
-        for name in Array(agentOpen.keys) { drop(name) }
+        for id in Array(agentOpen.keys) { drop(id) }
         laidOut.removeAll(); coverPending = false
         given.removeAll(); givenHeaders.removeAll(); presentedMenu.removeAll()
         invocationOwner = nil; presentationOwner = nil
@@ -786,8 +807,8 @@ package final class MenuHost {
         context.children(parent, wanted)
         #endif
         sheets.children(parent, wanted)
-        for (name, entry) in agentOpen where entry.parent === parent {
-            if let i = wanted.firstIndex(where: { $0 === entry.popover }) { entry.index = i } else { drop(name) }
+        for (id, entry) in agentOpen where entry.parent === parent {
+            if let i = wanted.firstIndex(where: { $0 === entry.popover }) { entry.index = i } else { drop(id) }
         }
     }
     /// Revisit only the hosts captured at opening, including after UIKit detaches one.
@@ -848,12 +869,18 @@ package final class MenuHost {
         if pop.bounds.size != at.size { pop.bounds.size = at.size }
         if pop.center != center { pop.center = center }
     }
-    /// Out of the top layer, hidden, back where it was; the popovers nested
-    /// in it first, as hiding a popover hides those above it in the stack.
-    func drop(_ name: String) {
-        guard let entry = agentOpen.removeValue(forKey: name) else { return }
+    /// Out of the top layer, hidden, back where it was; stack dependents and
+    /// nested popovers first, as hiding a popover hides those above it in its stack.
+    func drop(_ id: UInt32) {
+        guard agentOpen[id] != nil else { return }
+        dropDependents(of: id)
+        dropEntry(id)
+    }
+
+    func dropEntry(_ id: UInt32) {
+        guard let entry = agentOpen.removeValue(forKey: id) else { return }
         kept.syncOwed = true
-        for (nested, child) in agentOpen where child.ancestor == name { drop(nested) }
+        for (nested, child) in agentOpen where child.ancestor == id { drop(nested) }
         if let pop = entry.popover {
             presenter?.tellRegion(pop.id, nil, told: &entry.block)
             pop.endEditing(true)
@@ -884,35 +911,7 @@ package final class MenuHost {
         if context.isOpen(node) || overlays.values.contains(where: { ($0 as? MenuButton).map { $0.popover === node && $0.isMenuOpen } == true }) { return true }
         if nativeMenus.values.contains(where: { $0.popover === node && $0.isMenuOpen }) { return true }
         #endif
-        return node.props["id"].flatMap { agentOpen[$0] }?.popover === node
-    }
-
-    /// Production and agent touches share HTML's light-dismiss exclusions.
-    func lightDismiss(_ touched: UIView) {
-        barMenuClosed() // (UIKit's menu is outside the app's views, and a touch outside it dismisses it)
-        var kept = Set<String>()
-        var inside = agentOpen.first { _, entry in
-            entry.popover.map { touched === $0 || touched.isDescendant(of: $0) } ?? false
-        }?.key
-        while let name = inside, !kept.contains(name) { kept.insert(name); inside = agentOpen[name]?.ancestor }
-        let inBar = sequence(first: touched, next: { $0.superview }).contains { $0 is UINavigationBar }
-        // Its DOM ancestors: out of a dialog's sheet or a lifted popover to the authored parent.
-        var touchedNodes: [NodeView] = [], at: UIView? = touched
-        while let view = at {
-            if let node = view as? NodeView { touchedNodes.append(node) }
-            at = presenter?.listenerParent(of: view) ?? view.superview
-        }
-        for (name, entry) in agentOpen.sorted(by: { $0.value.order > $1.value.order }) {
-            guard agentOpen[name] != nil, entry.popover?.props["popover"] != "manual", !kept.contains(name) else { continue }
-            // A touch on an eligible button that invokes it now is not outside
-            // it (HTML's light dismiss); the button that opened it may since
-            // name something else.
-            if let pop = entry.popover, touchedNodes.contains(where: { (eligible($0) || eligible($0, inBar: true)) && presenter?.invocation(of: $0)?.target === pop }) { continue }
-            // A touch on the bar item that opened it is not outside it: the item's own tap toggles it (`openFromBar`).
-            if inBar, let id = entry.source, let source = presenter?.views[id], case .success(let (bar, item))? = presenter?.navigation.barItem(source),
-               item.contains(touched.convert(CGPoint(x: touched.bounds.midX, y: touched.bounds.midY), to: bar)) { continue }
-            drop(name)
-        }
+        return agentOpen[node.id]?.popover === node
     }
 
     /// Dismiss before resolving the tap, unless it is on the open alert; its accepted press owns invocation.
@@ -926,9 +925,9 @@ package final class MenuHost {
             guard let self, let presenter, let node, node.incarnation == token, presenter.views[node.id] === node, self.eligible(node),
                   let invocation = presenter.invocation(of: node), !self.isConfirmation(invocation.target),
                   let name = invocation.target.props["id"] else { return }
-            let open = self.agentOpen[name] != nil
+            let open = self.agentOpen[invocation.target.id] != nil
             switch invocation.action {
-            case .hide where open, .toggle where open: self.drop(name)
+            case .hide where open, .toggle where open: self.drop(invocation.target.id)
             case .show where !open, .toggle where !open: self.agentShow(invocation.target, named: name, from: node.id)
             default: break
             }
@@ -940,43 +939,36 @@ package final class MenuHost {
         #if os(iOS)
         for case let b as MenuButton in overlays.values where b.popover === pop { b.markTouched() }
         #endif
-        guard agentOpen[name] == nil, !agentOpen.values.contains(where: { $0.popover === pop }) else { return }
+        guard agentOpen[pop.id] == nil else { return }
         layOut(pop)
         guard let presenter, popRef.wrappedValue === pop, live(pop),
-              pop.props["id"] == name, pop.props["popover"] != nil,
-              agentOpen[name] == nil, !agentOpen.values.contains(where: { $0.popover === pop }) else { return }
+              pop.props["id"] == name, let kind = pop.popoverKind, agentOpen[pop.id] == nil else { return }
         // A row of an open menu opens a popover that is no menu as the menu's own invoker would (LLP 1021's menu rule).
+        // For `source=` (`!invoked`), the rule stops at hints so a hint shown from a menu row keeps that menu as ancestor.
+        let besideMenu = pop.props["accessibilityRole"] != "menu" && (invoked || kind != .hint)
         let holder = { (id: UInt32?) in self.agentOpen.values.first { m in
             guard m.substitutesMenu, let menu = m.popover else { return false }
             return id.flatMap { presenter.views[$0] }.map { $0.isDescendant(of: menu) } == true } }
         var source = row, seen = Set<ObjectIdentifier>() // past any submenu, to what opened the outermost menu
-        while pop.props["accessibilityRole"] != "menu", let m = holder(source), seen.insert(ObjectIdentifier(m)).inserted { source = m.source }
+        while besideMenu, let m = holder(source), seen.insert(ObjectIdentifier(m)).inserted { source = m.source }
         // Nested in the latest open popover holding its opener or itself.
         let opener = source.flatMap { presenter.views[$0] }
         #if os(iOS)
-        let substitutesMenu = context ? pop.props["accessibilityRole"] == "menu" || pop.menuShaped
+        let substitutesMenu = context ? pop.platformMayDismiss && (pop.props["accessibilityRole"] == "menu" || pop.menuShaped)
             : invoked && opener.map { platformMenu(pop, from: $0) } == true
         #else
-        let substitutesMenu = pop.props["accessibilityRole"] == "menu"
+        let substitutesMenu = pop.platformMayDismiss && pop.props["accessibilityRole"] == "menu"
         #endif
-        let ancestor = agentOpen.filter { _, open in
+        let enclosing = agentOpen.filter { _, open in
             guard let outer = open.popover, outer !== pop else { return false }
             return opener.map { $0.isDescendant(of: outer) } == true || pop.isDescendant(of: outer)
         }.max { $0.value.order < $1.value.order }?.key
-        if pop.props["popover"] != "manual" {
-            var keep = Set<String>(), current = ancestor
-            while let name = current, keep.insert(name).inserted { current = agentOpen[name]?.ancestor }
-            for (other, entry) in agentOpen where entry.popover?.props["popover"] != "manual" && !keep.contains(other) { drop(other) }
-            barMenuClosed(dismissing: true)
-        }
-        guard popRef.wrappedValue === pop, live(pop),
-              pop.props["id"] == name, pop.props["popover"] != nil,
-              agentOpen[name] == nil, !agentOpen.values.contains(where: { $0.popover === pop }) else { return }
-        let liveAncestor = ancestor.flatMap { agentOpen[$0] != nil ? $0 : nil }
+        guard let settled = prepareShow(pop, kind: kind, source: opener, name: name) else { return }
+        let liveAncestor = (settled.ancestor ?? enclosing).flatMap { agentOpen[$0] != nil ? $0 : nil }
         opened += 1
-        let entry = Lifted(source: source, popover: pop, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
+        let entry = Lifted(source: source, popover: pop, name: name, kind: kind, stack: settled.stack, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
         entry.layer.rehost = { [weak self] in self?.rehostPopovers() }
-        agentOpen[name] = entry
+        agentOpen[pop.id] = entry
         presenter.popoverEvents.changed(pop, open: true)
         lift(entry)
         presenter.controls.syncShown()
@@ -995,11 +987,11 @@ package final class MenuHost {
         } else { props = node.props }
         guard let name = props["contextPopover"] else { return false }
         // `agentShow` nests in open popovers holding `node` and closes other auto popovers; manual ones stay.
-        guard let pop = presenter.carrying("popover").first(where: { $0.props["id"] == name && !isConfirmation($0) }) else {
+        guard let pop = presenter.element(named: name), pop.props["popover"] != nil, !isConfirmation(pop) else {
             presenter.session?.log("context menu \(name) refused: no popover has that id")
             return false
         }
-        guard !isOpen(pop), agentOpen[name] == nil else { return false }
+        guard !isOpen(pop), agentOpen[pop.id] == nil else { return false }
         agentShow(pop, named: name, from: node.id, context: true)
         return true
     }
@@ -1028,7 +1020,7 @@ package final class MenuHost {
         guard ExactEnv.agentMode, !ExactEnv.agentPaints, let presenter else { return nil }
         // The innermost popover holding it: a submenu's rows are its own.
         let holding = presenter.carrying("popover").filter { pop in
-            node.isDescendant(of: pop) && !isConfirmation(pop) && pop.props["id"].map { agentOpen[$0] == nil } != false
+            node.isDescendant(of: pop) && !isConfirmation(pop) && agentOpen[pop.id] == nil
         }
         guard let pop = holding.first(where: { inner in !holding.contains { $0 !== inner && $0.isDescendant(of: inner) } }) else { return nil }
         var at: UIView = node
@@ -1149,9 +1141,7 @@ package final class MenuHost {
             }
             return false
         }
-        guard let name = target(of: node), let pop = presenter?.views.values.first(where: {
-            $0.props["id"] == name && isConfirmation($0) && ($0.props["popover"] != nil || isDialog($0))
-        }) else { return nil }
+        guard let pop = presenter?.invocation(of: node)?.target, isConfirmation(pop), pop.props["popover"] != nil || isDialog(pop) else { return nil }
         // The close button of a dialog in its sheet takes the ordinary tap.
         if sheets.owns(pop), !opens(node, pop) { return nil }
         // A bar item's button, hidden in the page while the bar shows it: pressed as its item is (`activateChrome`).
@@ -1174,8 +1164,10 @@ package final class MenuHost {
     /// menu's item asks before it deletes): a confirmation as its alert, any
     /// other `dialog` as a sheet (LLP 1115.000 D11.5). A menu that is still
     /// leaving holds UIKit's presentation; this waits out up to two seconds.
-    func showModal(_ name: String, attempt: Int = 0) {
-        guard let pop = popover(named: name) else {
+    func showModal(_ name: String) { showModal(name, popover(named: name), attempt: 0) }
+    /// A retry shows the dialog the action named, not one that has since come first in the tree.
+    private func showModal(_ name: String, _ pop: NodeView?, attempt: Int) {
+        guard let pop else {
             presenter?.session?.log("showModal \(name) refused: no dialog or popover has that id"); return
         }
         guard isConfirmation(pop) else {
@@ -1184,7 +1176,15 @@ package final class MenuHost {
         if openModally(pop) != nil || sheets.owns(pop) { presenter?.session?.log("showModal \(name) ignored: dialog is already open"); return }
         if confirmation == nil, showable(pop), let controller = controller(for: pop), busy(controller), attempt < 20 {
             waitingShows += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.waitingShows -= 1; self?.showModal(name, attempt: attempt + 1) }
+            let popRef = NodeRef(wrappedValue: pop)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self else { return }
+                waitingShows -= 1
+                guard let pop = popRef.wrappedValue, live(pop) else {
+                    presenter?.session?.log("showModal \(name) ignored: its dialog left"); return
+                }
+                showModal(name, pop, attempt: attempt + 1)
+            }
             return
         }
         if !openConfirmation(from: nil, popover: pop, modal: true), openModally(pop) == nil, !sheets.owns(pop) {
@@ -1211,10 +1211,6 @@ package final class MenuHost {
     /// The agent's `back` (LLP 1116.006 D4): the open confirmation's cancel,
     /// as a keyboard's Escape or a tap outside it chooses it. nil with none
     /// open; false while it is still moving.
-    func dismissPopover() -> Bool {
-        guard let (name, _) = agentOpen.filter({ $0.value.popover?.props["popover"] != "manual" }).max(by: { $0.value.order < $1.value.order }) else { return false }
-        drop(name); return true
-    }
     func agentCancel() -> Bool? {
         if dismissPopover() { return true }
         guard let owner = confirmation else { return nil }
@@ -1363,6 +1359,9 @@ package final class MenuHost {
         // A disabled choice shows dimmed; a prompt without a cancel still needs one enabled action.
         guard (prompts(pop) && !cancels.isEmpty) || Self.choosable(actions, { eligible($0, inertBoundary: boundary) }) else { return refuse("every action is disabled") }
         guard let controller = controller(for: source ?? pop), !busy(controller) else { return false }
+        if !modal, let kind = pop.popoverKind, kind != .manual {
+            guard prepareShow(pop, kind: kind, source: source, name: pop.props["id"]) != nil else { return false }
+        }
         let presented = actions.map { Confirmation.Presented($0, title: title(of: $0), enabled: eligible($0, inertBoundary: boundary)) }
         let texts = children.filter { $0.kind == "text" }.map(title(of:)).filter { !$0.isEmpty }
         let fields = children.filter(\.isPromptField)

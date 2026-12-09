@@ -169,7 +169,24 @@ final class AccessibilityTests: XCTestCase {
 
         XCTAssertEqual(button.accessibilityRole(), .button)
         XCTAssertEqual(button.accessibilityLabel(), "Legacy features 3 rows")
-        XCTAssertFalse(button.isAccessibilityExpanded())
+        XCTAssertTrue(button.accessibilityAttributeNames().contains(.expanded))
+        XCTAssertEqual(button.accessibilityAttributeValue(.expanded) as? Bool, false)
+        // false -> none removes AXExpanded instead of leaving a collapsed override.
+        button.applyProps(set: [:], clear: ["accessibilityExpanded"])
+        XCTAssertFalse(button.accessibilityAttributeNames().contains(.expanded))
+        XCTAssertNil(button.accessibilityAttributeValue(.expanded))
+        button.applyProps(set: ["accessibilityExpanded": "true"], clear: [])
+        XCTAssertTrue(button.accessibilityAttributeNames().contains(.expanded))
+        XCTAssertEqual(button.accessibilityAttributeValue(.expanded) as? Bool, true)
+        // true -> none removes AXExpanded instead of installing a collapsed override.
+        button.applyProps(set: [:], clear: ["accessibilityExpanded"])
+        XCTAssertFalse(button.accessibilityAttributeNames().contains(.expanded))
+        XCTAssertNil(button.accessibilityAttributeValue(.expanded))
+        XCTAssertEqual(
+            class_getMethodImplementation(NodeView.self, #selector(NSView.isAccessibilityExpanded)),
+            class_getMethodImplementation(NSView.self, #selector(NSView.isAccessibilityExpanded)),
+            "NodeView must not override isAccessibilityExpanded for every view"
+        )
         XCTAssertTrue(button.accessibilityPerformPress())
         let children = button.accessibilityChildren() ?? []
         XCTAssertEqual(children.count, 1, "the heading, not the button's text or images")
@@ -181,6 +198,101 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertNil(other.accessibilityChildren(), "a button of text and an image is a leaf")
         heading.applyProps(set: ["accessibilityElementsHidden": "true"], clear: [])
         XCTAssertNil(button.accessibilityChildren(), "an aria-hidden heading is no child")
+        withExtendedLifetime(w) {}
+    }
+    func testCustomButtonExpandedChangesNotifyObservers() throws {
+        var posted: [(element: NSObject?, notification: NSAccessibility.Notification, exported: Bool, value: Bool?)] = []
+        let originalPost = NodeView.postAccessibility
+        NodeView.postAccessibility = { element, notification in
+            let object = element as? NSObject
+            posted.append((object, notification,
+                           object?.accessibilityAttributeNames().contains(.expanded) == true,
+                           object?.accessibilityAttributeValue(.expanded) as? Bool))
+        }
+        defer { NodeView.postAccessibility = originalPost }
+
+        _ = NSApplication.shared
+        let p = Presenter()
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        w.contentView = p.viewport
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+            ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityRole": "button", "accessibilityExpanded": "false"], "handlers": ["press"]],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 120.0, "h": 30.0],
+            ["op": "create", "id": 3, "kind": "view", "props": ["accessibilityRole": "button"], "handlers": ["press"]],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 40.0, "w": 120.0, "h": 30.0],
+            ["op": "create", "id": 4, "kind": "button", "props": ["accessibilityExpanded": "false"], "handlers": ["press"]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 80.0, "w": 120.0, "h": 30.0],
+            ["op": "children", "id": 1, "ids": [2, 3, 4]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let mounted = try XCTUnwrap(p.views[2])
+        let absent = try XCTUnwrap(p.views[3])
+        let button = try XCTUnwrap(p.views[4])
+
+        func check(_ node: NodeView, _ want: Bool?, _ why: String) {
+            XCTAssertEqual(node.accessibilityRole(), .button, why)
+            XCTAssertEqual(node.lastAccessibilityWrite.expanded, want, why)
+            XCTAssertEqual(node.accessibilityAttributeNames().contains(.expanded), want != nil, why)
+            XCTAssertEqual(node.accessibilityAttributeValue(.expanded) as? Bool, want, why)
+        }
+        func checkPosted(_ target: NodeView, _ want: Bool?, _ why: String) {
+            XCTAssertEqual(posted.count, 1, why)
+            if let note = posted.first {
+                XCTAssertTrue(note.element === target, why)
+                XCTAssertEqual(note.notification, .valueChanged, why)
+                XCTAssertEqual(note.exported, want != nil, why)
+                XCTAssertEqual(note.value, want, why)
+            }
+            posted.removeAll()
+        }
+
+        check(mounted, false, "role=button mounted with some(false)")
+        check(absent, nil, "role=button mounted with none")
+        check(button, false, "custom button mounted with some(false)")
+        XCTAssertTrue(posted.isEmpty, "initial mount posts no expanded change")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "true"]]]))
+        check(mounted, true, "role=button some(false) -> some(true)")
+        checkPosted(mounted, true, "role=button some(false) -> some(true) notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "true"]]]))
+        XCTAssertTrue(posted.isEmpty, "repeating the same expanded value posts nothing")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["testId": "disclosure"]]]))
+        XCTAssertTrue(posted.isEmpty, "an unrelated prop change posts no expanded change")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "false"]]]))
+        check(mounted, false, "role=button some(true) -> some(false)")
+        checkPosted(mounted, false, "role=button some(true) -> some(false) notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "clear": ["accessibilityExpanded"]]]))
+        check(mounted, nil, "role=button some(false) -> none removes AXExpanded")
+        checkPosted(mounted, nil, "role=button some(false) -> none notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "clear": ["accessibilityExpanded"]]]))
+        XCTAssertTrue(posted.isEmpty, "clearing an already absent expanded value posts nothing")
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityExpanded": "false"]]]))
+        check(absent, false, "role=button none -> some(false)")
+        checkPosted(absent, false, "role=button none -> some(false) notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityExpanded": "true"]]]))
+        check(absent, true, "role=button some(false) -> some(true) after mount")
+        checkPosted(absent, true, "role=button some(false) -> some(true) after mount notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 3, "clear": ["accessibilityExpanded"]]]))
+        check(absent, nil, "role=button some(true) -> none removes AXExpanded")
+        checkPosted(absent, nil, "role=button some(true) -> none notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityExpanded": "true"]]]))
+        check(button, true, "custom button some(false) -> some(true)")
+        checkPosted(button, true, "custom button some(false) -> some(true) notifies observers")
+
+        p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
+        check(button, nil, "custom button some(true) -> none removes AXExpanded")
+        checkPosted(button, nil, "custom button some(true) -> none notifies observers")
         withExtendedLifetime(w) {}
     }
     /// Plain text takes the focus for selection but is never a Tab stop, as
@@ -861,6 +973,54 @@ final class AccessibilityTests: XCTestCase {
         waitFor("both link presses") { links.opened.count == 2 }
         XCTAssertEqual(links.opened, ["https://example.com/docs", "https://example.com/help"])
         withExtendedLifetime(window) {}
+    }
+
+    func testMixedCheckedRoleDescriptionAndReadOnlyRangeOnMac() {
+        let (p, w, _, _) = fixture()
+        let cb = NodeView(id: 70, kind: "button", presenter: p)
+        let sw = NodeView(id: 71, kind: "button", presenter: p)
+        let slider = NodeView(id: 72, kind: "view", presenter: p)
+        let section = NodeView(id: 73, kind: "view", presenter: p)
+        let field = NodeView(id: 74, kind: "input", presenter: p)
+        for v in [cb, sw, slider, section, field] {
+            v.frame = NSRect(x: 0, y: 0, width: 120, height: 32)
+            p.root.addSubview(v); p.views[v.id] = v
+        }
+        cb.applyProps(set: ["accessibilityRole": "checkbox", "accessibilityChecked": "mixed", "accessibilityLabel": "All"], clear: [])
+        XCTAssertEqual(cb.accessibilityRole(), .checkBox)
+        XCTAssertEqual(cb.accessibilityValue() as? Int, 2)
+        XCTAssertEqual(cb.menuItemState, .mixed)
+        cb.applyProps(set: ["accessibilityRole": "menuitemcheckbox", "accessibilityChecked": "mixed"], clear: [])
+        XCTAssertEqual(cb.ariaAttribute("AXMenuItemMarkChar") as? String, "-")
+        cb.applyProps(set: ["accessibilityRole": "checkbox", "accessibilityChecked": "true"], clear: [])
+        XCTAssertEqual(cb.accessibilityValue() as? Int, 1)
+        XCTAssertEqual(cb.menuItemState, .on)
+
+        sw.applyProps(set: ["accessibilityRole": "switch", "accessibilityChecked": "mixed", "accessibilityLabel": "Wifi"], clear: [])
+        XCTAssertEqual(sw.accessibilityValue() as? Int, 0, "switch never exposes mixed")
+        XCTAssertEqual(sw.menuItemState, .off)
+
+        slider.applyProps(set: ["accessibilityRole": "slider", "accessibilityValueNow": "50", "accessibilityValueMin": "0", "accessibilityValueMax": "100"], clear: [])
+        XCTAssertTrue(slider.isAccessibilitySelectorAllowed(#selector(NodeView.accessibilityPerformIncrement)))
+        slider.applyProps(set: ["accessibilityReadOnly": "true"], clear: [])
+        XCTAssertFalse(slider.isAccessibilitySelectorAllowed(#selector(NodeView.accessibilityPerformIncrement)))
+        slider.applyProps(set: [:], clear: ["accessibilityReadOnly"])
+        XCTAssertTrue(slider.isAccessibilitySelectorAllowed(#selector(NodeView.accessibilityPerformIncrement)))
+
+        section.applyProps(set: ["semanticTag": "section", "accessibilityLabel": "Intro", "accessibilityRoleDescription": "slide"], clear: [])
+        XCTAssertTrue(section.isAccessibilityElement())
+        XCTAssertEqual(section.accessibilityRoleDescription(), "slide")
+        section.applyProps(set: ["accessibilityRoleDescription": "   "], clear: [])
+        XCTAssertEqual(section.accessibilityRoleDescription(), "region")
+
+        field.applyProps(set: ["accessibilityRoleDescription": "search box", "accessibilityLabel": "Query"], clear: [])
+        p.syncAccessibility()
+        XCTAssertEqual(field.field?.accessibilityRoleDescription(), "search box")
+        XCTAssertEqual(field.field?.cell?.accessibilityAttributeValue(.roleDescription) as? String, "search box")
+        field.applyProps(set: [:], clear: ["accessibilityRoleDescription"])
+        p.syncAccessibility()
+        XCTAssertNotEqual(field.field?.accessibilityRoleDescription(), "search box")
+        withExtendedLifetime(w) {}
     }
 
     /// Runs the main run loop until `done` holds, for at most `timeout` seconds.

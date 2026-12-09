@@ -1,6 +1,5 @@
-// NavigationBarItemsIOSTests: a pressable header button whose face is a 42 pt box in a 44 pt glass
-// capsule with a 1 pt inset, as push-bot's Chat profile button writes it; and a route with a plain
-// item beside it.
+// NavigationBarItemsIOSTests: a pressable header button whose circular avatar is a 42 pt box in a
+// 44 pt glass capsule with a 1 pt inset; and a route with a plain item beside it.
 component BarAuthoredFace
   action noop
     let _ = 0

@@ -182,6 +182,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadAnimationRange { .. } => "expected normal, or one or two distinct ends, each normal, a length or percentage, or a range name (cover, contain, entry, exit, entry-crossing, exit-crossing) with an optional length or percentage (`0px 300px`, `entry 20% cover 50%`)".into(),
         StyleValueError::BadPositionTryFallbacks { .. } => "expected none, or comma-separated attempts, each one to three of flip-block, flip-inline and flip-start, applied in order; flip-x, flip-y and named rules are not implemented".into(),
         StyleValueError::BadAnchorInset { .. } => "anchor() must be written directly as a literal inset on the element".into(),
+        StyleValueError::PlatformColorMix { .. } => exact_kernel::style::color_mix::PLATFORM_OPERAND.into(),
         StyleValueError::BadTimelineScope { .. } => "expected none, all, or `--name`s separated by commas".into(),
         StyleValueError::BadSafeAreaProperties { .. } => "expected `--name: <length>` declarations: a length in px, rem, a percentage, a viewport unit, env(), var(), or calc(), min(), max() or clamp() of these, a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) not yet; a name is `--` and an identifier that does not start `--exact-`".into(),
         StyleValueError::BadTimelineName { .. } => "expected none or one `--name`".into(),
@@ -550,6 +551,7 @@ fn style_value(
             {
                 return refused_keyword(*row, &a.name, v.trim(), span);
             }
+            crate::states::refuse_bare_outline(a, rows, v, span)?;
             if rows.contains(&StyleId::PositionArea)
                 && exact_kernel::PositionArea::from_css(v).is_none()
             {
@@ -976,13 +978,11 @@ fn computed_string_arm<'a>(
     )
 }
 
-/// HTML's enumerated attributes whose IDL attributes are bools, as the words
-/// a bool is written: `spellcheck`'s `true`/`false`, `autocorrect`'s
-/// `on`/`off`.
 /// An ARIA state whose value is a word: the words it takes. When the first
 /// two are `true` and `false` it also takes a bool, written as one of them.
 pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
     Some(match prop {
+        PropId::AccessibilityChecked => ("aria-checked", &["true", "false", "mixed"]),
         PropId::AccessibilityPressed => ("aria-pressed", &["true", "false", "mixed"]),
         PropId::AccessibilityInvalid => ("aria-invalid", &["true", "false", "grammar", "spelling"]),
         PropId::AccessibilityHasPopup => (
@@ -1066,6 +1066,11 @@ pub(crate) fn check_prop_value(
     }
     if prop == PropId::Popover
         && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))
+    {
+        return Ok(());
+    }
+    if prop.admits_option_bool()
+        && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::Bool | Ty::Unknown))
     {
         return Ok(());
     }
@@ -1201,7 +1206,7 @@ pub(crate) fn check_prop_value(
         PropId::NavigationFullSizeContent => Some((&["true", "false"], "`navigationFullSizeContent` takes \"true\" (content runs under platform chrome: macOS popover arrow, macOS window title bar/toolbar, or Android full-height modal sheet status bar) or \"false\"")),
         PropId::NavigationPopoverOverlapsSource => Some((&["true", "false"], "`navigationPopoverOverlapsSource` takes \"true\" (the popover may cover its anchor where it cannot fit beside it) or \"false\" (the default: it keeps beside its anchor)")),
         PropId::NavigationPopoverAdaptation => Some((&["sheet", "none"], "`navigationPopoverAdaptation` takes \"sheet\" (the default: in a compact-width window, as an iPhone's in portrait, the popover is a sheet, as the platform adapts it) or \"none\" (a popover there too)")),
-        PropId::NavigationSizing => Some((&["page", "form", "automatic"], "`navigationSizing` takes \"automatic\" (the default: the platform's sheet, a form sheet on iPadOS 18 and later and a page sheet before), \"page\" (a page sheet, the window's full width on an iPad) or \"form\" (a form sheet, centred at a standard size in a regular-width window)")),
+        PropId::NavigationSizing => Some((&["page", "form", "automatic", "fitted"], "`navigationSizing` takes \"automatic\" (the default: the platform's sheet, a form sheet on iPadOS 18 and later and a page sheet before), \"page\" (a page sheet, the window's full width on an iPad), \"form\" (a form sheet, centred at a standard size in a regular-width window) or \"fitted\" (fits the sheet's height to its content and refuses explicit detents)")),
         // @ref LLP 1115.000 D5.5 — the ways the navigation root offers now.
         PropId::NavigationHistory => Some((&["back forward", "back", "forward", "none"], "`navigationHistory` takes \"back forward\" (the default: Back and Forward, wherever the router has somewhere to go), \"back\", \"forward\" or \"none\", the ways through history the navigation root offers now")),
         // @ref LLP 1115.000 D7.3 — Return presses a focused pressable under the node, as Chromium's Enter does.
@@ -1247,7 +1252,7 @@ pub(crate) fn check_prop_value(
     if prop == PropId::ImageSource {
         symbols::check(value, span)?;
     }
-    if want == tags::PropTy::Int && prop.aria_set_number().is_none() {
+    if want == tags::PropTy::Int && prop.aria_number().is_none() {
         if let Some(number) = numeric_literal(value) {
             if !whole_i64(number) {
                 return err(
@@ -1265,12 +1270,9 @@ pub(crate) fn check_prop_value(
         let takes_bool = aria_takes_bool(words);
         let omitted = |s: &str| s.is_empty() && prop != PropId::AccessibilityInvalid;
         if matches!(value, Expr::Str(s, _) if !omitted(s) && !words.contains(&s.as_str())) {
-            let (last, rest) = words.split_last().unwrap();
-            let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-            let bool = if takes_bool { "a bool or " } else { "" };
             return err(
                 "lower-attr-value",
-                format!("`{attr}` takes {bool}{} or \"{last}\"", rest.join(", ")),
+                vocab::aria_word_refusal(attr, prop, words, takes_bool),
                 span,
             );
         }
@@ -1301,15 +1303,13 @@ pub(crate) fn check_prop_value(
             format!(
                 "`{}` takes {}; this expression is `{}`{}",
                 name,
-                match want {
-                    tags::PropTy::Str => "a string",
-                    tags::PropTy::Bool => "a bool",
-                    tags::PropTy::Int => "a whole number",
-                    tags::PropTy::Float => "a number",
-                },
+                vocab::prop_expected_type(prop),
                 ty,
                 // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
+                if want == tags::PropTy::Str
+                    && !prop.admits_option_bool()
+                    && matches!(ty, Ty::Number | Ty::Bool)
+                {
                     ": interpolate it in a template, `${…}`, or write `x.toString()`"
                 } else {
                     ""
@@ -1419,7 +1419,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
                     if factors.len() == 3 && factors[2] == 0.0 && basis.is_none() {
                         factors.pop();
                         factor_positions.pop();
-                        basis = Some("0px");
+                        basis = Some("0");
                     }
                     if factors.len() > 2
                         || (factors.is_empty() && basis.is_none())

@@ -55,13 +55,13 @@ import { webCompilesRust } from './app-shells.mjs';
 import { grantAdvice } from './grant-advice.mjs';
 import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, physicalPath, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
-import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
+import { addOutside, installIn, oneModulePerCall, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
 export { grantAdvice, grantLines } from './grant-advice.mjs';
 const { cargoEnvironment, appleExecutableName, HERMES_INSTALLER, hermesBundle, hermesTarget, pathFrom, readManifest, resolveApp, WEB_TOOLCHAIN, webToolchainEnv } = await import('./app.mjs');
 const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRATES, wireSnapback } = await import('../game/new.mjs');
 const { contractBuildInput, gameDefaults, prepareContractGame, sdkFetch } = await import('../game/app/shells.mjs');
-const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeRefusal } = await import('../host/apple/devices.mjs');
+const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeFirstLaunch, xcodeRefusal } = await import('../host/apple/devices.mjs');
 const { appleArtifacts, assertAppleIdentity } = await import('../host/apple/build.mjs');
 const { builtAppMatches, jsTargetBuild } = await import('../host/web/serve.mjs');
 const { signRelease } = await import('../host/apple/assets.mjs');
@@ -537,7 +537,7 @@ export function sdkReport(env = process.env, { only = null, device = false, tv =
     const built = inXcode('xcodebuild', ['-version']), version = built.status === 0 ? built.stdout.trim().split('\n')[0] : '';
     const need = HOST_SDKS[platform], refused = !version
       ? (built.stderr?.trim() || built.stdout?.trim() || built.error?.message || null)
-      : swift ? xcodeRefusal(sdkName, inXcode, developer) : null;
+      : xcodeFirstLaunch(inXcode) ?? (swift ? xcodeRefusal(sdkName, inXcode, developer) : null);
     rows.push(row('Xcode', version ? `${version} (${developer})` : developer, swift ? `${platform} SDK ${need}+, Swift ${HOST_SWIFT}+` : 'Xcode.app', !!version && !refused,
       refused ?? `install Xcode${swift ? ` ${need} or later` : ''}, then sudo xcode-select -s /path/to/Xcode.app (or set DEVELOPER_DIR to its Contents/Developer)`, 'macOS and iOS'));
   }
@@ -895,7 +895,7 @@ export const standardModules = (root = ROOT) => readdirSync(resolve(root, 'packa
  *  this checkout, as an app consumes exact2 by path, so the module never differs from the SDK it compiles against. */
 export function add(args, say = console.log) {
   const [module, name] = args.filter(a => !a.startsWith('--')), short = String(module ?? '').replace(/^@exact\//, '');
-  const standard = standardModules();
+  const standard = standardModules(); oneModulePerCall(args, standard, ROOT, !!process.env.EXACT_APP_DIR);
   if (!standard.includes(short) && !outsideSpecifier(module)) throw new Error(`add: ${module ? `no standard module ${module}` : 'name a module'}; exact2's are ${standard.join(', ')} (bun exact.mjs add geolocation), and another package is a directory or a registry name with its scope or version (bun exact.mjs add ../maplibre-exact)`);
   if (!name && !process.env.EXACT_APP_DIR) throw new Error('add: name the app (bun scripts/exact.mjs add geolocation <app>), or run bun exact.mjs add in it');
   const app = resolveApp(name), at = resolve(app.dir, 'package.json'), manifest = readJsonFile(at);
@@ -1137,7 +1137,7 @@ pub type ExactHatches = AppHatches;
       const shells = ['linux', 'windows'].map(kind => resolve(dir, '.exact/shells', kind, 'build.rs')).filter(existsSync);
       if (!existsSync(resolve(dir, 'linux'))) for (const file of shells) writeFileSync(file, readFileSync(file));
       else if (/\brust_hatch(es|_entry)\b/.test(text)) writeFileSync(build, text);
-      else todo.push(`${build}: include the hatches in the app's Linux crate, as apps/native-fixture/linux/build.rs does\n    contract::native::rust_hatch_entry(&app_dir, &manifest, &target) gives the entry's text and the run call its main makes`);
+      else todo.push(`${build}: include the hatches in the app's Linux crate, as apps/native-fixture/linux/build.rs does\n    contract::native::rust_hatch_entry(&app_dir, &manifest, &target, host, &compat.inputs) gives the entry's text and the run call its main makes`);
     }
     if (scope === 'element') {
       mark(main, '// exact:functions', `/// The \`${word}\` hatch: built (\`element.is_new()\`) and changed (a \`data-*\` word or the box's size moved).
@@ -1278,7 +1278,7 @@ const TOPICS = {
   svg: 'Recipe: theme: colours, light and dark, icons',
   'safe area': 'Declarations',
   // A module's `func call`; the tools recipe's title says "calls" of tool lines, which `docs tool` finds.
-  call: 'Answer a native call in Swift or Kotlin',
+  call: 'Recipe: answer a native call in Swift or Kotlin',
   // Said densely in passing elsewhere: the declared sources' bullets, a native module's `later(…)`.
   optimistic: 'Optimistic writes: the overlay', later: 'Rust data sources',
   font: 'Recipe: app.json, assets and modules', image: 'Recipe: app.json, assets and modules',

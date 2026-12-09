@@ -737,6 +737,7 @@ fn a_walk_presses_the_keys_its_key_handlers_hold() {
         path: None,
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -1108,4 +1109,190 @@ test "record"
     assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
     assert!(matches!(s.items.first(), Some(script::Item::Observe(_))));
     crate::expectations(&s).unwrap();
+}
+
+#[test]
+fn indexed_state_and_cached_snapshot_preserve_persisted_derives_and_commands() {
+    let source = r#"shape Info
+  label: string
+
+component App
+  state n = 0 persist
+  state on = true
+  derive doubled = n * 2
+  resource info = readInfo() as shape Info
+  action bump
+    n = n + 1
+    focus("target")
+  view
+    column
+      Child(size="sm", shown=on)
+      Child(size="md", shown=not on)
+      button "Bump" press=bump testId="bump"
+      text `${doubled} ${info.label}` testId="target"
+
+component Child
+  props
+    size: enum<"sm", "md">
+    shown: bool
+  view
+    column
+      text size opacity=(shown ? 1 : 0.5)
+      text (size == "sm" ? "small" : "big")
+"#;
+    let case = script::Case {
+        name: "indexed-state".into(),
+        seed: Some(7),
+        source: source.into(),
+        events: vec![
+            script::Event::Tap("bump".into()),
+            script::Event::Tap("target".into()),
+        ],
+        path: None,
+        stored: false,
+        prerendered: false,
+        web_host: false,
+        launch: Default::default(),
+        answers: Vec::new(),
+    };
+    let plan = compile(&case).unwrap();
+    assert!(
+        plan.derives.iter().any(|d| d.unsettled),
+        "expected an unsettled shared-argument derive in plan"
+    );
+    let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &case), &case.events);
+    let steps = crate::chunks(&lines);
+    assert_eq!(steps.len(), 3, "{lines:?}");
+    fn field<'a>(step: &'a [String], prefix: &str) -> &'a str {
+        step.iter()
+            .find_map(|l| l.strip_prefix(prefix))
+            .unwrap_or_else(|| panic!("missing `{prefix}` in {step:?}"))
+    }
+    let mut slots = Vec::new();
+    let mut stores = Vec::new();
+    let mut doubled = Vec::new();
+    for step in &steps {
+        let n = field(step, "slot n ");
+        let store = field(step, "store n ");
+        let d = field(step, "derive doubled ");
+        let info = field(step, "resource info ");
+        assert_ne!(info, "-", "resource must be populated: {step:?}");
+        assert!(
+            !step.iter().any(|l| l.starts_with("derive @argument:")),
+            "unsettled derives must stay omitted: {step:?}"
+        );
+        slots.push(n);
+        stores.push(store);
+        doubled.push(d);
+    }
+    assert_eq!(slots[0], "n0000000000000000", "{steps:?}");
+    assert_eq!(
+        stores[0], "-",
+        "unwritten persisted slot rests at boot: {steps:?}"
+    );
+    assert_eq!(doubled[0], "n0000000000000000", "{steps:?}");
+    assert_eq!(
+        slots[1], "n3ff0000000000000",
+        "bump must advance slot n: {steps:?}"
+    );
+    assert_eq!(
+        stores[1], slots[1],
+        "persisted slot must decode after bump: {steps:?}"
+    );
+    assert_eq!(
+        doubled[1], "n4000000000000000",
+        "bump must advance derive doubled: {steps:?}"
+    );
+    assert_eq!(slots[2], slots[1], "{steps:?}");
+    assert_eq!(stores[2], slots[2], "{steps:?}");
+    assert_eq!(doubled[2], doubled[1], "{steps:?}");
+    assert!(
+        !steps[0].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[0]
+    );
+    assert!(
+        steps[1].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[1]
+    );
+    assert!(
+        !steps[2].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[2]
+    );
+    assert!(
+        !steps[2].iter().any(|l| l == "untraced configuration moved"),
+        "step 1 commands must not leak into step 2's prior snapshot: {:?}",
+        steps[2]
+    );
+}
+
+#[test]
+fn web_host_follows_revisited_link_without_popping_and_keeps_prefer_platform() {
+    let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+shape Page
+  platform: string
+
+component App
+  resource page = exactPage() as shape Page
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      text page.platform testId=\"os\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+
+test \"revisit\"
+  prefer platform macos
+  tap \"to-other\"
+  tap \"to-home\"
+";
+    let parsed = contract_syntax::parse(source).unwrap();
+    let test = &parsed.tests[0];
+    let plan = contract::compile(source).unwrap();
+
+    let native =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), false).unwrap();
+    let (native_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &native.case),
+        &native.case.events,
+    );
+    let native_last = crate::chunks(&native_lines).pop().unwrap();
+    assert!(
+        native_last.contains(&"view \"depth\" \"1\"".to_string()),
+        "native go pops back to the earlier visit: {native_last:?}"
+    );
+    assert!(
+        native_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "{native_last:?}"
+    );
+
+    let web =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), true).unwrap();
+    let (web_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &web.case),
+        &web.case.events,
+    );
+    let web_last = crate::chunks(&web_lines).pop().unwrap();
+    assert!(
+        web_last.contains(&"view \"depth\" \"3\"".to_string()),
+        "web go follows with a new visit (LLP 1115.000 D4.3): {web_last:?}"
+    );
+    assert!(
+        web_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "prefer platform keeps exactPage().platform under Platform::Web: {web_last:?}"
+    );
 }

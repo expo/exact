@@ -135,6 +135,8 @@ impl<D: DataSource> Host<D> {
             .kernel_mut()
             .invalidate_text_metrics(key, revision)
         {
+            self.presence.unauthored = true;
+            self.height_targets_dirty = true;
             self.layout(&mut batch).err()
         } else {
             None
@@ -507,8 +509,15 @@ impl<D: DataSource> Host<D> {
             let key = self.runner.kernel().node(id).expect("live").key;
             self.keys.insert(key, id);
             self.viewless_hatch(id, "an SVG element is its scene's, not a view");
-            // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`.
-            self.svg.handlers(id, events.contains(&EventKind::Press));
+            // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`
+            // and exposes focus/blur/tabindex on rendered elements.
+            self.svg.handlers(
+                id,
+                events.contains(&EventKind::Press),
+                events.contains(&EventKind::Hover),
+                events.contains(&EventKind::Focus),
+                events.contains(&EventKind::Blur),
+            );
             return;
         }
         if let Some(owner) = self.option_owner(id) {
@@ -559,6 +568,7 @@ impl<D: DataSource> Host<D> {
         }
         let env = self.runner.kernel().env_of(id);
         let (style, _skipped) = style::style_json_for(&node, &env);
+        let overflow_transform = layout::scroll_overflow::has_overflow_transform(&node);
         let handlers: Vec<&str> = events.iter().copied().filter_map(handler_name).collect();
         if let Some(drag) = self.turn.drag {
             if handlers.contains(&"heightrelease") {
@@ -575,7 +585,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         let style = self.style_texts.share(style);
-        let mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
+        let mut mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
             let mut retained = old.clone();
             retained.update_props(id, props, batch);
             if retained.style != style {
@@ -598,6 +608,7 @@ impl<D: DataSource> Host<D> {
                 ..Mirror::default()
             }
         };
+        mirror.overflow_transform = overflow_transform;
         self.mirror.insert(id, Box::new(mirror));
         self.keys.insert(key, id);
     }
@@ -646,6 +657,7 @@ impl<D: DataSource> Host<D> {
             return;
         }
         self.queue_layout(id);
+        self.note_overflow_transform(id);
         if self.flat.nodes.contains(&id) {
             return;
         }
@@ -785,6 +797,11 @@ impl<D: DataSource> Host<D> {
                 .flat_map(|m| m.children.iter().copied())
                 .collect();
             self.queue_layout(id);
+            // A child that arrived or left, a `portal`'s included, can carry
+            // a transform's overflow into or out of the scrollers above.
+            if self.runner.kernel().has_overflow_transform() {
+                self.queue_ancestor_scrollers(id);
+            }
             for child in &children {
                 // A child this batch creates was queued at its create, and so
                 // was each node under it: walking its subtree again from every
@@ -1127,6 +1144,21 @@ impl StyleTexts {
         let shared: std::rc::Rc<str> = text.into();
         self.texts.insert(shared.clone());
         shared
+    }
+}
+
+/// @ref LLP 1116.001 D1.4 — Swift's run-size multiplier for a fitted paragraph; none at full size.
+pub(super) fn fit_scale(node: &NodeRef<'_>) -> Option<String> {
+    let scale = node.fit_scale();
+    (node.node_type == NodeType::Text && scale != 1.0).then(|| style::num(scale))
+}
+
+pub(super) fn handler_name(e: EventKind) -> Option<&'static str> {
+    match e {
+        // The runner raises these itself, after collection feedback and
+        // after layout: nothing for the presenter to listen for.
+        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
+        _ => Some(e.name()),
     }
 }
 

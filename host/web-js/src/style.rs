@@ -160,7 +160,7 @@ pub fn static_tree(
         for b in node.bindings.iter() {
             let row = plan.binding(b);
             match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(row.id, &v) {
+                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
                     Ok((prop, value)) => ops.push(Op::SetProp {
                         id: view(i),
                         prop,
@@ -242,7 +242,7 @@ pub fn static_tree(
                     }
                     continue;
                 }
-                bridge::set_binding_style(&mut patch, &row, &v, plan)
+                bridge::set_look_style(&mut patch, look.state, row.id, row.written, &v, plan)
                     .map_err(|e| style_binding_error(i, e))?;
             }
             looks.push((look.state, patch));
@@ -396,18 +396,15 @@ pub(crate) fn project_with_media(
             }
         }
         crate::emit::commands::authored_link(plan, &node, kernel.node(view(i)), &mut parts);
-        // @ref LLP 1084 D7 — a grouped row (a native button's too) its
-        // author hid is no row the page's sheet counts (index.html); a bound
-        // `display` says so as it runs (rows.rs). A hidden tablist is no tab
-        // bar for the sheet to find before the runtime places one (neutral.css).
-        if (parts.props.contains_key("data-groupedrowseparator")
-            || parts.props.contains_key("data-native")
-            || parts.props.get("role").is_some_and(|r| r == "tablist"))
-            && parts.css.split(';').any(|d| d.trim() == "display:none")
-        {
-            parts
-                .props
-                .insert("data-exact-hidden".into(), String::new());
+        // `element.rs` sets `data-exact-hidden` from static `display: none`. When
+        // `display` is bound, its runtime binding owns the mark instead (rows.rs) so
+        // adopting a shown element never sets and clears it.
+        if node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+            b.kind == BindingKind::Style
+                && b.id == StyleId::Display as u16
+                && binding_literal(plan, &b).is_none()
+        }) {
+            parts.props.remove("data-exact-hidden");
         }
         for (row, reason) in &parts.skipped {
             let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));
@@ -600,7 +597,7 @@ fn theme_map(plan: &Plan) -> Option<String> {
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
     );
-    let (mut names, mut roles) = (Vec::new(), Vec::new());
+    let [mut names, mut written, mut roles, mut written_roles] = [(); 4].map(|()| Vec::new());
     let varying = crate::modes::properties(plan);
     for row in &plan.theme {
         let value = plan.str(row.value);
@@ -618,31 +615,46 @@ fn theme_map(plan: &Plan) -> Option<String> {
         let mut css = String::new();
         exact_kernel::gradient::color_css(&mut css, colour);
         // A token that varies by an app axis is its property (LLP 1121 D7).
-        if let Some((_, prop)) = varying.iter().find(|(n, _)| n == plan.str(row.name)) {
-            css = format!("var({prop})");
-        }
-        names.push(format!(
-            "{}:{}",
-            serde_json::to_string(plan.str(row.name)).unwrap(),
-            serde_json::to_string(&css).unwrap()
-        ));
+        let varies = varying.iter().find(|(n, _)| n == plan.str(row.name));
+        let text = match varies {
+            Some((_, prop)) => {
+                css = format!("var({prop})");
+                None
+            }
+            None => crate::modes::written_colour(value, colour),
+        };
+        let json = |s: &str| serde_json::to_string(s).unwrap();
+        let entry = |name: String, to: &mut Vec<String>, written: &mut Vec<String>| {
+            to.push(format!("{name}:{}", json(&css)));
+            written.extend(text.map(|text| format!("{name}:{}", json(text))));
+        };
+        entry(json(plan.str(row.name)), &mut names, &mut written);
         if !role.is_empty() {
-            roles.push(format!(
-                "{}:{}",
-                serde_json::to_string(&role.to_ascii_lowercase()).unwrap(),
-                serde_json::to_string(&css).unwrap()
-            ));
+            entry(
+                json(&role.to_ascii_lowercase()),
+                &mut roles,
+                &mut written_roles,
+            );
         }
     }
-    // A colour function's own text is left whole, as the kernel reads no
-    // name inside one (a `light-dark()` half, LLP 1095 D1), unless it is a
-    // synthetic token's, which is named by that text (LLP 1121 D3); a
-    // gradient's stops and a shadow's colour are components, read as names.
-    // A comment, a `url()` or a quoted string is copied through whole.
+    // A name is read where the kernel reads one, as it reads it: a shadow's
+    // colour as its bytes (`N`, a role `R`); a gradient's stop, and a
+    // `color-mix()`'s operand after its `in <space>`, as the text the plan
+    // carries (`X`, a role's override `Y`), so the browser interpolates a
+    // stop as the kernel does and mixes as the build's fold does (LLP 1095
+    // D10). A role drawn in the tint is in neither map, as it is in no
+    // kernel table: its row keeps the role. A `light-dark()` half names
+    // nothing (D1), but a mix in one is read; any other colour function is
+    // copied whole, and so is one that is a synthetic token's text, which is
+    // its name (LLP 1121 D3), as are a comment, a `url()` and a quoted
+    // string. `E` finds the end of a function or a mix's method by CSS's
+    // tokens: a parenthesis or a comma in a comment or a string is neither.
     Some(format!(
-        r#"((N,R,H)=>{{const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=s=>s.replace(T,t=>Object.hasOwn(N,t)?H(N[t]):Object.hasOwn(R,t.toLowerCase())?H(R[t.toLowerCase()]):t);return v=>{{if(typeof v!=="string")return v;let o="",at=0,m;F.lastIndex=0;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=M(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let d=1,j=F.lastIndex;while(j<v.length&&d){{const c=v[j++];if(c==="(")d++;else if(c===")")d--}}const f=v.slice(m.index,j);o+=M(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):f);at=j;F.lastIndex=j}}return o+M(v.slice(at))}}}})({{{}}},{{{}}},{})"#,
+        r#"((N,X,R,Y,H)=>{{X=Object.assign({{}},N,X);Y=Object.assign({{}},R,Y);const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=(s,D,Q)=>s.replace(T,t=>Object.hasOwn(D,t)?H(D[t]):Object.hasOwn(Q,t.toLowerCase())?H(Q[t.toLowerCase()]):t),E=(v,j,c)=>{{let d=0;while(j<v.length){{const x=v[j++];if(x==="\\")j++;else if(x==="/"&&v[j]==="*"){{const e=v.indexOf("*/",j+1);if(e<0)return -1;j=e+2}}else if(x==='"'||x==="'"){{while(j<v.length&&v[j]!==x)j+=v[j]==="\\"?2:1;j++}}else if(x==="(")d++;else if(d&&x===")")d--;else if(!d&&x===c)return j}}return -1}},S=(v,k)=>{{let o="",at=0,m;const W=k===2?s=>s:k?s=>M(s,X,Y):s=>M(s,N,R);if(k===1&&/^(?:\s|\/\*[\s\S]*?\*\/)*in(?:\s|\/\*)/i.test(v)){{at=E(v,0,",");if(at<0)return v;o=v.slice(0,at)}}F.lastIndex=at;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=W(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let j=E(v,F.lastIndex,")");const open=j<0;if(open)j=v.length;const f=v.slice(m.index,j),n=F.lastIndex-m.index,x=open?-1:/gradient\($/i.test(m[0])?2:["color-mix(","light-dark("].indexOf(m[0].toLowerCase());o+=W(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):x<0?f:f.slice(0,n)+S(f.slice(n,-1),x+1)+")");at=j;F.lastIndex=j}}return o+W(v.slice(at))}};return v=>typeof v!=="string"?v:S(v,0)}})({{{}}},{{{}}},{{{}}},{{{}}},{})"#,
         names.join(","),
+        written.join(","),
         roles.join(","),
+        written_roles.join(","),
         // Whether a row read a token, which a mode boundary asks (modes.js).
         match crate::modes::runtime(plan) {
             true => "v=>((globalThis.exact??={}).$th=1,v)",
@@ -819,7 +831,7 @@ fn platform_css(text: &str) -> String {
 }
 
 mod lengths;
-pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS};
+pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
 /// The custom property a bound `font` shorthand writes its style's
 /// `font-weight` or `line-height` to when that longhand is bound as well
@@ -864,26 +876,7 @@ pub fn corner_list(id: StyleId) -> String {
     )
 }
 
-// A rejected computed declaration uses CSS unset, while null removes it.
-fn invalid_unset(row: &str) -> String {
-    format!("(()=>{{const e=globalThis.exact;e?.journal?.push(`t=${{e.now?.()??0}} invalid {row} value ${{JSON.stringify(v)}}; unset`);return \"unset\"}})()")
-}
-
-static Z_INDEX_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{const z=({})(v);return Number.isNaN(z)?{}:z}}",
-        crate::paint::Z_INDEX,
-        invalid_unset("z-index")
-    )
-});
-
-// The bounded cursor vocabulary is the schema's, including dynamic bindings.
-static CURSOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{if(v==null)return null;if(typeof v===\"string\"){{v=v.trim().toLowerCase();if({:?}.includes(v)||v===\"inherit\"||v===\"unset\")return v}}return {}}}",
-        StyleId::Cursor.enum_names(), invalid_unset("cursor")
-    )
-});
+use bound::{invalid_unset, CORNER_MAP, CURSOR_MAP, OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP};
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
 const BASIC_CLIP: &str = r#"v=>{
@@ -908,28 +901,17 @@ static CLIP_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         invalid_unset("clip-path")
     )
 });
-static SCHEME_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:v==="light"||v==="dark"?v:/^\s*(normal|inherit|unset)\s*$/i.test(v)?"unset":{}"#,
-        invalid_unset("color-scheme")
-    )
-});
-static CORNER_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:typeof v!=="string"||/-apple-continuous/i.test(v)?{}:v.replace(/-exact-continuous/gi,"superellipse(1.6)")"#,
-        invalid_unset("corner-shape")
-    )
-});
 
 /// A bound control size's two properties, as css.rs writes a literal one's
 /// (`css/control_size.rs`): each size's value, then any other value's.
 static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
     use exact_web::css::control_size::{font_size, touch_floor};
     let map = |value: fn(&str) -> Option<String>| {
-        let js = |size| value(size).map_or("null".into(), |v| format!("{v:?}"));
+        let js = |s| value(s).map_or("null".into(), |v| format!("{v:?}"));
         let sizes = StyleId::ControlSize.enum_names();
         let pairs: Vec<_> = sizes.iter().map(|s| format!("{s}:{}", js(s))).collect();
-        format!("v=>v==null?v:({{{}}})[v]??{}", pairs.join(","), js(""))
+        let (p, d) = (pairs.join(","), js(""));
+        format!(r#"v=>v==null?v:/^\s*(unset)?\s*$/i.test(v)?"initial":({{{p}}})[v]??{d}"#)
     };
     [
         map(|s| Some(font_size(s))),
@@ -1072,6 +1054,11 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         }
         StyleId::TextAlign => vec![with("text-align", "v=>v"), with("--exact-button-align", "v=>v==null?v:({left:'start',start:'start',right:'end',end:'end'})[v]??'center'")],
         StyleId::Cursor => vec![with("cursor", &CURSOR_MAP)],
+        StyleId::OutlineStyle => vec![with("outline-style", &OUTLINE_STYLE_MAP)],
+        StyleId::TextDecorationColor => vec![with(
+            "text-decoration-color",
+            r#"v=>v==null?v:/^\s*(?:currentcolor|unset)?\s*$/i.test(String(v))?"var(--exact-decoration-current,currentcolor)":v"#,
+        )],
         StyleId::ZIndex => vec![with("z-index", &Z_INDEX_MAP)],
         // @ref LLP 1055 D5/D7 — the browser runs it; its `@keyframes` are in
         // the stylesheet (emit.rs), under the author's names.
@@ -1462,20 +1449,19 @@ pub(super) fn transition_map(entries: &str, press: bool, shift: bool) -> String 
 }
 
 /// The live offset and its CSS axes; `none` removes the composition selector.
-pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)> {
-    let valid = r#"v=>{const t=String(v??'').trim();return /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?)(?:\s+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?))?$/i.test(t)&&(typeof CSS==='undefined'||!CSS.supports||CSS.supports('translate',t))?t:null}"#;
+pub(crate) fn press_translation_writes(parts: &str) -> Vec<(String, String, Option<String>)> {
     let mut writes = vec![(
         "--exact-press-translate".into(),
         String::new(),
-        Some(valid.into()),
+        Some(format!(
+            "v=>{{const p={parts}(v);return p?p.join(' '):null}}"
+        )),
     )];
     for (i, axis) in ["x", "y"].iter().enumerate() {
         writes.push((
             format!("--exact-press-{axis}"),
             String::new(),
-            Some(format!(
-                "v=>{{const t=({valid})(v);return t?.split(/\\s+/)[{i}]??'0px'}}"
-            )),
+            Some(format!("v=>{parts}(v)?.[{i}]??'0px'")),
         ));
     }
     writes

@@ -41,6 +41,10 @@ extension Presenter {
         for member in members where member === view || displaced.contains(ObjectIdentifier(member)) { _ = member.endEditing(true) }
         for member in members { member.holdGone() }
         for member in members {
+            for run in member.inlineText { if let name = run.props["id"] { chrome.noteInlineNameChange(name) } }
+            member.cancelPressContact()
+            member.retireActiveLayoutPan()
+            member.handOffPointerContacts()
             release(member.id, exiting: true) { _ in }
             member.isUserInteractionEnabled = false
             member.accessibilityElementsHidden = true
@@ -54,7 +58,7 @@ extension Presenter {
     package func endExit(_ id: UInt32) -> Bool {
         guard let ended = leaving.removeValue(forKey: id) else { return false }
         ended.view.setGhost(false)
-        for member in ended.members { svg?.forget(member.id); member.forget() }
+        for member in ended.members { member.clearSvgFocus(); svg?.forget(member.id); member.forget() }
         ended.view.removeFromSuperview()
         return true
     }

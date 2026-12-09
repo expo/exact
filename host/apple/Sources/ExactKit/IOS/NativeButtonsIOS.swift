@@ -81,7 +81,7 @@ package final class NativeButtonIOS: UIButton {
     package override func updateConfiguration() {
         super.updateConfiguration()
         if let written { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     /// Glass ignores imageColorTransformer. Own only the tinted image while
     /// active; other native configuration fields remain UIKit's and the client's.
@@ -112,7 +112,7 @@ package final class NativeButtonIOS: UIButton {
     }
     func refreshActiveState() {
         updateActiveImage()
-        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
+        if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted, motion: &activeMotion) }
     }
     private func updateActiveImage() {
         guard isGlass || activeImage != nil else { return }
@@ -222,6 +222,8 @@ package final class NativeButtonIOS: UIButton {
     /// A native button sent no padding: every side UIKit's
     static let unsaid: [CGFloat?] = [nil, nil, nil, nil]
     var written: Written?
+    /// Its authored active properties in motion (NativeButtonState.swift).
+    var activeMotion = ActiveMotion()
     /// Its natural size, kept for what it was measured with: UIKit lays the
     /// configuration out again for each ask, and every batch asks.
     private var measured: (written: Written?, traits: [AnyHashable], size: CGSize)?
@@ -491,7 +493,7 @@ extension ControlHost {
             // A checked radio is selected, as Safari's VoiceOver reads one (`setAccessibilityChecked`).
             // `aria-current` (not `false`) too: UIKit has no current (theme2 2026-10-22 06:40).
             selected: owner.props["accessibilitySelected"] == "true" || owner.props["accessibilityCurrent"].map { !["", "false"].contains($0) } == true
-                || owner.checkedRole.map { $0.role == "radio" && $0.checked } == true,
+                || owner.checkedRole.map { $0.role == "radio" && $0.state == "true" } == true,
             expanded: owner.props["accessibilityExpanded"],
             pressed: owner.pressedState, traits: .init(button.traitCollection),
             interactive: owner.style["pointer_events"]?.string != "none",

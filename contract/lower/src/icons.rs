@@ -16,6 +16,27 @@ use exact_forma as forma;
 use std::cell::RefCell;
 use std::path::Path;
 
+/// Directories consulted during lowering: `assets` holds files beside the
+/// compiled entry, and `manifest` holds the owning app's `app.json` and
+/// target crates (the same directory unless `--app` names a parent app).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Roots<'a> {
+    /// Entry directory for relative fonts, sounds, bundled files and icon SVGs.
+    pub assets: Option<&'a Path>,
+    /// Owning app directory whose manifest declares the shipped targets.
+    pub manifest: Option<&'a Path>,
+}
+
+impl<'a> Roots<'a> {
+    /// Use `root` as both the entry directory and the owning manifest directory.
+    pub fn same(root: Option<&'a Path>) -> Self {
+        Self {
+            assets: root,
+            manifest: root,
+        }
+    }
+}
+
 /// An icon as the build resolved it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Resolved {
@@ -177,6 +198,7 @@ impl<'a> Home<'a> {
     pub(crate) fn read(&self, file: &str) -> Result<Vec<u8>, String> {
         let root = self.root.ok_or("the asset has no app directory")?;
         let path = root.join("assets").join(file);
+        crate::inputs::observe(&path, crate::inputs::InputRead::Bytes);
         match self.package {
             Some(_) => confined::read(&path, root).map_err(|why| match why {
                 Unread::Leaves => format!(
@@ -299,7 +321,9 @@ fn targets(root: Option<&Path>) -> Vec<Target> {
 fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     // A game's resolved manifest first, as the build reads it (`Manifest::read`).
     let read = |file: &str| {
-        let text = std::fs::read_to_string(root?.join(file)).ok()?;
+        let path = root?.join(file);
+        crate::inputs::observe(&path, crate::inputs::InputRead::Bytes);
+        let text = std::fs::read_to_string(&path).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()
     };
     let Some(app) = read(".shells/app.json").or_else(|| read("app.json")) else {
@@ -319,8 +343,12 @@ fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     };
     // An app's target crate is a target it builds (theme2's ruling).
     for dir in ["android", "linux", "web", "windows"] {
-        if root.is_some_and(|r| r.join(dir).join("Cargo.toml").is_file()) {
-            add(dir, format!("the `{dir}/` crate"));
+        if let Some(r) = root {
+            let cargo = r.join(dir).join("Cargo.toml");
+            crate::inputs::observe(&cargo, crate::inputs::InputRead::Bytes);
+            if cargo.is_file() {
+                add(dir, format!("the `{dir}/` crate"));
+            }
         }
     }
     for (path, keys) in [

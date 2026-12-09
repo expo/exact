@@ -252,7 +252,7 @@ pub struct FontFaceDecl {
     pub weight: Option<[u16; 2]>,
     /// Italic, rather than normal.
     pub italic: bool,
-    /// App-relative TTF/OTF source.
+    /// App-relative TTF, OTF or WOFF2 source.
     pub source: String,
     /// Where.
     pub span: Span,
@@ -934,10 +934,29 @@ pub struct Task {
     pub key: Option<Expr>,
     /// `(ms, action)` and the entry's span.
     pub timer: (Expr, String, Span),
+    /// Whether the author wrote the delay as a literal (`after(250, …)`,
+    /// `after("250", …)`), preserved across child-component substitution so a
+    /// substituted numeric literal still lowers as a computed delay and an
+    /// authored non-number literal keeps `type-timer`.
+    pub literal_delay: bool,
     /// Named scheduling options, validated by lowering.
     pub options: Vec<(String, Expr, Span)>,
     /// Where.
     pub span: Span,
+}
+
+impl Task {
+    /// Whether this task is an `after` under `when` or `key=`, whose delay
+    /// expression may be computed at arming time (LLP 1092 D8).
+    pub fn allows_computed_delay(&self) -> bool {
+        self.kind == TaskKind::After && (self.gate.is_some() || self.key.is_some())
+    }
+
+    /// Whether this task lowers as a computed `after` delay rather than an
+    /// authored literal (LLP 1092 D8).
+    pub fn is_computed_delay(&self) -> bool {
+        self.allows_computed_delay() && !self.literal_delay
+    }
 }
 
 /// A task's schedule.
@@ -975,8 +994,9 @@ pub enum Node {
         /// root's own elements are 0, a used component's are its use's;
         /// 0 as parsed. The development map and refusal diagnostics read it.
         instance: u32,
-        /// The local source step in the expansion, absent on a generated element.
-        place: Option<u32>,
+        /// The local source step, absent on a generated element, and the innermost
+        /// `children` mount it was expanded under ([`Expanded::slots`](crate::Expanded::slots)).
+        place: Option<(u32, Option<u32>)>,
         /// Lowering's (LLP 1075.003 §9.14): the tag of the arm a tab panel's
         /// children are lowered in, taken from the `if true` the inliner
         /// wrapped them in; `None` as parsed and as expanded.
@@ -1119,6 +1139,7 @@ pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
         "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        "image" => Some("image"),   // its `load=` hands its natural size (LLP 1011 §2)
         "input" if input_control(tag, attrs).is_none() => Some("field"),
         "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {
             Some(a) if !matches!(&a.value, Expr::Str(m, _) if m == "none") => "markdown",

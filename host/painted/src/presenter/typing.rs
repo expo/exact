@@ -688,12 +688,15 @@ impl<D: DataSource> Presenter<D> {
     /// stop needs ([`Self::tabbable`]).
     pub(super) fn shown_boxes(&mut self) -> BTreeSet<ViewId> {
         self.boxes();
-        self.boxes
+        let mut shown: BTreeSet<ViewId> = self
+            .boxes
             .iter()
             .filter(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
             .filter(|b| self.display.allows(self.host.kernel(), b.id))
             .map(|b| b.id)
-            .collect()
+            .collect();
+        self.collect_shown_svg_elements(&mut shown);
+        shown
     }
 
     /// A key from the display's keyboard: a character, Enter, or Backspace.
@@ -774,7 +777,7 @@ impl<D: DataSource> Presenter<D> {
         }
         if self.back_key(name) && self.live_select_list_owner().is_some() {
             if !repeat {
-                self.close_menu();
+                self.dismiss_select_or_hint(now_ms);
             }
             return;
         }
@@ -926,7 +929,7 @@ impl<D: DataSource> Presenter<D> {
         {
             return;
         }
-        if self.tab_key(id, name, now_ms) {
+        if self.tab_key(id, name, now_ms) || self.menu_button_key(id, name, repeat, now_ms) {
             return;
         }
         if self.desktop_scroll_key(name) {
@@ -970,6 +973,9 @@ impl<D: DataSource> Presenter<D> {
         for id in &replaced {
             self.chosen.remove(id);
         }
+        if !replaced.is_empty() {
+            self.sync_field_drafts();
+        }
         replaced
     }
 
@@ -1012,6 +1018,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.values.watch(id, None);
             self.chosen.remove(&id);
         }
+        self.sync_field_drafts();
     }
 }
 

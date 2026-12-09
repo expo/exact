@@ -619,9 +619,8 @@ guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
 advance. The agent driver runs it at the end of the input that settled the
 answer. The action may take one parameter of the mutation's answer type. It
 receives the last reply admitted before it runs, even if the slot has changed.
-A parameterless action can read the slot and is the form the web JS target
-supports. A failure without an answer runs no `then`. The action cannot send
-its own mutation.
+A parameterless action reads the slot. A failure without an answer runs no
+`then`. The action cannot send its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed
@@ -753,7 +752,10 @@ resource profile = loadProfile(id) as shape Profile else previewProfile()
 
 These are alternative declarations. `empty` supplies the type's zero, with named
 constant field overrides for a record. A source-call placeholder takes plain-value
-arguments, not state, and is answered once at build. See
+arguments, not state: a pure one is answered once at build, while one that draws
+entropy or reads a device fact is evaluated on the host. The view shows its type's
+zero while the source loads or its worker takes the turn. The source must answer
+in that turn. See
 [placeholder examples](../contract/corpus/placeholder.contract);
 [RealWorld](../apps/realworld/app.contract) uses `else empty(…)`.
 
@@ -1171,6 +1173,17 @@ font "Flex"
 
 These are syntax examples requiring real font files. Apply with
 `font-family="Brand"`. Respect the font's license and use the app's asset layout.
+A file is TTF, OTF or WOFF2, and its name ends in the format it holds
+(`.ttf` or `.otf`, or `.woff2`). The web loads a WOFF2 file as a browser does,
+and the native hosts decode it to the font it compresses. The build refuses a
+file that is not one font a browser would draw: a font collection, which holds
+several, bytes that are not a font or do not decode, and a font without one of
+the tables a browser requires (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`,
+`OS/2`, `post`, and its glyphs). A native binary built before WOFF2 faces
+would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
+app's `app.contract` declares moves its compatibility id and ships in a new
+binary, not as an update. A face only its watch entry declares leaves the id as
+it is, and the web's id does not move.
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared
@@ -1335,9 +1348,15 @@ column), sets image-to-title spacing. Leave it absent for the platform's
 spacing. Title-to-subtitle spacing stays the platform's. `align-items` and
 `justify-content` accept only `center`. `-exact-control-size` takes `mini`,
 `small`, `medium`, `large`; `-exact-corner-style` takes `dynamic`, `small`,
-`medium`, `large`, `capsule`. These are styleable rows for native buttons only,
-but a segmented control (a `tablist` or `radiogroup`) also takes
-`-exact-control-size`, which makes it the platform's segmented control of that size.
+`medium`, `large`, `capsule`. `-exact-corner-style` is for native buttons only;
+`-exact-control-size` also works on native `select` and single-line `input`
+controls (directly or in a `control` part alongside `accent-color`) across
+macOS (`NSControl.controlSize`), iOS and tvOS (`UIButton.Configuration.buttonSize`
+on `select`; `UITextField` stays at Dynamic Type `.body` as a declared stand-in),
+the web, and painted hosts (Linux, Windows and Android), and on segmented
+controls (a `tablist` or `radiogroup`). `textarea`, `appearance="none"`
+controls, `input type="file"` on Apple hosts, `input type="color"` on native
+hosts, and terminal and watchOS targets refuse it.
 With explicit `appearance="auto"`, `border-radius` sets a radius and wins over
 the named corner style. Under the default, a radius makes the button bare. `padding`
 and its longhands set content insets; leave them absent for the style's own.
@@ -1551,14 +1570,16 @@ the window below the status bar, `medium` half that; `fit-content` rests at
 (`host/android/README.md`). macOS and desktop Linux ignore the detent
 (LLP 1075.003 §9.11, LLP 1115.000 D4.8).
 
-A sheet's width on an iPad is its route's `navigationSizing`. `automatic`, the
+A sheet's sizing is its route's `navigationSizing`. `automatic`, the
 default, is the platform's own sheet, as UIKit and SwiftUI present one: a form
 sheet, centred at a standard size, on iPadOS 18 and later, and a page sheet
 before. `page` is a page sheet, the window's full width, for a sheet whose
 content needs the room, as a camera's or an editor's does; `form` is a form
-sheet on every version. On an iPhone and a closed iPhone Duo the three are the
-same full-width sheet, and the other hosts' sheets have one size. It is read as
-the sheet is presented.
+sheet on every version; `fitted` sizes the sheet's height to its content across
+iOS, Android, desktop and narrow web windows and refuses explicit
+`navigationDetent` stops. On an iPhone and a closed iPhone Duo `automatic`,
+`page` and `form` are the same full-width sheet. It is read as the sheet is
+presented.
 
 A route pushed while a sheet is on top is shown inside that sheet, which keeps the
 detents of the route that opened it, and Back returns to the route before it in
@@ -1628,7 +1649,10 @@ component Clock
 ```
 
 `every(ms, action)` first fires one interval after its instance mounts, and
-`after(ms, action)` fires once, `ms` after that mount. Intervals are whole-number literals of at least 1.
+`after(ms, action)` fires once, `ms` after that mount. `every` and `mount` intervals are
+whole-number literals of at least 1; a gated or keyed `after(expr, action)` may compute its
+delay (a whole number from 1 to 4,294,967,295), read when the gate turns true or `key=`
+changes (`key=` is how the delay is read again).
 `every(frame, action)` runs once per presented frame without catching up missed
 frames. Each task body contains one schedule. A child at a bounded use owns the
 same forms for its instance's lifetime; each firing runs in that instance's frame.
@@ -1657,7 +1681,7 @@ The timer exists while `toast != ""` holds, as an `if` arm's nodes do, and a new
 `toastUntil` restarts it, as a new key makes a new `for` row: a replaced toast
 gets its whole five seconds. Nothing runs when the gate changes, and an idle task
 keeps no host awake. The action runs at the deadline exactly, so it clears the
-toast without testing the time again. Gates and keys read state, never `performanceNow()`
+toast without testing the time again. Gates, keys and computed delays read state, never `performanceNow()`
 (LLP 1092).
 
 `performanceNow()` reads milliseconds since this launch of the app on the runner's clock (it
@@ -1847,9 +1871,10 @@ viewport policy before the app runs, so the build refuses a computed value.
 for the app to honor, not automatic engine policy. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,
 an agent's `prefer display-mode` replaces the reading and leaves the query
-alone). macOS and Windows report `fullscreen` while their window is in full
-screen. The window otherwise reports `window-controls-overlay` when the overlay
-is enabled, or `standalone`. Other native hosts report `standalone`. On
+alone). macOS, Windows and desktop Linux windows report `fullscreen` while the
+window is in full screen. When not in full screen, a macOS or Windows window
+reports `window-controls-overlay` while the overlay is enabled, and every
+native host reports `standalone` otherwise. On
 `exactPage`, `navigationType` is how the browser loaded the page
 (`navigate`, `reload` or `back_forward`), and empty in a native app. Available fields are documented beside their source validation (LLP 1039); start with [the viewport corpus](../contract/corpus/viewport.contract).
 

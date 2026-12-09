@@ -110,6 +110,25 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     assert_eq!(json["event"]["fields"][1]["name"], "data", "{json}");
 }
 
+/// An image's `load` record answers by name; `load` is element-dependent (LLP 1011 §2).
+#[test]
+fn the_image_load_record_answers_by_name() {
+    let out = stdout(&vocab(&["ImageLoadEvent", "load"]));
+    for s in [
+        "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number\n  `load=act` on an `image` calls `action act`, or `action act(event: ImageLoadEvent)`",
+        "\n  on an `image` the action may take one more parameter, an `ImageLoadEvent`",
+    ] {
+        assert!(out.contains(s), "{out}");
+    }
+    let j: Value = serde_json::from_str(&stdout(&vocab(&["--json", "load"]))).unwrap();
+    let a = &j["attribute"];
+    assert!(a.get("params").is_none() && a.get("calls").is_none() && a.get("record").is_none());
+    assert_eq!(a["image"]["params"], serde_json::json!([]));
+    assert_eq!(a["image"]["record"], "ImageLoadEvent");
+    assert!(a["image"]["calls"].to_string().contains("ImageLoadEvent"));
+    assert!(a["note"].to_string().contains("ImageLoadEvent"));
+}
+
 /// A handler's entry leads with the action it calls (the euxy port guessed
 /// `scroll=` passed one `ScrollEvent`; `moved(x, y)` was a later bullet).
 #[test]
@@ -521,6 +540,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("apple.allowsMagnification", "view", "true"),
         ("apple.magnification", "view", "2"),
         ("apple.inactiveSchedulingPolicy", "view", "\"throttle\""),
+        ("-exact-control-size", "view", "\"small\""),
     ];
     let listed: Vec<&str> = contract_lower::vocab::CONTEXTUAL
         .iter()
@@ -537,6 +557,7 @@ fn contextual_attributes_are_refused_elsewhere() {
             "reachstart" | "reachend" => "lower-collection-edge",
             "historyswipe" => "lower-navigate-root",
             "keyboardgeometrychange" => "lower-keyboardgeometrychange-root",
+            "-exact-control-size" => "lower-button-style-attr",
             _ => "lower-attr-tag",
         };
         assert_eq!(error.id, id, "{tag} {name}={val}: {error}");
@@ -848,7 +869,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "tap up (testId, exact text or label)",
         "tap <target>",
         "persist",
-        "negative `min` gives the pad its ± key",
+        "negative `min` gives the pad a ± key",
         "symbol roles (\"symbol:<role>\"; * has a <role>-fill",
         "): back close",
         "bookmark* document",
@@ -1467,33 +1488,6 @@ fn an_iframe_takes_a_frame_name() {
 
 /// expo/exact#488: a builder looking up right to left found CSS's
 /// `direction`, not the strings table that sets the page's `lang` and `dir`.
-#[test]
-fn right_to_left_leads_to_the_strings_table() {
-    for name in ["rtl", "dir", "right-to-left"] {
-        let out = stdout(&vocab(&[name]));
-        assert!(out.contains("rtl (a concept)"), "{name}: {out}");
-        assert!(
-            out.contains("\"strings\": { \"base\": \"ur\" }"),
-            "{name}: {out}"
-        );
-    }
-    let out = stdout(&vocab(&["direction"]));
-    assert!(out.contains("`contract vocab rtl`"), "{out}");
-}
 
-#[test]
-fn host_safe_area_custom_properties_look_up_the_safe_area_concept() {
-    for name in [
-        "--exact-safe-area-inset-bottom",
-        "--exact-owner-safe-area-inset-bottom",
-    ] {
-        let out = stdout(&vocab(&[name]));
-        assert!(out.contains("safe-area (a concept)"), "{name}: {out}");
-        assert!(
-            out.contains("--exact-owner-safe-area-inset-"),
-            "{name}: {out}"
-        );
-        assert!(out.contains("docs/recipes/safe-areas.md"), "{name}: {out}");
-    }
-    assert_eq!(vocab(&["--unknown-flag"]).status.code(), Some(2));
-}
+#[path = "vocab_concepts.rs"]
+mod concepts;

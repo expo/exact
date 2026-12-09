@@ -20,6 +20,8 @@ use vello::kurbo::{self, Affine, BezPath, PathEl, Stroke, StrokeOpts};
 mod filter_tests;
 #[path = "island.rs"]
 mod island;
+#[path = "svg_focus.rs"]
+pub(crate) mod svg_focus;
 #[cfg(test)]
 #[path = "symbol_tests.rs"]
 mod symbol_tests;
@@ -460,7 +462,7 @@ impl Painter {
         complete.then(|| area.unwrap_or_default())
     }
 
-    /// Shaping, anchoring and baseline placement shared by paint and island bounds.
+    /// Shaping, anchoring and baseline placement shared by paint, island bounds, and hit testing.
     fn svg_text_runs(
         &mut self,
         item: &exact_kernel::svg::scene::TextItem,
@@ -471,56 +473,113 @@ impl Painter {
             (f32, f32),
         ),
     ) {
-        use exact_kernel::{DominantBaseline, TextAnchor, WhiteSpace};
-        let mut pen = (0.0f32, 0.0f32);
-        for chunk in &item.chunks {
-            let shaped: Vec<_> = chunk
-                .runs
-                .iter()
-                .map(|r| {
-                    let s = exact_kernel::StyleProps::default().with_rows(|rows| {
-                        rows.font_size = r.style.font_size;
-                        rows.font_weight = r.style.font_weight;
-                        rows.font_style = r.style.font_style;
-                        rows.font_family = r.style.font_family;
-                        rows.letter_spacing = r.style.letter_spacing;
-                        rows.white_space = WhiteSpace::PreWrap;
-                    });
-                    let spec = super::text_spec(&s, &r.text);
-                    (self.text.borrow_mut().paragraph(&spec, None), r)
-                })
-                .collect();
-            let width: f32 = shaped.iter().map(|(p, r)| p.width + r.dx).sum();
-            let anchor = match chunk.anchor {
-                TextAnchor::Start => 0.0,
-                TextAnchor::Middle => width / 2.0,
-                TextAnchor::End => width,
-            };
-            let mut x = chunk.x.unwrap_or(pen.0) - anchor;
-            let mut y = chunk.y.unwrap_or(pen.1);
-            // Chrome's baselines from the first run's font: integer ascent
-            // and descent, x-height about half an em (LLP 1055.000 D11).
-            let (ascent, descent, size) = shaped.first().map_or((0.0, 0.0, 0.0), |(p, r)| {
-                let (a, d) = p.strut_font();
-                (a.round(), d.round(), r.style.font_size)
-            });
-            let shift = match chunk.baseline {
-                DominantBaseline::Middle => 0.53 * size / 2.0,
-                DominantBaseline::Central => (ascent - descent) / 2.0,
-                DominantBaseline::Hanging => 0.8 * ascent,
-                DominantBaseline::Ideographic => -descent,
-                DominantBaseline::Mathematical => ascent / 2.0,
-                _ => 0.0,
-            };
-            for (p, r) in &shaped {
-                x += r.dx;
-                y += r.dy;
-                visit(self, p, r, (x, y + shift - p.first_baseline));
-                x += p.width;
-            }
-            pen = (x, y);
-        }
+        let text = self.text.clone();
+        svg_text_runs_with(&text, item, |p, r, at| visit(self, p, r, at));
     }
+}
+
+/// Shaping, anchoring and baseline placement for an SVG `<text>` element.
+fn svg_text_runs_with(
+    text: &crate::text::Shared,
+    item: &exact_kernel::svg::scene::TextItem,
+    mut visit: impl FnMut(&crate::text::Paragraph, &exact_kernel::svg::scene::TextRun, (f32, f32)),
+) {
+    use exact_kernel::{DominantBaseline, TextAnchor, WhiteSpace};
+    let mut pen = (0.0f32, 0.0f32);
+    for chunk in &item.chunks {
+        let shaped: Vec<_> = chunk
+            .runs
+            .iter()
+            .map(|r| {
+                let s = exact_kernel::StyleProps::default().with_rows(|rows| {
+                    rows.font_size = r.style.font_size;
+                    rows.font_weight = r.style.font_weight;
+                    rows.font_style = r.style.font_style;
+                    rows.font_family = r.style.font_family;
+                    rows.letter_spacing = r.style.letter_spacing;
+                    rows.white_space = WhiteSpace::PreWrap;
+                });
+                let spec = super::text_spec(&s, &r.text);
+                (text.borrow_mut().paragraph(&spec, None), r)
+            })
+            .collect();
+        let width: f32 = shaped.iter().map(|(p, r)| p.width + r.dx).sum();
+        let anchor = match chunk.anchor {
+            TextAnchor::Start => 0.0,
+            TextAnchor::Middle => width / 2.0,
+            TextAnchor::End => width,
+        };
+        let mut x = chunk.x.unwrap_or(pen.0) - anchor;
+        let mut y = chunk.y.unwrap_or(pen.1);
+        // Chrome's baselines from the first run's font: integer ascent
+        // and descent, x-height about half an em (LLP 1055.000 D11).
+        let (ascent, descent, size) = shaped.first().map_or((0.0, 0.0, 0.0), |(p, r)| {
+            let (a, d) = p.strut_font();
+            (a.round(), d.round(), r.style.font_size)
+        });
+        let shift = match chunk.baseline {
+            DominantBaseline::Middle => 0.53 * size / 2.0,
+            DominantBaseline::Central => (ascent - descent) / 2.0,
+            DominantBaseline::Hanging => 0.8 * ascent,
+            DominantBaseline::Ideographic => -descent,
+            DominantBaseline::Mathematical => ascent / 2.0,
+            _ => 0.0,
+        };
+        for (p, r) in &shaped {
+            x += r.dx;
+            y += r.dy;
+            visit(p, r, (x, y + shift - p.first_baseline));
+            x += p.width;
+        }
+        pen = (x, y);
+    }
+}
+
+/// Hit-test an SVG `<text>` item against its runs' character cells in `item`'s
+/// local user space, returning the topmost matching run's computed `cursor`.
+pub(crate) fn svg_text_hit(
+    text: &crate::text::Shared,
+    item: &exact_kernel::svg::scene::TextItem,
+    local: (f32, f32),
+) -> Option<exact_kernel::Cursor> {
+    let mut hit = None;
+    svg_text_runs_with(text, item, |paragraph, run, at| {
+        if run.text.is_empty() || !run.takes_hit() || paragraph.width <= 0.0 {
+            return;
+        }
+        let (ascent, descent) = paragraph.strut_font();
+        let baseline = at.1 + paragraph.first_baseline;
+        let top = baseline - ascent;
+        let bottom = baseline + descent;
+        if local.0 >= at.0
+            && local.0 <= at.0 + paragraph.width
+            && local.1 >= top
+            && local.1 <= bottom
+        {
+            hit = Some(run.cursor);
+        }
+    });
+    hit
+}
+
+/// Tight bounding box of an SVG `<text>` item's shaped character cells in local user space.
+pub(crate) fn svg_text_cell_bounds(
+    text: &crate::text::Shared,
+    item: &exact_kernel::svg::scene::TextItem,
+) -> Option<Rect4> {
+    let mut bounds: Option<Rect4> = None;
+    svg_text_runs_with(text, item, |paragraph, run, at| {
+        if run.text.is_empty() || paragraph.width <= 0.0 {
+            return;
+        }
+        let (ascent, descent) = paragraph.strut_font();
+        let baseline = at.1 + paragraph.first_baseline;
+        let top = baseline - ascent;
+        let height = (ascent + descent).max(0.0);
+        let cell = (at.0, top, paragraph.width, height);
+        bounds = Some(bounds.map_or(cell, |b| island::union(b, cell)));
+    });
+    bounds
 }
 
 /// A fill's or stroke's ink: its colour, or its gradient's stops with the
@@ -557,7 +616,7 @@ impl Painter {
             .map(|limit| format!("{limit}; drawing nothing"))
             .or_else(|| scene.refused.map(str::to_string));
         if let Some(note) = note {
-            if self.svg_warned.insert(node.key) {
+            if self.warned.insert(node.key) {
                 self.notes.push(format!("svg #{}: {note}", node.id));
             }
         }
@@ -586,7 +645,8 @@ impl Painter {
                 stack.extend(children);
             }
         }
-        self.paint_svg(&scene, clips, content, ts);
+        let focus = self.svg_focus_target(walk);
+        self.paint_svg(&scene, clips, content, ts, focus);
         self.svg_layers.clear();
     }
 
@@ -608,7 +668,13 @@ impl Painter {
         painter.viewport = css;
         painter.backend.begin(css.0, css.1, scale);
         let rect: Rect4 = (0.0, 0.0, css.0, css.1);
-        painter.paint_svg(scene, scene.clip, Shape::rect(rect), Transform::identity());
+        painter.paint_svg(
+            scene,
+            scene.clip,
+            Shape::rect(rect),
+            Transform::identity(),
+            None,
+        );
         painter.backend.finish()
     }
 
@@ -640,6 +706,7 @@ impl Painter {
         clips: bool,
         content: Shape,
         ts: Transform,
+        focus: Option<(exact_kernel::ViewId, [u8; 4])>,
     ) {
         if scene.view.is_none() {
             return;
@@ -688,7 +755,7 @@ impl Painter {
                     return None;
                 }
                 self.island(rect, |p, shift| {
-                    p.paint_svg(scene, clips, content, shift.pre_concat(ts));
+                    p.paint_svg(scene, clips, content, shift.pre_concat(ts), focus);
                 })
                 .map(|pixels| (rect, pixels))
             }) {
@@ -709,6 +776,9 @@ impl Painter {
         ));
         for item in &scene.items {
             self.svg_item(item, space, origin);
+        }
+        if let Some(target) = focus {
+            self.paint_svg_focus(scene, target, origin);
         }
         self.svg_clip = prev_clip;
         if clips {
@@ -770,7 +840,13 @@ pub fn resolve_with(
             let v = presented(id);
             Some(match p {
                 Property::Opacity => Value::scalar(v.opacity as f64),
-                Property::Translate => Value::new(v.translate.0 as f64, v.translate.1 as f64),
+                Property::Translate => Value {
+                    x: v.translate.0 as f64,
+                    y: v.translate.1 as f64,
+                    z: v.translate_percent.0 as f64,
+                    w: v.translate_percent.1 as f64,
+                    oklab: false,
+                },
                 Property::Scale => {
                     Value::new((v.scale.0 * v.press) as f64, (v.scale.1 * v.press) as f64)
                 }

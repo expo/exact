@@ -616,6 +616,7 @@ pub(in crate::window) enum Pointed {
     Moved((f32, f32)),
     Button {
         serial: u32,
+        time: u32,
         button: u32,
         pressed: bool,
     },
@@ -1015,6 +1016,8 @@ impl Dispatch<WlSeat, ()> for Listener {
             _ => {}
         }
         let pointer = capabilities.contains(wl_seat::Capability::Pointer);
+        entry.touch = capabilities.contains(wl_seat::Capability::Touch);
+        entry.capabilities_known = true;
         match (pointer, entry.pointer.is_some()) {
             (true, false) => {
                 entry.pointer = Some(Pointer {
@@ -1035,6 +1038,7 @@ impl Dispatch<WlSeat, ()> for Listener {
             }
             _ => {}
         }
+        state.report_capabilities();
     }
 }
 
@@ -1154,9 +1158,9 @@ impl Dispatch<WlPointer, u32> for Listener {
                 .then(|| Pointed::Moved(point(surface_x, surface_y))),
             wl_pointer::Event::Button {
                 serial,
+                time,
                 button,
                 state: WEnum::Value(pressed),
-                ..
             } => {
                 let pressed = pressed == wl_pointer::ButtonState::Pressed;
                 pointer.held.retain(|&b| b != button);
@@ -1183,6 +1187,7 @@ impl Dispatch<WlPointer, u32> for Listener {
                 state.refused(seat);
                 told.then_some(Pointed::Button {
                     serial,
+                    time,
                     button,
                     pressed,
                 })

@@ -122,6 +122,12 @@ impl WindowTree {
             if source.role == role::HEADING {
                 set_heading_level(&mut node, props.and_then(|props| props.heading()));
             }
+            if source.role == role::TABLE
+                && props.and_then(|props| props.get(PropId::AccessibilityRowCount)?.as_int())
+                    == Some(0)
+            {
+                node.set_row_count(0);
+            }
             let native = embedded(source.view);
             if native {
                 node.set_role(Role::Group);
@@ -151,17 +157,16 @@ impl WindowTree {
                 let children = (0..field.runs.len())
                     .map(|i| FieldRuns::id(id, i))
                     .collect::<Vec<_>>();
-                if let Some((mut transform, clip)) = field
+                if let Some((transform, clip)) = field
                     .layout
                     .as_ref()
                     .and_then(|l| l.transform.map(|t| (t, l.clip)))
                 {
                     // A scroll changes the text layer's placement. Every glyph remains
-                    // in its original paragraph coordinates.
+                    // in its original paragraph coordinates. A field is the page's,
+                    // never a surface's: its placement is in the window already.
                     let layer_id = NodeId(id.0 << 32);
                     let mut layer = Node::new(Role::GenericContainer);
-                    transform[4] += f64::from(origin.0);
-                    transform[5] += f64::from(origin.1);
                     let (x, y, w, h) = clip;
                     layer.set_transform(Affine::new(transform));
                     layer.set_bounds(Rect::new(

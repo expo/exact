@@ -4,10 +4,13 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
-import { agentRows, headTitles, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
+import * as navigation from '../constants/navigation.ts';
+import type { NavPage } from '../constants/navigation.ts';
+const { agentRows, headTitles, searchSuggestions, sections, tabs } = navigation;
+const homeCards = navigation.homeCards ?? [];
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
-import { decode, descriptionOf, plain, sectionDescriptionProblems } from './descriptions.ts';
+import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { promptOf } from './prompts.ts';
 
@@ -46,7 +49,7 @@ type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; s
 type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
-const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
+const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800', '#d73a49': '#cf222e', '#22863a': '#1a7f37' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
 const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/syntaxes/exact-contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
@@ -132,6 +135,15 @@ const docs = sections.flatMap(s => s.pages).map(read);
 const descriptionProblems = sectionDescriptionProblems(docs);
 if (descriptionProblems.length) {
   console.error(descriptionProblems.join('\n'));
+  process.exit(1);
+}
+const RECIPE_TITLE_NAMES = ['Android', 'Sign in with Apple'];
+const recipeTitleProblems = docs
+  .filter(d => d.nav.source.startsWith('recipes/'))
+  .filter(d => !d.title.startsWith('Recipe: ') || (/^Recipe: [A-Z](?![A-Z])/.test(d.title) && !RECIPE_TITLE_NAMES.some(name => d.title.startsWith(`Recipe: ${name}`))))
+  .map(d => `${d.nav.source}: "${d.title}": a recipe's title is "Recipe: " and a phrase in lower case, as "Recipe: a remembered setting"; a name keeps its capital once RECIPE_TITLE_NAMES in tools/gen.ts lists it`);
+if (recipeTitleProblems.length) {
+  console.error(recipeTitleProblems.join('\n'));
   process.exit(1);
 }
 const bySource = new Map(docs.map(d => [d.nav.source, d]));
@@ -374,6 +386,11 @@ const pages: SitePage[] = docs.filter(doc => !(publishing && doc.nav.hidden)).fl
     })),
   ];
 });
+const repeatedDescriptions = repeatedDescriptionProblems(pages.filter(p => !p.landing));
+if (repeatedDescriptions.length) {
+  console.error(repeatedDescriptions.join('\n'));
+  process.exit(1);
+}
 
 rmSync(OUT, { recursive: true, force: true });
 rmSync(MARKDOWN, { recursive: true, force: true });
@@ -414,10 +431,20 @@ const headTitleOf = (p: SitePage) => headTitles[p.path] ?? p.title;
 const firstPage = (section: (typeof sections)[number]) => section.pages.find(p => !p.hidden && !p.landing);
 const AGENT_INTRO = 'Give your coding agent these docs, or let it read any page as Markdown.';
 const agentLinks = agentRows.map((r, i) => ({ id: `${i}`, title: r.title, detail: r.detail, href: `/agents#${r.anchor}` }));
+const exploreCards = homeCards.length
+  ? homeCards.map((c, i) => ({ id: `${i}`, title: c.title, description: c.description, href: c.path, route: c.route, icon: c.icon }))
+  : sections.filter(s => s.card && firstPage(s)).map((s, i) => ({
+      id: `${i}`,
+      title: s.card!.title,
+      description: s.card!.description,
+      href: firstPage(s)!.path,
+      route: firstPage(s)!.route,
+      icon: s.title === 'Learn' ? 'symbol:icon.book' : s.title === 'Recipes' ? 'symbol:icon.layers' : 'symbol:icon.home',
+    }));
 // The home page's cards and agent rows, which its HTML draws from nav, written into its Markdown too.
 const homeMarkdown = () => {
   const md = (path: string, anchor = '') => `${ORIGIN}${path === '/' ? '/index' : path}.md${anchor ? `#${anchor}` : ''}`;
-  const cards = sections.filter(s => s.card && firstPage(s)).map(s => `- [${s.card!.title}](${md(firstPage(s)!.path)}): ${s.card!.description}`);
+  const cards = exploreCards.map(c => `- [${c.title}](${md(c.href)}): ${c.description}`);
   const rows = agentRows.map(r => `- [${r.title}](${md('/agents', r.anchor)}): ${r.detail}.`);
   return `\n## Explore the docs\n\n${cards.join('\n')}\n\n## For AI agents\n\n${AGENT_INTRO} [See all agent resources](${md('/agents')}).\n\n${rows.join('\n')}\n`;
 };
@@ -538,6 +565,7 @@ const nav = {
     return { ...tab, href: sections.find(s => s.tab === tab.id)!.pages[0].path, routes: pages.filter(x => sources.has(x.source)).map(x => x.route) };
   }),
   groups,
+  exploreCards,
   suggestions: searchSuggestions.map(({ title, routes }) => ({
     title,
     items: routes.map(route => {

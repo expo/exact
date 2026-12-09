@@ -46,6 +46,7 @@ extension Presenter {
             view.frame = frame
         }
         for member in members {
+            for run in member.inlineText { if let name = run.props["id"] { chrome.noteInlineNameChange(name) } }
             if member.setCursorInert(true) { member.window?.invalidateCursorRects(for: member) }
             release(member.id, forget: false)
         }
@@ -64,6 +65,7 @@ extension Presenter {
         for member in ended.members {
             member.setGhost(false)
             if navigation.stackSplit.holds(member) { navigation.stackSplit.retire(member) }
+            member.clearSvgFocus()
             svg?.forget(member.id)
             member.forget()
         }

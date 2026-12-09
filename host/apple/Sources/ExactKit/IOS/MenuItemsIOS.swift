@@ -88,7 +88,7 @@ extension MenuHost {
                         return DispatchQueue.main.async {
                             guard current() != nil, target.incarnation == targetToken, presenter.views[target.id] === target else { return }
                             let from = openerRef.wrappedValue.flatMap { presenter.views[$0.id] === $0 ? $0.id : nil }
-                            if self.isOpen(target) { if invocation.action == .toggle { self.drop(name) } } else { self.agentShow(target, named: name, from: from) }
+                            if self.isOpen(target) { if invocation.action == .toggle { self.drop(target.id) } } else { self.agentShow(target, named: name, from: from) }
                         }
                     }
                     #if os(tvOS)
@@ -105,6 +105,7 @@ extension MenuHost {
                 action.subtitle = face.subtitle
                 action.accessibilityLabel = name
                 if row.props["accessibilityChecked"] == "true" { action.state = .on }
+                else if row.props["accessibilityChecked"] == "mixed", !["radio", "menuitemradio", "switch"].contains(row.props["accessibilityRole"] ?? "") { action.state = .mixed }
                 // As the Mac's menu and iOS's alert have it: an inert row is shown, never chosen.
                 if row.disabled || row.authoredInert { action.attributes.insert(.disabled) }
                 if row.props["destructive"] == "true" { action.attributes.insert(.destructive) }
@@ -128,7 +129,8 @@ extension MenuHost {
             }
         }
         let filled = sections.filter { !$0.items.isEmpty }
-        kept.shape.append("§" + filled.map { "\($0.title ?? "-"):\($0.items.count)" }.joined(separator: ","))
+        let titleKey = path.isEmpty ? (pop.menuTitle ?? "") : ""
+        kept.shape.append("§\(titleKey)|" + filled.map { "\($0.title ?? "-"):\($0.items.count)" }.joined(separator: ","))
         if filled.count <= 1, filled.first?.title == nil { return filled.first?.items ?? [] }
         headers = Set(filled.compactMap(\.title).filter { !$0.isEmpty })
         return filled.map { UIMenu(title: $0.title ?? "", options: .displayInline, children: $0.items) }
@@ -155,7 +157,7 @@ extension MenuHost {
     private func submenu(of row: NodeView, path: [NodeView], opener: NodeView?, keeping: Bool) -> [UIMenuElement]? {
         guard let invocation = presenter?.invocation(of: row), invocation.action == .show || invocation.action == .toggle else { return nil }
         let sub = invocation.target
-        guard !isConfirmation(sub), sub.props["accessibilityRole"] == "menu", !path.contains(where: { $0 === sub }) else { return nil }
+        guard !isConfirmation(sub), sub.platformMayDismiss, sub.props["accessibilityRole"] == "menu", !path.contains(where: { $0 === sub }) else { return nil }
         let children = items(of: sub, path: path, opener: opener, keeping: keeping)
         return children.isEmpty ? nil : children
     }

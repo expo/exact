@@ -148,6 +148,135 @@ fn a_bound_design_name_and_synthetic_token_write_their_values() {
     );
 }
 
+/// LLP 1095 D10 (#3188) — a token named as a `color-mix()` operand bound at
+/// run time is its colour, so the browser mixes it as the native runner
+/// does; a `light-dark()` half still names nothing (D1).
+#[test]
+fn a_token_in_a_bound_mix_writes_its_value() {
+    let dir = crate::TestDir::new("exact-web-js-mix");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  surface = light-dark(#ffffff, #1c1c1e)\n  surface.card = #000000\n  pale = hsl(120 0% 100%)\n  canvastext = hsl(120 0% 100%)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  state c: string = \"surface\"\n  view\n    column\n      text \"a\" color=c\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let surface = "light-dark(#ffffffff, #1c1c1eff)";
+    let values = [
+        "color-mix(in srgb, #5a6a6f 9%, surface)",
+        "Color-Mix(In sRGB, surface.card 9%, #5a6a6f)",
+        "color-mix(surface, #5a6a6f)",
+        "light-dark(color-mix(in srgb, #5a6a6f 30%, surface), #000)",
+        "linear-gradient(90deg, color-mix(in srgb, #5a6a6f 30%, surface), #fff)",
+        "color-mix(in srgb, color-mix(in oklab, surface 50%, white), black)",
+        "color-mix(in srgb, #5a6a6f, light-dark(surface, #000))",
+        "light-dark(surface, #000)",
+        "color-mix(in srgb, rgb(1 2 3), url(surface))",
+        "color-mix(in srgb, /* ( */ surface, red)",
+        "color-mix(/* in srgb, */ in srgb /* , */, surface, red)",
+        "color-mix(in srgb, rgb(1 2 3) /* ) */, surface) surface",
+        "color-mix(in hsl, pale, red) pale",
+        "color-mix(in hsl, red, CanvasText) CanvasText",
+        "color-mix(in hsl, red, canvastext)",
+        "linear-gradient(in hsl, pale, red) pale",
+        "Repeating-Radial-Gradient(pale, surface 10px)",
+        "linear-gradient(CanvasText, light-dark(pale, red))",
+    ];
+    assert_eq!(
+        run(&color_map(&plan), &values),
+        serde_json::json!([
+            format!("color-mix(in srgb, #5a6a6f 9%, {surface})"),
+            "Color-Mix(In sRGB, #000000ff 9%, #5a6a6f)",
+            format!("color-mix({surface}, #5a6a6f)"),
+            format!("light-dark(color-mix(in srgb, #5a6a6f 30%, {surface}), #000)"),
+            format!("linear-gradient(90deg, color-mix(in srgb, #5a6a6f 30%, {surface}), #fff)"),
+            format!("color-mix(in srgb, color-mix(in oklab, {surface} 50%, white), black)"),
+            "color-mix(in srgb, #5a6a6f, light-dark(surface, #000))",
+            "light-dark(surface, #000)",
+            "color-mix(in srgb, rgb(1 2 3), url(surface))",
+            format!("color-mix(in srgb, /* ( */ {surface}, red)"),
+            format!("color-mix(/* in srgb, */ in srgb /* , */, {surface}, red)"),
+            format!("color-mix(in srgb, rgb(1 2 3) /* ) */, {surface}) {surface}"),
+            // A token whose bytes are not its value is written as the build
+            // carried it in a mix, which reads its hue, and as the literal
+            // path writes it elsewhere.
+            "color-mix(in hsl, hsl(120 0% 100%), red) #ffffffff",
+            // So is a role's override, in any case.
+            "color-mix(in hsl, red, hsl(120 0% 100%)) #ffffffff",
+            "color-mix(in hsl, red, hsl(120 0% 100%))",
+            // A gradient's stop is the token's text, or a role's
+            // override's, as the kernel reads one, so its hue is
+            // interpolated.
+            "linear-gradient(in hsl, hsl(120 0% 100%), red) #ffffffff",
+            format!("Repeating-Radial-Gradient(hsl(120 0% 100%), {surface} 10px)"),
+            "linear-gradient(hsl(120 0% 100%), light-dark(pale, red))",
+        ])
+    );
+}
+
+/// A bound gradient's stops are written as the kernel reads them under the
+/// theme: the page's text, read with no theme, is the native gradient, a
+/// role's override in either case included.
+#[test]
+fn a_bound_gradients_stops_are_what_the_kernel_reads() {
+    let dir = crate::TestDir::new("exact-web-js-stops");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  surface = light-dark(#ffffff, #1c1c1e)\n  pale = hsl(120 0% 100%)\n  veil = rgb(0 136 255 / 0.12)\n  canvastext = hsl(120 0% 100%)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  state c: string = \"surface\"\n  view\n    column\n      text \"a\" color=c\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let values = [
+        "linear-gradient(in hsl, CanvasText, red)",
+        "linear-gradient(in hsl, canvastext, red)",
+        "linear-gradient(in hsl, pale, red)",
+        "Radial-Gradient(pale, surface 10px)",
+        "linear-gradient(90deg, veil, surface 40%, CanvasText)",
+    ];
+    let mapped: Vec<String> = serde_json::from_value(run(&color_map(&plan), &values)).unwrap();
+    let read = |css: &str| exact_kernel::gradient::BackgroundImage::check(css).map(|g| g.css());
+    for (value, web) in values.iter().zip(&mapped) {
+        let native = {
+            let _theme =
+                exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(&plan));
+            read(value)
+        };
+        assert!(native.is_ok(), "{value}: {native:?}");
+        assert_eq!(read(web), native, "{value} is written {web}");
+    }
+}
+
+/// A varying token whose bytes are not its value is its written text in
+/// each tuple's rule, so a mix the browser makes over its property reads
+/// what the build's fold reads (LLP 1095 D10).
+#[test]
+fn a_varying_written_token_is_its_text_in_each_rule() {
+    let dir = crate::TestDir::new("exact-web-js-written");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  palette = paper | night\n\ntheme\n  veil = rgb(0 136 255 / 0.12)\n    when palette=night: #000000\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    column background-color=\"veil\"\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let css = crate::emit::emit(&plan, false, false).unwrap().css;
+    assert!(css.contains("--x-veil:rgb(0 136 255 / 0.12);"), "{css}");
+    assert!(css.contains("--x-veil:#000000ff;"), "{css}");
+}
+
 #[test]
 fn a_bound_accent_role_leaves_the_inherited_accent_unset() {
     let writes = style_writes(StyleId::AccentColor as u16, false, true).unwrap();
@@ -221,6 +350,32 @@ fn mapped_clears_and_invalid_values_keep_declarations_but_none_removes_them() {
             "{id:?}: {observed}"
         );
     }
+    // Bare `outline-style` clears (`""`, `"   "`, `"unset"`) and refusals (`"initial"`, `"solid"`)
+    // return `null` (and `clear_css` is empty) so the inline declaration is removed rather than
+    // setting `outline-style: unset` and hiding the UA `:focus-visible` ring.
+    assert!(clear_css(StyleId::OutlineStyle, false, false).is_empty());
+    let writes = style_writes(StyleId::OutlineStyle as u16, false, true).unwrap();
+    let map = writes[0].map.unwrap();
+    let script = format!("globalThis.exact={{journal:[],now:()=>0}};const m={map};console.log(JSON.stringify({{values:[null,'','   ','none','unset','initial','solid'].map(m),journal:exact.journal}}))");
+    let out = std::process::Command::new(std::env::var("BUN").unwrap_or_else(|_| "bun".into()))
+        .args(["-e", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let observed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        observed["values"],
+        serde_json::json!([null, null, null, "none", null, null, null]),
+    );
+    assert_eq!(
+        observed["journal"].as_array().unwrap().len(),
+        2,
+        "{observed}"
+    );
 }
 
 #[test]
@@ -406,6 +561,39 @@ fn a_bound_tint_clear_restores_the_symbol_role() {
     );
 }
 
+#[test]
+fn a_bound_text_decoration_color_maps_currentcolor_and_unset_to_decoration_current() {
+    let writes = style_writes(StyleId::TextDecorationColor as u16, false, true).unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].name, "text-decoration-color");
+    let map = writes[0].map.unwrap();
+    assert_eq!(
+        run(
+            &format!("v=>({map})(JSON.parse(v))"),
+            &[
+                "null",
+                "\"currentcolor\"",
+                "\"currentColor\"",
+                "\"unset\"",
+                "\"\"",
+                "\"#0000ff\""
+            ]
+        ),
+        serde_json::json!([
+            null,
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "#0000ff"
+        ])
+    );
+    assert_eq!(
+        clear_css(StyleId::TextDecorationColor, false, false),
+        "text-decoration-color:var(--exact-decoration-current,currentcolor);"
+    );
+}
+
 /// The role's CSS, as the literal path writes it, in the web's column, which
 /// [`SYSTEM_COLOR_MAP`] is built in.
 pub(crate) fn role(name: &str) -> String {
@@ -476,7 +664,7 @@ fn a_bound_text_style_is_its_rem() {
 #[test]
 fn a_bound_control_size_writes_the_literal_declarations() {
     let writes = style_writes(StyleId::ControlSize as u16, false, true).unwrap();
-    let values = ["mini", "small", "medium", "large", "null"];
+    let values = ["mini", "small", "medium", "large", "unset", "", "null"];
     let mapped: Vec<_> = writes
         .iter()
         .map(|w| {
@@ -493,12 +681,164 @@ fn a_bound_control_size_writes_the_literal_declarations() {
             .filter_map(|(w, out)| out[i].as_str().map(|v| format!("{}:{v};", w.name)))
             .collect();
         let mut style = exact_kernel::StyleProps::default();
-        if value != "null" {
+        if matches!(value, "unset" | "") {
+            style.written.set(StyleId::ControlSize);
+            assert_eq!(
+                bound, "--exact-control-font-size:initial;--exact-touch-floor:initial;",
+                "{value}"
+            );
+        } else if value != "null" {
             let size = exact_kernel::StyleValue::Text(value.into());
             style.set_dynamic(StyleId::ControlSize, &size).unwrap();
         }
         assert_eq!(bound, exact_web::css::css_text(&style, &[]).0, "{value}");
     }
+}
+
+/// Bound `font-size` on a `-exact-control-size` `select`/`input` applies the kernel's
+/// `StyleId::FontSize` validation and numeric normalization before clamping to `--exact-control-floor`.
+#[test]
+fn control_font_size_matches_the_kernel_validation_and_normalization() {
+    let cases: &[(&str, bool)] = &[
+        ("0", true),
+        ("-0", true),
+        ("0.0", true),
+        ("14", false),
+        ("12px", true),
+        ("12PX", true),
+        ("-0px", true),
+        ("-4px", false),
+        ("0.875rem", true),
+        ("1.5em", true),
+        ("2ch", true),
+        ("1lh", true),
+        ("5vw", true),
+        ("200%", false),
+        ("12pt", false),
+        ("1in", false),
+        ("medium", false),
+        ("x-small", false),
+        ("revert", false),
+        ("initial", false),
+        ("bogus", false),
+        ("var(--missing)", false),
+        ("calc(10px + var(--missing))", false),
+        ("env(safe-area-inset-top)", false),
+        ("-exact-subheadline", true),
+        ("min(-exact-body, 20px)", true),
+        ("min(20px, -exact-body)", true),
+        ("min(-exact-body, 0px)", false),
+        ("calc(-exact-body + 2px)", false),
+        ("calc(0px / 0)", true),
+        ("calc(nan * 1px)", true),
+        ("calc(1rem + 0px / 0)", true),
+        ("min(1rem, calc(0px / 0))", true),
+        ("calc(1px / 0 - 1rem / 0)", true),
+        ("calc(1rem / 0 - 1px / 0)", true),
+        ("calc(-1px / 0 + 1rem / 0)", true),
+        ("calc(-1px / 0 - -1rem / 0)", true),
+        ("calc(1px / 0 - 1vw / 0)", true),
+        ("calc((1rem - 16px) / 0)", true),
+        ("min(24px, calc((max(1rem, 16px) - 16px) / 0))", true),
+        ("min(24px, calc((1rem - 16px) / 0))", true),
+        ("calc(max(1px, 1rem / 0) - 1px / 0)", true),
+        ("min(24px, calc(1px / 0 - 1rem / 0))", true),
+        ("clamp(12px, calc(1px / 0 - 1rem / 0), 24px)", true),
+        ("min(24px, 1rem / 0)", true),
+        ("calc(1px / 0 + 1rem / 0)", true),
+        ("calc(-1px / 0 - 1rem / 0)", true),
+        ("min(24px, 1px / -0)", true),
+        ("calc(-0px)", true),
+        ("calc(1px / -0)", true),
+        ("min(24px, 1px / (-1 * 0))", true),
+        ("calc(-10px)", true),
+        ("calc(1px / 0)", true),
+        ("calc(-1px / 0)", true),
+        ("calc(-5vw)", true),
+        ("calc(-2rem)", true),
+        ("calc(1rem - 2rem)", true),
+        ("calc(1rem + 2px)", true),
+        ("calc(10px + 2px)", true),
+        ("calc(1in / 4)", true),
+        ("calc(2ch + 4px)", true),
+        ("calc(1lh + 2px)", true),
+        ("calc(10% + 2px)", false),
+        ("calc(1em + 2px)", false),
+        ("calc(10px+2px)", false),
+        ("clamp(10px, 2vw, 20px)", true),
+        ("max(10px, 2vw)", true),
+        ("min(10px, 20px)", true),
+        ("min(1rem, 20px)", true),
+        ("2dvw", true),
+        ("3cqi", true),
+    ];
+    let inputs: Vec<&str> = cases.iter().map(|(s, _)| *s).collect();
+    let script = format!(
+        "import {{mock}} from 'bun:test';mock.module('./rt.js',()=>({{invalidStyle:()=>{{}}}}));\
+         const {{parseControlFontSize}}=await import('./control-font-size.js');const T={};const out={}.map(v=>parseControlFontSize(v,v,T));\
+         const extras=[parseControlFontSize(null,null,T),parseControlFontSize(12,12,T),parseControlFontSize(-0,-0,T),\
+         parseControlFontSize(-2,-2,T),parseControlFontSize(NaN,NaN,T),parseControlFontSize(Infinity,Infinity,T),\
+         parseControlFontSize('','' ,T),parseControlFontSize('unset','unset',T),parseControlFontSize('inherit','inherit',T),\
+         parseControlFontSize('type.caption','var(--x-type-caption-size)',T)];\
+         console.log(JSON.stringify({{out,extras}}))",
+        *TEXT_STYLE_TABLE,
+        serde_json::to_string(&inputs).unwrap(),
+    );
+    let output = std::process::Command::new(std::env::var("BUN").unwrap_or_else(|_| "bun".into()))
+        .args(["-e", &script])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("bun runs parseControlFontSize");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (i, (raw, expect_ok)) in cases.iter().enumerate() {
+        let value = exact_kernel::StyleValue::Text((*raw).into());
+        let mut style = exact_kernel::StyleProps::default();
+        let kernel_ok = style.set_dynamic(StyleId::FontSize, &value).is_ok();
+        assert_eq!(kernel_ok, *expect_ok, "kernel expectation for {raw:?}");
+        let got_ok = parsed["out"][i]["ok"].as_bool().unwrap();
+        let got_authored = parsed["out"][i]["authored"].as_str();
+        let got_css = parsed["out"][i]["css"].as_str().unwrap();
+        assert_eq!(got_ok, kernel_ok, "JS ok vs kernel for {raw:?}: {got_css}");
+        if kernel_ok {
+            let k_css = exact_web::css::css_text_relative(&style, &[]).0;
+            let k_clamped = exact_web::css::control_size::clamp_font_size(&k_css);
+            let k_authored = k_clamped
+                .split(';')
+                .find_map(|d| d.strip_prefix("--exact-control-authored-font-size:"));
+            let k_val = k_clamped
+                .split(';')
+                .find_map(|d| d.strip_prefix("font-size:"))
+                .unwrap_or_else(|| panic!("no font-size in {k_clamped:?} for {raw:?}"));
+            assert_eq!(got_authored, k_authored, "authored math parity for {raw:?}");
+            assert_eq!(got_css, k_val, "clamped CSS parity for {raw:?}");
+        } else {
+            assert_eq!(got_authored, None, "invalid authored for {raw:?}");
+            assert_eq!(
+                got_css, "max(var(--exact-control-floor,0px),1em)",
+                "invalid fallback for {raw:?}"
+            );
+        }
+    }
+    assert_eq!(
+        parsed["extras"],
+        serde_json::json!([
+            {"ok": true, "authored": null, "css": null},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),12px)"},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),0px)"},
+            {"ok": false, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": false, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": false, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),1em)"},
+            {"ok": true, "authored": null, "css": "max(var(--exact-control-floor,0px),var(--x-type-caption-size))"},
+        ])
+    );
 }
 
 #[test]

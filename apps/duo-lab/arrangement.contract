@@ -95,7 +95,7 @@ component ArrangementScreen
       // it (`NavigationHostingIOS.topScroller`), so neither pane takes the bar's edge, the route pads below the bar, and
       // a hairline closes it off from the panes
       column id=`${prefix}-container` border-top=(nativeArrangement and not native and not anchored and direction == "row" ? "-exact-hairline solid -exact-separator" : none) arrangement=(native ? mode : "none") testId=`${prefix}-container` flex=1 min-height=0 position=(flowed and down ? "static" : "relative") display="flex" flex-direction=(anchored ? "column" : direction) justify-content=(flowed and across ? "space-between" : "flex-start") gap=(native ? 12 : 0)
-        Pane(name="Workspace", prefix=`${prefix}-workspace`, anchored=anchored, flowed=flowed, leading=true, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), foldPadding=(across ? foldPaddingX(viewport) : foldPaddingY(viewport)), spring=spring)
+        Pane(name="Workspace", prefix=`${prefix}-workspace`, routeKey=routeKey, anchored=anchored, flowed=flowed, leading=true, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), foldPadding=(across ? foldPaddingX(viewport) : foldPaddingY(viewport)), spring=spring)
           if anchored
             ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, bar=false, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
           // Under iOS's bar, which has no room for a subtitle beside the buttons on a narrow display, the first pane says
@@ -107,7 +107,7 @@ component ArrangementScreen
         // first in either reading direction; UIKit spaces its own Split and Overlay
         if not folded and not native
           Seam(vertical=(direction == "row"), testId=`${prefix}-divider`)
-        Pane(name="Activity", prefix=`${prefix}-activity`, anchored=anchored, flowed=flowed, leading=false, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), foldPadding=(across ? foldPaddingX(viewport) : foldPaddingY(viewport)), spring=spring)
+        Pane(name="Activity", prefix=`${prefix}-activity`, routeKey=routeKey, anchored=anchored, flowed=flowed, leading=false, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), foldPadding=(across ? foldPaddingX(viewport) : foldPaddingY(viewport)), spring=spring)
         // Folded, each pane keeps to its segment and the line stands in the middle of the band. The band's middle is the
         // viewport's, so the line is placed as the panes are, in a box that starts at the viewport's edge across the fold:
         // the container, or, down a fold on the web, the route
@@ -172,11 +172,11 @@ component ChromeItems
     // as its tint; the row in the pane, whose words are tinted already, fills the chosen button lightly. The buttons show
     // on iOS only, where an unsaid button is `plain`
     if controls
-      button appearance="auto" press=showSplit aria-pressed=(mode == "split") buttonStyle=(mode == "split" ? "tinted" : "plain") color=(mode == "split" ? "AccentColor" : none) testId=`${prefix}-split`
+      button appearance="auto" press=showSplit aria-pressed=(mode == "split") buttonStyle=(mode == "split" ? "tinted" : bar ? "plain" : "bordered") color=(mode == "split" ? "AccentColor" : none) testId=`${prefix}-split`
         text "Split"
-      button appearance="auto" press=showOverlay aria-pressed=(mode == "overlay") buttonStyle=(mode == "overlay" ? "tinted" : "plain") color=(mode == "overlay" ? "AccentColor" : none) testId=`${prefix}-overlay`
+      button appearance="auto" press=showOverlay aria-pressed=(mode == "overlay") buttonStyle=(mode == "overlay" ? "tinted" : bar ? "plain" : "bordered") color=(mode == "overlay" ? "AccentColor" : none) testId=`${prefix}-overlay`
         text "Overlay"
-      button appearance="auto" press=showAuthored aria-pressed=(mode == "css") buttonStyle=(mode == "css" ? "tinted" : "plain") color=(mode == "css" ? "AccentColor" : none) testId=`${prefix}-css`
+      button appearance="auto" press=showAuthored aria-pressed=(mode == "css") buttonStyle=(mode == "css" ? "tinted" : bar ? "plain" : "bordered") color=(mode == "css" ? "AccentColor" : none) testId=`${prefix}-css`
         text "Authored"
     // Gray, so it shows as a button on the web, where a bar's word button is a bare word. iOS's bar draws its own item;
     // the row in the first pane (Authored, folded) shows it gray too, beside toggles that stay plain. A pushed screen has
@@ -189,6 +189,7 @@ component Pane
   props
     name: string
     prefix: string
+    routeKey: string
     anchored: bool
     flowed: bool
     leading: bool
@@ -230,11 +231,11 @@ component Pane
   action increment
     count = count + 1
   action confirm
-    showModal(`${prefix}-confirmation`)
+    showModal(`${prefix}-${routeKey}-confirmation`)
   action clear
     draft = ""
   view
-    scroll id=`${prefix}-pane` testId=`${prefix}-pane` flex-grow=(paneBasis == "auto" ? 0 : 1) flex-shrink=1 flex-basis=paneBasis min-width=0 min-height=0 position=(anchored or lower ? "absolute" : "relative") top=paneTop left=paneLeft right=paneRight align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=paneBottom width=paneWidth height=paneHeight -exact-layout-transition=spring background-color="Canvas"
+    scroll id=`${prefix}-pane` testId=`${prefix}-pane` overflow-x="hidden" -exact-safe-area-ignore=(anchored ? "container" : sidesOff ? "container left right" : none) flex-grow=(paneBasis == "auto" ? 0 : 1) flex-shrink=1 flex-basis=paneBasis min-width=0 min-height=0 position=(anchored or lower ? "absolute" : "relative") top=paneTop left=paneLeft right=paneRight align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=paneBottom width=paneWidth height=paneHeight -exact-layout-transition=spring background-color="Canvas"
       column padding-top=paddingTop padding-bottom=paddingBottom padding-left=paddingLeft padding-right=paddingRight gap=12
         children
         text name role="heading" aria-level=2 testId=`${prefix}-heading`
@@ -244,20 +245,20 @@ component Pane
         // the strip (`break-word` can draw a dictionary hyphen on iOS)
         text draft overflow-wrap="anywhere" testId=`${prefix}-echo`
         row gap=12 align-items="center" flex-wrap="wrap"
-          button press=increment testId=`${prefix}-increment`
+          button press=increment buttonStyle="tinted" testId=`${prefix}-increment`
             text "Add one"
           text `${count}` font-variant-numeric="tabular-nums" testId=`${prefix}-count`
-          button press=confirm testId=`${prefix}-clear`
+          button press=confirm buttonStyle="bordered" testId=`${prefix}-clear`
             text "Clear draft"
-        dialog role="alertdialog" aria-label="Clear draft?" id=`${prefix}-confirmation` testId=`${prefix}-confirmation`
+        dialog role="alertdialog" aria-label="Clear draft?" id=`${prefix}-${routeKey}-confirmation` testId=`${prefix}-confirmation`
           text "Clear this draft?"
-          button command="close" commandfor=`${prefix}-confirmation` testId=`${prefix}-cancel`
+          button command="close" commandfor=`${prefix}-${routeKey}-confirmation` testId=`${prefix}-cancel`
             text "Keep draft"
-          button press=clear command="close" commandfor=`${prefix}-confirmation` destructive=true testId=`${prefix}-confirm`
+          button press=clear command="close" commandfor=`${prefix}-${routeKey}-confirmation` destructive=true testId=`${prefix}-confirm`
             text "Clear"
         for row in rows key=row
           column padding-top=12 padding-bottom=12 gap=4 testId=`${prefix}-row-${row}`
-            text `${name} ${row}` role="heading" aria-level=3
+            text `${name} ${row}` role="heading" aria-level=3 font-variant-numeric="tabular-nums"
             text "Each pane scrolls independently. Try rotating, folding, opening the keyboard, and returning from another screen."
 
 // A line between panes: a hairline border, which a host draws at least a device pixel thick, though Safari can draw

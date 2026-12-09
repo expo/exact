@@ -71,22 +71,27 @@ extension Presenter {
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
             AriaCarriers.forget(presenter: self)
             views.removeAll(); inlineOwners.removeAll(); listViews.removeAll()
-            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
+            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
             scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
+            offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
-            hoveredInline = nil; hovered = nil; editing = nil; inputStarted = nil
-            cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil
+            hoverTransition &+= 1; inlineHoverTransition &+= 1
+            clearHoverTracking()
+            hoveredInline = nil; hovered = nil; hoveredNodes = []; hoveredSvg = []; hoveredSvgOwner = nil; hoverTrack = HoverTrack(); editing = nil; inputStarted = nil
+            cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil; svgFontsText = nil
             defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
             scrollPump.reset(); textIndex.reset(); textClips = nil
-            textViews.removeAll(); owedText.removeAll(); movingText.removeAll(); presentedText.removeAll(); changedText.removeAll()
+            textViews.removeAll(); owedText.removeAll(); textNamespace = nil; movingText.removeAll(); inlineMenuTexts.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
             videoVisibility?.reset()
             fixedGradients.removeAllObjects()
+            intersectNodes.removeAllObjects()
+            ScrollMembership.epoch &+= 1
             pageGeometryOwed = false; projectionSyncOwed = false
             for (_, _, dropped) in waiting { dropped() }
             waiting.removeAll()
@@ -108,9 +113,10 @@ extension Presenter {
               batch.controlReads == nil, !batch.controls,
               batch.error == nil, batch.wakelock == nil, batch.orientation == nil,
               !batch.layoutProvisional, batch.input == nil,
+              // Test the batch's own terms first: `syncOwed` asks UIKit for transition coordinators
+              batch.ops.allSatisfy({ $0.op == .present }),
               !pageGeometryOwed, !navigation.syncOwed,
-              !Presenter.animationMayBeOpen,
-              batch.ops.allSatisfy({ $0.op == .present }) else { return false }
+              !Presenter.animationMayBeOpen else { return false }
         for op in batch.ops where flats.isFlat(op.id) && op.property != "opacity" { return false }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
         let phase = HostPhases.shared.begin(.apply)
@@ -162,10 +168,12 @@ extension Presenter {
             waiting = []
             for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
         }
+        reconcileTextNamespace()
         if spatial || !owedText.isEmpty { scrollPump.batchApplied(moved: spatial) }
         #if os(iOS)
         if spatial { textSelection.batchEnded() }
         #endif
+        if spatial { scheduleHoverReconcile() }
         return true
     }
 

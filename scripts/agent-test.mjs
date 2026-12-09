@@ -13,22 +13,20 @@ import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import {
-  compareBox,
-  compareLayoutMeasures,
-  measureLayoutBox,
-  samplePoints,
-  unopenedHint,
-} from './agent-compare.mjs';
+import { compareBox, compareLayoutMeasures, measureLayoutBox, samplePoints, unopenedHint } from './agent-compare.mjs';
 export { unopenedHint } from './agent-compare.mjs';
-import { perfDelta, readBox } from './agent-inspect.mjs';
+import { answerTimerNote, perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
-import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
+import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
+import { createWebTestPool } from './agent-web-pool.mjs';
+import { createPlanBuildCache } from './agent-web-plan.mjs';
+import { faultPrefixKey } from '../host/web/faults.js';
+import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
-import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
@@ -36,25 +34,13 @@ import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.
 import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
 export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
-  backendFetchPrefixes,
-  backendOriginSource,
-  backendPreflight,
-  faultRequest,
-  fetchOrigins,
-  loopbackOrigins,
-  nativeFetchOrigins,
-  prefixMatchesGrants,
-  resolveFaultPrefix,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, pageOriginOf, prefixMatchesGrants,
+  resolveFaultPrefix, resolveNativeBinary, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 export {
-  backendFetchPrefixes,
-  backendOriginSource,
-  backendPreflight,
-  faultRequest,
-  fetchOrigins,
-  loopbackOrigins,
-  nativeFetchOrigins,
-  resolveFaultPrefix,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, pageOriginOf, resolveFaultPrefix, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 
 /** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, which is what it draws, else a checkbox's
@@ -264,6 +250,16 @@ export function targetsIn(nodes, limit = 12) {
 /** The host as a test's `on` names it (LLP 1146 D7): `mac` is macOS's other name, and the sample host's
  * sessions are the Mac's and the iPhone's. */
 export const testScope = (host) => ({ mac: 'macos', host: 'macos', 'host-ios': 'ios' })[host] ?? host;
+
+/** Why a test that holds or releases a source cannot run on `host`, or null where it can: only the native runner keeps
+ * a held source's results (LLP 1103 D5a), and the web refuses the steps and a launch table that holds one. */
+export function sourceHoldRefusal(t, host) {
+  if (DRIVEN_NATIVE_HOSTS.has(host)) return null;
+  const st = t.steps.flatMap((x) => [x, ...(x.steps ?? [])]).find((x) => x.op === 'hold-source' || x.op === 'release-source');
+  if (!st) return null;
+  const native = [...DRIVEN_NATIVE_HOSTS].filter((h) => testScope(h) === h).join(', ');
+  return `line ${st.line}: ${st.op.replace('-', ' ')} is unavailable on the web: only the native runner keeps a held source's results; scope the test with \`test ${JSON.stringify(t.name)} on ${native}\``;
+}
 
 /** What an authored `pick` that found no picker held says to do first. A tap on the file input holds one on the
  * web, and on Linux only when the input has an id; macOS and iOS hold one for `showPicker(id)` alone. */
@@ -523,8 +519,9 @@ export function driveNotes(s, { host, storage, origins = [] }) {
       // Resource failures are normal authored states (failed/failure gates). Keep them in state/logs;
       // request-shape refusals above and failing assertions below still get actionable notes.
       if (process.env.EXACT_AGENT_DEBUG) for (const [name, why] of Object.entries(state?.failed ?? {})) note(`failed ${name} ${why}`, `resource ${name} failed: ${why}`);
-      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
+      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && p.timer === undefined).map((p) => p.name);
       if (early && pending.length) note('early', `${op} read the app with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply has surely landed only after a clock step, so a drive that reads the app's data starts with "clock data"`);
+      const timer = early && answerTimerNote(state); if (timer) note('early timer', timer);
     } catch { /* advice only */ }
   };
 }
@@ -651,6 +648,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
     : step.op === 'rotate' ? `rotate ${step.orientation}`
     : step.op === 'fold' ? `fold ${step.degrees}`
     : step.op === 'presence' ? `presence ${step.answer}`
+    : step.op === 'release-source' ? `release source ${step.source}`
     : step.op === 'ticket' ? (step.text !== undefined ? `type ${JSON.stringify(`@${step.target}`)} ${JSON.stringify(step.text)}` : `tap ${JSON.stringify(`@${step.target}`)} ${/^\S+$/.test(step.choice) ? step.choice : JSON.stringify(step.choice)}`)
     : (step.op === 'tap' && positionedTap(step)?.operation) || `${step.op} ${JSON.stringify(step.target)}${step.op === 'type' ? ` ${JSON.stringify(step.text)}` : ''}`;
   const location = at => `${at.file}:${at.line}:${at.col}`;
@@ -696,29 +694,24 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-/** The net.fetch grants used to resolve rooted fault prefixes: on web, read the build's grants; under `--url`, read
- * them only when a build path was explicitly named (`webDist` or `EXACT_WEB_DIST`). */
-export function faultGrants({ host, url, webDist, env = process.env } = {}) {
-  if (host !== 'web') return [];
-  const dist = url ? (webDist ?? env?.EXACT_WEB_DIST) : webDist;
-  return dist ? fetchOrigins(resolve(dist)) : [];
-}
-
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
-  // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
-  const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
+  // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
+  const launched = { ...process.env, ...(env ?? {}) };
+  const isDevice = Boolean(device);
+  const scopedSelected = scopeAppTarget(selected, launched);
+  // Resolve the Android carrier and native binary once for size checks, grant lookup, and every session launch/reload.
+  const androidReader = host === 'android'
+    ? Boolean(launched.EXACT_ANDROID_BIN ? launched.EXACT_ANDROID_BIN.endsWith('.apk') : (reader ?? launched.EXACT_ANDROID_READER))
+    : reader;
+  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
+  const apk = host === 'android' && androidReader;
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
   const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
-  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: { ...process.env, ...(env ?? {}) } });
-  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
-  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
-  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
-  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
-  const clocks = await Promise.all(shared.map(o => backendClock(o)));
+  const granted = faultGrants({ host, url, webDist: elsewhere ? explicitWebDist : webDist, env: launched });
   let schema = '';
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
@@ -728,9 +721,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir],
     { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
   if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
-  // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else the grants
-  // app.ts names as the build evaluates them, when no web admission file exists.
-  const appOrigins = host !== 'web' ? nativeFetchOrigins(selected.dir, { ...process.env, ...(env ?? {}) }) : [];
   const authored = JSON.parse(c.stdout), properties = authored.properties.filter(p => p.kind === 'always');
   const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
   if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
@@ -738,27 +728,56 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
   const tests = authored.tests.map((t, index) => ({ ...t, index }))
     .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
-  const active = backendFetchPrefixes(tests.filter(inScope), granted.length ? granted : appOrigins, { host });
+  // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
+  // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
+  const unlaunched = (t) => {
+    if (!inScope(t)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+    const refusal = sourceHoldRefusal(t, host);
+    return refusal && { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] };
+  };
+  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
+  const outcome = () => {
+    const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
+    return { passed: results.length - failed - skipped, failed, skipped, results };
+  };
+  const activeTests = tests.filter((t) => !unlaunched(t));
+  if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
+  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
+  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
+  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
+  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
+  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
+  const clocks = await Promise.all(shared.map(o => backendClock(o)));
+  // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else app.ts's
+  // evaluated grants and any Rust crate grants recorded in the host's built receipt.
+  const nativeFaults = host !== 'web' && hasFetchPrefixSteps(activeTests)
+    ? resolveNativeFaultOrigins(scopedSelected, launched, { host, device: isDevice, reader: androidReader, bin: nativeBin })
+    : { origins: [], backend: null, unavailable: null };
+  const pageOrigin = host === 'web' ? pageOriginOf(url) : null;
+  const faultOrigins = granted.length ? granted : nativeFaults.origins, faultOpts = { host, backend: nativeFaults.backend, unavailable: nativeFaults.unavailable, ...(pageOrigin ? { pageOrigin } : {}) };
+  const active = backendFetchPrefixes(activeTests, faultOrigins, faultOpts), earlyNoteFor = createEarlyFetchNote(authored.tests, { activeIndices: new Set(activeTests.map(t => t.index)), resolvePrefix: p => resolveFaultPrefix(p, faultOrigins, () => {}, faultOpts), pageOrigin });
   const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
-  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
-  // Where the host keeps its stores, as it will see its environment (a drive's env overrides the driver's).
-  const launched = { ...process.env, ...(env ?? {}) };
-  const id = selected.id, chrome = host === 'web' && (browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome') === 'chrome';
-  const base = device ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(selected), host === 'macos' || host === 'mac' ? macAppGroup(selected) : null);
-  // A run's own names where the driver can remove them; a simulator's (one drive at a time: a launch ends the
-  // last) reuse one store a test, emptied at launch, so they cannot pile up in its app container.
-  // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
+  const id = selected.id, browserName = browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome', chrome = host === 'web' && browserName === 'chrome';
+  const base = isDevice ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(scopedSelected, launched), host === 'macos' || host === 'mac' ? macAppGroup(scopedSelected, launched) : null);
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
-  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
+  const fixedPort = host === 'web' ? webPort(port, launched) : null;
+  const hasSharedServer = Boolean(server) || active.some((t) => t.steps.some((st) => ['request', 'authorize', 'signed-in'].includes(st.op) || st.steps?.some((inner) => ['request', 'authorize', 'signed-in'].includes(inner.op))));
+  const effectiveWorkers = resolveTestWorkers({ host, browser: browserName, jobs, workers, env: launched, activeCount: active.length, running, hasSharedServer, sharedCount: shared.length, reseeded, fixedPort, elsewhere, atStep, atEnd, replayShots, replayLaunch });
+  const usePool = canUseWebPool({ host, browser: browserName, elsewhere, atStep, atEnd, env: launched });
+  const ownedPool = usePool && !webPool ? createWebTestPool({ app, webDist, plan, env, port: fixedPort, noCache }) : null;
+  const activePool = usePool ? (webPool ?? ownedPool) : null;
+  const ownedPlanCache = host === 'web' && !elsewhere && plan && !activePool && !planCache ? createPlanBuildCache() : null;
+  const activePlanCache = !activePool ? (planCache ?? ownedPlanCache) : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
-  for (const t of tests) {
+  const runOne = async (t) => {
     const n = t.index;
-    if (done) break;
-    if (!inScope(t)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
+    const unrun = unlaunched(t);
+    if (unrun) return unrun;
     const failures = [], expectedRefusals = [], index = n;
     const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
@@ -777,12 +796,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const media = {}, permissions = {}; // the latest of each, which a `reload` applies again
     let beforeData = false, leading = 0, reset = null, opensAt = null; // `at`'s location, where the app opens (LLP 1153 D5)
     // `fail fetch` / `fail source` lines that lead the steps are armed before the app's first data load (LLP 1103 D3).
-    const armed = new Map(), armedSources = new Map(); // prefix/source -> the line that armed it with a count
+    const armed = new Map(), armedSources = new Map(); // outstanding counted faults
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
     for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'hold-fetch', 'release-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
-    const early = (st) => notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
+    const early = earlyNoteFor(t.steps, notes);
     for (const st of t.steps) {
       if (st.op === 'before-data') beforeData = true;
       else if (st.op === 'fresh') reset = st;
@@ -806,13 +825,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     facts.substitutes = substitutes;
     delete facts.restoreSubstitutes;
     // A size the carrier cannot give: run at another, the test would fail on what that size was to show.
-    if (apk && facts.size) { landed({ name: t.name, index: n, failures: [], notes, skipped: `size ${facts.size.join('x')}: the APK runs at the phone's size; --headless takes it` }); continue; }
+    if (apk && facts.size) return { name: t.name, index: n, failures: [], notes, skipped: `size ${facts.size.join('x')}: the APK runs at the phone's size; --headless takes it` };
     // A zone or locale the driver refuses fails this test at its line, not the run. `epoch now` is read here, once
     // a test, so a `reload` relaunches from the same date on every host. `facts.epoch` is the date at the clock's zero
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
     try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] };
     }
     for (const [i, origin] of shared.entries()) {
       const warning = backendClockNote(facts.epoch, clocks[i], origin);
@@ -821,13 +839,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     try {
       await running?.beforeTest();
     } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes };
     }
     // `fresh`: the backend emptied (and seeded) before the app opens; a refusal fails this test at its line.
     if (reset) try { await resetBackends(backends, freshRows(file, reset.seed), 10000, selected); } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: line ${reset.line}: ${e.message}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: line ${reset.line}: ${e.message}`], notes };
     }
     if (sessions.length || secrets.length) {
       try {
@@ -840,8 +856,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           for (const st of sessions) stored.push(['#oauth.' + st.key, await signedInSession(server, st.key, st.account)]);
         }
       } catch (e) {
-        landed({ name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes });
-        continue;
+        return { name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes };
       }
     }
     if (stored.length) {
@@ -858,14 +873,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
     const reached = async () => { const { clock } = await s.op({ op: 'tags' }).catch(() => ({})); return facts.epoch + Math.floor(Number.isFinite(clock) ? clock : s.now); };
-    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, device, phone, reader, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, webPool: activePool, ...(activePlanCache ? { planCache: activePlanCache } : {}), ...(noCache ? { noCache: true } : {}), device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
     let s;
     try { s = await launch(fresh); } catch (e) {
       if ((!running && !e.retrySimulator) || e.missingBuild) throw e; // no build: the next test would say the same
       let why = e.message;
       try { running?.check(); } catch (dead) { why = dead.message; }
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${why}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${why}`], notes };
     }
     const prefer = async (st) => {
       const name = st.name.toLowerCase().replace(/[^a-z]/g, '').replace(/^prefers?/, '');
@@ -881,8 +895,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     };
     // Each session's own: its mutation count, the state its properties last held, its failures and refusals read.
     const mutationClocks = new Map(), mutationClock = () => mutationClocks.get(s.session) ?? mutationClocks.set(s.session, testMutationClock()).get(s.session);
-    // The app's data lands before the first step, as `clock data` lands it: activation and every request in flight,
-    // the clock unmoved and no timer fired (habits, pomodoro, kanban: a store opened at launch raced the first step).
+    // The app's data lands before the first step, including answer timers due at the current clock.
     // `before data` does not wait (what has landed then is the host's: a native app ran on real time before the
     // driver connected). An unsettled wait leaves the expects to name what is still in flight; a data module that did
     // not load fails the test here, with its own error.
@@ -892,7 +905,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // at the virtual time the test had reached, as a phone restarted at 9:05 wakes at 9:05 (LLP 1116.009 D1).
     // It asks what persists, so storage the app started and did not await finishes first, as `clock data` lands it
     // (LLP 1097 D9): a write lost at `reload` is what a crash does. The next `logs` begins with what it waited for.
-    const reload = async () => {
+    let sessionClosed = false;
+    const reload = async (overrideUrl = undefined) => {
       facts.restoreSubstitutes = true;
       mutationClocks.clear();
       const b = (await s.state().catch(() => ({}))).background, waiting = b ? b.queued + b.inFlight : 0;
@@ -902,13 +916,15 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       }
       const notes = waiting ? [`reload: waited for ${waiting} storage operation${waiting === 1 ? '' : 's'}`] : [];
       // The fault table as it is now, not as it was at launch (LLP 1103 D3): a cleared or spent fault stays so.
-      // A page whose table no fetch or fault request made yet still has its launch's; an unreadable state is an error.
+      // A page whose table no fetch or fault request made yet still has its launch's. A native runner loads its table
+      // at boot, so there a state without one has an empty one (a launch's only hold released), which the relaunch
+      // carries, the drive's own table included. An unreadable state is an error.
       const now = await s.state().catch((e) => { throw new Error(`reload: could not read the fault table to carry: ${e.message}`); });
-      const failFetch = now.faults ? faultSpecOf(now.faults) : undefined;
+      const failFetch = now.faults ? faultSpecOf(now.faults, { allowHoldSource: DRIVEN_NATIVE_HOSTS.has(host) }) : undefined;
       facts.epoch = await reached();
       if (s.host === 'web') { await s.carrier.reset({ keep: true, failFetch, substitutes, epoch: facts.epoch }); s.now = 0; s.contact = null; resetLogs(s); }
       else {
-        const environment = { ...(env ?? {}), ...fixture };
+        const environment = { ...(env ?? {}), ...fixture, EXACT_AGENT_FAIL_FETCH: '' };
         if (now.store?.some(name => name.startsWith('exact.state.#window.'))) {
           const id = randomUUID().replaceAll('-', '');
           const reply = await s.op({ op: 'saveWindow', id });
@@ -916,7 +932,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           environment.EXACT_AGENT_RESTORE_WINDOW = id;
         }
         await s.close();
-        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? facts.failFetch, env: environment, app, appServerUrl, webDist, device, phone, reader, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        sessionClosed = true;
+        const nextUrl = overrideUrl !== undefined ? overrideUrl : url;
+        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? '', env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: nextUrl, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        sessionClosed = false;
       }
       s.notes = notes;
       // A module's permission is the runner's, which starts again, as a phone keeps a granted one across a restart.
@@ -924,6 +943,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const r = await s.prefer({ [name]: value });
         if (r?.error) throw new Error(r.error);
       }
+      return s;
     };
     // The clock stands still between steps: a reply may land between them
     // (host I/O, LLP 1012 §2), but what an input started (a reply, a
@@ -948,14 +968,14 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // mutation whose reply was refused (sb4 farm wave 6, E3: the same refusal, with no `state.failed` to show it).
     const fail = async (message, masked) => {
       const state = masked ?? await s.state().catch(() => ({}));
-      const failed = Object.entries(state.failed ?? {}).map(([name, why]) => ` (resource ${name} failed: ${why}; it shows its placeholder or last value)`).join('')
-        + [...refusedReplies((await peekLogs(s, 0).catch(() => null))?.lines)].map(([name, why]) => ` (${replyNote(name, why)})`).join('');
+      const timer = answerTimerNote(state), failed = Object.entries(state.failed ?? {}).map(([name, why]) => ` (resource ${name} failed: ${why}; it shows its placeholder or last value)`).join('')
+        + [...refusedReplies((await peekLogs(s, 0).catch(() => null))?.lines)].map(([name, why]) => ` (${replyNote(name, why)})`).join('') + (timer ? ` (${timer})` : '');
       // One the server holds (`exactHeld`, LLP 1016.000 D9) no clock lands: named apart, whatever else is said.
       const heldBy = (state.pending ?? []).filter((p) => p.held).map((p) => p.name);
       const held = heldBy.length ? ` (held by the server, which no clock waits on: ${heldBy.join(', ')}; after an action whose push you read, \`clock held\` waits for its reply)` : '';
       if (unpolled != null) return failures.push(`${message}${failed} (line ${unpolled} wrote to the server, and the clock has not moved past the app's next read since: \`clock +<its poll's ms>\`, then \`clock data\`)${held}`);
       if (input != null) return failures.push(`${message}${failed} (the clock has not moved since line ${input}'s input: a reply, a mutation's \`then\` or a transition lands at \`clock settle\`; a timer fires when the clock reaches its time, \`clock +N\`)${held}`);
-      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
+      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && p.timer === undefined).map((p) => p.name);
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
     const held = new Map();
@@ -984,13 +1004,14 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
-      const unfired = async (prefix) => {
-        const line = armed.get(prefix);
-        if (line == null) return;
-        armed.delete(prefix);
+      const unfired = async (requestedPrefix) => {
+        const key = faultPrefixKey(requestedPrefix), st = armed.get(key);
+        if (!st) return;
+        const { prefix, line } = st;
+        armed.delete(key);
         let state;
         try { state = await s.state(); } catch (e) { failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)}: could not read whether it fired: ${e.message}`); return; }
-        const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.prefix === prefix && e.method === undefined);
+        const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.method === undefined && faultPrefixKey(e.prefix) === key);
         if (!f || f.hits === 0) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} times ${f?.times ?? '?'} matched no fetch`);
       };
       const unfiredSource = async (source) => {
@@ -1009,7 +1030,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (!armed.size && !armedSources.size) return;
         const faults = (await s.state()).faults ?? [];
         for (const f of faults) {
-          if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(f.prefix);
+          if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(faultPrefixKey(f.prefix));
           if (f.family === 'source' && f.hits > 0) armedSources.delete(f.prefix);
         }
       };
@@ -1051,6 +1072,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'fail-fetch': case 'answer-fetch': case 'pass-fetch':
           case 'hold-fetch': case 'release-fetch':
           case 'fail-source': case 'pass-source': case 'answer-source':
+          case 'hold-source': case 'release-source':
           case 'answer-stream': case 'pass-stream': case 'drop-stream':
             await runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data });
             break;
@@ -1180,7 +1202,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           // The window's close button (studio diary R17): a window a `beforeunload` keeps stays and the test goes on;
           // one that closed takes the session, so a step after it fails naming it.
           // Counted faults are checked first: a window that closes takes the table with it.
-          case 'close': for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); delivered(await s.closeWindow()); input = st.line; break;
+          case 'close': for (const { prefix } of [...armed.values()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); delivered(await s.closeWindow()); input = st.line; break;
           // The platform's Back (LLP 1116.006 D4): an open dialog's cancel, else the top sheet's dismissal, else the pushed
           // route popped. Nothing to go back from fails the step; a Back the app refuses (a disabled control, closedby="none") is a note.
           case 'back': { const r = await s.back(); delivered(r); if (r?.refused) notes.push(`line ${st.line}: back refused: ${r.refused}`); input = st.line; break; }
@@ -1354,7 +1376,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           default: failures.push(`${at}: unknown step ${st.op}`);
         }
         if (closedAt == null) await mutationClock().advance(s, properties.length ? async (state, delta) => {
-          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session'].includes(st.op)) {
+          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session', 'release-source'].includes(st.op)) {
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
@@ -1375,9 +1397,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         }
       }
       if (closedAt == null && !failures.length) await checkPlatformViews();
-      if (closedAt == null) { for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); }
+      if (closedAt == null) { for (const { prefix } of [...armed.values()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); }
       else {
-        for (const [prefix, line] of armed) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
+        for (const { prefix, line } of armed.values()) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
         for (const [src, line] of armedSources) failures.push(`${t.name}: line ${line}: fail source ${JSON.stringify(src)} matched no source call before the window closed at line ${closedAt}`);
       }
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
@@ -1389,7 +1411,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       } catch { /* advice only */ }
       // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it
       if (closedAt == null && !failures.length && !atEnd && ['ios', 'host-ios'].includes(host)) await compareWithFreshBuild(s, t.name, notes, failures);
-      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
+      const restartEnd = async () => {
+        const current = s.host === 'android' && !(url && /^https?:\/\//i.test(url)) ? ((await s.state().catch(() => ({}))).navigation?.url ?? undefined) : undefined;
+        await reload(current); await data(); return s;
+      };
+      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(['web', 'android'].includes(s.host) ? { restart: restartEnd } : {}) }).catch((e) => ({ error: e.message }));
       // A failed test shows what the data module logged, the last lines of it (sb4 farm wave 7, E1: 093 rendered
       // values into the view to see them; `logs` had them all along). Advice only.
       if (failures.length && closedAt == null) try {
@@ -1402,19 +1428,25 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (said.length) notes.push(`the data module logged${said.length > 8 ? ` (the last 8 of ${said.length})` : ''}: ${said.slice(-8).join(' | ')}`);
       } catch { /* advice only */ }
     } finally {
-      if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
-      // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
-      await s.close().catch((e) => { if (closedAt == null) throw e; });
+      if (!sessionClosed) {
+        if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
+        // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
+        await s.close().catch((e) => { if (closedAt == null) throw e; });
+      }
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    landed({ name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) });
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
+    return { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+  };
+  try {
+    await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });
+  } finally {
+    await ownedPool?.close();
+    ownedPlanCache?.close();
   }
-  const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
-  if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-  return { passed: results.length - failed - skipped, failed, skipped, results };
+  return outcome();
 }
 
 /** The same persistence/fault behavior as an authored test's web reload. A native drive is one launch, so the

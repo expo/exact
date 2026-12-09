@@ -10,13 +10,34 @@ import { withBase } from '../host/web-js/route-pattern.js';
 
 export const EXACT_PATHS = '/.exact/';
 
-/** A web popup return must stay in the browser, including its percent-encoded spellings. */
-export const webAuthCallback = (url) => url.protocol === 'https:' && decodeURIComponent(url.pathname).endsWith(`${EXACT_PATHS}auth/callback`);
+/** The path of the web's sign-in callback page on the app's origin: `host.web.authCallback`, else Exact's own. */
+export const WEB_AUTH_CALLBACK = `${EXACT_PATHS}auth/callback`;
+export const authCallbackPath = (manifest) => manifest?.host?.web?.authCallback ?? WEB_AUTH_CALLBACK;
+/** Whether `route` is the callback page at `callback` or its script beside it. */
+export const callbackRoute = (route, callback) => route === callback || route === `${callback}.js`;
+/** What a claim on the app's own origin leaves to the browser: Exact's paths under `base`, and a moved callback page
+ * with its script. */
+export const ownPaths = (manifest, base = '/') => {
+  const page = authCallbackPath(manifest);
+  return [withBase(EXACT_PATHS, base), ...(page === WEB_AUTH_CALLBACK ? [] : [page, `${page}.js`])];
+};
+/** `text`'s origin as the URL Standard serializes it (`:443` dropped, any other port kept), or null. */
+const originOf = (text) => { try { return new URL(text).origin; } catch { return null; } };
+
+/** A web popup return must stay in the browser, including its percent-encoded spellings: Exact's path, and on
+ * `app.origin` the manifest's `host.web.authCallback`, which a deployed web app grants as its `auth.callback`. */
+export const webAuthCallback = (url, manifest) => {
+  let path;
+  try { path = decodeURIComponent(url.pathname); } catch { return false; } // a malformed escape names no page
+  if (url.protocol !== 'https:') return false;
+  const own = manifest?.app?.origin && originOf(manifest.app.origin);
+  return path.endsWith(WEB_AUTH_CALLBACK) || (!!own && url.origin === own && path === authCallbackPath(manifest));
+};
 
 /** The callbacks Android registers: private schemes and native HTTPS endpoints, without HTTP loopback or web popup returns. */
-export const androidAuthCallbacks = (callbacks) => [...new Set(callbacks.filter(callback => {
+export const androidAuthCallbacks = (callbacks, manifest) => [...new Set(callbacks.filter(callback => {
   const url = new URL(callback);
-  return url.protocol !== 'http:' && !webAuthCallback(url);
+  return url.protocol !== 'http:' && !webAuthCallback(url, manifest);
 }))];
 
 /** `text` as an origin a claim may name, or why it cannot be one. The URL Standard's parser serializes it: the host
@@ -33,14 +54,22 @@ export function claimedOrigin(text) {
   return { origin: url.origin, host: url.hostname };
 }
 
-/** `text` as a concrete bare hostname for `host.android.appLinks`, normalized through `claimedOrigin`. */
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** `text` as a concrete bare hostname for `host.android.appLinks` and `host.android.webCredentials`,
+ * normalized through `claimedOrigin` and checked for valid DNS A-labels. */
 export function claimedHost(text) {
   if (typeof text !== 'string' || !text.trim()) return { problem: 'is not a hostname' };
   if (/:\/\//.test(text)) return { problem: 'includes a scheme; name the hostname alone' };
-  if (/[/?#@:\s\\]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query or whitespace)' };
+  if (/[/?#@:\s\\'%"]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query, quote, percent-escape or whitespace)' };
   if (text.includes('*')) return { problem: 'is a wildcard host; name each concrete host' };
+  if (text.startsWith('.') || text.endsWith('.') || text.includes('..')) return { problem: 'is not a valid DNS hostname' };
   const parsed = claimedOrigin(`https://${text}`);
-  return parsed.problem ? { problem: `is not a valid hostname (${parsed.problem})` } : parsed;
+  if (parsed.problem) return { problem: `is not a valid hostname (${parsed.problem})` };
+  if (parsed.host.length > 253 || parsed.host.split('.').some((label) => !DNS_LABEL.test(label))) {
+    return { problem: 'is not a valid DNS hostname' };
+  }
+  return parsed;
 }
 
 /** The manifest's default `scope`: `start_url` resolved against `.`, its file name, query and fragment removed. */
@@ -74,6 +103,166 @@ export function baseIdentity(manifest) {
 /** The raw Apple list, `host.ios.associatedDomains`, for what has no web name. */
 export const rawAppleDomains = (manifest) => Array.isArray(manifest.host?.ios?.associatedDomains) ? manifest.host.ios.associatedDomains : [];
 
+const ANDROID_INT32_MAX = 2147483647;
+const ANDROID_PATTERN_MAX_STORAGE = 2048;
+
+/** Match a parsed Android `PATTERN_ADVANCED_GLOB` token list greedily without backtracking (AOSP `PatternMatcher`). */
+function matchAdvancedGlob(tokens, text) {
+  let pos = 0;
+  for (const token of tokens) {
+    let matched = 0;
+    while (pos < text.length && matched < token.max) {
+      const ch = text[pos];
+      let ok = false;
+      if (token.kind === 'any') ok = true;
+      else if (token.kind === 'lit') ok = ch === token.ch;
+      else {
+        let inSet = token.singles.has(ch);
+        if (!inSet) {
+          for (const [lo, hi] of token.ranges) {
+            if (ch >= lo && ch <= hi) { inSet = true; break; }
+          }
+        }
+        ok = token.neg ? !inSet : inSet;
+      }
+      if (!ok) break;
+      pos++;
+      matched++;
+    }
+    if (matched < token.min) return false;
+  }
+  return pos === text.length;
+}
+
+/** Whether parsed `PATTERN_ADVANCED_GLOB` tokens contain a literal `.` or `..` path segment. */
+function hasLiteralDotSegment(tokens) {
+  const segments = [[]];
+  for (const t of tokens) {
+    if (t.max === 0) continue;
+    if (t.kind === 'lit' && t.ch === '/' && t.min === 1 && t.max === 1) segments.push([]);
+    else segments[segments.length - 1].push(t);
+  }
+  return segments.some((seg) => {
+    if (!seg.length || !seg.every((t) => t.kind === 'lit' && t.ch === '.')) return false;
+    const min = seg.reduce((s, t) => s + t.min, 0);
+    const max = seg.reduce((s, t) => s + t.max, 0);
+    return min <= 2 && max >= 1;
+  });
+}
+
+/** Parse an Android `PATTERN_ADVANCED_GLOB` path pattern (API 26+, `PatternMatcher.PATTERN_ADVANCED_GLOB`) into
+ * greedy non-backtracking tokens and its guaranteed leading literal prefix, or `{ problem }`. */
+function parseAdvancedPattern(pattern) {
+  if (/[\x00-\x1f\x7f]/.test(pattern)) return { problem: 'contains control characters' };
+  if (!/^\/(?!\/)/.test(pattern) || /[?#\s]/.test(pattern)) {
+    return { problem: 'is not an absolute path pattern (one leading /, no query, fragment or whitespace)' };
+  }
+  if (pattern.includes('//')) return { problem: 'contains an empty path segment ("//")' };
+  if (pattern.includes('%')) return { problem: 'contains %; write the decoded path without percent-encoding' };
+  const tokens = [];
+  let canQuantify = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '\\') {
+      if (i + 1 >= pattern.length) return { problem: 'ends with an unescaped backslash' };
+      tokens.push({ kind: 'lit', ch: pattern[++i], min: 1, max: 1 });
+      canQuantify = true;
+    } else if (c === '[') {
+      let j = i + 1, neg = false;
+      if (j < pattern.length && pattern[j] === '^') { neg = true; j++; }
+      const rawItems = [];
+      while (j < pattern.length && pattern[j] !== ']') {
+        if (pattern[j] === '\\') {
+          if (j + 1 >= pattern.length) return { problem: 'has an unescaped backslash inside [...]' };
+          rawItems.push({ ch: pattern[++j], escaped: true });
+        } else if (pattern[j] === '[') {
+          return { problem: 'contains an unescaped "[" inside [...]' };
+        } else {
+          rawItems.push({ ch: pattern[j], escaped: false });
+        }
+        j++;
+      }
+      if (j >= pattern.length) return { problem: 'has an unclosed "["' };
+      if (!rawItems.length) return { problem: 'has an empty character class' };
+      const singles = new Set(), ranges = [];
+      for (let k = 0; k < rawItems.length; k++) {
+        if (k + 2 < rawItems.length && !rawItems[k + 1].escaped && rawItems[k + 1].ch === '-') {
+          const lo = rawItems[k].ch, hi = rawItems[k + 2].ch;
+          if (lo > hi) return { problem: `has an inverted character range "${lo}-${hi}"` };
+          ranges.push([lo, hi]);
+          k += 2;
+        } else {
+          singles.add(rawItems[k].ch);
+        }
+      }
+      tokens.push({ kind: 'set', neg, singles, ranges, min: 1, max: 1 });
+      i = j;
+      canQuantify = true;
+    } else if (c === ']' || c === '}') {
+      return { problem: `contains an unmatched "${c}"` };
+    } else if (c === '.') {
+      tokens.push({ kind: 'any', min: 1, max: 1 });
+      canQuantify = true;
+    } else if (c === '*' || c === '+') {
+      if (!canQuantify) return { problem: `has an unexpected "${c}" quantifier` };
+      const last = tokens[tokens.length - 1];
+      last.min = c === '*' ? 0 : 1;
+      last.max = Infinity;
+      canQuantify = false;
+    } else if (c === '{') {
+      if (!canQuantify) return { problem: 'has an unexpected "{" quantifier' };
+      const end = pattern.indexOf('}', i + 1);
+      if (end < 0) return { problem: 'has an unclosed "{"' };
+      const body = pattern.slice(i + 1, end);
+      const match = /^(\d+)(?:,(\d*))?$/.exec(body);
+      if (!match) return { problem: `has an invalid "{${body}}" quantifier` };
+      const open = match[2] === '';
+      const min = Number(match[1]);
+      const max = match[2] === undefined ? min : open ? Infinity : Number(match[2]);
+      if (!Number.isFinite(min) || min > ANDROID_INT32_MAX || (!open && (!Number.isFinite(max) || max > ANDROID_INT32_MAX))) {
+        return { problem: `has a "{${body}}" quantifier exceeding Android's 32-bit integer limit (${ANDROID_INT32_MAX})` };
+      }
+      if (max < min) return { problem: `has an inverted "{${body}}" quantifier` };
+      const last = tokens[tokens.length - 1];
+      last.min = min;
+      last.max = max;
+      i = end;
+      canQuantify = false;
+    } else {
+      tokens.push({ kind: 'lit', ch: c, min: 1, max: 1 });
+      canQuantify = true;
+    }
+  }
+  let storage = 1;
+  for (const t of tokens) {
+    storage += t.kind === 'set' ? 2 + 2 * (t.singles.size + t.ranges.length) : 1;
+    if (t.min !== 1 || t.max !== 1) storage += t.max === Infinity && (t.min === 0 || t.min === 1) ? 1 : 3;
+    if (storage > ANDROID_PATTERN_MAX_STORAGE) {
+      return { problem: `exceeds Android's PatternMatcher buffer limit (${ANDROID_PATTERN_MAX_STORAGE})` };
+    }
+  }
+  if (hasLiteralDotSegment(tokens)) return { problem: 'has a dot segment' };
+  let literalPrefix = '';
+  for (const t of tokens) {
+    if (t.kind !== 'lit' || t.min < 1) break;
+    literalPrefix += t.ch.repeat(Math.min(t.min, 256));
+    if (t.max !== t.min || t.min > 256) break;
+  }
+  return { tokens, literalPrefix };
+}
+
+/** Concrete web credential hosts from `host.android.webCredentials`, normalized and sorted for deterministic emission. */
+export function rawAndroidWebCredentials(manifest) {
+  const entries = Array.isArray(manifest?.host?.android?.webCredentials) ? manifest.host.android.webCredentials : [];
+  if (!entries.length) return [];
+  const byHost = new Map();
+  for (const entry of entries) {
+    const target = claimedHost(entry);
+    if (target.host && !byHost.has(target.host)) byHost.set(target.host, target);
+  }
+  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));
+}
+
 /** The raw Android App Links list, `host.android.appLinks`, normalized and sorted for deterministic emission. */
 export function rawAndroidAppLinks(manifest, callbacks = []) {
   const entries = Array.isArray(manifest.host?.android?.appLinks) ? manifest.host.android.appLinks : [];
@@ -85,9 +274,17 @@ export function rawAndroidAppLinks(manifest, callbacks = []) {
     if (!target.host) return [];
     const pathPrefixes = [...(entry.pathPrefixes ?? [])].sort();
     const paths = [...(entry.paths ?? [])].sort();
-    if (!pathPrefixes.length && !paths.length) return [];
-    const exclude = [...(own?.host === target.host ? [withBase(EXACT_PATHS, base)] : []), ...callbackPaths(target.origin, callbacks)];
-    return [{ ...target, scope: pathPrefixes.length === 1 && !paths.length ? pathPrefixes[0] : null, pathPrefixes, paths, exclude }];
+    const pathAdvancedPatterns = [...(entry.pathAdvancedPatterns ?? [])].sort();
+    if (!pathPrefixes.length && !paths.length && !pathAdvancedPatterns.length) return [];
+    const exclude = excluded(own?.host === target.host ? ownPaths(manifest, base) : [], target.origin, callbacks);
+    return [{
+      ...target,
+      scope: pathPrefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length ? pathPrefixes[0] : null,
+      pathPrefixes,
+      paths,
+      pathAdvancedPatterns,
+      exclude,
+    }];
   });
 }
 
@@ -98,13 +295,27 @@ export function appleCovers(domain, host) {
   return name === `applinks:${host}` || (name.startsWith('applinks:*.') && `.${host}`.endsWith(name.slice('applinks:*'.length)));
 }
 
-/** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes. */
-const callbackPaths = (origin, callbacks) => [...new Set(callbacks.filter((c) => c.startsWith(`${origin}/`))
-  .map((c) => new URL(c).pathname).filter((p) => !p.startsWith(EXACT_PATHS)))];
+const decodePath = (p) => { try { return decodeURIComponent(p); } catch { return p; } };
+/** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes.
+ * Kept percent-encoded for Apple AASA (`appleComponents`); Android decodes them in `androidFilterFor`. */
+const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c) === origin)
+  .map((c) => new URL(c).pathname).filter((p) => !p.startsWith(EXACT_PATHS));
+/** A claim's `exclude`: `own` (`ownPaths` on the app's origin) and the callback paths on `origin`, each once. */
+const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
 
-/** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). */
-const matchersCover = (pathPrefixes, paths, target) => pathPrefixes.some((p) => target.startsWith(p))
-  || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)));
+/** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). For a directory prefix
+ * ending in `/.exact/`, any `pathAdvancedPattern` not provably disjoint via its leading literal prefix is treated as
+ * intersecting so Android 15+ emits the `allow="false"` deny group. */
+const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = []) => pathPrefixes.some((p) => target.startsWith(p))
+  || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)))
+  || pathAdvancedPatterns.some((p) => {
+    const parsed = parseAdvancedPattern(p);
+    if (!parsed.tokens) return false;
+    if (target.endsWith(EXACT_PATHS)) {
+      return target.startsWith(parsed.literalPrefix) || parsed.literalPrefix.startsWith(target);
+    }
+    return matchAdvancedGlob(parsed.tokens, target);
+  });
 
 /** What `handle_links: "preferred"` claims, each `{ origin, host, scope, pathPrefixes, paths, exclude }`:
  * when `link_scopes` is declared, those explicit per-origin matchers replace the implicit `app.origin` (`scope`)
@@ -123,15 +334,15 @@ export function linkClaims(manifest, callbacks = []) {
       const pathPrefixes = [...(entry.pathPrefixes ?? [])].map(mount).sort();
       const paths = [...(entry.paths ?? [])].map(mount).sort();
       if (!pathPrefixes.length && !paths.length) return [];
-      const exclude = [...(own?.origin === target.origin ? [withBase(EXACT_PATHS, base)] : []), ...callbackPaths(target.origin, callbacks)];
+      const exclude = excluded(own?.origin === target.origin ? ownPaths(manifest, base) : [], target.origin, callbacks);
       return [{ ...target, scope: pathPrefixes.length === 1 && !paths.length ? pathPrefixes[0] : null, pathPrefixes, paths, exclude }];
     });
   }
   if (!own?.origin) return [];
   const extensions = (manifest.scope_extensions ?? []).map((e) => claimedOrigin(e.origin)).filter((e) => e.origin);
   const scope = withBase(effectiveScope(manifest), base);
-  return [{ ...own, scope, pathPrefixes: [scope], paths: [], exclude: [withBase(EXACT_PATHS, base), ...callbackPaths(own.origin, callbacks)] },
-    ...extensions.map((e) => ({ ...e, scope: '/', pathPrefixes: ['/'], paths: [], exclude: callbackPaths(e.origin, callbacks) }))];
+  return [{ ...own, scope, pathPrefixes: [scope], paths: [], exclude: excluded(ownPaths(manifest, base), own.origin, callbacks) },
+    ...extensions.map((e) => ({ ...e, scope: '/', pathPrefixes: ['/'], paths: [], exclude: excluded([], e.origin, callbacks) }))];
 }
 
 /** The `applinks:` entries the claims derive, for iOS, iPadOS and macOS. */
@@ -153,17 +364,23 @@ export function appleComponents(claim) {
 function androidFilterFor(claim, from15) {
   const prefixes = claim.pathPrefixes ?? (claim.scope ? [claim.scope] : []);
   const paths = claim.paths ?? [];
-  const inside = claim.exclude.filter((p) => matchersCover(prefixes, paths, p));
-  if (prefixes.length === 1 && !paths.length) {
+  const pathAdvancedPatterns = claim.pathAdvancedPatterns ?? [];
+  const excludes = [...new Set(claim.exclude.map(decodePath))];
+  const inside = excludes.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns));
+  if (prefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length) {
     const scope = prefixes[0], grouped = inside.length > 0 && (scope === '/' || from15);
     return { host: claim.host, pathPrefix: scope === '/' || grouped ? null : scope, exclude: grouped ? inside : [], allow: scope, claimed: grouped ? [] : inside };
   }
   const grouped = inside.length > 0 && from15;
   return {
     host: claim.host, pathPrefix: null,
-    pathPrefixes: grouped ? [] : prefixes, paths: grouped ? [] : paths,
+    pathPrefixes: grouped ? [] : prefixes,
+    paths: grouped ? [] : paths,
+    ...(pathAdvancedPatterns.length ? { pathAdvancedPatterns: grouped ? [] : pathAdvancedPatterns } : {}),
     exclude: grouped ? inside : [], allow: null,
-    allowPrefixes: grouped ? prefixes : [], allowPaths: grouped ? paths : [],
+    allowPrefixes: grouped ? prefixes : [],
+    allowPaths: grouped ? paths : [],
+    ...(pathAdvancedPatterns.length ? { allowAdvancedPatterns: grouped ? pathAdvancedPatterns : [] } : {}),
     claimed: grouped ? [] : inside,
   };
 }
@@ -202,11 +419,12 @@ export function protocolHandlerProblems({ protocol_handlers = [], host }) {
     ...(pair ? ['protocol_handlers: http and https come together, with one url and one distribution_only: a web browser claims both'] : [])];
 }
 
-/** Validate `pathPrefixes` and `paths` on one `link_scopes` or `host.android.appLinks` entry. */
-function matcherProblems(entry, at) {
+/** Validate `pathPrefixes`, `paths`, and (for `host.android.appLinks`) `pathAdvancedPatterns`. */
+function matcherProblems(entry, at, { allowAdvancedPatterns = false } = {}) {
   const problems = [], prefixes = entry.pathPrefixes ?? [], paths = entry.paths ?? [];
-  if (!prefixes.length && !paths.length) {
-    return [`${at}: declare at least one path in pathPrefixes or paths`];
+  const patterns = allowAdvancedPatterns ? (entry.pathAdvancedPatterns ?? []) : [];
+  if (!prefixes.length && !paths.length && !patterns.length) {
+    return [`${at}: declare at least one path in ${allowAdvancedPatterns ? 'pathPrefixes, paths or pathAdvancedPatterns' : 'pathPrefixes or paths'}`];
   }
   const check = (value, where, isPrefix) => {
     if (!/^\/(?!\/)/.test(value) || /[?#\s\\]/.test(value)) {
@@ -221,8 +439,8 @@ function matcherProblems(entry, at) {
     }
     return null;
   };
-  const seenPrefixes = new Set(), seenPaths = new Set();
-  const validPrefixes = [], validPaths = [];
+  const seenPrefixes = new Set(), seenPaths = new Set(), seenPatterns = new Set();
+  const validPrefixes = [], validPaths = [], validPatterns = [];
   prefixes.forEach((p, i) => {
     const err = check(p, `${at}.pathPrefixes[${i}]`, true);
     if (err) return problems.push(err);
@@ -237,6 +455,13 @@ function matcherProblems(entry, at) {
     seenPaths.add(p);
     validPaths.push(p);
   });
+  patterns.forEach((p, i) => {
+    const parsed = parseAdvancedPattern(p);
+    if (parsed.problem) return problems.push(`${at}.pathAdvancedPatterns[${i}]: ${JSON.stringify(p)} ${parsed.problem}`);
+    if (seenPatterns.has(p)) return problems.push(`${at}.pathAdvancedPatterns[${i}]: ${JSON.stringify(p)} is declared more than once`);
+    seenPatterns.add(p);
+    validPatterns.push({ pattern: p, ...parsed });
+  });
   if (problems.length) return problems;
   for (const p of validPrefixes) {
     for (const other of validPrefixes) {
@@ -244,6 +469,9 @@ function matcherProblems(entry, at) {
     }
     for (const exact of validPaths) {
       if (exact.startsWith(p)) problems.push(`${at}.paths: ${JSON.stringify(exact)} is already covered by pathPrefix ${JSON.stringify(p)}`);
+    }
+    for (const { pattern, literalPrefix } of validPatterns) {
+      if (literalPrefix.startsWith(p)) problems.push(`${at}.pathAdvancedPatterns: ${JSON.stringify(pattern)} is already covered by pathPrefix ${JSON.stringify(p)}`);
     }
   }
   return problems;
@@ -297,7 +525,15 @@ export function linkProblems(manifest) {
     if (problem) problems.push(`${at}.host: ${entry.host} ${problem}`);
     else if (seenAndroidHosts.has(host)) problems.push(`${at}.host: ${entry.host} repeats another entry`);
     else seenAndroidHosts.add(host);
-    problems.push(...matcherProblems(entry, at));
+    problems.push(...matcherProblems(entry, at, { allowAdvancedPatterns: true }));
+  });
+  const rawWebCredentials = Array.isArray(manifest.host?.android?.webCredentials) ? manifest.host.android.webCredentials : [];
+  const seenCredentialHosts = new Set();
+  rawWebCredentials.forEach((entry, i) => {
+    const at = `host.android.webCredentials[${i}]`, { host, problem } = claimedHost(entry);
+    if (problem) problems.push(`${at}: ${entry} ${problem}`);
+    else if (seenCredentialHosts.has(host)) problems.push(`${at}: ${entry} repeats another entry`);
+    else seenCredentialHosts.add(host);
   });
   if (!problems.length) {
     const claims = linkClaims(manifest);
@@ -330,7 +566,7 @@ export function unclaimedNote(manifest, host) {
  * release. Each is said when the app signs in (`signsIn`), the case the exclusions are for. */
 export function androidLinkNotes(manifest, filters, { signsIn = false, callbacks = [] } = {}) {
   const minimum = Number(manifest.host?.android?.minimumOS ?? '12'), notes = [];
-  const returns = androidAuthCallbacks(callbacks).map(c => new URL(c)).filter(url => url.protocol === 'https:');
+  const returns = androidAuthCallbacks(callbacks, manifest).map(c => new URL(c)).filter(url => url.protocol === 'https:');
   const hosts = [...new Set([...filters.map(f => f.host), ...returns.map(url => url.hostname)])];
   if (hosts.length > 1 && minimum < 12) notes.push(`App Links: below Android 12 one unverified host of ${hosts.join(', ')} leaves all of them unverified`);
   const paths = (key) => filters.flatMap((f) => f[key].map((p) => `${f.host}${p}`)), excluded = paths('exclude'), claimed = paths('claimed');

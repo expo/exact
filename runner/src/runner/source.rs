@@ -66,6 +66,18 @@ impl Interrupt {
     }
 }
 
+/// Refusal shared by render credential checks across JS and native transport hops.
+pub const RENDER_CREDENTIALS_REFUSAL: &str =
+    "fetch() with credentials is unavailable during render";
+/// Page base URL, canonical HTTP(S) origin, and same-origin fetches during `render_web()`.
+#[derive(Default)]
+#[allow(missing_docs)]
+pub struct RenderWeb {
+    pub url: Option<String>,
+    pub origin: Option<String>,
+    pub same_origin_fetches: std::sync::Mutex<std::collections::HashSet<u64>>,
+}
+
 /// A host's wake for a pending [`DataSource::preload`]. A source holds at
 /// most one at a time, so retries while an image loads add no waiters.
 #[derive(Default)]
@@ -198,7 +210,10 @@ impl Native {
     /// Record whether this runner's page is backgrounded or frozen so its data
     /// turns exclude OS-suspended wall intervals from their wall backstop (#2654).
     pub fn set_background(&self, in_background: bool) {
-        self.set_background_at(in_background, std::time::Instant::now());
+        // wasm32-unknown-unknown panics on `Instant::now()` and runs no OS-thread wall backstops.
+        if !cfg!(target_arch = "wasm32") {
+            self.set_background_at(in_background, std::time::Instant::now());
+        }
     }
 
     fn set_background_at(&self, in_background: bool, now: std::time::Instant) {
@@ -673,7 +688,12 @@ data_source! {
     /// or while serving: what it renders must be what the browser's bundle
     /// reads, so a setting a launch may give reads the build's value (LLP
     /// 1153.002 D2). Called before activation; a wrapper passes it on.
-    fn render_web(&mut self) {}
+    fn render_web(&mut self, _render: Option<std::sync::Arc<RenderWeb>>) {}
+
+    /// Whether this runner projects an anonymous server render.
+    fn rendering_document(&self) -> bool {
+        false
+    }
 
     /// Whether the module serving `source` has latched ambient clock or
     /// `Math.random()` taint (`(clock, entropy)`; LLP 1195.000 D2.5).
@@ -1242,6 +1262,30 @@ data_source! {
             None
         }
 
+        /// [`answer_for`] with the plan's declared resource site (`None` for mutations).
+        /// A wrapper that indexes per-resource bake state overrides this; the default
+        /// delegates to [`answer_for`].
+        ///
+        /// [`answer_for`]: DataSource::answer_for
+        fn answer_for_site(
+            &mut self,
+            target: Target,
+            site: Option<usize>,
+            store: &mut Store,
+            source: &str,
+            args: &[Value]
+        ) -> Result<Answer, DataError> {
+            let _ = site;
+            self.answer_for(target, store, source, args)
+        }
+
+        /// Validate bake-time decisions against the final per-site taint mask
+        /// after the first settlement has collected all runtime observations.
+        fn check_bake(&mut self, tainted: &[bool]) -> Result<(), (String, DataError)> {
+            let _ = tainted;
+            Ok(())
+        }
+
         /// Requests made by the last `Later` answer for `target`, after its
         /// first request, in order. Taken once per turn (LLP 1162 D2).
         /// A source forwarding request sets forwards this too.
@@ -1288,6 +1332,8 @@ pub enum DataError {
         message: String,
         /// An invalid option needs a build warning; ordinary deferral does not.
         warning: bool,
+        /// Caused by an unavailable device fact (`exactHost()`, `exactProcess()`, `authCallback()`).
+        fact: bool,
     },
     /// The seam to a loaded Rust module could not carry the call (an
     /// answer over its bound, a trap): the source is there but cannot

@@ -49,7 +49,7 @@ final class ScrollZoomMac: NSObject {
     @objc func magnifyStarted() {
         magnifying = true
         reported.removeAll()
-        guard let owner, owner.handlers.contains("scrollend") else { return }
+        guard let owner, owner.handlers.contains("scrollend") || owner.presenter?.session?.timerAdmissions.enabled == true else { return }
         let end = owner.scrollEnd ?? ScrollEnd()
         owner.scrollEnd = end
         end.live = true
@@ -57,11 +57,11 @@ final class ScrollZoomMac: NSObject {
     }
     @objc func magnifyEnded() {
         magnifying = false
-        owner?.scrollEnd?.live = false
+        if owner?.scroll?.liveScrolling != true { owner?.scrollEnd?.live = false }
         // A write the gesture held, now at rest, then the end.
         DispatchQueue.main.async { [weak self] in
             guard let owner = self?.owner else { return }
-            if self?.pending != nil { owner.settleZoom() }
+            if self?.pending != nil, owner.scroll?.scrollsItself != true { owner.settleZoom() }
             owner.endScroll()
         }
     }
@@ -99,10 +99,12 @@ extension NodeView {
             if let written { zoom.pending = written }
         }
         let before = sv.magnification
-        if sv.minMagnification != range.lowerBound { sv.minMagnification = range.lowerBound }
-        if sv.maxMagnification != range.upperBound { sv.maxMagnification = range.upperBound }
+        let held = sv.scrollsItself || scrollEnd?.live == true
+        if !held {
+            if sv.minMagnification != range.lowerBound { sv.minMagnification = range.lowerBound }
+            if sv.maxMagnification != range.upperBound { sv.maxMagnification = range.upperBound }
+        }
         var target = min(max(before, range.lowerBound), range.upperBound), animated = false
-        let held = zoom.magnifying || scrollEnd?.live == true
         if !held, let asked = zoom.pending {
             zoom.pending = nil
             if !zoom.reported.contains(asked) {
@@ -119,7 +121,8 @@ extension NodeView {
         // The batch's offsets, in zoomed points, land in the zoomed extent.
         if pendingScrollTop != nil || pendingScrollLeft != nil {
             let i = sv.contentInsets, z = sv.magnification, o = sv.contentView.bounds.origin
-            let x = pendingScrollLeft.map { (CGFloat($0) - i.left) / z } ?? o.x, y = pendingScrollTop.map { (CGFloat($0) - i.top) / z } ?? o.y
+            let x = pendingScrollLeft.map { (CGFloat($0) - i.left) / z + sv.contentShift.x } ?? o.x
+            let y = pendingScrollTop.map { (CGFloat($0) - i.top) / z + sv.contentShift.y } ?? o.y
             pendingScrollTop = nil; pendingScrollLeft = nil
             scrollZoomed(sv, to: CGPoint(x: x, y: y))
         }
@@ -193,10 +196,7 @@ extension NodeView {
     /// extents in zoomed points, and the zoom.
     func sendZoomScrollEvent(_ sv: ChainingScrollView, _ zoom: ScrollZoomMac) {
         guard handlers.contains("scroll"), presenter?.views[id] === self, hasLayoutBox else { return }
-        let clip = sv.contentView, i = sv.contentInsets, z = sv.magnification, o = clip.bounds.origin
-        let document = sv.documentView?.frame.size ?? .zero, port = clip.frame.size
-        let extent = CGSize(width: max(port.width, i.left + document.width * z + i.right), height: max(port.height, i.top + document.height * z + i.bottom))
-        let event = [o.x * z + i.left, o.y * z + i.top, extent.width, extent.height, port.width, port.height, z].map(Double.init)
+        let event = liveScrollMetrics(sv) + [Double(sv.magnification)]
         guard event != zoom.lastEvent else { return }
         zoom.lastEvent = event
         zoom.reported.append(event[6])

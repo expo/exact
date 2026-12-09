@@ -49,7 +49,29 @@ pub(crate) fn check(view: &View<'_>, root: &Path) -> (Vec<LowerError>, Vec<Lower
 /// Literal bundled SVG images the build may read, including files not yet
 /// present. Watchers use the same path and expression rules as lowering.
 pub fn image_svg_paths(file: &File) -> Vec<String> {
+    if !may_name_svg(file) {
+        return Vec::new();
+    }
     image_svg_paths_from_view(&contract_syntax::inline(file).unwrap_or_default())
+}
+
+/// Whether expanding `file` could give an `image` a bundled SVG source,
+/// without expanding it. Expansion copies elements and substitutes
+/// expressions, so an `image` whose source is a literal keeps it; any other
+/// source may become one.
+fn may_name_svg(file: &File) -> bool {
+    file.components
+        .iter()
+        .flat_map(|c| Node::walk(&c.view))
+        .any(|node| match node {
+            Node::Element {
+                tag, positional, ..
+            } if tag == "image" => match positional.first() {
+                Some(Expr::Str(source, _)) => svg_path(source).is_some(),
+                _ => true,
+            },
+            _ => false,
+        })
 }
 
 /// Literal SVG paths from the expanded view before any branches are pruned.
@@ -150,7 +172,9 @@ fn image_svg(
     let Some(path) = svg_path(source) else {
         return;
     };
-    let Ok(bytes) = std::fs::read(root.join(path)) else {
+    let full = root.join(path);
+    crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
+    let Ok(bytes) = std::fs::read(&full) else {
         return;
     };
     // Native loaders identify raster formats by bytes, regardless of the suffix.
@@ -190,7 +214,12 @@ fn image_svg(
 
 /// A literal shipped file a drag names that the app does not ship.
 fn unshipped(root: &Path, source: &str, span: Span) -> Option<LowerError> {
-    (exact_plan::is_shipped_drag_file(source) && !root.join(source).is_file()).then(|| LowerError {
+    if !exact_plan::is_shipped_drag_file(source) {
+        return None;
+    }
+    let full = root.join(source);
+    crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
+    (!full.is_file()).then(|| LowerError {
         id: "lower-draggable-unreadable",
         message: format!(
             "`{source}` is not a file this app ships. Name a file under `assets/`, as an `image` would"
@@ -283,7 +312,24 @@ fn is_outside(source: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_outside;
+    use super::{image_svg_paths, is_outside, may_name_svg};
+
+    #[test]
+    fn only_an_image_that_may_name_a_bundled_svg_is_expanded_for_one() {
+        let parse = |src: &str| contract_syntax::parse(src).unwrap();
+        let passed = parse(
+            "component App\n  view\n    Frame()\n      Badge(icon=\"./assets/brand.SVG\")\n      image \"assets/portrait.png\"\ncomponent Frame\n  slot\n  view\n    column\n      children\ncomponent Badge\n  props\n    icon: string\n  view\n    if true\n      image icon\n",
+        );
+        assert!(may_name_svg(&passed));
+        assert_eq!(image_svg_paths(&passed), ["assets/brand.SVG"]);
+        let literal = parse(
+            "component App\n  view\n    column\n      text \"assets/unused.svg\"\n      image \"assets/portrait.png\"\n      image \"symbol:heart\"\n      image \"https://example.test/remote.svg\"\n",
+        );
+        assert!(!may_name_svg(&literal));
+        let named = parse("component App\n  view\n    image \"./deck/slide.svg\"\n");
+        assert!(may_name_svg(&named));
+        assert_eq!(image_svg_paths(&named), ["deck/slide.svg"]);
+    }
 
     #[test]
     fn a_literal_file_outside_assets_is_refused_and_urls_and_bundled_paths_are_not() {

@@ -1076,7 +1076,7 @@ impl Painter {
             .filter(|_| self.backend.name() == "tape")
     }
 
-    pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
+    pub(crate) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
         let boxless_native = self.boxless_native.take();
@@ -1291,7 +1291,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,
@@ -1378,7 +1378,7 @@ mod tests {
             };
             let scene = Scene {
                 presented: &presented,
-                scaled_presented: &Default::default(),
+                transformed_presented: &Default::default(),
                 ..scene
             };
             painter.stage = Stage {

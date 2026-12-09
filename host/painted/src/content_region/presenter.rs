@@ -263,6 +263,8 @@ impl<D: DataSource> Presenter<D> {
             .then(|| self.host.press_generation());
         self.brush
             .set_drag_row_ancestors(self.host.drag_row_ancestors());
+        self.brush
+            .set_box_transform(self.host.box_transform_enabled());
         let page = if deferred {
             self.model_page()
         } else {
@@ -275,6 +277,10 @@ impl<D: DataSource> Presenter<D> {
             Vec::new()
         };
         let paint_scroll = override_scroll.unwrap_or(&self.scroll);
+        // The CSS offsets `paint_scroll` displaces by the live claims. Replay
+        // clamps them to a retained picture's range and displaces them by
+        // that picture's claims.
+        let css_scroll = model_scroll.as_ref().unwrap_or(&self.scroll);
         let host = &self.host;
         let presented = |id: ViewId| host.presented(id);
         let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
@@ -283,7 +289,7 @@ impl<D: DataSource> Presenter<D> {
             hidden: &|id| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut()),
             roots: &roots,
             presented: &presented,
-            scaled_presented: host.scaled_presented(),
+            transformed_presented: host.transformed_presented(),
             paths: &|id| host.presented_path(id),
             filters: &|id| host.presented_filter(id),
             clips: &|id| host.presented_clip(id),
@@ -327,6 +333,7 @@ impl<D: DataSource> Presenter<D> {
             Some(region) => brush
                 .paint_region(
                     &scene,
+                    css_scroll,
                     self.viewport,
                     region,
                     &collection_limits,
@@ -418,21 +425,47 @@ impl<D: DataSource> Presenter<D> {
         if self.last_frame_succeeded {
             self.host.flow_damage.clear();
         }
-        if self.last_frame_succeeded && !deferred {
+        // A reveal probe paints the live tree: nothing in it was clamped by replay.
+        if self.last_frame_succeeded && !deferred && !reveal_probe {
+            let mut published = Vec::new();
             if let Some(region) = self.host.content_region() {
                 // Replay clamps against the selected picture BEFORE drawing.
                 // Publish precisely those offsets only after backend success;
                 // failed B must not shrink A's still-visible scroll state.
-                for b in &self.boxes {
-                    if let Some(offset) = b.scroll {
-                        if self.host.kernel().node(b.id).is_some_and(|n| {
-                            self.brush.region_scroll_bounds(region, n.key).is_some()
-                        }) && (offset != (0., 0.) || self.scroll.contains_key(&b.id))
-                        {
-                            self.scroll.insert(b.id, offset);
-                        }
+                // A box holds a claimed scroller's displacement of its offset
+                // (LLP 1123 D14), so the CSS offset is clamped here as replay
+                // clamped it rather than read back from the box.
+                for b in self.boxes.iter().filter(|b| b.scroll.is_some()) {
+                    let Some(key) = self.host.kernel().node(b.id).map(|n| n.key) else {
+                        continue;
+                    };
+                    let (Some(bounds), Some(&before)) = (
+                        self.brush.region_scroll_bounds(region, key),
+                        self.scroll.get(&b.id),
+                    ) else {
+                        continue;
+                    };
+                    let offset = bounds.clamp(before);
+                    debug_assert_eq!(
+                        b.scroll,
+                        Some(
+                            b.claim
+                                .as_deref()
+                                .copied()
+                                .unwrap_or_default()
+                                .displacement(offset)
+                        ),
+                        "replay paints the offset it publishes"
+                    );
+                    if offset != before {
+                        self.scroll.insert(b.id, offset);
+                        published.push(b.id);
                     }
                 }
+            }
+            for id in published {
+                self.publish_scroll_offset(id);
+                self.queue_clamped_scroll(id);
             }
         }
         #[cfg(any(target_os = "android", test))]
@@ -444,6 +477,7 @@ impl<D: DataSource> Presenter<D> {
             crate::canvas::stream::set_finished_logical_groups(
                 model_scroll.as_ref().unwrap_or(&self.scroll),
             );
+            crate::canvas::stream::label(self.host.router_op().map_or("", |op| op.url.as_str()));
         }
         if !deferred
             && !feedback_before

@@ -80,6 +80,7 @@ pub(crate) fn request_refusal(request: &exact_runner::Request) -> Option<&'stati
         .or(request.preload_refusal())
         .or(request.ceiling_refusal())
         .or(request.timeout_refusal())
+        .or(request.keepalive_refusal())
         .or(request.protocols_refusal())
         .or(request.body_from_refusal())
         .or(request.body_to_refusal())
@@ -884,6 +885,9 @@ impl Batch {
         if r.request.is_held() {
             s.push_str(",\"held\":true");
         }
+        if r.request.keepalive {
+            s.push_str(",\"keepalive\":true");
+        }
         s.push_str(",\"method\":");
         quote(&r.request.method, &mut s);
         s.push_str(",\"url\":");
@@ -1414,9 +1418,10 @@ mod store_tests {
             "{out}"
         );
         // An older build's hex is kept empty: never used, and still forgettable
-        let page = "exact.kept.answer\0AP98gAA=\0token\0s3cret\0exact.kept.hex\0!!";
+        let page =
+            r#"[["exact.kept.answer","AP98gAA="],["token","s3cret"],["exact.kept.hex","!!"]]"#;
         assert_eq!(
-            crate::abi::page_snapshot(page.as_bytes()),
+            crate::abi::page_snapshot(page.as_bytes()).unwrap(),
             [
                 ("exact.kept.answer".to_string(), bytes),
                 ("token".to_string(), b"s3cret".to_vec()),

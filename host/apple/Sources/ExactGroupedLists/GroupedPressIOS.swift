@@ -7,6 +7,7 @@ extension GroupedCell {
 
     func restorePressPresentation() {
         ActivePresentation.restore(layer)
+        activeMotion = ActiveMotion()
     }
 
     /// Resolve the native state first, then replace only the authored properties.
@@ -43,7 +44,12 @@ extension GroupedCell {
             if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
             cell.backgroundConfiguration = ground
             cell.contentConfiguration = shown
-            ActivePresentation.apply(style, to: cell.layer, down: down, origin: NodeView.resolveTransformOrigin(style, in: cell.bounds))
+            if let cell = cell as? GroupedCell {
+                ActivePresentation.apply(style, timing: style["press_timing"], to: cell.layer, down: down, motion: &cell.activeMotion,
+                                         origin: NodeView.resolveTransformOrigin(style, in: cell.bounds)) { [weak cell] _ in
+                    cell?.setNeedsUpdateConfiguration()
+                }
+            }
         }
         setNeedsUpdateConfiguration()
     }
@@ -57,8 +63,17 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             let cell = list.cell(node.id) as? GroupedCell
             // A custom row with a press of its own shows it, and lets go of a highlight it showed before it took one
-            guard GroupedListView.pressIsCells(row, node) else { cell?.forcedPressed = false; return false }
+            guard GroupedListView.pressIsCells(row, node) else {
+                cell?.forcedPressed = false
+                list.setPressedSelection(node.id, down: false)
+                return false
+            }
             cell?.forcedPressed = down
+            if !list.sidebarList && row.custom {
+                list.setPressedSelection(node.id, down: down)
+            } else if !down {
+                list.setPressedSelection(node.id, down: false)
+            }
             return true
         }
         #endif
@@ -101,6 +116,7 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             guard row.custom, GroupedListView.pressIsCells(row, node), list.pressable(node.id) else { return false }
             let screen = list.screen
+            if list.pressedRow == node.id { list.pressedRow = nil }
             if let path = list.source.indexPath(for: node.id), list.collection.indexPathsForSelectedItems?.contains(path) != true {
                 list.collection.selectItem(at: path, animated: false, scrollPosition: [])
             }
@@ -132,7 +148,8 @@ extension GroupedListView {
     func activeSignature(_ id: UInt32) -> BatchValue {
         let style = host.presenter.views[id]?.style ?? [:]
         let owns = pressInkBoundaries(id)
-        return .array((GroupedCell.activeRows + ["transform_origin"]).map { style[$0] ?? .null } + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
+        return .array((GroupedCell.activeRows + ["transform_origin", "press_timing"]).map { style[$0] ?? .null }
+            + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
     }
 
     func activePaint(_ cell: GroupedCell, _ id: UInt32, content: UIListContentConfiguration) {

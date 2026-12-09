@@ -121,7 +121,7 @@ extension NodeView {
         invalidateFlowDecorations()
     }
 
-    private func invalidateFlowDecorations() {
+    func invalidateFlowDecorations() {
         if isParagraph {
             invalidateText()
             #if os(macOS)
@@ -131,18 +131,26 @@ extension NodeView {
             #endif
             return
         }
-        Self.visitParagraphs(in: subviews) { node in
-            node.invalidateText()
-            #if os(macOS)
-            node.needsDisplay = true
-            #else
-            node.setNeedsDisplay()
-            #endif
+        if field != nil || textArea != nil {
+            refreshFieldDecorations()
+            return
+        }
+        Self.visitParagraphs(in: subviews, fields: true) { node in
+            if node.isParagraph {
+                node.invalidateText()
+                #if os(macOS)
+                node.needsDisplay = true
+                #else
+                node.setNeedsDisplay()
+                #endif
+            } else {
+                node.refreshFieldDecorations()
+            }
         }
     }
 
     /// After a style change: where this box's lines, their colour/style/thickness,
-    /// or whether it stands in flow changed, the paragraphs it holds draw again.
+    /// or whether it stands in flow changed, the paragraphs and fields it holds draw again.
     func decorationChanged(from old: NodeStyle) {
         let lines = style["text_decoration_line"], was = old["text_decoration_line"]
         let outOfFlow = ["absolute", "fixed"].contains(layoutPosition)
@@ -156,28 +164,39 @@ extension NodeView {
             || old["font_size"] != style["font_size"]
         )
         guard lines != was || paintChanged || positionFlipped else { return }
-        if positionFlipped, isParagraph {
-            invalidateText()
-            #if os(macOS)
-            needsDisplay = true
-            #else
-            setNeedsDisplay()
-            #endif
+        if positionFlipped {
+            if isParagraph {
+                invalidateText()
+                #if os(macOS)
+                needsDisplay = true
+                #else
+                setNeedsDisplay()
+                #endif
+            } else if field != nil || textArea != nil {
+                refreshFieldDecorations()
+            }
         }
-        Self.visitParagraphs(in: subviews) { node in
-            node.invalidateText()
-            #if os(macOS)
-            node.needsDisplay = true
-            #else
-            node.setNeedsDisplay()
-            #endif
+        Self.visitParagraphs(in: subviews, fields: true) { node in
+            if node.isParagraph {
+                node.invalidateText()
+                #if os(macOS)
+                node.needsDisplay = true
+                #else
+                node.setNeedsDisplay()
+                #endif
+            } else {
+                node.refreshFieldDecorations()
+            }
         }
     }
-    /// Paragraphs beneath native content holders as well as authored boxes.
-    static func visitParagraphs(in roots: [PlatformView], _ body: (NodeView) -> Void) {
+    /// Paragraphs (and optionally native fields) beneath native content holders as well as authored boxes.
+    static func visitParagraphs(in roots: [PlatformView], fields: Bool = false, _ body: (NodeView) -> Void) {
         var stack = roots
         while let view = stack.popLast() {
-            if let node = view as? NodeView, node.isParagraph { body(node) }
+            if let node = view as? NodeView,
+               node.isParagraph || (fields && (node.field != nil || node.textArea != nil)) {
+                body(node)
+            }
             stack.append(contentsOf: view.subviews)
         }
     }
@@ -190,12 +209,15 @@ extension NodeView {
         // The kernel measures the CSS content box; borders and padding must
         // not become extra wrapping room when that paragraph is painted.
         let width = paragraphBox().width
-        if textLayoutValid, let cached = cachedTextLayout, cached.width == width { return cached.paragraph }
-        guard let paragraph = text?.paragraph(paragraphSpec(), width: width, flow: flowShapes.map { $0.translated(CGPoint(x: -contentBox().minX, y: -contentBox().minY)) }) else { return nil }
+        guard let engine = text else { return nil }
+        if textLayoutValid, let cached = cachedTextLayout, cached.width == width, cached.namespace == engine.namespace {
+            return cached.paragraph
+        }
+        let paragraph = engine.paragraph(paragraphSpec(), width: width, flow: flowShapes.map { $0.translated(CGPoint(x: -contentBox().minX, y: -contentBox().minY)) })
         if paragraph.flowIncomplete { presenter?.session?.log("wrap-flow: text #\(id) is incomplete and uses ordinary layout") }
-        cachedTextLayout = (width, paragraph)
+        cachedTextLayout = (width, engine.namespace, paragraph)
         textLayoutValid = true
-        text?.accepted(paragraph)
+        engine.accepted(paragraph)
         return paragraph
     }
 
@@ -236,12 +258,19 @@ extension NodeView {
         textLayoutValid = false
         // The old pixels stay up until the new ones replace them.
         textRasterKey = nil
+        textRasterNamespace = nil
         #if os(macOS)
         textRasterPending = false
         if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         presenter?.requestTextPublication()
         #endif
+    }
+
+    /// Whether the raster was asked for in this node's engine's namespace:
+    /// in another, its family indexes may name other faces.
+    var textRasterNamespaceCurrent: Bool {
+        textRasterNamespace != nil && textRasterNamespace == text?.namespace
     }
 
     /// CSS start/end resolve from direction, for paragraphs and native editors.
@@ -252,10 +281,14 @@ extension NodeView {
     /// invalidates what was laid out from the old value, whoever asked first.
     static let paragraphProps: Set<String> = ["text", "markup", "atoms", "atomFaces", "atomStyles", "href", "fitScale"]
     private func textNeedsTint() -> Bool {
+        #if os(iOS) || os(tvOS)
+        return usesTint
+        #else
         if let cached = cachedNeedsTint { return cached }
         let needed = style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint)
         cachedNeedsTint = needed
         return needed
+        #endif
     }
 
     private func currentTextSpecKey(night: Bool, contrast: Bool?, elevated: Bool, tint: PlatformColor?) -> TextSpecKey {
@@ -276,8 +309,20 @@ extension NodeView {
     /// `previous == nil` on first mount).
     func refreshTextForAppearance() {
         guard isParagraph, let cachedKey = cachedTextSpecKey else { return }
+        let traits = traitCollection
+        let night = traits.userInterfaceStyle == .dark
+        let contrast: Bool? = switch traits.accessibilityContrast {
+        case .high: true
+        case .normal: false
+        default: nil
+        }
+        #if os(iOS)
+        let elevated = traits.userInterfaceLevel == .elevated
+        #else
+        let elevated = false
+        #endif
         let tint = textNeedsTint() ? viewTint : nil
-        let key = currentTextSpecKey(night: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: tint)
+        let key = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         guard cachedKey != key else { return }
         invalidateText()
         setNeedsDisplay()
@@ -308,6 +353,12 @@ extension NodeView {
         #endif
         // The view's own tint, read once, where anything here names it (LLP 1095 D8).
         let tint = textNeedsTint() ? viewTint : nil
+        #if os(iOS) || os(tvOS)
+        if let tint, window != nil, paintExtras?.lastTintColor == nil {
+            paintMore.lastTintColor = tint
+            paintMore.lastTintMode = tintAdjustmentMode
+        }
+        #endif
         let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
         let plainText: String? = (props["markup"] == nil && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
@@ -315,8 +366,15 @@ extension NodeView {
            t.epoch == textStyleEpoch, t.global == Self.textTemplateEpoch, t.key == specKey {
             var spec = t.spec
             spec.runs[0].text = value
-            spec.runs[0].decorationSpec.own.boxId = id
-            spec.strut?.decorationSpec.own.boxId = id
+            // Collapse white space as the cold path does (`TextStyle.spec`).
+            if !spec.preserves { spec.source = SourceMap.collapse(&spec.runs, whiteSpace: spec.whiteSpace) }
+            // Match `RunPaintRows.resolveDecoration`: default strokes keep `boxId == 0`
+            // so equal labels share raster keys and paint identities across nodes.
+            if spec.runs[0].decorationSpec.own != DecorationStroke() {
+                spec.runs[0].decorationSpec.own.boxId = id
+                spec.strut?.decorationSpec.own.boxId = id
+            }
+            assert(spec.strut?.decorationSpec.own == spec.runs[0].decorationSpec.own)
             cachedTextSpec = spec
             cachedTextSpecKey = specKey
             return spec
@@ -453,9 +511,11 @@ extension NodeView {
         spec.gatherShadows()
         cachedTextSpec = spec
         cachedTextSpecKey = specKey
-        if plainText != nil, ancestors.isEmpty, !spec.automaticHyphens, spec.runs.count == 1 {
+        if plainText != nil, ancestors.isEmpty, !spec.automaticHyphens,
+           spec.runs.count == 1, spec.shadow == nil, spec.runs[0].shadow == nil {
             var template = spec
             template.runs[0].text = ""
+            template.source = SourceMap()
             cachedSpecTemplate = (template, specKey, textStyleEpoch, Self.textTemplateEpoch)
         }
         return spec
@@ -464,6 +524,46 @@ extension NodeView {
     /// A shaped-text offset in the node's source text, and back (LLP 1053 G5).
     package func sourceOffset(_ shaped: Int) -> Int { paragraphSpec().source.source(shaped) }
     package func shapedOffset(_ source: Int) -> Int { paragraphSpec().source.collapsed(source) }
+}
+
+extension Presenter {
+    /// A paragraph's lines are broken, shaped and painted in its engine's
+    /// identity namespace (`TextNamespace`). A new font catalog, text
+    /// preference, line scale or engine can move them with no change to the
+    /// paragraph, so in a new namespace every paragraph is drawn again, as a
+    /// change to its text draws it (`Presenter.touched`): the pixels shown
+    /// follow the layout a tap reads (`paragraphLayout`). Each batch asks at
+    /// its start, before it makes any paragraph, so a session's first batch
+    /// has none to draw again. Each text pass asks as well, for a change no
+    /// batch follows.
+    func reconcileTextNamespace() {
+        let namespace = session?.text.namespace
+        guard namespace != textNamespace else { return }
+        textNamespace = namespace
+        func drawAgain(_ node: NodeView) {
+            guard node.isParagraph else { return }
+            node.invalidateText()
+            #if os(macOS)
+            node.needsDisplay = true
+            #else
+            node.setNeedsDisplay()
+            // Where it shows, painted in this frame (`paintChangedText`).
+            changedText.insert(node.id)
+            #endif
+            // A filtered box's picture and a canvas's capture hold its old pixels.
+            if let boxFilters, !boxFilters.isEmpty { boxFilters.changed(node) }
+            node.repaintThrough()
+        }
+        for node in views.values { drawAgain(node) }
+        // A staged batch's paragraphs are drawn offstage before its reveal,
+        // outside `views` (`StagePlan`).
+        for case let plan? in [session?.stage, revealing] {
+            for node in plan.made.values { drawAgain(node) }
+        }
+        #if !os(macOS)
+        if !applying { paintChangedText() }
+        #endif
+    }
 }
 
 extension PlatformView {

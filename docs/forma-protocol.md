@@ -1,7 +1,7 @@
 # The Forma protocol, `forma/1`
 
 The reference for the design server's wire (LLP 1121 D13), versioned with it. This page
-describes **`forma/1.20`**, the version `hello` reports. The design and the reasons are in LLP 1121
+describes **`forma/1.21`**, the version `hello` reports. The design and the reasons are in LLP 1121
 D13 and LLP 1122 D2, D9 and D10; what was built and how it differs from them is in each RFC's §10.
 The recipe is `docs/recipes/forma.md`. Each change to the wire changes this page in the same
 commit.
@@ -11,7 +11,7 @@ on macOS and Linux.
 
 ## Versions
 
-- `hello` reports the protocol (`"forma/1.20"`) and the IR's format number (`format`).
+- `hello` reports the protocol (`"forma/1.21"`) and the IR's format number (`format`).
 - **A minor version** adds requests or fields. A client ignores fields it doesn't know.
 - **No request carries a client's version.** A client checks `hello`'s `protocol` itself and stops
   on a major version it doesn't speak.
@@ -217,6 +217,9 @@ on macOS and Linux.
 - `forma/1.19` adds `remove-axis` and the optional `before` and `comment` fields on `add-axis`.
 
 - `forma/1.20` adds the optional `rendered` build sequence to `status`.
+
+- `forma/1.21` adds `exposes` to an exported library component in `describe`'s `components` and
+  the IR's `library`: the names its `slot` section lists.
 
 ## Where it runs
 
@@ -577,7 +580,8 @@ A `client` given in a hello is not a write's attribution (see `transaction`).
     overrides that token (`explain`'s `levels`, compact; none where `levels` is null).
     An exported library component (LLP 1139 D0) adds `library: true`, `parts: [{name, groups, slot}]`
     (`slot: true` on the part whose node holds `children`) and `variants: [{prop, options}]` (each
-    enum or bool prop its own view reads in a class condition, a `?:` or a `match`), from the IR; one
+    enum or bool prop its own view reads in a class condition, a `?:` or a `match`), from the IR,
+    and, when its `slot` section lists names, `exposes: [name, …]` in their order (*1.21*); one
     with no params is listed too, with `params: []` (*1.15*, stage 12 D3).
     A component that isn't Contract, declared in the design (`component MapCard` over
     `params`, stage 7 D), is listed the same way, its identity the design file and its name
@@ -630,7 +634,9 @@ tuple:
   pass it.
 - **A constant tuple** is `{modes, value, light, dark, srgb}`:
   - `modes` is `{axis: value}`;
-  - `value` is the folded CSS (`#rrggbbaa`, `light-dark(…)`, or a wide colour's serialization);
+  - `value` is the folded CSS (`#rrggbbaa`, `light-dark(…)`, a wide colour's serialization, or, for
+    a legacy colour whose 8-bit bytes are not its value, the function it was written in with each
+    component in its unit, *1.21*);
   - `light` and `dark` are each side's CSS, equal for a one-scheme colour;
   - `srgb` is `{light, dark}`, each side clipped to 8-bit sRGB `#rrggbbaa`, which is what a
     contrast ratio is taken on (*1.1*).

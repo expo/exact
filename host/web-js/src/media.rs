@@ -65,18 +65,30 @@ impl Table {
     }
 
     /// Emit all `@media` blocks in source cascade order.
-    pub(crate) fn css(&self) -> String {
+    pub(crate) fn css(&self, use_targets: &crate::svg_use::UseTargets) -> String {
         let mut out = String::new();
         for (i, (entries, is_root)) in self.sets.iter().enumerate() {
             let id = i + 1;
+            let in_use = use_targets.has_media(id);
             for (cond, decls) in entries {
                 if decls.is_empty() {
                     continue;
                 }
-                let _ = write!(
-                    out,
-                    "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"]{{{decls}}}}}"
-                );
+                let selector = format!("#exact-root#exact-root [data-exact-media=\"{id}\"]");
+                if in_use {
+                    let use_sel = crate::svg_use::SELECTOR;
+                    let _ = write!(
+                        out,
+                        "@media {cond}{{{selector},{use_sel}[data-exact-media=\"{id}\"]{{{decls}}}}}"
+                    );
+                } else {
+                    let _ = write!(out, "@media {cond}{{{selector}{{{decls}}}}}");
+                }
+                if decls.contains("outline-style:revert;") {
+                    out.push_str(&exact_web::host::template::media_outline_revert_rules(
+                        cond, &selector,
+                    ));
+                }
                 if *is_root {
                     let canvas = crate::canvas::rule(decls);
                     if !canvas.is_empty() {
@@ -176,13 +188,38 @@ pub(crate) fn populate(
         // logical one where the rule writes its pair logically (`patch`).
         // A cleared side is written, so an unmarked pair is not taken for
         // one its author left unsaid.
+        if patch.mask.has(StyleId::ControlSize)
+            && exact_web::css::control_size::touch_floor(match patch.get(StyleId::ControlSize) {
+                exact_kernel::RowValue::Enum(s) => s,
+                _ => "",
+            })
+            .is_none()
+        {
+            css.push_str("--exact-touch-floor:initial;");
+        }
         for (style, _) in &clears {
             patch.written.set(*style);
         }
         for (style, kw) in clears {
-            let property = exact_web::css::inline_side(&patch, style)
-                .map_or_else(|| crate::style::css_property(style), String::from);
-            let _ = write!(css, "{property}:{kw};");
+            match style {
+                StyleId::ControlSize | StyleId::ControlCornerStyle => {
+                    css.push_str(&crate::style::clear_css(style, false, false));
+                }
+                _ => {
+                    let property = exact_web::css::inline_side(&patch, style)
+                        .map_or_else(|| crate::style::css_property(style), String::from);
+                    let value = match style {
+                        // `outline-style: unset` computes to `none` and hides the UA `:focus-visible`
+                        // ring; `revert` restores the browser's ring over a base `outline="none"`.
+                        StyleId::OutlineStyle => "revert",
+                        StyleId::TextDecorationColor => {
+                            "var(--exact-decoration-current,currentcolor)"
+                        }
+                        _ => kw.as_str(),
+                    };
+                    let _ = write!(css, "{property}:{value};");
+                }
+            }
         }
         if native_button {
             for word in button_size_words(written) {
@@ -196,11 +233,35 @@ pub(crate) fn populate(
 
 /// Appends to each bare button's `@media` rules the copies of their inline
 /// padding that a checked menu's mark column reads (`mark_padding`), as its
-/// class carries them. A copy holds the declaration the page holds, so this
-/// runs after a development build writes its tokens' `var()`s (`modes.rs`).
+/// class carries them, and projects `font-size` on `select`/`input` controls
+/// that declare `-exact-control-size` (clamping authored sizes to
+/// `--exact-control-floor` and yielding implied sizes to
+/// `--exact-control-size-used`, LLP 1069.011.001 D8, LLP 1104 D3). Runs after
+/// a development build writes its tokens' `var()`s (`modes.rs`).
 pub(crate) fn mark(plan: &Plan, parts: &mut [Option<Parts>]) {
     debug_assert_eq!(plan.nodes.len(), parts.len(), "one part per node");
-    for (node, p) in plan.nodes.iter().zip(parts) {
+    for (i, (node, p)) in plan.nodes.iter().zip(parts).enumerate() {
+        if let Some(part) = p.as_mut() {
+            if matches!(part.tag.as_str(), "input" | "select")
+                && exact_web::css::control_size::has_control_size(plan, NodesId(i as u32))
+            {
+                let written_font = node
+                    .bindings
+                    .iter()
+                    .map(|b| plan.binding(b))
+                    .filter(|b| {
+                        b.kind == exact_plan::BindingKind::Style
+                            && b.id == StyleId::FontSize as u16
+                            && crate::style::binding_literal(plan, b).is_some()
+                    })
+                    .last()
+                    .is_some_and(|b| b.written);
+                part.css = exact_web::css::control_size::control_font_size(&part.css, written_font);
+                for (_, decls) in &mut part.media {
+                    *decls = exact_web::css::control_size::clamp_font_size(decls);
+                }
+            }
+        }
         if NodeType::from_wire(node.node_type) != Some(NodeType::Pressable) {
             continue;
         }
@@ -617,6 +678,70 @@ component App
                 .contains("@media (min-width:600px){#exact-root#exact-root [data-exact-media=\"2\"]{transform:none;}}"),
             "missing @media none: {}",
             out.css
+        );
+    }
+
+    #[test]
+    fn media_outline_unset_emits_revert_and_decoration_color_unset_uses_decoration_current() {
+        let plan = contract::compile(
+            r##"component App
+  action go
+    let x = 0
+  view
+    column
+      button "Go" appearance="none" outline="none" text-decoration-color="#0000ff" press=go
+        @media (min-width: 600px)
+          outline="unset"
+          text-decoration-color="unset"
+"##,
+        )
+        .unwrap();
+        let css = crate::emit::emit(&plan, false, false).unwrap().css;
+        let media = &css[css.find("@media (min-width:600px)").expect(&css)..];
+        assert!(media.contains("outline-style:revert;"), "{media}");
+        assert!(
+            media.contains(
+                "[data-exact-media=\"1\"]:where([data-exact-held~=focus-visible]:not(:focus-visible)"
+            ),
+            "held focus-visible companion rule missing: {media}"
+        );
+        assert!(media.contains("outline-style:auto;"), "{media}");
+        assert!(!media.contains("outline-style:unset"), "{media}");
+        assert!(
+            media.contains("text-decoration-color:var(--exact-decoration-current,currentcolor);"),
+            "{media}"
+        );
+    }
+
+    #[test]
+    fn media_control_size_clear_and_medium_project_custom_properties() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column
+      select -exact-control-size="large"
+        @media (min-width: 600px)
+          -exact-control-size = "unset"
+        option "One" value="a"
+      button "Go" -exact-control-size="small"
+        @media (min-width: 600px)
+          -exact-control-size = "medium"
+"#,
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let media = &out.css[out.css.find("@media (min-width:600px)").expect(&out.css)..];
+        assert!(
+            !media.contains("control-size:unset"),
+            "control-size must project through custom properties: {media}"
+        );
+        assert!(
+            media.contains("--exact-control-font-size:initial;--exact-touch-floor:initial;"),
+            "unset must reset control-size custom properties to initial: {media}"
+        );
+        assert!(
+            media.contains("--exact-control-font-size:1rem;--exact-touch-floor:initial;"),
+            "medium must set 1rem and clear touch-floor: {media}"
         );
     }
 }

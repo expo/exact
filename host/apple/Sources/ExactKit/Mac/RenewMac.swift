@@ -89,10 +89,15 @@ extension Presenter {
         }
         lookHovered.removeAll { $0.view === view || $0.view == nil }
         if let run = hoveredInline, inlineOwners[run]?.owner == id { hoveredInline = nil }
+        if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
         selection.renewed(view)
         elements.destroyed(id)
         elements.created(view)
+        let hadSvgCursor = view.hasSvgShapeCursor
+        view.clearSvgFocus()
         svg?.forget(id); boxAnimations.forget(id)
+        if hadSvgCursor { noteCursorRects(view) }
+        view.syncHoverTracking()
         flightHost.land(id)
         // The old item's image left the document: its floating window closes, as at a destroy.
         MediaLink.pictureGone?(view)
@@ -109,7 +114,10 @@ extension NodeView {
     /// another item writes these on its wrapper and row (its key, its place
     /// in the set, a test id): redrawing those boxes for them was AppKit's
     /// display of two layers a row that showed what they showed before.
-    static let unpaintedProps: Set<String> = ["testId", "listItemKey", "accessibilityPosInSet", "accessibilitySetSize"]
+    static let unpaintedProps: Set<String> = [
+        "testId", "listItemKey", "accessibilityPosInSet", "accessibilitySetSize",
+        "accessibilityRowCount", "accessibilityRowIndex",
+    ]
     /// Whether a props op may change what the view paints: a prop that goes
     /// is taken for one that may have.
     static func paints(set: [String: String], clear: [String]) -> Bool {
@@ -134,10 +142,14 @@ extension NodeView {
         refreshPressOpacity()
         applyTransform()
         liveText = nil
-        // A rasterized label shows the old item's text until the new item's
-        // pixels land: a fresh row has none, and rasterizes its first ones as
-        // it shows (`TextRasterizer.ensure`, urgent).
+        // A rasterized label or reader paragraph shows the old item's text
+        // until the new item's pixels land: a fresh row has none, and a label
+        // rasterizes its first ones as it shows (`TextRasterizer.ensure`, urgent).
         if textRaster != nil { dropTextRaster() }
+        if PresentedText.readersHeld > 0, let reader = text?.readerParagraphs[id] {
+            reader.renew()
+            needsDisplay = true
+        }
         if boxExtension != nil { setExtension(NSEdgeInsetsZero) }
         if hasFrameOutset { setReach(NSEdgeInsetsZero); setCover(NSEdgeInsetsZero) }
         renewScroll()

@@ -114,7 +114,8 @@ test('the first seek after takeover runs outstanding firings at the sampled floo
 function withAdmissionHost(run) {
   const names = ['document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'setTimeout', 'clearTimeout'];
   const originals = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
-  let idle;
+  let idle, serial = 0;
+  const timeouts = new Map();
   Object.assign(globalThis, {
     document: { hidden: false, timeline: {}, documentElement: { append() {} },
       createElement() { return { style: {}, setAttribute() {} }; },
@@ -122,9 +123,17 @@ function withAdmissionHost(run) {
     window: { onscrollend: null },
     requestAnimationFrame() { return 1; }, cancelAnimationFrame() {},
     requestIdleCallback(callback) { idle = callback; return 1; },
-    setTimeout() { return 1; }, clearTimeout() {},
+    setTimeout(callback, delay) { timeouts.set(++serial, { callback, at: wall + delay }); return serial; },
+    clearTimeout(id) { timeouts.delete(id); },
   });
-  try { run(() => { const callback = idle; idle = null; expect(callback).toBeDefined(); callback(); }); }
+  const wake = at => {
+    const [id, timer] = [...timeouts.entries()].sort(([, a], [, b]) => a.at - b.at)[0] ?? [];
+    expect(timer?.at).toBe(at);
+    timeouts.delete(id);
+    wall = at;
+    timer.callback();
+  };
+  try { run(() => { const callback = idle; idle = null; expect(callback).toBeDefined(); callback(); }, wake); }
   finally {
     Mutations.length = 0;
     for (let i = 0; i < names.length; i++) {
@@ -134,22 +143,82 @@ function withAdmissionHost(run) {
   }
 }
 
+test('an admitted idle task schedules the continuation and the gate it opens', async () => {
+  const { rt } = await import('./rt-link.js');
+  const { timerWaits } = await import('./timer-waits.js');
+  const { act, data, M, mut, sig, W, drive } = await import('./rt.js');
+  const { gated } = await import('./schedule.js');
+  const answer = data.answer;
+  try {
+    withAdmissionHost((idle, wake) => {
+      delete rt.timerWait; timerWaits(); clock.agent = true;
+      const open = sig(false, 'b'), fired = [];
+      const saved = mut('saved', sig(null, '?n'), [], 'n', 0, 1);
+      saved.then = act(n => { fired.push(n); }, ['n']);
+      data.answer = () => ({ v: 7 });
+      gated(200, act(() => { fired.push('gate'); }), true, false, open, null, 'gate');
+      every(800, act(() => { W(open, true); M(saved, 'saved', []); }), true, 'idle', 4);
+      clock.agent = false;
+      drive();
+      wake(800);
+      idle();
+      expect(fired).toEqual([]);
+      wake(800);
+      expect(fired).toEqual([7]);
+      wake(1000);
+      expect(fired).toEqual([7, 'gate']);
+    });
+  } finally { data.answer = answer; }
+});
+
 test('admission cancels a held instance when an earlier action changes its key', async () => {
   const { rt } = await import('./rt-link.js');
   const { timerWaits } = await import('./timer-waits.js');
   const { gated } = await import('./schedule.js');
+  const { sig, W } = await import('./rt.js');
   withAdmissionHost(() => {
     delete rt.timerWait; timerWaits(); clock.agent = true;
-    let key = 0;
+    // The key reads a slot, as a compiled key does: a gate step reads it again only after a commit writes it.
+    const key = sig(0, 'n');
     const fired = [];
-    gated(10, () => commit(() => { fired.push('first'); key++; }), true, false, () => true, null, 'first', 3);
-    gated(10, () => commit(() => fired.push('second')), true, false, () => true, () => key, 'second', 3);
+    gated(10, () => commit(() => { fired.push('first'); W(key, key() + 1); }), true, false, () => true, null, 'first', 3);
+    gated(10, () => commit(() => fired.push('second')), true, false, () => true, key, 'second', 3);
     clock.agent = false; wall = 10;
     rt.timerWait.check();
     expect(fired).toEqual(['first']);
     wall = 20; rt.timerWait.check();
     expect(fired).toEqual(['first', 'second']);
   });
+});
+
+// A gate and key read their state again only after a commit changes it (#3718): a commit that writes something else
+// reads none of a long list a gate searches. A refused commit's rollback is such a change.
+test('a gate step reads a gate and key again only after a commit changes what they read', async () => {
+  const { sig, act, W, journal } = await import('./rt.js');
+  const { gated } = await import('./schedule.js');
+  clock.agent = true;
+  try {
+    const list = sig(['a'], '[s'), k = sig(0, 'n'), other = sig(0, 'n'), tick = act(() => {});
+    let gates = 0, keys = 0;
+    gated(1000, tick, 1, 0, () => (gates++, list().includes('x')), () => (keys++, k() === 5 ? NaN : k()), 'g');
+    const timer = () => clock.timers.find(t => t.name === 'g');
+    expect([gates, keys, timer()]).toEqual([1, 0, undefined]);
+    act(() => W(other, 1))();
+    expect([gates, keys]).toEqual([1, 0]);
+    act(() => W(list, ['a', 'x']))();
+    const due = timer().due;
+    expect([gates, keys]).toEqual([2, 1]);
+    act(() => W(other, 2))();
+    expect([gates, keys, timer().due]).toEqual([2, 1, due]);
+    act(() => W(k, 5))();
+    expect(journal.at(-1)).toContain('TaskKey { task: "g" }');
+    expect([gates, keys, k(), timer().due]).toEqual([2, 2, 0, due]);
+    clock.now = 400;
+    act(() => W(other, 3))();
+    expect([gates, keys, timer().due]).toEqual([2, 3, due]);
+    act(() => W(k, 1))();
+    expect([gates, keys, timer().due]).toEqual([2, 4, 1400]);
+  } finally { clock.agent = false; }
 });
 
 test('an ordinary refusal ends the turn, and the next finishes due work before admitting waits', async () => {

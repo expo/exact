@@ -101,12 +101,11 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
-  the scroller's travel (zero travel moves zero). Web JS and painted hosts run both.
-  Terminal and watchOS refuse `scrollBy(x, y)` at compile time; iOS, macOS, tvOS and
-  watchOS refuse it in `exact-bake` and at boot; terminal and the wasm web host refuse
-  it at boot (the wasm web build accepts it). In a dev loop an Apple or wasm client
-  refuses a plan that adds it by name at boot, and `scrollBy(x, y)` neither follows nor
-  releases a `scroll document` with `scrollFollowEnd`.
+  the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
+  painted hosts run both; macOS, iOS and tvOS run `scrollBy(x, y)`. Terminal and
+  watchOS refuse `scrollBy(x, y)` at compile time; watchOS also refuses it in
+  `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)`
+  neither follows nor releases a `scroll document` with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 
@@ -544,9 +543,8 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 The host reads a root `state` declared `persist` from storage before the first frame.
-On the web JS target, an unsaved state starts writing to storage when a commit
-first leaves it at a different value. Once saved, a return to the initial value
-is also saved.
+An unsaved state starts writing to storage when a standing commit first leaves it at
+another storable value. Once saved, a return to the initial value is also saved.
 
 ```contract
 component App
@@ -570,12 +568,12 @@ More: docs/recipes/persisted-setting.md
 
 ## forget: reset a remembered setting
 
-On the web JS target, `forget <slot>` removes the stored value of a root state
-declared `persist` or `persist window`. The action restores the state's initial
-value in the same commit. The key stays absent until a commit leaves the state
-at a different storable value. A tab that sees a shared key's removal restores
-its own initial value. Runner hosts refuse the statement at build time
-(LLP 1018 D2).
+`forget <slot>` removes the stored value of a root state declared `persist` or
+`persist window` and restores its initial value in the same commit (LLP 1018 D2).
+The key stays absent until a standing commit leaves the state at another
+storable value. Another open tab or window that sees a shared key's removal
+restores its own initial value without writing it back. The terminal keeps no
+persisted state, so a terminal build refuses `forget` (`lower-forget-host`).
 
 More: docs/recipes/persisted-setting.md
 
@@ -659,9 +657,11 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 A `task` has one schedule: `every(ms, action)` repeats, `after(ms, action)` fires once,
-`every(frame, action)` ticks once a display frame per armed instance. `task t mount` runs from mount; `task t
-when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The interval is
-a literal number of milliseconds, and the action takes no parameters.
+`every(frame, action)` ticks each frame per armed instance. `task t mount` runs from mount;
+`task t when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The
+action takes no parameters. `every` and `mount` take literal milliseconds; `after(expr, action)`
+under `when` or `key=` also takes a computed delay, read on arm or `key=` change (`key=` reads
+it again).
 
 ```contract
 component App
@@ -688,7 +688,7 @@ names: send, mutate, post, put, patch, request
 `send name = source(args)` asks the data module. `pending(name)` reports a
 request in flight. `refreshes res` asks `res` again when the reply lands.
 `then act` can pass the last admitted reply of type `T` before the action runs,
-even if the slot changed. Web JS uses a parameterless action that can read the slot.
+even if the slot changed. A parameterless action can read the slot.
 A send replaces the one in flight. `queue` sends in order. `parallel` allows
 overlap and takes no `then`.
 
@@ -1146,8 +1146,10 @@ component App
 - A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
   `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
   `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or
-  `margin-bottom` for a gap. Both web targets place it; native builds emit `style-undrawn`
-  (LLP 1159.000) and terminal entries refuse it (LLP 1021 D2).
+  `margin-bottom` for a gap. Both web targets place it natively, and painted hosts (Linux,
+  Windows, and author-painted cards on Android) place a non-menu card against a box or inline-run
+  source; Apple builds emit `style-undrawn` (LLP 1159.000) and terminal entries refuse it (LLP
+  1021 D2).
 
 A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextmenu`, then
 taps the item. A row whose `popovertarget` names another menu is its submenu.
@@ -1918,6 +1920,11 @@ component App
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.
+- Rendering SVG elements (all except definitions, filter primitives and `tspan`) take `press`
+  and `hover` everywhere, plus `focus`, `blur` and `tabindex` on the web, macOS, iOS, tvOS,
+  Linux, Windows and Android (watchOS refuses shape focus with `lower-svg-focus-host`; Enter
+  and Space activate `press=` on a focused shape, and native hosts draw a shape-following
+  focus ring and per-shape accessibility elements).
 - A `foreignObject` draws on the web only; on every host, place a box over the `svg`.
 
 More: apps/svg-gallery/app.contract (each element and attribute, drawn alike on every host but `foreignObject`)
@@ -2262,12 +2269,11 @@ changes with ordinary app commits. `none` clears the offset. The node remains
 the containing block of its absolute descendants in either press state and
 when a computed target is `none` (LLP 1074).
 
-On the web, press-in uses the `:active` list, falling back to the node's list
-and then to platform timing. The node's list times the release, so a press with
-a `transition` only in `:active` releases on platform timing. A property left
-out of the selected list lands at once. Write `transition="none"` on the node
-for an immediate release. The `active-transition-host` build warning names
-shipped targets that still use their earlier press timing.
+On every host, press-in uses the `:active` list, falling back to the node's
+list and then to platform timing. The node's list times the release, so a press
+with a `transition` only in `:active` releases on platform timing. A property
+left out of the selected list lands at once. Write `transition="none"` on the
+node for an immediate release.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed

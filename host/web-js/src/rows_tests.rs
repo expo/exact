@@ -108,6 +108,18 @@ fn the_page_ignores_literal_and_bound_apple_frame_options() {
     }
 }
 
+/// LLP 1116.003 D7: a page has no pad bar, so `keyboardDoneButton` is left
+/// off the page whether it is written or bound.
+#[test]
+fn keyboard_done_button_is_left_off_the_page() {
+    let plan = contract::compile(
+        "component App\n  state own = true\n  action flip\n    own = !own\n  view\n    column\n      input type=\"tel\" keyboardDoneButton=false aria-label=\"Phone\"\n      input type=\"tel\" keyboardDoneButton=own aria-label=\"Code\"\n      button \"Flip\" press=flip\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(!js.contains("keyboardDoneButton"), "{js}");
+}
+
 #[test]
 fn a_literal_data_frame_is_shown_by_its_sandbox() {
     // A literal opaque sandbox decides here; a bound one, in rt.js `P`,
@@ -640,6 +652,20 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
         )
         .unwrap();
 
+    let mut rem_press_style = box_with(&[]);
+    let rem_tr = StyleValue::Text("calc(50% + 1rem - 4px) -0.5rem calc(2rem - 6px)".into());
+    for id in [
+        StyleId::Translate,
+        StyleId::TranslatePercent,
+        StyleId::TranslateZ,
+    ] {
+        rem_press_style.set_dynamic(id, &rem_tr).unwrap();
+    }
+    let rem_pt = StyleValue::Text("calc(1rem - 4px) 25%".into());
+    for id in [StyleId::PressTranslate, StyleId::PressTranslatePercent] {
+        rem_press_style.set_dynamic(id, &rem_pt).unwrap();
+    }
+
     // Default web kernel has a 0x0 viewport, so resolved fallback pixels are 0px.
     let mut kernel = exact_web::host::template::kernel();
     let view = |id| Op::CreateView {
@@ -654,9 +680,10 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
                 view(1),
                 view(2),
                 view(3),
+                view(4),
                 Op::SetChildren {
                     id: 1,
-                    children: vec![2, 3],
+                    children: vec![2, 3, 4],
                 },
                 Op::AttachRoot { id: 1 },
                 Op::SetStyle {
@@ -667,6 +694,10 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
                     id: 3,
                     patch: Box::new(press_style),
                 },
+                Op::SetStyle {
+                    id: 4,
+                    patch: Box::new(rem_press_style),
+                },
             ],
         )
         .unwrap();
@@ -676,7 +707,8 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
     assert_eq!(kernel.node(3).unwrap().style.press_translate, zero);
 
     let plan =
-        contract::compile("component App\n  view\n    column\n      box\n      box\n").unwrap();
+        contract::compile("component App\n  view\n    column\n      box\n      box\n      box\n")
+            .unwrap();
     let emit_js = |id| {
         let mut class_css = exact_web::host::template::parts_with(
             &kernel,
@@ -714,8 +746,9 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
         "wasm": {
             "transition": exact_web::css::css_text(kernel.node(2).unwrap().style, &[]).0,
             "press": exact_web::css::css_text(kernel.node(3).unwrap().style, &[]).0,
+            "remPress": exact_web::css::css_text(kernel.node(4).unwrap().style, &[]).0,
         },
-        "js": { "transition": emit_js(2), "press": emit_js(3) },
+        "js": { "transition": emit_js(2), "press": emit_js(3), "remPress": emit_js(4) },
         "units": units,
     });
     println!("VIEWPORT_TRANSLATE_EMISSION {payload}");
@@ -802,4 +835,79 @@ fn a_logical_side_is_written_as_its_logical_property() {
     }
     assert!(out.css.contains("padding-inline-end:6px"), "{}", out.css);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn rem_translate_and_active_translate_emit_in_web_js() {
+    let plan = contract::compile(
+        r#"component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view press=flip role="switch" aria-checked=on width="2.5rem" height="1.5rem" testId="sw"
+        :active
+          translate = (on ? "calc(1rem - 4px) 0px" : "0.25rem 0px")
+        view width="1.125rem" height="1.125rem" testId="thumb" translate=(on ? "calc(1rem - 4px) 0px" : "0px 0px")
+      view press=flip testId="static" translate="calc(50% + 1rem - 4px) -0.5rem calc(2rem - 6px)"
+        :active
+          translate = "calc(1rem - 4px) 25%"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    // Dynamic `:active translate` uses `pressTranslateParts` (handles calc() and 2D limit),
+    // dynamic `translate` normalizes through `translateValue`, and paint `POLICY` reuses `pressTranslateParts`.
+    assert!(out.js.contains("pressTranslateParts"), "{}", out.js);
+    assert!(out.js.contains("translateValue"), "{}", out.js);
+    assert!(
+        out.js.contains("(pressTranslateParts)(v)!=null"),
+        "{}",
+        out.js
+    );
+    assert!(out.js.contains("calc(1rem - 4px) 0px"), "{}", out.js);
+    // Static rem translate and press translate keep authored rem in emitted CSS/inline style.
+    let combined = format!("{}\n{}", out.css, out.js);
+    assert!(
+        combined.contains("calc(1rem + -4px + 50%) -0.5rem calc(2rem + -6px)"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("--exact-press-x:calc(1rem + -4px)"),
+        "{combined}"
+    );
+}
+
+#[test]
+fn viewport_translate_and_active_translate_emit_in_web_js() {
+    let plan = contract::compile(
+        r#"component App
+  state open = false
+  action toggle
+    open = not open
+  view
+    main
+      view press=toggle testId="dyn" translate=(open ? "0 calc(50svh - 25%)" : "0 50vh")
+        :active
+          translate = (open ? "5vw 10dvh" : "0 10vh")
+      view press=toggle testId="static" translate="1rem calc(50svh - 25%)"
+        :active
+          translate = "5vw calc(10dvh + 25%)"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(out.js.contains("pressTranslateParts"), "{}", out.js);
+    assert!(out.js.contains("translateValue"), "{}", out.js);
+    assert!(out.js.contains("0 calc(50svh - 25%)"), "{}", out.js);
+    let combined = format!("{}\n{}", out.css, out.js);
+    assert!(combined.contains("1rem calc(50svh + -25%)"), "{combined}");
+    assert!(
+        combined.contains("--exact-press-x:5vw")
+            && combined.contains("--exact-press-y:calc(10dvh + 25%)"),
+        "{combined}"
+    );
 }

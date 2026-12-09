@@ -17,6 +17,7 @@ text.endsWith(suffix) -> bool
 xs.filter(x => bool) -> T[]
 first(xs) -> option<T>
 xs.flat() -> T[]
+foldAccents(text) -> string  (strip accents for matching)
 formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
@@ -68,7 +69,7 @@ image "…": alt decoding; on load
 button: disabled buttonStyle destructive; on press
 link: href; on press
 input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput compositionstart compositionend
-input: type min max step checked name accept multiple; on submit
+input: type min max step checked name accept multiple keyboardDoneButton; on submit
 textarea: rows markup
 select: value disabled; on change
 option "…": value
@@ -101,7 +102,7 @@ tap "intro" drag 0 -170 over 400 hold 200
 rotate <orientation>
 back
 presence allow (cancel, fail, lockout, invalidated)
-fail, pass, hold, release fetch · drop stream
+fail, pass, hold, release fetch/source · drop stream
 answer fetch, answer stream, pass stream, answer source
 request POST "/items" {…} as grace expect 409
 size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data
@@ -162,7 +163,7 @@ a timer: `every(ms, action)` repeats; `after(ms, action)` runs once. Options: `w
   text `${now}`
 keeping a value: `persist`: root `state`, a number, string or bool (or an option or list of one) up to 16 KB. Records go in a source (`files-and-grants`).
   state units = "C" persist
-colour: Leave the accent unsaid (a brand is an app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`… No hex.
+colour: Leave the accent unsaid (brand: app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`… No hex.
   main
     text "Total" color="-exact-secondary-label"
     view padding=12 background-color="-exact-secondary-background"
@@ -214,7 +215,7 @@ component App
       input type="checkbox" checked=on change=setOn aria-label="On"
 ```
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
-- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
+- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad a ± key.
 - Screen readers announce changes to mounted `text role="status"` or `"alert"` (`vocab live`).
 - Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
 idioms with code: viewport-and-container-units bluetooth scroll loading plural choice select screen notfound modal confirm date persist forget swipe task mutation resource transient source match switch for if let fn shape props derive action stepper gradients menu search menubar ::placeholder ::backdrop view-transition glass bar-buttons haptics symbol-effect status-bar live toast titlebar share showFile use members svg env edges safe-area var media css cache rtl :active

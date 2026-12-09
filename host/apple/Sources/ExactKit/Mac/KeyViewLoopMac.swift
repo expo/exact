@@ -151,6 +151,10 @@ extension Presenter {
                 if run.canBecomeKeyView || inlineRoleTabStop(run.id) != nil { listed.append((run, run.tabOrder)) }
                 else if run.acceptsFirstResponder { starts.append((run, listed.count)) }
             }
+            for shape in v.syncSvgKeyViews() {
+                if shape.canBecomeKeyView { listed.append((shape, shape.tabOrder)) }
+                else if shape.acceptsFirstResponder { starts.append((shape, listed.count)) }
+            }
         }
         let tabbable = listed.enumerated().sorted { a, b in
             let ia = a.element.order, ib = b.element.order
@@ -212,6 +216,7 @@ extension Presenter {
         inTabOrder(scope.tops) { v in
             if v === member { at = views.count } else if Self.tabbable(v) || v.paintedGroup != nil { views.append(keyView(of: v)) }
             views += v.syncInlineKeyViews() as [NSView]
+            views += v.syncSvgKeyViews() as [NSView]
         }
         guard let at else { return nil }
         let next = back ? views[..<at].last(where: \.canBecomeKeyView) : views[at...].first(where: \.canBecomeKeyView)
@@ -352,6 +357,7 @@ final class InlineKeyView: NSView {
     override func becomeFirstResponder() -> Bool {
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
         owner?.presenter?.collections.pinsChanged()
+        owner?.inputCanvas?.canvasInput?.focused()
         owner?.presenter?.focus(id)
         noteFocusRingMaskChanged()
         return true
@@ -359,6 +365,7 @@ final class InlineKeyView: NSView {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         owner?.presenter?.collections.pinsChanged()
+        owner?.inputCanvas?.canvasInput?.focusLeft()
         owner?.presenter?.blur(id)
         noteFocusRingMaskChanged()
         return true

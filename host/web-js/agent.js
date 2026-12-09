@@ -5,7 +5,7 @@ import { fieldText, viewChildren, keyboardInset, preferKeyboardHeight } from "./
 // (CDP). Loaded only under `?agent`; never part of an app's boot bytes.
 import names, { types, sourceTypes } from './names.js';
 import { replacement } from './checkpoint.js';
-import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry } from './rt.js';
+import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry, fire } from './rt.js';
 import * as perf from './perf.js';
 import { resourceKey } from './resource-inspection.js';
 import { deliveryFacts } from './facts.js';
@@ -67,12 +67,13 @@ function streamTiming(start) {
     messageRate: +(r.messages / seconds).toFixed(2), commitRate: +(r.commits / seconds).toFixed(2), decodeRate: +(r.decodes / seconds).toFixed(2), busy: +(r.busy / 1000 / seconds).toFixed(4), toEntry: pct(r.toEntry), toDecode: pct(r.toDecode), toCommit: pct(r.toCommit) })) };
 }
 import { observe } from './check.js';
-import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog } from '../web/faults.js';
+import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog, urlMatchesPrefix } from '../web/faults.js';
 import { Open } from './held.js';
 
 function dropStreams(prefix) {
   if (typeof prefix !== 'string' || !prefix) return { error: 'drop stream needs a URL prefix' };
-  const matches = [...Open].filter(t => !t.ctl.signal.aborted && t.ctl.active() && t.ctl.streamUrl?.startsWith(prefix));
+  const matches = [...Open].filter(t => !t.ctl.signal.aborted && t.ctl.active() && typeof t.ctl.streamUrl === 'string'
+    && urlMatchesPrefix(t.ctl.streamUrl, prefix));
   if (!matches.length) return { error: `drop stream ${JSON.stringify(prefix)} matched no open stream` };
   for (const { ctl } of matches) {
     ctl.dropped = true;
@@ -80,7 +81,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -105,8 +106,8 @@ const masked = (req, reply) => {
   const hide = v => typeof v === 'string' ? secrets.has(v) ? '•••' : v : Array.isArray(v) ? v.map(hide) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x)])) : v;
   return secrets.size ? hide(reply) : reply;
 };
-const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole'], ['data-alertpart', 'alertPart'], ['aria-controls', 'accessibilityControls'], ['aria-activedescendant', 'accessibilityActiveDescendant'], ['id', 'id'], ['aria-description', 'accessibilityHint'], ['aria-keyshortcuts', 'accessibilityKeyShortcuts'], ['aria-orientation', 'accessibilityOrientation'], ['aria-pressed', 'accessibilityPressed'], ['aria-current', 'accessibilityCurrent'], ['aria-sort', 'accessibilitySort'], ['colspan', 'colSpan', 1], ['rowspan', 'rowSpan', 1], ['scope', 'scope'], ['aria-level', 'accessibilityHeadingLevel', 1], ['aria-posinset', 'accessibilityPosInSet', 1], ['aria-setsize', 'accessibilitySetSize', 1], ['aria-valuenow', 'accessibilityValueNow'], ['aria-valuemin', 'accessibilityValueMin'], ['aria-valuemax', 'accessibilityValueMax'], ['aria-valuetext', 'accessibilityValueText'], ['placeholder', 'placeholder'], ['autocomplete', 'autocomplete'], ['viewportFit', 'viewportFit'], ['interactiveWidget', 'interactiveWidget'], ['data-hatch', 'hatch'], ['data-nativeviewmodulename', 'nativeViewModuleName'], ['data-nativeviewprops', 'nativeViewProps'],
-  ['aria-invalid', 'accessibilityInvalid'],
+const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole'], ['data-alertpart', 'alertPart'], ['aria-controls', 'accessibilityControls'], ['aria-activedescendant', 'accessibilityActiveDescendant'], ['id', 'id'], ['aria-description', 'accessibilityHint'], ['aria-keyshortcuts', 'accessibilityKeyShortcuts'], ['aria-orientation', 'accessibilityOrientation'], ['aria-pressed', 'accessibilityPressed'], ['aria-current', 'accessibilityCurrent'], ['aria-sort', 'accessibilitySort'], ['colspan', 'colSpan', 1], ['rowspan', 'rowSpan', 1], ['scope', 'scope'], ['aria-level', 'accessibilityHeadingLevel', 1], ['aria-posinset', 'accessibilityPosInSet', 1], ['aria-setsize', 'accessibilitySetSize', 1], ['aria-rowcount', 'accessibilityRowCount', 1], ['aria-rowindex', 'accessibilityRowIndex', 1], ['aria-valuenow', 'accessibilityValueNow'], ['aria-valuemin', 'accessibilityValueMin'], ['aria-valuemax', 'accessibilityValueMax'], ['aria-valuetext', 'accessibilityValueText'], ['placeholder', 'placeholder'], ['autocomplete', 'autocomplete'], ['viewportFit', 'viewportFit'], ['interactiveWidget', 'interactiveWidget'], ['data-hatch', 'hatch'], ['data-nativeviewmodulename', 'nativeViewModuleName'], ['data-nativeviewprops', 'nativeViewProps'],
+  ['aria-invalid', 'accessibilityInvalid'], ['aria-checked', 'accessibilityChecked'], ['aria-roledescription', 'accessibilityRoleDescription'],
   ['data-datatransfertext', 'dataTransferText'], ['data-datatransferurl', 'dataTransferUrl'], ['data-datatransferfiles', 'dataTransferFiles'], ['data-datatransferhtml', 'dataTransferHtml'], ['data-datatransfernames', 'dataTransferNames'],
   ['data-datatransfertype', 'dataTransferType'], ['data-datatransferdata', 'dataTransferData'],
   ['data-dropaccept', 'dropAccept'], ['data-dropreject', 'dropReject'], ['data-springload', 'springload'],
@@ -146,6 +147,7 @@ export function install(exact, { passive = false } = {}) {
   let page;
   const ownPage = () => page ??= (f => ({ prefer: p => { f.prefer(p); return f.read(); }, read: () => f.read() }))(pageReporter(!passive));
   if (!passive) {
+    globalThis.__exactSourceTypes = sourceTypes;
     setFaultLog(line => journal.push(`t=${exact.clock.now} ${line}`)); // the runner's journal line for an injected failure (LLP 1103 D2)
     exact.streamGate = gate;
     globalThis.__exact_gate_decode = (...args) => gate.decode(...args);
@@ -217,6 +219,8 @@ export function install(exact, { passive = false } = {}) {
     if (el.getAttribute('aria-hidden') === 'true') props.accessibilityElementsHidden = true;
     if (el.getAttribute('aria-modal') === 'true' && !sheet) props.accessibilityModal = true;
     if (el.getAttribute('aria-busy') === 'true') props.accessibilityBusy = true;
+    if (el.getAttribute('aria-multiselectable') === 'true') props.accessibilityMultiselectable = true;
+    if (el.getAttribute('aria-readonly') === 'true') props.accessibilityReadOnly = true;
     if (el.hasAttribute('autofocus') || el.dataset.autofocus === 'true') props.autofocus = true; else if (el.dataset.autofocus === 'false') props.autofocus = false;
     const n = { id: id(el), type: type(el), depth, props };
     if (el.dataset.exactSaid?.split(' ').includes('appearance')) n.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
@@ -297,14 +301,15 @@ export function install(exact, { passive = false } = {}) {
   const SPELLED = { position: 'position_type', '--exact-tint': 'tint_color', '--exact-press': 'press_scale' };
   const rowOf = prop => Object.keys(INHERITED).find(k => INHERITED[k] === prop) ?? SPELLED[prop]
     ?? prop.replace(/^border-(top|right|bottom|left)-(color|style|width)$/, 'border-$2-$1').replace(/^border-(top|bottom)-(left|right)-radius$/, 'border-radius-$1-$2').replace(/^-+/, '').replace(/-/g, '_');
-  // A class's rule may be nested: the build wraps them all in
-  // `#exact-root#exact-root { & .cN { … } }` for specificity (emit.rs).
+  // A class's rule may be nested: the build wraps them in
+  // `#exact-root#exact-root { & .cN { … } }` for specificity (emit.rs), and
+  // shadow-copied SVG classes in `:where([data-exact-use]):not(#_#a) { &.cN { … } }` (svg_use.rs).
   // A lowered node's arm class (lower.js, its rule in `#exact-arms`, last) stands where its rows were inline: a later
   // rule's declaration wins over an earlier one's, and the inline style over both.
   const declared = el => {
     const out = new Map([...el.style].map(p => [p, el.style.getPropertyValue(p)])), classes = new Set([...el.classList].map(c => '.' + c)), ruled = new Map();
     const walk = rules => { for (const r of rules) {
-      if (r.style && classes.has(r.selectorText?.replace(/^&\s+/, ''))) for (const p of r.style) ruled.set(p, r.style.getPropertyValue(p));
+      if (r.style && classes.has(r.selectorText?.replace(/^&\s*/, ''))) for (const p of r.style) ruled.set(p, r.style.getPropertyValue(p));
       if (r.cssRules) walk(r.cssRules);
     } };
     for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch { continue; } walk(rules); }
@@ -403,7 +408,9 @@ export function install(exact, { passive = false } = {}) {
     exact.clockRuns = anim.runs;
     // motion.js owns post-commit reconciliation. The agent registers a
     // commit's new animations here, and reconciles only when its clock moves.
-    exact.After.push(() => seek(false));
+    const registerAtNow = () => seek(false);
+    exact.After.push(registerAtNow);
+    exact.onMotionUpdate = registerAtNow;
     // What the page held before this module came (main.js's `holdEarly`) is this clock's from here.
     const i = exact.After.indexOf(exact.holdEarly); if (i >= 0) { exact.After.splice(i, 1); seek(false); }
   }
@@ -554,17 +561,43 @@ export function install(exact, { passive = false } = {}) {
           seek(false);
           return { clock: exact.clock.now };
         }
-        // `clock data`: the app's data lands — a Rust module's activation (a resource `waiting`, rt.js) and every
-        // request in flight, each answer's `then` landed — at the clock as it stands, no timer fired. A test's
-        // first step waits for it (habits, pomodoro, kanban: storage opened after the first step).
+        // A test's first step waits for data at the current clock. Only live answer timers due there can run.
         if (req.data) {
           const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting);
-          for (let round = 0; round < 16; round++) {
-            while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
-            if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+          const due = t => !exact.clock.stopped && t.data && t.due <= exact.clock.now && t.live?.();
+          for (let round = 0; round <= 16; round++) {
+            // A due timer can unblock an answer racing its own fetch.
+            while ((busy() || activating()) && !exact.clock.timers.some(due) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
+            if (performance.now() >= end && (busy() || activating()))
+              return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
             const stopped = exact.advance(exact.clock.now, false, undefined, false);
             seek(false);
             if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
+            if (stopped) continue;
+            // Let microtasks queued by a landed `then` or `change` action finish before selecting due timers.
+            let changed = false;
+            for (let micro = 0; micro < 16 && exact.clock.timers.some(due); micro++) {
+              const epoch = exact.clock.epoch;
+              await new Promise(r => setTimeout(r, 0));
+              if (exact.clock.epoch === epoch) break;
+              const after = exact.advance(exact.clock.now, false, undefined, false);
+              seek(false);
+              if (typeof after === 'string') return { error: `clock: ${after}`, clock: exact.clock.now };
+              if (after) { changed = true; break; }
+            }
+            if (changed) continue;
+            const timers = exact.clock.timers.filter(due).sort((a, b) => a.due - b.due);
+            if (timers.length) {
+              if (round === 16) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+              for (const timer of timers) {
+                if (!due(timer) || !exact.clock.timers.includes(timer)) continue;
+                if (performance.now() >= end) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+                fire(timer.action);
+                // A continuation can cancel another answer's timer before its turn.
+                await new Promise(r => setTimeout(r, 0));
+              }
+              continue;
+            }
             // A `then` that sent asks again; what it sends lands in the next round.
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
             if (!busy() && !activating()) return { clock: exact.clock.now, settled: true };
@@ -613,7 +646,7 @@ export function install(exact, { passive = false } = {}) {
             const gpuPending = await settleGpu(true);
             if (gpuPending.length) return gpuPendingReply(req, gpuPending);
             world = exact.gpu?.clock?.(true) ?? {};
-            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live()).map(t => t.due));
+            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due));
             for (let stops = 0; ; stops++) {
               const before = exact.inflight.n, held = stops < 4096 && performance.now() < end;
               const step = worldStep(to), stopped = exact.advance(step, false, held ? () => exact.inflight.n > before : undefined);
@@ -806,7 +839,6 @@ export function install(exact, { passive = false } = {}) {
           const refused = faultOperationError(faults, true);
           if (refused) return refused;
           if ('dropStream' in faults) return dropStreams(faults.dropStream);
-          globalThis.__exactSourceTypes = sourceTypes;
           const out = faultOp(faults);
           if (faults.answerSource !== undefined && !out.error) exact.commit(() => {
             for (const r of exact.resources) if (r.source === faults.answerSource) sourceChanged(r, 'answer source');
@@ -828,7 +860,7 @@ export function install(exact, { passive = false } = {}) {
         if (why) return finish({ error: `prefer mode: ${why}` });
         const pageApi = exact.page ?? ownPage();
         const checkFoldSize = !Object.keys(req.page ?? {}).some(k => k !== 'display-scale');
-        let prep, foldChanged = false, displayChanged = false, modesChanged = false, tagThrew = false;
+        let prep, foldChanged = false, displayChanged = false, anyInputChanged = false, modesChanged = false, tagThrew = false;
         const apply = (target, restoring = false) => {
           let facts, fold;
           const failed = preferSteps(restoring, [
@@ -851,6 +883,11 @@ export function install(exact, { passive = false } = {}) {
               else if (target.display !== undefined) (exact.displayMode?.prefer ?? preferDisplayMode)(target.display);
             },
             () => {
+              if (restoring && !anyInputChanged) return;
+              if (!restoring && target.anyInput !== undefined) anyInputChanged = true;
+              if (target.anyInput !== undefined) (exact.anyInput?.prefer ?? preferAnyInput)(target.anyInput);
+            },
+            () => {
               if (!target.pins?.length) return;
               if (!restoring) modesChanged = true;
               const bad = exact.modes?.set(target.pins);
@@ -868,7 +905,7 @@ export function install(exact, { passive = false } = {}) {
           prep = preparePrefer(req, () => pageApi.read(), document.documentElement, checkFoldSize);
           const beforeModes = pins.length ? exact.modes?.read() ?? {} : null;
           prep.before.pins = beforeModes ? pins.filter(([a]) => Object.hasOwn(beforeModes, a)).map(([a]) => [a, beforeModes[a]]) : null;
-          return apply({ page: req.page ?? {}, display: prep.display, pins: pins.length ? pins : null });
+          return apply({ page: req.page ?? {}, display: prep.display, anyInput: prep.anyInput, pins: pins.length ? pins : null });
         } catch (e) {
           const back = prep ? apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true) : '';
           return finish({ error: `${e?.message ?? String(e)}${back}`, ...(e?.malformed === true ? { malformed: true } : {}) }, !tagThrew);

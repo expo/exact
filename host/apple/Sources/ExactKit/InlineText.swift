@@ -77,7 +77,7 @@ extension Run {
 
 extension Presenter {
     /// Values are located by logical id, but only their paragraph owns a view.
-    func textHost(_ id: UInt32) -> NodeView? { views[id] ?? inlineOwners[id].flatMap { views[$0.owner] } }
+    func textHost(_ id: UInt32) -> NodeView? { views[id] ?? inlineOwners[id].flatMap { views[$0.owner] } ?? svgFocus.entry(for: id).flatMap { views[$0.owner] } }
     func inlineText(_ id: UInt32) -> InlineText? {
         guard let location = inlineOwners[id], let node = views[location.owner],
               node.inlineText.indices.contains(location.index) else { return nil }
@@ -120,6 +120,7 @@ extension Presenter {
             if let name = run.props["id"] {
                 chrome.inlineNamed[name]?.remove(run.id)
                 if chrome.inlineNamed[name]?.isEmpty == true { chrome.inlineNamed[name] = nil }
+                chrome.noteInlineNameChange(name)
             }
         }
         chrome.inlineActionOwners.remove(node.id)
@@ -129,11 +130,19 @@ extension Presenter {
         textSelection.remove(node) // its text interaction and selection go with it
         #endif
     }
+    /// Whether `new` hides an inline run that was previously visible in `old`,
+    /// so a kept raster holding its previous glyphs or box paint must retire at once.
+    private static func hidesPreviouslyVisibleInlineRun(old: [InlineText], new: [InlineText]) -> Bool {
+        guard !old.isEmpty, new.contains(where: { $0.hidden && $0.lightRun.box == nil }) else { return false }
+        let wasVisible = Set(old.lazy.filter { !$0.hidden && $0.lightRun.box == nil }.map(\.id))
+        return new.contains { $0.hidden && $0.lightRun.box == nil && wasVisible.contains($0.id) }
+    }
     func applyParagraph(_ id: UInt32, _ runs: [InlineText]) {
         guard let node = views[id] else { return }
         #if os(macOS)
         let hadLinks = node.inlineText.contains(where: \.isLink)
         #endif
+        let newlyHidden = Self.hidesPreviouslyVisibleInlineRun(old: node.inlineText, new: runs)
         forgetParagraph(node)
         var offset = 0
         if runs.contains(where: { $0.props["accessibilityActions"] != nil }) { chrome.inlineActionOwners.insert(id) }
@@ -143,7 +152,10 @@ extension Presenter {
             rows[i].range = NSRange(location: offset, length: count)
             offset += count
             inlineOwners[rows[i].id] = (id, i)
-            if let name = rows[i].props["id"] { chrome.inlineNamed[name, default: []].insert(rows[i].id) }
+            if let name = rows[i].props["id"] {
+                chrome.inlineNamed[name, default: []].insert(rows[i].id)
+                chrome.noteInlineNameChange(name)
+            }
         }
         // Container runs expose the union of their descendants, including nested links.
         for i in rows.indices.reversed() {
@@ -153,6 +165,7 @@ extension Presenter {
         }
         node.inlineText = rows
         node.invalidateText()
+        if node.cssVisibilityHidden || node.hidesAllParagraphText || newlyHidden { node.retireHiddenText() }
         node.updateInlineInteraction()
         node.updateTextAccessibility()
         #if os(iOS)

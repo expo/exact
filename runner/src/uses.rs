@@ -10,14 +10,18 @@
 //! A binding whose value the plan computes counts as a use of whatever it
 //! might select, so the set is never smaller than what a run can reach.
 
-use exact_kernel::{PropId, StyleId};
-use exact_plan::{BindingKind, EventKind, Opcode, Plan, Stdlib, StrId};
+use exact_kernel::{NodeType, PropId, StyleId};
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, Stdlib, StrId};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 mod apple;
+mod value_flow;
 pub use apple::{
-    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid, ImageSource,
+    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid, svg_element_uses_focus,
+    uses_focus_prevent_scroll, ImageSource,
 };
+pub(crate) use value_flow::str_can_be;
 
 /// A capability beyond the core, linked into an artifact only when its plan
 /// uses it (LLP 1047 §4's roster, as each one moves behind its seam).
@@ -29,11 +33,9 @@ pub enum Capability {
     /// gestures that hold a value (a swipe, a height, transform or reorder
     /// drag). CSS plays every other transition.
     Motion,
-    /// Lists the host windows: a `virtualized` list,
-    /// or a handler for a list's edges.
+    /// Lists the host windows: a `virtualized` list, or a handler for a list's edges.
     Collections,
-    /// Drags a host tracks at every commit: height, transform and reorder
-    /// handles. A drag holds a value, so it uses motion too.
+    /// Drags a host tracks at every commit: height, transform and reorder handles (uses motion too).
     Drag,
     /// GPU canvas surfaces: a canvas with a surface, or a resource reading a
     /// surface's record; the host answers both (the GPU module is loaded).
@@ -271,11 +273,16 @@ pub enum Capability {
     /// [`Capability::Share`] so links and `share(…)` do not pull Quick Look's
     /// framework closure into launch. Native only ([`apple_uses`]).
     ShowFile,
+    /// `foldAccents` (LLP 1017.003 §Refused): its decomposition and mark
+    /// tables, for a plan whose code calls it. Native hosts select it from
+    /// their baked capability set; no wasm artifact links it yet, so one
+    /// refuses such a plan at boot (LLP 1047 D6).
+    FoldAccents,
 }
 
 impl Capability {
     /// Every capability, in bit order.
-    pub const ALL: [Capability; 65] = [
+    pub const ALL: [Capability; 66] = [
         Capability::Markdown,
         Capability::Motion,
         Capability::Collections,
@@ -341,77 +348,47 @@ impl Capability {
         Capability::DragIn,
         Capability::Calls,
         Capability::ShowFile,
+        Capability::FoldAccents,
     ];
+
+    /// Packed capability names in [`Self::ALL`] order, delimited by `\0`, so
+    /// wasm artifacts avoid a per-variant fat-pointer table.
+    const NAMES: &str = concat!(
+        "markdown\0motion\0collections\0drag\0surfaces\0router\0format\0materials\0backdrop\0",
+        "share\0documents\0picker\0timelines\0text_transform\0effects\0animations\0gradients\0",
+        "grid\0geometry\0segments\0dataset\0tabs\0grouped_lists\0io\0transitions\0media_picker\0",
+        "auth_session\0numerals\0dates\0sqlite\0tips\0shadows\0corners\0rotate\0text_stroke\0",
+        "symbol_palette\0presence\0modules\0tools\0svg\0images\0native_views\0content_regions\0",
+        "traces\0controls\0flights\0sticky\0notifications\0host_events\0activities\0wakes\0",
+        "wake_lock\0video\0web_views\0sound\0midi\0navigation\0text_selection\0widgets\0",
+        "content_index\0dialogs\0drag_out\0drag_in\0calls\0show_file\0fold_accents"
+    );
 
     /// The name an entry, a refusal and a report use.
     pub const fn name(self) -> &'static str {
-        match self {
-            Capability::Markdown => "markdown",
-            Capability::Motion => "motion",
-            Capability::Collections => "collections",
-            Capability::Drag => "drag",
-            Capability::Surfaces => "surfaces",
-            Capability::Router => "router",
-            Capability::Format => "format",
-            Capability::Materials => "materials",
-            Capability::Backdrop => "backdrop",
-            Capability::Share => "share",
-            Capability::Documents => "documents",
-            Capability::Picker => "picker",
-            Capability::Timelines => "timelines",
-            Capability::TextTransform => "text_transform",
-            Capability::Effects => "effects",
-            Capability::Animations => "animations",
-            Capability::Gradients => "gradients",
-            Capability::Grid => "grid",
-            Capability::Geometry => "geometry",
-            Capability::Segments => "segments",
-            Capability::Dataset => "dataset",
-            Capability::Tabs => "tabs",
-            Capability::GroupedLists => "grouped_lists",
-            Capability::Io => "io",
-            Capability::Transitions => "transitions",
-            Capability::MediaPicker => "media_picker",
-            Capability::AuthSession => "auth_session",
-            Capability::Numerals => "numerals",
-            Capability::Dates => "dates",
-            Capability::Sqlite => "sqlite",
-            Capability::Tips => "tips",
-            Capability::Shadows => "shadows",
-            Capability::Corners => "corners",
-            Capability::Rotate => "rotate",
-            Capability::TextStroke => "text_stroke",
-            Capability::SymbolPalette => "symbol_palette",
-            Capability::Presence => "presence",
-            Capability::Modules => "modules",
-            Capability::Tools => "tools",
-            Capability::Svg => "svg",
-            Capability::Images => "images",
-            Capability::NativeViews => "native_views",
-            Capability::ContentRegions => "content_regions",
-            Capability::Traces => "traces",
-            Capability::Controls => "controls",
-            Capability::Flights => "flights",
-            Capability::Sticky => "sticky",
-            Capability::Notifications => "notifications",
-            Capability::HostEvents => "host_events",
-            Capability::Activities => "activities",
-            Capability::Wakes => "wakes",
-            Capability::WakeLock => "wake_lock",
-            Capability::Video => "video",
-            Capability::WebViews => "web_views",
-            Capability::Sound => "sound",
-            Capability::Midi => "midi",
-            Capability::Navigation => "navigation",
-            Capability::TextSelection => "text_selection",
-            Capability::Widgets => "widgets",
-            Capability::ContentIndex => "content_index",
-            Capability::Dialogs => "dialogs",
-            Capability::DragOut => "drag_out",
-            Capability::DragIn => "drag_in",
-            Capability::Calls => "calls",
-            Capability::ShowFile => "show_file",
+        const {
+            let bytes = Capability::NAMES.as_bytes();
+            let (mut i, mut count) = (0, 1);
+            while i < bytes.len() {
+                count += (bytes[i] == 0) as usize;
+                i += 1;
+            }
+            assert!(count == Capability::ALL.len());
         }
+        let bytes = Self::NAMES.as_bytes();
+        let (mut n, mut start, mut i) = (self as usize, 0, 0);
+        while i < bytes.len() {
+            if bytes[i] == 0 {
+                if n == 0 {
+                    break;
+                }
+                n -= 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        debug_assert!(n == 0);
+        Self::NAMES.split_at(i).0.split_at(start).1
     }
 
     /// The capability `name` names ([`Capability::name`]), as a manifest's
@@ -432,6 +409,9 @@ pub struct Uses(u128);
 impl Uses {
     /// The core alone.
     pub const NONE: Uses = Uses(0);
+
+    /// Every capability in [`Capability::ALL`].
+    pub const ALL: Uses = Uses((1 << Capability::ALL.len()) - 1);
 
     /// The native roster's entries (LLP 1047.001 D10), which only an Apple
     /// set names: [`apple_uses`] and the Apple bake select them, and no other
@@ -891,6 +871,7 @@ fn code_uses(plan: &Plan, mut command_capability: impl FnMut(&str) -> Option<Cap
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => {
                         uses = uses.with(Capability::TextTransform)
                     }
+                    Some(Stdlib::FoldAccents) => uses = uses.with(Capability::FoldAccents),
                     _ => {}
                 }
             } else if let Some(name) = command_name(plan, &i) {
@@ -1012,7 +993,150 @@ pub fn runs_document_scroll_by(plan: &Plan) -> bool {
     runs_command(plan, |name, argc| name == "scrollBy" && argc == 2)
 }
 
-fn runs_command(plan: &Plan, want: impl Fn(&str, u64) -> bool) -> bool {
+/// Written ARIA row numbers a native host refuses (box-built grids and rows),
+/// and written ARIA positions/table row numbers graphical native hosts admit
+/// (LLP 1166.001 D3).
+fn scan_aria_numbers(
+    plan: &Plan,
+) -> (
+    BTreeMap<&'static str, BTreeSet<&'static str>>,
+    BTreeSet<&'static str>,
+) {
+    let (mut refused, mut native) = (BTreeMap::<_, BTreeSet<_>>::new(), BTreeSet::new());
+    for node in plan.nodes.iter() {
+        let rows = || {
+            (node.bindings.iter())
+                .map(|b| plan.binding(b))
+                .filter(|b| b.kind == BindingKind::Prop)
+        };
+        let tag = rows().find(|b| b.id == PropId::SemanticTag as u16);
+        let tag = tag.and_then(|b| constant_str(plan, plan.code(b.expr)));
+        for prop in rows().filter_map(|b| PropId::from_wire(b.id)) {
+            let Some((name, _)) = prop.aria_number() else {
+                continue;
+            };
+            match prop.aria_number_refusal(tag) {
+                Some(why) => {
+                    refused.entry(why).or_default().insert(name);
+                }
+                None => {
+                    native.insert(name);
+                }
+            }
+        }
+    }
+    (refused, native)
+}
+
+/// The written ARIA row numbers a native host refuses, each name under its
+/// refusal reason ([`PropId::aria_number_refusal`]).
+pub fn aria_numbers(plan: &Plan) -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+    scan_aria_numbers(plan).0
+}
+
+/// Written ARIA set positions and real-table row numbers the plan binds
+/// (admitted on graphical native hosts; refused on watchOS, and guarded in
+/// native OTA cohorts).
+pub fn native_aria_numbers(plan: &Plan) -> BTreeSet<&'static str> {
+    scan_aria_numbers(plan).1
+}
+
+/// Refuses on `host` a plan that binds box-built grid/row numbers (LLP 1166.001
+/// D3); a native bake refuses them too, and this catches dev-loop reloads.
+pub fn refuse_aria_numbers(plan: &Plan, host: &str) -> Result<(), String> {
+    let refusals: Vec<String> = (aria_numbers(plan).iter())
+        .map(|(why, names)| {
+            let names: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
+            let verb = ["are", "is"][usize::from(names.len() == 1)];
+            format!("{} {verb} unavailable on {host}: {why}", names.join(", "))
+        })
+        .collect();
+    refusals
+        .is_empty()
+        .then_some(())
+        .ok_or_else(|| refusals.join("; "))
+}
+
+fn writes_control_size(plan: &Plan, id: NodesId, bindings: exact_plan::BindingsRange) -> bool {
+    let sized = |range: exact_plan::BindingsRange| {
+        range.iter().map(|b| plan.binding(b)).any(|b| {
+            b.written
+                && b.kind == BindingKind::Style
+                && b.id == StyleId::ControlSize as u16
+                && value_flow::control_size_can_be_set(plan, plan.code(b.expr))
+        })
+    };
+    sized(bindings) || plan.media_for(id).iter().any(|m| sized(m.bindings))
+}
+
+fn last_type_binding(
+    plan: &Plan,
+    bindings: exact_plan::BindingsRange,
+) -> Option<exact_plan::BindingsRow> {
+    bindings
+        .iter()
+        .map(|b| plan.binding(b))
+        .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Type as u16)
+        .last()
+}
+
+/// Whether `plan` writes `-exact-control-size` on a `select` or single-line
+/// `input` (directly, via a class/conditional, or inside `@media`), excluding
+/// native buttons and segmented containers which earlier native binaries
+/// already honoured (LLP 1069.011.001 D8).
+pub fn field_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        if !writes_control_size(plan, id, node.bindings) {
+            return false;
+        }
+        match NodeType::from_wire(node.node_type) {
+            Some(NodeType::TextInput) => true,
+            Some(NodeType::Control) => !last_type_binding(plan, node.bindings)
+                .is_some_and(|b| constant_str(plan, plan.code(b.expr)) == Some("button")),
+            _ => false,
+        }
+    })
+}
+
+/// Whether `plan` writes `-exact-control-size` on an `input type="file"`
+/// (directly, via a class/conditional, or inside `@media`). Apple presenters
+/// project no control for `type:file`, so Apple bakes and boots refuse it
+/// (LLP 1069.011.001 D8).
+pub fn file_input_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        NodeType::from_wire(node.node_type) == Some(NodeType::Control)
+            && writes_control_size(plan, id, node.bindings)
+            && last_type_binding(plan, node.bindings).is_some_and(|b| {
+                str_can_be(plan, plan.code(b.expr), |v| v.eq_ignore_ascii_case("file"))
+            })
+    })
+}
+
+/// Whether `plan` writes `-exact-control-size` on an `input type="color"`
+/// (directly, via a class/conditional, or inside `@media`). Native hosts
+/// present no color well (lowering implies `appearance: none`), so non-web
+/// bakes and native boots refuse it (LLP 1069.011.001 D8).
+pub fn color_input_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        NodeType::from_wire(node.node_type) == Some(NodeType::TextInput)
+            && writes_control_size(plan, id, node.bindings)
+            && last_type_binding(plan, node.bindings).is_some_and(|b| {
+                str_can_be(plan, plan.code(b.expr), |v| v.eq_ignore_ascii_case("color"))
+            })
+    })
+}
+
+/// Whether the plan's code runs `forget <slot>` (LLP 1018 D2), which a
+/// runner from before it passes to its host as an ordinary command, leaving
+/// the value stored.
+pub fn forgets_state(plan: &Plan) -> bool {
+    runs_command(plan, |name, _| name == "@forget")
+}
+
+fn runs_command(plan: &Plan, want: fn(&str, u64) -> bool) -> bool {
     let mut runs = false;
     plan.each_code(&mut |code| {
         runs = runs
@@ -1083,57 +1207,6 @@ pub fn uses_background_video(plan: &Plan) -> bool {
 // A runtime string can opt in. A choice between two pausing literals cannot.
 fn may_continue(plan: &Plan, code: &[u8]) -> bool {
     str_can_be(plan, code, |policy| policy == "continuesIfPossible")
-}
-
-/// Whether a string expression can evaluate to a value `used` accepts:
-/// follows branches ending in string literals and returns `true` for any
-/// non-literal producer, backward jump, or malformed bytecode.
-pub(crate) fn str_can_be(plan: &Plan, code: &[u8], used: impl Fn(&str) -> bool) -> bool {
-    if let Some(value) = constant_str(plan, code) {
-        return used(value);
-    }
-    let body = plan.read_code(code).0;
-    let mut instructions = Vec::new();
-    for item in crate::vm::instructions(body) {
-        let Ok(inst) = item else { return true };
-        instructions.push(inst);
-    }
-    if instructions.is_empty() {
-        return true;
-    }
-    let mut results = std::collections::BTreeSet::new();
-    let mut next = body.len();
-    for i in instructions.iter().rev() {
-        match i.op {
-            Opcode::Return => {
-                results.insert(i.pc);
-            }
-            Opcode::Jump => {
-                let target = i.args[0] as usize;
-                if target <= i.pc {
-                    return true;
-                }
-                if results.contains(&target) {
-                    results.insert(i.pc);
-                }
-            }
-            Opcode::DropLocal if results.contains(&next) => {
-                results.insert(i.pc);
-            }
-            Opcode::Str if results.contains(&next) => {
-                let Some(value) = plan.strings.get(i.args[0] as usize) else {
-                    return true;
-                };
-                if used(value) {
-                    return true;
-                }
-            }
-            _ if results.contains(&next) => return true,
-            _ => {}
-        }
-        next = i.pc;
-    }
-    results.contains(&0)
 }
 
 pub(crate) fn constant_str<'a>(plan: &'a Plan, code: &[u8]) -> Option<&'a str> {
@@ -1275,37 +1348,28 @@ mod grant_tests {
             .with_grants("auth.callback app:/oauth")
             .has(Capability::AuthSession));
     }
+
+    #[test]
+    fn capability_names_round_trip() {
+        const FIRST: &str = Capability::Markdown.name();
+        const FORMAT: &str = Capability::Format.name();
+        const LAST: &str = Capability::FoldAccents.name();
+        assert_eq!(FIRST, "markdown");
+        assert_eq!(FORMAT, "format");
+        assert_eq!(LAST, "fold_accents");
+        let mut seen = std::collections::HashSet::new();
+        for cap in Capability::ALL {
+            let name = cap.name();
+            assert!(!name.is_empty() && seen.insert(name), "{cap:?}: {name:?}");
+            assert_eq!(Capability::from_name(name), Some(cap));
+        }
+        assert_eq!(Capability::from_name("unknown_capability"), None);
+        assert_eq!(
+            Uses::ALL,
+            Capability::ALL.into_iter().fold(Uses::NONE, Uses::with)
+        );
+    }
 }
 
 #[cfg(test)]
-mod window_tests {
-    /// Only an action that runs `startViewTransition()` makes a painted host
-    /// keep its window's drawings; the name in a string does not.
-    #[test]
-    fn a_plan_transitions_its_window_only_when_an_action_runs_the_command() {
-        let plan = |run: &str| {
-            let source = format!(
-                "component A\n  state on = false\n  action go\n    on = !on\n{run}  view\n    text \"startViewTransition\"\n"
-            );
-            contract::compile(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"))
-        };
-        assert!(super::transitions_window(&plan(
-            "    startViewTransition()\n"
-        )));
-        assert!(!super::transitions_window(&plan("")));
-    }
-
-    #[test]
-    fn runs_document_scroll_by_distinguishes_two_argument_form_from_element_form() {
-        let plan = |run: &str| {
-            let source = format!(
-                "component A\n  action go\n    {run}\n  view\n    scroll id=\"port\" height=100\n      text \"scrollBy\"\n"
-            );
-            contract::compile(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"))
-        };
-        assert!(super::runs_document_scroll_by(&plan("scrollBy(0, 200)")));
-        assert!(!super::runs_document_scroll_by(&plan(
-            "scrollBy(\"port\", 0, 200)"
-        )));
-    }
-}
+mod window_tests;

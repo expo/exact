@@ -53,9 +53,9 @@ fn a_hidden_pictures_failed_download_is_asked_again_only_once_it_shows() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    let settle = |p: &mut Presenter<()>, ms: u64| {
+    let mut t = 16.;
+    let mut settle = |p: &mut Presenter<()>, ms: u64| {
         let end = std::time::Instant::now() + Duration::from_millis(ms);
-        let mut t = 16.;
         while std::time::Instant::now() < end {
             p.poll_images();
             t += 16.;
@@ -80,7 +80,10 @@ fn a_hidden_pictures_failed_download_is_asked_again_only_once_it_shows() {
         .host_mut()
         .dispatch_at(show, exact_runner::Event::Press, 0.)
         .is_none());
-    settle(&mut p, 1500);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while asked.load(Ordering::SeqCst) <= hidden + 1 && std::time::Instant::now() < end {
+        settle(&mut p, 100);
+    }
     assert!(
         asked.load(Ordering::SeqCst) > hidden + 1,
         "asked again once shown: {} after {hidden}",
@@ -198,9 +201,10 @@ fn an_image_hears_load_once_a_source_when_its_first_picture_lands() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let mut t = 16.;
-    let mut settle = |p: &mut Presenter<()>, ms: u64| {
-        let end = std::time::Instant::now() + Duration::from_millis(ms);
-        while std::time::Instant::now() < end {
+    // Polls and paints until `done`, for at most 30 s.
+    let mut settle = |p: &mut Presenter<()>, done: &dyn Fn(&mut Presenter<()>) -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !done(p) && std::time::Instant::now() < end {
             p.poll_images();
             t += 16.;
             p.advance(t);
@@ -221,28 +225,80 @@ fn an_image_hears_load_once_a_source_when_its_first_picture_lands() {
             .dispatch_at(id, exact_runner::Event::Press, 0.)
             .is_none());
     };
-    settle(&mut p, 800);
+    settle(&mut p, &|p| loads(p) == 1.);
     assert_eq!(loads(&mut p), 1., "its first picture sends load");
     // Decoded again for a larger box: the same source, no second load.
     let first = p.images.bitmaps.values().next().unwrap().clone();
     press(&mut p, "grow");
-    settle(&mut p, 500);
-    let again = p.images.bitmaps.values().next().unwrap().clone();
-    assert!(!Arc::ptr_eq(&first, &again), "decoded again");
+    let again =
+        |p: &mut Presenter<()>| !Arc::ptr_eq(&first, p.images.bitmaps.values().next().unwrap());
+    settle(&mut p, &|p| again(p) && !p.images.pending());
+    assert!(again(&mut p), "decoded again");
     assert_eq!(loads(&mut p), 1., "a re-decode is not a second load");
     // Another source: its own load.
     press(&mut p, "other");
-    settle(&mut p, 800);
+    settle(&mut p, &|p| loads(p) == 2.);
     assert_eq!(loads(&mut p), 2., "a new source's picture sends load");
     // The first source again, its body from the cache: assigned again, so its own load.
     let fetched = asked.load(Ordering::SeqCst);
     press(&mut p, "first");
-    settle(&mut p, 800);
+    settle(&mut p, &|p| loads(p) == 3.);
     assert_eq!(asked.load(Ordering::SeqCst), fetched, "from the cache");
     assert_eq!(
         loads(&mut p),
         3.,
         "a cached source assigned again sends load"
+    );
+}
+
+/// An image's `load` hands an action that takes one the natural size this
+/// host reported to layout (LLP 1011 §2): a raster's pixels, an SVG's
+/// `viewBox` where it has no size of its own (LLP 1011.001 D1), and 300 by
+/// 150 where it has neither; an action that takes none still runs.
+#[test]
+fn an_image_load_hands_the_natural_size_it_reported_to_layout() {
+    let raster = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAD0lEQVR4nGP4jwYYCAoAAMOnL9EbOor0AAAAAElFTkSuQmCC";
+    let ratio = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2040'%3E%3Cpath%20d='M0%200H30V40H0Z'/%3E%3C/svg%3E";
+    let bare = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cpath%20d='M0%200H30V40H0Z'/%3E%3C/svg%3E";
+    let source = format!(
+        r#"component App
+  state raster = ""
+  state ratio = ""
+  state bare = ""
+  state counted = 0
+  action rasterLoaded(e: ImageLoadEvent)
+    raster = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action ratioLoaded(e: ImageLoadEvent)
+    ratio = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action bareLoaded(e: ImageLoadEvent)
+    bare = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action count
+    counted = counted + 1
+  view
+    column width=300 height=300
+      image "{raster}" width=20 height=20 load=rasterLoaded
+      image "{ratio}" width=20 height=20 load=ratioLoaded
+      image "{bare}" width=20 height=20 load=bareLoaded
+      image "{raster}" width=10 height=10 load=count
+"#
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(&source),
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.frame();
+    p.wait_images(Duration::from_secs(30));
+    assert!(!p.images.pending(), "the images settle");
+    let slots = slots(&mut p);
+    assert_eq!(
+        serde_json::json!(["raster", "ratio", "bare", "counted"].map(|k| &slots[k])),
+        serde_json::json!(["4x3", "30x40", "300x150", 1])
     );
 }
 

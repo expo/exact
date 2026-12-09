@@ -90,6 +90,12 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
             return Ok(false);
         }
     };
+    let (program_file, expanded) = contract::property_program(&file).map_err(|es| {
+        es.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
     leanrun::CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut ok = true;
     let mut property_files = Vec::new();
@@ -116,11 +122,15 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
                         ok = false;
                     }
                 }
-                if let Err(errors) = contract::resolve_properties_path(&file, &mut declarations) {
-                    for e in errors {
-                        println!("PROPERTY REFUSED {}:{e}", show(path));
+                if !declarations.is_empty() {
+                    if let Err(errors) =
+                        contract::check_properties(&program_file, &expanded, &mut declarations)
+                    {
+                        for e in errors {
+                            println!("PROPERTY REFUSED {}:{e}", show(path));
+                        }
+                        ok = false;
                     }
-                    ok = false;
                 }
                 property_files.extend(declarations.iter().map(|_| path.clone()));
                 properties.extend(declarations);
@@ -135,7 +145,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     if !ok {
         return Ok(false);
     }
-    let identity = crate::receipt::Identity::new(&file, &source, &files)?;
+    let identity = crate::receipt::Identity::new(&file, &source, &files, &program_file)?;
     let inputs = crate::walk::Inputs::new(
         &source,
         authored.iter().flat_map(|(_, t)| t.iter().cloned()),
@@ -158,14 +168,20 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         .flat_map(|(test_file, tests)| tests.iter().map(move |t| (test_file, t)))
         .collect();
     let mut scripts = crate::side_by_side(authored.len() + 1, jobs, |i| match authored.get(i) {
-        Some((test_file, t)) => {
-            crate::script::test_case(&show(test_file), &source, Some(&file), t, Some(&plan))
-        }
-        None => Ok(crate::explore_with(
+        Some((test_file, t)) => crate::script::test_case_for_host(
+            &show(test_file),
+            &source,
+            Some(&file),
+            t,
+            Some(&plan),
+            options.js,
+        ),
+        None => Ok(crate::explore_for_host(
             &show(&file),
             &source,
             Some(&file),
             Some(&plan),
+            options.js,
         )),
     });
     let explore = scripts.pop().expect("the explore script")?;
@@ -298,7 +314,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     }
     let mut census = crate::census::Census::default();
     let mut totals = crate::property::Report::new(&properties);
-    let mut suggestions = crate::suggest::Suggestions::new(&plan, &file)?;
+    let mut suggestions = crate::suggest::Suggestions::new(&plan, &program_file, &expanded);
     let mut found = Vec::new();
     let mut candidates = 0;
     for (i, (l, rust)) in located.iter().zip(&observations).enumerate() {
@@ -525,7 +541,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         crate::observe::OMITTED_KINDS.join(", ")
     );
     println!("world: {}", crate::settle::HOST_WORLD);
-    let precision = suggestions.print(&properties, &file)?;
+    let precision = suggestions.print(&properties, &program_file, &expanded)?;
     let never = rendered
         .difference(&walk_census.attempted)
         .cloned()

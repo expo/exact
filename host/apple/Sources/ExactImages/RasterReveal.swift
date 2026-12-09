@@ -28,6 +28,11 @@ final class RevealCoordinator {
     var affectedViews = Set<UInt32>()
     private(set) var affectedSubtrees: [WeakContainer] = []
     private var subtreeIndex: [ObjectIdentifier: Int] = [:]
+    /// Newly window-entering `list`/`scroll` containers that may need layout
+    /// before a discrete reveal; kept separate from `affectedSubtrees` so
+    /// `affectedInterestIDs` and `collectSyncViews` never walk descendants.
+    private(set) var affectedCollections: [WeakContainer] = []
+    private var collectionIndex: [ObjectIdentifier: Int] = [:]
     var affectedAll = false
 
     /// Ready results taken from delivery cells for views outside the current
@@ -56,6 +61,9 @@ final class RevealCoordinator {
     private(set) var lastWaitedCount = 0
     private(set) var lastLandedCount = 0
     private(set) var misses: [(view: UInt32, reason: String)] = []
+    #if DEBUG
+    var testReadyPixelScans = 0
+    #endif
 
     func noteAffected(under root: NodeView?) {
         if let root {
@@ -67,6 +75,13 @@ final class RevealCoordinator {
         } else {
             affectedAll = true
         }
+    }
+
+    func noteAffectedCollection(_ view: NodeView) {
+        let identity = ObjectIdentifier(view)
+        if let at = collectionIndex[identity], affectedCollections[at].view === view { return }
+        collectionIndex[identity] = affectedCollections.count
+        affectedCollections.append(WeakContainer(view: view))
     }
 
     func takeStaged(_ request: UInt64) -> NativeRasterLease? {
@@ -150,6 +165,8 @@ final class RevealCoordinator {
         affectedViews.removeAll()
         affectedSubtrees.removeAll()
         subtreeIndex.removeAll()
+        affectedCollections.removeAll()
+        collectionIndex.removeAll()
         affectedAll = false
     }
 
@@ -180,6 +197,45 @@ extension RasterLoader {
         reveal.noteAffected(under: root)
     }
 
+    /// `view` moved into or out of a window (`NodeView.didMoveToWindow`).
+    /// UIKit delivers `didMoveToWindow` to every descendant in a moved subtree,
+    /// so update `view` alone in O(1) without walking descendants or recording
+    /// every view as an affected subtree root.
+    func viewMovedToWindow(_ view: NodeView) {
+        guard !destroyed else { return }
+        guard view.window != nil else {
+            leftScreen()
+            return
+        }
+        let hasInterest = interests[view.id] != nil
+        let hasWait = pictureWaits[view.id] != nil
+        let hasDeferred = deferred[view.id] != nil
+        if hasInterest || hasWait || hasDeferred {
+            reveal.affectedViews.insert(view.id)
+            if hasInterest, liveWants.contains(view.id), !destinationCheckQueued {
+                if let presenter = view.presenter, presenter.applying {
+                    destinationCheckQueued = true
+                    presenter.afterBatch { [weak self] in
+                        guard let self else { return }
+                        destinationCheckQueued = false; killHiddenWants(under: nil)
+                    }
+                } else if var item = interests[view.id], item.activeDecode, !Self.hasDestination(view) {
+                    killWant(view.id, &item); interests[view.id] = item
+                }
+            }
+            if hasWait, let presenter = view.presenter, presenter.applying {
+                schedulePackageBatchCheck(on: presenter)
+            }
+            if (hasInterest || hasWait), !mainWakeQueued {
+                mainWakeQueued = true
+                backend.wake()
+            }
+        } else if view.kind == "list" || view.kind == "scroll",
+                  view.presenter?.applying == true || reveal.carriedRevealID != 0 {
+            reveal.noteAffectedCollection(view)
+        }
+    }
+
     func cancelReveal(reason: String) {
         if reveal.carriedRevealID != 0 {
             reveal.clearCarriedReveal()
@@ -196,6 +252,12 @@ extension RasterLoader {
               var item = interests[view.id], !item.delivered, item.failure == nil,
               view.loadGeneration == item.generation, view.presenter?.views[view.id] === view,
               Self.hasDestination(view) else { return }
+        // A view parked off screen (`park`) takes its picture back only on
+        // screen: laid out off screen, it would hold again the room it gave up.
+        if item.parked {
+            guard viewOrder(view).onScreen else { return }
+            item.parked = false; interests[view.id] = item; unpark(view.id)
+        }
         if item.request == 0, case (let metadata?, nil) = backend.metadata(item.source), !metadata.svg {
             let offered = requestedPixel(view, metadata)
             let hdr = Self.wantsHDR(view, metadata)
@@ -247,6 +309,11 @@ extension RasterLoader {
     /// and transition destination snapshots before they show (LLP 1145 D6).
     func takeReadyPixels(under root: NodeView?) {
         guard !destroyed, !paused else { return }
+        guard !reveal.stagedReady.isEmpty || !liveWants.isEmpty
+            || interests.values.contains(where: { !$0.delivered && $0.failure == nil && $0.request != 0 }) else { return }
+        #if DEBUG
+        reveal.testReadyPixelScans &+= 1
+        #endif
         var landed: [(view: NodeView, generation: Int, size: CGSize?)] = []
         var settled: [(view: NodeView, generation: Int?, failure: String?)] = []
         var tookFor: Presenter?
@@ -265,8 +332,12 @@ extension RasterLoader {
     /// Outermost post-`Presenter.apply` hook (LLP 1145 D6).
     func finishBatchReveal(in session: ExactSession, cause: RevealSource?) {
         guard !destroyed, !paused else { reveal.clearBatchAffected(); return }
+        // The batch's layout may have moved pictures off screen.
+        picturesMoved()
         let affectedIDs = affectedInterestIDs(under: nil)
+        let affectedDeferredIDs = deferred.isEmpty ? Set<UInt32>() : reveal.affectedViews.filter { deferred[$0] != nil }
         let affectedContainers = reveal.affectedSubtrees.compactMap(\.view)
+        let affectedCollections = reveal.affectedCollections.compactMap(\.view)
         let hadAffectedAll = reveal.affectedAll
         reveal.clearBatchAffected()
 
@@ -310,7 +381,9 @@ extension RasterLoader {
         #endif
 
         // Check whether any affected view or affected subtree holds `decoding="sync"`.
-        let syncScope = collectSyncCandidates(affectedIDs: affectedIDs, containers: affectedContainers,
+        let syncIDs = affectedDeferredIDs.isEmpty ? affectedIDs : affectedIDs.union(affectedDeferredIDs)
+        let syncScope = collectSyncCandidates(affectedIDs: syncIDs, containers: affectedContainers,
+                                              collections: affectedCollections,
                                               all: hadAffectedAll, under: nil, presenter: session.presenter)
         guard !syncScope.syncViews.isEmpty || syncScope.needsContainerLayout else {
             // No sync pictures in this reveal; keep carried identity only if a
@@ -319,7 +392,8 @@ extension RasterLoader {
             return
         }
 
-        runRevealWait(in: session, containers: affectedContainers, projectionRoot: nil,
+        let layoutContainers = affectedCollections.isEmpty ? affectedContainers : affectedContainers + affectedCollections
+        runRevealWait(in: session, containers: layoutContainers, projectionRoot: nil,
                       initialSyncViews: syncScope.syncViews,
                       landed: &landed, settled: &settled, tookFor: &tookFor)
     }
@@ -541,6 +615,7 @@ extension RasterLoader {
                     continue
                 }
                 if st == 2 {
+                    watchHolderScrolls()
                     reveal.recordMiss(view: view.id, reason: "budget", session: session); continue
                 }
                 if st >= 100 {
@@ -628,7 +703,7 @@ extension RasterLoader {
                             item.variant = outcome.variant; item.decode = outcome.decode; item.aspect = outcome.aspect
                             item.admissionDeferred = false; timings.requested(viewID, at: outcome.requestedAt)
                         } else if outcome.request != item.request {
-                            exact_raster_cancel(id, outcome.request)
+                            cancelRequest(outcome.request)
                         }
                         interests[viewID] = item
                     }
@@ -653,6 +728,7 @@ extension RasterLoader {
                             continue
                         }
                     } else if st == 2 {
+                        watchHolderScrolls()
                         barrier.removeValue(forKey: viewID)
                         reveal.recordMiss(view: viewID, reason: "budget", session: session)
                         continue
@@ -733,18 +809,20 @@ extension RasterLoader {
                               landed: inout [(view: NodeView, generation: Int, size: CGSize?)],
                               settled: inout [(view: NodeView, generation: Int?, failure: String?)],
                               tookFor: inout Presenter?) {
-        item.delivered = true; item.declines = 0
+        let restored = item.restoring
+        item.delivered = true; item.declines = 0; item.restoring = false
         if item.retrying || item.watching { unwatch(viewID, &item) }
         timings.decoded(viewID)
         if let size = view.acceptRaster(lease, generation: item.generation) {
             view.displayedSource = item.source.name
             displayedPictures[viewID] = pictures.isPackage(item.source.name) ? (item.source.name, { [weak view] in view }) : nil
             if !item.sizeReported { item.sizeReported = true; landed.append((view, item.generation, size)) }
+            if !restored, item.requestedPixel > 0 { item.lastLanded = LandedDecode(item) }
             item.shown = true; tookFor = view.presenter
             if !item.announced { item.announced = true; settled.append((view, item.generation, nil)) }
         }
         timings.delivered(viewID)
-        interests[viewID] = item
+        interests[viewID] = item; noteLanded(viewID, item)
     }
 
     private func detachRevealWork() {
@@ -758,7 +836,8 @@ extension RasterLoader {
             killWant(viewID, &item)
             interests.removeValue(forKey: viewID)
             deferred[viewID] = DeferredInterest(view: view, resolver: resolver, source: item.source.name,
-                                                announced: item.announced, sizeReported: item.sizeReported, shown: item.shown)
+                                                announced: item.announced, sizeReported: item.sizeReported, shown: item.shown,
+                                                parked: item.parked)
         }
         backend.setHasDeferred(!deferred.isEmpty)
         backend.wake()
@@ -792,13 +871,15 @@ extension RasterLoader {
         return ids
     }
 
-    private func collectSyncCandidates(affectedIDs: Set<UInt32>, containers: [NodeView], all: Bool,
+    private func collectSyncCandidates(affectedIDs: Set<UInt32>, containers: [NodeView],
+                                       collections: [NodeView] = [], all: Bool,
                                        under root: NodeView?, presenter: Presenter)
         -> (syncViews: [NodeView], needsContainerLayout: Bool, hasUnfilledCollection: Bool) {
         let syncViews = collectSyncViews(under: root.map { [$0] } ?? containers, affectedIDs: affectedIDs,
                                          all: all, presenter: presenter)
         var needsLayout = false
-        var hasCollection = false
+        var hasCollection = !collections.isEmpty
+        if hasCollection { needsLayout = true }
         #if os(iOS) || os(tvOS)
         if presenter.navigation.compactSearchResultsContainer != nil { needsLayout = true }
         #endif

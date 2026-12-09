@@ -345,6 +345,37 @@ test("a peer change refused earlier settles with a later one that leaves both va
   }
 });
 
+// A peer stored a refused `a` and removed `theme` before this tab heard either: `theme`'s own event lets its removal
+// stand alone. A refused removal of a draft too large to store stands with a later change, unless this tab chose a
+// newer draft in between.
+test("a refused peer change stands at its own event, and a newer draft of this tab supersedes it", () => {
+  const a = { slot: "a", initial: 1, t: "n" };
+  const key = slot => `exact.app/test.diff/state.${slot}`;
+  const h = persistHarness([resetTheme, a], [[themeKey, '"dark"']], [], { refuse: slots => slots.a.n.v === 2 });
+  h.setLocal(key("a"), "2");
+  h.removeLocal(themeKey);
+  h.tab.peer(key("a"), "2");
+  expect(h.snapshot().values).toEqual({ theme: "dark", a: 1 });
+  h.tab.peer(themeKey, null);
+  expect(h.snapshot().values).toEqual({ theme: "system", a: 1 });
+
+  const note = { slot: "note", initial: "a", t: "s" }, mode = { slot: "mode", initial: 0, t: "n" };
+  const drafts = ["x", "y"].map(c => c.repeat(17_000));
+  for (const newer of [false, true]) {
+    let tilted = false;
+    const d = persistHarness([note, mode], [], [], { refuse: slots => tilted && slots.note.n.v.length + slots.mode.n.v === 1 });
+    d.tab.commit(() => d.tab.write("note", drafts[0]));
+    tilted = true;
+    d.tab.peer(key("note"), null);
+    expect(d.snapshot().values.note).toBe(drafts[0]);
+    if (newer) d.tab.commit(() => d.tab.write("note", drafts[1]));
+    d.setLocal(key("mode"), "2");
+    d.tab.peer(key("mode"), "2");
+    expect(d.snapshot().values).toEqual({ note: newer ? drafts[1] : "a", mode: 2 });
+    expect(d.snapshot().local).toEqual([[key("mode"), "2"]]);
+  }
+});
+
 test("a replacement retries pending removal and keeps any newer choice", () => {
   for (const newer of [null, '"light"']) {
     const h = persistHarness([resetTheme], [[themeKey, '"dark"']]);
@@ -982,32 +1013,6 @@ const open = async page => {
 };
 const storeOf = (page, area = "localStorage") => page.evaluate(a => ({ ...globalThis[a] }), area);
 
-test("a plan with forget uses the JS prerenderer even when the app has a Rust entry", async () => {
-  const app = mkdtempSync(resolve(root, "target/forget-render-")), dist = resolve(app, "dist");
-  try {
-    mkdirSync(resolve(app, "linux/src/bin"), { recursive: true });
-    writeFileSync(resolve(app, "linux/src/bin", `${basename(app)}-render.rs`), "compile_error!(\"a runner cannot compile forget\");\n");
-    writeFileSync(resolve(app, "app.json"), JSON.stringify({ name: "Forget", app: { id: "test.forget-render", name: "Forget" }, host: { web: {} } }));
-    writeFileSync(resolve(app, "app.contract"), `routes nav
-  home "/" render=build
-
-component App
-  state theme = "system" persist
-  action reset
-    forget theme
-  view
-    button "Reset to default" press=reset
-`);
-    const build = options => Bun.spawnSync([process.execPath, "host/web-js/build.mjs", app, "--out", dist, ...options], { cwd: root });
-    const built = build([]);
-    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-    expect(readFileSync(resolve(dist, "index.html"), "utf8").includes(">Reset to default<")).toBe(true);
-    const refused = build(["--render", "rust"]);
-    expect(refused.exitCode).toBe(1);
-    expect(refused.stderr.toString()).toContain("forget");
-  } finally { rmSync(app, { recursive: true, force: true }); }
-}, 60000);
-
 engineTest.chromium("forget removes a choice and restores each tab's initializer", async () => {
   const fixture = mkdtempSync(resolve(root, "target/forget-test-"));
   const browser = await suiteBrowser("chromium");
@@ -1429,4 +1434,21 @@ test("a plan without persisted slots drops the persist commit hook from its bund
   expect(withoutPersist).not.toContain("PersistCommit");
   expect(withoutPersist).not.toContain("writesList");
   expect(withPersist).toMatch(/PersistCommit\s*\(/);
+});
+
+// A keystroke into a draft beside a long persisted history (#3718): the history is encoded once, not at each commit.
+test("a commit that leaves a persisted list as it was encodes none of it", () => {
+  const messages = Array.from({ length: 300 }, (_, i) => `message ${i}`);
+  const h = persistHarness([{ slot: "messages", initial: messages, t: ["[", "s"] }, { slot: "draft", initial: "", t: "s" }]);
+  const stringify = JSON.stringify;
+  let encoded = 0;
+  JSON.stringify = (...a) => (encoded++, stringify(...a));
+  try {
+    for (const draft of ["a", "ab", "abc"]) h.tab.commit(() => h.tab.write("draft", draft));
+  } finally {
+    JSON.stringify = stringify;
+  }
+  expect(encoded).toBe(3);
+  h.tab.commit(() => h.tab.write("messages", [...messages, "sent"]));
+  expect(h.snapshot().local.find(([key]) => key.endsWith(".messages"))?.[1]).toBe(JSON.stringify([...messages, "sent"]));
 });

@@ -348,10 +348,10 @@ extension NodeView {
             return
         }
         if selectsText { presenter?.selection.end(self, event: event); return }
-        guard !disabled else { pressed = false; return }
+        guard !disabled, !isHiddenOrHasHiddenAncestor else { pressed = false; return }
         guard pressed else { (chain?.responder(from: self, event: event) ?? (chain == nil ? nextResponder : nil))?.mouseUp(with: event); return }
         pressed = false
-        if pressInside(event.locationInWindow) {
+        if presenter?.views[id] === self, pressInside(event.locationInWindow) {
             let canvas = inputCanvas, ownerWindow = window
             presenter?.menus.activating(from: presenter?.mouseChain.pressSource ?? self, pressing: self) {
                 presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)
@@ -608,24 +608,28 @@ extension NodeView {
     /// files and folders, each kept or minted for this session, its plain
     /// text, its link, its canonical `types` and its decoded custom `items`,
     /// delivered after the point line `line` as
-    /// `[files, text, url, types, items]` (kind 38). False, and nothing heard,
-    /// when nothing admitted arrived.
+    /// `[files, text, url, types, items]` (kind 38). `settled` hears once
+    /// whether the action heard it: false when nothing admitted arrived or the
+    /// runner refused it (`Presenter.drop`).
     func drop(
         _ urls: [URL],
         text: String = "",
         url: String = "",
         types: [String] = [],
         items: [DragAccept.DecodedCustomItem] = [],
-        line: String
-    ) -> Bool {
-        guard let presenter, let session = presenter.session else { return false }
-        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
-                                         keep: { session.keepDocument($0, noting: true) }, mint: session.mintDocument)
-        if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
-        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
-              let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return false }
-        presenter.mouseEvent(id, 38, line + "\n" + json)
-        return true
+        line: String,
+        settled: @escaping (Bool) -> Void
+    ) {
+        guard let presenter, let session = presenter.session else { return settled(false) }
+        presenter.drop(id, payload: { [weak session] in
+            guard let session else { return nil }
+            let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
+                                             keep: { session.keepDocument($0, noting: true) }, mint: { session.mintHanded($0, "drop") })
+            if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
+            guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
+                  let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return nil }
+            return line + "\n" + json
+        }, settled: settled)
     }
 
     /// The handles of dropped `urls`. A file of a type the manifest declares

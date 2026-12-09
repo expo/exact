@@ -354,13 +354,13 @@ fn searches_app_design(root: &Path) -> bool {
 /// `"forma"` names, else `app.forma` beside the app's `app.contract`.
 pub fn design_path(root: &Path) -> Option<PathBuf> {
     let dir = root.parent()?;
-    let named = std::fs::read_to_string(dir.join("app.json"))
+    let named = crate::observed_read_to_string(&dir.join("app.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
     named.or_else(|| {
         let beside = dir.join("app.forma");
-        (searches_app_design(root) && beside.is_file()).then_some(beside)
+        (searches_app_design(root) && crate::observed_is_file(&beside)).then_some(beside)
     })
 }
 
@@ -381,6 +381,7 @@ pub fn design_name_error(root: &Path) -> Option<String> {
         .collect();
     former.sort();
     if let Some(path) = former.first() {
+        crate::observe_file(path);
         return Some(format!(
             "rename {} to {}",
             path.file_name()?.to_string_lossy(),
@@ -388,7 +389,7 @@ pub fn design_name_error(root: &Path) -> Option<String> {
         ));
     }
     let manifest: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("app.json")).ok()?).ok()?;
+        serde_json::from_str(&crate::observed_read_to_string(&dir.join("app.json")).ok()?).ok()?;
     manifest.get("tamber")?;
     Some("rename app.json's tamber key to forma".into())
 }
@@ -497,7 +498,7 @@ fn design(
             .as_ref()
             .and_then(|(p, text)| (*p == key).then(|| text.clone()))
     });
-    let read = scrubbed.map_or_else(|| std::fs::read_to_string(&path), Ok);
+    let read = scrubbed.map_or_else(|| crate::observed_read_to_string(&path), Ok);
     let text = read.map_err(|e| CompileError {
         pass: "use",
         id: "forma-unreadable".into(),
@@ -541,10 +542,10 @@ fn design(
 /// `contract_lower::names_tokens_outside_views`.
 pub fn code_beside(root: &Path) -> bool {
     let dir = root.parent().unwrap_or(Path::new("."));
-    if dir.join("app.ts").is_file() || dir.join("data/Cargo.toml").is_file() {
+    if code_files(dir).iter().any(|p| crate::observed_is_file(p)) {
         return true;
     }
-    let manifest = std::fs::read_to_string(dir.join("app.json"))
+    let manifest = crate::observed_read_to_string(&dir.join("app.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     manifest.is_some_and(|m| {
@@ -555,6 +556,11 @@ pub fn code_beside(root: &Path) -> bool {
         };
         declared("modules") || declared("hatches")
     })
+}
+
+/// The code [`code_beside`] looks for in the app's directory `dir`.
+fn code_files(dir: &Path) -> [PathBuf; 2] {
+    [dir.join("app.ts"), dir.join("data/Cargo.toml")]
 }
 
 use home::{home, Root};
@@ -584,7 +590,7 @@ pub struct Package {
 
 /// Every source a compilation of one root reads, in load order, and why it
 /// stopped, if it did: a watcher needs the files read before a failure too.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SourceGraph {
     /// The sources, the root first.
     pub sources: Vec<Source>,
@@ -594,6 +600,18 @@ pub struct SourceGraph {
     /// then refused: what a fix would edit; and an icon's SVG the build
     /// looked for and did not find (LLP 1121 D10).
     pub consulted: Vec<PathBuf>,
+    /// The files the build looks for by name in the app's directory, there
+    /// or not: each of [`crate::Manifest::paths_in`], of which it reads the
+    /// first there; `app.forma` beside an `app.contract` that has no design
+    /// (LLP 1121 D2); the code beside the app that lets it name any design
+    /// token ([`code_beside`], LLP 1121 D7); and the surfaces a game's last
+    /// GPU build declared, which a web build checks. Making or removing one
+    /// changes the build without changing a file it read.
+    pub looked_for: Vec<PathBuf>,
+    /// The directories the build lists, there or not: the `strings`
+    /// directory, whose [`SourceGraph::tables_in`] files it reads (LLP 1060
+    /// D3). Adding, removing or renaming a table changes the build.
+    pub listed: Vec<PathBuf>,
     /// The loader's refusals; empty when every source loaded and scoped.
     pub errors: Vec<CompileError>,
     /// Each named package whose `assets/` an icon's SVG is read from (LLP
@@ -666,7 +684,9 @@ pub(crate) fn graph_base(
         .flat_map(|u| contract_lower::params::identities(&u.file))
         .collect();
     GraphBase {
-        root_key,
+        // Its name in its directory, resolved: from any working directory,
+        // and beside a link to it, not its target.
+        root: (path.file_name()).map_or_else(|| path.to_path_buf(), |name| app_root.join(name)),
         sources: loader.sources,
         base,
         images: images.into_iter().map(|path| app_root.join(path)).collect(),

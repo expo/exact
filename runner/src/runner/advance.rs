@@ -34,6 +34,8 @@ pub enum DueMode {
     /// Only due queue `next` turns and the `then` actions required to unblock
     /// a waiting queue send — no unrelated actions, timers or announced sources.
     Queues,
+    /// Also release live answer timers due at the current clock.
+    Data,
 }
 
 /// A timer or collection-feedback commit and the runner clock it happened at.
@@ -225,6 +227,7 @@ impl<D: DataSource> Runner<D> {
         self.clock.admission = None;
         self.clock.frame_turn = None;
         self.clock.sample = sample;
+        self.announced.read_live(None);
     }
 
     /// Whether a host's live clock owns the runner's (none is a seek clock).
@@ -233,12 +236,26 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// On a live clock, move the clock to a fresh sample; a sample that is no
-    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing.
+    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing. What
+    /// waits announced arrived by then (`AnnouncedQueue::receive`). The
+    /// host's clock is read on this thread only, so an arrival on another is
+    /// dated from this reading (`AnnouncedQueue::read_live`).
     pub(super) fn sample(&mut self) {
         if let Some(t) = self.clock.sample.as_mut().map(|sample| sample()) {
             if t.is_finite() && t <= MAX_CLOCK_MS {
                 self.now_ms = self.now_ms.max(t);
             }
+            self.announced.receive(self.now_ms);
+            self.announced.read_live(Some(self.now_ms));
+        }
+    }
+
+    /// Before a seek clock moves: what waits announced was received now
+    /// (`AnnouncedQueue::receive`). A live clock dates it at its next
+    /// sample.
+    pub(super) fn receive_announced(&self) {
+        if !self.clock_live() {
+            self.announced.receive(self.now_ms);
         }
     }
 
@@ -337,6 +354,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn frame_tasks_with_limit(&mut self, now_ms: f64, limit: usize) -> Advanced {
+        self.receive_announced();
         let mut a = Advanced {
             receipts: Vec::new(),
             now_ms: self.now_ms,
@@ -445,25 +463,7 @@ impl<D: DataSource> Runner<D> {
     /// a wall-clock host runs them at once by itself (`timer_due_ms`).
     /// trivia F3, kanban F19.
     pub fn land_then(&mut self) -> Advanced {
-        let mark = self.focus_yield_mark();
-        let (applied, error) = self.apply_announced_sources();
-        let at_ms = self.now_ms;
-        let mut receipts: Vec<Timed> = applied
-            .into_iter()
-            .map(|receipt| Timed { at_ms, receipt })
-            .collect();
-        if let Some(error) = error {
-            return Advanced::stopped(receipts, self.now_ms, Some(error));
-        }
-        if self.focus_yield(mark) {
-            return Advanced::yielded(receipts, self.now_ms, false);
-        }
-        let mut a = self.advance_within(self.now_ms, false, false);
-        if !receipts.is_empty() {
-            receipts.append(&mut a.receipts);
-            a.receipts = receipts;
-        }
-        a
+        self.advance_within(self.now_ms, false, false)
     }
 
     /// Run due work selected by `mode` with the clock unmoved.
@@ -475,10 +475,19 @@ impl<D: DataSource> Runner<D> {
     /// - [`DueMode::Queues`]: only due queue `next` turns and the `then` actions
     ///   required to unblock a waiting queue send (LLP 1092 D3), even on a
     ///   frozen clock, without running unrelated actions or timers.
+    /// - [`DueMode::Data`]: [`Runner::land_then`] and any answer timers already due.
+    ///   Land the released continuations before calling again.
     pub fn land_due(&mut self, mode: DueMode) -> Advanced {
         match mode {
             DueMode::First => self.land_due_first(),
             DueMode::Queues => self.land_due_queues(),
+            DueMode::Data => {
+                let mut a = self.land_then();
+                if a.error.is_none() && !a.needs_apply && self.answer_timer_due_now() {
+                    a.stopped_on_request = self.release_data_timers(self.now_ms);
+                }
+                a
+            }
         }
     }
 
@@ -517,6 +526,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn run_due_queues(&mut self) -> Advanced {
+        self.receive_announced();
         let mut receipts = Vec::new();
         self.queues.stopped_on_next = false;
         loop {
@@ -635,26 +645,59 @@ impl<D: DataSource> Runner<D> {
     /// timer fires while a wake runs unseen.
     fn advance_within(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
         self.clock.contextmenu_prevented.set(None);
-        if self.clock.held.is_empty() {
-            return self.advance_due(now_ms, until_request, timers, true);
+        let mut sources = Vec::new();
+        if !self.poisoned
+            && self.announced.has_source()
+            && now_ms.is_finite()
+            && (now_ms >= self.now_ms || self.clock.sample.is_some())
+            && now_ms <= MAX_CLOCK_MS
+        {
+            let mark = self.focus_yield_mark();
+            let (applied, error, stopped_on_request) =
+                self.apply_announced_sources_within(until_request);
+            let at_ms = self.now_ms;
+            sources = applied
+                .into_iter()
+                .map(|receipt| Timed { at_ms, receipt })
+                .collect();
+            let needs_apply = error.is_none()
+                && ((!sources.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark));
+            if error.is_some() || stopped_on_request || needs_apply {
+                return Advanced {
+                    receipts: sources,
+                    now_ms: self.now_ms,
+                    error,
+                    stopped_on_request,
+                    needs_apply,
+                };
+            }
         }
-        let mark = self.focus_yield_mark();
-        let mut a = self.run_held(now_ms, until_request, timers, None);
-        if a.error.is_some() || a.stopped_on_request || a.needs_apply {
-            return a;
+        let mut a = if self.clock.held.is_empty() {
+            self.advance_due(now_ms, until_request, timers, true)
+        } else {
+            let mark = self.focus_yield_mark();
+            let mut a = self.run_held(now_ms, until_request, timers, None);
+            if a.error.is_none() && !a.stopped_on_request && !a.needs_apply {
+                // An input's receipt is applied before a change action it made due
+                // or when it removed watched focus or issued a focus command.
+                if (!a.receipts.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark)
+                {
+                    a.needs_apply = true;
+                } else {
+                    let rest = self.advance_due(now_ms, until_request, timers, true);
+                    a.receipts.extend(rest.receipts);
+                    a.now_ms = rest.now_ms;
+                    a.error = rest.error;
+                    a.stopped_on_request = rest.stopped_on_request;
+                    a.needs_apply = rest.needs_apply;
+                }
+            }
+            a
+        };
+        if !sources.is_empty() {
+            sources.append(&mut a.receipts);
+            a.receipts = sources;
         }
-        // An input's receipt is applied before a change action it made due
-        // or when it removed watched focus or issued a focus command.
-        if (!a.receipts.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark) {
-            a.needs_apply = true;
-            return a;
-        }
-        let rest = self.advance_due(now_ms, until_request, timers, true);
-        a.receipts.extend(rest.receipts);
-        a.now_ms = rest.now_ms;
-        a.error = rest.error;
-        a.stopped_on_request = rest.stopped_on_request;
-        a.needs_apply = rest.needs_apply;
         a
     }
 
@@ -704,6 +747,8 @@ impl<D: DataSource> Runner<D> {
                 a.needs_apply = self.focus_yield(mark);
                 a.receipts
                     .extend(woke.into_iter().map(|receipt| Timed { at_ms, receipt }));
+                // The wakes and calls read a live clock again: report where they left it.
+                a.now_ms = self.now_ms;
                 a.error = error;
             }
             return a;
@@ -717,6 +762,7 @@ impl<D: DataSource> Runner<D> {
         let (expired, error) = self.expire_wake();
         a.receipts
             .extend(expired.into_iter().map(|receipt| Timed { at_ms, receipt }));
+        a.now_ms = self.now_ms;
         if error.is_some() {
             a.error = error;
             return a;
@@ -741,6 +787,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn advance_steps(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
+        self.receive_announced();
         let live = self.clock.sample.is_some();
         // A host that presents frames fires frame tasks at `frame`; else
         // their virtual frames are timers (LLP 1073 D3).
@@ -771,9 +818,27 @@ impl<D: DataSource> Runner<D> {
         if before.is_some() && before != self.trace_configuration() {
             self.clock.untraced_change = true;
         }
+        // The settlement a refused commit's kept writes owe their readers,
+        // before anything else: a browser commits after a write it makes
+        // outside every commit (`module_work.rs`).
+        let ticket = self.next_ticket;
+        match self.ask_owed_readers() {
+            Some(Ok(receipt)) => {
+                receipts.push(Timed {
+                    at_ms: self.now_ms,
+                    receipt,
+                });
+                if until_request && self.next_ticket != ticket {
+                    landed = self.now_ms;
+                    stopped_on_request = true;
+                }
+            }
+            Some(Err(e)) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
+            None => {}
+        }
         let mut work_spent = None;
         let mark = self.focus_yield_mark();
-        loop {
+        while !stopped_on_request {
             if self.focus_yield(mark) {
                 return Advanced::yielded(receipts, self.now_ms, false);
             }
@@ -811,9 +876,8 @@ impl<D: DataSource> Runner<D> {
             let wake =
                 Some(self.seek_cutoff(self.audio_due()[0])).filter(|at| timers && *at <= now_ms);
             let before_wake = |at: f64| wake.is_none_or(|w| at <= w);
-            // An answer's own timer (`data_timers.rs`) and parked stream fixture rows
-            // (`stream_fixtures.rs`): what is due before them goes first, and so does
-            // what is due with them; nothing later does, so the clock never goes back.
+            // Answer timers and parked fixture rows follow earlier work and
+            // ties. A live clock may have sampled past their deadlines.
             let data_at = self
                 .data_timer_due_ms()
                 .map(|at| self.seek_cutoff(at))
@@ -1083,7 +1147,7 @@ impl<D: DataSource> Runner<D> {
                 if !self.allow_fire(receipts.len() + idle) {
                     return self.fire_limit(receipts);
                 }
-                self.now_ms = if live { self.now_ms.max(at) } else { at };
+                self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
                 if let Err(error) = self.release_fixture_replies(at, &mut receipts) {
                     return Advanced::stopped(receipts, self.now_ms, Some(error));

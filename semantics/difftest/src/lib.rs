@@ -158,6 +158,7 @@ pub fn prepare_with(
             program,
             oracle,
             events: script::lean_events(events, data.as_ref()),
+            web_host: case.web_host,
         },
     })
 }
@@ -328,6 +329,7 @@ pub fn clone_case(c: &leanrun::LeanCase) -> leanrun::LeanCase {
         program: c.program.clone(),
         oracle: c.oracle.clone(),
         events: c.events.clone(),
+        web_host: c.web_host,
     }
 }
 
@@ -395,7 +397,9 @@ pub fn refusal_class(reason: &str) -> &'static str {
         "Poisoned" => "poisoned",
         "Cycle" => "cycle",
         "NonFiniteValue" | "NonFiniteClock" | "ClockOutOfRange" | "ClockDidNotAdvance"
-        | "TaskKey" | "ResourceKey" | "PathParameter" | "KeyKind" | "Router" => "value",
+        | "TaskKey" | "TaskInterval" | "ResourceKey" | "PathParameter" | "KeyKind" | "Router" => {
+            "value"
+        }
         "RangeCount" if reason.contains("non_finite: true") => "value",
         "RangeCount" if reason.contains("non_finite: false") => "app",
         "UnwrapNone" | "List" => "app",
@@ -969,6 +973,16 @@ pub fn explore_with(
     path: Option<&Path>,
     plan: Option<&exact_plan::Plan>,
 ) -> Scripted {
+    explore_for_host(name, source, path, plan, false)
+}
+
+pub(crate) fn explore_for_host(
+    name: &str,
+    source: &str,
+    path: Option<&Path>,
+    plan: Option<&exact_plan::Plan>,
+    web_host: bool,
+) -> Scripted {
     let mut events = Vec::new();
     let probe = Case {
         seed: None,
@@ -978,12 +992,14 @@ pub fn explore_with(
         path: path.map(Path::to_path_buf),
         stored: false,
         prerendered: false,
+        web_host,
         launch: Default::default(),
         answers: Vec::new(),
     };
     let plan = plan_of(&probe, plan).ok();
     if let Some(plan) = &plan {
-        let oracle = oracle::Oracle::new(plan, seed_of(name));
+        let mut oracle = oracle::Oracle::new(plan, seed_of(name));
+        oracle.web_host = web_host;
         let (lines, _) = observe::run(plan.clone(), oracle, &[]);
         let ids: Vec<String> = lines
             .iter()

@@ -29,13 +29,17 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     private var scrolledWhileApplying = false
     private var refreshingText = false
     private var textQueued = false
-    private var refreshInterval = 1.0 / 60
+    package internal(set) var refreshInterval = 1.0 / 60
     private var lastScroll = -Double.infinity
     private var lastSlice = -Double.infinity
     /// Scrollers a finger dragged, which UIKit then moves until they rest (`dragBegan`)
     private let moving = NSHashTable<UIScrollView>.weakObjects()
     /// Owed work asked for the clock while a scroller moved; the clock starts once none does (`scrollEnded`)
     private var heldForRest = false
+    /// `scrollEnded` deferred a turn when UIKit still reported `isDragging`/`isDecelerating` inside its end delegate.
+    private var scrollEndQueued = false
+    /// One-shot check when a passive `isTracking` touch (not yet dragging) holds `FrameClock`: a tap lifts with no end delegate.
+    private var trackCheckTimer: Timer?
 
     /// When the main run loop last woke: what this turn has already spent
     /// (a long timer or display-link handler before the pump's slice).
@@ -57,6 +61,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         FrameClock.shared.drop(self)
         restTimer?.invalidate()
         rasterTravelTimer?.invalidate()
+        trackCheckTimer?.invalidate()
         ImageLink.travelling?(self, false)
         if let turnObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), turnObserver, .commonModes) }
     }
@@ -69,7 +74,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     private var restTimer: Timer?
     /// Travel (points/s) past which images decode one at a time.
     static let fastTravel = 20_000.0
-    private static let travelLifetime = 0.15
+    package static let travelLifetime = 0.15
 
     /// `step`: the speed of a step taken for a jump, which the next step
     /// confirms as travel when it repeats it.
@@ -167,7 +172,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         sample(node, now: clock())
         updateRasterTravel()
         if p.collections.snapshot(node.id)?.seeking == true,
-           scroll.isTracking || scroll.isDecelerating { p.collections.gestureBegan(node.id) }
+           scroll.scrollsItself { p.collections.gestureBegan(node.id) }
     }
     private func sample(_ node: NodeView, now: TimeInterval) {
         guard let scroll = node.scrollView else { return }
@@ -184,7 +189,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         // points as the bars' insets reached it (r25's photos), which the
         // runner took for the reader leaving the end (`leave_end_if_moved`),
         // and the tab bar's inset then left its last row under the bar.
-        if t.layout != layout, !scroll.isTracking, !scroll.isDecelerating {
+        if t.layout != layout, !scroll.scrollsItself {
             travel[node.id] = Travel(top: top, time: now, layout: layout)
             return
         }
@@ -226,9 +231,10 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// A scroller moved: sample a collection's travel and schedule its text.
     package func scrolled(_ node: NodeView?) {
         guard let p = presenter else { return }
-        if p.applying { scrolledWhileApplying = true; return }
+        if p.applying { scrolledWhileApplying = true; p.scheduleHoverReconcile(); return }
         // Re-entry while this scroll pass already paints visible text and schedules the pump loses nothing.
         guard !inScroll else { return }
+        p.scheduleHoverReconcileAfterScroll()
         ImageLink.pixelated?.refresh(in: p)
         inScroll = true
         defer { inScroll = false }
@@ -263,6 +269,13 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
             p.owners.publish()
         }
         presenter?.stickies.scrolled(nil); scrolled(nil)
+        if let p = presenter, !p.applying, !SafeAreaSteps.isStepping, scrollView === p.viewport {
+            for id in p.scrollers {
+                guard let node = p.views[id], node.extras?.scrollTerms != nil,
+                      let sv = node.scrollView, sv.isDescendant(of: scrollView) else { continue }
+                node.writeTerms()
+            }
+        }
         #if os(iOS)
         presenter?.textSelection.scrolled(scrollView)
         #endif
@@ -388,25 +401,75 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// slows, so on a ProMotion display a running clock shows frames in which
     /// the scroll has not moved.
     private func start() {
-        if scrollerMoves { heldForRest = true; stop(); return }
+        if scrollerMoves {
+            heldForRest = true
+            stop()
+            if !isScrollingMotion { armTrackCheck() }
+            return
+        }
+        trackCheckTimer?.invalidate(); trackCheckTimer = nil
         guard !FrameClock.shared.wants(self) else { return }
         FrameClock.shared.want(self, .scroll, rate: FrameClock.full(on: presenter?.viewport.window?.screen)) { [weak self] in self?.tick($0) }
+    }
+    private func armTrackCheck() {
+        guard trackCheckTimer == nil else { return }
+        let generation = epoch
+        let timer = Timer(timeInterval: 0.1, repeats: false) { [weak self] _ in
+            guard let self, self.epoch == generation else { return }
+            self.trackCheckTimer = nil
+            if !self.scrollerMoves { self.finishScrollEnded() }
+            else if self.heldForRest, !self.isScrollingMotion { self.armTrackCheck() }
+        }
+        trackCheckTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     /// A finger began dragging `scrollView`, which UIKit's updates move from now until it rests, before any scroll
     /// callback of the gesture: a clock the pump holds is let go, and what it was asked for waits for the rest.
     package func dragBegan(_ scrollView: UIScrollView) {
         moving.add(scrollView)
+        trackCheckTimer?.invalidate(); trackCheckTimer = nil
+        syncScreenRefreshInterval()
+        presenter?.leaves?.dragBegan()
         if FrameClock.shared.wants(self) { stop(); heldForRest = true }
     }
+    package var isScrollingMotion: Bool {
+        if moving.allObjects.contains(where: { $0.window != nil && $0.isScrollingMotion }) { return true }
+        guard let p = presenter else { return false }
+        if p.viewport.window != nil && p.viewport.isScrollingMotion { return true }
+        return p.scrollers.contains { p.views[$0]?.scrollView.map { $0.window != nil && $0.isScrollingMotion } == true }
+    }
     private var scrollerMoves: Bool {
-        moving.allObjects.contains { $0.window != nil && ($0.isTracking || $0.isDecelerating) }
+        if moving.allObjects.contains(where: { $0.window != nil && $0.scrollsItself }) { return true }
+        guard let p = presenter else { return false }
+        if p.viewport.window != nil && p.viewport.scrollsItself { return true }
+        return p.scrollers.contains { p.views[$0]?.scrollView.map { $0.window != nil && $0.scrollsItself } == true }
     }
     /// A scroller came to rest: its drag ended without a fling, or its
     /// deceleration ended. Work still owed takes the clock held for it, unless
     /// another scroller moves. A scroller that left its window moves no more,
     /// so the next request after it starts the clock.
     package func scrollEnded() {
-        guard heldForRest, !scrollerMoves, let p = presenter else { return }
+        if scrollerMoves {
+            // Inside `scrollViewDidEndDragging`/`scrollViewDidEndDecelerating`, UIKit may still report
+            // `isDragging`/`isDecelerating` as true until the delegate callback returns; recheck next turn.
+            guard !scrollEndQueued else { return }
+            scrollEndQueued = true
+            let generation = epoch
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.epoch == generation else { return }
+                self.scrollEndQueued = false
+                self.finishScrollEnded()
+            }
+            return
+        }
+        finishScrollEnded()
+    }
+    private func finishScrollEnded() {
+        // Dropping while another scroller still moves loses nothing: that scroller reports its own end,
+        // and a resting finger on a collection-owned list ends through `NodeView.endScroll()`.
+        guard !scrollerMoves else { return }
+        presenter?.leaves?.scrollEnded()
+        guard heldForRest, let p = presenter else { return }
         heldForRest = false
         guard (textPending && p.textRasters.hasRoom) || !p.collections.fillPending.isEmpty else { return }
         scheduleAfterScroll()
@@ -483,17 +546,29 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         guard clock() - lastScroll >= refreshInterval * 1.5 else { return }
         pump()
     }
+    /// Records main-thread apply cost of an off-main fill slice so `FillCost` scales on async fills too.
+    func recordFillCost(_ id: UInt32, seconds: TimeInterval, rows: Int) {
+        costs[id, default: FillCost()].record(seconds, rows: rows)
+    }
+    private func syncScreenRefreshInterval() {
+        guard !FrameClock.shared.wants(self),
+              let fps = presenter?.viewport.window?.screen.maximumFramesPerSecond, fps > 0 else { return }
+        refreshInterval = 1.0 / Double(fps)
+    }
     func pump() {
         guard let p = presenter, !p.applying else { return }
+        if scrollerMoves { syncScreenRefreshInterval() }
         let now = clock()
         guard now - lastSlice >= refreshInterval * 0.8 else { return }
-        lastSlice = now
         let deadline = now + sliceBudget
-        if !p.collections.fillPending.isEmpty {
+        var ranRows = false
+        if !p.collections.fillPending.isEmpty, !p.collections.waitingForOwner {
             let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("pump-collection") : nil
             let rows = HostPhases.shared.measure(.rows) { fillCollections(deadline: deadline) }
             if let post { Presenter.signposts.endInterval("pump-collection", post, "rows=\(rows)") }
+            ranRows = rows > 0 || !p.collections.waitingForOwner
         }
+        if ranRows || textPending { lastSlice = now }
         refreshText(deadline: deadline)
         // One image decode at a time while a list travels fast.
         updateRasterTravel()
@@ -532,7 +607,8 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         updateRasterTravel()
         textPending = false; scrolledWhileApplying = false; textQueued = false
         lastScroll = -.infinity; lastSlice = -.infinity
-        moving.removeAllObjects(); heldForRest = false
+        moving.removeAllObjects(); heldForRest = false; scrollEndQueued = false
+        trackCheckTimer?.invalidate(); trackCheckTimer = nil
     }
     func forget(_ id: UInt32) {
         if !travel.isEmpty { forgetTravel(id) }

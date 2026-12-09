@@ -55,6 +55,7 @@ public struct Batch {
     public var nativeTimers: [NativeTimerWake]?
     public var timerWaits: [Double] = []
     public var waitContinue = false
+    public var needsApply = false
     /// A canvas draw is owed to a turn of its own (LLP 1072 §8.5).
     public var canvasOwed = false
     /// A control's viewless contents changed (LLP 1069.011 §9).
@@ -770,7 +771,7 @@ package final class Runtime {
     /// What UIKit covers of list `view`'s port at its start and end, on the
     /// owner before the reports after it, not waited for.
     package func listCovered(_ view: UInt32, start: Double, end: Double) {
-        Owner.shared.post { [self] in
+        Owner.shared.post(isFill: true) { [self] in
             guard !destroyed, let covered = CoreExports.listCovered else { return }
             covered(rt, view, start, end)
         }
@@ -778,7 +779,7 @@ package final class Runtime {
     /// A build-only report on the owner, not waited for (LLP 1072 §3):
     /// `done` runs on the owner with the decoded batch.
     package func collectionFeedbackAsync(_ bytes: Data, now: Double, done: @escaping (RuntimeCompletion) -> Void) {
-        post(done: done) { [self] _ in
+        post(isFill: true, done: done) { [self] _ in
             guard let feedback = CoreExports.collectionFeedback else { return Runtime.noFeedback }
             let n = write(bytes)
             #if DEBUG
@@ -1066,12 +1067,12 @@ package final class Runtime {
         post(done: done) { [self] _ in read(exact_fire_native_timer(rt, timer.index, timer.generation, now)) }
     }
     package func advance(now: Double, untilRequest: Bool = false) -> Batch { on { read(exact_advance(rt, now, untilRequest ? 1 : 0)).made(by: .advance) } }
-    /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2);
-    /// `queuesOnly` enters close/quit drain and lands only due queue turns and
-    /// required `then` actions without canvas frames.
-    package func landThen(queuesOnly: Bool = false) -> Batch { on { read(exact_advance(rt, 0, queuesOnly ? 4 : 2)).made(by: .advance) } }
-    /// Those `then`s only when one is the earliest work due (LLP 1072.000 §4 B).
-    package func landThenFirst() -> Batch { on { read(exact_advance(rt, 0, 3)).made(by: .advance) } }
+    package enum DueWork: UInt32 {
+        case replies = 2, first = 3, queues = 4, data = 5
+    }
+
+    /// Land due work with the clock unmoved (LLP 1012 §2).
+    package func landDue(_ work: DueWork = .replies) -> Batch { on { read(exact_advance(rt, 0, work.rawValue)).made(by: .advance) } }
     /// A timer advance on the owner, not waited for (LLP 1072.000): what is
     /// due by `now`, or with `frame` that display frame's (`frame(now:wall:)`).
     package func advanceAsync(now: Double, frame: Double? = nil, admitted: Bool = false, capture: UInt64 = 0, measureFrame: Bool = false, done: @escaping (RuntimeCompletion) -> Void) {
@@ -1206,10 +1207,12 @@ package final class Runtime {
         package var keyboard: CGFloat? = nil
         /// The window's aspect-fit guide for the first root in the document's space (LLP 1123 D16); `nil` inside to give it back.
         package var aspectFit: CGRect?? = nil
+        /// The window's display mode and full screen, a preferences word (LLP 1039 D7), committed with `size` when given.
+        package var windowMode: UInt32? = nil
         /// Native block and placement records, as `exact_host_covers` takes them.
         package var blocks = Data()
         package var isEmpty: Bool {
-            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && blocks.isEmpty
+            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && windowMode == nil && blocks.isEmpty
         }
         package init(screen: CGSize?? = nil, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat)? = nil,
                      regions: [CGFloat]?? = nil, size: CGSize? = nil) {
@@ -1227,6 +1230,7 @@ package final class Runtime {
         if change.keyboard != nil { mask |= 32 }
         if !change.blocks.isEmpty { mask |= 64 }
         if change.aspectFit != nil { mask |= 128 }
+        if change.windowMode != nil { mask |= 256 }
         let screen = (change.screen ?? nil) ?? .zero, insets = change.insets ?? (0, 0, 0, 0), size = change.size ?? .zero
         let floats = [screen.width, screen.height, insets.top, insets.right, insets.bottom, insets.left, size.width, size.height]
         let rects = change.segments.map { rects in [UInt32(rects.count)] + rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height].map { Float($0).bitPattern } } } ?? []
@@ -1241,7 +1245,7 @@ package final class Runtime {
         words += floats.map { Float($0).bitPattern }
         words.append(UInt32(regions.count))
         words += regions.map { Float($0).bitPattern }
-        words += rects + keyboard + fit
+        words += rects + keyboard + fit + (change.windowMode.map { [$0] } ?? [])
         var bytes = Data(capacity: words.count * 4)
         for word in words {
             withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }

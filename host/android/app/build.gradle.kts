@@ -88,6 +88,7 @@ android {
         ndk { abiFilters += providers.gradleProperty("abis").orElse("arm64-v8a").get().split(',') }
         manifestPlaceholders["defaultMediaArtwork"] = (manifest["media_session"] as? Map<*, *>)?.get("default_artwork") as? String ?: ""
         manifestPlaceholders["audioSession"] = manifest["audio_session"] as String? ?: "ambient"
+        manifestPlaceholders["quietPushWhenShown"] = manifest["quiet_push_when_shown"] == true
         manifestPlaceholders["appName"] = providers.gradleProperty("appName").get()
         manifestPlaceholders["videoPictureInPicture"] = providers.gradleProperty("videoPictureInPicture").orNull == "1"
         manifestPlaceholders["screenOrientation"] = screenOrientation
@@ -443,6 +444,8 @@ android {
     }
     // Generated backup rules (LLP 1133.010 D6, #2401): overrides :canvas's exact_backup.xml / exact_data_extraction.xml when exclusions are declared.
     providers.gradleProperty("backupResDir").orNull?.let { file(it) }?.takeIf { it.isDirectory }?.let { sourceSets["main"].res.directories.add(it.path) }
+    // Generated Digital Asset Links `asset_statements` string resource for `host.android.webCredentials`.
+    providers.gradleProperty("assetStatementsResDir").orNull?.let { file(it) }?.takeIf { it.isDirectory }?.let { sourceSets["main"].res.directories.add(it.path) }
     // The token names `bun exact.mjs forma gen kotlin` wrote (LLP 1121 D12; never committed).
     appDir.resolve(".exact/forma/FormaTokens.kt").takeIf { it.isFile }?.let { sourceSets["main"].kotlin.directories.add(it.parent) }
     if (app == "shelf") sourceSets["test"].kotlin.directories.addAll(listOf(

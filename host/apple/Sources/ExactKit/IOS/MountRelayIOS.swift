@@ -20,7 +20,7 @@ package protocol RelayMount: UIView {
 extension PresentationMount: RelayMount {}
 
 package final class MountRelay: NSObject, UIGestureRecognizerDelegate {
-    private weak var presenter: Presenter?
+    weak var presenter: Presenter?
     unowned let mount: UIView
     private let pointer = PointerRecognizer(target: nil, action: nil)
     private let press = UILongPressGestureRecognizer()
@@ -96,7 +96,10 @@ package final class MountRelay: NSObject, UIGestureRecognizerDelegate {
     }
     @objc private func longPressed(_ g: UILongPressGestureRecognizer) { pressed?.openContext(g) }
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) { doubled?.doubleClicked(g) }
-    func remove() { for g in [pointer, press, double] as [UIGestureRecognizer] { mount.removeGestureRecognizer(g) } }
+    func remove() {
+        pointer.releaseEarlyPresses()
+        for g in [pointer, press, double] as [UIGestureRecognizer] { mount.removeGestureRecognizer(g) }
+    }
 }
 
 extension NodeView {

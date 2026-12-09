@@ -37,6 +37,8 @@ package protocol ListHosting: AnyObject {
 
     // Fills.
     var fillPending: Set<UInt32> { get }
+    var waitingForOwner: Bool { get }
+    func resumeAfterOwnerIdle()
     var glimpses: Set<UInt32> { get }
     var fillLatency: [UInt32: Double] { get }
     @discardableResult func fillSlice(_ view: UInt32, limit: UInt32, glimpse: Bool) -> Int
@@ -55,7 +57,7 @@ package protocol ListHosting: AnyObject {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool)
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?)
     func stopAnimation(_ view: UInt32)
-    func landed(_ view: UInt32, at now: Double)
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int
     func advanceScrollSequence(_ view: UInt32)
     func ancestorMoving(_ view: UInt32) -> Bool
     /// List `id`'s scroll ended: a travelled window returns to the ordinary one.
@@ -83,7 +85,8 @@ package protocol ListHosting: AnyObject {
     /// Where list `id`'s port stands before a change of its scroll view's frame, insets or offset (`portMoved`).
     func portMark(_ id: UInt32) -> ListPortMark?
     /// List `id`'s scroll view changed since `mark`, not by the reader: what the list holds of its offsets moves with it.
-    func portMoved(_ id: UInt32, since mark: ListPortMark)
+    /// Pass `offset` when the writer clamps `contentOffset` after the mark so `batchStart` tracks the unclamped position.
+    func portMoved(_ id: UInt32, since mark: ListPortMark, at offset: CGPoint?)
     /// What list `id` draws through of its scroll view's insets, on each edge.
     func drawnThrough(_ id: UInt32) -> UIEdgeInsets?
     func lastRequests() -> [UInt32: UInt64]
@@ -100,6 +103,8 @@ package protocol ListHosting: AnyObject {
 }
 
 extension ListHosting {
+    package var waitingForOwner: Bool { false }
+    package func resumeAfterOwnerIdle() {}
     func userIntent(_ view: UInt32) { userIntent(view, travel: false) }
     @discardableResult func fillSlice(_ view: UInt32, limit: UInt32) -> Int { fillSlice(view, limit: limit, glimpse: false) }
     func changed(_ view: UInt32, user: Bool = false) { changed(view, user: user, sequenceAdvanced: false) }
@@ -109,6 +114,7 @@ extension ListHosting {
     func gestureBegan(around view: @autoclosure () -> PlatformView?) { gestureBegan(around: view(), at: nil) }
     package func releaseInteractionLater() { releaseInteractionLater(ifCurrent: nil) }
     #if os(iOS) || os(tvOS)
+    package func portMoved(_ id: UInt32, since mark: ListPortMark) { portMoved(id, since: mark, at: nil) }
     package func invalidatePresent(_ batch: Batch) {}
     #endif
 }
@@ -144,7 +150,7 @@ final class NoLists: ListHosting {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool) {}
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?) {}
     func stopAnimation(_ view: UInt32) {}
-    func landed(_ view: UInt32, at now: Double) {}
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int { 0 }
     func advanceScrollSequence(_ view: UInt32) {}
     func ancestorMoving(_ view: UInt32) -> Bool { false }
     func rested(_ id: UInt32) {}
@@ -166,7 +172,7 @@ final class NoLists: ListHosting {
     func readerMoves(_ id: UInt32) {}
     func watchContacts(in port: UIView) -> UIGestureRecognizer { UIGestureRecognizer() }
     func portMark(_ id: UInt32) -> ListPortMark? { nil }
-    func portMoved(_ id: UInt32, since mark: ListPortMark) {}
+    func portMoved(_ id: UInt32, since mark: ListPortMark, at offset: CGPoint?) {}
     func drawnThrough(_ id: UInt32) -> UIEdgeInsets? { nil }
     func lastRequests() -> [UInt32: UInt64] { [:] }
     func lastRequest(_ id: UInt32) -> UInt64 { 0 }

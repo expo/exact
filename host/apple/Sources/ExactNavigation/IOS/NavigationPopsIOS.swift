@@ -216,9 +216,9 @@ extension NavigationHost {
         }
     }
 
-    func prepare(_ batch: Batch) {
+    func prepare(_ batch: Batch, rowsOnly: Bool) {
         #if os(iOS)
-        split?.pairedSearch?.results?.prepare(batch)
+        if let results = split?.pairedSearch?.results, !rowsOnly || syncOwed { results.readFocus() }
         #endif
         checkOwned()
         presenter.elements.checkOwned()
@@ -271,20 +271,22 @@ extension NavigationHost {
         retiringRoots.contains { node === $0 || node.isDescendant(of: $0) }
     }
 
-    /// Run the sync a transition or refused stack write held.
-    func runHeldSync() {
+    /// Run the sync a transition or refused stack write held. Returns whether a held sync ran.
+    @discardableResult
+    func runHeldSync() -> Bool {
         // Leave each hold for its own release while a projection is running, or for the sync owed in the next turn: UIKit
         // reports its own move of a tab's routes as a transition's end, from within the move, where a layout of the tab
         // container can leave it a More that UIKit let go, as a tab
         // While UIKit moves a split, the pass after the move runs it (`reconcileSplits`)
-        guard !syncing, !resyncOwed, !splitsAdapting else { return }
+        guard !syncing, !resyncOwed, !splitsAdapting else { return false }
         guard pendingSync || tabsHeld || stackWritesOwed else {
             settleScrollEdges()
-            return
+            return false
         }
         projectionHeld = false
         tabsHeld = false
         resync()
+        return true
     }
 
     /// Returns true when UIKit holds the requested controllers. A new
@@ -298,9 +300,19 @@ extension NavigationHost {
                 covered.viewIfLoaded?.endEditing(true)
             }
         }
+        // UIKit calls `willShow` for an animated write after this call returns, while `viewControllers` still holds the
+        // stack as it was (iOS 27.2): until the transition the write starts ends, the host reads the written stack.
+        let id = ObjectIdentifier(nav), running = nav.transitionCoordinator, prior = stackWrites[id]
+        nextStackWriteToken &+= 1
+        let token = nextStackWriteToken
+        stackWrites[id] = (routes, token)
         nav.setViewControllers(routes, animated: animated)
+        let transition = nav.transitionCoordinator.flatMap { $0 === running ? nil : $0 }
+        let ends = transition?.animate(alongsideTransition: nil) { [weak self] _ in
+            if self?.stackWrites[id]?.token == token { self?.stackWrites[id] = nil }
+        } ?? false
+        if !ends { stackWrites[id] = (running != nil && nav.transitionCoordinator === running) ? prior : nil }
         let held = nav.viewControllers
-        let id = ObjectIdentifier(nav)
         if held.elementsEqual(routes, by: ===) {
             stackWriteRefusals.removeValue(forKey: id)
             exhaustedStackWrites.removeValue(forKey: id)

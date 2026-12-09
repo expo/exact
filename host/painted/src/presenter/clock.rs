@@ -52,7 +52,12 @@ impl<D: DataSource> Presenter<D> {
             || self.bars_ripple_moving()
             || self.surface_ripple_moving()
             || self.stage_moving();
+        let pass_before = self.host.kernel().layout_stamp().2;
+        let height_before = self.host.height_owner();
         let (layout, paint) = self.host.tick_effects(now_ms);
+        if layout {
+            self.note_motion_layout(pass_before, self.host.height_owner().or(height_before));
+        }
         self.release_overdue();
         if layout {
             self.hatches.stale = true;
@@ -62,6 +67,8 @@ impl<D: DataSource> Presenter<D> {
             if let Some(error) = self.refresh_transform_geometry() {
                 self.host.log(error);
             }
+        } else if paint {
+            self.sync_scroll_state();
         }
         self.tick_arrange(self.host.now());
         self.tick_drag_edge(self.host.now(), display);
@@ -75,10 +82,21 @@ impl<D: DataSource> Presenter<D> {
         self.settle_wheel_zooms();
         self.step_glides(now_ms);
         self.step_zooms(now_ms);
+        self.settle_stage_shift(self.host.now());
         if let Some(error) = self.deliver_scroll_ends() {
             self.host.log(error);
         }
         self.dirty |= paint || animating || (display && self.host.canvas_wants_frame());
+        if let Some(error) = self.focus_landed() {
+            self.host.log(error);
+        }
+        if !self.dirty
+            && self
+                .lowered_svg_hover_due_ms()
+                .is_some_and(|due| due <= self.live_time().unwrap_or_else(|| self.host.now()))
+        {
+            self.follow_pointer();
+        }
     }
 
     /// Android's painted loop: defer an ordinary timer behind a waiting paint,
@@ -134,7 +152,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.release_overdue();
         // Asked on every turn: a replaced reader ends flights with no tick after.
-        self.focus_landed();
+        if let Some(error) = self.focus_landed() {
+            self.host.log(error);
+        }
         date_error.or(error)
     }
 
@@ -384,11 +404,21 @@ impl<D: DataSource> Presenter<D> {
 
     /// Move the clock: timers fire, motion is seeked to where the clock landed.
     pub fn clock(&mut self, to_ms: f64) -> (f64, Option<String>) {
-        self.clock_steps(false, |p| {
-            let a = p.host.runner_mut().advance_timed(to_ms);
-            let needs_apply = a.needs_apply;
-            (p.host.advanced(a).0, false, needs_apply)
-        })
+        for _ in 0..=4096 {
+            let mut needs_apply = false;
+            let (landed, err) = self.clock_steps(false, |p| {
+                let a = p.host.runner_mut().advance_timed(to_ms);
+                needs_apply = a.needs_apply;
+                (p.host.advanced(a).0, false, needs_apply)
+            });
+            if err.is_some() || !needs_apply {
+                return (landed, err);
+            }
+        }
+        (
+            self.host.now(),
+            Some("clock advance exceeded 4096 apply yields".into()),
+        )
     }
 
     /// [`Presenter::clock`], stopping after a timer that sends as well.
@@ -398,11 +428,34 @@ impl<D: DataSource> Presenter<D> {
 
     /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
     pub fn land_then(&mut self) -> (f64, Option<String>) {
-        self.clock_steps(false, |p| {
-            let a = p.host.runner_mut().land_then();
-            let needs_apply = a.needs_apply;
-            (p.host.advanced(a).0, false, needs_apply)
-        })
+        let (clock, error, _) = self.land_clock(false);
+        (clock, error)
+    }
+
+    pub(crate) fn land_clock(&mut self, data: bool) -> (f64, Option<String>, bool) {
+        for _ in 0..=64 {
+            let mut needs_apply = false;
+            let mut landing = false;
+            let (landed, err) = self.clock_steps(false, |p| {
+                let runner = p.host.runner_mut();
+                let a = if data {
+                    runner.land_due(exact_runner::DueMode::Data)
+                } else {
+                    runner.land_then()
+                };
+                needs_apply = a.needs_apply;
+                landing = a.stopped_on_request;
+                (p.host.advanced(a).0, false, needs_apply)
+            });
+            if err.is_some() || !needs_apply {
+                return (landed, err, landing);
+            }
+        }
+        (
+            self.host.now(),
+            Some("clock land exceeded 64 apply yields".into()),
+            false,
+        )
     }
 
     /// The display's clock owns time (`Some`), or a driver's seekable one
@@ -467,6 +520,8 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn give_clock(&mut self) {
         self.clock_generation = self.clock_generation.wrapping_add(1);
         self.host.flights.enabled = self.brush.backend() == "canvas";
+        self.brush
+            .set_box_transform(self.host.box_transform_enabled());
         // Without a live clock the rule stays as the boot or a takeover left it.
         if self.live_clock.is_some() {
             self.dirty |= self.host.frame_clock(self.presents);

@@ -54,6 +54,7 @@ mod headings;
 mod icon_svg;
 pub mod icons;
 mod identity;
+pub mod inputs;
 mod intersect;
 mod keyframes;
 mod lint;
@@ -92,13 +93,14 @@ mod shorthands;
 mod sites;
 mod sounds;
 mod spelling;
-mod states;
+pub mod states;
 mod stmts;
 mod strings;
 mod style_hosts;
 pub mod style_names;
 mod surface;
 mod svg;
+mod svg_attrs;
 mod swipe_rows;
 mod symbols;
 mod tables;
@@ -114,6 +116,7 @@ mod values;
 pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
+pub use theme::with_lint_scope;
 pub mod vocab;
 mod warnings;
 mod zero_size;
@@ -123,6 +126,7 @@ pub use dataset::{data_words, hatch_words};
 pub(crate) use error::{err, err_one};
 pub use error::{DistinctSet, LowerError};
 pub use fields::Profile;
+pub use icons::Roots;
 pub use identity::compiler_identity;
 pub use lint::{lint, lint_unused};
 use lint::{unknown_attr, unknown_tag};
@@ -301,7 +305,7 @@ pub(crate) struct Lowerer<'a> {
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
-    pub(crate) set_numbers: std::cell::OnceCell<roles::AuthoredSetNumbers>,
+    pub(crate) aria_numbers: std::cell::OnceCell<roles::AuthoredNumbers>,
     /// How many element levels below the node being lowered a list's rows
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
@@ -356,7 +360,8 @@ pub fn lower(
     _analysis: &Analysis,
     asset_root: Option<&Path>,
 ) -> Result<Plan, LowerError> {
-    lower_all(checked, _analysis, asset_root, false, Profile::Web, None)
+    let roots = Roots::same(asset_root);
+    lower_all(checked, _analysis, roots, false, Profile::Web, None)
         .map(|(plan, _)| plan)
         .map_err(|mut all| all.swap_remove(0))
 }
@@ -367,7 +372,7 @@ pub fn lower(
 pub fn lower_all(
     checked: &Checked<'_>,
     _analysis: &Analysis,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
     output: impl Into<SourceOutput>,
     profile: Profile,
     warned: Option<(&WarningSelection, &mut Vec<LowerError>)>,
@@ -387,7 +392,8 @@ pub fn lower_all(
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
     let checked = lifted.as_ref().unwrap_or(checked);
-    let (mut asset_errors, mut notes) = asset_root
+    let (mut asset_errors, mut notes) = roots
+        .assets
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| {
             let checking = contract_checking::Checking::new(checked);
@@ -395,12 +401,13 @@ pub fn lower_all(
         })
         .unwrap_or_default();
     asset_errors.extend(tags::id_refusals(checked));
+    asset_errors.extend(menus::duplicate_dialog_ids(checked));
     let mut text_styles = warnings::TextStyles::new();
     let lower = |text_styles: &mut warnings::TextStyles, fields: &mut EventRecordFields| {
         lower_with_sites(
             checked,
             &var_tokens,
-            asset_root,
+            roots,
             output,
             profile,
             warned.as_ref().map(|_| text_styles),
@@ -453,7 +460,7 @@ type Lowered = (Plan, Option<Sites>);
 fn lower_with_sites(
     checked: &Checked<'_>,
     var_tokens: &var_tokens::FileTokens<'_>,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
     output: SourceOutput,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -528,7 +535,7 @@ fn lower_with_sites(
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
-        set_numbers: Default::default(),
+        aria_numbers: Default::default(),
         row_depth: 0,
         parent_positioned: true,
         site_parent: None,
@@ -564,7 +571,7 @@ fn lower_with_sites(
     };
     // A refusal that stops lowering is said after those collected before it
     // (a refused token, then a statement no plan can hold), never in their place.
-    match lower_body(&mut l, checked, asset_root) {
+    match lower_body(&mut l, checked, roots) {
         Ok(()) if l.used_event_fields != *event_fields => {
             *event_fields = l.used_event_fields;
             Ok(None)
@@ -575,7 +582,7 @@ fn lower_with_sites(
             plan.surface = match profile {
                 Profile::Terminal => "terminal",
                 // The watch runs the GUI's runner and kernel.
-                Profile::Web | Profile::WebJs | Profile::Watch => "gui",
+                Profile::Web | Profile::Watch => "gui",
             }
             .into();
             Ok(Some((plan, l.sites)))
@@ -595,7 +602,7 @@ fn lower_with_sites(
 fn lower_body(
     l: &mut Lowerer<'_>,
     checked: &Checked<'_>,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
 ) -> Result<(), Vec<LowerError>> {
     let Checked {
         file,
@@ -606,8 +613,8 @@ fn lower_body(
     let root_types = &types.components[0];
     let params = params::tokens(file);
     theme::set_shown(params.clone());
-    l.declare_fonts(file, asset_root)?;
-    l.declare_sounds(file, asset_root)?;
+    l.declare_fonts(file, roots.assets)?;
+    l.declare_sounds(file, roots.assets)?;
     // Bound before any style is parsed, the profiles first: an entry may be
     // a profile's colour.
     let _profiles = l.declare_color_profiles(file);
@@ -615,7 +622,7 @@ fn lower_body(
         file,
         root,
         names_tokens_outside_views(file, root_types),
-        asset_root,
+        roots,
         params,
     );
     // The design server's build: what it reads is known (`retention_only`).
@@ -1417,7 +1424,6 @@ impl<'a> Lowerer<'a> {
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Prop(prop) => {
-                roles::check_set_number(self, prop, a)?;
                 let glass;
                 values::check_numeric_prop(a, prop, scope, &self.types.shapes)?;
                 let aria_bool = values::aria_bool_literal(&a.name, prop, &a.value);
@@ -1440,6 +1446,9 @@ impl<'a> Lowerer<'a> {
                 {
                     glass = role;
                     &glass
+                } else if tag == "input" && prop == exact_kernel::PropId::Type {
+                    glass = controls::fold_input_type_expr(&a.value);
+                    &glass
                 } else {
                     aria_bool.as_ref().unwrap_or(&a.value)
                 };
@@ -1457,7 +1466,7 @@ impl<'a> Lowerer<'a> {
                     prop, value, a.span, scope, locals, &mut asm, &mut depth, &mut ty,
                 )?;
                 values::check_prop_value(&a.name, value, a.span, prop, &ty)?;
-                // ARIA's word-valued states; a bool is written as `true`/`false`.
+                // ARIA's word-valued states; a bool is written as `true`/`false` (options stay typed for the bridge).
                 if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool
                 {

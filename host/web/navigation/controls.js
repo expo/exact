@@ -182,6 +182,62 @@ export function controlEvent(el, kind, on, dispatch) {
     settleValue(el, true);
   });
 }
+// Composition session events on plain text fields (LLP 1005): start at DOM compositionstart, end (capture,
+// ahead of held-value rewrite) after any committing `input`, before later edits, keys, change or blur. `release` ends
+// the field's hold on the app's values where the app ended a composition the browser may compose on.
+export function compositionSession(e, { has, live, deliver, release }) {
+  const compInput = ev => /composition/i.test(ev.inputType ?? "");
+  const active = () => e.ownerDocument?.activeElement === e;
+  const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
+  const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener("input", afterInput); };
+  const flush = () => { if (s.pending) { clear(); deliver("compositionend", s.text); } };
+  const close = () => {
+    if (s.pending) flush();
+    else if (s.open) { const value = s.heard ?? e.value; s.open = s.pre = false; s.shut = true; s.heard = undefined; deliver("compositionend", value); }
+  };
+  // A field already focused at bind time (adoption) may already be composing. `shut`: the app ended the session, and the
+  // browser may compose on; its composing `input`s reopen none until it stops (its own end or next start, or an edit
+  // that does not compose) or the field takes the focus again, so one composition ends once. `heard` is what the app
+  // has heard of a composition a served page replays (document-glue.js), which its end passes if the app ends it as it
+  // replays.
+  const s = { open: false, pre: active(), shut: false, pending: false, text: "", timer: 0, blurs: 0, heard: undefined, clear, close };
+  e.addEventListener("compositionstart", () => {
+    const b = s.blurs, focused = active();
+    close();
+    s.pre = s.shut = false;
+    if (!live() || s.blurs !== b || (focused && !active()) || e.disabled || e.readOnly || (!has("compositionstart") && !has("compositionend"))) return;
+    s.open = true;
+    deliver("compositionstart", e.value);
+    // A start whose handler took the field's editing ends as it begins. One whose handler took the focus ended as it
+    // left, and the browser composes on, here if the handler gave the focus back.
+    if (e.readOnly || e.disabled) close();
+    if (!s.open) {
+      s.shut = true;
+      release();
+    }
+  });
+  e.addEventListener("compositionend", () => {
+    s.shut = false;
+    if (!s.open && !s.pre) return;
+    s.open = s.pre = false;
+    if (!has("compositionend") || !live()) return;
+    s.pending = true;
+    s.text = e.value;
+    s.timer = setTimeout(flush, 0);
+    e.addEventListener("input", afterInput);
+  }, true);
+  e.addEventListener("beforeinput", ev => { if (!compInput(ev)) { if (s.pending) flush(); else if (!ev.isComposing) { s.pre = false; close(); s.shut = false; } } }, true);
+  e.addEventListener("input", ev => {
+    if (s.pending) compInput(ev) ? (s.text = e.value) : flush();
+    else if (!ev.isComposing) s.shut = false;
+    else if (!s.shut && (has("compositionstart") || has("compositionend"))) s.open = true;
+  }, true);
+  e.addEventListener("focus", () => { s.shut = false; }, true);
+  e.addEventListener("keydown", flush, true);
+  e.addEventListener("change", ev => { if (s.pending) flush(); else if (s.open && ev.isTrusted && !active()) close(); }, true);
+  e.addEventListener("blur", () => { s.blurs++; s.pre = false; close(); }, true);
+  return s;
+}
 
 // Capture may move to another element before the physical up. Suppress that
 // contact's click wherever it lands. A new down with the same id supersedes it.
@@ -202,4 +258,66 @@ export function suppressPointerClick(id) {
     window.addEventListener("click", click, true);
   }
   cancelledClick = id;
+}
+
+// Mouse and pen pointer capture for held pointer contacts (LLP 1005 §3, #2778):
+// capture on the pressed element (skipping form controls/editors whose native
+// drag or popup owns its pointer, such as WebKit's range slider thumb) so drags
+// continue past the browser window edge and across iframes. If the captured
+// element leaves the DOM mid-drag, transfer capture to the innermost surviving
+// holder. On lift, suppress the browser's capture-retargeted click whenever an
+// uncaptured release at that viewport point would not have clicked an
+// interactive control under the pressed element.
+const NON_CAPTURE = "input,textarea,select,[contenteditable]";
+const INTERACTIVE = 'button,a[href],input,select,textarea,summary,label,[data-exact-on~="press"]';
+
+export function capturePointer(ev) {
+  if (ev.pointerType === "touch" || ev.pointerId === undefined || ev.exactPointerCap !== undefined) return;
+  const cap = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
+  if (!cap?.setPointerCapture || cap.closest?.(NON_CAPTURE)) return;
+  try {
+    cap.setPointerCapture(ev.pointerId);
+    ev.exactPointerCap = cap;
+  } catch {}
+}
+
+export function recapturePointer(ev, start, holder) {
+  const cap = start.exactPointerCap;
+  if (!cap || cap.isConnected || !holder?.isConnected || !holder.setPointerCapture) return;
+  try {
+    holder.setPointerCapture(ev.pointerId);
+    start.exactPointerCap = holder;
+  } catch {}
+}
+
+export function holdsPointerCapture(start, id) {
+  return !start.exactPan && Boolean(start.exactPointerCap?.hasPointerCapture?.(id));
+}
+
+export function releaseCapturedPointer(start, id) {
+  const cap = !start.exactPan && start.exactPointerCap;
+  if (cap?.hasPointerCapture?.(id)) try { cap.releasePointerCapture(id); } catch {}
+}
+
+export function reconcileCapturedClick(ev, start) {
+  if (ev.exactPointerClickChecked || ev.button !== 0 || start.exactPan) return;
+  ev.exactPointerClickChecked = true;
+  const cap = start.exactPointerCap;
+  if (!cap?.hasPointerCapture?.(ev.pointerId)) return;
+  const root = cap.getRootNode?.();
+  const hit = (root?.elementFromPoint ? root : document).elementFromPoint?.(ev.clientX, ev.clientY);
+  if (!hit || hit.localName === "iframe") return suppressPointerClick(ev.pointerId);
+  const down = start.target instanceof Element ? start.target : cap;
+  if (!down.isConnected) return suppressPointerClick(ev.pointerId);
+  if (cap === down && down.contains(hit)) return;
+  let common = down.parentElement;
+  while (common && !common.contains(hit)) common = common.parentElement;
+  if (!common || common === document.documentElement || common === document.body || common.id === "exact-root") {
+    return suppressPointerClick(ev.pointerId);
+  }
+  for (let n = down; n && n !== common; n = n.parentElement) {
+    if (n.matches?.(INTERACTIVE) || n.exactHandlers?.includes?.("press")) {
+      return suppressPointerClick(ev.pointerId);
+    }
+  }
 }

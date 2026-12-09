@@ -11,7 +11,7 @@
 //   bun host/web-js/render.mjs <dist> --serve [--port 8830]        the site, as `serve` serves it (host/web/serve.mjs)
 import { parseFaults } from '../web/faults.js';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
@@ -25,11 +25,23 @@ import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
 import { webPathQuery } from '../web/navigation/urls.js';
+import entities from '../../vendor/whatwg/entities.txt' with { type: 'text' };
+import {
+  attachDiagnostics, BODY_KIND, BUILD_CONCURRENCY, captureInitBody, createCapturedConsole,
+  createDiagnosticCapture, errorDiagnostics, flushDiagnostics, makeSpoolDirPath, mapOrdered,
+  MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES, runBuildPages,
+} from './render-build.mjs';
+
+export { BUILD_CONCURRENCY, errorDiagnostics, flushDiagnostics, mapOrdered, MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES };
 
 const DEADLINE = 3000;
 const requestCredentials = (input, init) => {
   const given = init?.credentials;
   return String(given === undefined ? input instanceof Request ? input.credentials : 'same-origin' : given);
+};
+const requestKeepalive = (input, init) => {
+  const given = init?.keepalive;
+  return given === undefined ? input instanceof Request && input.keepalive === true : Boolean(given);
 };
 // Promise reactions and async functions run outside the host's callback wrapper. Their promise's realm owns the
 // rejection; an Error's realm also identifies a callback chained from a host promise, such as a response body read.
@@ -117,7 +129,40 @@ const builtMarkdown = (shell, seen) => {
 };
 // A page whose render failed, as the render host writes it (host/render/src/serve.rs).
 const UNAVAILABLE = "<title>Unavailable</title>\n<p>This page couldn't be rendered.</p>\n";
-const unesc = s => s.replace(/&(amp|lt|gt|quot);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e]);
+// HTML attribute references are decoded once, before URL resolution.
+let namedEntities;
+const c1 = [0x20ac,0x81,0x201a,0x192,0x201e,0x2026,0x2020,0x2021,0x2c6,0x2030,0x160,0x2039,0x152,0x8d,0x17d,0x8f,
+  0x90,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,0x2dc,0x2122,0x161,0x203a,0x153,0x9d,0x17e,0x178];
+function decodeAttribute(value) {
+  return value.replace(/&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|([a-zA-Z0-9]+)(;)?)/g, (reference, hex, decimal, name, semicolon, at) => {
+    if (name === undefined) {
+      const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\ufffd';
+      return String.fromCodePoint(c1[code - 0x80] ?? code);
+    }
+    if (!semicolon && value[at + reference.length] === '=') return reference;
+    namedEntities ??= new Map(Array.from(entities.matchAll(/&([a-zA-Z0-9]+)([;=])([0-9a-f,]+)/g),
+      ([, key, separator, points]) => [key, [String.fromCodePoint(...points.split(',').map(p => Number.parseInt(p, 16))), separator === '=']]));
+    const hit = namedEntities.get(name);
+    return hit && (semicolon || hit[1]) ? hit[0] : reference;
+  });
+}
+function baseHref(shell) {
+  let templates = 0, href;
+  const html = 'http://www.w3.org/1999/xhtml';
+  new HTMLRewriter()
+    .on('template', { element(tag) {
+      if (tag.namespaceURI !== html) return;
+      templates++;
+      tag.onEndTag(() => templates--);
+    } })
+    .on('base[href]', { element(tag) {
+      if (href === undefined && templates === 0 && tag.namespaceURI === html) {
+        href = decodeAttribute(tag.getAttribute('href'));
+      }
+    } }).transform(shell);
+  return href;
+}
 
 // Use Place's default zone inside each realm, keeping Intl prototypes and exceptions local to that render.
 // A render that formats in the default zone notes it: its page then waits for no interaction (\`infer\`).
@@ -157,7 +202,7 @@ const utcDate = new vm.Script(`{
  * (`exact_runner::activation::offers_tools`). */
 function infer(out) {
   const { waits: kinds, kept, tools } = out.activation;
-  const on = [...out.root.matchAll(/ data-exact-on="([^"]*)"/g)].flatMap(m => m[1].split(' '));
+  const on = [...(out.root + (out.held ?? '')).matchAll(/ data-exact-on="([^"]*)"/g)].flatMap(m => m[1].split(' '));
   const waits = !kept && !out.pending.length && !out.outstanding && !out.continuing && !out.open.length && !out.due && !out.zoned && on.every(k => kinds.includes(k));
   return waits ? (tools ? 'idle' : 'interaction') : 'eager';
 }
@@ -188,13 +233,14 @@ export const deferredPath = path => /^\/\.exact\/checkpoint\/([0-9a-f]{32})\.jso
  * the generation each composed head names in its base (generations.mjs `withGenerationBase`).
  * The absolute HTTP(S) page URL passed to the returned function is the allow-list for `net.fetch self`.
  * The embedder validates that URL against its own tenants and never derives it from Host or forwarded headers. */
-export function renderer(dist, { closed = false, buildOrigin, read = path => readFileSync(resolve(dist, path)), generation = null } = {}) {
+export function renderer(dist, { closed = false, buildOrigin, read = path => readFileSync(resolve(dist, path)), generation = null, fetched: customFetch = null, captureConsole = false, diagnosticSpoolDir = null, onDiagnostic = null } = {}) {
   const published = buildOrigin == null ? null : new URL(buildOrigin);
   if (published && !['http:', 'https:'].includes(published.protocol)) throw new TypeError('build origin must be HTTP(S)');
   const script = new vm.Script(read('.gen/server.js').toString('utf8'), { filename: 'server.js' });
   let shell;
   try { shell = read('shell.html').toString('utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; shell = read('index.html').toString('utf8'); }
-  const base = /<base href="([^"]*)">/.exec(shell)?.[1] ?? '/';
+  const initialBase = baseHref(shell);
+  const base = initialBase?.startsWith('/') && !initialBase.startsWith('//') && initialBase.endsWith('/') ? initialBase : '/';
   // The rendered head combines the shell's scheme bootstrap with its capture script.
   shell = shell.replace(/<script data-exact-scheme>[\s\S]*?<\/script>\n/, '');
   const capture = (readFileSync(new URL('../web/scheme.js', import.meta.url), 'utf8') + readFileSync(new URL('./capture.js', import.meta.url), 'utf8')).trim();
@@ -206,8 +252,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // Every render's fetches share one HTTP cache, for as long as each answer's headers allow (http-cache.mjs).
   const outbound = globalThis.fetch;
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
-    : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
-  const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
+    : customFetch ?? cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
+  const name = decodeAttribute(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
   const themeColorTags = (raw, kind) => {
     const t = String(raw ?? '').trim();
     if (!t || /var\(|-exact-/i.test(t)) return [];
@@ -254,6 +300,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   try { rules = JSON.parse(analyzed); } catch (error) { throw new Error(`.gen/page-style.json: ${error.message}`); }
   const sheet = /<style>[\s\S]*?<\/style>\n?/;
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
+  const shellBase = generation ? baseHref(rebase(shell)) : initialBase;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
   const headOf = (preload, language, fullscreen = false) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${fullscreen ? captureFullscreen : capture}</script>\n`
     // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6). So is
@@ -264,13 +311,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // A realm for one render: a document, a context with the server bundle run in it, and its location, which `begin`
   // fills in. Nothing has run in it but the bundle's own loading, so making it ahead takes that off a request's path
   // and every render still has a realm of its own (LLP 1048.000 D10, as the render host's `make_realm`).
-  const realm = () => {
+  const realm = (capture = captureConsole) => {
     const document = createDocument(shell);
     let pageOrigin;
     // The bake's page facts (runner/src/page.rs): visible, online, focused, no share sheet or pickers. The
     // base is the shell's mount, against which the runtime checks that a link navigates (rt.js `navigable`).
     Object.assign(document, { visibilityState: 'visible', hasFocus: () => true, baseURI: `http://render.invalid${base}` });
-    const location = { pathname: '/', search: '', href: 'http://render.invalid/', origin: 'http://render.invalid' };
+    const location = { pathname: '/', search: '', href: 'http://render.invalid/', origin: 'http://render.invalid', protocol: undefined };
     // What the render read that another render may not read alike: how long its answers stay fresh for any reader
     // (http-cache.mjs `FRESH`), whether a source drew randomness (`random`/`moduleRandom`), and whether a source read
     // the ambient clock (`clock`/`moduleClock`, LLP 1195.000 D2.4) — so how long its page may be given again (`keep`),
@@ -295,9 +342,30 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     // `SubtleCrypto`'s own operations, the calls `salted` judges; what it inherits, such as `toString`, passes through
     const operations = new Set(Object.getOwnPropertyNames(SubtleCrypto.prototype).filter(name => name !== 'constructor'));
-    const owner = new AbortController(), timers = new Set(), errors = [], missingOrigin = new Set();
-    let disposed = false;
-    const dispose = () => { disposed = true; owner.abort(); for (const timer of timers) clearTimeout(timer); timers.clear(); };
+    const owner = new AbortController(), timers = new Set(), immediates = new Set(), errors = [], missingOrigin = new Set();
+    let disposed = false, diagError = null;
+    const diagFailure = Promise.withResolvers();
+    diagFailure.promise.catch(() => {});
+    const onDiagError = error => {
+      if (diagError !== null) return;
+      diagError = error;
+      owner.abort(error);
+      diagFailure.reject(error);
+    };
+    const diagCapture = capture && !onDiagnostic ? createDiagnosticCapture(diagnosticSpoolDir, onDiagError) : null;
+    const realmConsole = capture
+      ? (onDiagnostic ? createCapturedConsole((stream, bytes) => { if (!disposed) onDiagnostic(stream, bytes); }) : diagCapture.console)
+      : console;
+    const finishDiagnostics = () => diagCapture ? diagCapture.finish() : null;
+    const dispose = () => {
+      disposed = true;
+      diagCapture?.finish();
+      owner.abort();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      for (const id of immediates) clearImmediate(id);
+      immediates.clear();
+    };
     const failedCallback = error => { if (!disposed) errors.push(`callback: ${error?.message ?? error}`); };
     const callback = (fn, ...args) => {
       if (disposed) return;
@@ -312,13 +380,19 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       timers.add(id); return id;
     };
     const stopTimer = id => { timers.delete(id); clearTimeout(id); };
+    const defer = fn => {
+      if (disposed) return () => {};
+      const id = setImmediate(() => { immediates.delete(id); callback(fn); });
+      immediates.add(id);
+      return () => { immediates.delete(id); clearImmediate(id); };
+    };
     // A path-only render has an origin only when the app configured one. Never send
     // the synthetic URL used by the router to the network.
     class PageRequest extends Request {
       constructor(input, init) {
         if (!(input instanceof Request) && input !== undefined) {
           const value = String(input);
-          try { input = new URL(value, document.URL).href; }
+          try { input = new URL(value, document.URL ? document.baseURI : undefined).href; }
           catch (error) {
             if (!document.URL && URL.canParse(value, 'https://render.invalid/')) {
               missingOrigin.add(value);
@@ -327,15 +401,51 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
             throw error;
           }
         }
-        super(input, init);
+        const { hasBody, bodyKind, superInit } = captureInitBody(init);
+        const inheritedBodyKind = !hasBody && input instanceof Request
+          ? (Object.hasOwn(input, BODY_KIND) ? input[BODY_KIND] : (input.body === null ? 'none' : 'stream'))
+          : null;
+        super(input, superInit);
+        Object.defineProperty(this, BODY_KIND, {
+          value: hasBody ? bodyKind() : (inheritedBodyKind ?? 'none'),
+        });
         // Bun reports "include" on every Request. Preserve Fetch's effective credentials for anonymous renders.
-        const credentials = requestCredentials(input, init);
+        const credentials = requestCredentials(input, superInit);
         if (!['omit', 'same-origin', 'include'].includes(credentials)) throw new TypeError('credentials must be omit, same-origin or include');
         Object.defineProperty(this, 'credentials', { value: credentials });
+        // Nor does it keep `keepalive`, which a fetch of this Request checks (admission.js `keepaliveOf`).
+        Object.defineProperty(this, 'keepalive', { value: requestKeepalive(input, init) });
       }
-      clone() { return new PageRequest(super.clone(), { credentials: this.credentials }); }
+      clone() {
+        const raw = super.clone();
+        Object.defineProperty(raw, BODY_KIND, { value: this[BODY_KIND] });
+        return new PageRequest(raw, { credentials: this.credentials, keepalive: this.keepalive });
+      }
     }
-    const fetchOwned = async (input, init, admits) => {
+    // A render can hold a write until another source settles. The render's
+    // cancellation also releases work waiting on a refused dependency.
+    const writesWaiting = new Set();
+    const httpChanged = () => { for (const check of writesWaiting) check(); };
+    const waitHttp = (policy, given) => new Promise((resolve, reject) => {
+      const signal = given ? AbortSignal.any([owner.signal, given]) : owner.signal;
+      const finish = (done, value) => {
+        signal.removeEventListener('abort', aborted);
+        writesWaiting.delete(check);
+        done(value);
+      };
+      const aborted = () => finish(reject, signal.reason);
+      const check = () => {
+        if (signal.aborted) return aborted();
+        const verdict = policy();
+        if (verdict === true) finish(resolve);
+        else if (verdict) finish(reject, Object.assign(new Error(`render waits for ${verdict} before sending a request with effects`),
+          { renderDeferred: true, unavailable: verdict }));
+      };
+      signal.addEventListener('abort', aborted, { once: true });
+      writesWaiting.add(check);
+      queueMicrotask(check);
+    });
+    const fetchOwned = async (input, init, admits, dispatched) => {
       if (disposed) throw owner.signal.reason;
       const given = init?.signal, signal = given === undefined && input instanceof Request ? input.signal : given;
       const options = { ...init, signal: signal ? AbortSignal.any([owner.signal, signal]) : owner.signal };
@@ -347,14 +457,20 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           // A render is anonymous even when it reaches the page's origin through a redirect.
           if (credentials === 'include' || (credentials === 'same-origin' && [location.origin, ctx.__exactRenderOrigin].includes(new URL(request.url).origin)))
             throw Object.assign(new Error('fetch() with credentials'), { renderDeferred: true });
+          dispatched?.();
           if (request.redirect !== 'follow') return noted(await fetched(request));
-          const response = await fetched(request.body ? request.clone() : request, { redirect: 'manual' });
+          // Check `BODY_KIND` rather than `request.body` so fixed-length POST bodies are not
+          // materialized into chunked streams before `clone()`.
+          const response = await fetched(request[BODY_KIND] !== 'none' ? request.clone() : request, { redirect: 'manual' });
           const to = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get('location') : null;
           if (!to) {
             if (followed) {
-              const mark = r => Object.defineProperties(r, {
-                redirected: {value: true}, url: {value: response.url}, clone: {configurable: true, writable: true, value() { return mark(Response.prototype.clone.call(this)); }}
-              });
+              const mark = r => {
+                const baseClone = r.clone;
+                return Object.defineProperties(r, {
+                  redirected: {value: true}, url: {value: response.url}, clone: {configurable: true, writable: true, value() { return mark(baseClone.call(this)); }}
+                });
+              };
               mark(response);
               read.fresh = 0;
             }
@@ -379,7 +495,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
             for (const key of ['content-encoding', 'content-language', 'content-location', 'content-type', 'content-length']) headers.delete(key);
             request.body?.cancel().catch(() => {});
           }
-          request = new PageRequest(target.href, { method: get ? 'GET' : request.method, headers, body: get ? null : request.body,
+          request = new PageRequest(target.href, { method: get ? 'GET' : request.method, headers,
+            body: get ? null : request[BODY_KIND] === 'fixed' ? new Uint8Array(await request.arrayBuffer()) : request.body,
             cache: request.cache, mode: request.mode, referrer: request.referrer, referrerPolicy: request.referrerPolicy,
             integrity: request.integrity, keepalive: request.keepalive, signal: options.signal, credentials });
           followed = true;
@@ -403,15 +520,15 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       innerWidth: 390, innerHeight: 844,
       matchMedia: media => ({ media, matches: prefers.has(media.replace(/\s+/g, '')), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
       setTimeout: later, clearTimeout: stopTimer, queueMicrotask: fn => queueMicrotask(() => callback(fn)),
-      performance, console, Request: PageRequest, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
+      performance, console: realmConsole, Request: PageRequest, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
       ReadableStream, WritableStream, TransformStream, CountQueuingStrategy, ByteLengthQueuingStrategy, CompressionStream, DecompressionStream, TextEncoderStream, TextDecoderStream,
-      fetch: fetchOwned,
+      fetch: fetchOwned, __exactWaitHttp: waitHttp, __exactHttpChanged: httpChanged,
       crypto: { subtle: new Proxy(crypto.subtle, { get: (subtle, name) => !operations.has(name) ? Reflect.get(subtle, name) : (...a) => {
         const made = subtle[name](...a);
         return salted(name, a) ? made.then(result => { read.random = true; return result; }) : made;
       } }), getRandomValues: view => { const filled = crypto.getRandomValues(view); if (filled.byteLength > 0) read.random = true; return filled; },
       randomUUID: drew(() => crypto.randomUUID()) },
-      WebAssembly, atob, btoa, CSS: createCSS(), Event: class {}, CustomEvent: class {}, __exactRender: true, __files: files,
+      WebAssembly, atob, btoa, CSS: createCSS(), Event: class {}, CustomEvent: class {}, __exactRender: true, __exactDefer: defer, __files: files,
       // A draw a Rust module reports (rust-data.js)
       __exactDrew: () => { read.random = true; },
       // Ambient clock and Math.random() reads from ts-fetch.js (LLP 1195.000 D2.4):
@@ -428,7 +545,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     for (const prototype of realmPrototypes.runInContext(ctx)) rejectionOwners.set(prototype, failedCallback);
     utcIntl.runInContext(ctx);
     utcDate.runInContext(ctx);
-    try { script.runInContext(ctx); } catch (error) { dispose(); throw error; }
+    try { script.runInContext(ctx); } catch (error) { dispose(); throw attachDiagnostics(diagError ?? error, finishDiagnostics()); }
+    if (diagError) { dispose(); throw attachDiagnostics(diagError, finishDiagnostics()); }
     loaded = true;
     // Reset per-render observations while preserving module-level ambient taint (LLP 1195.000 D2.4).
     Object.assign(read, { fresh: Infinity, random: false, clock: false, viewport: false });
@@ -442,13 +560,14 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       // one starting with two slashes, contributes only its path and query.
       document.URL = trusted ? trusted + page.pathname + page.search : undefined;
       const url = new URL(document.URL ?? 'http://render.invalid' + page.pathname + page.search);
-      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.origin + webPathQuery(page), origin: url.origin });
-      document.baseURI = new URL(base, url.origin).href;
+      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.origin + webPathQuery(page), origin: url.origin, protocol: trusted ? url.protocol : undefined });
+      const resolved = shellBase !== undefined && URL.canParse(shellBase, url) ? new URL(shellBase, url) : url;
+      document.baseURI = /^https?:$/.test(resolved.protocol) ? resolved.href : url.href;
       return page;
     };
     const mount = new URL(base, 'http://render.invalid');
     at(mount.pathname + mount.search);
-    return { ctx, at, read, prefers, dispose, errors, missingOrigin };
+    return { ctx, at, read, prefers, dispose, errors, missingOrigin, finishDiagnostics, diagError: () => diagError, diagFailed: diagFailure.promise };
   };
   // The next render's realm, made once the last render is done and nothing waits (`render.ahead` false turns it off).
   let ahead = null, making = false;
@@ -461,12 +580,12 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   async function begin(location, viewport = PAGE, faults) {
     const activeFaults = render.production === false ? faults : undefined;
     if (activeFaults !== undefined) parseFaults(activeFaults);
-    const made = ahead ?? realm();
+    const made = ahead ?? realm(captureConsole);
     ahead = null;
     const { ctx, read } = made;
     if (activeFaults !== undefined) ctx.__exactLaunchFaults = activeFaults;
     let url;
-    try { url = made.at(location); } catch (error) { made.dispose(); throw error; }
+    try { url = made.at(location); } catch (error) { made.dispose(); throw attachDiagnostics(error, made.finishDiagnostics()); }
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
     made.missingOrigin.clear();
@@ -475,15 +594,23 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     // page drops the head's modulepreloads, and an undeclared one adds them
     // after its head once its render chose `eager` (page.rs `head_js`).
     let info, head, eager = false, wakeFull = false;
+    const raceDiag = promise => {
+      if (promise?.catch) promise.catch(() => {});
+      return Promise.race([made.diagFailed, promise]);
+    };
     try {
-      info = await ctx.__start();
+      if (made.diagError()) throw made.diagError();
+      info = await raceDiag(ctx.__start());
+      if (made.diagError()) throw made.diagError();
       eager = info.activate !== 'interaction' && info.activate !== 'inferred';
       wakeFull = Boolean(info.wakeFullscreen && !eager);
       head = headOf(eager, info.language, wakeFull);
-    } catch (error) { made.dispose(); throw error; }
+    } catch (error) { made.dispose(); throw attachDiagnostics(made.diagError() ?? error, made.finishDiagnostics()); }
     return { ...info, location, head, dispose: made.dispose, async finish(deadline = DEADLINE) {
       try {
-        const out = await ctx.__render(deadline, info.canSetStatus !== false);
+        if (made.diagError()) throw made.diagError();
+        const out = await raceDiag(ctx.__render(deadline, info.canSetStatus !== false));
+        if (made.diagError()) throw made.diagError();
         out.failed = [...(out.failed ?? []), ...made.errors];
         const activate = info.activate === 'inferred' ? infer(out) : info.activate;
         const late = info.activate === 'inferred' && activate !== 'interaction' ? preloads : '';
@@ -498,14 +625,16 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // The page's path as the runtime compares it with the browser's (page-checkpoint.js `read`), for the capture
         // script, which starts the runtime at once where the two differ.
         const path = esc(documentPath(canonical(checkpointLocation)), true);
-        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
+        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
-        const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
+        const held = out.held ?? '';
+        const style = `<style data-exact-page>${select(rules, tokens(out.root + held + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
         const deferred = activeFaults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
         const src = deferred ? ` data-src="${base}.exact/checkpoint/${deferAnswers(checkpoint)}.json"` : '';
-        const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${shell.slice(root + ROOT[0].length, entry)}`
+        // The `portal` holder follows the root, as the runtime keeps it (portal.js).
+        const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${held}${shell.slice(root + ROOT[0].length, entry)}`
           + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-path="${path}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
@@ -530,7 +659,9 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin, diagnostics: made.finishDiagnostics() };
+      } catch (error) {
+        throw attachDiagnostics(made.diagError() ?? error, made.finishDiagnostics());
       } finally { made.dispose(); }
     } };
   }
@@ -544,7 +675,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   render.pages = async ({ name, pattern, source, args }, deadline = DEADLINE) => {
     let made, timer;
     try {
-      made = realm();
+      made = realm(false);
       const expired = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("it didn't answer before the deadline")), deadline); });
       return await Promise.race([made.ctx.__pages(pattern, source, args, deadline), expired]);
     } catch (error) {
@@ -552,7 +683,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     } finally { clearTimeout(timer); made?.dispose(); }
   };
   render.markdown = async () => {
-    const made = realm();
+    const made = realm(false);
     try {
       await made.ctx.__start();
       return await made.ctx.__markdown();
@@ -837,6 +968,11 @@ export function workerPages(dist) {
   return pages;
 }
 
+/** Render `pages` for a `--build` run, using isolated worker threads when `limit > 1` so sibling
+ * synchronous work cannot exhaust another page's deadline, and sharing one HTTP cache across all
+ * pages. Outcomes are delivered to `onResult(page, entry, index)` strictly in index order. */
+export const renderBuildPages = (dist, pages, options = {}) => runBuildPages(dist, pages, { deadline: DEADLINE, ...options, renderer });
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const dist = resolve(args[0]);
@@ -845,64 +981,86 @@ if (import.meta.main) {
     const port = Number(opt('--port', 8830));
     const { serve } = await import('../web/serve.mjs');
     process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, workerPages });
+  } else if (args.includes('--build')) {
+    const buildRoutes = JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8'));
+    const listed = JSON.parse(readFileSync(resolve(dist, '.gen/pages.json'), 'utf8')), pages = [], docs = [];
+    const { routes } = buildRoutes;
+    const outbound = globalThis.fetch;
+    const sharedFetch = cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
+    const buildSpoolDir = makeSpoolDirPath();
+    let mainRender = null;
+    const getMainRender = () => (mainRender ??= Object.assign(
+      renderer(dist, { buildOrigin: buildRoutes?.origin, fetched: sharedFetch, captureConsole: true, diagnosticSpoolDir: buildSpoolDir }),
+      { ahead: false },
+    ));
+    // A build reports every refusal in its one run: it lists and renders every page, then fails
+    let failed = false;
+    for (const route of listed) {
+      // Refuse a pattern that takes the not-found document's location, as the render host does (page.rs
+      // `build_locations`, LLP 1048.000 D7): the document would be that route's page
+      const taken = route.notfound ? routes[matchPattern(routes, canonical(route.location))]?.name : undefined;
+      if (taken !== undefined) {
+        console.error(`the not-found document renders at ${route.location}, which route \`${taken}\` matches, so it would be that route's page. Give \`${taken}\` a pattern that doesn't match ${route.location}, or declare the not-found route render=request or render=client`);
+        failed = true;
+        continue;
+      }
+      if (!route.source) { pages.push(route); continue; }
+      try {
+        const found = listedPages(route, await getMainRender().pages(route), routes);
+        pages.push(...found.pages);
+        for (const refusal of found.refused) { console.error(refusal); failed = true; }
+      } catch (error) { console.error(error.message); failed = true; }
+    }
+    const files = buildPageFiles(dist, pages, routes);
+    const base = buildBase(dist);
+    const warnedViewport = new Set();
+    let origin = null;
+    try {
+      await renderBuildPages(dist, pages, {
+        buildOrigin: buildRoutes?.origin,
+        base,
+        fetched: sharedFetch,
+        mainRender: getMainRender,
+        diagnosticSpoolDir: buildSpoolDir,
+        onResult: async (page, p, i) => {
+          await flushDiagnostics(page.diagnostics, buildSpoolDir);
+          // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
+          if (page.drew || page.clocked) {
+            failed = true;
+            // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
+            const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
+            console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
+            return;
+          }
+          const routeName = pageRoute(p, routes)?.name ?? p.location;
+          if (page.viewport && !warnedViewport.has(routeName)) {
+            warnedViewport.add(routeName);
+            console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
+          }
+          docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
+          origin ??= page.origin;
+          const file = files[i];
+          mkdirSync(dirname(resolve(dist, file)), { recursive: true });
+          writeFileSync(resolve(dist, file), page.html);
+          console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
+          for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
+          if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+            console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+          }
+          for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
+        },
+      });
+    } catch (error) {
+      await flushDiagnostics(errorDiagnostics(error), buildSpoolDir);
+      throw error;
+    } finally {
+      rmSync(buildSpoolDir, { recursive: true, force: true });
+    }
+    if (failed) process.exitCode = 1;
+    else writeCrawlerFiles(dist, docs, origin, routes, base);
   } else {
-    const buildRoutes = args.includes('--build') ? JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')) : null;
-    const render = renderer(dist, { buildOrigin: buildRoutes?.origin });
-    if (args.includes('--build')) {
-      const listed = JSON.parse(readFileSync(resolve(dist, '.gen/pages.json'), 'utf8')), pages = [], docs = [];
-      const { routes } = buildRoutes;
-      render.ahead = false;
-      // A build reports every refusal in its one run: it lists and renders every page, then fails
-      let failed = false;
-      for (const route of listed) {
-        // Refuse a pattern that takes the not-found document's location, as the render host does (page.rs
-        // `build_locations`, LLP 1048.000 D7): the document would be that route's page
-        const taken = route.notfound ? routes[matchPattern(routes, canonical(route.location))]?.name : undefined;
-        if (taken !== undefined) {
-          console.error(`the not-found document renders at ${route.location}, which route \`${taken}\` matches, so it would be that route's page. Give \`${taken}\` a pattern that doesn't match ${route.location}, or declare the not-found route render=request or render=client`);
-          failed = true;
-          continue;
-        }
-        if (!route.source) { pages.push(route); continue; }
-        try {
-          const found = listedPages(route, await render.pages(route), routes);
-          pages.push(...found.pages);
-          for (const refusal of found.refused) { console.error(refusal); failed = true; }
-        } catch (error) { console.error(error.message); failed = true; }
-      }
-      const files = buildPageFiles(dist, pages, routes);
-      const warnedViewport = new Set();
-      let origin = null;
-      for (const [i, p] of pages.entries()) {
-        const page = await render(withBase(p.location, buildBase(dist)));
-        // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
-        if (page.drew || page.clocked) {
-          failed = true;
-          // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
-          const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
-          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
-          continue;
-        }
-        const routeName = pageRoute(p, routes)?.name ?? p.location;
-        if (page.viewport && !warnedViewport.has(routeName)) {
-          warnedViewport.add(routeName);
-          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
-        }
-        docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
-        origin ??= page.origin;
-        const file = files[i];
-        mkdirSync(dirname(resolve(dist, file)), { recursive: true });
-        writeFileSync(resolve(dist, file), page.html);
-        console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
-        for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
-        if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
-          console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
-        }
-        for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
-      }
-      if (failed) process.exitCode = 1;
-      else writeCrawlerFiles(dist, docs, origin, routes, buildBase(dist));
-    } else for (const location of args.slice(1)) {
+    const render = renderer(dist);
+    for (const location of args.slice(1)) {
       const page = await render(withBase(location, buildBase(dist)));
       for (const failure of page.failed) console.error(`${location}: resource ${failure}`);
       if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
