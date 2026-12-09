@@ -172,6 +172,8 @@ final class ShortcutMenu: NSMenu {
     /// if a removal here holds it or its restoration is still to be
     /// written. The host's sync sets its own items' state through this, so
     /// it never writes a state the removal then reverses.
+    /// Whether a removal here holds `item`: its chord is out of the lookup.
+    fileprivate func silences(_ item: NSMenuItem) -> Bool { removed.contains { $0.0 === item } }
     fileprivate func holdHidden(_ item: NSMenuItem, _ hidden: Bool) -> Bool {
         var held = false
         for index in removed.indices where removed[index].0 === item { removed[index].1 = hidden; held = true }
@@ -642,14 +644,7 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         claim(claimed)
         stepAside(standing: standing)
         let removals = Set(rootProps("menuRemove"))
-        // AppKit's lookup stops at the first item with the chord, enabled or
-        // not, so such a command's item shows none a host item holds.
-        let held = idle.isEmpty ? [] : hostItems().filter { !$0.keyEquivalent.isEmpty }
-        yielding = Set(chords.filter { item, shortcut in
-            guard idle.contains(ObjectIdentifier(item)), let shortcut else { return false }
-            let chord = (shortcut.keyEquivalent.lowercased(), shortcut.modifiers)
-            return held.contains { Self.answers($0, key: $0.keyEquivalent, $0.keyEquivalentModifierMask, to: chord) }
-        }.map { ObjectIdentifier($0.0) })
+        yielding = yielders(chords, idle: idle, claimed: claimed)
         for (item, shortcut) in chords {
             let shown = yielding.contains(ObjectIdentifier(item)) ? nil : shortcut
             item.keyEquivalent = shown?.keyEquivalent ?? ""
@@ -717,6 +712,16 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         }
         for menu in [fileMenu, applicationMenu, navigationMenu, editMenu, viewMenu, windowMenu, helpMenu] {
             (menu as? ShortcutMenu)?.removeStandardItems(removals)
+        }
+        // This sync's removals hold their items only now.
+        let settled = yielders(chords, idle: idle, claimed: claimed)
+        if settled != yielding {
+            for (item, shortcut) in chords where settled.contains(ObjectIdentifier(item)) != yielding.contains(ObjectIdentifier(item)) {
+                let shown = settled.contains(ObjectIdentifier(item)) ? nil : shortcut
+                item.keyEquivalent = shown?.keyEquivalent ?? ""
+                item.keyEquivalentModifierMask = shown?.modifiers ?? []
+            }
+            yielding = settled
         }
         // Go shows while it has an item to show, Back once `back` removed it.
         if let navigationMenu {
@@ -820,6 +825,23 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
             replaced.removeAll { $0 === host }
             return true
         }
+    }
+    /// The idle commands' items to show no chord. AppKit's lookup stops at
+    /// the first item with the chord, enabled or not, so one shows none that
+    /// a usable command claims or that a host item answers in the lookup:
+    /// shown or hidden (a hidden item's chord still works), but not one a
+    /// removal holds.
+    private func yielders(_ chords: [(NSMenuItem, Shortcut?)], idle: Set<ObjectIdentifier>,
+                          claimed: [(String, NSEvent.ModifierFlags)]) -> Set<ObjectIdentifier> {
+        guard !idle.isEmpty else { return [] }
+        let menus = [fileMenu, applicationMenu, navigationMenu, editMenu, viewMenu, windowMenu, helpMenu].compactMap { $0 as? ShortcutMenu }
+        let held = hostItems().filter { item in !item.keyEquivalent.isEmpty && !menus.contains { $0.silences(item) } }
+        return Set(chords.filter { item, shortcut in
+            guard idle.contains(ObjectIdentifier(item)), let shortcut else { return false }
+            let chord = (shortcut.keyEquivalent.lowercased(), shortcut.modifiers)
+            return claimed.contains { Self.same($0, chord) }
+                || held.contains { Self.answers($0, key: $0.keyEquivalent, $0.keyEquivalentModifierMask, to: chord) }
+        }.map { ObjectIdentifier($0.0) })
     }
     /// The host's own items, in every menu of the bar.
     private func hostItems() -> [NSMenuItem] {

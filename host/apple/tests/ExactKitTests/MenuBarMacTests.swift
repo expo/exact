@@ -595,10 +595,72 @@ final class MenuBarMacTests: XCTestCase {
             if inert { command.props["inert"] = "true" } else { command.props.removeValue(forKey: "inert") }
             presenter.shortcuts.sync()
         }
+        // The removal keeps the host's item out of the lookup, so the inert
+        // command shows its chord, as it would beside no host item.
+        XCTAssertEqual(item(edit, 1)?.keyEquivalent, "v")
         root.props.removeValue(forKey: "menuRemove")
         presenter.shortcuts.sync()
         XCTAssertFalse(match.isHidden)
         XCTAssertEqual(match.keyEquivalent, "v")
+        XCTAssertEqual(item(edit, 1)?.keyEquivalent, "")
+    }
+
+    /// An inert command shows no chord a usable command takes: AppKit's
+    /// lookup would stop at its disabled item, ahead of the usable one's.
+    func testAnInertCommandYieldsItsChordToAUsableOne() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let page = button(1, "Search Page", "Meta+k", in: presenter)
+        button(2, "Search Dialog", "Meta+k", in: presenter)
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let file = bar.items.first { $0.submenu?.title == "File" }!.submenu!
+        // XCTest has no key window for `validateMenuItem` to enable a window's command in.
+        file.autoenablesItems = false
+        var sent: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: file, queue: nil) {
+            sent.append(($0.userInfo?["MenuItem"] as? NSMenuItem)?.title ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        page.props["inert"] = "true"
+        presenter.shortcuts.sync()
+        XCTAssertEqual([item(file, 1), item(file, 2)].map { $0?.keyEquivalent }, ["", "k"])
+        XCTAssertTrue(bar.performKeyEquivalent(with: key("k", code: 40, window: window)))
+        XCTAssertEqual(sent, ["Search Dialog"])
+        // A key that types no Latin letter finds the item by its physical key.
+        if KeyCodes.asciiCharacters(40, shift: false, option: false) == "k" {
+            sent = []
+            XCTAssertTrue(bar.performKeyEquivalent(with: key("ㅏ", code: 40, window: window)))
+            XCTAssertEqual(sent, ["Search Dialog"])
+        }
+        // Usable again, it shows the chord, as any two commands declaring one do.
+        page.props.removeValue(forKey: "inert")
+        presenter.shortcuts.sync()
+        XCTAssertEqual([item(file, 1), item(file, 2)].map { $0?.keyEquivalent }, ["k", "k"])
+    }
+
+    /// A hidden host item's chord still works (Go ▸ Back's ⌘[ while the app
+    /// has no navigation root), so an inert command shows none it answers,
+    /// and the key reaches the host's.
+    func testAnInertCommandYieldsToAHiddenHostItem() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let back = button(1, "Previous Page", "Meta+[", in: presenter)
+        back.props["inert"] = "true"
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let go = bar.items.first { $0.submenu?.title == "Go" }!.submenu!
+        go.autoenablesItems = false
+        presenter.shortcuts.sync()
+        let host = go.items.first { $0.action == #selector(GoMenuTarget.back(_:)) }!
+        XCTAssertTrue(host.isHidden)
+        XCTAssertEqual(host.keyEquivalent, "[")
+        XCTAssertEqual(item(go, 1)?.keyEquivalent, "")
+        var sent: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: go, queue: nil) {
+            sent.append(($0.userInfo?["MenuItem"] as? NSMenuItem)?.title ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertTrue(bar.performKeyEquivalent(with: key("[", code: 33, window: window)))
+        XCTAssertEqual(sent, [host.title])
     }
 }
 #endif
