@@ -54,14 +54,22 @@ export function claimedOrigin(text) {
   return { origin: url.origin, host: url.hostname };
 }
 
-/** `text` as a concrete bare hostname for `host.android.appLinks`, normalized through `claimedOrigin`. */
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** `text` as a concrete bare hostname for `host.android.appLinks` and `host.android.webCredentials`,
+ * normalized through `claimedOrigin` and checked for valid DNS A-labels. */
 export function claimedHost(text) {
   if (typeof text !== 'string' || !text.trim()) return { problem: 'is not a hostname' };
   if (/:\/\//.test(text)) return { problem: 'includes a scheme; name the hostname alone' };
-  if (/[/?#@:\s\\]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query or whitespace)' };
+  if (/[/?#@:\s\\'%"]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query, quote, percent-escape or whitespace)' };
   if (text.includes('*')) return { problem: 'is a wildcard host; name each concrete host' };
+  if (text.startsWith('.') || text.endsWith('.') || text.includes('..')) return { problem: 'is not a valid DNS hostname' };
   const parsed = claimedOrigin(`https://${text}`);
-  return parsed.problem ? { problem: `is not a valid hostname (${parsed.problem})` } : parsed;
+  if (parsed.problem) return { problem: `is not a valid hostname (${parsed.problem})` };
+  if (parsed.host.length > 253 || parsed.host.split('.').some((label) => !DNS_LABEL.test(label))) {
+    return { problem: 'is not a valid DNS hostname' };
+  }
+  return parsed;
 }
 
 /** The manifest's default `scope`: `start_url` resolved against `.`, its file name, query and fragment removed. */

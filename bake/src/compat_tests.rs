@@ -609,12 +609,12 @@ fn link_claims_move_the_binaries_that_bake_them() {
             of("linux", "aarch64-linux-android"),
         )
     };
-    let cred_a = cred(serde_json::json!(["expo.dev", "auth.expo.dev"]));
-    let cred_reordered = cred(serde_json::json!(["AUTH.expo.dev", "expo.dev"]));
+    let cred_a = cred(serde_json::json!(["expo.dev", "BÜCHER.example"]));
+    let cred_reordered = cred(serde_json::json!(["xn--bcher-kva.example", "EXPO.dev"]));
     let cred_edited = cred(serde_json::json!(["expo.dev"]));
     assert_eq!(
         cred_a, cred_reordered,
-        "webCredentials order and case do not churn compat"
+        "webCredentials order, case, and IDN punycode do not churn compat"
     );
     assert_eq!(
         cred_a.0, cred_edited.0,

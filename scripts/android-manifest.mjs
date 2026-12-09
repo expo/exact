@@ -714,8 +714,8 @@ export function withProtocolHandlers(fragment, manifest, distributed = false) {
  * each host's `/.well-known/assetlinks.json` for Google Password Manager credential sharing. */
 export function assetStatementsXml(hosts) {
   const json = JSON.stringify(hosts.map(({ origin }) => ({ include: `${origin}/.well-known/assetlinks.json` })));
-  // Android's string resource parser treats unescaped quotes as string delimiters.
-  const value = escape(json.replaceAll('\\', '\\\\')).replaceAll('&quot;', '\\"');
+  // Android's string resource parser treats unescaped quotes and apostrophes as syntax characters.
+  const value = escape(json.replaceAll('\\', '\\\\')).replaceAll('&quot;', '\\"').replaceAll("'", "\\'");
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="exact_asset_statements" translatable="false">${value}</string>\n</resources>\n`;
 }
 

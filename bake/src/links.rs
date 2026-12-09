@@ -61,6 +61,14 @@ fn canonical_android_app_links(json: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn normalize_host(raw: &str) -> String {
+    let trimmed = raw.trim();
+    url::Url::parse(&format!("https://{trimmed}"))
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| trimmed.to_ascii_lowercase())
+}
+
 fn canonical_android_web_credentials(json: &Value) -> Vec<String> {
     let mut hosts: Vec<String> = json
         .pointer("/host/android/webCredentials")
@@ -68,7 +76,7 @@ fn canonical_android_web_credentials(json: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|s| s.trim().to_ascii_lowercase())
+        .map(normalize_host)
         .collect();
     hosts.sort();
     hosts.dedup();
