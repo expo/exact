@@ -43,7 +43,7 @@ pub(super) mod look;
 mod sheet;
 use crate::paint::ripple::Ripple;
 pub use look::{Badge, BadgePicture, Bottom, Button, Tab, Target, Top, What};
-use look::{BarColors, Inputs, Layout, Lit, TitleOpacity};
+use look::{BarColors, BarInk, Inputs, Layout, Lit, TitleOpacity};
 
 /// The top app bar, as the shell names it.
 pub const TOP: i32 = 1;
@@ -71,7 +71,7 @@ struct Seen {
     edges: [f32; 4],
     /// The colours a bar is drawn in, light and dark, which a new palette
     /// changes.
-    colors: [[[u8; 4]; 8]; 2],
+    colors: [[[u8; 4]; 9]; 2],
 }
 
 /// A bar's picture and its frame in the window.
@@ -315,9 +315,11 @@ impl<D: DataSource> Presenter<D> {
             look::BarFill { paint, ground }
         });
         let ink = if written.has(StyleId::TextColor) {
-            Some(crate::paint::rgba(node.text_color().resolve(dark)))
+            Some(BarInk::Authored(crate::paint::rgba(
+                node.text_color().resolve(dark),
+            )))
         } else {
-            container.map(|fill| crate::paint::look::ink_on(fill.ground))
+            container.map(|fill| BarInk::Derived(crate::paint::look::ink_on(fill.ground)))
         };
         BarColors {
             container,
@@ -332,7 +334,7 @@ impl<D: DataSource> Presenter<D> {
         [top, bottom.filter(|_| !self.sheet_open())].map(|id| {
             let id = id?;
             let colors = self.bar_colors(Some(id), self.dark_at(id));
-            let ink = colors.ink?;
+            let ink = colors.ink?.color();
             let light = crate::paint::look::ink_on(ink)[0] == 0;
             // Preserve a legible midtone when Android can draw only white or black.
             if let Some(fill) = colors.container.map(|f| f.paint).filter(|c| c[3] == 255) {
@@ -517,6 +519,20 @@ impl<D: DataSource> Presenter<D> {
             .collect()
     }
 
+    /// The colour the author wrote directly on `id`, resolving roles and light-dark
+    /// in that node's own scheme; inherited text colour leaves the bar's role intact.
+    fn authored_text_color(&self, id: Option<ViewId>) -> Option<[u8; 4]> {
+        let id = id?;
+        let node = self.host.kernel().node(id)?;
+        node.style
+            .written
+            .has(exact_kernel::StyleId::TextColor)
+            .then(|| {
+                let _accent = crate::paint::accent_scope(&node);
+                crate::paint::rgba(node.text_color().resolve(self.dark_at(id)))
+            })
+    }
+
     fn top_plan(&self, r: &crate::navigation::RouteBar) -> Top {
         let kernel = self.host.kernel();
         // A readout (`role="status"`, LLP 1075.003 §9.15) is no
@@ -555,9 +571,11 @@ impl<D: DataSource> Presenter<D> {
                 .map_or(exact_kernel::Direction::Ltr, |node| {
                     node.computed_row(exact_kernel::StyleId::Direction, |s| s.direction)
                 }),
+            title_color: self.authored_text_color(r.shape.heading),
             subtitle_node,
             subtitle,
             subtitle_direction,
+            subtitle_color: self.authored_text_color(subtitle_node),
             up: r.pushed,
             leading: buttons(&r.shape.leading),
             trailing: buttons(&r.shape.trailing),
@@ -637,22 +655,23 @@ impl<D: DataSource> Presenter<D> {
         use super::palette::{material, Material};
         use super::top::look::Role;
         let colors = [false, true].map(|dark| {
-            let [a, b, c, d] = [
+            let [a, b, c, d, e] = [
                 Role::Surface,
                 Role::SurfaceContainer,
                 Role::OnSurface,
+                Role::OnSurfaceVariant,
                 Role::Primary,
             ]
             .map(|role| role.color(dark));
             // And those the navigation bar reads by Material's names.
-            let [e, f, g, h] = [
+            let [f, g, h, i] = [
                 Material::OnSurfaceVariant,
                 Material::SecondaryContainer,
                 Material::Secondary,
                 Material::OnSecondaryContainer,
             ]
             .map(|role| material(role, dark).unwrap_or_default());
-            [a, b, c, d, e, f, g, h]
+            [a, b, c, d, e, f, g, h, i]
         });
         let seen = Seen {
             dark,

@@ -561,7 +561,9 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
 
 #[test]
 fn subtitle_uses_authored_bar_ink_and_appears_under_partial_modal_sheet() {
-    // 1. Default bar paints subtitle in OnSurfaceVariant; authored dark bar paints it in white ink.
+    // 1. Default bar paints subtitle in OnSurfaceVariant; authored dark background
+    // keeps muted light secondary ink (distinct from pure white title), while an
+    // explicit `color` on `header` applies to the subtitle.
     let (mut p_default, _) = barred(DETAIL_APP);
     tap(&mut p_default, "open-detail").unwrap();
     let sub_id = id(&p_default, "detail-subtitle");
@@ -587,9 +589,41 @@ fn subtitle_uses_authored_bar_ink_and_appears_under_partial_modal_sheet() {
     );
     let (mut p_dark, _) = barred(&dark_bar_src);
     tap(&mut p_dark, "open-detail").unwrap();
+    let dark_title_id = id(&p_dark, "detail-title");
     let dark_sub_id = id(&p_dark, "detail-subtitle");
     let _ = p_dark.bars();
-    let dark_sub_color = p_dark
+    let dark_items = &p_dark.bars.top.as_ref().unwrap().layout.items;
+    let dark_title_color = dark_items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text(_, _, color, node, _) if *node == dark_title_id => Some(*color),
+            _ => None,
+        })
+        .unwrap();
+    let dark_sub_color = dark_items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text(_, _, color, node, _) if *node == dark_sub_id => Some(*color),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(dark_title_color, [255, 255, 255, 255]);
+    {
+        let _roles = p_dark.host().runner().bind_roles();
+        assert_eq!(dark_sub_color, Role::OnSurfaceVariant.color(true));
+    }
+    assert_ne!(dark_sub_color, dark_title_color);
+    drop(p_dark);
+
+    let explicit_ink_src = DETAIL_APP.replace(
+        r#"header testId="detail-header""#,
+        r##"header background-color="#173529" color="#ffffff" testId="detail-header""##,
+    );
+    let (mut p_explicit, _) = barred(&explicit_ink_src);
+    tap(&mut p_explicit, "open-detail").unwrap();
+    let explicit_sub_id = id(&p_explicit, "detail-subtitle");
+    let _ = p_explicit.bars();
+    let explicit_sub_color = p_explicit
         .bars
         .top
         .as_ref()
@@ -598,11 +632,12 @@ fn subtitle_uses_authored_bar_ink_and_appears_under_partial_modal_sheet() {
         .items
         .iter()
         .find_map(|item| match item {
-            Item::Text(_, _, color, node, _) if *node == dark_sub_id => Some(*color),
+            Item::Text(_, _, color, node, _) if *node == explicit_sub_id => Some(*color),
             _ => None,
         })
         .unwrap();
-    assert_eq!(dark_sub_color, [255, 255, 255, 255]);
+    assert_eq!(explicit_sub_color, [255, 255, 255, 255]);
+    drop(p_explicit);
 
     // 2. Behind a partially expanded modal sheet, compare two DIFFERENT nonempty subtitles so title
     // position, bar height and column geometry stay identical and pixel diffs prove subtitle ink alone.
@@ -695,9 +730,11 @@ fn subtitle_aligns_and_clips_to_allocated_column_in_ltr_and_rtl() {
         direction: exact_kernel::Direction::Ltr,
         title: "A wide title nearly filling the bar".into(),
         title_direction: exact_kernel::Direction::Ltr,
+        title_color: None,
         subtitle_node: Some(3),
         subtitle: "Short".into(),
         subtitle_direction: exact_kernel::Direction::Ltr,
+        subtitle_color: None,
         up: false,
         leading: vec![],
         trailing: trailing.clone(),
@@ -810,5 +847,231 @@ fn subtitle_aligns_and_clips_to_allocated_column_in_ltr_and_rtl() {
     assert_eq!(
         p_rtl.bar_plans().0.unwrap().subtitle_direction,
         exact_kernel::Direction::Rtl
+    );
+}
+
+fn text_ink_in(layout: &Layout, node: ViewId) -> [u8; 4] {
+    layout
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text(_, _, color, id, _) if *id == node => Some(*color),
+            _ => None,
+        })
+        .expect("bar text item")
+}
+
+fn contrast_over(ink: [u8; 4], ground: [u8; 4]) -> f32 {
+    let fg = crate::paint::look::luminance(crate::paint::look::over(ink, ground)) + 0.05;
+    let bg = crate::paint::look::luminance(ground) + 0.05;
+    fg.max(bg) / fg.min(bg)
+}
+
+#[test]
+fn subtitle_keeps_secondary_ink_on_authored_backgrounds_with_wcag_fallback() {
+    use exact_kernel::{style::roles, Color, ColorValue};
+
+    // 1. Light and dark page surfaces without explicit header `color` keep muted
+    // secondary subtitle ink (distinct from title ink) and pass 4.5:1 contrast.
+    let surface_src = DETAIL_APP.replace(
+        r#"header testId="detail-header""#,
+        r##"header background-color="light-dark(#f9f9fb, #18191b)" testId="detail-header""##,
+    );
+    let (mut p, _) = barred(&surface_src);
+    tap(&mut p, "open-detail").unwrap();
+    let title_id = id(&p, "detail-title");
+    let sub_id = id(&p, "detail-subtitle");
+
+    // Without a reported Material palette, light falls through to Material's
+    // opaque #49454f baseline (8.89:1) rather than collapsing to pure black.
+    let _ = p.bars();
+    let light_layout = &p.bars.top.as_ref().unwrap().layout;
+    assert_eq!(text_ink_in(light_layout, title_id), [0, 0, 0, 255]);
+    let light_sub = text_ink_in(light_layout, sub_id);
+    assert_eq!(light_sub, [0x49, 0x45, 0x4f, 255]);
+    assert!(contrast_over(light_sub, [0xf9, 0xf9, 0xfb, 255]) >= 4.5);
+
+    p.set_system_scheme(true);
+    let _ = p.bars();
+    let dark_layout = &p.bars.top.as_ref().unwrap().layout;
+    assert_eq!(text_ink_in(dark_layout, title_id), [255, 255, 255, 255]);
+    let dark_sub = text_ink_in(dark_layout, sub_id);
+    assert_ne!(dark_sub, [255, 255, 255, 255]);
+    assert!(contrast_over(dark_sub, [0x18, 0x19, 0x1b, 255]) >= 4.5);
+
+    // A live session `-exact-secondary-label` role update repaints the subtitle.
+    let rev_before = p.bars.revision;
+    p.host.runner().roles().set(&[(
+        roles::role("-exact-secondary-label").unwrap(),
+        ColorValue::LightDark(Color(0x525866ff), Color(0xb8becaff)),
+    )]);
+    let _ = p.bars();
+    assert!(p.bars.revision > rev_before);
+    assert_eq!(
+        text_ink_in(&p.bars.top.as_ref().unwrap().layout, sub_id),
+        [0xb8, 0xbe, 0xca, 255]
+    );
+    p.set_system_scheme(false);
+    let _ = p.bars();
+    assert_eq!(
+        text_ink_in(&p.bars.top.as_ref().unwrap().layout, sub_id),
+        [0x52, 0x58, 0x66, 255]
+    );
+    drop(p);
+
+    // 2. Cross-scheme light bar in dark mode uses light secondary ink, while
+    // midtone and saturated fills where OnSurfaceVariant fails 4.5:1 fall back to plain ink.
+    for (fill, ground, dark, want_title, want_sub) in [
+        (
+            "#faf4e8",
+            [0xfa, 0xf4, 0xe8, 255],
+            true,
+            [0, 0, 0, 255],
+            [0x49, 0x45, 0x4f, 255],
+        ),
+        (
+            "#777777",
+            [0x77, 0x77, 0x77, 255],
+            false,
+            [0, 0, 0, 255],
+            [0, 0, 0, 255],
+        ),
+        (
+            "#b3261e",
+            [0xb3, 0x26, 0x1e, 255],
+            false,
+            [255, 255, 255, 255],
+            [255, 255, 255, 255],
+        ),
+    ] {
+        let src = DETAIL_APP.replace(
+            r#"header testId="detail-header""#,
+            &format!(r#"header background-color="{fill}" testId="detail-header""#),
+        );
+        let (mut p, _) = barred(&src);
+        p.set_system_scheme(dark);
+        tap(&mut p, "open-detail").unwrap();
+        let title_id = id(&p, "detail-title");
+        let sub_id = id(&p, "detail-subtitle");
+        let _ = p.bars();
+        let layout = &p.bars.top.as_ref().unwrap().layout;
+        assert_eq!(text_ink_in(layout, title_id), want_title, "title on {fill}");
+        assert_eq!(text_ink_in(layout, sub_id), want_sub, "subtitle on {fill}");
+        assert!(
+            contrast_over(want_sub, ground) >= 4.5,
+            "subtitle contrast on {fill}"
+        );
+    }
+}
+
+#[test]
+fn subtitle_and_heading_honor_authored_colors_over_bar_and_ignore_inherited_color() {
+    // 1. Authored `color` on subtitle and heading wins over unstyled, authored-background,
+    // and explicit-header-color bars, tracks light-dark and reactive updates, and leaves
+    // the Up arrow in the bar's own ink.
+    let authored_src = DETAIL_APP
+        .replace(
+            r#"state heading = "Build Details With A Very Long Route Title That Must Truncate""#,
+            "state heading = \"Build Details\"\n  state accentSub = false",
+        )
+        .replace(
+            "  action share\n    sub = sub",
+            "  action share\n    accentSub = true",
+        )
+        .replace(
+            r#"header testId="detail-header""#,
+            r##"header background-color="#ede4cf" color="#483923" testId="detail-header""##,
+        )
+        .replace(
+            r#"text heading role="heading" testId="detail-title""#,
+            r##"text heading role="heading" color="#245c46" testId="detail-title""##,
+        )
+        .replace(
+            r#"text sub testId="detail-subtitle""#,
+            r##"text sub color=(accentSub ? "#9b1c1c" : "light-dark(#5b616e, #9ca3af)") testId="detail-subtitle""##,
+        );
+    let (mut p, _) = barred(&authored_src);
+    tap(&mut p, "open-detail").unwrap();
+    let title_id = id(&p, "detail-title");
+    let sub_id = id(&p, "detail-subtitle");
+    let _ = p.bars();
+    let layout = &p.bars.top.as_ref().unwrap().layout;
+    assert_eq!(text_ink_in(layout, title_id), [0x24, 0x5c, 0x46, 255]);
+    assert_eq!(text_ink_in(layout, sub_id), [0x5b, 0x61, 0x6e, 255]);
+    let up_ink = layout
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Symbol(role, _, color, _) if role == "back" => Some(*color),
+            _ => None,
+        })
+        .expect("back arrow");
+    assert_eq!(up_ink, [0x48, 0x39, 0x23, 255]);
+
+    p.set_system_scheme(true);
+    let _ = p.bars();
+    assert_eq!(
+        text_ink_in(&p.bars.top.as_ref().unwrap().layout, sub_id),
+        [0x9c, 0xa3, 0xaf, 255]
+    );
+
+    let rev = p.bars.revision;
+    let share = id(&p, "share");
+    p.bar_tap(share, true).unwrap().unwrap();
+    let _ = p.bars();
+    assert!(p.bars.revision > rev);
+    assert_eq!(
+        text_ink_in(&p.bars.top.as_ref().unwrap().layout, sub_id),
+        [0x9b, 0x1c, 0x1c, 255]
+    );
+    drop(p);
+
+    // 2. Inherited `color` from an ancestor outside the bar does not override Material roles.
+    let inherited_src = DETAIL_APP.replace(
+        "main navigationKey=",
+        r##"main color="#123456" navigationKey="##,
+    );
+    let (mut p_inh, _) = barred(&inherited_src);
+    tap(&mut p_inh, "open-detail").unwrap();
+    let inh_title = id(&p_inh, "detail-title");
+    let inh_sub = id(&p_inh, "detail-subtitle");
+    let _ = p_inh.bars();
+    let inh_layout = &p_inh.bars.top.as_ref().unwrap().layout;
+    assert_eq!(
+        text_ink_in(inh_layout, inh_title),
+        Role::OnSurface.color(false)
+    );
+    assert_eq!(
+        text_ink_in(inh_layout, inh_sub),
+        Role::OnSurfaceVariant.color(false)
+    );
+    drop(p_inh);
+
+    // 3. Modal sheet top bars follow the same rules for authored backgrounds and subtitle colors.
+    let sheet_src = DETAIL_APP.replace(
+        r#"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" testId="route-sheet"
+              text "Account sheet""#,
+        r##"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" testId="route-sheet"
+              header background-color="#f9f9fb" testId="sheet-header"
+                text "Sheet Title" role="heading" testId="sheet-title"
+                text "Sheet Subtitle" testId="sheet-subtitle"
+              text "Account sheet""##,
+    );
+    let (mut p_sheet, _) = barred(&sheet_src);
+    tap(&mut p_sheet, "open-detail").unwrap();
+    tap(&mut p_sheet, "open-sheet").unwrap();
+    let open_ms = p_sheet.host().now() + 1000.0;
+    p_sheet.tick(open_ms);
+    let _ = p_sheet.bars();
+    let sheet_title = id(&p_sheet, "sheet-title");
+    let sheet_sub = id(&p_sheet, "sheet-subtitle");
+    let (_, sheet_shown) = p_sheet.bars.sheet_top.as_ref().expect("sheet top bar");
+    assert_eq!(
+        text_ink_in(&sheet_shown.layout, sheet_title),
+        [0, 0, 0, 255]
+    );
+    assert_eq!(
+        text_ink_in(&sheet_shown.layout, sheet_sub),
+        [0x49, 0x45, 0x4f, 255]
     );
 }
