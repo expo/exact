@@ -26,12 +26,13 @@ impl Build {
             flags: flags | if info.disabled { flag::DISABLED } else { 0 },
             rect,
             range: [0.0; 3].into(),
-            set: (0, 0),
+            set: info.set,
             grid: [0; 4],
             name,
             value: String::new(),
             hint: info.hint,
             test_id: info.test_id,
+            role_description: info.role_description,
             action_owner: view,
             actions: info.actions,
         });
@@ -261,14 +262,17 @@ impl<D: DataSource> Presenter<D> {
 
     fn surface_menu_flags(&self, row: &Row) -> i32 {
         let mut flags = 0;
-        if self.host.kernel().node(row.node).is_some_and(|n| {
+        if let Some(n) = self.host.kernel().node(row.node) {
             let role = n.props.str(PropId::AccessibilityRole);
-            role == Some("menuitemcheckbox")
-                || !self.desktop_overlays()
-                    && (role == Some("menuitemradio")
-                        || n.props.bool(PropId::AccessibilityChecked).is_some())
-        }) {
-            flags |= flag::CHECKABLE;
+            let checked = n.props.str(PropId::AccessibilityChecked);
+            if role == Some("menuitemcheckbox")
+                || !self.desktop_overlays() && (role == Some("menuitemradio") || checked.is_some())
+            {
+                flags |= flag::CHECKABLE;
+            }
+            if checked == Some("mixed") && !matches!(role, Some("menuitemradio" | "radio")) {
+                flags |= flag::CHECKABLE | flag::MIXED;
+            }
         }
         if row.opens.is_some_and(|opens| opens.menu) {
             flags |= flag::EXPANDABLE;
@@ -355,6 +359,11 @@ fn build_surface(
             } else {
                 metadata.test_id
             },
+            role_description: if alert || select {
+                String::new()
+            } else {
+                metadata.role_description
+            },
             action_owner: shown.node,
             actions: if alert { Vec::new() } else { metadata.actions },
         });
@@ -408,6 +417,7 @@ fn build_surface(
                 value: String::new(),
                 hint: String::new(),
                 test_id: String::new(),
+                role_description: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });
@@ -458,10 +468,26 @@ fn build_surface(
             info(row.node),
         );
         if select {
-            let count = shown.targets.len() as i32;
-            b.out.last_mut().unwrap().set = (index as i32 + 1, count);
+            let emitted = b.out.last_mut().unwrap();
+            if emitted.set == (0, 0) {
+                let count = shown.targets.len() as i32;
+                emitted.set = (index as i32 + 1, count);
+            }
         }
     });
+    if select {
+        let shared = walk::uniform_set_size(
+            b.out
+                .iter()
+                .filter(|n| n.parent == parent && n.role == role::OPTION)
+                .map(|n| n.set.1),
+        );
+        if shared != 0 {
+            if let Some(list) = b.out.iter_mut().find(|n| n.id == parent) {
+                list.set = (0, shared);
+            }
+        }
+    }
     shown.serial
 }
 

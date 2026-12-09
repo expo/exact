@@ -1,5 +1,39 @@
 use super::*;
 
+pub(super) fn access_authored_set(n: &NodeRef<'_>) -> Option<(i32, i32)> {
+    let int = |prop| n.props.get(prop).and_then(|v| v.as_int());
+    let (pos, size) = (
+        int(PropId::AccessibilityPosInSet),
+        int(PropId::AccessibilitySetSize),
+    );
+    (pos.is_some() || size.is_some()).then(|| (pos.unwrap_or(0) as i32, size.unwrap_or(0) as i32))
+}
+
+/// The single non-zero set size shared by items that report one, or `0` when
+/// none reports a size or items disagree.
+pub(super) fn uniform_set_size(sizes: impl Iterator<Item = i32>) -> i32 {
+    let mut shared = 0;
+    for size in sizes {
+        if size == 0 {
+            continue;
+        }
+        if shared == 0 {
+            shared = size;
+        } else if shared != size {
+            return 0;
+        }
+    }
+    shared
+}
+
+pub(super) fn access_role_description(n: &NodeRef<'_>) -> String {
+    n.props
+        .str(PropId::AccessibilityRoleDescription)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_default()
+        .into()
+}
+
 /// A table's, list's, or description list's element as its role (HTML-AAM): a
 /// node that holds what it heads or holds, named by its author, if at all.
 fn structure_role(node: &NodeRef<'_>) -> Option<i32> {
@@ -142,11 +176,7 @@ impl<D: DataSource> Presenter<D> {
                 scope.clip = clip;
             }
         }
-        let position = |prop| node.props.get(prop).and_then(|v| v.as_int());
-        let previous = position(PropId::AccessibilityPosInSet).map(|at| {
-            let size = position(PropId::AccessibilitySetSize).unwrap_or(0);
-            std::mem::replace(&mut b.item, (at as i32, size as i32))
-        });
+        let previous = access_authored_set(&node).map(|set| std::mem::replace(&mut b.item, set));
         self.access_walk_contents(b, node, scope);
         // A place no emitted node took must not reach the next subtree.
         if let Some(previous) = previous {
@@ -436,11 +466,13 @@ impl<D: DataSource> Presenter<D> {
                     _ => (f32::INFINITY, f32::NEG_INFINITY),
                 };
                 let mut flags = flag::RANGE;
-                if now < high {
-                    flags |= flag::FORWARD;
-                }
-                if now > low {
-                    flags |= flag::BACKWARD;
+                if node.props.bool(PropId::AccessibilityReadOnly) != Some(true) {
+                    if now < high {
+                        flags |= flag::FORWARD;
+                    }
+                    if now > low {
+                        flags |= flag::BACKWARD;
+                    }
                 }
                 let text = node
                     .props
@@ -524,6 +556,22 @@ impl<D: DataSource> Presenter<D> {
                         scope.shift.1 += was.1 - s.offset.1;
                     }
                     scope.parent = own;
+                } else if let Some((role, flags)) = match aria {
+                    Some(
+                        "checkbox" | "menuitemcheckbox" | "switch" | "radio" | "menuitemradio",
+                    ) => {
+                        let (r, f) = self.access_pressed(&node);
+                        Some((r, f & !flag::CLICK))
+                    }
+                    _ => None,
+                } {
+                    let words = (self.access_name(&node), String::new());
+                    if let Some(own) =
+                        self.access_emit(b, &scope, &node, role, flags, [0.0; 3], || Some(words))
+                    {
+                        scope.parent = own;
+                        scope.inside = true;
+                    }
                 } else if let Some(role) = match aria {
                     // A virtual row lends its place to the first accessible child.
                     // The native list already publishes its own scroll container.
@@ -531,6 +579,7 @@ impl<D: DataSource> Presenter<D> {
                     Some("listitem") if node.props.str(PropId::ListItemKey).is_none() => {
                         Some(role::LIST_ITEM)
                     }
+                    Some("listbox") => Some(role::LIST_BOX),
                     Some("tablist") => Some(role::TABLIST),
                     None => structure_role(&node),
                     _ => None,
@@ -546,6 +595,9 @@ impl<D: DataSource> Presenter<D> {
                         || self.action_group(&node)))
                     || (label.is_some() && matches!(aria, Some("group" | "radiogroup" | "region")))
                     || (node.props.get(PropId::TabIndex).is_some() && self.focusable(node.id))
+                    || node.props.bool(PropId::AccessibilityMultiselectable) == Some(true)
+                    || node.props.bool(PropId::AccessibilityReadOnly) == Some(true)
+                    || !access_role_description(&node).is_empty()
                 {
                     let name = label.unwrap_or_else(|| {
                         if node.props.str(PropId::AccessibilityActions).is_some() {
@@ -667,6 +719,47 @@ impl<D: DataSource> Presenter<D> {
             || ControlKind::of(node.node_type, node.props) == Some(ControlKind::Button)
             || node.props.link().is_some()
             || (self.host.runner().handlers_of(node.id)).contains(&EventKind::Press)
+    }
+
+    /// A pressable's role and state, by its ARIA role.
+    pub(super) fn access_pressed(&self, node: &NodeRef<'_>) -> (i32, i32) {
+        let aria = node.props.str(PropId::AccessibilityRole);
+        let checked = node.props.str(PropId::AccessibilityChecked);
+        let check = |mixed: bool| {
+            flag::CHECKABLE
+                | match checked {
+                    Some("true") => flag::CHECKED,
+                    Some("mixed") if mixed => flag::MIXED,
+                    _ => 0,
+                }
+        };
+        let pressed = node.props.str(PropId::AccessibilityPressed);
+        let (role, mut flags) = match aria {
+            Some("checkbox" | "menuitemcheckbox") => (role::CHECKBOX, check(true)),
+            Some("switch") => (role::SWITCH, check(false)),
+            Some("radio" | "menuitemradio") => (role::RADIO, check(false)),
+            Some("tab") => (role::TAB, 0),
+            Some("link") => (role::LINK, 0),
+            Some("article" | "group") => (role::GROUP, 0),
+            None | Some("button") if matches!(pressed, Some("true" | "false" | "mixed")) => {
+                let on = match pressed {
+                    Some("true") => flag::CHECKED,
+                    Some("mixed") => flag::MIXED,
+                    _ => 0,
+                };
+                (role::TOGGLE, flag::CHECKABLE | on)
+            }
+            _ if node.props.link().is_some() => (role::LINK, 0),
+            _ => (role::BUTTON, 0),
+        };
+        flags |= flag::CLICK;
+        if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
+            flags |= flag::SELECTED;
+        }
+        if let Some(expanded) = node.props.bool(PropId::AccessibilityExpanded) {
+            flags |= flag::EXPANDABLE | if expanded { flag::EXPANDED } else { 0 };
+        }
+        (role, flags | self.access_menu_flag(node))
     }
 
     /// A node's words: a text's own, an image's label, and for anything
@@ -810,6 +903,155 @@ impl<D: DataSource> Presenter<D> {
         match node.props.str(PropId::Title) {
             Some(title) if words.trim().is_empty() && !title.is_empty() => title.to_string(),
             _ => words,
+        }
+    }
+
+    /// Each `tablist`'s tabs, `list`'s items and description list's terms are
+    /// counted when the author left them unsaid; authored `aria-posinset` and
+    /// `aria-setsize` win over mounted counts and propagate a shared size to
+    /// the container for AccessKit and Android. Each table's size and each
+    /// row's and cell's place follow authored `aria-rowcount` / `aria-rowindex`
+    /// ahead of the kernel's mounted counts (LLP 1166.001 D3).
+    pub(super) fn access_sets(&self, nodes: &mut [Node]) {
+        let kernel = self.host.kernel();
+        let has_authored = |n: &Node| {
+            n.set != (0, 0)
+                || kernel
+                    .node(n.view)
+                    .is_some_and(|kn| access_authored_set(&kn).is_some())
+        };
+        let lists: Vec<(i32, i32)> = (nodes.iter())
+            .filter_map(|n| match n.role {
+                role::TABLIST => Some((n.id, role::TAB)),
+                role::DESCRIPTION_LIST => Some((n.id, role::TERM)),
+                role::LIST => Some((n.id, role::LIST_ITEM)),
+                _ => None,
+            })
+            .collect();
+        for (list, item) in lists {
+            let mut count = 0;
+            let mut any_authored = false;
+            for n in nodes.iter().filter(|n| n.parent == list && n.role == item) {
+                count += 1;
+                any_authored |= has_authored(n);
+            }
+            let shared = if any_authored {
+                uniform_set_size(
+                    nodes
+                        .iter()
+                        .filter(|n| n.parent == list && n.role == item && has_authored(n))
+                        .map(|n| n.set.1),
+                )
+            } else {
+                count
+            };
+            let mut at = 0;
+            for node in nodes.iter_mut() {
+                if node.id == list {
+                    node.set = (0, shared);
+                } else if node.parent == list && node.role == item {
+                    at += 1;
+                    if !has_authored(node) {
+                        node.set = (at, count);
+                    }
+                }
+            }
+        }
+        let containers: Vec<i32> = nodes
+            .iter()
+            .filter(|n| {
+                n.set == (0, 0)
+                    && matches!(
+                        n.role,
+                        role::LIST_BOX | role::SCROLLER | role::GROUP | role::TABLE
+                    )
+            })
+            .map(|n| n.id)
+            .collect();
+        for container in containers {
+            let shared = uniform_set_size(
+                nodes
+                    .iter()
+                    .filter(|n| n.parent == container && n.set != (0, 0))
+                    .map(|n| n.set.1),
+            );
+            if shared != 0 {
+                if let Some(node) = nodes.iter_mut().find(|n| n.id == container) {
+                    node.set = (0, shared);
+                }
+            }
+        }
+        self.access_tables(nodes);
+    }
+
+    /// Each table's size, and each of its rows' and cells' place.
+    fn access_tables(&self, nodes: &mut [Node]) {
+        let kernel = self.host.kernel();
+        let index: BTreeMap<i32, usize> =
+            (nodes.iter().enumerate()).map(|(i, n)| (n.id, i)).collect();
+        for i in 0..nodes.len() {
+            let n = &nodes[i];
+            let grid = match n.role {
+                role::TABLE => kernel.table_size(n.view).map(|(rows, columns)| {
+                    let rows = kernel
+                        .node(n.view)
+                        .and_then(|node| node.props.get(PropId::AccessibilityRowCount)?.as_int())
+                        .map_or(rows as i32, |v| v as i32);
+                    [0, rows, 0, columns as i32]
+                }),
+                role::ROW | role::CELL | role::COLUMN_HEADER | role::ROW_HEADER => {
+                    let mut table = None;
+                    let mut row_view = (n.role == role::ROW).then_some(n.view);
+                    let mut above = index.get(&n.parent).map(|i| &nodes[*i]);
+                    while let Some(a) = above {
+                        if row_view.is_none() && a.role == role::ROW {
+                            row_view = Some(a.view);
+                        }
+                        if a.role == role::TABLE {
+                            table = Some(a);
+                            break;
+                        }
+                        above = index.get(&a.parent).map(|i| &nodes[*i]);
+                    }
+                    if row_view.is_none() {
+                        let mut cur = kernel.node(n.view).and_then(|node| node.parent);
+                        while let Some(id) = cur {
+                            let Some(node) = kernel.node(id) else {
+                                break;
+                            };
+                            match node.props.str(PropId::SemanticTag) {
+                                Some("tr") => {
+                                    row_view = Some(id);
+                                    break;
+                                }
+                                Some("table") => break,
+                                _ => cur = node.parent,
+                            }
+                        }
+                    }
+                    kernel
+                        .table_place(n.view)
+                        .filter(|p| table.is_some_and(|t| t.view == p.table))
+                        .map(|p| {
+                            let authored_row = row_view
+                                .and_then(|v| kernel.node(v))
+                                .and_then(|node| {
+                                    node.props.get(PropId::AccessibilityRowIndex)?.as_int()
+                                })
+                                .map(|v| v as i32);
+                            [
+                                authored_row.unwrap_or(p.row as i32 + 1),
+                                p.rows as i32,
+                                p.column as i32 + 1,
+                                p.columns as i32,
+                            ]
+                        })
+                }
+                _ => None,
+            };
+            if let Some(grid) = grid {
+                nodes[i].grid = grid;
+            }
         }
     }
 }

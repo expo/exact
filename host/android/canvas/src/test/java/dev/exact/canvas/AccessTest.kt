@@ -21,7 +21,7 @@ class AccessTest {
         val set: Pair<Int, Int> = 0 to 0, val grid: List<Int> = listOf(0, 0, 0, 0),
         val actions: List<Pair<Int, String>> = emptyList(),
         val flags: Int = 0, val range: List<Float> = listOf(0f, 0f, 0f),
-        val value: String = "", val hint: String = "", val testId: String = "",
+        val value: String = "", val hint: String = "", val testId: String = "", val roleDescription: String = "",
     )
 
     companion object {
@@ -42,7 +42,7 @@ class AccessTest {
                 w.addAll(n.range.map { java.lang.Float.floatToIntBits(it) })
                 w.addAll(listOf(n.set.first, n.set.second))
                 w.addAll(n.grid)
-                for (s in listOf(n.name, n.value, n.hint, n.testId)) string(s)
+                for (s in listOf(n.name, n.value, n.hint, n.testId, n.roleDescription)) string(s)
                 w.add(n.actions.size)
                 for ((id, name) in n.actions) { w.add(id); string(name) }
             }
@@ -859,6 +859,68 @@ class AccessTest {
         natives.placeFrames()
         assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
         natives.destroyAll()
+    }
+
+    @Test fun ariaMixedMultiselectableAndRoleDescriptionExposeOnAndroid() {
+        val access = told(listOf(
+            Said(1, 0, Access.CHECKBOX, "Select all", flags = Access.CHECKABLE or Access.MIXED),
+            Said(2, 0, Access.LIST_BOX, "Fruits", flags = Access.MULTISELECTABLE),
+            Said(3, 2, Access.OPTION, "Apple", set = 1 to 2),
+            Said(4, 0, Access.GROUP, "Intro", roleDescription = "slide"),
+        ))
+        val cb = access.provider.createAccessibilityNodeInfo(1)!!
+        assertTrue(cb.isCheckable)
+        @Suppress("DEPRECATION") assertFalse(cb.isChecked)
+        assertEquals("partially checked", cb.stateDescription?.toString())
+        val lb = access.provider.createAccessibilityNodeInfo(2)!!
+        assertEquals(AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE, lb.collectionInfo.selectionMode)
+        val sec = access.provider.createAccessibilityNodeInfo(4)!!
+        assertEquals("slide", sec.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString())
+    }
+
+    @Test fun authoredSetPositionsAndWindowedTableNumbersExposeOnAndroid() {
+        val access = told(listOf(
+            Said(1, 0, Access.TABLE, grid = listOf(0, 1000, 0, 2)),
+            Said(2, 1, Access.ROW, grid = listOf(40, 1, 1, 2)),
+            Said(3, 2, Access.ROW_HEADER, "Ember", grid = listOf(40, 2, 1, 1)),
+            Said(4, 2, Access.CELL, "50", grid = listOf(40, 1, 2, 1)),
+            Said(5, 0, Access.TABLE, grid = listOf(0, 0, 0, 2)),
+            Said(6, 0, Access.LIST_BOX, "Fruits", set = 0 to 100),
+            Said(7, 6, Access.OPTION, "Apple", set = 5 to 100, flags = Access.SELECTED),
+            Said(8, 0, Access.LIST_BOX, "Stream", set = 0 to -1),
+            Said(9, 8, Access.OPTION, "Live 3", set = 3 to -1),
+            Said(10, 8, Access.OPTION, "Unknown", set = 0 to -1),
+            Said(11, 0, Access.TABLIST, "Slides", set = 0 to 12),
+            Said(12, 11, Access.TAB, "Slide 4", set = 4 to 12),
+            Said(13, 0, Access.TABLIST, "Unsized", set = 0 to -1),
+            Said(14, 13, Access.TAB, "Tab 7", set = 7 to -1),
+            Said(15, 0, Access.GROUP, "Radios", set = 0 to 5),
+            Said(16, 15, Access.RADIO, "Option 2", set = 2 to 5),
+        ))
+        val info = { id: Int -> access.provider.createAccessibilityNodeInfo(id)!! }
+
+        val table = info(1).collectionInfo!!
+        assertEquals(listOf(1000, 2), listOf(table.rowCount, table.columnCount))
+        val ember = info(3).collectionItemInfo!!
+        assertEquals(listOf(39, 2, 0, 1), listOf(ember.rowIndex, ember.rowSpan, ember.columnIndex, ember.columnSpan))
+        assertTrue(info(3).isHeading)
+        val fifty = info(4).collectionItemInfo!!
+        assertEquals(listOf(39, 1, 1, 1), listOf(fifty.rowIndex, fifty.rowSpan, fifty.columnIndex, fifty.columnSpan))
+        assertEquals(listOf(0, 2), info(5).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+
+        assertEquals(listOf(100, 1), info(6).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+        assertEquals(4, info(7).collectionItemInfo!!.rowIndex)
+        assertEquals(listOf(-1, 1), info(8).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+        assertEquals(2, info(9).collectionItemInfo!!.rowIndex)
+        assertNull(info(10).collectionItemInfo)
+
+        assertEquals(listOf(1, 12), info(11).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+        assertEquals(3, info(12).collectionItemInfo!!.columnIndex)
+        assertEquals(listOf(1, -1), info(13).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+        assertEquals(6, info(14).collectionItemInfo!!.columnIndex)
+
+        assertEquals(listOf(5, 1), info(15).collectionInfo!!.let { listOf(it.rowCount, it.columnCount) })
+        assertEquals(1, info(16).collectionItemInfo!!.rowIndex)
     }
 
     /** exact2's side of an act: each node and act asked, all taken. */

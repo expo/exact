@@ -46,7 +46,7 @@ export async function buildTestArms({ root, pkg, armDir, ios, triple, only, env,
   const arm = (name, sources, frameworks, out = resolve(armDir, `lib${name}.dylib`)) => (runApple('xcrun', ['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
     '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple, '-o', out]), out);
   const named = ios ? 'TEST_RUNNER_' : '';
-  if (!only || ['PackageRegistrationsTests', 'PackageContextTests', 'ModuleAssetTests'].some(c => only.includes(c))) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
+  if (!only || ['PackageRegistrationsTests', 'PackageContextTests', 'ModuleAssetTests', 'TabLifetimeEdgeIOSTests'].some(c => only.includes(c))) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
   env[`${named}EXACT_WIDGET_RELOAD_TEST`] = arm('WidgetReloadTest', [resolve(pkg, 'tests/ExactKitTests/WidgetContainerTests.swift'), '-D', 'EXACT_TEST_WIDGET_RELOAD'], ['Foundation']);
   env[`${named}EXACT_VIDEO_DYLIB`] = arm('ExactVideoArm', ['VideoArm.swift', 'NowPlaying.swift', 'PictureInPicture.swift', 'VideoBackgroundPlayback.swift'].map(f => resolve(root, 'host/apple/videoarm', f)), ['AVKit', 'MediaPlayer']);
   if (!ios) env.EXACT_MIDI_DYLIB = arm('ExactMIDIArm', [resolve(root, 'host/apple/midiarm/MIDIArm.swift'), '-import-objc-header', resolve(root, 'host/apple/midiarm/midi_ring.h')], ['CoreMIDI']); // MIDITests' loopback
@@ -444,6 +444,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/progress-contexts.contract'), '-o', env[`${prefix}_PROGRESS_CONTEXTS_PLAN`] = resolve(dir, 'progress-contexts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-unmounted.contract'), '-o', env[`${prefix}_AGENT_UNMOUNTED_PLAN`] = resolve(dir, 'agent-unmounted.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-layout-swap.contract'), '-o', env[`${prefix}_AGENT_LAYOUT_SWAP_PLAN`] = resolve(dir, 'agent-layout-swap.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/agent-held-motion.contract'), '-o', env[`${prefix}_AGENT_HELD_MOTION_PLAN`] = resolve(dir, 'agent-held-motion.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-password-state.contract'), '-o', env[`${prefix}_AGENT_PASSWORD_STATE_PLAN`] = resolve(dir, 'agent-password-state.plan')]);
   const perspectiveBehind = resolve(root, 'host/apple/tests/fixtures/agent-perspective-behind.contract');
   contract([perspectiveBehind, '-o', env[`${prefix}_AGENT_PERSPECTIVE_BEHIND_PLAN`] = resolve(dir, 'agent-perspective-behind.plan')]);

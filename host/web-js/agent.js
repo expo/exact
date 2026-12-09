@@ -5,7 +5,7 @@ import { fieldText, viewChildren, keyboardInset, preferKeyboardHeight } from "./
 // (CDP). Loaded only under `?agent`; never part of an app's boot bytes.
 import names, { types, sourceTypes } from './names.js';
 import { replacement } from './checkpoint.js';
-import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry } from './rt.js';
+import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry, fire } from './rt.js';
 import * as perf from './perf.js';
 import { resourceKey } from './resource-inspection.js';
 import { deliveryFacts } from './facts.js';
@@ -81,7 +81,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -107,7 +107,7 @@ const masked = (req, reply) => {
   return secrets.size ? hide(reply) : reply;
 };
 const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole'], ['data-alertpart', 'alertPart'], ['aria-controls', 'accessibilityControls'], ['aria-activedescendant', 'accessibilityActiveDescendant'], ['id', 'id'], ['aria-description', 'accessibilityHint'], ['aria-keyshortcuts', 'accessibilityKeyShortcuts'], ['aria-orientation', 'accessibilityOrientation'], ['aria-pressed', 'accessibilityPressed'], ['aria-current', 'accessibilityCurrent'], ['aria-sort', 'accessibilitySort'], ['colspan', 'colSpan', 1], ['rowspan', 'rowSpan', 1], ['scope', 'scope'], ['aria-level', 'accessibilityHeadingLevel', 1], ['aria-posinset', 'accessibilityPosInSet', 1], ['aria-setsize', 'accessibilitySetSize', 1], ['aria-rowcount', 'accessibilityRowCount', 1], ['aria-rowindex', 'accessibilityRowIndex', 1], ['aria-valuenow', 'accessibilityValueNow'], ['aria-valuemin', 'accessibilityValueMin'], ['aria-valuemax', 'accessibilityValueMax'], ['aria-valuetext', 'accessibilityValueText'], ['placeholder', 'placeholder'], ['autocomplete', 'autocomplete'], ['viewportFit', 'viewportFit'], ['interactiveWidget', 'interactiveWidget'], ['data-hatch', 'hatch'], ['data-nativeviewmodulename', 'nativeViewModuleName'], ['data-nativeviewprops', 'nativeViewProps'],
-  ['aria-invalid', 'accessibilityInvalid'],
+  ['aria-invalid', 'accessibilityInvalid'], ['aria-checked', 'accessibilityChecked'], ['aria-roledescription', 'accessibilityRoleDescription'],
   ['data-datatransfertext', 'dataTransferText'], ['data-datatransferurl', 'dataTransferUrl'], ['data-datatransferfiles', 'dataTransferFiles'], ['data-datatransferhtml', 'dataTransferHtml'], ['data-datatransfernames', 'dataTransferNames'],
   ['data-datatransfertype', 'dataTransferType'], ['data-datatransferdata', 'dataTransferData'],
   ['data-dropaccept', 'dropAccept'], ['data-dropreject', 'dropReject'], ['data-springload', 'springload'],
@@ -219,6 +219,8 @@ export function install(exact, { passive = false } = {}) {
     if (el.getAttribute('aria-hidden') === 'true') props.accessibilityElementsHidden = true;
     if (el.getAttribute('aria-modal') === 'true' && !sheet) props.accessibilityModal = true;
     if (el.getAttribute('aria-busy') === 'true') props.accessibilityBusy = true;
+    if (el.getAttribute('aria-multiselectable') === 'true') props.accessibilityMultiselectable = true;
+    if (el.getAttribute('aria-readonly') === 'true') props.accessibilityReadOnly = true;
     if (el.hasAttribute('autofocus') || el.dataset.autofocus === 'true') props.autofocus = true; else if (el.dataset.autofocus === 'false') props.autofocus = false;
     const n = { id: id(el), type: type(el), depth, props };
     if (el.dataset.exactSaid?.split(' ').includes('appearance')) n.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
@@ -559,17 +561,43 @@ export function install(exact, { passive = false } = {}) {
           seek(false);
           return { clock: exact.clock.now };
         }
-        // `clock data`: the app's data lands — a Rust module's activation (a resource `waiting`, rt.js) and every
-        // request in flight, each answer's `then` landed — at the clock as it stands, no timer fired. A test's
-        // first step waits for it (habits, pomodoro, kanban: storage opened after the first step).
+        // A test's first step waits for data at the current clock. Only live answer timers due there can run.
         if (req.data) {
           const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting);
-          for (let round = 0; round < 16; round++) {
-            while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
-            if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+          const due = t => !exact.clock.stopped && t.data && t.due <= exact.clock.now && t.live?.();
+          for (let round = 0; round <= 16; round++) {
+            // A due timer can unblock an answer racing its own fetch.
+            while ((busy() || activating()) && !exact.clock.timers.some(due) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
+            if (performance.now() >= end && (busy() || activating()))
+              return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
             const stopped = exact.advance(exact.clock.now, false, undefined, false);
             seek(false);
             if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
+            if (stopped) continue;
+            // Let microtasks queued by a landed `then` or `change` action finish before selecting due timers.
+            let changed = false;
+            for (let micro = 0; micro < 16 && exact.clock.timers.some(due); micro++) {
+              const epoch = exact.clock.epoch;
+              await new Promise(r => setTimeout(r, 0));
+              if (exact.clock.epoch === epoch) break;
+              const after = exact.advance(exact.clock.now, false, undefined, false);
+              seek(false);
+              if (typeof after === 'string') return { error: `clock: ${after}`, clock: exact.clock.now };
+              if (after) { changed = true; break; }
+            }
+            if (changed) continue;
+            const timers = exact.clock.timers.filter(due).sort((a, b) => a.due - b.due);
+            if (timers.length) {
+              if (round === 16) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+              for (const timer of timers) {
+                if (!due(timer) || !exact.clock.timers.includes(timer)) continue;
+                if (performance.now() >= end) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+                fire(timer.action);
+                // A continuation can cancel another answer's timer before its turn.
+                await new Promise(r => setTimeout(r, 0));
+              }
+              continue;
+            }
             // A `then` that sent asks again; what it sends lands in the next round.
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
             if (!busy() && !activating()) return { clock: exact.clock.now, settled: true };
@@ -618,7 +646,7 @@ export function install(exact, { passive = false } = {}) {
             const gpuPending = await settleGpu(true);
             if (gpuPending.length) return gpuPendingReply(req, gpuPending);
             world = exact.gpu?.clock?.(true) ?? {};
-            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live()).map(t => t.due));
+            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due));
             for (let stops = 0; ; stops++) {
               const before = exact.inflight.n, held = stops < 4096 && performance.now() < end;
               const step = worldStep(to), stopped = exact.advance(step, false, held ? () => exact.inflight.n > before : undefined);
@@ -832,7 +860,7 @@ export function install(exact, { passive = false } = {}) {
         if (why) return finish({ error: `prefer mode: ${why}` });
         const pageApi = exact.page ?? ownPage();
         const checkFoldSize = !Object.keys(req.page ?? {}).some(k => k !== 'display-scale');
-        let prep, foldChanged = false, displayChanged = false, modesChanged = false, tagThrew = false;
+        let prep, foldChanged = false, displayChanged = false, anyInputChanged = false, modesChanged = false, tagThrew = false;
         const apply = (target, restoring = false) => {
           let facts, fold;
           const failed = preferSteps(restoring, [
@@ -855,6 +883,11 @@ export function install(exact, { passive = false } = {}) {
               else if (target.display !== undefined) (exact.displayMode?.prefer ?? preferDisplayMode)(target.display);
             },
             () => {
+              if (restoring && !anyInputChanged) return;
+              if (!restoring && target.anyInput !== undefined) anyInputChanged = true;
+              if (target.anyInput !== undefined) (exact.anyInput?.prefer ?? preferAnyInput)(target.anyInput);
+            },
+            () => {
               if (!target.pins?.length) return;
               if (!restoring) modesChanged = true;
               const bad = exact.modes?.set(target.pins);
@@ -872,7 +905,7 @@ export function install(exact, { passive = false } = {}) {
           prep = preparePrefer(req, () => pageApi.read(), document.documentElement, checkFoldSize);
           const beforeModes = pins.length ? exact.modes?.read() ?? {} : null;
           prep.before.pins = beforeModes ? pins.filter(([a]) => Object.hasOwn(beforeModes, a)).map(([a]) => [a, beforeModes[a]]) : null;
-          return apply({ page: req.page ?? {}, display: prep.display, pins: pins.length ? pins : null });
+          return apply({ page: req.page ?? {}, display: prep.display, anyInput: prep.anyInput, pins: pins.length ? pins : null });
         } catch (e) {
           const back = prep ? apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true) : '';
           return finish({ error: `${e?.message ?? String(e)}${back}`, ...(e?.malformed === true ? { malformed: true } : {}) }, !tagThrew);

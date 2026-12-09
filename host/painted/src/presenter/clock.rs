@@ -82,10 +82,14 @@ impl<D: DataSource> Presenter<D> {
         self.settle_wheel_zooms();
         self.step_glides(now_ms);
         self.step_zooms(now_ms);
+        self.settle_stage_shift(self.host.now());
         if let Some(error) = self.deliver_scroll_ends() {
             self.host.log(error);
         }
         self.dirty |= paint || animating || (display && self.host.canvas_wants_frame());
+        if let Some(error) = self.focus_landed() {
+            self.host.log(error);
+        }
         if !self.dirty
             && self
                 .lowered_svg_hover_due_ms()
@@ -148,7 +152,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.release_overdue();
         // Asked on every turn: a replaced reader ends flights with no tick after.
-        self.focus_landed();
+        if let Some(error) = self.focus_landed() {
+            self.host.log(error);
+        }
         date_error.or(error)
     }
 
@@ -422,20 +428,33 @@ impl<D: DataSource> Presenter<D> {
 
     /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
     pub fn land_then(&mut self) -> (f64, Option<String>) {
+        let (clock, error, _) = self.land_clock(false);
+        (clock, error)
+    }
+
+    pub(crate) fn land_clock(&mut self, data: bool) -> (f64, Option<String>, bool) {
         for _ in 0..=64 {
             let mut needs_apply = false;
+            let mut landing = false;
             let (landed, err) = self.clock_steps(false, |p| {
-                let a = p.host.runner_mut().land_then();
+                let runner = p.host.runner_mut();
+                let a = if data {
+                    runner.land_due(exact_runner::DueMode::Data)
+                } else {
+                    runner.land_then()
+                };
                 needs_apply = a.needs_apply;
+                landing = a.stopped_on_request;
                 (p.host.advanced(a).0, false, needs_apply)
             });
             if err.is_some() || !needs_apply {
-                return (landed, err);
+                return (landed, err, landing);
             }
         }
         (
             self.host.now(),
             Some("clock land exceeded 64 apply yields".into()),
+            false,
         )
     }
 

@@ -42,7 +42,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { resolve } from 'node:path';
 import { grantBeside } from './grant-advice.mjs';
 import { implementationFor, moduleInterfaces } from '../js/bake/src/typescript.mjs';
-import { EXACT_PATHS, androidAuthCallbacks } from './links.mjs';
+import { EXACT_PATHS, androidAuthCallbacks, rawAndroidWebCredentials } from './links.mjs';
 import { mavenRepositoryProblems, normalizeMavenRepositories } from './android-maven.mjs';
 
 /** The broadcasts a package's receiver may name: the boot, the package replaced, the clock and zone, the exact-alarm
@@ -375,7 +375,7 @@ export function androidHostProblems(android, appDir) {
 }
 
 /** Native source comparisons use the app's declarations. The installed names come from Gradle's merge. */
-export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], mavenRepositories = [], ...host } = {}) {
+export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], mavenRepositories = [], webCredentials = [], ...host } = {}) {
   const excludes = [...new Map(backupExclude.filter(e => !(e?.domain === BUILTIN_BACKUP_EXCLUDE.domain && e?.path === BUILTIN_BACKUP_EXCLUDE.path))
     .map(e => [`${e.domain}\0${e.path}`, { domain: e.domain, path: e.path }])).values()]
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
@@ -384,6 +384,7 @@ export function androidHostMetadata({ permissions = [], backupExclude = [], remo
     .map(c => ({ role: c.role, class: c.class }))
     .sort((a, b) => a.role.localeCompare(b.role) || a.class.localeCompare(b.class));
   const repos = normalizeMavenRepositories(mavenRepositories);
+  const credentials = rawAndroidWebCredentials({ host: { android: { webCredentials } } }).map(c => c.host);
   return {
     ...host,
     ...(permissions.length ? { permissions: [...new Set(permissions)].sort() } : {}),
@@ -391,6 +392,7 @@ export function androidHostMetadata({ permissions = [], backupExclude = [], remo
     ...(removeProviders.length ? { removeProviders: [...new Set(removeProviders)].sort() } : {}),
     ...(sortedCallbacks.length ? { callbacks: sortedCallbacks } : {}),
     ...(repos.length ? { mavenRepositories: repos } : {}),
+    ...(credentials.length ? { webCredentials: credentials } : {}),
   };
 }
 
@@ -708,6 +710,34 @@ export function withProtocolHandlers(fragment, manifest, distributed = false) {
   return onMainActivity(fragment, [...schemes].flatMap(viewFilter), metadata);
 }
 
+/** Digital Asset Links `asset_statements` string resource for `host.android.webCredentials`, linking the APK back to
+ * each host's `/.well-known/assetlinks.json` for Google Password Manager credential sharing. */
+export function assetStatementsXml(hosts) {
+  const json = JSON.stringify(hosts.map(({ origin }) => ({ include: `${origin}/.well-known/assetlinks.json` })));
+  // Android's string resource parser treats unescaped quotes and apostrophes as syntax characters.
+  const value = escape(json.replaceAll('\\', '\\\\')).replaceAll('&quot;', '\\"').replaceAll("'", "\\'");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="exact_asset_statements" translatable="false">${value}</string>\n</resources>\n`;
+}
+
+/** Write generated `asset_statements` string resources when `host.android.webCredentials` is declared and return
+ * `-PassetStatementsResDir=…` (or `[]` when absent). */
+export function assetStatementsArgs(manifest, appBuildDir) {
+  const resDir = resolve(appBuildDir, 'asset-statements/res');
+  rmSync(resDir, { recursive: true, force: true });
+  const hosts = rawAndroidWebCredentials(manifest);
+  if (!hosts.length) return [];
+  mkdirSync(resolve(resDir, 'values'), { recursive: true });
+  writeFileSync(resolve(resDir, 'values/exact_asset_statements.xml'), assetStatementsXml(hosts));
+  return [`-PassetStatementsResDir=${resDir}`];
+}
+
+/** Attach `<meta-data android:name="asset_statements" android:resource="@string/exact_asset_statements" />` when
+ * `host.android.webCredentials` declares web credential hosts. */
+export function withAssetStatements(fragment, hosts = []) {
+  if (!hosts.length) return fragment;
+  return withMetaData(fragment, ['        <meta-data android:name="asset_statements" android:resource="@string/exact_asset_statements" />']);
+}
+
 /** The App Links on the app's activity (LLP 1038 D8): for each claimed host (`androidLinkFilters`), an `autoVerify`
  * https filter, which Android opens in the app once the host's `/.well-known/assetlinks.json` names it, the link's path
  * its location. From Android 15 (API 35) `<uri-relative-filter-group android:allow="false">` leaves each excluded
@@ -719,17 +749,21 @@ export function withAppLinks(fragment, filters = []) {
   if (!filters.length) return fragment;
   const group = (allow, data) => [`                <uri-relative-filter-group${allow ? '' : ' android:allow="false"'}>`, `                    <data ${data} />`, '                </uri-relative-filter-group>'];
   const pathData = (p) => p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
-  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], exclude, allow, allowPrefixes = [], allowPaths = [] }) => {
+  // Android's XML resource parser unescapes backslashes before PatternMatcher reads the pattern (Android, "<data>").
+  const patternAttr = (p) => `android:pathAdvancedPattern="${escape(p.replaceAll('\\', '\\\\'))}"`;
+  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], pathAdvancedPatterns = [], exclude, allow, allowPrefixes = [], allowPaths = [], allowAdvancedPatterns = [] }) => {
     const outer = [
       ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
       ...pathPrefixes.map((p) => `                <data android:pathPrefix="${escape(p)}" />`),
       ...paths.map((p) => `                <data android:path="${escape(p)}" />`),
+      ...pathAdvancedPatterns.map((p) => `                <data ${patternAttr(p)} />`),
     ];
     const groups = exclude.length ? [
       ...exclude.flatMap((p) => group(false, pathData(p))),
       ...(allow ? group(true, `android:pathPrefix="${escape(allow)}"`) : []),
       ...allowPrefixes.flatMap((p) => group(true, `android:pathPrefix="${escape(p)}"`)),
       ...allowPaths.flatMap((p) => group(true, `android:path="${escape(p)}"`)),
+      ...allowAdvancedPatterns.flatMap((p) => group(true, patternAttr(p))),
     ] : [];
     return [
       '            <intent-filter android:autoVerify="true">',

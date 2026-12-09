@@ -235,26 +235,26 @@ final class CollectionHost: ListHosting {
     private var rideOwed = Set<UInt32>()
     var riding = Set<UInt32>()
     #endif
-    private var dirty = Set<UInt32>()
-    private(set) var budget = CollectionTurnBudget()
+    var dirty = Set<UInt32>()
+    var budget = CollectionTurnBudget()
     #if DEBUG
     private(set) var flushes = 0, slices = 0
     var geometryReads = 0
     #endif
     /// Lists whose uncovered port a rescue reports first, whatever the
     /// turn has spent (`CollectionTurnBudget.begin(rescue:)`).
-    private var rescuing = Set<UInt32>()
+    var rescuing = Set<UInt32>()
     /// Lists whose relative correction left their rows short of the port.
     /// The rows were realized for the offset the runner planned from, and
     /// the clip moved from where the batch found it, or an authored jump in
     /// the same batch voided the shift. The batch suppressed `changed`'s
     /// rescue, so `flush` rescues each such list until it reports it.
-    private var shiftedUncovered = Set<UInt32>()
+    var shiftedUncovered = Set<UInt32>()
     /// Each turn of the main run loop gets its passes: a continuation
     /// (`schedule`) or a slice is not the only start of a turn.
     private var turnObserver: CFRunLoopObserver?
     private var queued = false
-    private var generation = 0
+    var generation = 0
     private var contactSequence: UInt64 = 0
     private var gestureContact: UInt64?
     private var lastVisited: UInt32 = 0
@@ -431,7 +431,7 @@ final class CollectionHost: ListHosting {
     /// platform paints what those rows show before the frame commits.
     var rescued: (() -> Void)?
     private(set) var fillPending = Set<UInt32>()
-    private var sliceLimits: [UInt32: UInt32] = [:]
+    var sliceLimits: [UInt32: UInt32] = [:]
     /// @ref LLP 1072 §3, §5 — a moving list's slice is built off main. The
     /// session sends it (`onFill`), holds reports behind earlier owner work
     /// (`filling`), and lands that work (`drain`: wait and apply).
@@ -441,12 +441,20 @@ final class CollectionHost: ListHosting {
     /// The slice sent off main, and any retire-only report its landing owes,
     /// each with its limit.
     private var building: (view: UInt32, limit: UInt32)?
-    private var retireOwed: [UInt32: UInt32] = [:]
+    var retireOwed: [UInt32: UInt32] = [:]
+    /// Reports deferred while `exact.owner` finishes another job, cleared once
+    /// its idle wake resumes them (`resumeAfterOwnerIdle`).
+    var waitingForOwner = false
+    var settling = false
+    #if DEBUG
+    package var hasRetireOwed: Bool { !retireOwed.isEmpty }
+    #endif
     private var fillLimits: [UInt32: UInt32] = [:]
     /// Seconds from a slice's send to its landing, per list: the lead a
     /// moving list builds ahead covers it.
     private(set) var fillLatency: [UInt32: Double] = [:]
     private var fillSent: [UInt32: Double] = [:]
+    private var fillStartedRows: [UInt32: UInt64] = [:]
     // Platform hooks remove event monitors/recognizers when the adapter resets.
     var stopTracking: (() -> Void)?
     init(_ presenter: Presenter) { self.presenter = presenter }
@@ -479,7 +487,8 @@ final class CollectionHost: ListHosting {
         pendingSerial.removeAll(); pendingToken.removeAll(); animationSerial.removeAll(); animationMoved.removeAll()
         entries.removeAll(); rowOwner.removeAll(); dirty.removeAll(); interaction = nil; contactEvent = nil
         fillPending.removeAll(); sliceLimits.removeAll(); glimpses.removeAll(); glimpseBudgets.removeAll()
-        building = nil; retireOwed.removeAll(); fillLimits.removeAll(); fillSent.removeAll(); fillLatency.removeAll()
+        building = nil; retireOwed.removeAll(); fillLimits.removeAll(); fillSent.removeAll(); fillStartedRows.removeAll(); fillLatency.removeAll()
+        waitingForOwner = false; settling = false
         budget = CollectionTurnBudget(); rescuing.removeAll(); shiftedUncovered.removeAll()
         refreshPins = false; lastVisited = 0
         resting.removeAll()
@@ -777,7 +786,7 @@ final class CollectionHost: ListHosting {
             view = current.superview
         }
     }
-    private func quiet(_ id: UInt32, facts: CollectionFacts, ignoringDirty: Bool = false, requiringLead: Bool = true) -> Bool {
+    private func quiet(_ id: UInt32, facts: CollectionFacts, ignoringDirty: Bool = false, requiringLead: Bool = true, requiringMeasurements: Bool = true) -> Bool {
         guard let entry = entries[id], let previous = entry.lastFacts, let window = entry.snapshot.window,
               (facts.portMain, facts.portCross, facts.cross, facts.paddingStart, facts.paddingEnd)
                 == (previous.portMain, previous.portCross, previous.cross, previous.paddingStart, previous.paddingEnd),
@@ -789,13 +798,13 @@ final class CollectionHost: ListHosting {
               // A changed reading owes a report: the landing of a smooth correction tells the runner the port is at rest
               entry.lastReading == Reading(scrolling: readerScrolling(id), gesture: entry.gesture, animating: false) else { return false }
         #if os(iOS) || os(tvOS)
-        guard !entry.records.changed, entry.records.unacknowledged.isEmpty, covered(id) == entry.covered else { return false }
+        guard !entry.records.changed, (!requiringMeasurements || entry.records.unacknowledged.isEmpty), covered(id) == entry.covered else { return false }
         let focus = focusFound ?? focusedView()
         focusFound = focus
         #else
         guard isAttached(id) else { return false }
         refreshMacRows(id)
-        guard !entry.rowsChanged, !entry.rowsUnacknowledged, covered(id) == entry.covered else { return false }
+        guard !entry.rowsChanged, (!requiringMeasurements || !entry.rowsUnacknowledged), covered(id) == entry.covered else { return false }
         let focus = focusedView()
         #endif
         guard (owningCollection(focus) == id ? focus : nil) == previous.focus,
@@ -889,6 +898,11 @@ final class CollectionHost: ListHosting {
                     let speed = motion?(view) ?? 0
                     if window.owesReveal(offset: facts.offset, port: facts.portMain, extent: entry.snapshot.extent)
                         || window.owesEdge(offset: facts.offset, port: facts.portMain, velocity: speed) {
+                        if deferIfOwnerBusy() {
+                            dirty.insert(view)
+                            retireOwed[view] = 0
+                            return
+                        }
                         // Entering an edge or revealing a row cannot wait for a
                         // later offset. Land earlier work before gathering facts.
                         drain?()
@@ -916,6 +930,14 @@ final class CollectionHost: ListHosting {
             fillPending.insert(view)
             requestFill?()
         } else {
+            // Non-fill work already on `exact.owner` (a timer commit, reply, or
+            // another session's job) cannot finish sooner for main waiting in
+            // `Owner.sync`: keep scrolling smooth and rescue once the owner is
+            // free. A pure off-main fill slice still drains and rescues (LLP 1072 T7).
+            if deferIfOwnerBusy(forRescue: true) {
+                fillPending.insert(view)
+                return
+            }
             // What shows is owed by estimated heights; two more rows cover
             // a port the estimates overstate (a jump into unmeasured rows).
             let bounded = glimpse?(view)
@@ -958,10 +980,12 @@ final class CollectionHost: ListHosting {
         // from main's fresh facts (LLP 1072 §3.1, §5).
         if filling?() == true { return 0 }
         if !retireOwed.isEmpty {
+            if deferIfOwnerBusy() { return 0 }
             dirty.formUnion(retireOwed.keys)
             flushIfNeeded()
             return 0
         }
+        if glimpse, deferIfOwnerBusy() { return 0 }
         fillPending.remove(view)
         guard let entry = entries[view], batchDepth == 0 else { return 0 }
         let before = entry.rowsAdded, started = ProcessInfo.processInfo.systemUptime
@@ -984,10 +1008,13 @@ final class CollectionHost: ListHosting {
     }
     /// A landed build may leave rows past the retirement bound or an edge
     /// owed. Main reports those from its current offset and pins (LLP 1072 §5).
-    func landed(_ view: UInt32, at now: Double) {
+    /// Returns the rows added since this off-main fill was submitted.
+    @discardableResult
+    func landed(_ view: UInt32, at now: Double) -> Int {
         if let sent = fillSent.removeValue(forKey: view) { fillLatency[view] = now - sent }
-        defer { if !dirty.isEmpty { schedule() } }
-        guard let limit = fillLimits.removeValue(forKey: view), entries[view] != nil else { return }
+        let added = fillStartedRows.removeValue(forKey: view).flatMap { entries[view]?.added(since: $0) } ?? 0
+        defer { if !dirty.isEmpty && !waitingForOwner { schedule() } }
+        guard let limit = fillLimits.removeValue(forKey: view), entries[view] != nil else { return added }
         let facts = geometry(view)
         if let entry = entries[view], let facts {
             // Travel while this build was unpublished named the old
@@ -997,18 +1024,22 @@ final class CollectionHost: ListHosting {
         }
         // Missing lead asks for a build, not a retire-only round trip. The
         // retirement band leaves two ports of hysteresis behind travel.
-        if let facts, quiet(view, facts: facts, ignoringDirty: true, requiringLead: false) {
-            let built = quiet(view, facts: facts, ignoringDirty: true)
+        // During active travel, unacknowledged measurements ride the next off-main
+        // fill or rest flush rather than forcing a synchronous retire-only turn.
+        let needMeasurements = entries[view]?.travelled != true
+        if let facts, quiet(view, facts: facts, ignoringDirty: true, requiringLead: false, requiringMeasurements: needMeasurements) {
+            let built = quiet(view, facts: facts, ignoringDirty: true, requiringMeasurements: needMeasurements)
             dirty.remove(view)
             fillPending.remove(view)
             if !built { fillPending.insert(view); requestFill?() }
-            return
+            return added
         }
         retireOwed[view] = entries[view]?.travelled != true || entries[view]?.snapshot.window == nil ? limit : 0
         // The pump's next frame: the slice's apply and its retirement are
         // two frames' work, not one (LLP 1072 §5).
         fillPending.insert(view)
         requestFill?()
+        return added
     }
     /// Both identities are reported even when no data row is mounted.
     /// The kernel measures the authored flow, before pixel snapping, and
@@ -1032,6 +1063,10 @@ final class CollectionHost: ListHosting {
     /// or moves them, as a turn of the main queue would do between a
     /// reader's frames. Bounded.
     func settle() {
+        if waitingForOwner || filling?() == true { drain?() }
+        waitingForOwner = false
+        let outer = settling; settling = true
+        defer { settling = outer }
         for (id, entry) in entries where entry.travelled { rested(id) }
         for id in resting { sliceLimits[id] = UInt32.max - 1; dirty.insert(id) }
         for _ in 0..<8 {
@@ -1061,7 +1096,7 @@ final class CollectionHost: ListHosting {
             schedule()
         }
         if batchDepth == 0 { flushIfNeeded() }
-        if !dirty.isEmpty { schedule() }
+        if !dirty.isEmpty && !waitingForOwner { schedule() }
     }
     func pointer(_ view: UInt32?) {
         gestureContact = nil
@@ -1091,12 +1126,17 @@ final class CollectionHost: ListHosting {
         // What a shift left uncovered cannot wait for a slice in flight (as `changed`'s rescue)
         if batchDepth == 0, onFeedback != nil, !shiftedUncovered.isEmpty {
             shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
-            if !shiftedUncovered.isEmpty, filling?() == true {
-                drain?()
-                shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+            if !shiftedUncovered.isEmpty {
+                if deferIfOwnerBusy(forRescue: true) { return }
+                if filling?() == true {
+                    drain?()
+                    shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+                }
             }
         }
-        guard batchDepth == 0, onFeedback != nil, !dirty.isEmpty, filling?() != true else { return }
+        let rescue = !rescuing.isDisjoint(with: dirty) || !shiftedUncovered.isDisjoint(with: dirty)
+        guard batchDepth == 0, onFeedback != nil, !dirty.isEmpty, filling?() != true,
+              building != nil || !deferIfOwnerBusy(forRescue: rescue) else { return }
         // A queued measurement turn can precede the rest slice. Leave its
         // forced report to the pump, which supplies the retirement limit.
         if motion != nil {
@@ -1131,7 +1171,7 @@ final class CollectionHost: ListHosting {
         // retry on every main-queue turn until then (LLP 1072 §3.2).
         if filling?() == true { return }
         observeTurns()
-        defer { if !dirty.isEmpty && filling?() != true { schedule() } }
+        defer { if !dirty.isEmpty && filling?() != true && !waitingForOwner { schedule() } }
         // Each list once per flush, at most, without a report (bounded
         // even if a visit re-dirties its list).
         var free = entries.count
@@ -1147,6 +1187,7 @@ final class CollectionHost: ListHosting {
                 shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
             }
             let rescue = !rescuing.isDisjoint(with: dirty) || !shiftedUncovered.isDisjoint(with: dirty)
+            if building == nil, deferIfOwnerBusy(forRescue: rescue) { return }
             guard budget.begin(rescue: rescue) else { return }
             #if os(iOS) || os(tvOS)
             let focus = focusFound ?? focusedView()
@@ -1212,6 +1253,13 @@ final class CollectionHost: ListHosting {
                 // fixed sizes, and a sent report is taken as delivered. The
                 // kernel has no answer while main serves the owner, so the
                 // list stays owed until it does.
+                func deferSync() -> Bool {
+                    guard deferIfOwnerBusy(forRescue: rescue) else { return false }
+                    dirty.insert(id); if let retireLimit { retireOwed[id] = retireLimit }
+                    if atRest { resting.insert(id) }; if building?.view == id { fillPending.insert(id) }
+                    budget.end(reported: false); return true
+                }
+                if entry.snapshot.fixed.count == 2, deferSync() { return }
                 let fixedSizes = fixedMeasurements(id)
                 if entry.snapshot.fixed.count == 2 && fixedSizes.isEmpty {
                     entry.owed = true
@@ -1319,6 +1367,7 @@ final class CollectionHost: ListHosting {
                         budget.end(reported: free < 0)
                         continue
                     }
+                    if (offMain == nil || onFill == nil), deferSync() { return }
                     if retryUncovered { rescueUncovered[id, default: 0] += 1 }
                     entry.lastFacts = facts
                     entry.lastReading = reading
@@ -1335,6 +1384,7 @@ final class CollectionHost: ListHosting {
                     if let offMain, let onFill {
                         fillLimits[id] = offMain.limit
                         fillSent[id] = ProcessInfo.processInfo.systemUptime
+                        fillStartedRows[id] = entry.rowsAdded
                         onFill(id, report.encode(view: id, revision: entry.snapshot.revision, sequence: entry.cursor.sequence,
                             velocity: velocity ?? 0, limit: limit == UInt32.max - 1 ? nil : limit, ancestorMoving: ancestorMoving, createOnly: true, reading: reading))
                         budget.end()

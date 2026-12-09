@@ -29,12 +29,14 @@ mod header_face;
 mod header_rows;
 mod launch;
 pub(crate) mod line_height;
+mod menu_shape;
 mod miswiring;
 mod navigation_back;
 mod nested_header;
 mod owner_env;
 mod parts;
 mod roles;
+mod route_flex;
 mod route_untitled;
 mod routeless_header;
 mod rows;
@@ -229,6 +231,7 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let (mut seen_buttons, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
     let mut owned = BTreeSet::new();
+    let mut seen_route_flex = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
     let mut role_cache = crate::alert_role::RoleCache::default();
     let mut undeclared = Vec::new();
@@ -359,6 +362,14 @@ pub(crate) fn with_text_styles(
                     &mut owned,
                     &mut out,
                 );
+                route_flex::check(
+                    tag,
+                    attrs,
+                    &checked.file.styles,
+                    span,
+                    &mut seen_route_flex,
+                    &mut out,
+                );
             }
             if literal(attrs, "role") == Some("tablist") {
                 tabs::single_tab(visit, &mut out);
@@ -406,6 +417,7 @@ pub(crate) fn with_text_styles(
     border::check(&checked_view, &checked.file.styles, lowered, &mut out);
     width::text_px_width(&checked_view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&checked_view, &mut out);
+    menu_shape::check(&checked_view, selection.targets(), &mut out);
     safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
     out.extend(crate::icons::warnings());
     out.extend(

@@ -41,10 +41,11 @@ extension NodeView {
             if kind == "image", imageSource != nil {
                 loadGeneration += 1; presenter?.session?.rasters?.cancel(id)
                 raster = nil; imageSource = nil; clearSymbol(); image = nil; presenter?.intrinsic(id, nil)
+                if imageLayer != nil { applyImageLayer() }
             }
             if kind == "iframe" || kind == "native" { updateEmbedded() }
             video?.update()
-            if !boxLayerDisplayed || drawsPaint || kind == "image" || firstDraw != nil { setNeedsDisplay() }
+            if !boxLayerDisplayed || drawsPaint || layer.contents != nil || firstDraw != nil { setNeedsDisplay() }
             return
         }
         var popoverTouched = false, fixedHiddenTouched = false, fixedHostTouched = false
@@ -116,7 +117,10 @@ extension NodeView {
         if groupedOwner != nativeList { groupedOwner = nativeList; syncScroll() }
         #endif
         if disabled { pressEpoch &+= 1; cancelPressContact() }
-        if storedProps["inert"] == "true" { cancelPressContactsInSubtree() }
+        if storedProps["inert"] == "true" {
+            cancelPressContactsInSubtree()
+            if inertTouched { presenter?.cancelInertPointers(under: self) }
+        }
         swipeOwner = storedProps["swipeContent"] != nil
         if isParagraph && textGeomTouched { textRasterGeometryChanged() }
         if groupedSepTouched { applyGroupedSeparator() }
@@ -134,6 +138,9 @@ extension NodeView {
             }
         }
         if kbDismissTouched { presenter?.keyboardDismissalCommitted(self) }
+        if presenter?.fieldSelections.isComposing(self) == true, !compositionAllowedByProps {
+            endCompositionForStateChange(incomingValue: value != nil)
+        }
         syncMaterial(always: materialTouched)
         if kind == "textarea" || textArea != nil { applyTextArea(value: value) }
         if let f = field {
@@ -168,7 +175,7 @@ extension NodeView {
             if storedProps["accessibilitySelected"] == "true" || current { t.insert(.selected) } else { t.remove(.selected) }
             accessibilityTraits = t
             setAccessibilityToggle(pressedState)
-            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
+            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
         } else if rangeRole != nil {
             if !heldAccessibilityElement { isAccessibilityElement = true }
             if heldAccessibilityTraits.contains(.image) {
@@ -195,13 +202,14 @@ extension NodeView {
         if kind == "image", storedProps["imageSource"] == nil, imageSource != nil {
             loadGeneration += 1; presenter?.session?.rasters?.cancel(id)
             raster = nil; imageSource = nil; clearSymbol(); image = nil; presenter?.intrinsic(id, nil)
+            if imageLayer != nil { applyImageLayer() }
         }
         if kind == "iframe" || kind == "native" || web != nil { updateEmbedded() }
         video?.update()
         let boxPropTouched = boxExtCleared || listMarkerTouched || groupedSepTouched || materialTouched
             || set["boxExtension"] != nil
             || (kind == "control" && (storedProps["type"] == "progress" || set["type"] != nil || set["value"] != nil || clear.contains("value")))
-        if !boxLayerDisplayed || drawsPaint || kind == "image" || boxPropTouched || hasContentTransition || firstDraw != nil {
+        if !boxLayerDisplayed || drawsPaint || boxPropTouched || hasContentTransition || firstDraw != nil {
             let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
             if !wordsOnly || !canRasterText { setNeedsDisplay() }
         }

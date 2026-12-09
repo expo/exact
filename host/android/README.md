@@ -89,13 +89,15 @@ and the build warns before Gradle starts. Set `JAVA_HOME` to a fixed JDK: 17.0.1
 The warning does not change JVM options or disappear when you set a JIT workaround. After Gradle fails, a matching
 `hs_err_pid*.log` in its working directory is named; check its date, since it may belong to an earlier run.
 
-`--abis x86_64` builds for an Intel emulator; `--abis arm64-v8a,x86_64`
-packages both architectures. The default remains `arm64-v8a`, including release
+`--abis x86_64` builds for an Intel emulator, `--abis armeabi-v7a` builds for
+32-bit ARM phones, and comma-separated lists (for example `--abis arm64-v8a,x86_64`)
+package multiple architectures. The default remains `arm64-v8a`, including release
 builds. Install the selected Rust targets for the pinned toolchain first.
 Each ABI gets its own app library, GPU modules and sound arm, with 16 KB alignment.
 TypeScript apps need a Hermes bundle for each selected ABI. The pinned v6 release
-supplies Android arm64 only. Until an x86_64 bundle is published, set
-`HERMES_LEAN_SYS_DIR_x86_64_linux_android` to a complete x86_64 Android bundle.
+supplies Android arm64 only (Rust-data apps need no Hermes bundle). For other ABIs,
+set `HERMES_LEAN_SYS_DIR_<target>` (for example `HERMES_LEAN_SYS_DIR_x86_64_linux_android`
+or `HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`) to a complete Android bundle.
 The resolver validates its receipt, ICU archives and filters, and bytecode version
 against the pinned host compiler. An arm64 or host bundle cannot substitute for it.
 
@@ -162,8 +164,9 @@ workspace generated under `.exact/shells/` (`scripts/app-shells.mjs`), whose `an
 `exact_js_bake::build_android` for its build script; an app with its own workspace gains the crate from `bun exact.mjs
 update` once its `app.json` names Android. That verb is `build <app> --apk --install`; its
 `test android` and `agent android` drive the APK (`--headless`: the Linux host under `adb shell`), and `verify android`
-runs the tests, reads each visited screen's accessibility tree once (`tree --ax`), and captures the first screen, test
-ends and relaunch light and dark, without `check`, which this host does not observe for yet.
+runs the tests, reads each visited screen's accessibility tree once (`tree --ax`), runs `check` light and dark on the
+first screen, test ends and relaunch, and checks each visited screen at Android's largest text size (`fontScale 2.0`,
+32 dp body) in process without changing device settings.
 
 Release builds link the bake into the Canvas library by default. To reuse a
 compiled host, pass `--split-bake` to one signed production build, for example
@@ -358,7 +361,8 @@ For individual GPU canvas draws in a normally launched development or release ap
 | `prefer` | the handler's: it changes what the app is told (`prefers-color-scheme light` turned Shelf light on a phone in night mode), not the phone's settings |
 | `perf` | the runner's table by plan site. `perf frames health`, `report`, `capture` and `live` read the reader's own frames in the Apple host's formats (above, "Frame timing"); `perf frames track` answers unavailable |
 | `fail fetch`, `pass fetch`, a test's `reload` | work (Shelf's tests use them) |
-| `check` | refused by `agent.mjs` for every Android carrier ("the web and iOS hosts carry it") |
+| `check` | observes the presented boxes, text fit, Material 48 dp targets, overlaps, bars, keyboard, safe area, fold, contrast and cards (`agent android check [light\|dark\|both]`), judged by `scripts/agent-check.mjs` against the device's `screencap` |
+| `verify android` | runs tests, checks each screen light and dark and at largest text size (`fontScale 2.0`, `32 dp`), reads `tree --ax`, reloads each test's end screen on its route and store, and runs the live real-touch scrolling probe (`host/android/feel/`, `ScrollFeel.kt`) on long first-screen lists |
 | Launch options | `--plan` selects a local plan and `--url share:?…` claims a share at launch. A test's `at` and a local route URL are the launching intent's data (`am start -d`), which the reader boots at as a link's location (`ExactActivity.launchUrl`). The reader refuses `--world`. It runs at the phone's size, so it refuses `--size` and skips tests that name a size (`--headless` takes one). `resize`, a drag and a wheel were not tried |
 | `tree --ax` | the reader's own answer ("Accessibility", below): what Android has for the window in front, joined to the views |
 
@@ -1314,7 +1318,7 @@ view lives; under a list's row, a hash of the list's identity, the row's item ke
 
 | Call | Direction | What it says |
 |---|---|---|
-| `Native.access(again)` (`CanvasHost::access`, `Presenter::reader_access`) | exact2 tells, with each stream, only while a service is on | Null while nothing changed. Else the statement's number; the surface whose window the nodes are in (0: the page's); 1 when the tree is told whole; the route that shows and its title; a count of changes, four words each (a node, 0 for the view; what changed: bit 0 its subtree, bit 1 its text, bit 2 its state, bit 3 it scrolled, bit 4 it is a live region that speaks, bit 5 its testId; how far a scroller moved, x and y as float bits); a count of nodes and for each, in reading order: its id, its parent's, its view, its role, its flags, its box in pixels, its range as float bits, its place in its set and the set's size, its table placement, four strings (name, value, description, testId), and its custom actions. `again`: the reader holds nothing and is told the tree whole |
+| `Native.access(again)` (`CanvasHost::access`, `Presenter::reader_access`) | exact2 tells, with each stream, only while a service is on | Null while nothing changed. Else the statement's number; the surface whose window the nodes are in (0: the page's); 1 when the tree is told whole; the route that shows and its title; a count of changes, four words each (a node, 0 for the view; what changed: bit 0 its subtree, bit 1 its text, bit 2 its state, bit 3 it scrolled, bit 4 it is a live region that speaks, bit 5 its testId; how far a scroller moved, x and y as float bits); a count of nodes and for each, in reading order: its id, its parent's, its view, its role, its flags, its box in pixels, its range as float bits, its place in its set and the set's size, its table placement, five strings (name, value, description, testId, roleDescription), and its custom actions. `again`: the reader holds nothing and is told the tree whole |
 | `Native.accessAct(id, action, value)` (`CanvasHost::access_act`, `Presenter::access_act`) | reader asks, on exact2's thread, and waits | A service acts on a node: 1 press (the presenter's own press at the node, the path a driver's `tap` takes), 2 hold (its context menu, as a held finger opens it), 3 scroll a scroller on by what it shows less a line, or step a range up, 4 back or down, 5 set a range to `value`, 6 start the node's drag out of the app (`ACTION_DRAG_START`, LLP 1094.000 D9). Whether anything took it |
 | `Native.accessOff()` (`CanvasHost::access_off`, `Presenter::access_reset`) | reader tells | No service is on any more: exact2 forgets what it told |
 

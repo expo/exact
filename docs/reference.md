@@ -302,8 +302,16 @@ element itself:
 | Linux, Windows | the same node | no video decoder: its state and `poster` carry, with no decoded frames; no flights | out of the tree |
 | Terminal | laid out where it is shown | no video | out of the tree |
 
-Not yet: a page rendered ahead (`render=build` or `request`) leaves the element out and
-builds the page afresh in the browser. On the native hosts a design-token colour inside
+A page the JS build renders ahead (`render=build`, `request` or `cached`) serves the
+element where it is shown and a placeholder where it is written; one shown nowhere is in
+the holder. The browser adopts it in place, keeping focus and a parked `iframe`'s page. A
+press on it made before the runtime starts goes once to where the element is written, as
+a live press would: where that takes a press it starts a page that waits for the reader's
+first press, and where it takes none it starts nothing, even inside a control it is shown
+in. A served page that does not match its plan, one with an element where placement would
+not put it included, is built afresh.
+
+Not yet: on the native hosts a design-token colour inside
 the element resolves in its declaration's modes, not its destination's (`color-scheme`
 and plain inheritance follow the destination). tvOS and watchOS have not been run;
 watchOS has no video. On Android a mover placed in a
@@ -1019,9 +1027,26 @@ while leaving `/` in the browser), use either:
 - **Raw Android `host.android.appLinks`**, the Android counterpart of
   `host.ios.associatedDomains` for hosts outside `handle_links: "preferred"` (for
   example when an external website serves its own `apple-app-site-association`
-  and `assetlinks.json`): an array of `{ "host", "pathPrefixes"?, "paths"? }`
-  with concrete hostnames and origin-relative paths. Refused beside
-  `"not-preferred"` or for any host `handle_links: "preferred"` already claims.
+  and `assetlinks.json`): an array of
+  `{ "host", "pathPrefixes"?, "paths"?, "pathAdvancedPatterns"? }`
+  with concrete hostnames and origin-relative paths. `pathAdvancedPatterns`
+  accepts Android `PATTERN_ADVANCED_GLOB` expressions (API 26+, emitted as
+  `android:pathAdvancedPattern` with XML backslash escaping applied) for routes
+  with dynamic segments such as `/accounts/[^/]+/projects/[^/]+/builds/[^/]+`.
+  Note that Android's `PATTERN_ADVANCED_GLOB` matcher is greedy without
+  backtracking (for example, write `/files/[^/.]+\.pdf` rather than
+  `/files/[^/]+\.pdf`). Refused beside `"not-preferred"` or for any host
+  `handle_links: "preferred"` already claims.
+- **Android `host.android.webCredentials`**, the Android counterpart of
+  `webcredentials:<host>` in `host.ios.associatedDomains` for sharing saved
+  passwords with Google Password Manager: an array of concrete bare hostnames.
+  Exact writes `<meta-data android:name="asset_statements"
+  android:resource="@string/exact_asset_statements" />` referencing each host's
+  `https://<host>/.well-known/assetlinks.json` and emits both the `android_app`
+  and `web` `delegate_permission/common.get_login_creds` statements required by
+  `include`-based `asset_statements` in generated and printed `assetlinks.json`
+  files. Declare `host.android.certificates` so `sha256_cert_fingerprints` is
+  populated and `.well-known/assetlinks.json` is written on `app.origin`.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`
@@ -4221,8 +4246,11 @@ module that yields defines one (`globalThis.scheduler ??= { yield: async () => {
 An answer may wait on a timer of its own (LLP 1027.000 D1, amended
 2026-10-28): `await new Promise(r => setTimeout(r, 180))`, a retry's back-off,
 `fetch(url, {signal: AbortSignal.timeout(5000)})`. A timer is due on the
-app's clock, the agent's under the driver: `clock +180` or `clock settle`
-fires it, and a jump lands each timer's turn before it goes on, so three
+app's clock, the agent's under the driver. `clock data` and the wait before
+an authored test's first step run answer timers already due, including a
+`setTimeout(r, 0)` yield, at the current time. Future answer timers and
+app `after` and `every` timers stay pending. `clock +180` or `clock settle`
+fires the 180 ms timer, and a jump lands each timer's turn before it goes on, so three
 chained sleeps of 100, 200 and 400 ms all run within `clock +700`. It belongs
 to the answer that armed it: arming one outside an answer (module
 initialization, a stream's mapper, an overlay, background work, or after the
@@ -7870,9 +7898,11 @@ cleared again between two probes keeps the earlier token.
 Under the agent both methods use the session pasteboard by default. On
 other targets both reject `NotSupportedError`.
 
-On macOS, iOS and the web, a clipboard item can carry formatted text.
+On macOS, iOS, Android and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
-plain-text fields.
+plain-text fields. Android's clip always carries plain text: without one, the
+item gets the text of the sanitized HTML (blocks on their own lines, cells
+separated by tabs), and `readText()` then answers it where Apple answers `""`.
 
 ```ts
 await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note" })]);
@@ -7881,8 +7911,41 @@ await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note
 Exact keeps text formatting, lists, tables and absolute HTTP, HTTPS and
 mailto links. It strips scripts, event handlers, styles and embedded resources
 before writing. Both the input and sanitized HTML must fit in 1 MiB of UTF-8.
+Android parses HTML with a strict tokenizer: it reads explicit, correctly
+nested end tags and the implied closes of `p`, `li`, `dd` and `dt`, and
+rejects with `NotAllowedError` what a browser would repair (a misnested end
+tag, text directly in a table, a table inside a paragraph, a second `body`,
+text after the body), CDATA, `svg`, `math`, `noscript` and a named character
+reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
-`ClipboardItem.supports("text/html")` as false. A web page whose Trusted
+`ClipboardItem.supports("text/html")` as false, and that bake reports
+`supports("image/png")` as false on every host.
+
+Android does not write `image/png` or data given as a promise yet
+(expo/exact#1588). A `write` that names `image/png` rejects with
+`NotAllowedError` ("Type image/png not supported on write."), also when its
+data is a promise, and one that gives a promise for text rejects with
+`NotSupportedError`. Both reject when `write` is called, before it takes its
+place, so an earlier write still waiting is not superseded, and nothing is
+awaited. Types are checked across the whole call first, then promises, then
+sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
+`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
+The synchronous form answers only inside a data answer, on a native host that
+installs a synchronous call (Android, and Apple with an app module); elsewhere
+it throws. A build for one target answers the question when it is built.
+A development build that serves several hosts asks `writeSupportSync()` when
+`write` is called. In a browser, or where the host installs no synchronous
+call (Windows, Linux: the call fails with "NotSupportedError: no app native
+module is installed for native.call"), it refuses nothing. Where it cannot
+ask for any other reason (outside an answer, in background work) or the
+answer is an error, it refuses what Android refuses: promised data and
+`image/png`. On Windows a build for Windows refuses `text/html` by type,
+before its size is checked; a development build serving several hosts lets
+the binding check the size first, and the Windows host then refuses the type. In
+a build for tvOS or Linux, where the package writes nothing, the binding
+checks no types or promises: a `write` within the size bounds rejects
+`NotSupportedError`, as before, and one over them still rejects `DataError`
+before it is sent. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
 to write HTML. Rust struct literals can omit unused clipboard item fields
 with `..Default::default()`.
@@ -7899,6 +7962,12 @@ await write([new ClipboardItem({ "text/plain": note })], {
 `localOnly` keeps the copy on the device. `expirationDate` is an absolute
 time in milliseconds since the Unix epoch. UIKit removes the item at expiry.
 macOS, Windows and the web ignore both words.
+
+Android holds one clipboard item's strings (its label, which is the app's
+name, the plain text and the HTML) to 256 KiB, each counted as
+the larger of its UTF-8 bytes and two bytes for each UTF-16 unit, since Binder
+carries the clip in one transaction; past it the write rejects with
+`DataError`. A write needs no focus: an app in the background may write.
 
 Data code writes images with [`@exact/clipboard`](contract-grammar.md#clipboard).
 Windows accepts an `app:/` PNG file, up to 64 MiB and 64,000,000 pixels;
@@ -8350,11 +8419,32 @@ UIKit's, and their `delegate` slot is Exact's, as More's is (LLP 1075.003
 passes each call on to it after its own handling (a tab's `shouldSelect` and a
 transition's animator ask it first), and sends it straight the calls Exact does
 not implement, such as an interaction controller or the supported orientations.
-Exact keeps it until another or nil is given, or the container goes. A
-`controller.delegate` written directly takes the slot from Exact, which then
-hears none of the container's calls, and a development build journals it. An
-app that needs the tab container's slot itself owns the container
-(`tabContainer`).
+Exact keeps the delegate until another or nil is given, or the container goes.
+While Exact swaps internal placeholder tabs, the app's tab delegate receives no
+`shouldSelect`, `didSelect`, `willBeginCustomizing`, `didEndCustomizing`,
+`shouldSelectTab`, `didSelectTab`, `displayOrderDidChangeFor`, or
+`visibilityDidChangeFor` callbacks. When a navigation stack ends, Exact empties
+its routes before invoking the `navigation` end callback.
+
+A `controller.delegate` written directly takes the slot from Exact, which then
+hears none of the container's calls, and a development build journals it. An app
+that needs the tab container's slot itself owns the container (`tabContainer`).
+
+In `tabContainer(_:)`, always adopt the controllers delivered in
+`ExactTabContents` rather than caching controllers from `tabs(_:)`. If app code
+still retains one of Exact's iOS 18+ `UITab` instances at handoff, or leaves a
+stack pinned inside its own `UITab` when returning `nil`, Exact supplies a fresh
+controller carrying the same live routes so UIKit never shares a controller
+across two `UITab`s.
+
+Modules that do not override `tabContainer(_:)` skip the cold-launch handoff
+entirely. On iOS 18+ `UITab`-backed cold launches, a module that overrides
+`tabContainer(_:)` and returns `nil` undergoes one detach and restore cycle that
+moves the selected stack out of and back into the window; legacy
+`viewControllers` cold launches offer stacks in place unless the callback
+detaches them. Do not mutate an offered `tabBarItem` inside `tabContainer(_:)`
+immediately after discarding a temporary `UITabBar` that held it; wait until
+`tabContainer(_:)` returns or bind the item to a live bar first.
 
 An `iframe` marked `hatch="word"` hands `element.platform` its `WKWebView` on
 macOS and iOS, or the `PDFView` of a local PDF it shows, after the arm set its

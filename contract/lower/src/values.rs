@@ -182,6 +182,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadAnimationRange { .. } => "expected normal, or one or two distinct ends, each normal, a length or percentage, or a range name (cover, contain, entry, exit, entry-crossing, exit-crossing) with an optional length or percentage (`0px 300px`, `entry 20% cover 50%`)".into(),
         StyleValueError::BadPositionTryFallbacks { .. } => "expected none, or comma-separated attempts, each one to three of flip-block, flip-inline and flip-start, applied in order; flip-x, flip-y and named rules are not implemented".into(),
         StyleValueError::BadAnchorInset { .. } => "anchor() must be written directly as a literal inset on the element".into(),
+        StyleValueError::PlatformColorMix { .. } => exact_kernel::style::color_mix::PLATFORM_OPERAND.into(),
         StyleValueError::BadTimelineScope { .. } => "expected none, all, or `--name`s separated by commas".into(),
         StyleValueError::BadSafeAreaProperties { .. } => "expected `--name: <length>` declarations: a length in px, rem, a percentage, a viewport unit, env(), var(), or calc(), min(), max() or clamp() of these, a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) not yet; a name is `--` and an identifier that does not start `--exact-`".into(),
         StyleValueError::BadTimelineName { .. } => "expected none or one `--name`".into(),
@@ -977,13 +978,11 @@ fn computed_string_arm<'a>(
     )
 }
 
-/// HTML's enumerated attributes whose IDL attributes are bools, as the words
-/// a bool is written: `spellcheck`'s `true`/`false`, `autocorrect`'s
-/// `on`/`off`.
 /// An ARIA state whose value is a word: the words it takes. When the first
 /// two are `true` and `false` it also takes a bool, written as one of them.
 pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
     Some(match prop {
+        PropId::AccessibilityChecked => ("aria-checked", &["true", "false", "mixed"]),
         PropId::AccessibilityPressed => ("aria-pressed", &["true", "false", "mixed"]),
         PropId::AccessibilityInvalid => ("aria-invalid", &["true", "false", "grammar", "spelling"]),
         PropId::AccessibilityHasPopup => (

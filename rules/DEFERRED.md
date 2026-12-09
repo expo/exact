@@ -169,8 +169,8 @@ keyboard fact or Tab stop is admitted.
 `compositionend=`, each handing its action the field's full value when an
 input method's session opens and when it ends (by commit or cancellation),
 with `compositionend` delivered after any `input` that commit causes. The web
-JS, web wasm, Linux, Windows and Android targets deliver both; macOS, iOS,
-tvOS, the terminal and watchOS refuse them by name pending their slices. The
+JS, web wasm, macOS, iOS, tvOS, Linux, Windows and Android targets deliver
+both; the terminal and watchOS refuse them by name. The
 admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 
@@ -189,14 +189,17 @@ not the root's).
 `aria-rowcount` (from 0 through 2147483647) goes on a `table` or a literal
 `role` of `table`, `grid` or `treegrid`, and `aria-rowindex` (from 1 through
 2147483647) on a `tr` or a literal `role="row"`. A computed value outside its
-range is unset and journaled. The web targets write all four; native builds, the
-terminal and watchOS refuse them by name, and an installed native app refuses a
-development loop's plan that writes one. Reporting them natively for set items
-and a real `table` is owed, not ruled out; a row number on a grid built from
-boxes stays web only, since a native host presents only a real `table` as a
-table. `aria-owns` and `aria-autocomplete` (2026-12-03), and the column numbers
-and index texts (`aria-colcount`, `aria-colindex`, `aria-colindextext`,
-`aria-rowindextext`; LLP 1166.001 D3), stay out, each refused with its reason.
+range is unset and journaled. The web targets write all four; Linux, Windows
+and Android report authored `aria-posinset` and `aria-setsize` (AppKit and
+UIKit expose no public counterpart on Apple hosts), and all six graphical
+native hosts report authored `aria-rowcount` on a real `table` and
+`aria-rowindex` on a real `tr`. A row number on a grid built from boxes stays
+web only and is refused by name on native builds and at native boot, since a
+native host presents only a real `table` as a table; terminal, watchOS and snapshot builds refuse all four
+by name. `aria-owns` and `aria-autocomplete`
+(2026-12-03), and the column numbers and index texts (`aria-colcount`,
+`aria-colindex`, `aria-colindextext`, `aria-rowindextext`; LLP 1166.001 D3),
+stay out, each refused with its reason.
 
 **Expanded (Charlie, 2026-12-05, #2782):** `focus(id, preventScroll=bool)`
 admits HTML's `FocusOptions.preventScroll` as a literal or computed boolean on
@@ -2279,10 +2282,11 @@ reading. Nothing that isn't HTML is added by it.
   (LLP 1133.006 D6 and the Android entry in D7).
   **Android image reads and writes (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).**
   Pocket Lab’s Paste image reads an `image/*` content URI as a sanitized temporary PNG under D2 and D6’s bounds.
-  Android writes of plain text, HTML with a plain alternative and PNG through the host’s file provider are
-  admitted and await implementation. A text write over the Binder bound is refused.
+  Android writes of plain text and HTML with a plain alternative are built (expo/exact#1588 part 1): a 256 KiB
+  bound over the item’s strings and a strict HTML tokenizer. PNG through the host’s file provider (part 3) and
+  data given as a promise (part 2) are admitted and wait; until then a write naming either is refused at the call.
   **Formatted clipboard writes (Charlie, 2026-11-24, "recs ok").** Pocket Lab
-  can write sanitized `text/html` on macOS, iOS and the web (LLP 1133.006 D1).
+  can write sanitized `text/html` on macOS, iOS, Android and the web (LLP 1133.006 D1).
   **Device-local and expiring copies (Charlie, 2026-11-24, "recs ok").**
   Pocket Lab can pass `apple.localOnly` and `apple.expirationDate` to an iOS
   write (LLP 1133.006 D4). Still out: `apple.currentHostOnly`,
@@ -2478,15 +2482,17 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   **Amended (Charlie, 2026-11-24, "recs ok"):** A cancelled contact fires
   `pointercancel` in place of `pointerup`, before `panrelease(0, 0)`.
   It bubbles along the held path. Unblocks restoring a cancelled drag while committing a drop at rest.
-  **Amended (Charlie, 2026-12-05, waived; #2778):** On the web, a node removed
-  while it holds a pointer hears nothing more and nothing takes its place, and
-  a node still mounted hears the contact's real end: losing pointer capture
-  ends a contact only when a `pan` took it, as before. A `pointerdown` that
-  reuses a held `pointerId` first cancels that stale contact, and the JS
-  target's `on()` runs a pointer handler only for a node still in the tree
-  after the work due at the event's arrival. Unblocks drags that re-render
-  under a mounted ancestor or reorder a keyed `for` row. Take: none offered;
-  waived by Charlie. Still out: painted hosts (landing R2), following a
+  **Amended (Charlie, 2026-12-05, waived; #2778):** Across web, Apple (macOS,
+  iOS) and painted hosts (Linux, Windows, Android), a node removed while it
+  holds a pointer hears nothing more and nothing takes its place, and a mounted
+  ancestor holding the pointer hears the contact's real end: losing pointer
+  capture on the web or retiring the pressed descendant on Apple and painted
+  hosts ends a contact only when a native gesture (such as `pan`) took it, as
+  before. On the web, a `pointerdown` that reuses a held `pointerId` first
+  cancels that stale contact, and the JS target's `on()` runs a pointer handler
+  only for a node still in the tree after the work due at the event's arrival.
+  Unblocks drags that re-render under a mounted ancestor or reorder a keyed
+  `for` row. Take: none offered; waived by Charlie. Still out: following a
   detached target's events, and mouse drags past the window edge.
   **Built (2026-10-04, LLP 1056 §8.6; the widening confirmed by Charlie the
   same day):** stage 3's pointer coordinates, which Canvas 2D's acceptance

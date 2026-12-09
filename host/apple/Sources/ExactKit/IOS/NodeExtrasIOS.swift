@@ -127,6 +127,10 @@ final class NodePaintExtras {
     var hasSvgScene = false
     /// An SVG scene kept across row recycling (`NodePool`) so identical icons skip layer rebuilds.
     var parkedSvgScene: AnyObject?
+    /// Last applied tint colour and adjustment mode for nodes naming `@tint`,
+    /// so UIKit push/pop reparenting with an unchanged tint skips `invalidateText` + `applyStyle`.
+    var lastTintColor: UIColor?
+    var lastTintMode: UIView.TintAdjustmentMode = .automatic
 }
 
 final class NodeExtras {
@@ -165,6 +169,11 @@ final class NodeExtras {
     /// Where a swipe's first finger landed, in the window (its shouldBegin's edge rule).
     var swipeDownX: CGFloat?
     var swipeHold: SwipeHold?
+    weak var swipeHandoffTarget: NodeView?
+    var swipeHandoffX: Double = 0
+    weak var panSwipeTarget: NodeView?
+    var panSwipeHold: SwipeHold?
+    var panSwipeArmed: Bool = false
     /// Its `swipe`'s recognizer (`DiscreteSwipeIOS.swift`).
     var discreteSwipe: UISwipeGestureRecognizer?
     #if os(iOS)
@@ -484,6 +493,11 @@ extension NodeView {
     var swipeDownX: CGFloat? { get { extras?.swipeDownX } set { if newValue != nil || extras != nil { more.swipeDownX = newValue } } }
     var swipeArmed: Bool { get { extras?.swipeArmed ?? false } set { if newValue || extras != nil { more.swipeArmed = newValue } } }
     var swipeHold: SwipeHold? { get { extras?.swipeHold } set { if newValue != nil || extras != nil { more.swipeHold = newValue } } }
+    var swipeHandoffTarget: NodeView? { get { extras?.swipeHandoffTarget } set { if newValue != nil || extras != nil { more.swipeHandoffTarget = newValue } } }
+    var swipeHandoffX: Double { get { extras?.swipeHandoffX ?? 0 } set { if newValue != 0 || extras != nil { more.swipeHandoffX = newValue } } }
+    var panSwipeTarget: NodeView? { get { extras?.panSwipeTarget } set { if newValue != nil || extras != nil { more.panSwipeTarget = newValue } } }
+    var panSwipeHold: SwipeHold? { get { extras?.panSwipeHold } set { if newValue != nil || extras != nil { more.panSwipeHold = newValue } } }
+    var panSwipeArmed: Bool { get { extras?.panSwipeArmed ?? false } set { if newValue || extras != nil { more.panSwipeArmed = newValue } } }
     var discreteSwipe: UISwipeGestureRecognizer? { get { extras?.discreteSwipe } set { if newValue != nil || extras != nil { more.discreteSwipe = newValue } } }
     package var heightRecognizer: UIPanGestureRecognizer? { get { extras?.heightRecognizer } set { if newValue != nil || extras != nil { more.heightRecognizer = newValue } } }
     package var heightHold: DragInput? { get { extras?.heightHold } set { if newValue != nil || extras != nil { more.heightHold = newValue } } }
@@ -1001,6 +1015,14 @@ extension UIScrollView {
     /// motion is newer than a position Exact carries (`retainScrollPosition`), which gives way to it.
     package var scrollsItself: Bool {
         if isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
+        return false
+    }
+
+    /// Scroll or zoom motion excluding passive touch tracking (`isTracking`): a finger resting on a
+    /// scroller is not motion (LLP 1068 §5.1).
+    package var isScrollingMotion: Bool {
+        if isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
         if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
         return false
     }

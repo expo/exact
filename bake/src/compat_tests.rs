@@ -594,6 +594,65 @@ fn link_claims_move_the_binaries_that_bake_them() {
         raw_a.1, raw_edited.1,
         "host.android.appLinks moves Android compat"
     );
+    let pat_a = raw(serde_json::json!([
+        {"host": "example.com", "pathAdvancedPatterns": ["/a/[^/]+/b", "/a/[^/]+/c"]}
+    ]));
+    let pat_reordered = raw(serde_json::json!([
+        {"host": "EXAMPLE.com", "pathAdvancedPatterns": ["/a/[^/]+/c", "/a/[^/]+/b"]}
+    ]));
+    let pat_edited = raw(serde_json::json!([
+        {"host": "example.com", "pathAdvancedPatterns": ["/a/[^/]+/b", "/a/[^/]+/d"]}
+    ]));
+    assert_eq!(
+        pat_a, pat_reordered,
+        "pathAdvancedPatterns order does not churn compat"
+    );
+    assert_eq!(
+        pat_a.0, pat_edited.0,
+        "pathAdvancedPatterns does not move Apple compat"
+    );
+    assert_ne!(
+        pat_a.1, pat_edited.1,
+        "pathAdvancedPatterns moves Android compat"
+    );
+    let raw_empty_patterns = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/b/"], "pathAdvancedPatterns": []},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    assert_eq!(
+        raw_a, raw_empty_patterns,
+        "empty pathAdvancedPatterns hashes identically to omitted"
+    );
+    let cred = |hosts: serde_json::Value| {
+        let mut json = base_manifest.clone();
+        json["host"]["android"]["webCredentials"] = hosts;
+        std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let m = Manifest::read(&dir).unwrap();
+        let of = |p, t| {
+            compatibility_with_trust(&dir, p, t, &m, Some(""), "development")
+                .unwrap()
+                .id
+        };
+        (
+            of("ios", "aarch64-apple-ios"),
+            of("linux", "aarch64-linux-android"),
+        )
+    };
+    let cred_a = cred(serde_json::json!(["expo.dev", "BÜCHER.example"]));
+    let cred_reordered = cred(serde_json::json!(["xn--bcher-kva.example", "EXPO.dev"]));
+    let cred_edited = cred(serde_json::json!(["expo.dev"]));
+    assert_eq!(
+        cred_a, cred_reordered,
+        "webCredentials order, case, and IDN punycode do not churn compat"
+    );
+    assert_eq!(
+        cred_a.0, cred_edited.0,
+        "webCredentials does not move Apple compat"
+    );
+    assert_ne!(
+        cred_a.1, cred_edited.1,
+        "webCredentials moves Android compat"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

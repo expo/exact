@@ -1049,6 +1049,9 @@ pub(crate) fn props_of_with_protocol(
             PropId::Commandfor => "commandfor",
             PropId::Command => "command",
             PropId::AccessibilityChecked => "aria-checked",
+            PropId::AccessibilityMultiselectable => "aria-multiselectable",
+            PropId::AccessibilityReadOnly => "aria-readonly",
+            PropId::AccessibilityRoleDescription => "aria-roledescription",
             PropId::AccessibilitySelected => "aria-selected",
             PropId::AccessibilityExpanded => "aria-expanded",
             PropId::AccessibilityPressed => "aria-pressed",
@@ -1325,6 +1328,11 @@ pub(crate) fn props_of_with_protocol(
     }
     if node.style.position_type == exact_kernel::PositionType::Fixed {
         out.insert("data-exact-fixed".into(), String::new());
+    }
+    if node.style.display == exact_kernel::Display::None
+        && semantic::browser_row(node) != Some(StyleId::Display)
+    {
+        out.insert("data-exact-hidden".into(), String::new());
     }
     // A `<button>` submits a form unless it says otherwise; a `button` never does.
     if element(node) == "button" {

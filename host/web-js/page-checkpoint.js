@@ -3,13 +3,41 @@
 // only such a page carries any of them.
 import { checkpointFaults } from '../web/faults.js';
 import { authoredHref, clickFromInput } from './navigation.js';
-import { documents, REPLAY_SITE } from './mount.js';
+import { documents, REPLAY_SITE, Portals } from './mount.js';
 import { focusable, markOffered } from './focus.js';
 import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
 import { clock, agentMode } from './clock.js';
 
-documents({ read, early, hear, keep });
+documents({ read, early, hear, keep, resetHead });
+
+/** When an abandoned or fresh boot mounts no `head`, clear tags a server-only `head` left behind. */
+function resetHead() {
+  const head = typeof document === 'object' && document.head;
+  if (!head) return;
+  const own = [...head.querySelectorAll('[data-exact-head]')];
+  if (own.length) {
+    const name = head.querySelector('meta[property="og:site_name"]')?.content;
+    if (name && document.title !== name) document.title = name;
+    const canonical = head.querySelector('link[rel="canonical"][data-exact-head]')?.getAttribute('href');
+    for (const e of own) {
+      const k = e.getAttribute('name') ?? e.getAttribute('property') ?? e.getAttribute('rel');
+      if (k === 'og:title' || k === 'twitter:title') { if (name && e.content !== name) e.content = name; }
+      else if (k === 'twitter:card') { if (e.content !== 'summary') e.content = 'summary'; }
+      else if (k === 'og:url' && canonical && e.content === canonical) e.remove();
+      else if (k !== 'og:type' && k !== 'og:site_name' && k !== 'og:url') e.remove();
+    }
+  }
+  const theme = head.querySelector('meta[name="theme-color"][data-exact-theme="head"]');
+  if (theme) {
+    theme.remove();
+    for (const e of head.querySelectorAll('meta[name="theme-color"][data-exact-media]')) {
+      const media = e.getAttribute('data-exact-media');
+      e.removeAttribute('data-exact-media');
+      if (media) e.setAttribute('media', media); else e.removeAttribute('media');
+    }
+  }
+}
 
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
  * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not
@@ -136,10 +164,13 @@ const value_ = v => {
 // control conveys a press. A copied record, a retargeted click or a boolean carries none.
 const eventTarget = Object.getOwnPropertyDescriptor(Event.prototype, 'target').get;
 const consumedPresses = new WeakSet();
+// The element the capture script queued a press at `hit` for: the nearest of its shown ancestors that takes a press,
+// or on a page with `portal` a moved element, whose press is its declaration's (portal.js `captured`, LLP 1013.002 D7).
+const pressAt = hit => (Portals ? Portals.captured(hit) : hit?.closest('[data-exact-on~="press"]'));
 function capturedPress({ type, event, target }) {
   if (type !== 'click' || !event?.isTrusted || consumedPresses.has(event)) return false;
   try {
-    if (eventTarget.call(event)?.closest('[data-exact-on~="press"]') !== target) return false;
+    if (pressAt(eventTarget.call(event)) !== target) return false;
     if (event.type !== 'click' && !(event.type === 'keydown' && (event.key === 'Enter' || event.key === ' '))) return false;
     consumedPresses.add(event);
     return true;
@@ -147,7 +178,7 @@ function capturedPress({ type, event, target }) {
 }
 function replayClick(t, to) {
   const sample = t.sample ?? (t.type === 'click' && t.event?.type === 'click' ? t.event : undefined);
-  clickFromInput(to, capturedPress(t), sample);
+  clickFromInput(Portals ? Portals.replaysAt(to) : to, capturedPress(t), sample);
 }
 
 // Written false by build.mjs where the plan lacks a page module, any autofocus binding, or any focus/focusin handler

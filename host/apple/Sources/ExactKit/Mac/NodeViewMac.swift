@@ -127,7 +127,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             if wasHidden && !hidden {
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            } else if hidden && !wasHidden { presenter?.session?.rasters?.leftScreen() }
+            } else if hidden && !wasHidden {
+                if pressed { pressed = false }
+                presenter?.session?.rasters?.leftScreen()
+            }
             if shadowStand != nil { followShadowStand() }
             if backdropStand != nil { followBackdropStand() }
         }
@@ -183,7 +186,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// raster, symbol, surface).
     var layerPaintCache: Bool?
     /// What the host last wrote to AppKit accessibility (props and form state).
-    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
+    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var roleDescription: String?; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
     var hadFormActionRefs = false
     var lastAccessibilityWrite = AccessibilityWrite()
     var boxGradient: CAGradientLayer?
@@ -608,6 +611,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// The view is gone: no load in flight may report for it.
     func forget() {
+        presenter?.fieldSelections.retireComposition(self)
         if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
         springLoadingHighlight = .none
         if let sv = scroll { detachScroll(sv) }
@@ -870,12 +874,17 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let value = fieldValueWrite(set: set, clear: clear)
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
         if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
+        if disabled && pressed { pressed = false }
+        if set["inert"] == "true" { presenter?.becameInert(self) }
         if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
         if isParagraph, hasInlineLinkCursorRects, ["textOffset", "textLeft", "textWidth"].contains(where: { set[$0] != nil || clear.contains($0) }) { presenter?.noteCursorRects(self) }
         if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
         if set["groupedSeparator"] != nil || clear.contains("groupedSeparator") { applyGroupedSeparator() }
         if set["symbolEffectValue"] != nil || clear.contains("symbolEffectValue") || set["symbolColorWritten"] != nil || clear.contains("symbolColorWritten")
             || set["symbolFillRule"] != nil || clear.contains("symbolFillRule") { updateSymbol() }
+        if presenter?.fieldSelections.isComposing(self) == true, !compositionAllowedByProps {
+            endCompositionForStateChange(incomingValue: value != nil)
+        }
         applyTextArea(value: value)
         remakeFieldIfNeeded()
         if let f = field {
@@ -948,6 +957,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         return layerBoxEligible && !Capture.capturing && !drawsPaint
     }
     package override func updateLayer() {
+        #if EXACT_AGENT
+        // A read's write asked for this display, and nothing was pending (`CALayer.showsHeldMotion`).
+        guard layer?.showsHeldMotion != true else { return }
+        #endif
         // AppKit has rewritten the layer's geometry by now: the authored
         // transform goes back on (as after `layout()`).
         applyTransform()
@@ -1209,6 +1222,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         coverDidMoveToSuperview()
         overflowClipGeometryChanged()
         if superview == nil {
+            if pressed { pressed = false }
             boxFilter?.remove()
             if mountParent != nil { mountParent = nil; NodeView.mountEpoch &+= 1 }
         } else if boxFilter != nil { renderFilter() }

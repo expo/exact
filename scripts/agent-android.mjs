@@ -39,9 +39,9 @@ import { androidImplementations } from '../js/bake/src/typescript.mjs';
 import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs';
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
-import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
+import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withAssetStatements, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
-import { androidLinkFilters, androidLinkNotes } from './links.mjs';
+import { androidLinkFilters, androidLinkNotes, rawAndroidWebCredentials } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
 import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
@@ -742,16 +742,24 @@ async function relay([serial, id, vars, encodedLease]) {
   finally { cleanup(); }
 }
 
-/** The SHA-256 of what an ELF64 file loads: its PT_LOAD segments' bytes, past the ELF header. AGP strips a
+/** ELF32 (`armeabi-v7a`) or ELF64 program-header layout, selected by `EI_CLASS`. */
+function elfLayout(elf) {
+  if (elf[4] === 1) return { header: 52, headers: elf.readUInt32LE(0x1C), size: elf.readUInt16LE(0x2A), count: elf.readUInt16LE(0x2C),
+    offset: at => elf.readUInt32LE(at + 0x04), filesz: at => elf.readUInt32LE(at + 0x10), align: at => elf.readUInt32LE(at + 0x1C) };
+  return { header: 64, headers: Number(elf.readBigUInt64LE(0x20)), size: elf.readUInt16LE(0x36), count: elf.readUInt16LE(0x38),
+    offset: at => Number(elf.readBigUInt64LE(at + 0x08)), filesz: at => Number(elf.readBigUInt64LE(at + 0x20)), align: at => Number(elf.readBigUInt64LE(at + 0x30)) };
+}
+
+/** The SHA-256 of what an ELF file loads: its PT_LOAD segments' bytes, past the ELF header. AGP strips a
  * packaged library's debug symbols, which rewrites the header and nothing a segment holds, so this is the same
  * for the library a build staged and the one its APK holds, and differs for another build's (LLP 1159.002 D2). */
 export function loadedImage(elf) {
-  const headers = Number(elf.readBigUInt64LE(0x20)), size = elf.readUInt16LE(0x36), hash = createHash('sha256');
-  for (let i = 0, count = elf.readUInt16LE(0x38); i < count; i++) {
-    const at = headers + i * size;
+  const e = elfLayout(elf), hash = createHash('sha256');
+  for (let i = 0; i < e.count; i++) {
+    const at = e.headers + i * e.size;
     if (elf.readUInt32LE(at) !== 1) continue;
-    const offset = Number(elf.readBigUInt64LE(at + 0x08));
-    hash.update(elf.subarray(Math.max(offset, 64), offset + Number(elf.readBigUInt64LE(at + 0x20))));
+    const offset = e.offset(at);
+    hash.update(elf.subarray(Math.max(offset, e.header), offset + e.filesz(at)));
   }
   return hash.digest('hex');
 }
@@ -782,12 +790,12 @@ export function keptLibrary(staged, packaged, dirs, name = "libexactcanvas.so") 
   return `the APK holds ${held ? `a ${name} that is not the one this build made (${held.slice(0, 12)} in the APK, ${made.slice(0, 12)} staged, by what each loads)` : `no ${name}`}. Gradle kept an earlier build's: delete ${dirs.join(' and ')} and build again`;
 }
 
-/** The smallest alignment of an ELF64 file's PT_LOAD segments (its program headers' p_align). */
+/** The smallest alignment of an ELF file's PT_LOAD segments (its program headers' p_align). */
 export function loadAlignment(path) {
-  const elf = readFileSync(path), headers = Number(elf.readBigUInt64LE(0x20)), size = elf.readUInt16LE(0x36);
+  const elf = readFileSync(path), e = elfLayout(elf);
   let least = Infinity;
-  for (let i = 0, count = elf.readUInt16LE(0x38); i < count; i++) {
-    if (elf.readUInt32LE(headers + i * size) === 1) least = Math.min(least, Number(elf.readBigUInt64LE(headers + i * size + 0x30)));
+  for (let i = 0; i < e.count; i++) {
+    if (elf.readUInt32LE(e.headers + i * e.size) === 1) least = Math.min(least, e.align(e.headers + i * e.size));
   }
   return least;
 }
@@ -1327,12 +1335,13 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
   // The App Links `handle_links` claims (LLP 1038 D8), its https auth callbacks excluded.
   const links = androidLinkFilters(app.manifest, callbacks);
   for (const note of androidLinkNotes(app.manifest, links, { callbacks, signsIn: !!reach?.auth?.sessions || callbacks.some((c) => c.startsWith('https:')) })) console.warn(`${app.name}: ${note}`);
-  const fragment = withAuthCallbacks(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), callbacks, app.manifest), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
+  const webCredentials = rawAndroidWebCredentials(app.manifest);
+  const fragment = withAuthCallbacks(withAssetStatements(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), webCredentials), callbacks, app.manifest), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
   rmSync(fragmentFile, { force: true });
   if (fragment) { mkdirSync(dirname(fragmentFile), { recursive: true }); writeFileSync(fragmentFile, fragment); }
   return [...(bound.length ? [`-PextensionDirs=${[...bound.flatMap((b) => b.dirs), generated].join(',')}`] : []), ...(permissions.length ? [`-Ppermissions=${permissions.join(',')}`] : []),
     ...(car ? [`-PcarSourceDirs=${carOwner.dirs.join(',')}`, `-PcarMapTemplates=${declared.includes('androidx.car.app.MAP_TEMPLATES') ? 1 : 0}`, `-PcarDeclaration=${carOwner.mavenSource}`] : []), ...(fragment ? [`-PmanifestFragment=${fragmentFile}`] : []), ...(Object.keys(services).length ? [`-PforegroundServices=${JSON.stringify(services)}`] : []),
-    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : []), ...backupExcludeArgs(bound, app.manifest?.host?.android?.backupExclude, apkDirs(app).app), ...androidLocaleFilterArgs(app.manifest, reach)];
+    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : []), ...backupExcludeArgs(bound, app.manifest?.host?.android?.backupExclude, apkDirs(app).app), ...assetStatementsArgs(app.manifest, apkDirs(app).app), ...androidLocaleFilterArgs(app.manifest, reach)];
 }
 
 /** The `am start` arguments that launch the app `id`, following the dev loop at `url` when there is one (LLP 1122 D4):
@@ -1377,6 +1386,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
 /** `verify android`'s build (scripts/verify.mjs): the APK, built when it is missing or older than its sources, as a
  * drive would refuse it. Null when fresh, else what the build said (its last lines when it failed). */
 export async function apkBuildFirst(app) {
+  if (process.env.EXACT_ANDROID_BIN) return null;
   const { apkChanges } = await import('./agent-stdio.mjs'), { bakedSettingChanges } = await import('./agent-launch.mjs'), apk = readerApk(app);
   const why = !existsSync(apk) ? 'no APK yet' : apkChanges(app, apk).length ? 'the APK is older than its sources'
     : bakedSettingChanges(apk, app).length ? 'a setting changed since the APK was built'
@@ -1387,24 +1397,6 @@ export async function apkBuildFirst(app) {
   const started = Date.now(), r = spawnSync(process.execPath, [import.meta.path, 'build', app.dir, '--apk', '--abis', abis.join(',')], { encoding: 'utf8', maxBuffer: 256 << 20 });
   const lines = `${r.stdout ?? ''}${r.stderr ?? ''}`.split('\n').filter((l) => l.trim());
   return { ms: Date.now() - started, code: r.status ?? 1, said: r.status ? lines.slice(-20) : [`built the APK in ${((Date.now() - started) / 1000).toFixed(1)} s`], warnings: [] };
-}
-
-/** `verify android`'s look at a screen: the host has no `check` observation yet, so each scheme's screen is captured,
- * `unchecked`, as Windows' is (the device's pixels, shrunk to a pixel a point as check keeps an iOS capture). */
-export async function androidCaptures(s, { screen, shot, failed }) {
-  const [{ decodePng, encodePng, shrink }, { tmpdir }] = await Promise.all([import('./png.mjs'), import('node:os')]);
-  const seen = (await s.layout().catch(() => null))?.viewport ?? {}, vp = { w: Math.round(seen.w), h: Math.round(seen.h) }, runs = [];
-  for (const scheme of ['light', 'dark']) {
-    await s.prefer({ 'prefers-color-scheme': scheme });
-    await s.clock('settle');
-    const path = shot?.(vp, scheme) ?? resolve(tmpdir(), `exact-verify-${process.pid}-${scheme}.png`);
-    await s.carrier.screenshot(path);
-    const png = decodePng(readFileSync(path)), scale = vp.w ? png.width / vp.w : 1;
-    if (scale > 1) writeFileSync(path, encodePng(shrink(png, Math.round(png.width / scale), Math.round(png.height / scale))));
-    runs.push({ screen, size: [vp.w, vp.h], scheme, asked: scheme, unchecked: true, ...(shot?.(vp, scheme) ? { shot: path } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] });
-  }
-  await s.prefer({ 'prefers-color-scheme': 'light' });
-  return runs;
 }
 
 if (import.meta.main && process.argv[2] === 'reverse') {
@@ -1456,7 +1448,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     try { fix = hermesBundle(target).fix; }
     catch (error) {
       if (error.message !== `hermes-lean-sys has no pinned bundle for ${target}`) throw error;
-      fix = `set HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')} to a validated bundle directory`;
+      fix = `no pinned bundle is published for ${target}; set HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')} to a validated bundle directory (Rust-data apps need no Hermes bundle)`;
     }
     console.error(`${app.name}'s TypeScript needs the ${target} Hermes bundle: ${fix}`);
     process.exit(1);

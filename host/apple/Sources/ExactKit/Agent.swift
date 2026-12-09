@@ -403,7 +403,7 @@ public final class Agent {
             tree = MediaLink.pictureDecorate?(self, tree) ?? tree // LLP 1042 §9.1
             #endif
             emit(session.canvases.decorate(req, tree))
-        case "layout": emit(tagged(layout(req)))
+        case "layout": emit(tagged(showingHeldMotion { layout(req) }))
         #if os(iOS) || os(tvOS)
         case "boxes": emit(tagged(boxes()))
         #else
@@ -824,6 +824,8 @@ public final class Agent {
         var displayMode = session.displayModeOverride
         var (gamut, high) = (DisplayPreferences.gamut, DisplayPreferences.highDynamicRange)
         var input = DisplayPreferences.input
+        var pointerSet = false, hoverSet = false
+        var anyPointer: UInt8?, anyHover: Bool?
         var screenReader = DisplayPreferences.screenReader
         for (name, value) in media ?? [:] {
             switch (name, value) {
@@ -838,10 +840,17 @@ public final class Agent {
             case ("dynamic-range", "standard"), ("dynamic-range", "high"): high = value == "high"
             // @ref LLP 1132 D10 — the primary input, the wire's bits 5–7.
             case ("pointer", "fine"), ("pointer", "coarse"), ("pointer", "none"):
+                pointerSet = true
                 input.subtract([.coarsePointer, .noPointer])
                 input.formUnion(value == "coarse" ? .coarsePointer : value == "none" ? .noPointer : [])
             case ("hover", "hover"), ("hover", "none"):
+                hoverSet = true
                 if value == "none" { input.insert(.noHover) } else { input.remove(.noHover) }
+            // @ref LLP 1069.000 D6 — every pointer accuracy and hover capability present.
+            case ("any-pointer", _) where Preferences.parseAnyPointer(value) != nil:
+                anyPointer = Preferences.parseAnyPointer(value)
+            case ("any-hover", "hover"), ("any-hover", "none"):
+                anyHover = value == "hover"
             default:
                 let message = "prefer: \(name): \(value) is not a preference this host sets"
                 // A real preference this host does not set stays a delivery refusal.
@@ -849,6 +858,9 @@ public final class Agent {
                 return ["malformed": true, "error": message]
             }
         }
+        let anyResolved = input.applyingAnyInput(pointerSet: pointerSet, hoverSet: hoverSet, anyPointer: anyPointer, anyHover: anyHover)
+        if let message = anyResolved.error { return ["error": message] }
+        if let resolved = anyResolved.value { input = resolved }
         var facts = PageFacts.agent
         var boldText: Bool?, presented: Bool?
         #if os(iOS) && targetEnvironment(simulator)
@@ -942,6 +954,7 @@ public final class Agent {
         pageFacts["ask-siri"] = systemAskSiri ? "available" : "unavailable"
         #endif
         let keyword = { (on: Bool) in on ? "reduce" : "no-preference" }
+        let anyInput = DisplayPreferences.input.anyInputKeywords
         var reply: [String: Any] = ["media": ["prefers-reduced-motion": keyword(DisplayPreferences.reducedMotion),
                           "prefers-reduced-transparency": keyword(DisplayPreferences.reducedTransparency),
                           "prefers-contrast": DisplayPreferences.contrast,
@@ -950,7 +963,9 @@ public final class Agent {
                           "color-gamut": DisplayPreferences.gamut,
                           "dynamic-range": DisplayPreferences.highDynamicRange ? "high" : "standard",
                           "pointer": DisplayPreferences.input.contains(.noPointer) ? "none" : DisplayPreferences.input.contains(.coarsePointer) ? "coarse" : "fine",
-                          "hover": DisplayPreferences.input.contains(.noHover) ? "none" : "hover"],
+                          "hover": DisplayPreferences.input.contains(.noHover) ? "none" : "hover",
+                          "any-pointer": anyInput.pointer,
+                          "any-hover": anyInput.hover],
                 "page": pageFacts,
                 "fold": presenter.fold.env]
         if let modes { reply["mode"] = modes }
@@ -1351,10 +1366,10 @@ public final class Agent {
     }
 
     /// The two runner counts in a clock reply, from the same owner turn.
-    private func clockCounts() -> (inflight: Int, background: Int) {
-        let data = Data(session.agent("{\"op\":\"clockCounts\"}").utf8)
+    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool) {
+        let data = Data(session.agent("{\"op\":\"clockCounts\",\"data\":\(forData)}").utf8)
         let counts = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0)
+        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0, counts?["answerTimerDue"] as? Bool ?? false)
     }
 
     /// Whether the launch left work for a later main-queue turn.
@@ -1379,6 +1394,11 @@ public final class Agent {
 
     /// How many requests the runner and the presenter's pictures have in flight.
     func pendingCount() -> Int { clockCounts().inflight + pendingPictures }
+
+    func pendingData() -> (requests: Bool, answerTimerDue: Bool) {
+        let counts = clockCounts(forData: true)
+        return (counts.inflight + pendingPictures > 0, counts.answerTimerDue)
+    }
 
     private var pendingPictures: Int {
         #if os(iOS) || os(tvOS)
@@ -1405,16 +1425,18 @@ public final class Agent {
     /// own pump is a main-queue block, and this runs inside one — so the
     /// queue is drained here directly, the run loop turning in between for
     /// the executor's thread to make progress. `orAfter`: false as soon as a
-    /// hatch `after` is set, which the reply may be waiting on.
+    /// hatch `after` is set, which the reply may be waiting on. During
+    /// `clock data` a due answer timer can unblock a request.
     @discardableResult
-    func waitForReplies(until deadline: Date, orAfter: Bool = false) -> Bool {
-        while pendingCount() > 0 {
+    func waitForReplies(until deadline: Date, orAfter: Bool = false, orAnswerTimer: Bool = false) -> Bool {
+        while true {
+            let counts = clockCounts(forData: orAnswerTimer)
+            if counts.answerTimerDue || counts.inflight + pendingPictures == 0 { return true }
             if orAfter && session.natives.hatchNextAfter != nil { return false }
             if Date() >= deadline { return false }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
             session.apply(session.runtime.pump(now: session.now()))
         }
-        return true
     }
 }
 

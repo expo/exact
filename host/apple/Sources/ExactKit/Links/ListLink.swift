@@ -37,6 +37,8 @@ package protocol ListHosting: AnyObject {
 
     // Fills.
     var fillPending: Set<UInt32> { get }
+    var waitingForOwner: Bool { get }
+    func resumeAfterOwnerIdle()
     var glimpses: Set<UInt32> { get }
     var fillLatency: [UInt32: Double] { get }
     @discardableResult func fillSlice(_ view: UInt32, limit: UInt32, glimpse: Bool) -> Int
@@ -55,7 +57,7 @@ package protocol ListHosting: AnyObject {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool)
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?)
     func stopAnimation(_ view: UInt32)
-    func landed(_ view: UInt32, at now: Double)
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int
     func advanceScrollSequence(_ view: UInt32)
     func ancestorMoving(_ view: UInt32) -> Bool
     /// List `id`'s scroll ended: a travelled window returns to the ordinary one.
@@ -101,6 +103,8 @@ package protocol ListHosting: AnyObject {
 }
 
 extension ListHosting {
+    package var waitingForOwner: Bool { false }
+    package func resumeAfterOwnerIdle() {}
     func userIntent(_ view: UInt32) { userIntent(view, travel: false) }
     @discardableResult func fillSlice(_ view: UInt32, limit: UInt32) -> Int { fillSlice(view, limit: limit, glimpse: false) }
     func changed(_ view: UInt32, user: Bool = false) { changed(view, user: user, sequenceAdvanced: false) }
@@ -146,7 +150,7 @@ final class NoLists: ListHosting {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool) {}
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?) {}
     func stopAnimation(_ view: UInt32) {}
-    func landed(_ view: UInt32, at now: Double) {}
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int { 0 }
     func advanceScrollSequence(_ view: UInt32) {}
     func ancestorMoving(_ view: UInt32) -> Bool { false }
     func rested(_ id: UInt32) {}

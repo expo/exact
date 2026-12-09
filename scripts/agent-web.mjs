@@ -31,8 +31,8 @@ import {
   netFlags,
 } from './agent-launch.mjs';
 import { worldFile } from './agent-inspect.mjs';
-import { LAUNCH_MEDIA, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { LAUNCH_MEDIA, anyInputCarrier, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -56,6 +56,7 @@ import { withBase } from '../host/web-js/route-pattern.js';
 import { builtAppMatches, jsTargetBuild, serveBuildTree, serveStatic } from '../host/web/serve.mjs';
 import { buildBase, bootedGeneration, leaseGeneration } from '../host/web/generations.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { preparePlanWebBuild } from './agent-web-plan.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Every desktop carrier's viewport unless a drive names one (LLP 1012.001.000 D8, Charlie 2026-09-30: 900, the
@@ -121,8 +122,20 @@ export function storedScript(env, origin) {
 }
 
 export const openWeb = async options => {
-  const { browser, reuse, url, facts, mediaClock = 'wall', lineHeight = null } = options,
+  const { browser, reuse, url, facts, mediaClock = 'wall', lineHeight = null, webPool } = options,
     selected = resolveApp(options.app);
+  if (webPool && browser === 'chrome' && !reuse && (!url || url.startsWith('/'))) {
+    return webPool.openTarget({
+      size: options.size ?? VIEWPORT,
+      facts,
+      storage: options.storage,
+      env: options.env,
+      location: url?.startsWith('/') ? url : null,
+      world: options.world,
+      mediaClock,
+      lineHeight,
+    });
+  }
   if (!url || url.startsWith('/'))
     await (
       await import('./agent-test.mjs')
@@ -201,6 +214,8 @@ async function openWebUnlocked({
   mediaClock = 'wall',
   lineHeight = null,
   port: fixed = null,
+  planCache = null,
+  noCache = false,
 }) {
   env = { ...process.env, ...env };
   const selected = resolveApp(app),
@@ -226,6 +241,8 @@ async function openWebUnlocked({
       facts,
       env,
       port: fixed,
+      planCache,
+      noCache,
       parity: parityScript({ mediaClock, lineHeight }),
     });
   }
@@ -248,35 +265,10 @@ async function openWebUnlocked({
   // it has one), served instead of the app's; on the wasm target the page
   // boots the app and swaps the plan in (`exact.reload`).
   const js = !pageURL && jsTargetBuild(dist);
-  let served = dist,
-    planBuild = null;
-  if (js && plan) {
-    planBuild = mkdtempSync(resolve(tmpdir(), 'exact-agent-plan-'));
-    const b = spawnSync(
-      process.execPath,
-      [
-        resolve(ROOT, 'host/web-js/build.mjs'),
-        selected.name,
-        '--resolved-app-id',
-        selected.id,
-        '--plan',
-        resolve(plan),
-        '--out',
-        planBuild,
-        '--render',
-        'none',
-        ...(existsSync(resolve(dist, 'rust/wasm/app.module.wasm')) ? ['--data', dist] : []),
-      ],
-      { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: selected.dir }, encoding: 'utf8', maxBuffer: 64 << 20 },
-    );
-    if (b.status !== 0) {
-      rmSync(planBuild, { recursive: true, force: true });
-      throw new Error(
-        `--plan ${plan}: its JS build failed: ${(b.stderr ?? '').trim().split('\n').slice(-3).join(' ')}`,
-      );
-    }
-    served = planBuild;
-  }
+  const preparedPlan = js && plan
+    ? preparePlanWebBuild({ selected, dist, plan, env, noCache, cache: planCache })
+    : null;
+  const served = preparedPlan?.served ?? dist;
   // The drive's build: the generation it boots, leased while it runs, so another build put in place meanwhile (a dev
   // loop's, another `test web`'s) never answers this page (generations.mjs). One kept no more (a lease a crash lost)
   // ends the drive: it never moves to another build on its own.
@@ -308,6 +300,9 @@ async function openWebUnlocked({
   if (kept && fresh) await removeBrowserProfile(kept.profile);
   const pagePort = drivePagePort(fixed, pageURL ? null : kept, env?.EXACT_AGENT_EPHEMERAL_PORT === '1', env);
   await listenOn(server, pagePort, '127.0.0.1', undefined, !!fixed, env).catch(e => {
+    server.close();
+    preparedPlan?.close();
+    release();
     throw e.code !== 'EADDRINUSE' || fixed || pagePort !== kept?.port
       ? e
       : new Error(
@@ -373,6 +368,8 @@ async function openWebUnlocked({
   } catch (error) {
     server.close();
     if (!kept) rmSync(profile, { recursive: true, force: true });
+    preparedPlan?.close();
+    release();
     throw new Error(missing(error));
   }
   onProcess?.(child);
@@ -405,7 +402,8 @@ async function openWebUnlocked({
       r();
     });
   });
-  const close = async () => {
+  let browserClosed;
+  const close = () => browserClosed ??= (async () => {
     try {
       if (process.platform === 'win32') await closeWindowsBrowser(child, cdp, exited, profile);
       else {
@@ -420,9 +418,9 @@ async function openWebUnlocked({
     if (child.exitCode === null && child.signalCode === null)
       throw new Error(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
     if (!kept) await removeBrowserProfile(profile);
-    if (planBuild) rmSync(planBuild, { recursive: true, force: true });
+    preparedPlan?.close();
     release();
-  };
+  })();
   try {
     // A Chrome that dies at launch says why only on its stderr; the pipe just closes.
     const { targetInfos } = await cdp.send('Target.getTargets').catch(async error => {
@@ -436,6 +434,79 @@ async function openWebUnlocked({
     const target =
       targetInfos.find(t => t.type === 'page') ?? (await cdp.send('Target.createTarget', { url: 'about:blank' }));
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    return await attachWebTarget({
+      cdp,
+      sessionId,
+      close,
+      hostLines,
+      port,
+      served,
+      dist,
+      js,
+      plan,
+      world,
+      pageURL,
+      location,
+      size,
+      scale,
+      facts,
+      storage,
+      env,
+      mediaClock,
+      lineHeight,
+      isGone: () => gone,
+    });
+  } catch (e) {
+    try {
+      await close();
+    } catch (failure) {
+      retainCleanupError(e, failure);
+    }
+    throw e;
+  }
+}
+
+/** Attach an Exact agent carrier to an existing CDP target session (owned browser or shared BrowserContext pool). */
+export async function attachWebTarget({
+  cdp,
+  sessionId,
+  close: closeTarget,
+  hostLines,
+  port,
+  served,
+  dist,
+  js,
+  plan,
+  world,
+  pageURL,
+  location,
+  size,
+  scale,
+  facts,
+  storage,
+  env,
+  mediaClock = 'wall',
+  lineHeight = null,
+  isGone = () => null,
+}) {
+  size = [...size];
+  const listeners = [];
+  const listen = fn => {
+    listeners.push(fn);
+    cdp.listeners.push(fn);
+  };
+  const detachListeners = () => {
+    for (const fn of listeners.splice(0)) {
+      const i = cdp.listeners.indexOf(fn);
+      if (i >= 0) cdp.listeners.splice(i, 1);
+    }
+  };
+  let closed;
+  const close = () => closed ??= (async () => {
+    detachListeners();
+    await closeTarget();
+  })();
+  try {
     const heldKeys = new Map();
     let documentLoader = null;
     const call = async (method, params, timeoutMs) => {
@@ -446,7 +517,7 @@ async function openWebUnlocked({
       }
       return reply;
     };
-    cdp.listeners.push(msg => {
+    listen(msg => {
       if (msg.sessionId !== sessionId) return;
       if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId)
         documentLoader = msg.params.frame.loaderId;
@@ -530,7 +601,7 @@ async function openWebUnlocked({
     const seedScript = stored && await call('Page.addScriptToEvaluateOnNewDocument', { source: stored });
     let faultScript, faultHeader = '';
     const { frameTree } = await call('Page.getFrameTree');
-    cdp.listeners.push(msg => {
+    listen(msg => {
       if (msg.sessionId !== sessionId || msg.method !== 'Fetch.requestPaused') return;
       const { requestId, request, frameId } = msg.params, url = new URL(request.url);
       const carried = faultHeader && frameId === frameTree.frame.id && url.origin === page.origin
@@ -559,9 +630,11 @@ async function openWebUnlocked({
     await installFaults(facts.failFetch);
     // `prefer display-mode`'s substitute (LLP 1039 D7), set in each new document before the page's scripts run, as
     // CDP's emulated media are in place at boot: a reload keeps it, and a new session starts without it.
-    const carrierState = { touch: false, displayMode: null, safeArea: undefined, fold: { posture: 'continuous', cols: 1, rows: 1, gap: 0 } };
+    const carrierState = { touch: false, displayMode: null, anyInput: null, safeArea: undefined, fold: { posture: 'continuous', cols: 1, rows: 1, gap: 0 } };
     const carryDisplayMode = displayModeCarrier(call, carrierState, value =>
       `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactDisplayMode = ${JSON.stringify(value)};`);
+    const carryAnyInput = anyInputCarrier(call, carrierState, value =>
+      `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactAnyInput = ${JSON.stringify(value)};`);
     // Display preferences are the agent's from launch, never the machine's (LLP 1069.007 D2); `prefer` changes them.
     const emulated = { ...LAUNCH_MEDIA };
     await call('Emulation.setEmulatedMedia', {
@@ -601,6 +674,7 @@ async function openWebUnlocked({
     let contact = null;
     let dragged = null; // a file drag `tap … dragenter` holds over the page: its point and its DragData
     const rawAsk = async req => {
+      const gone = isGone();
       if (gone)
         throw new Error(`the build this drive booted (generation ${gone}) is no longer kept: run the drive again`);
       // The existing resize input uses Chrome's real viewport and resize event.
@@ -678,6 +752,7 @@ async function openWebUnlocked({
             carrierState.safeArea = undefined;
           }
           await carryDisplayMode(null);
+          await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];
           Object.assign(emulated, LAUNCH_MEDIA);
           await call('Emulation.setEmulatedMedia', {
@@ -737,7 +812,7 @@ async function openWebUnlocked({
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
       prefer(media, page, fold, mode) {
-        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, call, evaluate, frame, ask, scale });
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {

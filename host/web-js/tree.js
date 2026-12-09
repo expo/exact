@@ -8,13 +8,18 @@ import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
-const SVG = 'http://www.w3.org/2000/svg';
+const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
 const LINK_HREFS = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
-    const e = adopt(p, tag, cls, attrs);
+    const e = adopt(p, tag, cls, attrs, ns);
+    if (text !== 0 && tag !== 'textarea') {
+      const n = e.firstChild;
+      if (n?.nodeType !== 3) text && e.prepend(text);
+      else if (n.data !== text) n.data = text;
+    }
     // Literal `draggable` and drop-policy/springload attributes hook into their runtime owners on adoption too.
     if (attrs?.draggable !== undefined) PropHooks.draggable?.(e, attrs.draggable);
     for (const k of ['data-dropaccept', 'data-dropreject', 'data-springload'])
@@ -88,15 +93,38 @@ export function cv(e) {
 export class Mismatch extends Refusal {}
 // The next node to adopt under `p`; insertions go before it and never move it.
 export const at = p => (p.$n === undefined ? (p.$n = p.firstChild) : p.$n);
-function adopt(p, tag, cls, attrs) {
-  let e = at(p);
-  while (e && e.nodeType !== 1) e = e.nextSibling;
-  const shell = e;
-  if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
-  if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
-    throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+// A page served with `portal` elements (LLP 1013.002 D7): each stands where it is shown, its declaration claims it by
+// its key (portal.js `claim`), and every cursor passes over it. `Claimed`: the one the next `h` adopts.
+let Served = false,
+  Claimed = null;
+export const servedMovers = on => (Served = on);
+export const adoptNext = e => (Claimed = e);
+/** Whether a cursor that looks for a comment passes over `n`: a text's own value, or a served `portal` element. */
+export const passed = n => n.nodeType === 3 || (Served && n.$served);
+// Exact served boundary comments (LLP 1048.000 D6): region arms, keyed lists,
+// bracketed rows, and portal placeholders. Element adoption and unmarked
+// anchor lookups refuse to cross or claim them.
+export const isBoundary = n =>
+  n.nodeType === 8 && /^(?:a[01]|\/a|e(?:! | |$)|\/e|r|\/r|portal(?: |$))/.test(n.data);
+function adopt(p, tag, cls, attrs, ns) {
+  let e = Claimed;
+  if (e) {
+    Claimed = null;
+    if (e.localName !== tag || e.namespaceURI !== (ns ?? HTML))
+      throw new Mismatch(`adoption: a \`portal\` declares <${tag}>, its served element is <${e.localName}> in ${e.namespaceURI}`);
+  } else {
+    e = at(p);
+    while (e && (e.nodeType !== 1 || (Served && e.$served))) {
+      if (isBoundary(e)) throw new Mismatch(`adoption: expected <${tag}>, found <!--${e.data}-->`);
+      e = e.nextSibling;
+    }
+    const shell = e;
+    if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
+    if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
+      throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+    p.$n = shell.nextSibling;
+  }
   adoptVirtualRowPosition(e);
-  p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
@@ -141,15 +169,39 @@ function adopt(p, tag, cls, attrs) {
   Paint?.list(e);
   return e;
 }
-// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
-// served without. The cursor ends after the anchor either way, so a region's two ends are two comments.
-export function mark(p) {
+// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a legacy
+// page served without. Marked regions (`a0`/`a1`/`/a`, `e`/`/e`, `r`/`/r`) are matched strictly and never crossed.
+export function mark(p, expect) {
   let n = at(p);
   // A served text's own value comes before the regions it holds.
-  while (n?.nodeType === 3) n = n.nextSibling;
-  const served = n?.nodeType === 8;
-  p.$n = served ? n.nextSibling : n;
-  return served ? n : p.insertBefore(document.createComment(''), n);
+  while (n && passed(n)) n = n.nextSibling;
+  const comment = n?.nodeType === 8;
+  if (expect === '/a' || expect === '/e' || expect === 'r' || expect === '/r') {
+    if (!comment || n.data !== expect) {
+      const found = comment ? `<!--${n.data}-->` : n ? `<${n.localName}>` : 'nothing';
+      throw new Mismatch(`adoption: expected <!--${expect}-->, found ${found}`);
+    }
+    p.$n = n.nextSibling;
+    return n;
+  }
+  if (comment) {
+    const d = n.data;
+    if (d !== '') {
+      const ok =
+        expect === 'a' ? d === 'a0' || d === 'a1'
+        : expect === 'e' ? d === 'e' || d.startsWith('e ') || d.startsWith('e! ')
+        : false;
+      if (!ok) {
+        if (isBoundary(n)) throw new Mismatch(`adoption: unexpected boundary <!--${d}-->`);
+        p.$n = n;
+        return p.insertBefore(document.createComment(''), n);
+      }
+    }
+    p.$n = n.nextSibling;
+    return n;
+  }
+  p.$n = n;
+  return p.insertBefore(document.createComment(''), n);
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).
 const BOOL =
@@ -533,6 +585,8 @@ function cssSupports(prop, text) {
 const CSS_WIDE_OR_NONE = /^(?:none|unset|initial|inherit|revert|revert-layer)$/i;
 const stripCssComments = s => s.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').trim();
 const TR_PX_SCALE = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16, ch: 8, lh: 16 };
+const TR_VP_UNITS = ['vmin', 'vmax', 'svw', 'svh', 'lvw', 'lvh', 'dvw', 'dvh', 'vw', 'vh'];
+const TR_VP = new Set(TR_VP_UNITS);
 const TR_CONST = { e: Math.E, pi: Math.PI, infinity: Infinity, '-infinity': -Infinity, nan: NaN };
 const TR_NUM = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const TR_ZERO = /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?$/i;
@@ -541,13 +595,16 @@ const clampCalcNum = v => Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE,
 const pickNum = (a, b, max) => Number.isNaN(a) || Number.isNaN(b) ? NaN
   : a === b ? (Object.is(a, -0) !== max ? a : b) : ((a < b) !== max ? a : b);
 const comparableTerm = x => x.t === 'n' ? ['n', x.v]
-  : x.hp && !x.hr && !x.hc ? ['px', x.px]
-  : x.hr && !x.hp && !x.hc ? ['rem', x.rem] : null;
+  : x.hp && !x.hr && !x.hc && !x.vu ? ['px', x.px]
+  : x.hr && !x.hp && !x.hc && !x.vu ? ['rem', x.rem]
+  : x.vu && !x.vm && !x.hp && !x.hr && !x.hc ? [x.vu, x.vp] : null;
 const fromComparableTerm = (u, v) => u === 'n' ? { t: 'n', v }
-  : u === 'px' ? { t: 'l', px: v, rem: 0, pct: 0, hp: true, hr: false, hc: false }
-  : { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
-function formatTranslateAxis(px, rem, pct) {
+  : u === 'px' ? { t: 'l', px: v, rem: 0, vp: 0, vu: null, vm: false, pct: 0, hp: true, hr: false, hc: false }
+  : u === 'rem' ? { t: 'l', px: 0, rem: v, vp: 0, vu: null, vm: false, pct: 0, hp: false, hr: true, hc: false }
+  : { t: 'l', px: 0, rem: 0, vp: v, vu: u, vm: false, pct: 0, hp: false, hr: false, hc: false };
+function formatTranslateAxis(px, rem, pct, vu = null, vp = 0) {
   const parts = [];
+  if (vu && vp) parts.push(`${vp}${vu}`);
   if (rem) parts.push(`${rem}rem`);
   if (px) parts.push(`${px}px`);
   if (pct) parts.push(`${pct}%`);
@@ -561,6 +618,8 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
     t: 'l',
     px: x.hp ? (div ? x.px / k : x.px * k) : 0,
     rem: x.hr ? (div ? x.rem / k : x.rem * k) : 0,
+    vp: x.vu ? (div ? x.vp / k : x.vp * k) : 0,
+    vu: x.vu, vm: x.vm,
     pct: x.hc ? (div ? x.pct / k : x.pct * k) : 0,
     hp: x.hp, hr: x.hr, hc: x.hc,
   });
@@ -574,9 +633,13 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
       const right = prod(d);
       if (!right || right.t !== left.t) return null;
       const s = op.k === '-' ? -1 : 1;
-      left = left.t === 'n'
-        ? { t: 'n', v: left.v + s * right.v }
-        : { t: 'l', px: left.px + s * right.px, rem: left.rem + s * right.rem, pct: left.pct + s * right.pct, hp: left.hp || right.hp, hr: left.hr || right.hr, hc: left.hc || right.hc };
+      if (left.t === 'n') left = { t: 'n', v: left.v + s * right.v };
+      else {
+        const vu = left.vu ?? right.vu;
+        const vm = left.vm || right.vm || (left.vu != null && right.vu != null && left.vu !== right.vu);
+        const vp = vm ? NaN : (left.vu ? left.vp : 0) + (right.vu ? s * right.vp : 0);
+        left = { t: 'l', px: left.px + s * right.px, rem: left.rem + s * right.rem, vp, vu, vm, pct: left.pct + s * right.pct, hp: left.hp || right.hp, hr: left.hr || right.hr, hc: left.hc || right.hc };
+      }
     }
     return left;
   };
@@ -601,11 +664,12 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
     if (t.k === 'd') {
       if (++values > 32) return null;
       const v = clampCalcNum(Number(t.v));
-      if (t.u === '%') return { t: 'l', px: 0, rem: 0, pct: v, hp: false, hr: false, hc: true };
-      if (t.u === 'rem') return { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
+      if (t.u === '%') return { t: 'l', px: 0, rem: 0, vp: 0, vu: null, vm: false, pct: v, hp: false, hr: false, hc: true };
+      if (t.u === 'rem') return { t: 'l', px: 0, rem: v, vp: 0, vu: null, vm: false, pct: 0, hp: false, hr: true, hc: false };
+      if (TR_VP.has(t.u)) return allowPct ? { t: 'l', px: 0, rem: 0, vp: v, vu: t.u, vm: false, pct: 0, hp: false, hr: false, hc: false } : null;
       if (!Object.hasOwn(TR_PX_SCALE, t.u)) return null;
       if (t.u === 'ch' || t.u === 'lh') rewrite = true;
-      return { t: 'l', px: v * TR_PX_SCALE[t.u], rem: 0, pct: 0, hp: true, hr: false, hc: false };
+      return { t: 'l', px: v * TR_PX_SCALE[t.u], rem: 0, vp: 0, vu: null, vm: false, pct: 0, hp: true, hr: false, hc: false };
     }
     if (t.k === '(') {
       if (d >= 32) return null;
@@ -664,11 +728,19 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
   };
   const res = atom(0);
   if (!res || res.t !== 'l' || i < toks.length) return null;
-  if (res.hp && !res.hr && !res.hc) {
+  if (res.hp && !res.hr && !res.hc && !res.vu) {
     const px = Number.isNaN(res.px) ? 0 : Math.fround(Math.max(-LARGEST_CALC_PX, Math.min(LARGEST_CALC_PX, res.px))) + 0;
     if (!Number.isFinite(res.px) || Math.abs(res.px) > LARGEST_CALC_PX) rewrite = true;
     return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
       ? raw : `${px}px`;
+  }
+  if (res.vu) {
+    if (!allowPct || res.vm || res.hp || res.hr) return null;
+    if (!Number.isFinite(res.vp) || !Number.isFinite(res.pct)) return null;
+    const vp32 = Math.fround(res.vp) + 0, pct32 = Math.fround(res.pct) + 0;
+    if (!Number.isFinite(vp32) || !Number.isFinite(pct32)) return null;
+    return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
+      ? raw : formatTranslateAxis(0, 0, res.pct + 0, vp32 ? res.vu : null, vp32);
   }
   if (!allowPct && res.hc) return null;
   if (!Number.isFinite(res.px) || !Number.isFinite(res.rem) || !Number.isFinite(res.pct)) return null;
@@ -692,6 +764,14 @@ function parseTranslateAxis(tok, allowPct, preserveClampNone) {
   if (lower.endsWith('rem')) {
     const s = tok.slice(0, -3);
     return TR_NUM.test(s) && Number.isFinite(Math.fround(Number(s) * 16)) ? tok : null;
+  }
+  if (allowPct) {
+    for (const u of TR_VP_UNITS) {
+      if (lower.endsWith(u)) {
+        const s = tok.slice(0, -u.length);
+        if (TR_NUM.test(s)) return Number.isFinite(Math.fround(Number(s))) ? tok : null;
+      }
+    }
   }
   return null;
 }

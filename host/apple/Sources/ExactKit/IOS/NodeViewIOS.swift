@@ -49,6 +49,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var focusedBySurfaceTouch = false
     /// Cached `safe-area-bar: region` flag (`ScrollportBarsIOS.swift`).
     package internal(set) var isRegionBar = false
+    /// Set by `RasterLoader.load` so `didMoveToWindow` only notifies `rasters` for tracked views.
+    package var hasRasterInterest = false
+    /// Set by `syncPointerRecognizer` so `releasePointerPresses` skips `gestureRecognizers` on plain views.
+    var hasPointerRecognizer = false
     /// A native swipe row's scroll container (`swipeContent`, LLP 1008 §9)
     /// waits for its UIScrollView. UIKit's swipe cell, not the scroll, takes
     /// the row's touches (`SwipeActionsHost`), and a closed row's content
@@ -73,7 +77,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     weak var paintParent: PaintView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    package var inlineText: [InlineText] = [] { didSet { hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
+    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true }; if hasInlineContextPopover || hasInlineLink { presenter?.inlineMenuTexts.insert(id) } else { presenter?.inlineMenuTexts.remove(id) } } }
     /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).
     private(set) var hasInlineContextPopover = false, hasInlineLink = false
     /// The rarely set fields (`NodeExtrasIOS.swift`); nil until one is set.
@@ -129,18 +133,22 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var storedAccessibilityElement = false
     /// Cached overflow flags updated in `style.didSet`: bit0=clipsOneAxis, bit1=clips, bit2=scrollsX, bit3=scrollsY.
     var overflowFlags: UInt8 = 0
+    /// Cached tint and text-decoration bits (`WindowMoveIOS.swift`).
+    var tintFlags: UInt8 = 0
     /// Reuse/display flags: associated layoutHits live, `applyStyle` ran once, `NodeLayer.display()` ran, resize needs display, has child NodeViews.
     var hasLayoutHits = false, styleApplied = false, boxLayerDisplayed = false, boxResizeDisplay = true, hasChildNodes = false
     var textStyleEpoch: UInt32 = 0
     package var style: NodeStyle = [:] {
         didSet {
             textStyleEpoch &+= 1
+            tintFlags &= ~0b10011
             if oldValue["text_decoration_line"] != style["text_decoration_line"]
                 || oldValue["text_decoration_style"] != style["text_decoration_style"]
                 || oldValue["text_decoration_color"] != style["text_decoration_color"]
                 || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
                 Self.textTemplateEpoch &+= 1
             }
+            if let line = style["text_decoration_line"]?.string, !line.isEmpty, line != "none" { tintFlags |= 0b10000 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
@@ -182,18 +190,24 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 presenter?.shownAgain(self); materializeAppearingGlass()
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            } else { presenter?.session?.rasters?.leftScreen() }
+            } else {
+                cancelPressContact()
+                presenter?.handOffHiddenPointers(under: self)
+                presenter?.session?.rasters?.leftScreen()
+            }
         }
     }
     package var handlers: Set<String> = [] {
         didSet {
             if handlers == oldValue {
                 if !handlers.isEmpty {
+                    presenter?.chrome.noteHandlers(id, handlers)
                     trackClipboardHandlers(true)
                     trackIntersections()
                 }
                 return
             }
+            presenter?.chrome.noteHandlers(id, handlers)
             trackClipboardHandlers(true)
             trackIntersections()
             updateContextGestures()
@@ -229,8 +243,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             addGestureRecognizer(gesture)
             swipeRecognizer = gesture
         } else if !SwipeRecognition.hears(handlers), let gesture = swipeRecognizer {
-            let prior = swipeHold; swipeHold = nil
-            DispatchQueue.main.async { prior?.cancel() }
+            cancelSwipeAndHandoff()
             removeGestureRecognizer(gesture)
             swipeRecognizer = nil
         }
@@ -259,30 +272,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         return super.gestureRecognizerShouldBegin(gesture)
     }
-    @objc func swiping(_ gesture: UIPanGestureRecognizer) {
-        let translation = Double(gesture.translation(in: window).x)
-        switch gesture.state {
-        case .began:
-            swipeHold?.cancel()
-            swipeOrigin = translation
-            swipeHold = SwipeHold(self)
-        case .changed:
-            guard let hold = swipeHold else { return }
-            let delta = translation - swipeOrigin
-            guard hold.move(delta) else { hold.cancel(); swipeHold = nil; return }
-            let armed = hold.armed(delta)
-            #if os(tvOS)
-            swipeArmed = armed
-            #else
-            if armed != swipeArmed { swipeFeedback.selectionChanged(); swipeArmed = armed }
-            #endif
-        case .ended, .cancelled, .failed:
-            let hold = swipeHold; swipeHold = nil; swipeArmed = false
-            hold?.finish(displacement: translation - swipeOrigin,
-                fingerVelocity: Double(gesture.velocity(in: window).x), cancel: gesture.state != .ended)
-        default: break
-        }
-    }
+    @objc func swiping(_ gesture: UIPanGestureRecognizer) { handleSwipe(gesture) }
     package func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if CanvasInputs.owns(touch.view) { return false }
         if let passing = passingReceive(gestureRecognizer, touch) { return passing }
@@ -487,7 +477,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// A tap focuses only a node that asked for focus: UIKit's buttons never become first responder from a
     /// touch, though Tab and `focus(id)` reach them
     var focusesOnPress: Bool { canBecomeFirstResponder && asksForFocus }
-    package override var canBecomeFirstResponder: Bool { !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus) }
+    /// Temporary hook observed during a declined legacy `tabContainer` offer so explicit
+    /// `resignFirstResponder()` under a focusable `NodeView` ancestor is still distinguished
+    /// from involuntary view detachment.
+    package static var onFirstResponderRebaseQuery: ((NodeView) -> Void)?
+    package override var canBecomeFirstResponder: Bool {
+        NodeView.onFirstResponderRebaseQuery?(self)
+        return !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
+    }
     package override func becomeFirstResponder() -> Bool {
         guard !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
         let ok = super.becomeFirstResponder()
@@ -598,6 +595,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         presenter?.focusAsked = nil
         guard !disabled, !inert else { return false }
+        if presenter?.fieldSelections.isComposing(self) == true {
+            if textField.markedTextRange != nil { textField.unmarkText() }
+            finishCompositionIfEnded(text: textField.text ?? "")
+        }
         // The software keyboard's Return is a key the handlers hear first (a
         // hardware one's they heard in `pressesBegan`); prevented, it neither
         // commits nor submits.
@@ -653,6 +654,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
+        presenter?.fieldSelections.retireComposition(self)
         afterScrollAnimation = nil
         authoredScrollAnimating = false
         resetScrollSnap()
@@ -661,11 +663,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         ControlBars.left(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()
+        retireActiveLayoutPan()
+        handOffPointerContacts()
         releasePointerPresses()
         if let previousTransform = transformHold { transformHold = nil; DispatchQueue.main.async { previousTransform.cancel() } }
         detachTransformGestures()
         if let previousHeight = heightHold { heightHold = nil; DispatchQueue.main.async { previousHeight.cancel() } }
-        if let prior = swipeHold { swipeHold = nil; DispatchQueue.main.async { prior.cancel() } }
+        if swipeHold != nil || swipeHandoffTarget != nil { cancelSwipeAndHandoff() }
+        if let prior = panSwipeHold { panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false; DispatchQueue.main.async { prior.cancel() } }
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
@@ -766,39 +771,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func didMoveToWindow() {
-        presenter?.movingText.remove(id)
-        presenter?.noteOwedText(self)
-        presenter?.menus.kept.syncOwed = true
         super.didMoveToWindow()
-        if window == nil {
-            pressEpoch &+= 1
-            releasePointerPresses()
-        }
-        ControlBars.moved(self)
-        // Focused by its autofocus and moved out of the window in the same
-        // turn, which resigned it: a sheet's route going into the controller
-        // UIKit presents, a grouped list's row into its cell. Its autofocus
-        // runs again where it lands, as a hand-built form's field made first
-        // responder on present keeps the keyboard.
-        if window == nil, let presenter, presenter.autofocusedThisTurn === self {
-            presenter.autofocusedThisTurn = nil
-            presenter.autofocusProcessed.remove(ObjectIdentifier(self))
-        }
-        if window == nil, pressContact?.routesBubbledPress == true { cancelPressContact() }
-        presenter?.transformGeometry.changed()
-        hostTransformGestures()
-        presenter?.videoVisibility?.changed(); presenter?.unshown(self)
-        if window != nil {
-            presenter?.session?.rasters?.affected(under: self)
-            presenter?.session?.rasters?.destinationsChanged(under: self)
-            presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()
-            if let presenter, !presenter.applying, scrollView?.bounds.isEmpty == false,
-               presenter.collections.snapshot(id)?.atEnd == true {
-                presenter.collections.changed(id, user: false)
-                presenter.collections.flushIfNeeded()
-            }
-        } else { presenter?.session?.rasters?.leftScreen() }
-        if window == nil, textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
+        handleWindowMove()
     }
     /// Glass content participates in UIKit's interactive effect. Other
     /// materials remain background siblings of the authored children. A

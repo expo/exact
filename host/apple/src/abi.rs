@@ -956,7 +956,6 @@ impl<D: DataSource> Bridge<D> {
             4 => Event::Focus,
             5 => Event::Blur,
             7 => Event::Submit,
-            8 => Event::Load,
             9 => Event::Message(payload),
             11 => Event::Dblclick,
             12 => Event::Swiperight,
@@ -974,8 +973,20 @@ impl<D: DataSource> Bridge<D> {
             // the history swipe the Mac tracks (60), swipeleft (61), a scroll
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
             // pinch (67) and pinchrelease (68), a drag source's start (69)
-            // and end (70), a drag's `dragover` (71), and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73 => {
+            // and end (70), a drag's `dragover` (71), `keyboardgeometrychange` (73),
+            // plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`),
+            // and `load` (8), whose image's natural size the runner reads from `exact_intrinsic`.
+            6
+            | 8
+            | 10
+            | 13
+            | 19..=21
+            | 28..=38
+            | 40..=44
+            | 46..=48
+            | 50..=63
+            | 65..=71
+            | 73..=75 => {
                 match crate::documents::decode_host_event(
                     kind,
                     &payload,
@@ -1169,10 +1180,11 @@ impl<D: DataSource> Bridge<D> {
 
     /// Move the clock: `mode` 0 fires due timers, 1 stops after a request,
     /// 2 lands armed `then`s, 3 lands them only if earliest due, 4 enters
-    /// close/quit drain and lands due queue turns and required `then`s.
+    /// close/quit drain and lands due queue turns and required `then`s,
+    /// and 5 also releases already due answer timers (`clock data`).
     pub fn advance(&mut self, now_ms: f64, mode: u32) -> u32 {
         let out = self.host.as_mut().map_or_else(not_booted, |h| match mode {
-            2..=4 => h.land_then(mode),
+            2..=5 => h.land_then(mode),
             1 => h.advance_until_request(now_ms),
             _ => h.advance(now_ms),
         });

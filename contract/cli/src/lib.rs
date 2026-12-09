@@ -79,8 +79,9 @@ pub use properties::{
     check_suggestions_path, check_test_substitutes, properties, property_program,
     resolve_properties_path, resolve_test_states_path, tests, tests_with_defaults,
 };
+pub mod test_cache;
 mod tests_json;
-pub use tests_json::{authored_json, tests_json};
+pub use tests_json::{authored_json, properties_json, test_json, tests_json};
 pub mod forma_gen;
 pub mod forma_levels;
 pub mod forma_params;
@@ -91,7 +92,22 @@ pub mod terminal;
 mod typescript;
 pub mod watch;
 pub mod watch_sync;
+pub use contract_lower::inputs::{with_observer as with_input_observer, InputRead};
 pub use contract_lower::platform_reach::bake_target;
+pub(crate) fn observe_file(path: &Path) {
+    contract_lower::inputs::observe(path, InputRead::Bytes);
+}
+pub(crate) fn observe_listing(path: &Path) {
+    contract_lower::inputs::observe(path, InputRead::Listing);
+}
+pub(crate) fn observed_is_file(path: &Path) -> bool {
+    observe_file(path);
+    path.is_file()
+}
+pub(crate) fn observed_read_to_string(path: &Path) -> std::io::Result<String> {
+    observe_file(path);
+    std::fs::read_to_string(path)
+}
 pub use contract_lower::vocab::collection_edge_refusal;
 use contract_lower::{Profile, SourceOutput};
 pub use contract_types::strings::Strings;

@@ -303,7 +303,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         closingText = nil
         if textThroughMove != nil { textThroughMove = query }
         let differs = !(controller.searchBar.text ?? "").utf16.elementsEqual(query.utf16)
-        if editor.markedTextRange != nil {
+        if editor.markedTextRange != nil || field.map({ host?.presenter.fieldSelections.holdsCompositionValue($0) == true }) == true {
             if wrote && !differs { dropHeldValue() }
             else if differs || valueOwed { holdValueDuringComposition() }
         } else {
@@ -372,7 +372,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         guard valueOwed, let value else { return }
         guard let field, host?.presenter.views[field.id] === field else { return dropHeldValue() }
         guard !dismissing else { return }
-        if bindEditor().markedTextRange == nil { setValue(value) }
+        if bindEditor().markedTextRange == nil, host?.presenter.fieldSelections.holdsCompositionValue(field) != true { setValue(value) }
         else { holdValueDuringComposition() }
     }
 
@@ -615,17 +615,22 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// scrolls (React Navigation's `hideWhenScrolling={false}`): `position:
     /// sticky` with a `top` or `bottom` that is not `auto` (CSS Positioned
     /// Layout 3 §3.4: a box with both `auto` does not stick on that axis).
-    func applyHiding() {
+    @discardableResult
+    func applyHiding() -> Bool {
         #if os(iOS)
-        guard let item else { return }
+        guard let item, item.searchController === controller else { return false }
         let sticks = field.map { f in
             f.layoutPosition == "sticky" && ["top", "bottom"].contains { f.style[$0]?.length(basis: 0) != nil }
         } ?? false
         let closing = acceptingDismissal ? "" : closingText
         let text = (valueOwed ? value : nil) ?? closing ?? controller.searchBar.text ?? ""
         let hides = text.isEmpty && !sticks && !backgroundedAtTop
-        if item.hidesSearchBarWhenScrolling != hides { item.hidesSearchBarWhenScrolling = hides }
+        if item.hidesSearchBarWhenScrolling != hides {
+            item.hidesSearchBarWhenScrolling = hides
+            return true
+        }
         #endif
+        return false
     }
     func willPresentSearchController(_ search: UISearchController) {
         #if os(iOS)
@@ -844,7 +849,21 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             if controller.isActive || open { host?.searchInteracted(self, editing: true) }
         }
         #endif
+        #if os(iOS)
+        let marked = bindEditor().markedTextRange != nil
+        #else
+        let marked = false
+        #endif
+        if field.hearsComposition, marked, !presenter.fieldSelections.isComposing(field) {
+            guard presenter.fieldSelections.beginComposition(field, value: field.toldText ?? field.props["value"] ?? "") else {
+                #if os(iOS)
+                bindEditor().unmarkText()
+                #endif
+                return
+            }
+        }
         field.typedText(text)
+        if !marked { presenter.fieldSelections.finishComposition(field, value: text) }
         #if os(iOS)
         flushOwedValue()
         applyClosedHiding()
@@ -880,7 +899,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func textFieldDidChangeSelection(_ textField: UITextField) {
         textDelegate?.textFieldDidChangeSelection?(textField)
-        if let field { host?.presenter.fieldSelections.changed(field) }
+        if let field {
+            if textField.markedTextRange == nil { field.finishSilentUnmark(text: textField.text ?? "") }
+            host?.presenter.fieldSelections.changed(field)
+        }
         field?.applyFieldDirection() // a `direction` that came while it composed (LLP 1001 §1)
     }
     // UISearchBar remains the recipient of UIKit's focus and return callbacks. It is the field's own
@@ -916,6 +938,15 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// bar's delegate resigns it, and the search stays as typed.
     func searchBarSearchButtonClicked(_ bar: UISearchBar) {
         if let field, let presenter = host?.presenter, presenter.views[field.id] === field {
+            if presenter.fieldSelections.isComposing(field) {
+                #if os(iOS)
+                if bindEditor().markedTextRange != nil { bindEditor().unmarkText() }
+                #endif
+                presenter.fieldSelections.finishComposition(field, value: bar.text ?? "")
+                #if os(iOS)
+                flushOwedValue()
+                #endif
+            }
             presenter.commitEdit(field.id, bar.text ?? "", change: field.handlers.contains("change"))
             if field.handlers.contains("submit") { presenter.submit(field.id) }
         }
@@ -941,7 +972,14 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             let closingValue = acceptingDismissal ? "" : kept
             let value = completion?.value ?? (dismissing ? closingValue : movingValue ?? bar.text) ?? ""
             if completion == nil, dismissing, acceptingDismissal { searchBar(bar, textDidChange: value) }
-            presenter.commitEdit(field.id, value, change: field.handlers.contains("change"))
+            presenter.fieldSelections.endCompositionBeforeBlur(field, value: value)
+            #if os(iOS)
+            if !dismissing { flushOwedValue() }
+            let committed = !dismissing ? (bar.text ?? value) : value
+            #else
+            let committed = value
+            #endif
+            presenter.commitEdit(field.id, committed, change: field.handlers.contains("change"))
             presenter.blur(field.id)
         }
         if let completion { host?.presenter.afterBatch(completion.finish) }
@@ -962,7 +1000,9 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 }
 
 #if os(iOS)
-extension HeaderSearch: BarSearch {}
+extension HeaderSearch: BarSearch {
+    package func flushHeldValue() { flushOwedValue() }
+}
 
 extension HeaderSearch: UISearchResultsUpdating {
     func updateSearchResults(for search: UISearchController) {

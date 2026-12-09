@@ -143,7 +143,7 @@ pub use fold::{fold_accents_bounded, AccentFold};
 pub use format::formatting;
 pub use head::Head;
 pub use instance::{
-    Anchors, DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, BROWSER_LISTS, LISTS,
+    Anchor, Anchors, DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, BROWSER_LISTS, LISTS,
 };
 pub use list_api::{set_bootstrap_extent, set_lead_scale};
 pub use list_api::{
@@ -170,12 +170,12 @@ pub use runner::{
     Event, FaultSnapshot, FieldSelection, FormatLink, Geometry, GeometryLink, Hold, HoldAnswer,
     InFlight, InputCommit, InputDetails, Interrupt, Intersection, KeyModifiers, KeyboardEvent,
     Limits, ListTextPolicy, ListTextPosition, Measured, MouseEvent, Native, NativeCall,
-    NativeHandler, Overlaid, OwnedLaunch, Picked, PickerLinks, PickerRequest, PointerEvent,
-    PreloadWake, RenderHttpPolicy, RenderWeb, Report, Reporter, ResizeRect, ResourceChange,
-    RouteInspector, RouterChange, RouterLink, Routing, Runner, RunnerError, RunnerLinks,
-    ScrollEvent, SelectionDirection, SnapshotModule, SocketBuffer, SocketPublished, SocketReader,
-    SocketState, StackSplit, StreamCount, SurfaceAnswer, Target, Timed, UploadEnd, UploadMark,
-    WheelEvent, Write, BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND,
+    NativeHandler, NaturalSize, Overlaid, OwnedLaunch, Picked, PickerLinks, PickerRequest,
+    PointerEvent, PreloadWake, RenderHttpPolicy, RenderWeb, Report, Reporter, ResizeRect,
+    ResourceChange, RouteInspector, RouterChange, RouterLink, Routing, Runner, RunnerError,
+    RunnerLinks, ScrollEvent, SelectionDirection, SnapshotModule, SocketBuffer, SocketPublished,
+    SocketReader, SocketState, StackSplit, StreamCount, SurfaceAnswer, Target, Timed, UploadEnd,
+    UploadMark, WheelEvent, Write, BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND,
     RENDER_CREDENTIALS_REFUSAL, RESIZE_UNDELIVERED, TIMER_FIRE_LIMIT, VIRTUAL_FRAME_MS,
 };
 pub use runner::{AppState, Forma, GrantsData, LiveApplied, LiveRefusal, Place};

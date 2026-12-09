@@ -40,6 +40,7 @@ mod arrive;
 mod back;
 pub mod bars;
 mod build_channel;
+mod check;
 mod checks;
 pub mod clipboard;
 mod clock;
@@ -195,7 +196,7 @@ mod swipe_tests;
 mod visibility_tests;
 
 pub use clock::{wall_since, Wall};
-pub use device::{touch_only, Device, Pointing};
+pub use device::{desktop_pointing_input, pointing_input, touch_only, Device, Pointing};
 pub use exact_runner::{ScreenOrientation, ScreenReader};
 pub use hosted::action as field_action;
 use painter::cpu_info;
@@ -1155,7 +1156,8 @@ impl<D: DataSource> Presenter<D> {
             self.retire_pointer();
             self.arrange_settled();
             self.dirty |= error.is_some();
-            // The focus a commit leaves: its `autofocus`, then the route's.
+            // The focus a commit leaves: any landed arrival, its `autofocus`, then the route's.
+            error = error.or(self.focus_landed());
             error = error.or(self.autofocus());
             self.arrive();
         }

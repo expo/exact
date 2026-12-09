@@ -1,5 +1,5 @@
 import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
+import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferAnyInput, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -205,8 +205,9 @@ function tree(request) {
   }
   return reply;
 }
-export async function waitForInflight(deadline, includeRequests = false) {
-  while (waiting().length || includeRequests && host.wasm.exact_requests_pending() === 1) {
+export async function waitForInflight(deadline, includeRequests = false, answerTimerDue) {
+  while (!answerTimerDue?.() && (waiting().length || includeRequests && host.wasm.exact_requests_pending() === 1
+      || answerTimerDue && host.mediaAttaching.size)) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
       return false;
@@ -217,7 +218,7 @@ export async function waitForInflight(deadline, includeRequests = false) {
         timer = setTimeout(() => resolve(null), remaining);
       })]);
       clearTimeout(timer);
-      if (!helpers || !await helpers.waitForInflight(waiting, deadline)) {
+      if (!helpers || !await helpers.waitForInflight(waiting, deadline, answerTimerDue)) {
         return false;
       }
     } else {
@@ -617,7 +618,7 @@ function agentReply(request) {
           return finish({ error: `prefer mode: ${checked.error}` });
         }
         let prep, presentedChanged = false, modesChanged = false, tagThrew = false;
-        const apply = ({ page, font, fold, display, modePins }, restoring = false) => {
+        const apply = ({ page, font, fold, display, anyInput, modePins }, restoring = false) => {
           let out = null;
           const failed = preferSteps(restoring, [
             () => page && pageFacts.prefer(page),
@@ -627,6 +628,7 @@ function agentReply(request) {
               if (display === null) delete globalThis.__exactDisplayMode;
               else if (display !== undefined) globalThis.__exactDisplayMode = display;
             },
+            () => { if (anyInput !== undefined) preferAnyInput(anyInput); },
             () => pageChanged(),
             // `presented` is the runner's latch, not a page bit (LLP 1069.000 D6)
             () => {
@@ -658,7 +660,7 @@ function agentReply(request) {
         try {
           prep = preparePrefer(request, () => pageFacts.read(), document.documentElement);
           prep.before.modePins = pins && checked?.modes ? Object.keys(request.mode).filter((a) => Object.hasOwn(checked.modes, a)).map((a) => `${a}=${checked.modes[a]}`).join(",") || undefined : undefined;
-          const modes = apply({ page: request.page, fold: prep.nextFold, display: prep.display, modePins: request.mode ? pins : undefined });
+          const modes = apply({ page: request.page, fold: prep.nextFold, display: prep.display, anyInput: prep.anyInput, modePins: request.mode ? pins : undefined });
           if (modes?.error) return finish({ error: `prefer mode: ${modes.error}${rollback()}` });
           // @ref LLP 1121 D13 — the mode group: checked before any fact is set, the runner's `setMode`s in one commit after the rest
           const raw = {
@@ -844,9 +846,30 @@ function tagged(reply) {
 // the runner says; a timer's refusal is the error. A promise: the driver
 // awaits it. The agent's reply names the requests the server holds, which no clock waits on (`heldNamed`, LLP 1016.000 D9).
 async function clock(request) {
+  let landing = false;
+  const landDue = data => {
+    for (let yields = 0; yields <= 64; yields++) {
+      const { batch } = applyBatch(JSON.parse(readOut(host.wasm.exact_advance(host.agentClock, data ? 3 : 2))));
+      if (batch.error) {
+        return {
+          error: `clock: ${batch.error}`,
+          clock: host.agentClock
+        };
+      }
+      if (!batch.needsApply) {
+        landing = !!batch.landing;
+        return null;
+      }
+    }
+    return {
+      error: "clock: clock land exceeded 64 apply yields",
+      clock: host.agentClock
+    };
+  };
+  const timerDue = () => host.wasm.exact_answer_timer_due() !== 0;
   // The end of an input (LLP 1012 §2): the `then`s of the answers it settled
-  // land, the clock unmoved and no timer fired (Runner::land_then). `clock data` (web-js agent.js) first
-  // waits for activation and every request in flight, landing until a landing sends nothing (a test's first step).
+  // land, the clock unmoved and no timer fired (Runner::land_then).
+  // `clock data` also waits for requests and runs answer timers due at this time.
   if (request.land || request.data) {
     if (request.data) {
       await moduleReady;
@@ -856,43 +879,23 @@ async function clock(request) {
       settled: false,
       reason: "requests"
     };
-    const landDue = () => {
-      for (let yields = 0; yields <= 64; yields++) {
-        const { batch } = applyBatch(JSON.parse(readOut(host.wasm.exact_advance(host.agentClock, 2))));
-        if (batch.error) {
-          return {
-            error: `clock: ${batch.error}`,
-            clock: host.agentClock
-          };
-        }
-        if (!batch.needsApply) {
-          return null;
-        }
-      }
-      return {
-        error: "clock: clock land exceeded 64 apply yields",
-        clock: host.agentClock
-      };
-    };
     if (!request.data) {
-      return landDue() ?? { clock: host.agentClock };
+      return landDue(false) ?? { clock: host.agentClock };
     }
-    for (let round = 0; round < 16; round++) {
-      if (!(await waitForInflight(deadline, true) && await mediaAttached(deadline))) {
-        return unsettled;
-      }
-      const err = landDue();
-      if (err) {
-        return err;
-      }
-      if (!waiting().length && host.wasm.exact_requests_pending() !== 1 && !host.mediaAttaching.size) {
+    const pending = () => waiting().length || host.wasm.exact_requests_pending() === 1 || host.mediaAttaching.size;
+    for (let round = 0; round <= 16; round++) {
+      // Another answer can arm a due timer while a network request is still in flight.
+      if (!await waitForInflight(deadline, true, timerDue)) return unsettled;
+      const error = landDue(round < 16);
+      if (error) return error;
+      if (!landing && !pending() && !timerDue()) {
         return {
           clock: host.agentClock,
           settled: true
         };
       }
     }
-    return unsettled;
+    return timerDue() ? { ...unsettled, reason: "answer-timers" } : unsettled;
   }
   const settle = !!request.settle;
   if (host.imageHold) {
@@ -916,8 +919,29 @@ async function clock(request) {
     }
     const scrolled = host.scrollsSeen?.();
     /* a scroller still gliding ends first; one this round's work moves, the next round (agent-input.js) */
-    if (settle && !(await waitForInflight(deadline, true) && await mediaAttached(deadline))) {
-      return reply(false, true);
+    if (settle) {
+      // Let due-now answer timers interrupt the wait, run at the current clock, then resume waiting.
+      for (let timerRounds = 0; ; timerRounds++) {
+        if (!await waitForInflight(deadline, true, timerDue)) {
+          return reply(false, true);
+        }
+        if (!timerDue()) {
+          break;
+        }
+        if (timerRounds >= 16) {
+          return {
+            ...reply(false),
+            reason: "answer-timers"
+          };
+        }
+        const error = landDue(true);
+        if (error) {
+          return error;
+        }
+      }
+      if (!await mediaAttached(deadline)) {
+        return reply(false, true);
+      }
     }
     const pieceLoad = pieces.pending();
     if (pieceLoad) {

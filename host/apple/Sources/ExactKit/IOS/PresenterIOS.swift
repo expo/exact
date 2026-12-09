@@ -122,11 +122,13 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     var contextNodes: Set<UInt32> = []
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]
+    var dragsLoaded = false, transformGeometryLoaded = false, menusLoaded = false, collectionsLoaded = false, controlsLoaded = false, hasHeldElementScrolls = false
+    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []
     /// Transform and height drag handles, which the Drag module keeps.
-    lazy package var drags: DragHandles = DragLink.installed?.handles(self) ?? NoDragHandles()
+    lazy package var drags: DragHandles = { dragsLoaded = true; return DragLink.installed?.handles(self) ?? NoDragHandles() }()
     /// Reordering a list's rows: the lists family's (`ReorderLink`).
     lazy package var reorders: any ReorderHosting = ReorderLink.make?(self) ?? NoReorders()
-    lazy package var transformGeometry = TransformGeometryHost(self)
+    lazy package var transformGeometry: TransformGeometryHost = { transformGeometryLoaded = true; return TransformGeometryHost(self) }()
     package lazy var nativeGeometry = NativeGeometry(self)
     /// Nodes showing a `background-attachment: fixed` gradient (LLP 1066
     /// D7): re-aimed at the viewport when anything scrolls or a batch lands.
@@ -135,11 +137,15 @@ package final class Presenter {
     let intersectNodes = NSHashTable<NodeView>.weakObjects()
     let intersectScrolls = ScrollMembership()
     func reaimFixedGradients() {
-        guard fixedGradients.count > 0 else { return }
-        for node in fixedGradients.allObjects where node.window != nil { node.reaimFixedGradient() }
+        let nodes = fixedGradients.allObjects
+        guard !nodes.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for node in nodes where node.window != nil { node.reaimFixedGradient(inTransaction: true, visibleOnly: true) }
     }
     package var videoVisibility: VideoVisibilityHost?
-    lazy package var collections: any ListHosting = ListLink.make?(self) ?? NoLists()
+    lazy package var collections: any ListHosting = { collectionsLoaded = true; return ListLink.make?(self) ?? NoLists() }()
     package lazy var stickies: any StickyHosting = StickyLink.make?(self) ?? NoStickies()
     let tableGrid = TableGrid()
     lazy var pool = NodePool(self)
@@ -157,7 +163,7 @@ package final class Presenter {
     package lazy var rowCells: any RowCellsHosting = SwipeActionsLink.makeRowCells?(self) ?? NoRowCells()
     lazy var accent = AppAccent(self)
     /// The native menu arm (LLP 1021 D3).
-    package lazy var menus = MenuHost(presenter: self)
+    package lazy var menus: MenuHost = { menusLoaded = true; return MenuHost(presenter: self) }()
     /// The menus' interactions again, outside a batch: a view that came to hold authored content out of its parent
     /// (the tab bar's accessory) takes the menu an ancestor of it gives (`ContextMenuHost.syncMounts`).
     package func mountsChanged() {
@@ -179,7 +185,7 @@ package final class Presenter {
     package lazy var segments: any SegmentHosting = ControlLink.makeSegments?(self) ?? NoSegments()
     /// Present only when the composition links them (LLP 1047.001 D4).
     package lazy var groupedLists: GroupedLists? = GroupedListsLink.make?(self)
-    package lazy var controls = ControlHost(self)
+    package lazy var controls: ControlHost = { controlsLoaded = true; return ControlHost(self) }()
     package lazy var fieldSelections = FieldSelections(self)
     /// Nodes marked `hatch="word"` (LLP 1075.003.000).
     package internal(set) lazy var elements: any ElementHatching = NativeModuleLink.makeElements?(self) ?? NoElementHatches()
@@ -622,7 +628,7 @@ package final class Presenter {
     var owedText: Set<UInt32> = []
     /// The text namespace the paragraphs were last drawn in (`reconcileTextNamespace`).
     var textNamespace: Int?
-    var movingText: Set<UInt32> = []
+    var movingText: Set<UInt32> = [], inlineMenuTexts: Set<UInt32> = []
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
     #endif
@@ -840,8 +846,8 @@ package final class Presenter {
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
-        if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil }
-        defer { if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil } }
+        func settleListRows() { if !rowFill || menus.hasOpenContext { listRowDependencies = nil } else if skipRowsPasses && menusNeedSync { listRowDependencies?.invalidateMenus() } }
+        settleListRows(); defer { settleListRows() }
         if !applying { flats.begin(batch) }
         pool.begin(batch)
         swipeActions.prepare(batch)
@@ -938,6 +944,8 @@ package final class Presenter {
         var contextReferencesChanged = false
         #endif
         var ariaProps: [UInt32] = []
+        var ariaVisibilityChanged = false
+        var createdIDs = Set<UInt32>()
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
         func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
             switch kind {
@@ -968,6 +976,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style)); v.applyProps(set: op.props, clear: [])
                 if reused != nil { v.finishReuse() } else { v.embedFrame(self) }
                 views[id] = v; elements.created(v)
+                createdIDs.insert(id)
                 if v.kind == "video" { leaves?.created(v) }
                 if v.kind == "list" { listViews[id] = v }
                 if v.isParagraph { textViews[id] = v; noteOwedText(v) }
@@ -981,6 +990,7 @@ package final class Presenter {
                 if op.props["contextPopover"] != nil || op.clear.contains("contextPopover") { contextReferencesChanged = true }
                 #endif
                 if op.props["accessibilityDisabled"] != nil || op.clear.contains("accessibilityDisabled") { ariaProps.append(id) }
+                if op.props["accessibilityElementsHidden"] != nil || op.clear.contains("accessibilityElementsHidden") { ariaVisibilityChanged = true }
                 fragmentOffsetsWritten(op)
                 if flats.isFlat(id) { if flats.props(id, op) { return }; flats.promote(id) }
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
@@ -994,6 +1004,7 @@ package final class Presenter {
                 guard let v = views[id] ?? leaving[id]?.view else { return }
                 let color = v.style["text_color"], old = v.style
                 v.applyStyle(v.presented(op.style))
+                if v.style["display"] != old["display"] || v.style["visibility"] != old["visibility"] { ariaVisibilityChanged = true }
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
                 flats.styleChanged(id)
@@ -1225,21 +1236,24 @@ package final class Presenter {
             return node.heldAccessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
         })
         let disabledRoots = Set(ariaProps).union(ariaMoved)
+        let reparentedExisting = placedAnew[anewFrom...].contains { !createdIDs.contains($0) }
         NodeView.inkPlaced(placedAnew[anewFrom...].compactMap { views[$0] })
         placedAnew.removeSubrange(anewFrom...)
         // What a node's name, state and focus read: not its box (an autofocus waiting for one is indexed).
-        let named = (groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)
+        let controlNamed = batch.controlReads.map { touchedAndAbove(Array($0.keys)) } ?? []
+        let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed)
         // Finish controls and frames before UIKit synchronously lays out the destination.
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
-        if #available(iOS 27.1, *) { arrangements.sync() }
+        if #available(iOS 27.1, *), !rowFill { arrangements.sync() }
         #endif
         owners.writeScrollers(); flushScrollFits(); flats.flush() // and what the batch's later passes asked for
+        let visibilityChanged = ariaVisibilityChanged || reparentedExisting || (batch.controls && batch.controlReads == nil)
         afterBatch { [weak self] in
             guard let self else { return }
-            syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots); presentTips()
+            syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots, visibilityChanged: visibilityChanged); presentTips()
         }
         if pageGeometryOwed { rowFill = false }
         #if os(iOS)
@@ -1281,6 +1295,7 @@ package final class Presenter {
             if !textViews.isEmpty { textViews.removeValue(forKey: id) }
             if !owedText.isEmpty { owedText.remove(id) }
             if !movingText.isEmpty { movingText.remove(id) }
+            if !inlineMenuTexts.isEmpty { inlineMenuTexts.remove(id) }
         }
         scrollPump.forget(id)
         drags.retire(id)

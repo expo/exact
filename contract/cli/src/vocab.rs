@@ -194,19 +194,6 @@ struct Event {
     handlers: Vec<(&'static str, String)>,
 }
 
-/// The records a handler hands by the control it is on, which
-/// `event_record` (one record a handler) does not say: the type checker's
-/// `payload` and `edits_text` rules.
-const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
-    ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
-    ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
-    ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
-    ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
-    ("Picked", "change", "`change=act` on `input type=\"file\"` calls `action act(files: Picked[])` (LLP 1069.002)"),
-    ("Picked", "drop", "`drop=act` hands `DragEvent.files` as `Picked[]`: `path` is a `doc:` handle, `name` is its last segment, `size` is the bytes (0 and `type` `\"\"` for a folder), and `width`, `height` and `duration` are `none` (LLP 1094.001 D1)"),
-    ("Picked", "paste", "`paste=act` hands `ClipboardEvent.files` as `Picked[]`: `path` is a `doc:` handle and `width`, `height` and `duration` are `none` (LLP 1069.010)"),
-];
-
 fn event(name: &str) -> Option<Event> {
     let mut handlers: Vec<(&'static str, String)> = vocab::attrs()
         .into_iter()
@@ -223,7 +210,7 @@ fn event(name: &str) -> Option<Event> {
         })
         .collect();
     handlers.extend(
-        CONTROL_RECORDS
+        notes::CONTROL_RECORDS
             .iter()
             .filter(|(record, _, _)| *record == name)
             .map(|(_, h, calls)| (*h, calls.to_string())),
@@ -920,7 +907,7 @@ const LINE_HEIGHT: &str = "on iOS a text style's line height is the pitch UIKit 
 
 const SCALE: &str = "one or two factors, x then y, as CSS scale: `scale=\"1 0.5\"` keeps width and halves height; one value applies to both axes. Numbers and percentages work on rows and in keyframes, transitions and springs. `none` is `1 1`.";
 
-const TRANSLATE: &str = "one or two lengths, x then y, and an optional z length, as CSS's `translate`: each of x and y is px (unitless zero allowed), `rem`, a percentage of the box's own border box, or a `calc()` of them (`translate=\"calc(50% - 12px) 0\"`, `translate=\"calc(1rem - 4px) 0px\"`), and z is px, `rem`, or a `calc()` of them; `rem` resolves against the root font size and updates when it changes, and transitions interpolate the length and the percentage separately, as CSS does a `calc()`. Viewport, `em` and `env()` lengths are refused (and `@keyframes` takes px and percentages only)";
+const TRANSLATE: &str = "one or two lengths, x then y, and an optional z length, as CSS's `translate`: each of x and y is px (unitless zero allowed), `rem`, a viewport unit (`vw`, `vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw`, `dvh`), a percentage of the box's own border box, or a `calc()` of px/`rem`/`%` or one viewport unit and `%` (`translate=\"calc(50% - 12px) 0\"`, `translate=\"calc(1rem - 4px) 0px\"`, `translate=\"0 calc(50svh - 25%)\"`), and z is px, `rem`, or a `calc()` of them; `rem` resolves against the root font size and viewport units against the viewport size, updating when either changes, and transitions interpolate the length and the percentage separately, as CSS does a `calc()`. Container (`cqw`..`cqmax`), `em` and `env()` lengths, and mixing a viewport unit with px, `rem` or another viewport unit are refused (`@keyframes` takes px and percentages only)";
 /// Charlie, 2026-11-10 (issues/20261021-scroll-drag-events-and-hit-slop.md).
 const HIT_SLOP: &str = "not CSS: how far past its box a pointer still reaches the node, one to four nonnegative lengths as `padding` takes them (React Native's `hitSlop`): `-exact-hit-slop=\"8px\"` on a 28px icon button takes a tap 8px outside it. Layout, paint and accessibility never see it, and `tap <target>` still aims at the box's middle. Where boxes overlap the front one takes the pointer, slop and all; an `overflow` other than `visible` on the node or an ancestor clips it. On the web a positioned pseudo-element is the slop: it reaches from the padding edge, so a border's width comes off it, and a node that says no `position` becomes `position: relative`. An `image`, `input` or other replaced element refuses it (`lower-hit-slop`): give the slop to the box or button that holds it";
 /// LLP 1057.001.000 D1–D4.
@@ -1073,6 +1060,10 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
             }
             if name == "navigate" {
                 doc["note"] = NAVIGATE.into();
+            }
+            if name == "load" {
+                doc["note"] = notes::note(name).unwrap().into();
+                doc["image"] = json!({ "calls": notes::IMAGE_LOAD_CALLS, "params": [], "record": "ImageLoadEvent" });
             }
             if name == "playing" {
                 doc["note"] = PLAYING.into();

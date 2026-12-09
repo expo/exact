@@ -395,12 +395,7 @@ impl Em<'_> {
             StyleId::BorderWidthBottom if b.written => Some("data-exact-bottom-width"),
             StyleId::BorderStyleBottom if b.written => Some("data-exact-bottom-style"),
             StyleId::BackgroundImage if b.written => Some("data-exact-background-image"),
-            StyleId::Display
-                if parts.props.contains_key("data-groupedrowseparator")
-                    || parts.props.contains_key("data-native") =>
-            {
-                Some("data-exact-hidden")
-            }
+            StyleId::Display if parts.tag != "option" => Some("data-exact-hidden"),
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
             StyleId::Height if b.written && (button || image || select) => {
                 Some("data-exact-height")
@@ -440,7 +435,11 @@ impl Em<'_> {
                 }
             } else {
                 let when = if id == StyleId::Display {
-                    "v===\"none\"?\"\":null"
+                    if parts.css.split(';').any(|d| d.trim() == "display:none") {
+                        "v==null||/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    } else {
+                        "/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    }
                 } else {
                     "v==null?null:\"\""
                 };
@@ -1259,7 +1258,12 @@ impl Em<'_> {
             let entry = (prop.kind() == exact_kernel::PropKind::Str)
                 .then(|| style::literal(self.plan, self.plan.code(b.expr)))
                 .flatten()
-                .filter(|v| v.as_str() == Some(""))
+                .filter(|v| {
+                    v.as_str().is_some_and(|s| {
+                        s.is_empty()
+                            || (prop == PropId::AccessibilityRoleDescription && s.trim().is_empty())
+                    })
+                })
                 .and_then(|_| style::prop_name(node_type, prop).ok())
                 .filter(|_| exact_web::host::template::omits_empty(prop, node_type));
             if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {

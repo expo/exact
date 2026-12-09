@@ -5,6 +5,7 @@ import ExactSurfaces
 @testable import ExactKit
 @testable import ExactImages
 @testable import ExactCollections
+@testable import ExactHeavyLeaves
 
 /// A scroll asks the pump for work only when work is owed: a paragraph
 /// without all its pixels, or a list's rows. A screen whose text is all
@@ -618,6 +619,238 @@ final class ScrollPumpIOSTests: XCTestCase {
         }
         XCTAssertGreaterThan(completions, 0)
         XCTAssertFalse(completionRequestedFrames, "a worker completion starts the next text job without waking the display link")
+    }
+
+    /// `ScrollPump` adopts the mounted screen's maximum refresh interval on `dragBegan` / `pump`
+    /// while `FrameClock` is off during scrolling, and `recordFillCost` scales async fill cost estimates.
+    func testPumpAdoptsScreenRefreshIntervalAndRecordsAsyncFillCost() throws {
+        let session = ExactApp.shared.makeSession(label: "pump-refresh-and-cost")
+        defer { session.destroy() }
+        let p = session.presenter
+        mount(p)
+        let scroll = UIScrollView(frame: window.bounds)
+        window.addSubview(scroll)
+        defer { scroll.removeFromSuperview() }
+        let expected = 1.0 / Double(max(1, window.screen.maximumFramesPerSecond))
+        p.scrollPump.refreshInterval = 1.0 / 30.0
+        p.scrollPump.dragBegan(scroll)
+        XCTAssertEqual(p.scrollPump.refreshInterval, expected, accuracy: 0.0001,
+                       "dragBegan syncs refreshInterval to the mounted screen's maximum refresh rate")
+        XCTAssertEqual(p.scrollPump.sliceBudget, min(0.004, max(0.001, expected * 0.24)), accuracy: 0.0001)
+        // Recording an async fill's main-thread apply cost updates the per-list row cost cleanly.
+        p.scrollPump.recordFillCost(42, seconds: 0.0004, rows: 4)
+        XCTAssertEqual(p.scrollPump.refreshInterval, expected, accuracy: 0.0001)
+    }
+
+    /// When an off-main `createOnly` fill lands during active travel (`travelled == true`) inside the
+    /// retirement hysteresis band, unacknowledged row measurements alone must not force a synchronous
+    /// `retireOwed` round-trip on the next slice; coming to rest still flushes them.
+    func testOffMainFillLandingDuringTravelSkipsSynchronousRetireForUnacknowledgedMeasurements() throws {
+        let session = ExactApp.shared.makeSession(label: "pump-travel-landed")
+        defer { session.destroy() }
+        let p = session.presenter
+        mount(p)
+        let host = try XCTUnwrap(p.collections as? CollectionHost)
+        var offMainCalls = 0
+        var syncFeedbackCalls = 0
+        host.motion = { _ in 500.0 }
+        host.onFill = { _, _ in offMainCalls += 1 }
+        host.onFeedback = { _ in syncFeedbackCalls += 1 }
+        let window: [String: Any] = [
+            "built": [0.0, 900.0], "retire": [0.0, 900.0], "reveal": [0.0, 900.0],
+            "edges": [0.0, 4000.0], "margin": [0.0, 0.0], "mask": 0, "leadSeconds": 0.25, "maxLead": 1000.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10, 11]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 300.0, "w": 400.0, "h": 300.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 4000.0],
+            ["op": "collections", "items": [[
+                "view": 1, "revision": 1, "scrollSequence": 1, "count": 20, "totalExtent": 4000.0, "pending": false,
+                "window": window,
+                "rows": [
+                    ["view": 10, "root": 10, "epoch": 1, "index": 0, "measured": false],
+                    ["view": 11, "root": 11, "epoch": 1, "index": 1, "measured": false],
+                ],
+            ]]],
+        ]))
+        XCTAssertTrue(host.owns(1))
+
+        // Seed `lastFacts` via an initial report so `same == true` enables `onFill` on the next slice.
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(syncFeedbackCalls, 1, "first report without lastFacts runs synchronously")
+        syncFeedbackCalls = 0
+
+        // Scroll while travelling so `travelled == true` and the next `fillSlice` dispatches off-main `createOnly`.
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        sv.contentOffset.y = 100
+        host.changed(1, user: true)
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(offMainCalls, 1, "fillSlice dispatches off-main build while travelling")
+        p.apply(wireBatch([
+            ["op": "create", "id": 12, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10, 11, 12]],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 600.0, "w": 400.0, "h": 300.0],
+            ["op": "collections", "items": [[
+                "view": 1, "revision": 2, "scrollSequence": 1, "count": 20, "totalExtent": 4000.0, "pending": false,
+                "window": window,
+                "rows": [
+                    ["view": 10, "root": 10, "epoch": 1, "index": 0, "size": 300.0, "measured": true],
+                    ["view": 11, "root": 11, "epoch": 1, "index": 1, "size": 300.0, "measured": true],
+                    ["view": 12, "root": 12, "epoch": 1, "index": 2, "measured": false],
+                ],
+            ]]],
+        ]))
+        let added = host.landed(1, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertEqual(added, 1, "landed reports newly added rows for async fill cost tracking")
+        XCTAssertFalse(host.hasRetireOwed, "unacknowledged measurements alone must not force synchronous retireOwed during travel")
+        XCTAssertEqual(syncFeedbackCalls, 0)
+
+        // Coming to rest still flushes unacknowledged measurements.
+        host.motion = { _ in nil }
+        host.rested(1)
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(offMainCalls + syncFeedbackCalls, 2, "coming to rest reports remaining unacknowledged measurements")
+    }
+
+    /// Pending heavy leaves drop `FrameClock` during user scrolling (expo/exact#2180), release at most one per
+    /// coalesced post-scroll turn, release under a held drag via timer, and resume at `.default` rate at rest.
+    func testHeavyLeavesDropDisplayLinkDuringScrollAndReleaseAtRest() throws {
+        let session = ExactApp.shared.makeSession(label: "pump-heavy-leaves")
+        defer { session.destroy(); window.isHidden = true }
+        let p = session.presenter
+        mount(p)
+        let leaves = try XCTUnwrap(p.leaves as? HeavyLeaves)
+        let savedSamples = HeavyLeaves.saveSamplesForTests()
+        defer { HeavyLeaves.restoreSamplesForTests(savedSamples) }
+        for _ in 0..<6 { HeavyLeaves.record("video", 1.0) }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 2400.0],
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 50, "totalExtent": 2400.0, "pending": false, "rows": []]]],
+        ]))
+        p.apply(wireBatch([
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "children", "id": 1, "ids": [10]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 900.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+            ["op": "collections", "items": [["view": 1, "revision": 2, "scrollSequence": 0, "count": 50, "totalExtent": 2400.0, "pending": false,
+                "rows": [["view": 10, "root": 10, "epoch": 1, "index": 15, "measured": true, "size": 60.0]]]]],
+        ]))
+        let list = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(list.scroll), video = try XCTUnwrap(p.views[11])
+        XCTAssertTrue(leaves.isPending(video), "far heavy leaf waits")
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "far heavy leaf asks for no display link at rest")
+
+        // Exercise dragBegan dropping an active rest clock: bring two far leaves near at rest so the clock starts.
+        p.apply(wireBatch([
+            ["op": "create", "id": 12, "kind": "view"],
+            ["op": "create", "id": 13, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "children", "id": 12, "ids": [13]],
+            ["op": "children", "id": 1, "ids": [10, 12]],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 960.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 13, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+        ]))
+        let releasedBefore = leaves.released
+        scroll.contentOffset.y = 850
+        waitForMainQueue("post-scroll pass at rest starts FrameClock for the second near leaf")
+        XCTAssertEqual(leaves.released, releasedBefore + 1, "post-scroll pass releases exactly one near leaf")
+        XCTAssertTrue(FrameClock.shared.wants(leaves), "remaining near leaf at rest takes FrameClock")
+
+        final class MovingScroll: UIScrollView {
+            var fakeDragging = false
+            override var isDragging: Bool { fakeDragging }
+        }
+        let fake = MovingScroll(frame: window.bounds)
+        window.addSubview(fake)
+        defer { fake.removeFromSuperview() }
+        fake.fakeDragging = true
+        p.scrollPump.dragBegan(fake)
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "dragBegan drops a running HeavyLeaves FrameClock")
+        leaves.batchApplied(moved: true)
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "batchApplied must not start FrameClock while scrolling")
+
+        // Move two far leaves into view while scrolling: neither builds inside scrollViewDidScroll;
+        // the coalesced post-scroll pass builds exactly one, and scrollEnded resumes at `.default` rate.
+        p.apply(wireBatch([
+            ["op": "create", "id": 14, "kind": "view"],
+            ["op": "create", "id": 15, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "create", "id": 16, "kind": "view"],
+            ["op": "create", "id": 17, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "children", "id": 14, "ids": [15]],
+            ["op": "children", "id": 16, "ids": [17]],
+            ["op": "children", "id": 1, "ids": [10, 12, 14, 16]],
+            ["op": "frame", "id": 14, "x": 0.0, "y": 1600.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 15, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+            ["op": "frame", "id": 16, "x": 0.0, "y": 1660.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 17, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+        ]))
+        let v15 = try XCTUnwrap(p.views[15]), v17 = try XCTUnwrap(p.views[17])
+        XCTAssertTrue(leaves.isPending(v15))
+        XCTAssertTrue(leaves.isPending(v17))
+        XCTAssertFalse(FrameClock.shared.wants(leaves))
+        let releasedBeforeMove = leaves.released
+        scroll.contentOffset.y = 1500
+        XCTAssertTrue(leaves.isPending(v15) && leaves.isPending(v17), "scrolled must not construct heavy leaves inside scrollViewDidScroll")
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "no display link while scrolling")
+        waitForMainQueue("coalesced post-scroll heavy-leaf release")
+        XCTAssertEqual(leaves.released, releasedBeforeMove + 1, "post-scroll pass releases exactly one near leaf")
+        XCTAssertFalse(leaves.isPending(v15), "first near leaf realized")
+        XCTAssertTrue(leaves.isPending(v17), "second near leaf waits for next turn")
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "no display link while another scroller still moves")
+        fake.fakeDragging = false
+        p.scrollPump.scrollEnded()
+        XCTAssertTrue(FrameClock.shared.wants(leaves), "scrollEnded resumes paced release for a near pending leaf")
+        if FrameClock.shared.asking == 1 << UInt64(FrameClock.Order.heavyLeaves.rawValue) {
+            XCTAssertEqual(FrameClock.shared.rate, .default, "rest release uses .default frame rate, never pinning ProMotion")
+        }
+        FrameClock.shared.fire(try XCTUnwrap(FrameClock.shared.link))
+        XCTAssertFalse(leaves.isPending(v17), "one FrameClock tick at rest realizes the near heavy leaf")
+        XCTAssertFalse(FrameClock.shared.wants(leaves), "FrameClock drops once no near heavy leaf waits")
+
+        // Held drag / blocked motion: when motion stays active without new scroll callbacks,
+        // the still timer releases a waiting near leaf after `ScrollPump.travelLifetime` with no FrameClock.
+        p.apply(wireBatch([
+            ["op": "create", "id": 18, "kind": "view"],
+            ["op": "create", "id": 19, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "children", "id": 18, "ids": [19]],
+            ["op": "children", "id": 1, "ids": [10, 12, 14, 16, 18]],
+            ["op": "frame", "id": 18, "x": 0.0, "y": 2100.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 19, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+        ]))
+        let v19 = try XCTUnwrap(p.views[19])
+        XCTAssertTrue(leaves.isPending(v19))
+        fake.fakeDragging = true
+        p.scrollPump.dragBegan(fake)
+        // Put two near leaves at y=2100..2160 so the post-scroll pass leaves the second waiting for the still timer.
+        p.apply(wireBatch([
+            ["op": "create", "id": 20, "kind": "view"],
+            ["op": "create", "id": 21, "kind": "video", "props": ["muted": "true", "playsinline": "true"], "style": ["width": 80, "height": 40]],
+            ["op": "children", "id": 20, "ids": [21]],
+            ["op": "children", "id": 1, "ids": [10, 12, 14, 16, 18, 20]],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 2160.0, "w": 400.0, "h": 60.0],
+            ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 80.0, "h": 40.0],
+        ]))
+        let v21 = try XCTUnwrap(p.views[21])
+        XCTAssertTrue(leaves.isPending(v21))
+        scroll.contentOffset.y = 2000
+        waitForMainQueue("post-scroll pass releases first leaf and arms still timer for second")
+        XCTAssertFalse(leaves.isPending(v19))
+        XCTAssertTrue(leaves.isPending(v21))
+        XCTAssertFalse(FrameClock.shared.wants(leaves))
+        waitFor("still timer realizes waiting near leaf while drag holds", cap: 2) {
+            !leaves.isPending(v21) && !FrameClock.shared.wants(leaves)
+        }
+        fake.fakeDragging = false
+        p.scrollPump.scrollEnded()
     }
 }
 #endif
