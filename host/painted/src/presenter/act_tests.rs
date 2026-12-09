@@ -1,10 +1,11 @@
 //! The person's acts in a painted window (LLP 1123 D6): with them marked, the session keeps one
 //! budget of geometry corrections, which their acts renew and nothing else does.
 use super::*;
-use crate::presenter::{PainterChoice, PathBuf};
 use exact_kernel::ViewId;
 use exact_plan::Value;
-use std::{cell::Cell, rc::Rc};
+
+#[path = "act_settle_tests.rs"]
+mod settle;
 
 /// `hero` is one wider than it last read, so every delivery moves it again; a press arms a
 /// timer that widens another box.
@@ -1251,144 +1252,4 @@ fn authored_viewport_translate_and_press_follow_resize() {
             .press_translate,
         exact_kernel::Vec2 { x: 40., y: 60. }
     );
-}
-
-#[test]
-fn a_reader_scroll_that_crosses_no_threshold_finishes_two_commits() {
-    // Each of the reader's samples runs `slid`, which writes `far` only past 300 points. A sample
-    // short of that finishes the scroll's own commit and the act's end. The sample that passes it
-    // draws what `far` changes
-    let rows = (0..70)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut p = boot_source(&format!(
-        "component App
-  state far = false
-  action slid(x: number, y: number)
-    if y > 300
-      far = true
-  view
-    main width=\"100%\" height=\"100%\"
-      column testId=\"mark\" width=10 height=(far ? 30 : 10)
-      list virtualized=true estimated-item-height=20 height=200 testId=\"items\" scroll=slid
-        for n in [{rows}] key=n
-          text `${{n}}` height=20
-"
-    ));
-    let items = view(&p, "items");
-    let b = p.box_of(items).unwrap();
-    let rev = p.reader_under(b.rect.0 + 10., b.rect.1 + 10., 1.)[5] as u32;
-    let sample = |p: &mut Presenter<()>, by: f32| {
-        let (at, before) = (p.host.now() + 16., p.finished_commits);
-        let went = p.person(at, |p| p.reader_scrolled(items, (0., by), rev));
-        assert_eq!(went, Some((0., by)));
-        p.finished_commits - before
-    };
-    let mark = |p: &Presenter<()>| {
-        let kernel = p.host().kernel();
-        let key = kernel.find_by_test_id("mark")[0];
-        kernel.node_by_key(key).unwrap().frame.height
-    };
-    let short = [50., 50., 50.].map(|by| sample(&mut p, by));
-    assert_eq!((short, mark(&p)), ([2; 3], 10.));
-    sample(&mut p, 200.);
-    assert_eq!(p.host.runner().slot("far"), Some(&Value::Bool(true)));
-    assert_eq!(mark(&p), 30.);
-}
-
-/// `p`'s window on a display clock at 0 ms that the test moves, with the person's acts marked.
-fn on_a_clock<D: DataSource>(p: &mut Presenter<D>) -> Rc<Cell<f64>> {
-    let wall = Rc::new(Cell::new(0.));
-    let read = Rc::clone(&wall);
-    p.set_live_clock(Some(Rc::new(move || read.get())));
-    p.host.mark_inputs();
-    wall
-}
-
-fn boot_with<D: DataSource>(source: &str, data: D) -> Presenter<D> {
-    let (p, error) = Presenter::boot_with(
-        &crate::test_plan(source),
-        data,
-        (400., 400.),
-        1.,
-        PathBuf::new(),
-        PainterChoice::Cpu,
-    )
-    .unwrap();
-    assert!(error.is_none(), "{error:?}");
-    p
-}
-
-#[test]
-fn a_control_an_overdue_hold_hides_loses_the_focus_before_the_act() {
-    // The fade to hidden waits for a present that never comes, so it starts when it is overdue.
-    // `tick` may release it before the act's own advance does
-    for ticked in [false, true] {
-        let mut p = boot_with(
-            "component App
-  state hide = false
-  action conceal
-    hide = true
-  view
-    column
-      button \"Target\" testId=\"target\" transition=\"visibility 100ms\" visibility=(hide ? \"hidden\" : \"visible\")
-      button \"Hide\" press=conceal testId=\"hide\"
-",
-            (),
-        );
-        let wall = on_a_clock(&mut p);
-        p.presents_pictures(true);
-        p.frame();
-        let carried = p.picture_carried();
-        assert_eq!(p.picture_presented(carried, 0.), None);
-        let target = view(&p, "target");
-        p.tap(view(&p, "hide")).unwrap();
-        p.set_focus(Some(target), 0.);
-        assert!(p.host.engine().held_since().is_some(), "the fade waits");
-        assert_eq!(p.focus(), Some(target), "it shows until the fade starts");
-        wall.set(5000.);
-        if ticked {
-            p.tick(5000.);
-        }
-        assert_eq!(p.person(5000., |p| p.focus()), None, "ticked: {ticked}");
-    }
-}
-
-#[test]
-fn an_answers_timer_due_by_an_act_goes_out_before_its_input() {
-    use exact_runner::{Answer, DataError, Dispatch, Request, Store};
-
-    struct Work;
-    impl exact_runner::HostWork for Work {}
-
-    /// One answer, which waits for its own timer at 100 ms.
-    #[derive(Default)]
-    struct Waits {
-        dispatched: bool,
-    }
-    impl DataSource for Waits {
-        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::UnknownSource(name.into()))
-        }
-        fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
-            Ok(Answer::Later(Request::continuation::<Work>(1).due(100)))
-        }
-        fn dispatch(&mut self, _: u64, _: &Store) -> Dispatch {
-            self.dispatched = true;
-            Dispatch::Held
-        }
-    }
-
-    let mut p = boot_with(
-        "component App
-  resource item = item() as shape number
-  view
-    text \"x\"
-",
-        Waits::default(),
-    );
-    p.host.mark_inputs();
-    assert!(!p.person(50., |p| p.host.runner_mut().data().dispatched));
-    assert!(p.person(150., |p| p.host.runner_mut().data().dispatched));
 }
