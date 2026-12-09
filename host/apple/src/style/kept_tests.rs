@@ -40,10 +40,11 @@ fn style_of(source: &str, test_id: &str) -> serde_json::Value {
 fn a_bar_face_buttons_child_keeps_its_authored_size() {
     let source = r#"component App
   view
-    header
-      button testId="face" width=44 height=44
-        image "symbol:star" testId="face-image" width=24 height=24
-    image "symbol:star" testId="plain-image" width=24 height=24
+    column
+      header
+        button testId="face" width=44 height=44
+          image "symbol:star" testId="face-image" width=24 height=24
+      image "symbol:star" testId="plain-image" width=24 height=24
 "#;
     let face = style_of(source, "face-image");
     assert_eq!(face["width"], 24, "{face}");
