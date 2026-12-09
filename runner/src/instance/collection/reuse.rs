@@ -72,6 +72,8 @@ const REFUSED_STYLES: &[StyleId] = &[
 ];
 
 /// Whether a rebind could carry state of this site's into another item's row.
+/// Its rows are its own and its `@media` blocks'; a state look (`:hover`,
+/// `:active`, `:focus-visible`) holds paint alone, none of it refused.
 fn site_refused(plan: &Plan, node: NodesId) -> bool {
     let row = plan.node(node);
     if row.surface.is_some()
@@ -81,6 +83,7 @@ fn site_refused(plan: &Plan, node: NodesId) -> bool {
     }
     row.bindings
         .iter()
+        .chain(plan.media_for(node).iter().flat_map(|m| m.bindings.iter()))
         .map(|b| plan.binding(b))
         .any(|b| match b.kind {
             BindingKind::Prop => REFUSED_PROPS.iter().any(|p| *p as u16 == b.id),

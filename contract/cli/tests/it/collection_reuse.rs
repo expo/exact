@@ -530,3 +530,23 @@ fn a_focused_row_whose_item_left_is_not_rebound() {
     assert_eq!(r.last_instance_work().rows_rebound, mounted.len() - 1);
     assert!(r.kernel().node(mounted[1].view).is_none());
 }
+
+/// A row whose exit animation an `@media` block names is not rebound when
+/// its item leaves: it exits, as a row whose own rows name one does.
+#[test]
+fn a_row_whose_media_names_an_exit_is_not_rebound_when_its_item_leaves() {
+    let root = "    column testId=`row-${x.id}` height=64 press=toggle transition=\"opacity 200ms\" opacity=(x.even ? 1 : 0.5)\n";
+    let source = replacing().replace(
+        root,
+        &format!(
+            "{root}      @media (min-width: 0px)\n        -exact-exit-animation=\"fade 1s\"\n"
+        ),
+    );
+    let mut r = boot(&source, true);
+    r.set_viewport(640., 900.).unwrap();
+    report(&mut r, 0.);
+    let mounted = r.collections()[0].rows.len();
+    let receipt = replace(&mut r);
+    assert_eq!(r.last_instance_work().rows_rebound, 0);
+    assert_eq!(receipt.exits.len(), mounted);
+}
