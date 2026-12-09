@@ -513,6 +513,71 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'https://other.example', pathPrefixes: ['/a/'] }] } } }, /includes a scheme/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: '*.other.example', pathPrefixes: ['/a/'] }] } } }, /is a wildcard host/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/a/'] }, { host: 'OTHER.example', pathPrefixes: ['/b/'] }] } } }, /repeats another entry/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example' }] } } }, /declare at least one path in pathPrefixes, paths or pathAdvancedPatterns/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/[^/+/builds'] }] } } }, /unclosed "\["/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/[]/builds'] }] } } }, /empty character class/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a{3,1}'] }] } } }, /inverted "\{3,1\}"/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a++'] }] } } }, /unexpected "\+" quantifier/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/foo\\'] }] } } }, /trailing|unescaped backslash/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/accounts/'], pathAdvancedPatterns: ['/accounts/[^/]+/builds/[^/]+'] }] } } }, /already covered by pathPrefix "\/accounts\/"/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping and Android 15+ exclusion grouping', async () => {
+  const { readManifest, nativeManifestMetadata } = await import('./app.mjs');
+  const { withAppLinks } = await import('./android-manifest.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-advanced-'));
+  const manifest = {
+    name: 'Services',
+    app: { id: 'dev.expo.services', name: 'Expo Services' },
+    host: {
+      ios: { team: 'TEAM', associatedDomains: ['applinks:expo.dev'] },
+      android: {
+        minimumOS: '12',
+        certificates: [CERT],
+        appLinks: [{
+          host: 'expo.dev',
+          pathAdvancedPatterns: [
+            '/accounts/[^/]+/projects/[^/]+/builds/[^/]+',
+            '/accounts/[^/]+/projects/[^/]+/observe/.*',
+            '/files/[^/]+\\.pdf',
+          ],
+        }],
+      },
+    },
+  };
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    const parsed = readManifest(dir, 'services');
+    const filters = androidLinkFilters(parsed);
+    assert.equal(filters.length, 1);
+    assert.deepEqual(filters[0].pathAdvancedPatterns, [
+      '/accounts/[^/]+/projects/[^/]+/builds/[^/]+',
+      '/accounts/[^/]+/projects/[^/]+/observe/.*',
+      '/files/[^/]+\\.pdf',
+    ]);
+    assert.equal(nativeManifestMetadata(parsed, 'android').links.length, 1);
+
+    const xml = withAppLinks('', filters);
+    assert.match(xml, /<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/builds\/\[\^\/\]\+" \/>/);
+    assert.match(xml, /<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/observe\/\.\*" \/>/);
+    assert.match(xml, /<data android:pathAdvancedPattern="\/files\/\[\^\/\]\+\\\\\.pdf" \/>/);
+
+    // When an HTTPS auth callback matches a pattern on Android 15+, matchers move into uri-relative-filter-group.
+    const cb = ['https://expo.dev/accounts/acme/projects/app/observe/callback'];
+    const filters15 = androidLinkFilters({ ...parsed, host: { ...parsed.host, android: { ...parsed.host.android, minimumOS: '15' } } }, cb);
+    const xml15 = withAppLinks('', filters15);
+    assert.match(xml15, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/accounts\/acme\/projects\/app\/observe\/callback" \/>/);
+    assert.match(xml15, /<uri-relative-filter-group>\n\s*<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/observe\/\.\*" \/>/);
+    assert.doesNotMatch(xml15, /<data android:host="expo.dev" \/>\n\s*<data android:pathAdvancedPattern=/);
+
+    const app = appOf(parsed);
+    const root = mkdtempSync(resolve(tmpdir(), 'exact-android-advanced-out-'));
+    try {
+      const lines = writeLinkFiles(root, app);
+      assert.match(lines[0], /expo\.dev \(\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/builds\/\[\^\/\]\+/);
+      assert.match(lines[0], /open the Android app/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

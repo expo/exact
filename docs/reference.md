@@ -1019,9 +1019,14 @@ while leaving `/` in the browser), use either:
 - **Raw Android `host.android.appLinks`**, the Android counterpart of
   `host.ios.associatedDomains` for hosts outside `handle_links: "preferred"` (for
   example when an external website serves its own `apple-app-site-association`
-  and `assetlinks.json`): an array of `{ "host", "pathPrefixes"?, "paths"? }`
-  with concrete hostnames and origin-relative paths. Refused beside
-  `"not-preferred"` or for any host `handle_links: "preferred"` already claims.
+  and `assetlinks.json`): an array of
+  `{ "host", "pathPrefixes"?, "paths"?, "pathAdvancedPatterns"? }`
+  with concrete hostnames and origin-relative paths. `pathAdvancedPatterns`
+  accepts Android `PATTERN_ADVANCED_GLOB` expressions (API 26+, emitted as
+  `android:pathAdvancedPattern` with XML backslash escaping applied) for routes
+  with dynamic segments such as `/accounts/[^/]+/projects/[^/]+/builds/[^/]+`.
+  Refused beside `"not-preferred"` or for any host `handle_links: "preferred"`
+  already claims.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`

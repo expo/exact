@@ -95,6 +95,90 @@ export function baseIdentity(manifest) {
 /** The raw Apple list, `host.ios.associatedDomains`, for what has no web name. */
 export const rawAppleDomains = (manifest) => Array.isArray(manifest.host?.ios?.associatedDomains) ? manifest.host.ios.associatedDomains : [];
 
+/** Parse an Android `PATTERN_ADVANCED_GLOB` path pattern (API 26+, `PatternMatcher.PATTERN_ADVANCED_GLOB`) into a
+ * JS `RegExp` and its guaranteed leading literal prefix, or `{ problem }`. */
+function parseAdvancedPattern(pattern) {
+  if (!/^\/(?!\/)/.test(pattern) || /[?#\s]/.test(pattern)) {
+    return { problem: 'is not an absolute path pattern (one leading /, no query, fragment or whitespace)' };
+  }
+  if (pattern.includes('//')) return { problem: 'contains an empty path segment ("//")' };
+  if (pattern.includes('%')) return { problem: 'contains %; write the decoded path without percent-encoding' };
+  if (/(^|\/)\.\.?(\/|$)/.test(pattern)) return { problem: 'has a dot segment' };
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let re = '^', prefix = '', inPrefix = true, canQuantify = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '\\') {
+      if (i + 1 >= pattern.length) return { problem: 'ends with an unescaped backslash' };
+      const lit = pattern[++i];
+      if (inPrefix) prefix += lit;
+      re += esc(lit);
+      canQuantify = true;
+    } else if (c === '[') {
+      inPrefix = false;
+      let j = i + 1, body = '';
+      if (j < pattern.length && pattern[j] === '^') { body += '^'; j++; }
+      let items = 0;
+      while (j < pattern.length && pattern[j] !== ']') {
+        if (pattern[j] === '\\') {
+          if (j + 1 >= pattern.length) return { problem: 'has an unescaped backslash inside [...]' };
+          body += esc(pattern[++j]);
+        } else if (pattern[j] === '[') {
+          return { problem: 'contains an unescaped "[" inside [...]' };
+        } else {
+          body += pattern[j] === '^' && items > 0 ? '\\^' : pattern[j];
+        }
+        items++;
+        j++;
+      }
+      if (j >= pattern.length) return { problem: 'has an unclosed "["' };
+      if (!items) return { problem: 'has an empty character class' };
+      re += `[${body}]`;
+      i = j;
+      canQuantify = true;
+    } else if (c === ']' || c === '}') {
+      return { problem: `contains an unmatched "${c}"` };
+    } else if (c === '.') {
+      inPrefix = false;
+      re += '.';
+      canQuantify = true;
+    } else if (c === '*' || c === '+') {
+      if (!canQuantify) return { problem: `has an unexpected "${c}" quantifier` };
+      if (inPrefix) {
+        if (c === '*') prefix = prefix.slice(0, -1);
+        inPrefix = false;
+      }
+      re += c;
+      canQuantify = false;
+    } else if (c === '{') {
+      if (!canQuantify) return { problem: 'has an unexpected "{" quantifier' };
+      const end = pattern.indexOf('}', i + 1);
+      if (end < 0) return { problem: 'has an unclosed "{"' };
+      const body = pattern.slice(i + 1, end);
+      const match = /^(\d+)(?:,(\d*))?$/.exec(body);
+      if (!match) return { problem: `has an invalid "{${body}}" quantifier` };
+      const min = Number(match[1]), max = match[2] === undefined || match[2] === '' ? null : Number(match[2]);
+      if (max !== null && max < min) return { problem: `has an inverted "{${body}}" quantifier` };
+      if (inPrefix) {
+        if (min === 0) prefix = prefix.slice(0, -1);
+        inPrefix = false;
+      }
+      re += `{${body}}`;
+      i = end;
+      canQuantify = false;
+    } else {
+      if (inPrefix) prefix += c;
+      re += esc(c);
+      canQuantify = true;
+    }
+  }
+  try {
+    return { regex: new RegExp(`${re}$`), literalPrefix: prefix };
+  } catch {
+    return { problem: 'is not a valid PATTERN_ADVANCED_GLOB pattern' };
+  }
+}
+
 /** The raw Android App Links list, `host.android.appLinks`, normalized and sorted for deterministic emission. */
 export function rawAndroidAppLinks(manifest, callbacks = []) {
   const entries = Array.isArray(manifest.host?.android?.appLinks) ? manifest.host.android.appLinks : [];
@@ -106,9 +190,17 @@ export function rawAndroidAppLinks(manifest, callbacks = []) {
     if (!target.host) return [];
     const pathPrefixes = [...(entry.pathPrefixes ?? [])].sort();
     const paths = [...(entry.paths ?? [])].sort();
-    if (!pathPrefixes.length && !paths.length) return [];
+    const pathAdvancedPatterns = [...(entry.pathAdvancedPatterns ?? [])].sort();
+    if (!pathPrefixes.length && !paths.length && !pathAdvancedPatterns.length) return [];
     const exclude = excluded(own?.host === target.host ? ownPaths(manifest, base) : [], target.origin, callbacks);
-    return [{ ...target, scope: pathPrefixes.length === 1 && !paths.length ? pathPrefixes[0] : null, pathPrefixes, paths, exclude }];
+    return [{
+      ...target,
+      scope: pathPrefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length ? pathPrefixes[0] : null,
+      pathPrefixes,
+      paths,
+      pathAdvancedPatterns,
+      exclude,
+    }];
   });
 }
 
@@ -126,8 +218,13 @@ const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c)
 const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
 
 /** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). */
-const matchersCover = (pathPrefixes, paths, target) => pathPrefixes.some((p) => target.startsWith(p))
-  || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)));
+const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = []) => pathPrefixes.some((p) => target.startsWith(p))
+  || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)))
+  || pathAdvancedPatterns.some((p) => {
+    const parsed = parseAdvancedPattern(p);
+    if (!parsed.regex) return false;
+    return parsed.regex.test(target) || (target.endsWith(EXACT_PATHS) && (parsed.regex.test(`${target}auth/callback`) || parsed.regex.test(`${target}x`)));
+  });
 
 /** What `handle_links: "preferred"` claims, each `{ origin, host, scope, pathPrefixes, paths, exclude }`:
  * when `link_scopes` is declared, those explicit per-origin matchers replace the implicit `app.origin` (`scope`)
@@ -176,17 +273,22 @@ export function appleComponents(claim) {
 function androidFilterFor(claim, from15) {
   const prefixes = claim.pathPrefixes ?? (claim.scope ? [claim.scope] : []);
   const paths = claim.paths ?? [];
-  const inside = claim.exclude.filter((p) => matchersCover(prefixes, paths, p));
-  if (prefixes.length === 1 && !paths.length) {
+  const pathAdvancedPatterns = claim.pathAdvancedPatterns ?? [];
+  const inside = claim.exclude.filter((p) => matchersCover(prefixes, paths, p, pathAdvancedPatterns));
+  if (prefixes.length === 1 && !paths.length && !pathAdvancedPatterns.length) {
     const scope = prefixes[0], grouped = inside.length > 0 && (scope === '/' || from15);
     return { host: claim.host, pathPrefix: scope === '/' || grouped ? null : scope, exclude: grouped ? inside : [], allow: scope, claimed: grouped ? [] : inside };
   }
   const grouped = inside.length > 0 && from15;
   return {
     host: claim.host, pathPrefix: null,
-    pathPrefixes: grouped ? [] : prefixes, paths: grouped ? [] : paths,
+    pathPrefixes: grouped ? [] : prefixes,
+    paths: grouped ? [] : paths,
+    ...(pathAdvancedPatterns.length ? { pathAdvancedPatterns: grouped ? [] : pathAdvancedPatterns } : {}),
     exclude: grouped ? inside : [], allow: null,
-    allowPrefixes: grouped ? prefixes : [], allowPaths: grouped ? paths : [],
+    allowPrefixes: grouped ? prefixes : [],
+    allowPaths: grouped ? paths : [],
+    ...(pathAdvancedPatterns.length ? { allowAdvancedPatterns: grouped ? pathAdvancedPatterns : [] } : {}),
     claimed: grouped ? [] : inside,
   };
 }
@@ -225,11 +327,12 @@ export function protocolHandlerProblems({ protocol_handlers = [], host }) {
     ...(pair ? ['protocol_handlers: http and https come together, with one url and one distribution_only: a web browser claims both'] : [])];
 }
 
-/** Validate `pathPrefixes` and `paths` on one `link_scopes` or `host.android.appLinks` entry. */
-function matcherProblems(entry, at) {
+/** Validate `pathPrefixes`, `paths`, and (for `host.android.appLinks`) `pathAdvancedPatterns`. */
+function matcherProblems(entry, at, { allowAdvancedPatterns = false } = {}) {
   const problems = [], prefixes = entry.pathPrefixes ?? [], paths = entry.paths ?? [];
-  if (!prefixes.length && !paths.length) {
-    return [`${at}: declare at least one path in pathPrefixes or paths`];
+  const patterns = allowAdvancedPatterns ? (entry.pathAdvancedPatterns ?? []) : [];
+  if (!prefixes.length && !paths.length && !patterns.length) {
+    return [`${at}: declare at least one path in ${allowAdvancedPatterns ? 'pathPrefixes, paths or pathAdvancedPatterns' : 'pathPrefixes or paths'}`];
   }
   const check = (value, where, isPrefix) => {
     if (!/^\/(?!\/)/.test(value) || /[?#\s\\]/.test(value)) {
@@ -244,8 +347,8 @@ function matcherProblems(entry, at) {
     }
     return null;
   };
-  const seenPrefixes = new Set(), seenPaths = new Set();
-  const validPrefixes = [], validPaths = [];
+  const seenPrefixes = new Set(), seenPaths = new Set(), seenPatterns = new Set();
+  const validPrefixes = [], validPaths = [], validPatterns = [];
   prefixes.forEach((p, i) => {
     const err = check(p, `${at}.pathPrefixes[${i}]`, true);
     if (err) return problems.push(err);
@@ -260,6 +363,13 @@ function matcherProblems(entry, at) {
     seenPaths.add(p);
     validPaths.push(p);
   });
+  patterns.forEach((p, i) => {
+    const parsed = parseAdvancedPattern(p);
+    if (parsed.problem) return problems.push(`${at}.pathAdvancedPatterns[${i}]: ${JSON.stringify(p)} ${parsed.problem}`);
+    if (seenPatterns.has(p)) return problems.push(`${at}.pathAdvancedPatterns[${i}]: ${JSON.stringify(p)} is declared more than once`);
+    seenPatterns.add(p);
+    validPatterns.push({ pattern: p, ...parsed });
+  });
   if (problems.length) return problems;
   for (const p of validPrefixes) {
     for (const other of validPrefixes) {
@@ -267,6 +377,9 @@ function matcherProblems(entry, at) {
     }
     for (const exact of validPaths) {
       if (exact.startsWith(p)) problems.push(`${at}.paths: ${JSON.stringify(exact)} is already covered by pathPrefix ${JSON.stringify(p)}`);
+    }
+    for (const { pattern, literalPrefix } of validPatterns) {
+      if (literalPrefix.startsWith(p)) problems.push(`${at}.pathAdvancedPatterns: ${JSON.stringify(pattern)} is already covered by pathPrefix ${JSON.stringify(p)}`);
     }
   }
   return problems;
@@ -320,7 +433,7 @@ export function linkProblems(manifest) {
     if (problem) problems.push(`${at}.host: ${entry.host} ${problem}`);
     else if (seenAndroidHosts.has(host)) problems.push(`${at}.host: ${entry.host} repeats another entry`);
     else seenAndroidHosts.add(host);
-    problems.push(...matcherProblems(entry, at));
+    problems.push(...matcherProblems(entry, at, { allowAdvancedPatterns: true }));
   });
   if (!problems.length) {
     const claims = linkClaims(manifest);
