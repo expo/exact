@@ -67,7 +67,14 @@ final class TitleRowListMacTests: XCTestCase {
         window.orderFront(nil)
         view.layoutSubtreeIfNeeded()
         view.syncInsets()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitForActivation(session)
+        // The page is laid out under the band once the row fills it, or the list takes it as its inset
+        let band = window.frame.height - window.contentLayoutRect.height
+        waitFor("the layout under the band") {
+            let node = { (id: String) in session.presenter.views.values.first { $0.props["testId"] == id } }
+            if header { return abs((node("header")?.bounds.height ?? 0) - band) < 0.5 }
+            return abs((node("list")?.scroll?.contentInsets.top ?? 0) - band) < 0.5
+        }
         return (window, session)
     }
 

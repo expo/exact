@@ -146,24 +146,31 @@ impl Track {
         self.spanned[e] = other.spanned[e];
     }
 
-    /// Note an ancestor whose edges lie `edges` in from the space's: on each edge where it lies
-    /// across the area's inner side, what it lays out in the area puts a box at that side, as a
+    /// Note an ancestor whose border box lies `edges` in from the edges of a space `size` wide
+    /// and high, on each edge where the area has depth but those it set itself (`set`: its own
+    /// reservation, carry or cut, which hold nothing it lays out). It lies across the area's inner
+    /// side where its near edge is more than `tolerance` outside that side and its far edge
+    /// reaches it within `tolerance`: what it lays out in the area puts a box at that side, as a
     /// page that covers a title bar holds its header in the bar and its list below it. An
-    /// ancestor whose edge is the inner side, as an owner's root the host lays out in its content
-    /// root, lies against the area instead.
-    fn span(&mut self, edges: [f32; 4], tolerance: f32) {
-        for e in 0..4 {
-            self.spanned[e] |= edges[e] < self.sides[e][1] - tolerance;
+    /// ancestor whose near edge is the inner side, as an owner's root the host lays out in its
+    /// content root, lies against the area instead, and one that ends short of it lies inside it.
+    fn span(&mut self, edges: [f32; 4], size: (f32, f32), tolerance: f32, set: [bool; 4]) {
+        for e in (0..4).filter(|&e| !set[e] && self.sides[e][1] > self.sides[e][0]) {
+            let extent = if e % 2 == 0 { size.1 } else { size.0 };
+            let inner = self.sides[e][1] - tolerance;
+            self.spanned[e] |= edges[e] < inner && extent - edges[(e + 2) % 4] >= inner;
         }
     }
 
-    /// Apply ancestor `ctx.slot`'s reservations and bar slots to this track (D9, D11, D12).
+    /// Apply ancestor `ctx.slot`'s reservations and bar slots to this track (D9, D11, D12),
+    /// returning the edges whose area they set.
     fn apply_reservation(
         &mut self,
         ctx: &ReservationCtx<'_>,
         bar: Option<BarSlot>,
         held: &mut bool,
-    ) {
+    ) -> [bool; 4] {
+        let mut set = [false; 4];
         let is_owner = ctx.space.owner == Some(ctx.slot);
         let edges = match is_owner {
             true => [0.0; 4],
@@ -218,6 +225,7 @@ impl Track {
                 self.sides[e] = [outer, edges[e] + inner];
                 self.reserving[e] = true;
                 self.spanned[e] = false;
+                set[e] = true;
                 if !joins {
                     self.carried[e] = false;
                 }
@@ -238,6 +246,7 @@ impl Track {
                 }
             }
         }
+        set
     }
 }
 
@@ -303,7 +312,7 @@ pub(super) fn walk(
     if !has_scroller && !has_reserving {
         let mut track = Track::new(band);
         for &(s, _) in inline[..inline_len].iter().chain(&overflow) {
-            track.span(space.edges(arena, s), tolerance);
+            track.span(space.edges(arena, s), space.size, tolerance, [false; 4]);
         }
         return Reached {
             sides: track.sides,
@@ -384,10 +393,6 @@ pub(super) fn walk(
             } else {
                 ([false; 4], [0.0; 4], [0.0; 4])
             };
-            let edges = space.edges(arena, s);
-            draw.span(edges, tolerance);
-            obs.span(edges, tolerance);
-
             for e in 0..4 {
                 if cross[e] {
                     limit[e] = limit[e].max((padding[e] - s_reach[e]).max(0.0));
@@ -421,6 +426,7 @@ pub(super) fn walk(
                     }
                 }
             }
+            let mut set = [false; 4];
             if r.is_some() || bars != [0.0; 4] {
                 let ctx = ReservationCtx {
                     arena,
@@ -432,7 +438,7 @@ pub(super) fn walk(
                     open: barred.map(|b| !b),
                     tolerance,
                 };
-                draw.apply_reservation(&ctx, bar, &mut held);
+                set = draw.apply_reservation(&ctx, bar, &mut held);
                 if track_stops {
                     let mut ignored_held = false;
                     obs.apply_reservation(&ctx, None, &mut ignored_held);
@@ -445,10 +451,12 @@ pub(super) fn walk(
             if track_stops && d4.contains(&true) {
                 carry(arena, s, space, &mut obs, d4);
             }
+            // The area `s` passes across an axis it does not scroll is the one `s` may lie across;
+            // on every other edge it cut or carried the area, and `obs` passes nothing across
+            let set = std::array::from_fn(|e| set[e] || !cross[e]);
+            draw.span(space.edges(arena, s), space.size, tolerance, set);
         } else {
-            let edges = space.edges(arena, s);
-            draw.span(edges, tolerance);
-            obs.span(edges, tolerance);
+            let (mut set, mut obs_set) = ([false; 4], [false; 4]);
             if r.is_some() || bars != [0.0; 4] {
                 let ctx = ReservationCtx {
                     arena,
@@ -460,12 +468,15 @@ pub(super) fn walk(
                     open: [true; 4],
                     tolerance,
                 };
-                draw.apply_reservation(&ctx, bar, &mut held);
+                set = draw.apply_reservation(&ctx, bar, &mut held);
                 if track_stops {
                     let mut ignored_held = false;
-                    obs.apply_reservation(&ctx, None, &mut ignored_held);
+                    obs_set = obs.apply_reservation(&ctx, None, &mut ignored_held);
                 }
             }
+            let edges = space.edges(arena, s);
+            draw.span(edges, space.size, tolerance, set);
+            obs.span(edges, space.size, tolerance, obs_set);
             if track_stops {
                 apply_stop(arena, s, space, &mut limit, &mut stopped);
             }

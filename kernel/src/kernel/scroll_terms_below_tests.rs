@@ -176,3 +176,302 @@ fn a_scroller_in_a_box_that_takes_the_band_and_pads_clear_of_it_reaches_nothing(
     assert_eq!(frame(&k, 4).1, 47.0);
     assert_eq!(terms(&k, 4).reach, [0.0, 0.0, 34.0, 0.0]);
 }
+
+/// The sides, top right bottom left, of the area that reaches `id` and whether an ancestor lies
+/// across each inner side, in both of the walk's passes, which agree here.
+fn walked(k: &Kernel, id: ViewId) -> ([[f32; 2]; 4], [bool; 4]) {
+    use crate::kernel::area::{band_at, walk, Pass};
+    let at = slot(k, id);
+    let space = band_at(k, at);
+    let band = space.band.unwrap();
+    let observed = walk(&k.arena, at, &space, band, None, Pass::Observed);
+    let drawn = walk(&k.arena, at, &space, band, None, Pass::Drawable(k));
+    assert_eq!(
+        (observed.sides, observed.spanned),
+        (drawn.sides, drawn.spanned)
+    );
+    (drawn.sides, drawn.spanned)
+}
+
+#[test]
+fn a_reservation_whose_padding_edge_meets_the_band_joins_it_past_its_own_border() {
+    // 6 starts 5 above the root's top, the band's inner side at 28, and its 5-point border ends
+    // there: its own border box lies across the band, but its padding edge meets it, so its 20
+    // join the band and the list it lays out at 48 lies in one area from 0
+    let rows = column(&[
+        (StyleId::MarginTop, "-5"),
+        (StyleId::BorderWidthTop, "5"),
+        (StyleId::BorderStyleTop, "solid"),
+        (StyleId::AdditionalSafeAreaTop, "20"),
+    ]);
+    let band = Some([28.0, 0.0, 0.0, 0.0]);
+    let k = owner_with(band, &[], &[(6, rows)], &[(6, 4, scroller(&[]))], &[], None);
+    assert_eq!(walked(&k, 4).0[0], [0.0, 48.0]);
+}
+
+#[test]
+fn an_ancestor_that_ends_short_of_the_inner_side_does_not_lie_across_it() {
+    // 6, drawn from 0 to 10 in the 28-point band with visible overflow, holds the list 4 at the
+    // band's inner side: 6 ends short of that side, so the list meets the band and reaches it
+    let root = [(StyleId::PositionType, "relative")];
+    let wrapper = vec![
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "-28"),
+        (StyleId::Height, "10"),
+        (StyleId::Left, "0"),
+        (StyleId::Right, "0"),
+    ];
+    let list = vec![
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "28"),
+        (StyleId::Height, "100"),
+        (StyleId::Left, "0"),
+        (StyleId::Right, "0"),
+    ];
+    let band = Some([28.0, 0.0, 0.0, 0.0]);
+    let k = owner_with(band, &root, &[(6, wrapper)], &[(6, 4, list)], &[], None);
+    assert_eq!(walked(&k, 4).1[0], false);
+    assert_eq!(terms(&k, 4).reach[0], 28.0);
+}
+
+/// What an ancestor of the box in [`grid`] draws through on the edge under test.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Deco {
+    Plain,
+    Padding,
+    Border,
+    Clip,
+    Scroll,
+    Transform,
+}
+
+/// How deep the band of [`grid`] is on its one edge, and the walk's half device pixel at 1×.
+const INNER: f32 = 30.0;
+const TOLERANCE: f32 = 0.5;
+
+/// A length row's value, kept for the life of the test.
+fn len(v: f32) -> &'static str {
+    Box::leak(format!("{v}").into_boxed_str())
+}
+
+/// An owner whose root clears a band `INNER` deep on edge `e` alone, holding the ancestor 6,
+/// absolutely placed with visible overflow, its border box from `near` to `far` in from the
+/// space's edge `e`, drawn through `deco` there and reserving `reserve` on `e`, and in it the box
+/// 4, `fill` a plain fill or else a scroller, placed absolutely with its edge `at` in from that
+/// edge. Each placement runs along `e`'s axis; across it both boxes fill the root.
+#[allow(clippy::too_many_arguments)]
+fn grid(
+    e: usize,
+    rtl: bool,
+    near: f32,
+    far: f32,
+    deco: Deco,
+    reserve: f32,
+    at: f32,
+    fill: bool,
+) -> Kernel {
+    use StyleId::*;
+    let side = [Top, Right, Bottom, Left];
+    let size = [Height, Width, Height, Width];
+    let cross = match e % 2 {
+        0 => [Left, Right],
+        _ => [Top, Bottom],
+    };
+    let border = match deco {
+        Deco::Border => 2.0,
+        _ => 0.0,
+    };
+    let mut a = vec![
+        (PositionType, "absolute"),
+        (BoxSizing, "border-box"),
+        (side[e], len(near - INNER)),
+        (size[e], len(far - near)),
+        (cross[0], "0"),
+        (cross[1], "0"),
+    ];
+    match deco {
+        Deco::Plain => {}
+        Deco::Padding => a.push((
+            [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft][e],
+            "6",
+        )),
+        Deco::Border => a.extend([
+            (
+                [
+                    BorderWidthTop,
+                    BorderWidthRight,
+                    BorderWidthBottom,
+                    BorderWidthLeft,
+                ][e],
+                "2",
+            ),
+            (
+                [
+                    BorderStyleTop,
+                    BorderStyleRight,
+                    BorderStyleBottom,
+                    BorderStyleLeft,
+                ][e],
+                "solid",
+            ),
+        ]),
+        Deco::Clip => a.extend([(OverflowX, "hidden"), (OverflowY, "hidden")]),
+        Deco::Scroll => a.extend([(OverflowX, "scroll"), (OverflowY, "scroll")]),
+        Deco::Transform => a.push((Translate, "1px 1px")),
+    }
+    if reserve > 0.0 {
+        let added = [
+            AdditionalSafeAreaTop,
+            AdditionalSafeAreaRight,
+            AdditionalSafeAreaBottom,
+            AdditionalSafeAreaLeft,
+        ];
+        a.push((added[e], len(reserve)));
+    }
+    let mut b = vec![
+        (PositionType, "absolute"),
+        (side[e], len(at - near - border)),
+        (size[e], "100"),
+        (cross[0], "0"),
+        (cross[1], "0"),
+    ];
+    b.push(match fill {
+        true => (BackgroundColor, "#336699"),
+        false => (OverflowY, "scroll"),
+    });
+    let mut root = vec![(PositionType, "relative")];
+    if rtl {
+        root.push((Direction, "rtl"));
+    }
+    let mut band = [0.0; 4];
+    band[e] = INNER;
+    let root: &'static [(StyleId, &'static str)] = Box::leak(root.into_boxed_slice());
+    owner_with(Some(band), root, &[(6, a)], &[(6, 4, b)], &[], None)
+}
+
+/// How far in from the space's edge `e` the near and far edges of [`grid`]'s ancestor 6 and the
+/// near edge of its box 4 lie, as laid out.
+fn placed(k: &Kernel, e: usize) -> (f32, f32, f32) {
+    let space = crate::kernel::area::band_at(k, slot(k, 4));
+    let extent = if e % 2 == 0 {
+        space.size.1
+    } else {
+        space.size.0
+    };
+    let (a, b) = (
+        space.edges(&k.arena, slot(k, 6)),
+        space.edges(&k.arena, slot(k, 4)),
+    );
+    (a[e], extent - a[(e + 2) % 4], b[e])
+}
+
+/// The reach of the box 4 of [`grid`], a scroller's from its terms and a fill's from `box_reach`.
+fn grid_reach(k: &Kernel, fill: bool) -> [f32; 4] {
+    match fill {
+        true => box_reach(k, 4).unwrap(),
+        false => terms(k, 4).reach,
+    }
+}
+
+#[test]
+fn an_ancestor_lies_across_the_inner_side_where_it_starts_outside_it_and_reaches_it() {
+    // The rule: an ancestor lies across the area's inner side on an edge where its border box
+    // starts more than half a device pixel outside that side and ends no more than half a pixel
+    // short of it; a box at that side, within half a pixel, then does not meet the area, and one
+    // inside the area does. Each edge, either direction, the ancestor's near and far edges
+    // either side of the inner side and within and past the half pixel, the box at, inside and
+    // outside the side, a plain fill or a scroller, under an ancestor that is plain, padded,
+    // bordered, clipping, scrolling or transformed
+    let offsets = [-10.0, -1.0, -0.25, 0.0, 0.25, 10.0];
+    let decos = [
+        Deco::Plain,
+        Deco::Padding,
+        Deco::Border,
+        Deco::Clip,
+        Deco::Scroll,
+        Deco::Transform,
+    ];
+    let mut rows = 0;
+    for e in 0..4 {
+        for rtl in [false, true] {
+            for (&dn, &df) in offsets
+                .iter()
+                .flat_map(|n| offsets.iter().map(move |f| (n, f)))
+            {
+                let thick = 6.0f32;
+                if df - dn < thick {
+                    continue;
+                }
+                let (near, far) = (INNER + dn, INNER + df);
+                for deco in decos {
+                    for db in [-1.0, -0.25, 0.0, 0.25, 1.0] {
+                        for fill in [false, true] {
+                            let k = grid(e, rtl, near, far, deco, 0.0, INNER + db, fill);
+                            // Where layout put them: as asked left to right, while right to left
+                            // places an absolute box's physical `right` as its `left`
+                            let (near, far, at) = placed(&k, e);
+                            if !rtl {
+                                assert_eq!((near, far, at), (INNER + dn, INNER + df, INNER + db));
+                            }
+                            let spans = near < INNER - TOLERANCE && far >= INNER - TOLERANCE;
+                            let meets =
+                                at <= INNER + TOLERANCE && !(spans && at >= INNER - TOLERANCE);
+                            let stop = match deco {
+                                Deco::Border => near + 2.0,
+                                Deco::Clip | Deco::Transform => near,
+                                _ => 0.0,
+                            };
+                            let mut want = [0.0; 4];
+                            if meets && deco != Deco::Scroll {
+                                want[e] = (at - stop.max(0.0)).max(0.0);
+                            }
+                            let case = format!(
+                                "edge {e} rtl {rtl} near {near} far {far} {deco:?} at {at} fill {fill}"
+                            );
+                            let (sides, spanned) = walked(&k, 4);
+                            match deco {
+                                Deco::Scroll => assert_eq!(sides[e], [0.0, 0.0], "{case}"),
+                                _ => assert_eq!(
+                                    (sides[e], spanned[e]),
+                                    ([0.0, INNER], spans),
+                                    "{case}"
+                                ),
+                            }
+                            assert_eq!(grid_reach(&k, fill), want, "{case}");
+                            rows += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(rows > 1000, "{rows}");
+}
+
+#[test]
+fn an_ancestors_reservation_joins_the_band_by_its_padding_edge_before_its_own_border_spans() {
+    // A reserving ancestor sets the area past its padding edge first: that edge, at or inside the
+    // band's inner side within half a pixel, joins the band whatever its border box does, and the
+    // box laid at the reservation's inner side meets the area; past the half pixel it starts an
+    // area apart. Each edge, the ancestor's near edge either side of the inner side, with and
+    // without a border between its border and padding edges
+    for e in 0..4 {
+        for dn in [-10.0, -2.0, -0.25, 0.0, 0.25, 2.0, 10.0] {
+            for deco in [Deco::Plain, Deco::Border] {
+                let border = if deco == Deco::Border { 2.0 } else { 0.0 };
+                let near = INNER + dn;
+                let pe = near + border;
+                let joins = pe <= INNER + TOLERANCE;
+                let inner = pe + (INNER - pe).clamp(0.0, INNER) + 20.0;
+                let outer = if joins { 0.0f32.min(pe) } else { pe };
+                let k = grid(e, false, near, near + 300.0, deco, 20.0, inner, false);
+                let case = format!("edge {e} near {near} {deco:?}");
+                let (sides, spanned) = walked(&k, 4);
+                assert_eq!((sides[e], spanned[e]), ([outer, inner], false), "{case}");
+                let stop = if deco == Deco::Border { pe } else { 0.0 };
+                assert_eq!(terms(&k, 4).reach[e], inner - outer.max(stop), "{case}");
+            }
+        }
+    }
+}
