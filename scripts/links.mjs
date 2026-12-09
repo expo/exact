@@ -95,60 +95,109 @@ export function baseIdentity(manifest) {
 /** The raw Apple list, `host.ios.associatedDomains`, for what has no web name. */
 export const rawAppleDomains = (manifest) => Array.isArray(manifest.host?.ios?.associatedDomains) ? manifest.host.ios.associatedDomains : [];
 
-/** Parse an Android `PATTERN_ADVANCED_GLOB` path pattern (API 26+, `PatternMatcher.PATTERN_ADVANCED_GLOB`) into a
- * JS `RegExp` and its guaranteed leading literal prefix, or `{ problem }`. */
+const ANDROID_INT32_MAX = 2147483647;
+
+/** Match a parsed Android `PATTERN_ADVANCED_GLOB` token list greedily without backtracking (AOSP `PatternMatcher`). */
+function matchAdvancedGlob(tokens, text) {
+  let pos = 0;
+  for (const token of tokens) {
+    let matched = 0;
+    while (pos < text.length && matched < token.max) {
+      const ch = text[pos];
+      let ok = false;
+      if (token.kind === 'any') ok = true;
+      else if (token.kind === 'lit') ok = ch === token.ch;
+      else {
+        let inSet = token.singles.has(ch);
+        if (!inSet) {
+          for (const [lo, hi] of token.ranges) {
+            if (ch >= lo && ch <= hi) { inSet = true; break; }
+          }
+        }
+        ok = token.neg ? !inSet : inSet;
+      }
+      if (!ok) break;
+      pos++;
+      matched++;
+    }
+    if (matched < token.min) return false;
+  }
+  return pos === text.length;
+}
+
+/** Whether parsed `PATTERN_ADVANCED_GLOB` tokens contain a literal `.` or `..` path segment. */
+function hasLiteralDotSegment(tokens) {
+  const segments = [[]];
+  for (const t of tokens) {
+    if (t.kind === 'lit' && t.ch === '/' && t.min === 1 && t.max === 1) segments.push([]);
+    else segments[segments.length - 1].push(t);
+  }
+  return segments.some((seg) => {
+    if (!seg.length || !seg.every((t) => t.kind === 'lit' && t.ch === '.')) return false;
+    const min = seg.reduce((s, t) => s + t.min, 0);
+    const max = seg.reduce((s, t) => s + t.max, 0);
+    return min <= 2 && max >= 1;
+  });
+}
+
+/** Parse an Android `PATTERN_ADVANCED_GLOB` path pattern (API 26+, `PatternMatcher.PATTERN_ADVANCED_GLOB`) into
+ * greedy non-backtracking tokens and its guaranteed leading literal prefix, or `{ problem }`. */
 function parseAdvancedPattern(pattern) {
+  if (/[\x00-\x1f\x7f]/.test(pattern)) return { problem: 'contains control characters' };
   if (!/^\/(?!\/)/.test(pattern) || /[?#\s]/.test(pattern)) {
     return { problem: 'is not an absolute path pattern (one leading /, no query, fragment or whitespace)' };
   }
   if (pattern.includes('//')) return { problem: 'contains an empty path segment ("//")' };
   if (pattern.includes('%')) return { problem: 'contains %; write the decoded path without percent-encoding' };
-  if (/(^|\/)\.\.?(\/|$)/.test(pattern)) return { problem: 'has a dot segment' };
-  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  let re = '^', prefix = '', inPrefix = true, canQuantify = false;
+  const tokens = [];
+  let canQuantify = false;
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
     if (c === '\\') {
       if (i + 1 >= pattern.length) return { problem: 'ends with an unescaped backslash' };
-      const lit = pattern[++i];
-      if (inPrefix) prefix += lit;
-      re += esc(lit);
+      tokens.push({ kind: 'lit', ch: pattern[++i], min: 1, max: 1 });
       canQuantify = true;
     } else if (c === '[') {
-      inPrefix = false;
-      let j = i + 1, body = '';
-      if (j < pattern.length && pattern[j] === '^') { body += '^'; j++; }
-      let items = 0;
+      let j = i + 1, neg = false;
+      if (j < pattern.length && pattern[j] === '^') { neg = true; j++; }
+      const rawItems = [];
       while (j < pattern.length && pattern[j] !== ']') {
         if (pattern[j] === '\\') {
           if (j + 1 >= pattern.length) return { problem: 'has an unescaped backslash inside [...]' };
-          body += esc(pattern[++j]);
+          rawItems.push({ ch: pattern[++j], escaped: true });
         } else if (pattern[j] === '[') {
           return { problem: 'contains an unescaped "[" inside [...]' };
         } else {
-          body += pattern[j] === '^' && items > 0 ? '\\^' : pattern[j];
+          rawItems.push({ ch: pattern[j], escaped: false });
         }
-        items++;
         j++;
       }
       if (j >= pattern.length) return { problem: 'has an unclosed "["' };
-      if (!items) return { problem: 'has an empty character class' };
-      re += `[${body}]`;
+      if (!rawItems.length) return { problem: 'has an empty character class' };
+      const singles = new Set(), ranges = [];
+      for (let k = 0; k < rawItems.length; k++) {
+        if (k + 2 < rawItems.length && !rawItems[k + 1].escaped && rawItems[k + 1].ch === '-') {
+          const lo = rawItems[k].ch, hi = rawItems[k + 2].ch;
+          if (lo > hi) return { problem: `has an inverted character range "${lo}-${hi}"` };
+          ranges.push([lo, hi]);
+          k += 2;
+        } else {
+          singles.add(rawItems[k].ch);
+        }
+      }
+      tokens.push({ kind: 'set', neg, singles, ranges, min: 1, max: 1 });
       i = j;
       canQuantify = true;
     } else if (c === ']' || c === '}') {
       return { problem: `contains an unmatched "${c}"` };
     } else if (c === '.') {
-      inPrefix = false;
-      re += '.';
+      tokens.push({ kind: 'any', min: 1, max: 1 });
       canQuantify = true;
     } else if (c === '*' || c === '+') {
       if (!canQuantify) return { problem: `has an unexpected "${c}" quantifier` };
-      if (inPrefix) {
-        if (c === '*') prefix = prefix.slice(0, -1);
-        inPrefix = false;
-      }
-      re += c;
+      const last = tokens[tokens.length - 1];
+      last.min = c === '*' ? 0 : 1;
+      last.max = Infinity;
       canQuantify = false;
     } else if (c === '{') {
       if (!canQuantify) return { problem: 'has an unexpected "{" quantifier' };
@@ -157,26 +206,30 @@ function parseAdvancedPattern(pattern) {
       const body = pattern.slice(i + 1, end);
       const match = /^(\d+)(?:,(\d*))?$/.exec(body);
       if (!match) return { problem: `has an invalid "{${body}}" quantifier` };
-      const min = Number(match[1]), max = match[2] === undefined || match[2] === '' ? null : Number(match[2]);
-      if (max !== null && max < min) return { problem: `has an inverted "{${body}}" quantifier` };
-      if (inPrefix) {
-        if (min === 0) prefix = prefix.slice(0, -1);
-        inPrefix = false;
+      const min = Number(match[1]);
+      const max = match[2] === undefined ? min : match[2] === '' ? Infinity : Number(match[2]);
+      if (min > ANDROID_INT32_MAX || (Number.isFinite(max) && max > ANDROID_INT32_MAX)) {
+        return { problem: `has a "{${body}}" quantifier exceeding Android's 32-bit integer limit (${ANDROID_INT32_MAX})` };
       }
-      re += `{${body}}`;
+      if (max < min) return { problem: `has an inverted "{${body}}" quantifier` };
+      const last = tokens[tokens.length - 1];
+      last.min = min;
+      last.max = max;
       i = end;
       canQuantify = false;
     } else {
-      if (inPrefix) prefix += c;
-      re += esc(c);
+      tokens.push({ kind: 'lit', ch: c, min: 1, max: 1 });
       canQuantify = true;
     }
   }
-  try {
-    return { regex: new RegExp(`${re}$`), literalPrefix: prefix };
-  } catch {
-    return { problem: 'is not a valid PATTERN_ADVANCED_GLOB pattern' };
+  if (hasLiteralDotSegment(tokens)) return { problem: 'has a dot segment' };
+  let literalPrefix = '';
+  for (const t of tokens) {
+    if (t.kind !== 'lit' || t.min < 1) break;
+    literalPrefix += t.ch.repeat(Math.min(t.min, 256));
+    if (t.max !== t.min || t.min > 256) break;
   }
+  return { tokens, literalPrefix };
 }
 
 /** The raw Android App Links list, `host.android.appLinks`, normalized and sorted for deterministic emission. */
@@ -211,19 +264,26 @@ export function appleCovers(domain, host) {
   return name === `applinks:${host}` || (name.startsWith('applinks:*.') && `.${host}`.endsWith(name.slice('applinks:*'.length)));
 }
 
-/** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes. */
+const decodePath = (p) => { try { return decodeURIComponent(p); } catch { return p; } };
+/** The https callback paths on `origin` (`auth.callback` grants), outside Exact's own paths, which a claim excludes.
+ * Decoded to match Android `IntentFilter` path matching (`withAuthCallbacks`). */
 const callbackPaths = (origin, callbacks) => callbacks.filter((c) => originOf(c) === origin)
-  .map((c) => new URL(c).pathname).filter((p) => !p.startsWith(EXACT_PATHS));
+  .map((c) => decodePath(new URL(c).pathname)).filter((p) => !p.startsWith(EXACT_PATHS));
 /** A claim's `exclude`: `own` (`ownPaths` on the app's origin) and the callback paths on `origin`, each once. */
 const excluded = (own, origin, callbacks) => [...new Set([...own, ...callbackPaths(origin, callbacks)])];
 
-/** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). */
+/** Whether a claimed matcher set covers `target` (an excluded path or directory prefix). For a directory prefix
+ * ending in `/.exact/`, any `pathAdvancedPattern` not provably disjoint via its leading literal prefix is treated as
+ * intersecting so Android 15+ emits the `allow="false"` deny group. */
 const matchersCover = (pathPrefixes, paths, target, pathAdvancedPatterns = []) => pathPrefixes.some((p) => target.startsWith(p))
   || paths.some((p) => p === target || (target.endsWith(EXACT_PATHS) && p.startsWith(target)))
   || pathAdvancedPatterns.some((p) => {
     const parsed = parseAdvancedPattern(p);
-    if (!parsed.regex) return false;
-    return parsed.regex.test(target) || (target.endsWith(EXACT_PATHS) && (parsed.regex.test(`${target}auth/callback`) || parsed.regex.test(`${target}x`)));
+    if (!parsed.tokens) return false;
+    if (target.endsWith(EXACT_PATHS)) {
+      return target.startsWith(parsed.literalPrefix) || parsed.literalPrefix.startsWith(target);
+    }
+    return matchAdvancedGlob(parsed.tokens, target);
   });
 
 /** What `handle_links: "preferred"` claims, each `{ origin, host, scope, pathPrefixes, paths, exclude }`:

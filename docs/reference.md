@@ -1025,8 +1025,10 @@ while leaving `/` in the browser), use either:
   accepts Android `PATTERN_ADVANCED_GLOB` expressions (API 26+, emitted as
   `android:pathAdvancedPattern` with XML backslash escaping applied) for routes
   with dynamic segments such as `/accounts/[^/]+/projects/[^/]+/builds/[^/]+`.
-  Refused beside `"not-preferred"` or for any host `handle_links: "preferred"`
-  already claims.
+  Note that Android's `PATTERN_ADVANCED_GLOB` matcher is greedy without
+  backtracking (for example, write `/files/[^/.]+\.pdf` rather than
+  `/files/[^/]+\.pdf`). Refused beside `"not-preferred"` or for any host
+  `handle_links: "preferred"` already claims.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`

@@ -517,8 +517,11 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/[^/+/builds'] }] } } }, /unclosed "\["/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/[]/builds'] }] } } }, /empty character class/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a{3,1}'] }] } } }, /inverted "\{3,1\}"/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a{2147483648}'] }] } } }, /32-bit integer limit/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/a++'] }] } } }, /unexpected "\+" quantifier/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/accounts/foo\\'] }] } } }, /trailing|unescaped backslash/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\\.\\./b'] }] } } }, /dot segment/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathAdvancedPatterns: ['/a/\u0007b'] }] } } }, /control characters/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/accounts/'], pathAdvancedPatterns: ['/accounts/[^/]+/builds/[^/]+'] }] } } }, /already covered by pathPrefix "\/accounts\/"/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -541,7 +544,8 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
           pathAdvancedPatterns: [
             '/accounts/[^/]+/projects/[^/]+/builds/[^/]+',
             '/accounts/[^/]+/projects/[^/]+/observe/.*',
-            '/files/[^/]+\\.pdf',
+            '/files/[^/.]+\\.pdf',
+            '/a/./b',
           ],
         }],
       },
@@ -553,30 +557,52 @@ test('host.android.appLinks emits android:pathAdvancedPattern with XML escaping 
     const filters = androidLinkFilters(parsed);
     assert.equal(filters.length, 1);
     assert.deepEqual(filters[0].pathAdvancedPatterns, [
+      '/a/./b',
       '/accounts/[^/]+/projects/[^/]+/builds/[^/]+',
       '/accounts/[^/]+/projects/[^/]+/observe/.*',
-      '/files/[^/]+\\.pdf',
+      '/files/[^/.]+\\.pdf',
     ]);
     assert.equal(nativeManifestMetadata(parsed, 'android').links.length, 1);
 
     const xml = withAppLinks('', filters);
     assert.match(xml, /<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/builds\/\[\^\/\]\+" \/>/);
     assert.match(xml, /<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/observe\/\.\*" \/>/);
-    assert.match(xml, /<data android:pathAdvancedPattern="\/files\/\[\^\/\]\+\\\\\.pdf" \/>/);
+    assert.match(xml, /<data android:pathAdvancedPattern="\/files\/\[\^\/\.\]\+\\\\\.pdf" \/>/);
 
-    // When an HTTPS auth callback matches a pattern on Android 15+, matchers move into uri-relative-filter-group.
-    const cb = ['https://expo.dev/accounts/acme/projects/app/observe/callback'];
+    // When an HTTPS auth callback matches a pattern (including percent-encoded paths) on Android 15+,
+    // matchers move into uri-relative-filter-group.
+    const cb = ['https://expo.dev/accounts/a%20b/projects/app/observe/callback'];
     const filters15 = androidLinkFilters({ ...parsed, host: { ...parsed.host, android: { ...parsed.host.android, minimumOS: '15' } } }, cb);
     const xml15 = withAppLinks('', filters15);
-    assert.match(xml15, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/accounts\/acme\/projects\/app\/observe\/callback" \/>/);
+    assert.match(xml15, /<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/accounts\/a b\/projects\/app\/observe\/callback" \/>/);
     assert.match(xml15, /<uri-relative-filter-group>\n\s*<data android:pathAdvancedPattern="\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/observe\/\.\*" \/>/);
     assert.doesNotMatch(xml15, /<data android:host="expo.dev" \/>\n\s*<data android:pathAdvancedPattern=/);
+
+    // /.exact/ directory intersection catches nested patterns like /\.exact/auth/[a-z]+\.js on app.origin.
+    const ownParsed = {
+      ...parsed,
+      app: { ...parsed.app, origin: 'https://expo.dev' },
+      host: { ...parsed.host, android: { minimumOS: '15', appLinks: [{ host: 'expo.dev', pathAdvancedPatterns: ['/\\.exact/auth/[a-z]+\\.js'] }] } },
+    };
+    const ownXml = withAppLinks('', androidLinkFilters(ownParsed));
+    assert.match(ownXml, /<uri-relative-filter-group android:allow="false">\n\s*<data android:pathPrefix="\/\.exact\/" \/>/);
+    assert.match(ownXml, /<uri-relative-filter-group>\n\s*<data android:pathAdvancedPattern="\/\\\\\.exact\/auth\/\[a-z\]\+\\\\\.js" \/>/);
+
+    // Escaped hyphen in [a\-z] matches literal '-', not 'm'; non-backtracking [^/]+\.pdf does not match /files/a.pdf.
+    const classParsed = {
+      ...parsed,
+      host: { ...parsed.host, android: { minimumOS: '15', appLinks: [{ host: 'expo.dev', pathAdvancedPatterns: ['/x/[a\\-z]', '/files/[^/]+\\.pdf'] }] } },
+    };
+    const noMatchFilters = androidLinkFilters(classParsed, ['https://expo.dev/x/m', 'https://expo.dev/files/a.pdf']);
+    assert.deepEqual(noMatchFilters[0].exclude, []);
+    const dashMatchFilters = androidLinkFilters(classParsed, ['https://expo.dev/x/-']);
+    assert.deepEqual(dashMatchFilters[0].exclude, ['/x/-']);
 
     const app = appOf(parsed);
     const root = mkdtempSync(resolve(tmpdir(), 'exact-android-advanced-out-'));
     try {
       const lines = writeLinkFiles(root, app);
-      assert.match(lines[0], /expo\.dev \(\/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/builds\/\[\^\/\]\+/);
+      assert.match(lines[0], /expo\.dev \(\/a\/\.\/b, \/accounts\/\[\^\/\]\+\/projects\/\[\^\/\]\+\/builds\/\[\^\/\]\+/);
       assert.match(lines[0], /open the Android app/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
