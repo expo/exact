@@ -1,7 +1,7 @@
-// `namesStream` (LLP 1047.003 D5): executable code naming `exactStream` as a runtime property, member, export,
-// or bare string/template literal (escaped forms included); pure data modules (`.json` or `export default` of a
-// JSON-literal object or array), comments, embedded prose or code-example strings, declaration files, type-only
-// declarations, private fields, and runtime-built keys do not count.
+// `namesStream` (LLP 1047.003 D5): executable code naming `exactStream` as a runtime identifier, JSX prop or
+// member, regex pattern, or bare string/template literal (escaped forms included); pure data modules (`.json` or
+// `export default` of a JSON-literal object or array), comments, embedded prose or code-example strings, declaration
+// files, type-only declarations, private fields, and runtime-built keys do not count.
 import { test, expect } from 'bun:test';
 import { namesStream } from './stream-names.mjs';
 
@@ -28,9 +28,11 @@ test('a module names exactStream in executable code, and ignores static data mod
     ['a.ts', 'function open(k = "exactStream") { return fetch(u, { [k]: f }); }'],
     ['a.ts', 'enum Opt { Stream = "exactStream" } fetch(u, { [Opt.Stream]: f })'],
     ['a.ts', 'const enum Opt { Stream = "exactStream" } fetch(u, { [Opt.Stream]: f })'],
+    ['a.ts', 'enum K { exactStream = 1 }; fetch(u, { [K[1]]: f })'],
     ['a.ts', 'fetch(u, Object.fromEntries([["exactStream", f]]))'],
     ['a.ts', 'const getKey = () => "exactStream"; fetch(u, { [getKey()]: f })'],
     ['a.ts', 'function getKey() { return "exactStream"; } fetch(u, { [getKey()]: f })'],
+    ['a.ts', 'function exactStream() {}; fetch(u, { [exactStream.name]: f })'],
     ['a.ts', 'export default "exactStream"'],
     ['a.ts', 'class C { exactStream = f }'],
     ['a.ts', 'class C { static STREAM = "exactStream" }'],
@@ -48,9 +50,18 @@ test('a module names exactStream in executable code, and ignores static data mod
     ['a.ts', 'Reflect.defineProperty(o, "exact\\x53tream", { value: f })'],
     ['a.ts', 'Reflect.set(o, `exactStream`, f)'],
     ['a.ts', 'setOpt(o, "exactStream", f)'],
+    ['a.ts', 'fetch(u, { [/exactStream/.source]: f })'],
+    ['a.ts', 'const t = tag`${0}exactStream`'],
     ['a.tsx', 'const x = <i title="\\n" />; const o = { ["exact\\u0053tream"]: f }'],
     ['a.tsx', 'const x = <Comp opts={{ exactStream: f }} />'],
+    ['a.tsx', 'const x = <C exactStream={f} />; fetch(u, x.props)'],
+    ['a.tsx', 'const x = <ns.exactStream />'],
     ['a.ts?v=1', 'fetch(u, { exactStream: f })'],
+    ['/project/demo#dev/app.ts', 'fetch(u, { exactStream() {} })'],
+    ['/project/demo?dev/app#1.ts?v=1', 'fetch(u, { exactStream() {} })'],
+    ['\0virtual', 'fetch(u, { exactStream() {} })'],
+    ['\0virtual', 'const x = <C exactStream={f} />'],
+    ['virtual:stream.helper', 'fetch(u, { exactStream() {} })'],
     ['a.ts', 'fetch(u, { exactStream: {{{'],
   ];
   for (const [id, code] of spelled) expect(namesStream(code, id), `${id}: ${code}`).toBe(true);
@@ -62,15 +73,19 @@ test('a module names exactStream in executable code, and ignores static data mod
     ['a.ts', '// pass exactStream to fetch\n/* exactStream: f */\nexport const x = 1'],
     ['a.tsx', 'const x = <i title="\\n" />; const k = `{"exact\\u0053tream":1}`'],
     ['a.tsx', 'const x = <div data-doc="exactStream">exactStream</div>'],
+    ['\0virtual', 'const x = <div data-doc="exactStream">exactStream</div>'],
     ['a.ts', 'fetch(u, { ["exact" + "Stream"]: f }); const s = "\\n"'],
     ['a.ts', 'fetch(u, { [key]: f })'],
     ['a.ts', 'fetch(u, { [`exact${part}`]: f })'],
     ['a.ts', 'fetch(u, { exactStreamOpen: true, myExactStream: f })'],
-    ['a.ts', 'const exactStream = 1; console.log(exactStream)'],
+    ['a.ts', 'const r = /\\bexactStream\\b/'],
     ['a.ts', 'export interface Opts { exactStream: (e: unknown) => void }'],
     ['a.ts', 'export type Opts = { exactStream?: (e: unknown) => void }'],
     ['a.ts', 'export type { Foo as exactStream }'],
     ['a.ts', 'export { type Foo as exactStream }'],
+    ['a.ts', 'const x = (a: { exactStream: () => void }) => a as exactStream'],
+    ['a.ts', 'function foo(exactStream: string): void; function foo(x: any) {}'],
+    ['a.ts', 'class C { foo(exactStream: string): void; foo(x: any) {} }'],
     ['a.ts', 'import type { exactStream } from "./m"'],
     ['a.ts', 'import { something } from "exactStream"'],
     ['a.ts', 'export { something } from "exactStream"'],
@@ -79,13 +94,21 @@ test('a module names exactStream in executable code, and ignores static data mod
     ['a.ts', 'declare enum Opt { Stream = "exactStream" }'],
     ['a.ts', 'declare namespace N { export function exactStream(): void }'],
     ['a.ts', 'abstract class C { abstract exactStream(): void }'],
+    ['a.ts', 'abstract class C { abstract exactStream: unknown }'],
     ['a.ts', 'class C { #exactStream = f; m() { return this.#exactStream; } }'],
     ['a.d.ts', 'export declare const exactStream: boolean'],
     ['a.d.mts?v=1', 'export declare const exactStream: boolean'],
+    ['/project/demo#dev/a.d.ts', 'export declare const exactStream: boolean'],
     ['a.json', '{"exact\\u0053tream": 1}'],
     ['a.json', '{"text": "exactStream"}'],
     ['a.json', '{"a": "\\n"}'],
     ['a.txt', 'exactStream'],
   ];
   for (const [id, code] of unspelled) expect(namesStream(code, id), `${id}: ${code}`).toBe(false);
+});
+
+test('deeply nested expressions do not overflow the call stack', () => {
+  const deep = '1+'.repeat(24000) + '0;';
+  expect(namesStream(`${deep} fetch(u, { exactStream: f });`, 'a.ts')).toBe(true);
+  expect(namesStream(`${deep} const doc = "pass exactStream";`, 'a.ts')).toBe(false);
 });
