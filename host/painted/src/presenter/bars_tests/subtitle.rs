@@ -1269,3 +1269,142 @@ fn sheet_top_bar_subtitle_respects_sheet_backdrop_scheme_and_authored_color() {
     assert_eq!(tr_sub_ink, [0, 0, 0, 255]);
     assert!(contrast_ratio(tr_sub_ink, [0x88, 0x88, 0x88, 255]) >= 4.5);
 }
+
+#[test]
+fn sheet_scrim_pushed_route_scheme_flip_and_same_rgba_role_override() {
+    use exact_kernel::{style::roles, Color, ColorValue};
+
+    // 1. Transparent modal + transparent header on a white window composites the 32% scrim (#adadad),
+    // where #49454f fails 4.5:1 (4.16:1) and falls back to black.
+    let scrim_src = DETAIL_APP
+        .replace(
+            "main navigationKey=",
+            r##"main background-color="#ffffff" navigationKey="##,
+        )
+        .replace(
+            r#"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" testId="route-sheet"
+              text "Account sheet""#,
+            r##"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" background-color="transparent" testId="route-sheet"
+              header background-color="transparent" testId="sheet-header"
+                text "Sheet Title" role="heading" testId="sheet-title"
+                text "Sheet Subtitle" testId="sheet-subtitle"
+              text "Account sheet""##,
+        );
+    let (mut p_scrim, _) = barred(&scrim_src);
+    tap(&mut p_scrim, "open-detail").unwrap();
+    tap(&mut p_scrim, "open-sheet").unwrap();
+    let t = p_scrim.host().now() + 1000.0;
+    p_scrim.tick(t);
+    let _ = p_scrim.bars();
+    let scrim_sub = id(&p_scrim, "sheet-subtitle");
+    let (_, scrim_shown) = p_scrim.bars.sheet_top.as_ref().expect("scrim sheet bar");
+    assert_eq!(text_ink_in(&scrim_shown.layout, scrim_sub), [0, 0, 0, 255]);
+    drop(p_scrim);
+
+    // 2. A route pushed inside a black modal without its own background does not inherit the hidden
+    // modal opener's black fill (stage.rs draws only the shown route over the scrimmed white page).
+    let pushed_src = DETAIL_APP
+        .replace(
+            "    sheet \"/sheet\"\n",
+            "    sheet \"/sheet\"\n    sheetInner \"/sheet/inner\"\n",
+        )
+        .replace(
+            "main navigationKey=",
+            r##"main background-color="#ffffff" navigationKey="##,
+        )
+        .replace(
+            r#"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" testId="route-sheet"
+              text "Account sheet""#,
+            r##"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" background-color="#000000" testId="route-sheet"
+              button press=open("/sheet/inner") testId="push-inner" height=40
+                text "Push inner"
+          if e.name == "sheetInner"
+            column navigationKey=`${e.id}` testId="route-sheet-inner"
+              header background-color="transparent" testId="inner-header"
+                text "Inner Title" role="heading" testId="inner-title"
+                text "Inner Subtitle" testId="inner-subtitle"
+              text "Inner body""##,
+        );
+    let (mut p_push, _) = barred(&pushed_src);
+    tap(&mut p_push, "open-detail").unwrap();
+    tap(&mut p_push, "open-sheet").unwrap();
+    let t = p_push.host().now() + 1000.0;
+    p_push.tick(t);
+    tap(&mut p_push, "push-inner").unwrap();
+    let t = p_push.host().now() + 1000.0;
+    p_push.tick(t);
+    let _ = p_push.bars();
+    let inner_title = id(&p_push, "inner-title");
+    let inner_sub = id(&p_push, "inner-subtitle");
+    let (_, inner_shown) = p_push.bars.sheet_top.as_ref().expect("inner sheet bar");
+    assert_eq!(
+        text_ink_in(&inner_shown.layout, inner_title),
+        [0, 0, 0, 255]
+    );
+    assert_eq!(text_ink_in(&inner_shown.layout, inner_sub), [0, 0, 0, 255]);
+    drop(p_push);
+
+    // 3. A sheet header pinned to `color-scheme="light"` over a `light-dark(#ffffff, #000000)` modal
+    // repaints its subtitle when a system scheme flip turns the modal black.
+    let pinned_src = DETAIL_APP.replace(
+        r#"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" testId="route-sheet"
+              text "Account sheet""#,
+        r##"            column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium" background-color="light-dark(#ffffff, #000000)" testId="route-sheet"
+              header color-scheme="light" background-color="transparent" testId="sheet-header"
+                text "Pinned Title" role="heading" testId="sheet-title"
+                text "Pinned Subtitle" testId="sheet-subtitle"
+              text "Account sheet""##,
+    );
+    let (mut p_pin, _) = barred(&pinned_src);
+    tap(&mut p_pin, "open-detail").unwrap();
+    tap(&mut p_pin, "open-sheet").unwrap();
+    let t = p_pin.host().now() + 1000.0;
+    p_pin.tick(t);
+    let _ = p_pin.bars();
+    let pin_sub = id(&p_pin, "sheet-subtitle");
+    assert_eq!(
+        text_ink_in(&p_pin.bars.sheet_top.as_ref().unwrap().1.layout, pin_sub),
+        [0x49, 0x45, 0x4f, 255]
+    );
+    p_pin.set_system_scheme(true);
+    let _ = p_pin.bars();
+    {
+        let _roles = p_pin.host().runner().bind_roles();
+        assert_eq!(
+            text_ink_in(&p_pin.bars.sheet_top.as_ref().unwrap().1.layout, pin_sub),
+            Role::OnSurfaceVariant.color(true),
+            "pinned light header must still repaint when modal backdrop flips dark"
+        );
+    }
+    drop(p_pin);
+
+    // 4. Installing an explicit `-exact-secondary-label` override with the same RGBA as the Apple
+    // fallback repaints the main top bar from Material #49454f to black (`ink_on`).
+    let same_rgba_src = DETAIL_APP.replace(
+        r#"header testId="detail-header""#,
+        r##"header background-color="#f9f9fb" testId="detail-header""##,
+    );
+    let (mut p_same, _) = barred(&same_rgba_src);
+    tap(&mut p_same, "open-detail").unwrap();
+    let same_sub = id(&p_same, "detail-subtitle");
+    let _ = p_same.bars();
+    assert_eq!(
+        text_ink_in(&p_same.bars.top.as_ref().unwrap().layout, same_sub),
+        [0x49, 0x45, 0x4f, 255]
+    );
+    let [r, g, b, a] = {
+        let _roles = p_same.host().runner().bind_roles();
+        Role::OnSurfaceVariant.color(false)
+    };
+    let packed = u32::from_be_bytes([r, g, b, a]);
+    p_same.host.runner().roles().set(&[(
+        roles::role("-exact-secondary-label").unwrap(),
+        ColorValue::Fixed(Color(packed)),
+    )]);
+    let _ = p_same.bars();
+    assert_eq!(
+        text_ink_in(&p_same.bars.top.as_ref().unwrap().layout, same_sub),
+        [0, 0, 0, 255],
+        "explicit override matching fallback RGBA must repaint top bar off Material baseline"
+    );
+}

@@ -579,19 +579,21 @@ impl<D: DataSource> Presenter<D> {
                     .resolve(node_dark),
             ))
         };
-        let modal_fill = match paint_of(modal) {
+        let modal_wrote_bg = kernel
+            .node(modal)
+            .is_some_and(|n| n.style.written.has(exact_kernel::StyleId::BackgroundColor));
+        let scrimmed = over(
+            [0, 0, 0, (super::SCRIM * 255.0).round() as u8],
+            self.window_background(),
+        );
+        // Matches `stage.rs`: when the modal wrote a background, the sheet
+        // container ground is transparent so only the currently shown route
+        // draws over the 32% scrimmed window (never the hidden opener modal).
+        let container_ground = if modal_wrote_bg { scrimmed } else { base };
+        match paint_of(shown) {
             Some(paint) if paint[3] == 255 => paint,
-            Some(paint) => over(paint, self.window_background()),
-            None => base,
-        };
-        if shown != modal {
-            match paint_of(shown) {
-                Some(paint) if paint[3] == 255 => paint,
-                Some(paint) => over(paint, modal_fill),
-                None => modal_fill,
-            }
-        } else {
-            modal_fill
+            Some(paint) => over(paint, container_ground),
+            None => container_ground,
         }
     }
 

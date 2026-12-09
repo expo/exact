@@ -73,6 +73,10 @@ struct Seen {
     /// The colours a bar is drawn in, light and dark, which a new palette
     /// changes.
     colors: [[[u8; 4]; 9]; 2],
+    /// Whether `-exact-secondary-label` is unset (light, dark), since moving
+    /// between unset fallback and an explicit override with identical RGBA
+    /// changes `subtitle_ink_on`'s Material baseline fallback.
+    secondary_unset: [bool; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +87,7 @@ struct SheetKey {
     scrolled: bool,
     scroller: Option<ViewId>,
     dark: bool,
+    backdrop: [u8; 4],
     roles_gen: u64,
     contrast: bool,
 }
@@ -714,6 +719,7 @@ impl<D: DataSource> Presenter<D> {
             window,
             edges: safe,
             colors,
+            secondary_unset: [false, true].map(look::ink::secondary_label_unset),
         };
         let roles_gen = exact_kernel::style::roles::generation();
         let pictures = self.sync_bar_badge_images();

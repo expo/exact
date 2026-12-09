@@ -65,6 +65,7 @@ impl<D: DataSource> Presenter<D> {
         let dark = self
             .sheet_route_header(route)
             .map_or_else(|| self.dark(), |r| self.dark_at(r.shape.header));
+        let backdrop = self.sheet_backdrop(route);
         let key = SheetKey {
             route,
             epoch,
@@ -72,6 +73,7 @@ impl<D: DataSource> Presenter<D> {
             scrolled,
             scroller,
             dark,
+            backdrop,
             roles_gen: exact_kernel::style::roles::generation(),
             contrast: crate::paint::look::contrast().is_some(),
         };
