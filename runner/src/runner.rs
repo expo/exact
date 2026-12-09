@@ -457,10 +457,8 @@ pub struct Runner<D: DataSource> {
     renewed: Vec<ViewId>,
     /// Rows the next batch mounts out of their port, and those that showed (LLP 1055 D13).
     shown: crate::list_api::RowsShown,
-    /// Retiring list rows are rebound to new items ([`Runner::set_row_reuse`]).
-    reuse: bool,
-    /// And rows whose items left the data ([`Runner::set_row_reuse_on_update`]).
-    reuse_on_update: bool,
+    /// Which retiring list rows are rebound to new items ([`list_seam::RowReuse`]).
+    reuse: list_seam::RowReuse,
     /// Exact rows built or rebound by the last collection feedback or continuation turn.
     last_collection_built: usize,
     /// The 2D canvases (LLP 1056 D4), when Canvas 2D is linked.
@@ -1013,8 +1011,7 @@ impl<D: DataSource> Runner<D> {
             surface_colors: Default::default(),
             renewed: Vec::new(),
             shown: Default::default(),
-            reuse: false,
-            reuse_on_update: false,
+            reuse: Default::default(),
             last_collection_built: 0,
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
@@ -1478,7 +1475,7 @@ impl<D: DataSource> Runner<D> {
     /// building one (LLP 1078; off by default). The receipts name every view of a rebound row `renewed`: a host that
     /// turns this on resets what it keeps by view for each of them, as for a new one.
     pub fn set_row_reuse(&mut self, on: bool) {
-        self.reuse = on;
+        self.reuse.scroll = on;
     }
 
     /// Whether an update failed after the tree began to change (see

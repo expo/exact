@@ -281,6 +281,15 @@ pub trait Lists<D: DataSource> {
 pub(crate) struct NoLists;
 impl<D: DataSource> Lists<D> for NoLists {}
 
+/// Which retiring list rows a runner rebinds to new items (LLP 1078).
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct RowReuse {
+    /// Rows a scroll takes past the window ([`Runner::set_row_reuse`]).
+    pub(super) scroll: bool,
+    /// Rows whose items a data update took out ([`Runner::set_row_reuse_on_update`]).
+    pub(super) on_update: bool,
+}
+
 impl<D: DataSource> Runner<D> {
     /// With row reuse on, also rebind the rows whose items a data update took
     /// out to the items it brought (off by default). Those rows are often on
@@ -288,7 +297,7 @@ impl<D: DataSource> Runner<D> {
     /// turns this on only when it resets that too for a renewed view, as it
     /// would lose it with a destroyed one.
     pub fn set_row_reuse_on_update(&mut self, on: bool) {
-        self.reuse_on_update = on;
+        self.reuse.on_update = on;
     }
 
     /// Nearest unmounted row snap area in a collection, along its axis, using
@@ -610,8 +619,8 @@ impl<D: DataSource> Runner<D> {
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
-            update.reuse = self.reuse;
-            update.reuse_on_update = self.reuse_on_update;
+            update.reuse = self.reuse.scroll;
+            update.reuse_on_update = self.reuse.on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);
@@ -709,8 +718,8 @@ impl<D: DataSource> Runner<D> {
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
-            update.reuse = self.reuse;
-            update.reuse_on_update = self.reuse_on_update;
+            update.reuse = self.reuse.scroll;
+            update.reuse_on_update = self.reuse.on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);
