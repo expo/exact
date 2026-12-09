@@ -7,12 +7,12 @@ import '../../scripts/installed.mjs';
 import { parseSync, Visitor } from 'rolldown/utils';
 import { walkRuntime } from '../../js/bake/src/__exact_portable.mjs';
 
-// The plan's helpers (tree.js, dataset.js): the compiled plan makes its elements through `h` and `hs`, and writes
-// their attributes through them, `P` (a bound one) and `ds` (a bound `dataset`'s words). What their parameters carry
-// is the plan's, which `planTokens` reads at each call.
-const PLAN_HELPERS = new Set(['h', 'hs', 'P', 'ds']);
+// The plan's helpers (tree.js, dataset.js, pieces.js): the compiled plan makes its elements through `h` and `hs`, and
+// writes their attributes through them, `P` (a bound one), `ds` (a bound `dataset`'s words) and `cb` (a canvas's
+// computed setting). What their parameters carry is the plan's, which `planTokens` reads at each call.
+const PLAN_HELPERS = new Set(['h', 'hs', 'P', 'ds', 'cb']);
 // Calls that read an element and write nothing: a string among their arguments names what they read.
-const READS = new Set(['matches', 'closest', 'querySelector', 'querySelectorAll', 'getAttribute', 'hasAttribute', 'removeAttribute', 'startsWith']);
+const READS = new Set(['matches', 'closest', 'querySelector', 'querySelectorAll', 'getAttribute', 'hasAttribute', 'removeAttribute', 'startsWith', 'carrying']);
 // The calls that write an attribute by name, with the position of the name.
 const SETS = { setAttribute: 0, toggleAttribute: 0, createAttribute: 0, setAttributeNS: 1 };
 // What makes elements from text, whose tags and attributes no call names.
@@ -51,7 +51,7 @@ export function analyzeWriterFile(file, code) {
   // nothing this reads, and a name no scope binds is a global.
   const scopes = new Map(), keyOf = (scope, name) => scope ? `${scopes.get(scope) ?? scopes.set(scope, scopes.size).get(scope)}:${name}` : null;
   const values = new Map(), at = new Map(), refs = new Map(), calls = new Map(), params = new Map(), loops = new Map(), owners = new Map();
-  const reassigned = new Set(), declared = new Set(), iterated = new Set(), exported = new Set(), helpers = [];
+  const reassigned = new Set(), declared = new Set(), iterated = new Set(), observed = new Set(), exported = new Set(), exportedPlan = new Set(), read = new Set(), helpers = [];
   const add = (map, k, v) => { let list = map.get(k); if (!list) map.set(k, list = []); list.push(v); };
   // Every name an assignment's target sets: `x = …`, `[x] = …`, `({ x } = …)`, a loop's head without a declaration.
   const targets = node => !node ? [] : node.type === 'Identifier' ? [node]
@@ -66,7 +66,7 @@ export function analyzeWriterFile(file, code) {
       const name = node.type === 'FunctionDeclaration' ? node.id?.name : owners.get(node)?.name ?? null;
       const own = node.type === 'FunctionDeclaration' ? (name && !node.params.some(p => targets(p).some(id => id.name === name)) ? bound(name) : null)
         : owners.get(node)?.key ?? null;
-      if (PLAN_HELPERS.has(name)) helpers.push(node);
+      if (own) helpers.push({ node, own });
       if (node.id) declared.add(node.id.start);
       node.params.forEach((p, i) => {
         for (const t of targets(p)) declared.add(t.start);
@@ -97,15 +97,32 @@ export function analyzeWriterFile(file, code) {
       case 'CallExpression': {
         const walked = objectWalk(node, () => !local.scope('Object'));
         if (walked?.type === 'Identifier') iterated.add(walked.start);
+        if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.property.name === 'observe' && node.arguments[1]?.type === 'ObjectExpression') {
+          const prop = node.arguments[1].properties.find(p => p.type === 'Property' && !p.computed && (p.key.type === 'Identifier' ? p.key.name : literal(p.key)) === 'attributeFilter');
+          if (prop?.value.type === 'Identifier') observed.add(prop.value.start);
+          else if (prop?.value.type === 'ArrayExpression') for (const e of prop.value.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
+        }
         return;
       }
       // Another module may call what this one exports.
       case 'ExportNamedDeclaration':
-        for (const id of node.declaration?.type === 'FunctionDeclaration' ? [node.declaration.id] : (node.declaration?.declarations ?? []).map(d => d.id)) {
-          if (id?.type === 'Identifier') exported.add(bound(id.name));
+        for (const [localId, exportedName] of [
+          ...(node.declaration?.type === 'FunctionDeclaration' ? [[node.declaration.id, node.declaration.id?.name]]
+            : (node.declaration?.declarations ?? []).map(d => [d.id, d.id?.name])),
+          ...(node.specifiers ?? []).map(s => [s.local, s.exported?.type === 'Identifier' ? s.exported.name : literal(s.exported)]),
+        ]) {
+          if (localId?.type === 'Identifier') {
+            const k = bound(localId.name);
+            exported.add(k);
+            if (PLAN_HELPERS.has(exportedName)) exportedPlan.add(k);
+          }
         }
         return;
-      case 'ExportDefaultDeclaration': if (node.declaration.id) exported.add(bound(node.declaration.id.name)); return;
+      case 'ExportDefaultDeclaration': {
+        const name = node.declaration.type === 'Identifier' ? node.declaration.name : node.declaration.id?.name;
+        if (name) exported.add(bound(name));
+        return;
+      }
       case 'Identifier': {
         // A reference: not a property's or a key's name of the same spelling, nor a declaration's.
         if ((parent?.type === 'MemberExpression' && parent.property === node && !parent.computed)
@@ -119,7 +136,8 @@ export function analyzeWriterFile(file, code) {
       }
     }
   });
-  const inHelper = node => helpers.some(f => node.start >= f.start && node.end <= f.end);
+  const planHelpers = helpers.filter(h => exportedPlan.has(h.own)).map(h => h.node);
+  const inHelper = node => planHelpers.some(f => node.start >= f.start && node.end <= f.end);
   // Whether a list or an object a binding holds is only walked: nothing adds to it.
   const walkedOnly = k => (refs.get(k) ?? []).every(start => iterated.has(start));
   const valueOf = (node, depth = 0) => {
@@ -157,7 +175,7 @@ export function analyzeWriterFile(file, code) {
         if (values.has(k)) return held(next(values.get(k)));
         const p = params.get(k);
         if (p) {
-          if (PLAN_HELPERS.has(p.name)) return none();
+          if (p.own && exportedPlan.has(p.own)) return none();
           // Read at each call of its function, when its name does nothing but call it here.
           const sites = calls.get(p.own) ?? [];
           if (!p.own || exported.has(p.own) || (refs.get(p.own) ?? []).length !== sites.length) return null;
@@ -182,12 +200,31 @@ export function analyzeWriterFile(file, code) {
   // A value that is only names: no list or object (which the DOM would turn into a string), and no name built
   // without a string of its own.
   const names = v => v && !v.objects.length && v.built.every(pieces => pieces.some(Boolean));
-  const read = new Set();
+  for (const [k, init] of values) {
+    const rs = refs.get(k);
+    if (!reassigned.has(k) && !exported.has(k) && init.type === 'ArrayExpression' && rs?.length && rs.every(start => observed.has(start))) {
+      for (const e of init.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
+    }
+  }
+  const readMethod = callee => callee?.type === 'MemberExpression' && !callee.computed
+    ? (READS.has(callee.property.name) ? callee.property.name
+      : callee.property.name === 'call' && callee.object.type === 'MemberExpression' && !callee.object.computed && READS.has(callee.object.property.name)
+        ? callee.object.property.name : null)
+    : null;
+  const pureRef = n => n?.type === 'Identifier' || (n?.type === 'MemberExpression' && !n.computed && pureRef(n.object));
+  const isReadWrapper = k => {
+    if (!k || reassigned.has(k)) return false;
+    const init = values.get(k);
+    return init?.type === 'ArrowFunctionExpression' && init.params.every(p => p.type === 'Identifier') && init.body?.type === 'CallExpression'
+      && pureRef(init.body.callee) && !!readMethod(init.body.callee) && init.body.arguments.every(a => a.type === 'Identifier');
+  };
   new Visitor({
     CallExpression(node) {
       const name = node.callee.type === 'MemberExpression' && !node.callee.computed ? node.callee.property.name : null;
       const object = node.callee.object?.type === 'Identifier' ? node.callee.object.name : null;
-      if (READS.has(name)) for (const a of node.arguments) read.add(a.start);
+      if (readMethod(node.callee) || (node.callee.type === 'Identifier' && isReadWrapper(at.get(node.callee.start)))) {
+        for (const a of node.arguments) read.add(a.start);
+      }
       if (MARKUP.has(name) || (object === 'document' && (name === 'write' || name === 'writeln'))) open.tags = open.attributes = true;
       if (name === 'createElement' || name === 'createElementNS') {
         const v = valueOf(node.arguments[name === 'createElement' ? 0 : 1]);
@@ -231,8 +268,8 @@ export function analyzeWriterFile(file, code) {
  * neither names but to read it. `open` says which kind Exact's code wrote in a way this did not read: a computed tag
  * (every tag counts as made), a computed attribute name (every attribute as written), or an element made from text
  * (both), unless into a shadow root, which the document's sheet does not reach. */
-export function writers(plan, files, { fileCache = null, planned: givenPlanned = null } = {}) {
-  const planned = givenPlanned ?? planTokens(plan);
+export function writers(plan, files, { fileCache = null, planned: givenPlanned = null, data = null } = {}) {
+  const planned = givenPlanned ?? planTokens(plan, data);
   const tags = new Set(), strings = [], properties = new Set(), built = [], open = { tags: false, attributes: false };
   for (const [file, code] of files) {
     const info = fileCache ? fileCache(file, code, () => analyzeWriterFile(file, code)) : analyzeWriterFile(file, code);
@@ -260,7 +297,7 @@ export function writers(plan, files, { fileCache = null, planned: givenPlanned =
 // key it names, which holds each attribute it writes, static (the call's object) or bound (`P`'s name). `open`: it
 // writes a name this cannot read (a computed tag, or a bound `dataset`'s words, which are any `data-*`), so every name
 // of that kind counts as written.
-function planTokens(code) {
+function planTokens(code, data = null) {
   const tokens = new Set(), open = { tags: false, data: false };
   const parsed = parseSync('app.js', code);
   if (parsed.errors.length) throw new Error(`writers: the compiled plan did not parse: ${parsed.errors[0].message}`);
@@ -272,7 +309,10 @@ function planTokens(code) {
         if (tag === null) open.tags = true;
         else tokens.add(`t:${tag.toLowerCase()}`);
       }
-      if (name === 'ds') open.data = true;
+      if (name === 'ds') {
+        if (Array.isArray(data)) for (const w of data) { if (typeof w === 'string') tokens.add(`a:data-${w.toLowerCase()}`); }
+        else open.data = true;
+      }
     },
     // What data can give its elements beside what it writes (style/bound.rs `bound_tokens`).
     VariableDeclarator(node) {

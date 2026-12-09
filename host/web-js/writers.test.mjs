@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
-import { writers } from './writers.mjs';
+import { analyzeWriterFile, writers } from './writers.mjs';
 
 // LLP 1047.003 D1: what the plan and Exact's code can write inside the root, read from their text. Whatever is not
 // read counts as written, so each case below that widens is one the sheet then keeps.
@@ -56,6 +57,13 @@ test("an attribute is written where Exact's code names it outside a read, sets i
   const code = writes(`
     el.setAttribute('role', 'tab');
     if (el.matches('[data-listrows]') && el.getAttribute('data-liststyle')) el.removeAttribute('swipecontent');
+    tree.carrying('navigationPresentation');
+    const WATCHED = ['data-watched-only', 'data-destructive'];
+    observer.observe(root, { attributes: true, attributeFilter: WATCHED });
+    observer.observe(el, { attributes: true, attributeFilter: ['data-inline-filter'] });
+    Element.prototype.closest.call(el, '[data-proto-read]');
+    const matches = (e, sel) => Element.prototype.matches.call(e, sel);
+    matches(el, 'button[data-button-style]');
     el.ariaChecked = 'true';
     el.dataset.buttonStyle = 'plain';
     el.tabIndex = 0;
@@ -72,14 +80,26 @@ test("an attribute is written where Exact's code names it outside a read, sets i
     cache.set(key, label);
     function adopt(e, attrs) { for (const k in attrs) e.setAttribute(k, attrs[k]); }
     export function h(p, tag, cls, attrs) { const e = document.createElement(tag); adopt(e, attrs); return e; }
-    export function P(e, name, f) { e.setAttribute(name, f()); }`);
+    export function P(e, name, f) { e.setAttribute(name, f()); }
+    export function cb(e, name, f) { e.setAttribute(name, f()); }`);
   const written = ['role', 'aria-checked', 'data-button-style', 'tabindex', 'aria-invalid', 'aria-label', 'title', 'muted', 'loop',
     'data-exact-width', 'data-exact-field', 'data-exact-on', 'aria-selected', 'viewbox'];
-  expect([written.filter(a => !code.writes(`a:${a}`)), ['data-listrows', 'data-liststyle', 'swipecontent', 'data-destructive'].filter(a => code.writes(`a:${a}`))])
+  expect([written.filter(a => !code.writes(`a:${a}`)),
+    ['data-listrows', 'data-liststyle', 'swipecontent', 'data-destructive', 'navigationpresentation', 'data-watched-only', 'data-inline-filter', 'data-proto-read'].filter(a => code.writes(`a:${a}`))])
     .toEqual([[], []]);
   expect(code.open).toEqual({ tags: false, attributes: false });
+  const readOnlyMatches = writes(`const matches = (e, sel) => Element.prototype.matches.call(e, sel); matches(el, 'button[data-button-style]');`);
+  expect(readOnlyMatches.writes('a:data-button-style')).toBe(false);
+  for (const source of [
+    "const W = ['data-reused']; observer.observe(root, { attributeFilter: W }); list.push(W);",
+    "export const W = ['data-reused']; observer.observe(root, { attributeFilter: W });",
+    "const wrap = (e, s) => touch(e, s).matches(s); wrap(el, 'data-reused');",
+  ]) expect([source, writes(source).writes('a:data-reused')]).toEqual([source, true]);
   // A name the build cannot trace to the code (data from elsewhere) makes every attribute count.
   for (const source of ['for (const [k, v] of decoded.attrs) line.setAttribute(k, v);', 'el.dataset[key] = v;', 'export function mark(el, name) { el.setAttribute(name, ""); }',
+    'const cb = (e, name) => e.setAttribute(name, ""); cb(el, data.name);',
+    'function cb(e, name) { e.setAttribute(name, ""); } export { cb as other };',
+    'export default function cb(e, name) { e.setAttribute(name, ""); }',
     // A `const` is its block's: the second `name` is the data's, not the first block's literal.
     "if (d) { const name = 'role'; el.setAttribute(name, ''); } else { const name = d.key; el.setAttribute(name, ''); }",
     // A name built with no string of its own, and a default export another module may call.
@@ -102,5 +122,26 @@ test("the tags data can give the plan's elements count as made; a computed tag o
   ]) {
     const w = writes('', plan);
     expect([w.writes('t:dialog'), w.writes('a:data-listrows'), w.writes('a:aria-checked')]).toEqual([tag, data, false]);
+  }
+  const scoped = writers('import{h,ds}from"./rt.js";const e0=h(p,"div",0,0,0);ds(e0,j);', [], { data: ['markdown-ignore', 'home-section'] });
+  expect([scoped.planned.open, ['a:data-markdown-ignore', 'a:data-home-section', 'a:data-listrows'].map(scoped.writes)])
+    .toEqual([{ tags: false, data: false }, [true, true, false]]);
+});
+
+test('shipped web runtime modules stay closed for cutSheet pruning and keep their real writes', () => {
+  const cases = [
+    ['../web/navigation/lists.js', ['aria-posinset', 'aria-setsize'], []],
+    ['./document-scroll.js', ['data-exact-page-scroller'], []],
+    ['./document.js', ['data-exact-head', 'rel', 'href', 'content', 'property', 'name'], []],
+    ['./pieces.js', [], []],
+    ['../web/input-glue.js', [], ['navigationpresentation', 'data-button-style']],
+    ['./image-pass.js', ['data-exact-tinted'], ['navigationpresentation', 'data-button-style', 'data-destructive', 'data-exact-in-sheet']],
+    ['../web/menu-rows.js', ['data-exact-quiet'], ['data-button-style']],
+  ];
+  for (const [path, kept, omitted] of cases) {
+    const code = readFileSync(new URL(path, import.meta.url), 'utf8');
+    expect([path, analyzeWriterFile(path, code).open]).toEqual([path, { tags: false, attributes: false }]);
+    const w = writers('export default function(){}', [[path, code]]);
+    expect([path, kept.filter(a => !w.writes(`a:${a}`)), omitted.filter(a => w.writes(`a:${a}`))]).toEqual([path, [], []]);
   }
 });
