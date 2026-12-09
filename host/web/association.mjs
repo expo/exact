@@ -2,7 +2,7 @@
 // origin a build deploys gets its files written into the build; every other origin a claim names gets them printed.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { appleComponents, appleCovers, baseIdentity, claimedOrigin, linkClaims, ownPaths, processedId, rawAndroidAppLinks, rawAppleDomains, webAuthCallback } from '../../scripts/links.mjs';
+import { appleComponents, appleCovers, baseIdentity, claimedOrigin, linkClaims, ownPaths, processedId, rawAndroidAppLinks, rawAndroidWebCredentials, rawAppleDomains, webAuthCallback } from '../../scripts/links.mjs';
 
 const HANDLE_ALL_URLS = 'delegate_permission/common.handle_all_urls', LOGIN_CREDS = 'delegate_permission/common.get_login_creds';
 
@@ -58,14 +58,15 @@ export const androidAssociation = (manifest, relation = LOGIN_CREDS) => ({
 });
 
 /** The deployed origin's `assetlinks.json` statements: `handle_all_urls` for navigation (`handle_links` or raw
- * `host.android.appLinks`) or native auth callbacks, `get_login_creds` for passkeys. The app's filters narrow paths;
- * the file names identities. */
+ * `host.android.appLinks`) or native auth callbacks, `get_login_creds` for passkeys or `host.android.webCredentials`.
+ * The app's filters narrow paths; the file names identities. */
 export function androidStatements(app, { passkeys = false, callbacks = [] } = {}) {
   const manifest = view(app), host = app.origin ? hostOf(app.origin) : null;
   const links = !!host && (linkClaims(manifest).some((c) => c.host === host)
     || rawAndroidAppLinks(manifest).some((c) => c.host === host)
     || authOrigins(callbacks, manifest).includes(ownOrigin(app)));
-  return [...(links ? [androidAssociation(manifest, HANDLE_ALL_URLS)] : []), ...(passkeys ? [androidAssociation(manifest)] : [])];
+  const creds = passkeys || (!!host && rawAndroidWebCredentials(manifest).some((c) => c.host === host));
+  return [...(links ? [androidAssociation(manifest, HANDLE_ALL_URLS)] : []), ...(creds ? [androidAssociation(manifest)] : [])];
 }
 
 /** The files every other origin a claim names must serve, `[{ origin, files }]` by origin, each file by its name under
@@ -101,6 +102,10 @@ export function elsewhereFiles(app, { callbacks = [], passkeys = [], webManifest
   for (const claim of rawAndroidAppLinks(manifest, callbacks)) {
     if (derived.has(claim.host) || claim.host === own) continue;
     addAndroid(claim.origin, HANDLE_ALL_URLS);
+  }
+  for (const cred of rawAndroidWebCredentials(manifest)) {
+    if (cred.host === own) continue;
+    addAndroid(cred.origin, LOGIN_CREDS);
   }
   for (const origin of authOrigins(callbacks, manifest).filter((origin) => origin !== ownOrigin(app))) {
     const existing = byOrigin.get(origin)?.['apple-app-site-association'] ?? {};

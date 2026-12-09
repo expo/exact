@@ -513,6 +513,63 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'https://other.example', pathPrefixes: ['/a/'] }] } } }, /includes a scheme/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: '*.other.example', pathPrefixes: ['/a/'] }] } } }, /is a wildcard host/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/a/'] }, { host: 'OTHER.example', pathPrefixes: ['/b/'] }] } } }, /repeats another entry/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['https://expo.dev'] } } }, /includes a scheme/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['*.expo.dev'] } } }, /is a wildcard host/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['expo.dev', 'EXPO.dev'] } } }, /repeats another entry/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host.android.webCredentials emits asset_statements, string resource, and get_login_creds association', async () => {
+  const { readManifest } = await import('./app.mjs');
+  const { androidHostMetadata, assetStatementsArgs, assetStatementsXml, withAssetStatements } = await import('./android-manifest.mjs');
+  const { rawAndroidWebCredentials } = await import('./links.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-webcreds-'));
+  const buildDir = mkdtempSync(resolve(tmpdir(), 'exact-android-webcreds-build-'));
+  const manifest = {
+    name: 'Services',
+    app: { id: 'dev.expo.services', name: 'Expo Services' },
+    host: {
+      ios: { team: 'TEAM', associatedDomains: ['webcredentials:expo.dev'] },
+      android: {
+        certificates: [CERT],
+        webCredentials: ['expo.dev', 'auth.expo.dev'],
+      },
+    },
+  };
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    const parsed = readManifest(dir, 'services');
+    const hosts = rawAndroidWebCredentials(parsed);
+    assert.deepEqual(hosts.map((h) => h.host), ['auth.expo.dev', 'expo.dev']);
+
+    assert.equal(withAssetStatements('unchanged', []), 'unchanged');
+    const xml = withAssetStatements('', hosts);
+    assert.match(xml, /<meta-data android:name="asset_statements" android:resource="@string\/exact_asset_statements" \/>/);
+
+    assert.deepEqual(assetStatementsArgs({ host: { android: {} } }, buildDir), []);
+    const args = assetStatementsArgs(parsed, buildDir);
+    assert.deepEqual(args, [`-PassetStatementsResDir=${resolve(buildDir, 'asset-statements/res')}`]);
+    const resXml = readFileSync(resolve(buildDir, 'asset-statements/res/values/exact_asset_statements.xml'), 'utf8');
+    assert.equal(resXml, assetStatementsXml(hosts));
+    assert.ok(resXml.includes('<string name="exact_asset_statements" translatable="false">[{\\"include\\":\\"https://auth.expo.dev/.well-known/assetlinks.json\\"},{\\"include\\":\\"https://expo.dev/.well-known/assetlinks.json\\"}]</string>'));
+
+    // Normalized host metadata is order- and case-insensitive.
+    assert.deepEqual(
+      androidHostMetadata({ webCredentials: ['EXPO.dev', 'auth.expo.dev'] }),
+      androidHostMetadata({ webCredentials: ['auth.expo.dev', 'expo.dev'] }),
+    );
+
+    // Elsewhere association files include delegate_permission/common.get_login_creds.
+    const app = appOf(parsed);
+    const expoFiles = elsewhereFiles(app).find((e) => e.origin === 'https://expo.dev');
+    assert.equal(expoFiles.files['assetlinks.json'][0].relation[0], 'delegate_permission/common.get_login_creds');
+
+    // When webCredentials includes app.origin, androidStatements emits get_login_creds on the origin's assetlinks.json.
+    const ownApp = appOf({ ...parsed, app: { ...parsed.app, origin: 'https://expo.dev' } });
+    assert.equal(androidStatements(ownApp)[0].relation[0], 'delegate_permission/common.get_login_creds');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(buildDir, { recursive: true, force: true });
+  }
 });
