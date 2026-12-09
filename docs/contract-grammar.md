@@ -2392,10 +2392,11 @@ each interpolation part of one value that also holds text, outside parentheses
 a concatenation, a `fn` or a `derive` that returns one) is refused
 (`lower-css-shorthand`): write the longhands, each of which may be computed. A computed
 single value (`padding=pad`) is every side's.
-`padding-inline-start`, `padding-inline-end`, `margin-inline-start` and `margin-inline-end`
-are CSS's logical inline sides (LLP 1001 §1), and `padding-inline` and `margin-inline` take
-one or two of them, start then end. The start is the left under the node's own `direction:
-ltr` and the right under `rtl`, so one row reads right in both directions:
+`padding-inline-start`, `padding-inline-end`, `margin-inline-start`, `margin-inline-end`,
+`inset-inline-start` and `inset-inline-end` are CSS's logical inline sides (LLP 1001 §1),
+and `padding-inline`, `margin-inline` and `inset-inline` take one or two of them, start
+then end. The start is the left under the node's own `direction: ltr` and the right under
+`rtl`, so one row reads right in both directions:
 
 ```text
 row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
@@ -2405,18 +2406,20 @@ row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
 
 Left to right the row pads 16 at the left and 8 at the right, its icon first; right to
 left, 16 at the right, where its icon now is. On one node a pair's left and right are
-written either physically or logically: beside a logical side, `padding` and `margin` stand
-only where they give left and right one value, as one, two or three values do
-(`padding=4 padding-inline-start=12`), and `padding-left` beside `padding-inline-end` is
+written either physically or logically: beside a logical side, `padding`, `margin` and
+`inset` stand only where they give left and right one value, as one, two or three values do
+(`padding=4 padding-inline-start=12`, `inset=0 inset-inline-start=12`), and a physical
+side (`padding-left` beside `padding-inline-end`, `left` beside `inset-inline-end`) is
 refused (`lower-logical-sides`) across the node, its classes, a class choice's arms and
-`@media` rows; write `padding-inline-start` for the `padding-left`. Where two declarations
-write one side the later wins, as in CSS. Beside a logical side the later may not be
-`none`: CSS then gives the side the earlier value, which a plan cannot. `padding=8
-padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`. A logical side
-is refused where a text its value spells, in any arm, interpolation or `+` part, reads an
-edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`): write it on
-that edge. A string computed at run time is placed as CSS places it. The block forms
-(`padding-block`) are not admitted: write `padding-top` and `padding-bottom`.
+`@media` rows; write `padding-inline-start` for `padding-left` or `inset-inline-start` for
+`left`. Where two declarations write one side the later wins, as in CSS. Beside a logical
+side the later may not be `none`: CSS then gives the side the earlier value, which a plan
+cannot. `padding=8 padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`.
+A logical side is refused where a text its value spells, in any arm, interpolation or `+`
+part, reads an edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`):
+write it on that edge. A string computed at run time is placed as CSS places it. The block
+forms (`padding-block`, `margin-block`, `inset-block`) are not admitted: write
+`padding-top` and `padding-bottom`, `margin-top` and `margin-bottom`, or `top` and `bottom`.
 An empty or whitespace-only string explicitly clears a style row: it keeps the
 author's declaration without an own value (inherited on inherited rows, otherwise
 initial). For example, `background-color=dot` with `dot` `""` overrides class and
@@ -2973,7 +2976,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
 | Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend`: `files` is `Picked[]` (empty outside `drop`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`) |
 | Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste`: `text` and `files` (`Picked[]`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`; empty outside `paste`) ([clipboard](#clipboard)) |
-| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
+| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none`; `within` is whether the other element is the listening node or inside it |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
 | Zero or one `InputEvent` | `selectionchange` and `beforeinput`, on a plain text field |
 | Zero or one `MediaSessionActionDetails` (the action takes it or leaves it) | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop`, on an `audio` or `video` with `metadata=` ([media session](#media-session)) |
@@ -3004,14 +3007,14 @@ resetting the session does not fire `close`.
 
 A dialog's `cancel=action` runs on a user close request (Escape, Back, or a
 backdrop press under `closedby="any"`); `close(id)` and `command="close"` fire no
-`cancel`. On the web's JS target, `cancel` runs before dismissal, and calling
-`preventDefault()` synchronously inside `cancel` (or an action it calls) cancels
-the browser's `cancel` event and keeps the dialog open when that event is
-cancelable. Support on other hosts is stated as each is finished: Linux and
-Windows already honour `preventDefault()` on authored modals when no earlier work
-is due, whereas macOS, iOS, tvOS, Android, Terminal and the web's wasm target do
-not keep the dialog open (UIKit alerts and action sheets on iOS and tvOS already
-dismiss before queuing `cancel`). Under HTML's
+`cancel`. On the web, Linux, Windows and Android, `cancel` runs before
+dismissal, and calling `preventDefault()` synchronously inside `cancel` (or an
+action it calls) keeps the dialog open; on the web it cancels the browser's
+`cancel` event, which keeps the dialog open when that event is cancelable. A
+`cancel` action that calls `close(id)` closes the dialog once, with one `close`.
+macOS, iOS, tvOS and Terminal do not keep the dialog open yet (UIKit alerts and
+action sheets on iOS and tvOS already dismiss before queuing `cancel`). Under
+HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure),
 a refusal consumes the window's history-action activation and Escape grants none,
 so a second Escape with no click or typed input between fires a noncancelable
@@ -4111,9 +4114,14 @@ textarea id="editor" value=source input=edited select=selected
 each ancestor handler. A wrapper with either handler gains no Tab stop. Both
 offer an optional `FocusEvent`: `target` is the focused element's `id` (empty
 when it has none), and `relatedTarget` is `some(id)` for the other element or
-`none` when there is none. `focusout` fires even when focus moves to another
-descendant of the same wrapper; compare `relatedTarget` to decide whether
-focus left the subtree. `stopPropagation()` ends Exact's dispatch of that event
+`none` when there is none. `within` is DOM's `currentTarget.contains(relatedTarget)`,
+answered for each handler: true when the other element (the one gaining focus
+for `focusout`, the one losing it for `focusin`) is the listening node or inside
+it, and false when there is none. An element a `portal` places elsewhere counts
+as inside the node that declares it, not the one that shows it. `focusout`
+fires even when focus moves to another descendant of the same wrapper; `within`
+tells that move from one that leaves the subtree, also when neither element has
+an `id`. `stopPropagation()` ends Exact's dispatch of that event
 to further ancestor handlers without stopping the DOM event on the web
 ([Events](#events)). Autofocus also delivers focus transitions;
 IDs reflect their value when focus moves. On a web page drawn before its runtime

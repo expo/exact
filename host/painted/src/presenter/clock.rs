@@ -13,6 +13,7 @@ pub type Wall = std::rc::Rc<dyn Fn() -> f64>;
 pub(super) struct LiveClock {
     wall: Option<Wall>,
     wheel_time: Option<f64>,
+    hit_time_s: Option<f64>,
 }
 
 impl LiveClock {
@@ -27,6 +28,9 @@ impl LiveClock {
     }
     pub(super) fn wheel_time(&self) -> Option<f64> {
         self.wheel_time
+    }
+    pub(super) fn hit_time_s(&self) -> Option<f64> {
+        self.hit_time_s
     }
 }
 
@@ -54,7 +58,13 @@ impl<D: DataSource> Presenter<D> {
             || self.stage_moving();
         let pass_before = self.host.kernel().layout_stamp().2;
         let height_before = self.host.height_owner();
+        let vis_before = self.host.visibility_generation;
         let (layout, paint) = self.host.tick_effects(now_ms);
+        if self.host.visibility_generation != vis_before {
+            if let Some(error) = self.blur_disabled_now() {
+                self.host.log(error);
+            }
+        }
         if layout {
             self.note_motion_layout(pass_before, self.host.height_owner().or(height_before));
         }
@@ -265,6 +275,35 @@ impl<D: DataSource> Presenter<D> {
         if done.is_none() {
             self.host.log(Self::fire_limit_error());
         }
+    }
+
+    /// Drain overdue work up to `now_ms` before a dialog's `cancel` action, even under
+    /// `defer_recovery`, advancing the cutoff as a live clock moves so `Event::Cancel` runs
+    /// directly rather than being held behind a due `change()` task.
+    pub(super) fn drain_due_for_cancel(&mut self, now_ms: f64) -> f64 {
+        let mut cutoff = now_ms.max(self.host.now());
+        if !cutoff.is_finite() {
+            return cutoff;
+        }
+        let done = self.step_budgeted(|p| {
+            let before = cutoff;
+            if !p.host.runner().timer_due_ms().is_some_and(|d| d <= cutoff) {
+                return Some(());
+            }
+            let (error, yielded) = p.not_the_persons(|p| p.advance_yielding(cutoff));
+            let failed = error.is_some();
+            if let Some(error) = error {
+                p.host.log(error);
+            }
+            cutoff = cutoff.max(p.host.now());
+            let more = yielded
+                || (cutoff > before && p.host.runner().timer_due_ms().is_some_and(|d| d <= cutoff));
+            (!more || failed || p.host.runner().is_poisoned()).then_some(())
+        });
+        if done.is_none() {
+            self.host.log(Self::fire_limit_error());
+        }
+        cutoff
     }
 
     /// A key's target is the focus left by the preceding input and any due timers.
@@ -482,6 +521,18 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// Run `f` with hit-time sampling of reader-played transforms anchored at `now_ms`.
+    pub(super) fn with_hit_time<T>(&mut self, now_ms: f64, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = now_ms
+            .is_finite()
+            .then(|| self.live_clock.hit_time_s.replace(now_ms / 1000.0));
+        let out = f(self);
+        if let Some(prev) = previous {
+            self.live_clock.hit_time_s = prev;
+        }
+        out
+    }
+
     /// Delegate ordinary live timers to per-task OS timers.
     pub fn use_native_timers(&mut self, enabled: bool) {
         if self.native_timers != enabled {
@@ -520,8 +571,6 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn give_clock(&mut self) {
         self.clock_generation = self.clock_generation.wrapping_add(1);
         self.host.flights.enabled = self.brush.backend() == "canvas";
-        self.brush
-            .set_box_transform(self.host.box_transform_enabled());
         // Without a live clock the rule stays as the boot or a takeover left it.
         if self.live_clock.is_some() {
             self.dirty |= self.host.frame_clock(self.presents);

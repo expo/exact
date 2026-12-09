@@ -1,5 +1,5 @@
 import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce, pasteFiles } from '../load-once.js';
@@ -82,6 +82,66 @@ function trackResize(pending) {
   });
 }
 
+// The next node on the runner's event path: a moved view's declaration parent (LLP 1013.002 D1), else the DOM's. A walk
+// may start at any element of the page (a focus event's `relatedTarget`), where a `<form>`'s controls shadow its
+// `parentNode` and any expando by name, so it reads the DOM's own getter and the declaration only of a view this host made.
+const parentNode = Object.getOwnPropertyDescriptor(Node.prototype, "parentNode").get;
+const eventParent = node => (views.get(Number(node.dataset?.view)) === node && node.exactPortalParent) || parentNode.call(node);
+/** DOM's `el.contains(node)` on the runner's tree as it stands: along its event paths, with a view it removed (one an
+ * exit keeps on the page) inside nothing. A rendered page's replay reads it too (boot.js `main`). */
+export function within(el, node) {
+  for (; node; node = eventParent(node)) {
+    if (retiredViews.has(node)) {
+      return false;
+    }
+    if (node === el) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Focus events are not copied to a moved view's declaration, since a copy would tell the page's own focus listeners
+// that focus moved to the declaration parent. The views on the event path from the target whose handlers hear it (each
+// `exactFocus`) are read as the event is first heard, before one can change the tree, and each is heard once, in that
+// order. One is heard where the dispatch reaches it if that is its turn, so a listener on the way that stops the event
+// (an exit's, presence-glue.js) stops it there; one the dispatch has passed or never reaches is heard at the next
+// listener after. The JS target's is portal.js `focus`.
+function focusPath(e, kind) {
+  let path = e.exactFocusPath;
+  if (!path) {
+    const heard = [];
+    for (let n = e.target; n && n !== root; n = eventParent(n)) {
+      if (n.exactFocus?.[kind]) {
+        heard.push(n);
+      }
+    }
+    path = e.exactFocusPath = { heard, dispatch: e.composedPath(), next: 0 };
+  }
+  const at = path.dispatch.indexOf(e.currentTarget);
+  while (path.next < path.heard.length && !e.exactStopped) {
+    const n = path.heard[path.next];
+    if (path.dispatch.indexOf(n) > at) {
+      return;
+    }
+    path.next++;
+    n.exactFocus[kind](e);
+  }
+}
+
+/** `el` is a `portal` mover declared under `parent`, or shown at its declaration (null). Its focus events reach the
+ * views on its declaration path that the DOM's dispatch does not (`focusPath`). */
+export function declare(el, parent) {
+  el.exactPortalParent = parent;
+  // What a rendered page said of it before this host held it (document-glue.js `chain`).
+  delete el.dataset.exactDeclared;
+  if (el.exactFocusForwarded) return;
+  el.exactFocusForwarded = true;
+  for (const kind of ["focusin", "focusout"]) {
+    el.addEventListener(kind, (e) => focusPath(e, kind));
+  }
+}
+
 export function attach(el, id, handlers) {
   el.dataset.view = String(id);
   el.exactHandlers = handlers;
@@ -107,17 +167,19 @@ export function attach(el, id, handlers) {
   if (handlers.includes("message")) {
     messageViews.add(id);
   }
+  // `handle`, where this view hears `event`. A blur's detaching is asked once for each element (`focus.detached`).
+  const heeding = (event, handle) => (e) => {
+    if ((views.get(id) === el && !retiredViews.has(el) || event === "focusout" && focus.detached(el, e)) && (host.inputReady || event === "load" || event === "error" && el instanceof HTMLIFrameElement) && !(host.page?.restoringFocus && [
+      "focus",
+      "blur",
+      "focusin",
+      "focusout"
+    ].includes(event))) {
+      handle(e);
+    }
+  };
   const on = (event, handle, capture = false) => {
-    const heard = (e) => {
-      if ((views.get(id) === el && !retiredViews.has(el) || event === "focusout" && focus.detached(el, e)) && (host.inputReady || event === "load" || event === "error" && el instanceof HTMLIFrameElement) && !(host.page?.restoringFocus && [
-        "focus",
-        "blur",
-        "focusin",
-        "focusout"
-      ].includes(event))) {
-        handle(e);
-      }
-    };
+    const heard = heeding(event, handle);
     el.addEventListener(event, heard, capture);
     return heard;
   }, atBody = (kind, heard) => {
@@ -503,13 +565,13 @@ export function attach(el, id, handlers) {
       "dragover",
       "dragleave"
     ].includes(kind)) {
-      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.menu` alone unless queued behind an existing hold (LLP 1021 §5.1)
+      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.prevented` alone unless queued behind an existing hold (LLP 1021 §5.1)
       const fire = (n, line, e) => {
         const outer = host.keyEvent;
         host.keyEvent = n === 10 ? null : e;
         try {
           const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
-          if (n === 10 && (queued || batch.menu !== "open")) e.preventDefault();
+          if (n === 10 && (queued || batch.prevented !== false)) e.preventDefault();
         } finally {
           host.keyEvent = outer;
         }
@@ -629,18 +691,54 @@ export function attach(el, id, handlers) {
       on("pointerenter", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 2, 0, now())));
       on("pointerleave", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 3, 0, now())));
     } else if (kind === "focusin" || kind === "focusout") {
-      on(kind, (e) => {
+      // Heard in its turn on the event's path, which each listener the dispatch reaches advances (`focusPath`).
+      (el.exactFocus ??= {})[kind] = heeding(kind, (e) => {
         if (e.exactStopped) {
           return;
         }
         const target = e.target?.exactExitId ?? e.target?.id ?? "", related = e.relatedTarget?.exactExitId ?? e.relatedTarget?.id, outer = host.keyEvent;
+        // `Event::focus_payload`: the related element's mark is 2 when it is this element or inside it.
+        const mark = related === undefined ? "0" : `${within(el, e.relatedTarget) ? 2 : 1}${related}`;
         host.keyEvent = e;
         try {
-          send(host.wasm.exact_dispatch(id, kind === "focusin" ? 46 : 47, writeIn(`${encoder.encode(target).length}:${target}${related === undefined ? "0" : `1${related}`}`), now()));
+          send(host.wasm.exact_dispatch(id, kind === "focusin" ? 46 : 47, writeIn(`${encoder.encode(target).length}:${target}${mark}`), now()));
         } finally {
           host.keyEvent = outer;
         }
       });
+      el.addEventListener(kind, (e) => focusPath(e, kind));
+    } else if (kind === "cancel" && el.localName === "dialog") {
+      // The dialog's own `cancel` runs its action inside the browser's dispatch, and the action's `preventDefault()`
+      // cancels it, which keeps the dialog open while the event is cancelable (LLP 1021 §4). The work due by then runs
+      // first, here, each batch applied where the runner yields for one (a `change()` task), so the runner need not
+      // hold the action past this dispatch; all of it runs under no event, so none of it prevents this event or a later
+      // one. A descendant's (a file input's) bubbles here and refuses nothing.
+      on(kind, (e) => {
+        const outer = host.keyEvent;
+        let at = now();
+        host.keyEvent = null;
+        try {
+          for (let yields = 0; ;) {
+            const before = at, { batch } = sendBatch(host.wasm.exact_advance(at, 0));
+            if (typeof batch.clock === "number" && batch.clock > at) at = batch.clock;
+            if (batch.error) break;
+            const due = typeof batch.timers === "number" && batch.timers <= at;
+            if (!batch.needsApply && !(due && at > before)) break;
+            // The runner's own bound on the work one advance runs (`TIMER_FIRE_LIMIT`)
+            if (++yields === 4096) {
+              log("a dialog's cancel: the work due before it yielded 4096 times, so its action waits behind the rest and cannot keep the dialog open");
+              break;
+            }
+          }
+          if (!el.isConnected || views.get(id) !== el || retiredViews.has(el)) return;
+          sendBatch(host.wasm.exact_dispatch(id, 27, 0, at), (b) => {
+            if (e.target === el && b.prevented === true) e.preventDefault();
+          });
+        } finally {
+          host.keyEvent = outer;
+        }
+      });
+      moveDialogExitLast(el);
     } else if (kind === "close") {
       on(kind, () => send(host.wasm.exact_dispatch(id, 49, 0, now())));
     } else if (kind === "scrollend") {

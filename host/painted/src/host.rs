@@ -194,6 +194,8 @@ pub struct Host<D: DataSource> {
     painted_press_generation: u64,
     /// Bumped when `Host::present` changes any presented value (`paint_motion.rs`).
     pub(crate) presented_generation: u64,
+    /// Bumped when an active presented `visibility` override changes (`paint_motion.rs`).
+    pub(crate) visibility_generation: u64,
     /// False until boot's initial presentation finishes, so boot restates seed without motion.
     pub(super) booted: bool,
     /// True once a display host acknowledges a picture or takes over presentation.
@@ -461,6 +463,7 @@ impl<D: DataSource> Host<D> {
             press_generation: 0,
             painted_press_generation: 0,
             presented_generation: 0,
+            visibility_generation: 0,
             booted: false,
             picture_acknowledged: false,
             restated_motion: false,
@@ -810,12 +813,6 @@ impl<D: DataSource> Host<D> {
         &self.transformed_presented
     }
 
-    /// Whether this host draws CSS `transform` lists on boxes (desktop painted hosts only;
-    /// Android's Canvas reader is split to its own follow-up lane).
-    pub(crate) fn box_transform_enabled(&self) -> bool {
-        !cfg!(target_os = "android") && !self.flights.enabled && !self.lowering
-    }
-
     /// A node's presentation values: the engine's, else the committed style's.
     pub fn presented(&self, id: ViewId) -> Presented {
         let Some(node) = self.runner.kernel().node(id) else {
@@ -828,9 +825,6 @@ impl<D: DataSource> Host<D> {
             }
             None => Presented::from_node(&node),
         };
-        if !self.box_transform_enabled() {
-            shown.transform = None;
-        }
         // The node's own appearance, if it has one: a `color-scheme` it sets
         // (LLP 1034 §8), else a report for its view (LLP 1062 D4). The
         // painter carries it to the subtree, and the session's to the rest.
@@ -1452,6 +1446,35 @@ impl<D: DataSource> Host<D> {
     /// A shell presents the top layer (`presenter/top.rs`), or none does.
     pub(crate) fn top_layer(&mut self, on: bool) {
         self.navigation.top_layer = on;
+    }
+
+    /// Active presented `visibility` override for `key`, if any.
+    pub(crate) fn presented_visibility(&self, key: NodeKey) -> Option<exact_kernel::Visibility> {
+        self.keys
+            .get(&key)
+            .and_then(|v| self.presented.get(v)?.visibility)
+    }
+
+    /// Whether `id` paints, honouring active `visibility` motion.
+    pub(crate) fn paints(&self, id: ViewId) -> bool {
+        self.runner
+            .kernel()
+            .effective_visibility(id, |k| self.presented_visibility(k))
+            == exact_kernel::Visibility::Visible
+    }
+
+    /// Whether `id` is hidden by effective `visibility` or `display: none`.
+    pub(crate) fn css_hidden(&self, id: ViewId, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .css_hidden_with(id, shown, |k| self.presented_visibility(k))
+    }
+
+    /// Whether `id` loses focus under HTML's focus fixup, honouring `visibility` motion.
+    pub(crate) fn focus_lost(&self, id: ViewId, keep_disabled: bool, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .focus_lost_with(id, keep_disabled, shown, |k| self.presented_visibility(k))
     }
 
     /// Every live node in preorder.

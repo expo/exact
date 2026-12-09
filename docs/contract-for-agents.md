@@ -1120,9 +1120,9 @@ component App
   hidden content) it is alive but not shown: no space, no input, not in
   `tree`, journaled once. A muted autoplay video there pauses at its position
   and plays on from it when shown (Firefox keeps it playing).
-- Its press, pointer-button and key events bubble through where it is written,
-  not where it is shown; hover, focus on the web and the painted hosts' pan,
-  swipe and long press still follow where it is shown.
+- Its press, pointer-button, key and focus events bubble through where it is
+  written, not where it is shown; hover and the painted hosts' pan, swipe and
+  long press still follow where it is shown.
   Colours, `color-scheme` and modes come from where it is shown (on the web;
   native hosts still resolve design-token modes at the declaration).
 - Removing the declaration removes it; a new one starts fresh.
@@ -6840,8 +6840,8 @@ component App
 - **Ranges:** `animation-range` takes lengths and percentages of the timeline, and on a view
   timeline `cover`, `contain`, `entry`, `exit`, `entry-crossing` and `exit-crossing`, each
   with an optional length or percentage.
-- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours and
-  `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
+- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours,
+  `visibility` and `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
   browser, and a browser without scroll-driven animations shows the nodes' own values.
 
 Transform springs retain velocity when interrupted. An SVG path's `d` instead
@@ -7286,10 +7286,11 @@ and `close("<id>")` fire `close` alone, as a `command="close"` button does in a
 browser. iOS reports a hardware Escape at its alert as the Cancel's tap, so
 there it fires `close` alone.
 
-On the web's JS target, `cancel` runs before dismissal and a `cancel` action (or
-an action it calls) can call `preventDefault()` synchronously to cancel the
-browser's `cancel` event and keep the dialog open — for instance, to ask before
-discarding unsaved edits, then call `close("<id>")` on confirmation. HTML's
+On the web, Linux, Windows and Android, `cancel` runs before dismissal and a
+`cancel` action (or an action it calls) can call `preventDefault()` synchronously
+to keep the dialog open (on the web, by cancelling the browser's `cancel` event) —
+for instance, to ask before discarding unsaved edits, then call `close("<id>")` on
+confirmation. HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure)
 make Escape cancelable only while the window has history-action activation: a
 refusal consumes it and Escape grants none, so a second Escape with no click or
@@ -7301,12 +7302,9 @@ another commit is evaluating and settling its writes (for instance, a script
 reached during settlement calling `requestClose()`) cannot be refused: the `cancel`
 action joins that commit and the dialog closes. Host commands such as
 `focus("<id>")` run after that phase, so a close request from a DOM `focus`
-listener runs in its own commit and can still be refused. Support on other hosts
-is stated as each is finished: Linux and Windows
-already keep an authored modal open when no earlier work is due, whereas macOS,
-iOS, tvOS, Android, Terminal and the web's wasm target do not keep the dialog open
-(UIKit alerts and action sheets on iOS and tvOS already dismiss before queuing
-`cancel`).
+listener runs in its own commit and can still be refused. macOS, iOS, tvOS and
+Terminal do not keep the dialog open yet (UIKit alerts and action sheets on iOS
+and tvOS already dismiss before queuing `cancel`).
 
 An alert that only tells ("Couldn't save the note." and OK) is a `text` and its
 one closing button, with no action: iOS's alert with that one button, macOS's
@@ -10082,16 +10080,18 @@ and angles, comma-separated arguments, no percentage in `translate`, no 3D funct
 no three-argument `rotate`). It composes after the box's individual `translate`,
 `rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
 scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
-draws on the web, iOS, tvOS, macOS, Linux and Windows (on macOS an `iframe`, and a glass
-in a `glassGroup`, keep the list's translation, rotation and scale and draw upright);
-Android does not draw a box's `transform` list yet (`style-undrawn`, expo/exact#3322; a
-`transform` alone that lowers to `translate`, `rotate` and `scale` still draws
-everywhere). Animating `transform` in `keyframes` or `transition` is not built yet; use
-`translate`, `rotate` and `scale` for animated transforms.
+draws on the web, iOS, tvOS, macOS, Linux, Windows and Android (on macOS an `iframe`, and
+a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw
+upright; on Android a text field draws and takes touches with its box, but its selection
+handles, magnifier and accessibility bounds stay at the box's upright corner). Animating
+`transform` in `keyframes` or `transition` is not built yet; use `translate`, `rotate` and
+`scale` for animated transforms.
 
-Transitions animate translate/scale/rotate/opacity, box paint (color,
+Transitions animate translate/scale/rotate/opacity, `visibility` (a change to `visible`
+flips at the start, a change to `hidden` at the end, gating painting, hit testing and
+accessibility on every host; `hidden` ↔ `collapse` snaps), box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry
-and pixel heights. On Apple, numeric `height` transitions work with either
+and pixel heights. `@keyframes` also animates `visibility`. On Apple, numeric `height` transitions work with either
 `box-sizing`, without `interpolate-size="allow-keywords"`. An `auto` endpoint
 requires that opt-in and `box-sizing="border-box"`; automatic height transitions
 require one layout root and no registered content region. `width` and other general layout
@@ -10451,10 +10451,12 @@ box), as CSS's does; tvOS keeps its focus effect, which is how a remote
 moves. The card's `focusin` and `focusout`
 handlers hear the field's focus on every host without making the card a Tab
 stop. `focusout` also fires when focus moves between descendants and when the
-focused node is removed; use its `FocusEvent.relatedTarget` to identify a
-subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
-further ancestor handlers (on the web, the browser goes on delivering the DOM
-event); autofocus delivers these events too, with IDs read when focus moves.
+focused node is removed; its `FocusEvent.within` is false only when focus left
+the card, whether or not the next element has an `id` (a menu that closes as
+focus leaves it tests `!e.within`). `stopPropagation()` ends Exact's dispatch
+of that focus event to further ancestor handlers (on the web, the browser goes
+on delivering the DOM event); autofocus delivers these events too, with IDs
+read when focus moves.
 An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
 accessibility is unchanged. On an element itself, only `none` is admitted; inside
 `:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional
