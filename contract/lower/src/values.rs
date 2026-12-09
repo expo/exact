@@ -14,6 +14,7 @@ use exact_kernel::{PropId, StyleId, StyleValue, StyleValueError};
 pub(crate) use length_tokens::{call_tokens, fallback_tokens, grid_tokens};
 use std::{cell::Cell, rc::Rc};
 use templates::numeric_template_error;
+pub use templates::TemplateFolder;
 pub(super) use templates::{
     check_numeric_prop, fold_attr_template, fold_attr_templates, name_template_holes, number_holes,
 };
@@ -616,20 +617,21 @@ fn style_value(
                 None
             };
             if let Some(why) = why {
+                let hint = edits::role_hint(v, false)
+                    .map(|e| format!("; {}", e.clause()))
+                    .unwrap_or_default();
                 return err(
                     "lower-attr-value",
-                    format!(
-                        "`{}=\"{v}\"`: {why}{}",
-                        a.name,
-                        edits::role_hint(v, false)
-                            .map(|e| format!("; {}", e.clause()))
-                            .unwrap_or_default()
-                    ),
+                    format!("`{}=\"{v}\"`: {why}{hint}", a.name),
                     span,
                 );
             }
             if rows.contains(&StyleId::TextIndent)
-                && (v.trim().ends_with('%') || v.contains("hanging") || v.contains("each-line"))
+                && crate::theme::measure_named(v.trim()).is_none()
+                && (v.trim().ends_with('%')
+                    || v.split_whitespace().any(|w| {
+                        w.eq_ignore_ascii_case("hanging") || w.eq_ignore_ascii_case("each-line")
+                    }))
             {
                 return err("lower-attr-value", format!("`text-indent=\"{v}\"`: exact2 implements a length (a number of pixels, or `rem` or `em`; negative hangs the first line); a percentage of the containing block and the `hanging` and `each-line` keywords are not implemented. For a hanging indent write a negative length with the same `padding-left`"), span);
             }

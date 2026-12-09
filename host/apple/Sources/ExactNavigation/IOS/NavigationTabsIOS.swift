@@ -413,7 +413,7 @@ extension NavigationHost {
         // Sized before it enters the window, where UIKit lays it out.
         let mount = ownerMount(root)
         view.frame = ownerFrame(holder, in: mount)
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.autoresizingMask = []
         mount.addSubview(view)
         if abortIfStale() { return }
         view.setPaintForeground(aboveAuthored: false)
@@ -953,7 +953,10 @@ extension NavigationHost {
             if let columns = tabSplits[tabPanels[index]], let root = columns.shown.first, let top = columns.shown.last {
                 if top === root { reselected = root; return true }
                 guard backAllows("tab reselect") else { return false }
-                if columns.shown.count == 2 { goBack() } else { goBack(from: top.key, to: root.key) }
+                // From the selected visit, which is above the detail's top while the inspector's column shows it (the
+                // inspector, LLP 1127 §7): its own Back one step above the list, else a history selection to the list
+                let selected = selectedKey ?? top.key
+                if columns.shown.count == 2, selected == top.key { goBack() } else { goBack(from: selected, to: root.key) }
                 if let tab = authoredTab(index) { pressTab(tab) }
                 return true
             }

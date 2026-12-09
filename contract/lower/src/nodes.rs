@@ -231,7 +231,6 @@ impl Lowerer<'_> {
         let literal_bottom = routes::bottom_toolbar::bottom(attrs);
         let mut authored = std::borrow::Cow::Borrowed(attrs.as_slice());
         values::fold_attr_templates(&mut authored, &constant);
-        let folded_errors = crate::anchor_inset::filter_folded(attrs, &mut authored);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
         let row_flags = grouped::row_flags(attrs);
@@ -262,7 +261,6 @@ impl Lowerer<'_> {
         }
         let folded = |e: &Expr| constant(e, false);
         let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
-        self.errors.extend(folded_errors);
         self.errors.extend(refused);
         let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope, locals);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
@@ -926,7 +924,12 @@ impl Lowerer<'_> {
                     &font,
                     whole,
                 ) {
-                    self.errors.push(native::name_the_fix(n, e));
+                    let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                        *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                    });
+                    if !duplicate {
+                        self.errors.push(native::name_the_fix(n, e));
+                    }
                 } else if let Some(key) = cache_key {
                     if self.errors.len() == before.1
                         && handlers.len() == before.2

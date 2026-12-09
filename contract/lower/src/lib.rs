@@ -137,6 +137,7 @@ pub use sites::{ButtonSite, Declared, NodeSite, Origin, Sites, SourceOutput, Wri
 pub use states::PRESS_OPACITY_TO;
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{names_tokens_outside_views, vocab as forma_vocab};
+pub use values::TemplateFolder;
 
 pub use theme::packages::{
     join_package_designs, package_band_line, package_line, package_references, package_unband,
@@ -333,6 +334,9 @@ pub(crate) struct Lowerer<'a> {
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     /// First displayed style span per conditional-class state refusal site.
     state_class_spans: BTreeMap<(u32, u32, u32, String), Span>,
+    /// Synthetic token fold refusals (`(span, id, backticked subject)`) already
+    /// reported in `declare_theme`, so literal-word fallback does not repeat them.
+    pub(crate) refused_synthetic: Vec<(Span, &'static str, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -545,6 +549,7 @@ fn lower_with_sites(
         bar_context: false,
         host_transforms: Default::default(),
         state_class_spans: BTreeMap::new(),
+        refused_synthetic: Vec::new(),
         arm_scopes: BTreeMap::new(),
         declaration_arms: prune::declaration_arms(ex),
         font_stacks: BTreeMap::new(),
@@ -606,8 +611,8 @@ fn lower_body(
     let root_types = &types.components[0];
     let params = params::tokens(file);
     theme::set_shown(params.clone());
-    l.declare_fonts(file, roots.assets)?;
-    l.declare_sounds(file, roots.assets)?;
+    l.declare_fonts(file, roots)?;
+    l.declare_sounds(file, roots)?;
     // Bound before any style is parsed, the profiles first: an entry may be
     // a profile's colour.
     let _profiles = l.declare_color_profiles(file);
@@ -760,6 +765,7 @@ fn lower_body(
         l.b.set_resource_args(row, range);
         l.b.set_resource_placeholder(l.resources[i], row);
     }
+    l.lower_actions(ex, root_types, &scope, false)?;
     for (i, m) in root.mutations.iter().enumerate() {
         let mode = match m.mode {
             contract_syntax::MutationMode::Newest => exact_plan::MutationMode::Newest,
@@ -834,7 +840,7 @@ fn lower_body(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     l.nodes(view, None, None, &scope, 0, None)?;
-    l.lower_actions(ex, root_types, &scope)?;
+    l.lower_actions(ex, root_types, &scope, true)?;
     if !l.errors.is_empty() {
         // Row slots name regions a refused element may not have lowered.
         return Err(Vec::new());

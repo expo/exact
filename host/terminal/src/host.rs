@@ -127,6 +127,7 @@ enum ById {
     ShowModal(String),
     Close(String),
     Focus(String, bool),
+    Blur(Option<String>),
     /// `scrollIntoView("id", block=…)`: the node, and where in each
     /// scroller above it it lands (`start`, `center`, `end`, `nearest`).
     IntoView(String, String),
@@ -149,6 +150,7 @@ impl ById {
             | ById::ScrollBy(id, _)
             | ById::PictureInPictureRefused(id)
             | ById::Opened(id, _) => id,
+            ById::Blur(id) => id.as_deref().unwrap_or(""),
         }
     }
 }
@@ -503,6 +505,7 @@ impl<D: DataSource> Host<D> {
                         .unwrap_or(false);
                     layer_ops.push(ById::Focus(id, prevent));
                 }
+                ("blur", id) => layer_ops.push(ById::Blur(id)),
                 ("scrollIntoView", Some(id)) => {
                     // The options come as `none` where the author gave none.
                     let block = match command.args.get(1) {
@@ -596,6 +599,17 @@ impl<D: DataSource> Host<D> {
         // Dialogs an action opened or closed, and focus it moved (LLP
         // 1101.001 P5), after the commit that asked for them.
         for op in layer_ops {
+            if let ById::Blur(target) = op {
+                let applies = target.as_deref().is_none_or(|id| {
+                    self.focus
+                        .and_then(|f| self.runner.kernel().node(f))
+                        .is_some_and(|n| n.props.str(PropId::Id) == Some(id))
+                });
+                if applies {
+                    self.focus_with(None, false);
+                }
+                continue;
+            }
             // A dialog by the rule a button's `commandfor` names it by.
             let named = match op {
                 // As the web's: `showModal` is a dialog's, or an alertdialog popover's.
@@ -915,6 +929,27 @@ impl<D: DataSource> Host<D> {
         None
     }
 
+    /// The nearest link (`href`) at or above `view` that has no `press`
+    /// handler at or below it (a link's own `press` or an inner pressable
+    /// takes precedence, matching `run_link` and `host/painted`'s `link_at`).
+    pub(crate) fn link_for(&self, view: ViewId) -> Option<(ViewId, String)> {
+        if !self.input_eligible(view) {
+            return None;
+        }
+        let kernel = self.kernel();
+        let mut at = Some(view);
+        while let Some(node) = at.and_then(|id| kernel.node(id)) {
+            if self.runner.handlers_of(node.id).contains(&EventKind::Press) {
+                return None;
+            }
+            if let Some(href) = node.props.link() {
+                return Some((node.id, href.to_owned()));
+            }
+            at = node.parent;
+        }
+        None
+    }
+
     fn is_control(&self, id: ViewId) -> bool {
         self.kernel().node(id).is_some_and(|n| {
             matches!(
@@ -1189,6 +1224,17 @@ impl<D: DataSource> Host<D> {
         }
         if self.is_field(id) {
             self.focus(Some(id));
+            return;
+        }
+        if let Some((link, href)) = self.link_for(id) {
+            let focusables = if take { self.focusables() } else { Vec::new() };
+            if let Some(f) = [id, link].into_iter().find(|f| focusables.contains(f)) {
+                self.focus(Some(f));
+            } else if take && self.layers.is_empty() {
+                self.focus(None);
+            }
+            self.press_point.take();
+            self.follow(&href);
             return;
         }
         let key = self.runner.kernel().node(id).map(|node| node.key);

@@ -8,11 +8,30 @@ import UIKit
 import ExactKit
 
 extension NavigationHost {
+    /// The Back of `source`, the top of a stack shown (its bar's Back button, its sheet's dismissal), when a pop of
+    /// that top takes it away (`NavigationRules.poppedTop`): the selected route, or the detail's top while the
+    /// inspector's column shows the selected route (the inspector, LLP 1127 §7).
     func invokeBack(from source: NodeView) {
         guard presenter.session?.view?.window != nil,
-              presenter.views[source.id] === source, routeIDSet.contains(source.id),
-              source.props["navigationKey"] == selectedKey else { return }
-        goBack()
+              presenter.views[source.id] === source, routeIDSet.contains(source.id), let selected = selectedKey,
+              source.props["navigationKey"] == NavigationRules.poppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) else { return }
+        // Refuse with a line in the journal, as the swipe's gate does, a Back the selected route refuses: the bar shows
+        // the detail's top's Back, which can go where the inspector's route's does not
+        guard back != nil else {
+            presenter.session?.log("back button refused: \(backRefusal)")
+            return
+        }
+        goBackFromTop(inspecting: inspectorKey)
+    }
+
+    /// Back as a pop of the top of the stack shown takes it (`NavigationRules.beneathPoppedTop`): past the
+    /// inspector's route (`inspecting`) to the route beneath the detail's top, else the selected route's Back.
+    func goBackFromTop(inspecting: String?) {
+        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspecting, shownKeys: shownKeys) {
+            goBack(from: selected, to: to)
+        } else {
+            goBack()
+        }
     }
 
     /// Whether the platform's Back goes from the selected route (LLP 1115 D5).
@@ -79,12 +98,7 @@ extension NavigationHost {
         let depth = modalNavigation == nil ? split?.shown.count : nil
         guard (depth ?? navigation?.viewControllers.count ?? 0) > 1 else { return nil }
         guard back != nil else { return backRefusal }
-        // The detail's Back pops the detail's top, and the inspector's route above it with it (LLP 1127 D14)
-        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
-        } else {
-            goBack()
-        }
+        goBackFromTop(inspecting: inspectorKey)
         return ""
     }
 
@@ -342,17 +356,19 @@ extension NavigationHost {
     /// Defers one main-queue turn (matching `BarPress`) so UIKit finishes button
     /// dispatch before Exact runs the authored Back action or root `navigate`,
     /// letting the app refuse, open confirmation UI, redirect, or pop cleanly.
+    /// A tap UIKit delivers is a Back, whatever is moving: the router takes it
+    /// and the stacks follow once the move ends (LLP 1127 D15).
     private func backActionTriggered(from route: RouteController) {
-        guard !syncing, !changing, !presenter.modalHost.inTransition, !backActionPending else { return }
+        // Drop a second tap before the first's Back has run: with UIKit's own Back it would land in the pop the first
+        // began, which ignores it (LLP 1127 D9)
+        guard !backActionPending else { return }
         backActionPending = true
         presenter.enqueueBarWork { [weak self, weak presenter = livePresenter, weak route] in
-            guard let self, let presenter else { return }
+            guard let self, presenter != nil else { return }
             self.backActionPending = false
-            guard let route,
-                  !self.syncing, !self.changing, !presenter.modalHost.inTransition,
-                  let nav = route.navigationController,
-                  nav.topViewController === route,
-                  self.follows(nav) else { return }
+            // Drop the Back of a route no longer on top of a stack the router follows: a pop, a push or a sheet took
+            // its place in the turn, and UIKit's Back is only ever its top item's
+            guard let route, let nav = route.navigationController, nav.topViewController === route, self.follows(nav) else { return }
             self.invokeBack(from: route.node)
         }
     }
@@ -1235,8 +1251,11 @@ extension NavigationHost {
 extension NavigationHost {
     /// Whether the Siri Remote's Menu goes back: a route to pop and a Back control.
     var menuGoesBack: Bool { (navigation?.viewControllers.count ?? 0) > 1 && canInvokeBack }
+    /// Menu presses the active route's Back while a route can pop (LLP 1008 §9, the Siri Remote), while something moves
+    /// too: tvOS's own stack, pressed during its pop, pops again once that pop ends (measured). The router takes it, and
+    /// the stack follows once the move ends.
     func menuBack() {
-        guard menuGoesBack, !changing else { return }
+        guard menuGoesBack else { return }
         goBack()
     }
 }

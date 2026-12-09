@@ -229,6 +229,9 @@ package final class Presenter {
     /// what a canvas painted through its surface captures every frame for
     /// (LLP 1014 D4 d), and what the keyboard reveals.
     weak package var editing: NodeView?
+    /// A hardware key drove the last input (Tab, arrows, or a non-chord key), not a touch:
+    /// an action's `focus()` rings its target as `:focus-visible` and macOS do.
+    package var focusByKeyboard = false
     #if os(iOS)
     /// The focus carried across a batch's move or UIKit's move of a tab (CarriedFocusIOS.swift).
     var carriedFocus: CarriedFocus?
@@ -451,6 +454,7 @@ package final class Presenter {
     /// `fields`: the next text field only, never wrapping (the keyboard's
     /// Next); false when there is none.
     @discardableResult func moveFocus(backward: Bool, fields: Bool = false) -> Bool {
+        focusByKeyboard = true
         navigation.finishBootOwner()
         guard let window = root.window else { return false }
         var top = window.rootViewController
@@ -582,6 +586,7 @@ package final class Presenter {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
         }
+        if focusByKeyboard, responder === target { target.keyboardFocused() }
         if selectText, responder.isFirstResponder { fieldSelections.selectAll(target) }
     }
 
@@ -1334,10 +1339,10 @@ package final class Presenter {
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
             if wasHere {
-                container.insertSubview(child, at: i)
+                container.placeChildView(child, at: i, current: current)
                 if let was { current.remove(at: was); current.insert(child, at: i) } else { current = container.subviews }
             } else {
-                child.movingRoute(into: container) { container.insertSubview(child, at: i) }
+                child.movingRoute(into: container) { container.placeChildView(child, at: i, current: current) }
                 current.insert(child, at: i); regrid(child)
             }
         }
