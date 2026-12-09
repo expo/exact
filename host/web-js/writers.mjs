@@ -10,7 +10,11 @@ import { walkRuntime } from '../../js/bake/src/__exact_portable.mjs';
 // The plan's helpers (tree.js, dataset.js, pieces.js): the compiled plan makes its elements through `h` and `hs`, and
 // writes their attributes through them, `P` (a bound one), `ds` (a bound `dataset`'s words) and `cb` (a canvas's
 // computed setting). What their parameters carry is the plan's, which `planTokens` reads at each call.
-const PLAN_HELPERS = new Set(['h', 'hs', 'P', 'ds', 'cb']);
+const PLAN_HELPERS = {
+  'tree.js': new Set(['h', 'hs', 'P']),
+  'dataset.js': new Set(['ds']),
+  'pieces.js': new Set(['cb']),
+};
 // Calls that read an element and write nothing: a string among their arguments names what they read.
 const READS = new Set(['matches', 'closest', 'querySelector', 'querySelectorAll', 'getAttribute', 'hasAttribute', 'removeAttribute', 'startsWith', 'carrying']);
 // The calls that write an attribute by name, with the position of the name.
@@ -51,6 +55,7 @@ export function analyzeWriterFile(file, code) {
   // nothing this reads, and a name no scope binds is a global.
   const scopes = new Map(), keyOf = (scope, name) => scope ? `${scopes.get(scope) ?? scopes.set(scope, scopes.size).get(scope)}:${name}` : null;
   const values = new Map(), at = new Map(), refs = new Map(), calls = new Map(), params = new Map(), loops = new Map(), owners = new Map();
+  const planHelperNames = PLAN_HELPERS[file.split(/[/\\]/).pop()];
   const reassigned = new Set(), declared = new Set(), iterated = new Set(), observed = new Set(), exported = new Set(), exportedPlan = new Set(), read = new Set(), helpers = [];
   const add = (map, k, v) => { let list = map.get(k); if (!list) map.set(k, list = []); list.push(v); };
   // Every name an assignment's target sets: `x = …`, `[x] = …`, `({ x } = …)`, a loop's head without a declaration.
@@ -106,6 +111,7 @@ export function analyzeWriterFile(file, code) {
       }
       // Another module may call what this one exports.
       case 'ExportNamedDeclaration':
+        if (node.source) return;
         for (const [localId, exportedName] of [
           ...(node.declaration?.type === 'FunctionDeclaration' ? [[node.declaration.id, node.declaration.id?.name]]
             : (node.declaration?.declarations ?? []).map(d => [d.id, d.id?.name])),
@@ -114,7 +120,7 @@ export function analyzeWriterFile(file, code) {
           if (localId?.type === 'Identifier') {
             const k = bound(localId.name);
             exported.add(k);
-            if (PLAN_HELPERS.has(exportedName)) exportedPlan.add(k);
+            if (planHelperNames?.has(exportedName)) exportedPlan.add(k);
           }
         }
         return;
@@ -206,23 +212,34 @@ export function analyzeWriterFile(file, code) {
       for (const e of init.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
     }
   }
-  const readMethod = callee => callee?.type === 'MemberExpression' && !callee.computed
-    ? (READS.has(callee.property.name) ? callee.property.name
-      : callee.property.name === 'call' && callee.object.type === 'MemberExpression' && !callee.object.computed && READS.has(callee.object.property.name)
-        ? callee.object.property.name : null)
-    : null;
-  const pureRef = n => n?.type === 'Identifier' || (n?.type === 'MemberExpression' && !n.computed && pureRef(n.object));
+  const isElementProto = n => n?.type === 'MemberExpression' && !n.computed && n.property.name === 'prototype'
+    && ((n.object.type === 'Identifier' && n.object.name === 'Element' && !at.has(n.object.start))
+      || (n.object.type === 'MemberExpression' && !n.object.computed && n.object.property.name === 'Element'
+        && n.object.object.type === 'Identifier' && n.object.object.name === 'globalThis' && !at.has(n.object.object.start)));
+  const protoReadCall = callee => callee?.type === 'MemberExpression' && !callee.computed && callee.property.name === 'call'
+    && callee.object.type === 'MemberExpression' && !callee.object.computed && READS.has(callee.object.property.name)
+    && isElementProto(callee.object.object);
+  const isReadCall = callee => (callee?.type === 'MemberExpression' && !callee.computed && READS.has(callee.property.name)) || protoReadCall(callee);
+  const setCall = callee => {
+    if (callee?.type !== 'MemberExpression' || callee.computed) return null;
+    if (Object.hasOwn(SETS, callee.property.name)) return { arg: SETS[callee.property.name] };
+    if ((callee.property.name === 'call' || callee.property.name === 'apply')
+      && callee.object.type === 'MemberExpression' && !callee.object.computed && Object.hasOwn(SETS, callee.object.property.name)) {
+      return callee.property.name === 'call' ? { arg: SETS[callee.object.property.name] + 1 } : { arg: -1 };
+    }
+    return null;
+  };
   const isReadWrapper = k => {
     if (!k || reassigned.has(k)) return false;
     const init = values.get(k);
     return init?.type === 'ArrowFunctionExpression' && init.params.every(p => p.type === 'Identifier') && init.body?.type === 'CallExpression'
-      && pureRef(init.body.callee) && !!readMethod(init.body.callee) && init.body.arguments.every(a => a.type === 'Identifier');
+      && protoReadCall(init.body.callee) && init.body.arguments.every(a => a.type === 'Identifier');
   };
   new Visitor({
     CallExpression(node) {
       const name = node.callee.type === 'MemberExpression' && !node.callee.computed ? node.callee.property.name : null;
       const object = node.callee.object?.type === 'Identifier' ? node.callee.object.name : null;
-      if (readMethod(node.callee) || (node.callee.type === 'Identifier' && isReadWrapper(at.get(node.callee.start)))) {
+      if (isReadCall(node.callee) || (node.callee.type === 'Identifier' && isReadWrapper(at.get(node.callee.start)))) {
         for (const a of node.arguments) read.add(a.start);
       }
       if (MARKUP.has(name) || (object === 'document' && (name === 'write' || name === 'writeln'))) open.tags = open.attributes = true;
@@ -231,8 +248,10 @@ export function analyzeWriterFile(file, code) {
         if (v && !v.built.length && !v.objects.length) for (const t of v.names) tags.add(t.toLowerCase());
         else if (!inHelper(node)) open.tags = true;
       }
-      if (Object.hasOwn(SETS, name) && !inHelper(node)) {
-        const v = valueOf(node.arguments[SETS[name]]);
+      const set = setCall(node.callee);
+      if (set && !inHelper(node)) {
+        const v = set.arg >= 0 && !node.arguments.slice(0, set.arg + 1).some(a => a.type === 'SpreadElement')
+          ? valueOf(node.arguments[set.arg]) : null;
         if (names(v)) built.push(...v.built); else open.attributes = true;
       }
       if (object === 'customElements' && name === 'define' && literal(node.arguments[0]) !== null) tags.add(literal(node.arguments[0]));
