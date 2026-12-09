@@ -236,20 +236,31 @@ impl<D: DataSource> Presenter<D> {
         let committed = !advanced.receipts.is_empty() || advanced.error.is_some();
         let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint || extra_dirty;
-        if release_overdue {
-            self.release_overdue();
-        }
+        let released = release_overdue && self.release_overdue();
         let idle = self.host.acts.settling
             && !committed
             && !paint
             && !extra_dirty
+            && !released
             && !focus_yield
-            && self.focus_state.pending.is_none();
+            && self.focus_state.pending.is_none()
+            && !self.owes_before_input();
         let after = if idle { None } else { self.finish_commit() };
         if focus_yield || self.focus_state.pending.is_some() {
             self.finish_removed_commit();
         }
         (e.or(after), needs_apply, focus_yield)
+    }
+
+    /// Whether a commit's finish has something to do that the next input can observe, though no
+    /// commit landed: hand out the runner's work, ask again what waits parked, or take the focus
+    /// from a control that motion hid.
+    fn owes_before_input(&self) -> bool {
+        self.host.runner().has_host_work()
+            || !self.parked.is_empty()
+            || self
+                .focus
+                .is_some_and(|id| self.focus_fixup(id) || self.in_hidden_mover(id))
     }
 
     fn finish_advance_tail(&mut self) -> Option<String> {
