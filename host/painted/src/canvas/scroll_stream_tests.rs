@@ -594,3 +594,118 @@ fn a_turned_or_sheared_scroller_opens_no_row_group() {
         }
     }
 }
+
+/// A carousel in a feed: a strip that scrolls only across, inside a scroller
+/// that scrolls down. The strip keeps its own group, so swiping it moves its
+/// rows without a paint, in either writing direction.
+#[test]
+fn a_sideways_strip_in_a_feed_moves_without_a_paint() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    for dir in ["ltr", "rtl"] {
+        let source = format!(
+            r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      column
+        column height=120 background-color="#112233"
+          text "Header"
+        scroll testId="strip" overflow-x="scroll" overflow-y="hidden" direction="{dir}"
+          row gap=8
+            for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+              column width=130 height=160 flex-shrink=0 background-color="#445566"
+                text `Tile ${{i}}`
+        column height=400 background-color="#778899"
+          text "Footer"
+"##
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (360., 400.),
+            2.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let k = p.host().kernel();
+        let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+        let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+        assert!(
+            painted.groups.iter().any(|(id, _)| *id == strip),
+            "{dir}: the strip is a group: {:?}",
+            painted.groups
+        );
+        assert!(
+            p.scrollers_at(100., 200.)
+                .chain
+                .iter()
+                .any(|s| s.id == strip && s.node),
+            "{dir}: the reader places the strip's group"
+        );
+        let toward = if dir == "rtl" { -40. } else { 40. };
+        p.reader_under(200., 400., 2.);
+        assert!(p.reader_scrolled(strip, (toward, 0.), 0).is_some());
+        let shift = painted
+            .shift(&mut p, None, 2., false)
+            .unwrap_or_else(|| panic!("{dir}: a swipe of the strip moves without a paint"));
+        let moved = shift[2..]
+            .chunks(3)
+            .find(|g| g[0] == strip)
+            .map(|g| f32::from_bits(g[1]));
+        assert!(
+            moved.is_some_and(|dx| dx != 0.),
+            "{dir}: the strip's group moves across: {moved:?}"
+        );
+    }
+}
+
+/// A strip below the fold stays in its feed row's kept drawing, which a fling
+/// moves with the feed; once it shows, a paint gives it its own group.
+#[test]
+fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      column
+        column height=600 background-color="#112233"
+          text "Header"
+        scroll testId="strip" overflow-x="scroll" overflow-y="hidden"
+          row gap=8
+            for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+              column width=130 height=160 flex-shrink=0 background-color="#445566"
+                text `Tile ${i}`
+        column height=400 background-color="#778899"
+          text "Footer"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (360., 400.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.frame();
+    FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    let k = p.host().kernel();
+    let feed = k.node_by_key(k.find_by_test_id("feed")[0]).unwrap().id;
+    let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+    let groups = |p: &Presenter<()>| scroll::Painted::capture(p).unwrap().groups;
+    assert!(!groups(&p).iter().any(|(id, _)| *id == strip));
+    assert!(p.scroll_by(feed, 400.));
+    p.frame();
+    FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    assert!(
+        groups(&p).iter().any(|(id, _)| *id == strip),
+        "the strip shows and is a group: {:?}",
+        groups(&p)
+    );
+}
