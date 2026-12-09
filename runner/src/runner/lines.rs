@@ -353,6 +353,16 @@ pub(super) fn held(ms: f64, source: &str) -> String {
     text!("{} {} ms: `{}`", HELD, ms.round() as u64, source)
 }
 
+/// Whether a module's journal `line` is exact-js's for a turn of `source`
+/// that held the UI thread, which it hands over as a runtime line:
+/// ``console: a data turn held the UI thread 150 ms (0 ms of its own): `rows` ``.
+pub(super) fn says_held(line: &str, source: &str) -> bool {
+    (line.strip_prefix("console: "))
+        .filter(|line| line.starts_with(HELD))
+        .and_then(|line| line.strip_suffix('`')?.strip_suffix(source))
+        .is_some_and(|line| line.ends_with(": `"))
+}
+
 /// A resource a turn over its budget refused, asked again (`overrun.rs`).
 pub(super) fn overrun_reask(name: &str, why: &str, after_ms: f64, nth: usize, of: usize) -> String {
     text!(
