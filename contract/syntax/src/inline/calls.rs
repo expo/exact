@@ -199,6 +199,8 @@ pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
             over: false,
             errors: Vec::new(),
             curried_args: BTreeSet::new(),
+            sizes: BTreeMap::new(),
+            named: BTreeMap::new(),
         };
         for (ai, action) in c.actions.iter().enumerate() {
             if !any_call(&action.body, &own) {
@@ -238,6 +240,8 @@ pub(super) fn resolve(
         over: false,
         errors: Vec::new(),
         curried_args: BTreeSet::new(),
+        sizes: BTreeMap::new(),
+        named: BTreeMap::new(),
     };
     for action in actions.iter_mut() {
         if any_call(&action.body, &marked) {
@@ -395,6 +399,11 @@ struct Cx<'a> {
     over: bool,
     errors: Vec<SyntaxError>,
     curried_args: BTreeSet<String>,
+    /// Each action's size were its calls expanded, measured for a refusal
+    /// and kept for the next.
+    sizes: BTreeMap<String, u128>,
+    /// [`Cx::actions`] by name, made at the first refusal.
+    named: BTreeMap<&'a str, &'a Action>,
 }
 
 impl Cx<'_> {
@@ -562,11 +571,7 @@ impl Cx<'_> {
         self.size += callee.params.len() + size(&callee.body);
         if self.size > LIMIT {
             self.over = true;
-            let message = format!(
-                "`{}` grows past {LIMIT} statements as its calls expand, at this call of `{}`: an action and every action it calls are one body; call fewer, or move the shared work into one action",
-                shown(&self.path[0]),
-                shown(target)
-            );
+            let message = self.oversize(target);
             self.refuse("syntax-call-size", message, span);
             return Vec::new();
         }
@@ -608,6 +613,210 @@ impl Cx<'_> {
             .collect();
         body.extend(inner);
         body
+    }
+}
+
+/// A body measured with its calls expanded: the statements it holds
+/// itself, a call counting one, and each call's callee, the size of its
+/// copy and where the call is written.
+struct Measured {
+    own: u128,
+    calls: Vec<(String, u128, Span)>,
+}
+
+impl<'a> Cx<'a> {
+    /// The refusal of the action being expanded, which passed [`LIMIT`] at
+    /// a call of `target`: the size it would expand to, and the actions it
+    /// calls, the largest share first.
+    fn oversize(&mut self, target: &str) -> String {
+        if self.named.is_empty() {
+            self.named = self.actions.iter().map(|a| (a.name.as_str(), a)).collect();
+        }
+        let root = self.path[0].clone();
+        let declared = self.named.get(root.as_str()).copied();
+        let body = declared.map_or(&[][..], |a| &a.body);
+        let mut pending = Vec::new();
+        self.measure(body, &mut pending);
+        for name in pending {
+            self.expanded(&name, &root);
+        }
+        let Measured { own, calls } = self.measure(body, &mut Vec::new());
+        // Each callee, by name as written and declaration: its calls, the
+        // statements their copies hold, the size of each when all are one,
+        // and where the first is written.
+        let mut parts: BTreeMap<(&str, Option<Span>), (u128, u128, Option<u128>, Span)> =
+            BTreeMap::new();
+        for (name, size, span) in &calls {
+            let at = self.named.get(name.as_str()).map(|a| a.span);
+            let part = parts
+                .entry((shown(name), at))
+                .or_insert((0, 0, Some(*size), *span));
+            part.0 += 1;
+            part.1 = part.1.saturating_add(*size);
+            part.2 = part.2.filter(|each| each == size);
+        }
+        let total = parts.values().fold(own, |n, p| n.saturating_add(p.1));
+        let mut parts: Vec<_> = parts.into_iter().collect();
+        parts.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then_with(|| a.0.cmp(&b.0)));
+        let mut said: Vec<String> = parts
+            .iter()
+            .take(3)
+            .map(|((name, _), (n, statements, each, first))| {
+                // Two actions of one name, in two components: say which by
+                // a call, which is written in this action's own file.
+                let twice = parts.iter().filter(|p| p.0 .0 == *name).count() > 1;
+                let statements = count(*statements);
+                match (n, each, twice) {
+                    (1, _, false) => format!("its call of `{name}` {statements}"),
+                    (1, _, true) => {
+                        format!("its call of `{name}` (at line {}) {statements}", first.line)
+                    }
+                    (n, each, twice) => {
+                        let at = match twice {
+                            true => format!(" (the first at line {})", first.line),
+                            false => String::new(),
+                        };
+                        let each = each.map_or(String::new(), |e| format!(" ({} each)", count(e)));
+                        format!("its {n} calls of `{name}`{at} {statements}{each}")
+                    }
+                }
+            })
+            .collect();
+        if let Some(rest) = parts.get(3..).filter(|r| !r.is_empty()) {
+            let held = count(rest.iter().fold(0u128, |n, p| n.saturating_add(p.1 .1)));
+            said.push(match rest.len() {
+                1 => format!("its calls of one other action {held}"),
+                n => format!("its calls of {n} other actions {held}"),
+            });
+        }
+        let last = said.pop().unwrap_or_default();
+        let said = if said.is_empty() {
+            format!("and {last}")
+        } else {
+            format!("{}, and {last}", said.join(", "))
+        };
+        let root = shown(&root);
+        format!(
+            "`{root}` grows to {} statements as its calls expand, past the {LIMIT} one action may hold, at this call of `{}`: an action and every action it calls are one body, each call a copy of its callee. Of those, `{root}` holds {} itself, {said}. Call the actions that hold the most from fewer places, passing what differs as arguments",
+            count(total),
+            shown(target),
+            count(own)
+        )
+    }
+
+    /// Fill [`Cx::sizes`] for `name` and every action it reaches, callees
+    /// first, with a stack of its own rather than the thread's: a chain of
+    /// calls may be as long as the file. An action met again on the way
+    /// (`open`) is a cycle, refused elsewhere, and its call counts nothing.
+    fn expanded(&mut self, name: &str, root: &str) {
+        let mut open = BTreeSet::from([root.to_string()]);
+        let mut stack = vec![name.to_string()];
+        while let Some(name) = stack.last().cloned() {
+            if self.sizes.contains_key(&name) {
+                stack.pop();
+                continue;
+            }
+            let Some(&action) = self.named.get(name.as_str()) else {
+                stack.pop();
+                continue;
+            };
+            open.insert(name.clone());
+            let mut pending = Vec::new();
+            let measured = self.measure(&action.body, &mut pending);
+            pending.retain(|p| !open.contains(p));
+            if pending.is_empty() {
+                let held = measured
+                    .calls
+                    .iter()
+                    .fold(measured.own, |n, c| n.saturating_add(c.1));
+                self.sizes.insert(
+                    name.clone(),
+                    (action.params.len() as u128).saturating_add(held),
+                );
+                open.remove(&name);
+                stack.pop();
+            } else {
+                stack.extend(pending);
+            }
+        }
+    }
+
+    /// `body` measured with the sizes [`Cx::sizes`] holds; a callee it
+    /// lacks counts nothing and is added to `pending`. A call expansion
+    /// leaves without a body (no such action, an arity the type pass
+    /// refuses) counts one, as there.
+    fn measure(&self, body: &[Stmt], pending: &mut Vec<String>) -> Measured {
+        let mut out = Measured {
+            own: 0,
+            calls: Vec::new(),
+        };
+        for s in body {
+            out.own += 1;
+            let called = match s {
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    for arm in [then, otherwise] {
+                        let inner = self.measure(arm, pending);
+                        out.own += inner.own;
+                        out.calls.extend(inner.calls);
+                    }
+                    continue;
+                }
+                Stmt::Match { some, none, .. } => {
+                    for arm in [&some.1, none] {
+                        let inner = self.measure(arm, pending);
+                        out.own += inner.own;
+                        out.calls.extend(inner.calls);
+                    }
+                    continue;
+                }
+                // `calls_own`, by the index.
+                Stmt::Command { name, args, span }
+                    if self.component.is_some() && !HOST_COMMANDS.contains(&name.as_str()) =>
+                {
+                    (name.as_str(), args.len(), *span)
+                }
+                Stmt::Call {
+                    action, args, span, ..
+                } if action.starts_with(MARK) => (&action[MARK.len()..], args.len(), *span),
+                // Expanded already (step 1's, met in step 2): its body is
+                // the copy.
+                Stmt::Call {
+                    action, body, span, ..
+                } => {
+                    let inner = self.measure(body, pending);
+                    let held = inner
+                        .calls
+                        .iter()
+                        .fold(inner.own, |n, c| n.saturating_add(c.1));
+                    out.calls.push((action.clone(), held, *span));
+                    continue;
+                }
+                _ => continue,
+            };
+            let (name, args, span) = called;
+            if self.named.get(name).is_none_or(|a| a.params.len() != args) {
+                continue;
+            }
+            match self.sizes.get(name) {
+                Some(size) => out.calls.push((name.to_string(), *size, span)),
+                None => {
+                    pending.push(name.to_string());
+                    out.calls.push((name.to_string(), 0, span));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A count of statements; past `u128`, said as a bound.
+fn count(n: u128) -> String {
+    if n == u128::MAX {
+        "more than 10^38".to_string()
+    } else {
+        n.to_string()
     }
 }
 
