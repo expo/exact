@@ -149,7 +149,9 @@ final class TabFaceItemsIOSTests: XCTestCase {
         let container = TabController()
         container.mode = .tabSidebar
         XCTAssertTrue(NavigationHost.drawsSidebar(container))
-        let host = NavigationHost()
+        let session = ExactApp.shared.makeSession(label: "tab-face-sidebar")
+        sessions.append(session)
+        let host = session.presenter.navigationHost
         let tab = UITab(title: "", image: nil, identifier: "panel-agent") { _ in UIViewController() }
         host.builtTabs = [tab]
         let item = UITabBarItem(title: nil, image: nil, tag: 0)
