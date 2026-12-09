@@ -1,11 +1,15 @@
 // A tab bar's items from the authored tabs: a text tab keeps its title, an
 // image-only tab named by `aria-label` draws no title (its glyph centres and
-// the item speaks the name), and a bundled raster that says multicolor keeps
-// its own colours instead of the bar's tint.
+// the item speaks the name), a text-only tab named by `aria-label` still draws
+// the name, and a bundled raster that says multicolor keeps its own colours
+// instead of the bar's tint. The last tab is the search tab, so on iOS 18 a
+// phone builds the bar from `UITab`s (LLP 1141.002 D2).
 routes nav
   tab home "/"
   tab agent "/agent"
   tab photo "/photo"
+  tab notes "/notes"
+  tab find "/find"
 
 component TabFaces
   action pick(name: string)
@@ -26,3 +30,6 @@ component TabFaces
           image "symbol:person"
         button role="tab" aria-controls="panel-photo" aria-selected=(nav.tab == "photo") press=pick("photo") testId="tab-photo" flex=1 aria-label="Photo"
           image "assets/tab-icon.png" -exact-symbol-rendering="multicolor"
+        button role="tab" aria-controls="panel-notes" aria-selected=(nav.tab == "notes") press=pick("notes") testId="tab-notes" flex=1 aria-label="Notes"
+        button role="tab" rel="search" aria-controls="panel-find" aria-selected=(nav.tab == "find") press=pick("find") testId="tab-find" flex=1 aria-label="Search"
+          image "symbol:magnifyingglass"

@@ -6,11 +6,13 @@ import XCTest
 
 /// What a root tab's bar item takes from its authored tab: a text tab's title,
 /// an image-only tab named by `aria-label` (no title drawn, the name spoken),
-/// and a bundled raster that keeps its own colours under `multicolor`.
+/// a text-only tab named by `aria-label` (the name drawn), and a bundled raster
+/// that keeps its own colours under `multicolor`.
 final class TabFaceItemsIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
     private var previousAssets: URL?
+    private var assets: URL?
 
     override func setUp() {
         super.setUp()
@@ -21,6 +23,8 @@ final class TabFaceItemsIOSTests: XCTestCase {
     override func tearDown() {
         for session in sessions { session.destroy() }
         sessions = []
+        if let assets { try? FileManager.default.removeItem(at: assets) }
+        assets = nil
         if let previousAssets { ExactApp.shared.assetRoot = previousAssets }
         previousAssets = nil
         window?.isHidden = true
@@ -37,6 +41,7 @@ final class TabFaceItemsIOSTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("assets"), withIntermediateDirectories: true)
         try XCTUnwrap(png()).write(to: root.appendingPathComponent("assets/tab-icon.png"))
+        assets = root
         ExactApp.shared.assetRoot = root
         let session = ExactApp.shared.makeSession(label: "tab-face-items")
         sessions.append(session)
@@ -73,10 +78,10 @@ final class TabFaceItemsIOSTests: XCTestCase {
 
     private func items(_ session: ExactSession) throws -> [UITabBarItem] {
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
-        return try (0..<3).map { try XCTUnwrap(tabs.tabControllers?[$0].tabBarItem) }
+        return try (0..<5).map { try XCTUnwrap(tabs.tabControllers?[$0].tabBarItem) }
     }
 
-    func testATextTabKeepsItsTitleAndAnImageOnlyTabDrawsNone() throws {
+    func testTitlesFollowWhatEachTabShows() throws {
         let session = try fixture()
         let items = try items(session)
         XCTAssertEqual(items[0].title, "Home", "a tab with text keeps it under the glyph")
@@ -85,6 +90,10 @@ final class TabFaceItemsIOSTests: XCTestCase {
         XCTAssertNotNil(items[1].image)
         XCTAssertTrue(items[2].title?.isEmpty ?? true)
         XCTAssertEqual(items[2].accessibilityLabel, "Photo")
+        XCTAssertEqual(items[3].title, "Notes", "a text-only tab named by aria-label still draws the name")
+        XCTAssertNil(items[3].accessibilityLabel, "it draws the name, so it needs no spoken one")
+        XCTAssertTrue(items[4].title?.isEmpty ?? true, "an image-only search tab draws no title")
+        XCTAssertEqual(items[4].accessibilityLabel, "Search", "and keeps the authored name, not UIKit's default title")
     }
 
     func testAMulticolorRasterKeepsItsColoursAndASymbolTakesTheTint() throws {
@@ -92,6 +101,39 @@ final class TabFaceItemsIOSTests: XCTestCase {
         let items = try items(session)
         XCTAssertEqual(items[2].image?.renderingMode, .alwaysOriginal, "the raster keeps its own colours")
         XCTAssertNotEqual(items[1].image?.renderingMode, .alwaysOriginal, "a symbol still takes the bar's tint")
+    }
+
+    /// iOS 18's `UITab` path (a phone with a search tab): the built tabs carry the same
+    /// titles, names and raster the items do.
+    func testBuiltTabsCarryTheFaceAndItsName() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let session = try fixture()
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController?.tabs)
+        XCTAssertEqual(tabs.count, 5, "a phone with a search tab builds the bar from UITabs")
+        XCTAssertEqual(tabs[0].title, "Home")
+        XCTAssertTrue(tabs[1].title.isEmpty)
+        XCTAssertEqual(tabs[1].accessibilityLabel, "Agent")
+        XCTAssertTrue(tabs[2].title.isEmpty)
+        XCTAssertEqual(tabs[2].accessibilityLabel, "Photo")
+        XCTAssertEqual((tabs[2].selectedImage ?? tabs[2].image)?.renderingMode, .alwaysOriginal,
+                       "the raster keeps its own colours")
+        XCTAssertNotEqual((tabs[1].selectedImage ?? tabs[1].image)?.renderingMode, .alwaysOriginal,
+                          "a symbol still takes the bar's tint")
+        XCTAssertEqual(tabs[3].title, "Notes", "a text-only tab draws the name it is named by")
+        XCTAssertNil(tabs[3].accessibilityLabel)
+        XCTAssertTrue(tabs[4] is UISearchTab)
+        XCTAssertTrue(tabs[4].title.isEmpty, "an image-only search tab keeps no title")
+        XCTAssertEqual(tabs[4].accessibilityLabel, "Search")
+    }
+
+    /// A sidebar draws a tab's title as its row's text, so an image-only tab is named there;
+    /// a tab bar centres the glyph alone.
+    func testASidebarRowDrawsTheNameAnImageOnlyTabSpeaks() {
+        XCTAssertEqual(NavigationHost.builtTabTitle("", accessibilityLabel: nil, sidebar: false, platform: "Search"), "Search")
+        XCTAssertEqual(NavigationHost.builtTabTitle("", accessibilityLabel: "Search", sidebar: false, platform: "Search"), "")
+        XCTAssertEqual(NavigationHost.builtTabTitle("", accessibilityLabel: "Agent", sidebar: true, platform: nil), "Agent")
+        XCTAssertEqual(NavigationHost.builtTabTitle("", accessibilityLabel: nil, sidebar: true, platform: "Search"), "Search")
+        XCTAssertEqual(NavigationHost.builtTabTitle("Home", accessibilityLabel: nil, sidebar: true, platform: nil), "Home")
     }
 }
 

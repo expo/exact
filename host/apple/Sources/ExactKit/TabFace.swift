@@ -17,9 +17,10 @@ package struct TabFace: Equatable {
     /// `accessibilityDisabled`: `aria-disabled`, which reads as disabled
     /// and still presses.
     package let base: String?, title: String, disabled: Bool, accessibilityDisabled: Bool
-    /// The title the bar draws under its glyph: the tab's own text, or "" where
-    /// an image-only tab is named by `aria-label`, so UIKit centres the glyph
-    /// alone. `title` stays the name assistive technology speaks.
+    /// The title the bar draws under its glyph: the tab's own text; none where an
+    /// image-only tab is named by `aria-label`, so UIKit centres the glyph alone;
+    /// or, with no glyph at all, the name, which is all the tab has. `title`
+    /// stays the name assistive technology speaks.
     package let barTitle: String
     /// A child image's bundled raster (`app:/…` or a bundle-relative name)
     /// where the tab has no symbol: drawn as the item's template glyph.
@@ -62,7 +63,8 @@ package struct TabFace: Equatable {
         self.rasterOriginal = symbol == nil && original
         base = symbol.map(Self.base)
         title = label
-        barTitle = drawn ?? ""
+        // Only a tab with a glyph draws no title; a text-only tab has nothing else to show.
+        barTitle = drawn ?? (base != nil || raster != nil ? "" : label)
         disabled = tab.disabled
         accessibilityDisabled = tab.ariaUnavailable
         springload = tab.props["springload"] == "true" && !tab.disabled && !tab.inert
