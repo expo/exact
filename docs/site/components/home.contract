@@ -97,17 +97,14 @@ style SetupTabActive
   :hover
     color="var(--color-text-default)"
 
-style SetupPicker
-  display="none" position="relative" align-items="center" min-width=0
-  @media (max-width: 640px)
-    display="flex"
-
 style SetupSelect
-  appearance="none" height=30 min-width=0 padding="0 28px 0 10px"
+  display="none" height=30 min-width=0
   border="0.5px solid var(--color-border-default)" border-radius="var(--radius-md)"
   background-color="var(--color-background-default)" color="var(--color-text-default)"
   font-family="var(--font-sans)" font-size="var(--text-sm)" font-weight=500 cursor="pointer"
   transition="border-color 120ms ease"
+  @media (max-width: 640px)
+    display="block"
   :hover
     border-color="var(--color-border-hover)"
 
@@ -257,12 +254,10 @@ component Setup
     column align-items="center" testId="setup"
       column align-self="stretch" border="0.5px solid var(--color-border-default)" border-radius=12 background-color="var(--color-background-code)" overflow="hidden"
         row align-items="center" justify-content="space-between" gap=12 min-height=40 padding="0 6px 0 16px" border-bottom="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-subtle)"
-          row class=SetupPicker data-markdown-ignore="true"
-            select value=tab change=pickTab aria-label="Set up Exact" class=SetupSelect testId="setup-select"
-              option "Agent prompt" value="prompt"
-              option "CLI" value="cli"
-              option "Web & native" value="platforms"
-            image "symbol:icon.chevrondown" aria-hidden=true width=12 height=12 position="absolute" right=10 pointer-events="none" color="var(--color-icon-default)"
+          select value=tab change=pickTab aria-label="Set up Exact" class=SetupSelect data-markdown-ignore="true" testId="setup-select"
+            option "Agent prompt" value="prompt"
+            option "CLI" value="cli"
+            option "Web & native" value="platforms"
           row role="tablist" aria-label="Set up Exact" gap=18 min-width=0 margin-bottom=-1 overflow-x="auto" overflow-y="hidden" scrollbar-width="none"
             @media (max-width: 640px)
               display="none"
