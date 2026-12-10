@@ -627,7 +627,7 @@ class HostedTouchTest {
 
     @Test fun aDescendantsInterceptionRequestCanBeRevokedAndEndsWithTheSequence() {
         for (end in listOf(1, 3)) for (revoke in listOf(false, true)) {
-            val f = Fixture(scroller = true, nested = true).painted()
+            val f = Fixture(scroller = true, nested = true)
             val group = f.natives.taker(7, 2, 3, 0L)!! as FrameLayout
             val child = group.getChildAt(0)
             child.setOnTouchListener { v, e ->
@@ -747,7 +747,7 @@ class HostedTouchTest {
     }
 
     @Test fun catchingAFlingChecksTheNewDownForAHostedView() {
-        for (inside in listOf(false, true)) for (late in listOf(false, true)) for (accepts in listOf(false, true)) for (end in listOf(1, 3)) {
+        for (x in listOf(100f, 230f, 290f)) for (placed in listOf(true, false)) for (late in listOf(false, true)) for (accepts in listOf(false, true)) for (end in listOf(1, 3)) {
             // Model a recycled tracker left by a previous contact with later event times.
             val previous = VelocityTracker.obtain()
             repeat(20) { i ->
@@ -756,7 +756,8 @@ class HostedTouchTest {
                 event.recycle()
             }
             previous.recycle()
-            val f = Fixture(scroller = true, accepts = accepts, disallow = accepts).painted()
+            val f = Fixture(scroller = true, accepts = accepts, disallow = accepts).also { if (placed) it.painted() }
+            val inside = x == 100f; val clear = x == 290f && placed // 230: past its edge, where its border or slop may be.
             f.touch(0, x = 250f, y = 200f)
             f.touch(2, x = 250f, y = 150f, time = 110)
             f.touch(2, x = 250f, y = 100f, time = 120)
@@ -764,9 +765,8 @@ class HostedTouchTest {
             val scrolling = ExactView::class.java.getDeclaredField("scrolling").also { it.isAccessible = true }.get(f.view)
             val mode = Scrolling::class.java.getDeclaredField("mode").also { it.isAccessible = true }
             assertEquals("the preceding drag must have started a fling", 4, mode.getInt(scrolling))
-            assertEquals(inside, f.natives.mayTake(if (inside) 100f else 250f, 100f))
+            assertEquals(!clear, f.natives.mayTake(x, 100f))
             Engine.deltas.clear(); Engine.scrolls.clear(); Engine.touches.clear()
-            val x = if (inside) 100f else 250f
             val moves = {
                 f.touch(2, x = x, y = 60f, time = 160)
                 f.touch(2, x = x, y = 20f, time = 180)
@@ -776,7 +776,7 @@ class HostedTouchTest {
             if (late) Engine.beforeReply = { moves(); before = Engine.scrolls.size }
             f.touch(0, x = x, time = 140)
             if (!late) moves()
-            assertEquals("only a drag clear of the hosted view moves before its reply", if (late && !inside) 2 else 0, before)
+            assertEquals("only a drag clear of the hosted view moves before its reply", if (late && clear) 2 else 0, before)
             assertEquals(if (inside && accepts) listOf(0, 2, 2, end) else if (inside) listOf(0) else emptyList<Int>(), f.events)
             assertEquals(if (inside && accepts) emptyList<Float>() else listOf(40f, 40f), Engine.scrolls)
             assertEquals("the provisional Exact down must be balanced before teardown", if (inside) listOf(0, 3) else emptyList<Int>(), Engine.touches)
