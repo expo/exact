@@ -16,8 +16,11 @@
 //!   the keyboard focus it took or lost, each for the allocation and session
 //!   it was made for.
 //!
-//! Where no engine shows frames, each frame hears `error` instead of `load`
-//! ([`Presenter::frame_errors`]).
+//! - **What no web view tells** ([`Presenter::refuse_web_frames`]): a
+//!   partition's `navigateerror`, and where no engine shows frames, each
+//!   frame's `error` in place of its `load`. It runs the app's handlers, so a
+//!   host calls it between its own operations, as it applies what a web view
+//!   told, never during a paint.
 //!
 //! The web view is above the window's own drawing: painted content that
 //! overlaps a frame's box is hidden behind it.
@@ -43,10 +46,13 @@ pub(crate) struct Frames {
     /// The partitioned frames refused so far, with the partition and `src`
     /// each was refused for.
     refused: BTreeMap<NodeKey, (String, String)>,
-    /// The frames that heard `error` for the `src` each shows.
-    errored: BTreeMap<NodeKey, String>,
-    /// The tree's stamp when the frames were last given the engine's absence.
-    errors_checked: Option<(u64, u64)>,
+    /// The `src` each live frame has heard its outcome for, `load` or
+    /// `error`: one telling is one allocation showing one `src`. An entry
+    /// whose frame went or shows another `src` is dropped.
+    told: BTreeMap<NodeKey, String>,
+    /// The tree's stamp and the engine's state when the frames were last
+    /// told what no web view tells.
+    told_at: Option<(u64, u64)>,
     /// The engine, where the presenter drives it itself.
     #[cfg(target_os = "linux")]
     pub(crate) driven: Option<Box<host::Driven>>,
@@ -63,8 +69,8 @@ impl Frames {
         self.absence_said = false;
         self.posts.clear();
         self.refused.clear();
-        self.errored.clear();
-        self.errors_checked = None;
+        self.told.clear();
+        self.told_at = None;
     }
 }
 
@@ -138,68 +144,93 @@ impl<D: DataSource> Presenter<D> {
     pub fn serve_web_frames(&mut self) {
         if self.frames.engine == Engine::Absent {
             self.frames.engine = Engine::Starting;
+            self.frames.told_at = None;
         }
     }
 
     /// Whether the host's web engine runs (`Ok`), or why it does not. Without
     /// one a live frame keeps its box and draws nothing, the journal says why
-    /// once, and the frame hears `error` with why ([`Self::frame_errors`]).
+    /// once, and the frame hears `error` with why at the host's next
+    /// [`Self::refuse_web_frames`].
     pub fn web_engine(&mut self, answer: Result<(), String>) {
         self.frames.engine = match answer {
             Ok(()) => Engine::Running,
             Err(why) => Engine::Missing(why),
         };
+        self.frames.told_at = None;
         self.frame_absence();
-        self.frames.errors_checked = None;
-        self.frame_errors();
     }
 
-    /// Each live frame no engine shows hears `error`, with the reason the
-    /// journal gives, where it would otherwise have heard `load`: once for
-    /// each allocation and `src`, displayed or not, as an engine loads a
-    /// frame that is not displayed. A partitioned frame this host refuses
-    /// hears its `navigateerror` instead, and a frame whose `src` the engine
-    /// already refused with `error` hears nothing more for it.
-    pub(crate) fn frame_errors(&mut self) {
+    /// Tells each live frame what no web view will: a partition this host
+    /// refuses, with its `navigateerror` ([`Self::refuse_partition`]); and,
+    /// where no engine shows frames, the reason the journal gives, with its
+    /// `error`, where `load` would have fired. Each is told once for each
+    /// allocation and `src`, displayed or not, as an engine loads a frame
+    /// that is not displayed; a `src` whose `load` or `error` the engine
+    /// already gave is not told again. The handlers can commit, so a host
+    /// calls this between its own operations and follows the tree after:
+    /// Linux and the agent each turn, Windows as its web views reconcile.
+    pub fn refuse_web_frames(&mut self) {
         if cfg!(target_os = "android") || self.brush.has_native_output() {
             return;
         }
-        let Some(why) = self.frame_absence_reason() else {
-            return;
-        };
         let kernel = self.host.kernel();
         let (incarnation, epoch, _) = kernel.layout_stamp();
-        if self.frames.errors_checked == Some((incarnation, epoch)) {
+        if self.frames.told_at == Some((incarnation, epoch)) {
             return;
         }
-        // A handler below can commit: the tree it leaves is checked again.
-        self.frames.errors_checked = Some((incarnation, epoch));
+        // A handler below can commit: the tree it leaves is told at the next call.
+        self.frames.told_at = Some((incarnation, epoch));
         let ids = if kernel.has_type(NodeType::WebView) {
             kernel.preorder_where(&kernel.roots(), |kind, _| kind == NodeType::WebView)
         } else {
             Vec::new()
         };
         let frames: Vec<_> = (ids.into_iter())
-            .filter_map(|id| kernel.node(id).map(|n| (id, n.key, src_of(n.props))))
+            .filter_map(|id| {
+                let n = kernel.node(id)?;
+                let partition = n.props.str(PropId::Partition).map(str::to_owned);
+                Some((id, n.key, src_of(n.props), partition))
+            })
             .collect();
-        (self.frames.errored).retain(|key, _| frames.iter().any(|f| f.1 == *key));
-        for (view, key, shown) in frames {
+        (self.frames.refused).retain(|key, _| frames.iter().any(|f| f.1 == *key && f.3.is_some()));
+        (self.frames.told).retain(|key, src| frames.iter().any(|f| f.1 == *key && f.2 == *src));
+        let why = self.frame_absence_reason();
+        let refusing = self.frames.engine != Engine::Absent;
+        for (view, key, src, partition) in frames {
+            // An earlier handler can commit: a frame it changed is told as it
+            // is now, at the next call.
             let kernel = self.host.kernel();
-            let same =
-                (kernel.node(view)).is_some_and(|n| n.key == key && src_of(n.props) == shown);
-            if !same
-                || self.frames.errored.get(&key) == Some(&shown)
-                || self.web_frame_refused(view)
-            {
+            let same = (kernel.node(view)).is_some_and(|n| {
+                n.key == key
+                    && src_of(n.props) == src
+                    && n.props.str(PropId::Partition) == partition.as_deref()
+            });
+            if !same {
                 continue;
             }
-            self.frames.errored.insert(key, shown);
-            if !(self.host.runner().handlers_of(view)).contains(&EventKind::Error) {
-                continue;
-            }
-            let sent = (self.host).dispatch_now(view, Event::Media(EventKind::Error, why.clone()));
-            if let Some(error) = sent.or(self.after_commit()) {
-                self.host.log(error);
+            match (partition, &why) {
+                (Some(partition), _) if refusing => {
+                    let name = (kernel.node(view))
+                        .and_then(|n| n.props.str(PropId::Id).map(str::to_owned));
+                    self.refuse_partition(view, key, name, partition, src);
+                }
+                (_, Some(why)) => {
+                    if self.frames.told.get(&key) == Some(&src) {
+                        continue;
+                    }
+                    self.frames.told.insert(key, src);
+                    if !(self.host.runner().handlers_of(view)).contains(&EventKind::Error) {
+                        continue;
+                    }
+                    let error = Event::Media(EventKind::Error, why.clone());
+                    let sent = self.host.dispatch_now(view, error);
+                    let after = self.after_commit();
+                    if let Some(error) = sent.or(after) {
+                        self.host.log(error);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -257,60 +288,32 @@ impl<D: DataSource> Presenter<D> {
     /// Every live unpartitioned frame, in tree order, with its `src` and
     /// `sandbox` as the tree has them now, placed as the last paint placed it
     /// at `scale` device pixels to the CSS pixel. A partitioned frame is left
-    /// out and refused at the frame, and with no engine each frame hears its
-    /// `error` ([`Self::frame_errors`]); either can commit.
+    /// out: [`Self::refuse_web_frames`] refuses it. A host calls this as it
+    /// follows the tree, so a frame that shows another `src` here is no
+    /// longer told for the one it showed, even if it shows that one again
+    /// before the next telling. It runs none of the app's handlers.
     pub fn web_frames(&mut self, scale: f32) -> Vec<WebFrame> {
         let kernel = self.host.kernel();
         if !kernel.has_type(NodeType::WebView) {
-            self.frames.refused.clear();
+            self.frames.told.clear();
             return Vec::new();
         }
+        (self.frames.told)
+            .retain(|key, src| (kernel.node_by_key(*key)).is_some_and(|n| src_of(n.props) == *src));
         let session = self.brush.native_session;
         let ids = kernel.preorder_where(&kernel.roots(), |kind, _| kind == NodeType::WebView);
-        let (mut frames, mut partitioned) = (Vec::new(), Vec::new());
-        for id in ids {
-            let Some(node) = kernel.node(id) else {
-                continue;
-            };
-            let src = node.props.str(PropId::Src).unwrap_or_default().to_owned();
-            if let Some(partition) = node.props.str(PropId::Partition) {
-                let name = node.props.str(PropId::Id).map(str::to_owned);
-                partitioned.push((id, node.key, name, partition.to_owned(), src));
-                continue;
-            }
-            frames.push(WebFrame {
+        (ids.into_iter())
+            .filter_map(|id| kernel.node(id).map(|node| (id, node)))
+            .filter(|(_, node)| node.props.str(PropId::Partition).is_none())
+            .map(|(id, node)| WebFrame {
                 view: id,
                 key: node.key,
                 session,
-                src,
+                src: src_of(node.props),
                 sandbox: node.props.str(PropId::Sandbox).map(str::to_owned),
                 place: self.web_frame_place(id, scale),
-            });
-        }
-        self.frames
-            .refused
-            .retain(|key, _| partitioned.iter().any(|p| p.1 == *key));
-        (self.frames.errored).retain(|key, _| frames.iter().any(|f| f.key == *key));
-        if self.frames.engine != Engine::Absent {
-            for (view, key, name, partition, src) in partitioned {
-                // An earlier refusal's handler can commit: a frame it changed
-                // is refused as it is now, at the host's next call.
-                let kernel = self.host.kernel();
-                let same = (kernel.node(view)).is_some_and(|n| {
-                    n.key == key
-                        && n.props.str(PropId::Partition) == Some(partition.as_str())
-                        && n.props.str(PropId::Src).unwrap_or_default() == src
-                });
-                if !same {
-                    continue;
-                }
-                self.refuse_partition(view, key, name, partition, src);
-            }
-        }
-        // As the host follows the tree, painted or not: a window that
-        // cannot be seen paints nothing.
-        self.frame_errors();
-        frames
+            })
+            .collect()
     }
 
     fn web_frame_place(&self, id: ViewId, scale: f32) -> Option<WebFramePlace> {
@@ -372,14 +375,14 @@ impl<D: DataSource> Presenter<D> {
         heard: WebFrameHeard,
     ) -> bool {
         match heard {
-            WebFrameHeard::Load => self.reader_frame_loaded(view, key, session),
+            WebFrameHeard::Load => {
+                self.web_frame_told(view, key, session);
+                self.reader_frame_loaded(view, key, session)
+            }
             WebFrameHeard::Message(text) => self.reader_frame_message(view, key, session, &text),
             WebFrameHeard::Close => self.web_frame_dispatch(view, key, session, Event::Close),
             WebFrameHeard::Error(why) => {
-                if self.live_frame(view, key, session) {
-                    let src = (self.host.kernel().node(view)).map(|n| src_of(n.props));
-                    self.frames.errored.insert(key, src.unwrap_or_default());
-                }
+                self.web_frame_told(view, key, session);
                 let error = Event::Media(EventKind::Error, why);
                 self.web_frame_dispatch(view, key, session, error)
             }
@@ -415,6 +418,16 @@ impl<D: DataSource> Presenter<D> {
                 }
                 true
             }
+        }
+    }
+
+    /// The live frame at `view` heard its outcome, `load` or `error`, for
+    /// the `src` it shows: the hosts apply what a web view told only while
+    /// its frame still shows the document that told it.
+    fn web_frame_told(&mut self, view: ViewId, key: NodeKey, session: u64) {
+        if self.live_frame(view, key, session) {
+            let src = (self.host.kernel().node(view)).map(|n| src_of(n.props));
+            self.frames.told.insert(key, src.unwrap_or_default());
         }
     }
 

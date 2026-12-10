@@ -145,10 +145,6 @@ impl<D: DataSource> Presenter<D> {
                 self.dirty |= self.host.presses_presented(painted);
             }
         }
-        // After the paint, whose boxes a handler's commit must not overtake.
-        if self.last_frame_succeeded && target != FrameTarget::Geometry {
-            self.frame_errors();
-        }
         frame
     }
     /// Whether the last paint produced a current picture rather than a fallback.
