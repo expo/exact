@@ -17,7 +17,11 @@ use std::collections::BTreeMap;
 /// `observeFeedback(id, message, 4, Shape(a=x))` is `id, message, 4, none, none, "a", x`.
 /// `None` for any other command. The lowerer and the Lean embedding both read
 /// it, so the plan and the semantics cannot disagree.
-pub fn observe_args(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+pub fn observe_args(
+    name: &str,
+    args: &[Expr],
+    shapes: &contract_types::Shapes,
+) -> Option<Vec<Expr>> {
     let (mut flat, record) = match name {
         "observe" => {
             let severity = args
@@ -31,7 +35,10 @@ pub fn observe_args(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
         // Observe module puts a rating without a scale on 0 to 10.
         "observeFeedback" => {
             let span = args[0].span();
-            let shape = args.len() > 2 && args.last().is_some_and(Expr::constructs_shape);
+            let shape = args.len() > 2
+                && args
+                    .last()
+                    .is_some_and(|e| contract_types::records::constructs_shape(e, shapes));
             let numbers = &args[2..args.len() - usize::from(shape)];
             let mut flat = vec![args[0].clone(), args[1].clone()];
             flat.extend(numbers.iter().cloned());
@@ -40,12 +47,10 @@ pub fn observe_args(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
         }
         _ => return None,
     };
-    if let Some(Expr::Call(_, fields, _)) = record {
-        for field in fields {
-            if let Expr::NamedArg(key, value, span) = field {
-                flat.push(Expr::Str(key.clone(), *span));
-                flat.push(value.as_ref().clone());
-            }
+    if let Some(Expr::Call(shape, fields, call_span)) = record {
+        for (key, value) in contract_types::records::record_fields(shapes, shape, fields) {
+            flat.push(Expr::Str(key.to_owned(), *call_span));
+            flat.push(value.clone());
         }
     }
     Some(flat)

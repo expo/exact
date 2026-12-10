@@ -225,7 +225,15 @@ fn a_literal_takes_an_omitted_fields_default_and_a_copy_its_base() {
 
 #[test]
 fn a_fields_default_is_a_literal_of_its_type() {
-    for default in ["other", "\"a\" + \"b\"", "[1]", "some(1)", "now()"] {
+    for default in [
+        "other",
+        "\"a\" + \"b\"",
+        "[1]",
+        "some(1)",
+        "now()",
+        "(1)",
+        "-(1)",
+    ] {
         let src =
             format!("shape D\n  n: number = {default}\ncomponent App\n  view\n    text \"a\"\n");
         let e = contract::compile(&src).unwrap_err();

@@ -1175,7 +1175,7 @@ pub fn check_declarations(
         }
         shapes.map.insert(s.name.clone(), fields);
     }
-    records::declare_defaults(file, &mut shapes)?;
+    records::declare_defaults(file, &mut shapes, false)?;
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
