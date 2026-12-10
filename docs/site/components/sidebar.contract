@@ -14,7 +14,7 @@ style TabLink
     outline-offset="1px"
 
 style TabLinkActive
-  padding="6px 11px 6px 9px" border="1px solid transparent" border-radius="var(--radius-lg)"
+  padding="6px 11px 6px 9px" border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
@@ -39,7 +39,7 @@ style Item
     outline-offset="1px"
 
 style ActiveItem
-  padding-top=6 padding-bottom=6 border="1px solid transparent" border-radius="var(--radius-lg)"
+  padding-top=6 padding-bottom=6 border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
@@ -61,7 +61,7 @@ style GroupRow
     color="var(--color-text-default)"
 
 style GroupRowActive
-  border="1px solid transparent" border-radius="var(--radius-lg)"
+  border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
@@ -89,7 +89,7 @@ style GroupToggle
     outline-offset="-2px"
 
 style GroupHeading
-  font-size="var(--text-caption)" font-weight=400 line-height=1.35 color="var(--color-text-label)" padding="4px 12px"
+  font-size="var(--text-caption)" font-weight=600 line-height=1.35 letter-spacing="-0.01em" color="var(--color-text-default)" padding="2px 12px 6px"
 
 // A guide split into sections is a parent, open only while the reader has opened it with its chevron.
 fn isOpen(route: string, opened: string[]): bool = opened.includes(route)
@@ -169,7 +169,7 @@ component Sidebar
   view
     column padding="10px 16px 24px" testId=`${prefix}sidebar`
       nav aria-label="Docs"
-        column gap="var(--spacing-5)"
+        column gap="var(--spacing-6)"
           for g in groups.filter(x => x.tab == tab) key=g.id
             column gap="var(--spacing-0-5)" -exact-layout-transition=(still ? "none" : "250ms cubic-bezier(0.23, 1, 0.32, 1)")
               if groups.filter(x => x.tab == g.tab).length > 1

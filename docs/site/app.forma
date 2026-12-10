@@ -3,9 +3,8 @@ forma app
 theme
   // forma:import tokens.css
   color-text-default = light-dark(#1c2024, #edeef0)
-  color-text-muted = light-dark(#444850, #b8bcc4)
+  color-text-muted = light-dark(#5a5e67, #9da2ac)
   color-text-secondary = light-dark(#60646c, #b0b4ba)
-  color-text-label = light-dark(#6b6f78, #868a93)
   color-text-tertiary = light-dark(#80838d, #777b84)
   color-text-quaternary = light-dark(#8b8d98, #696e77)
   color-text-success = light-dark(#007545, #3dd68c)
@@ -32,7 +31,7 @@ theme
   color-background-mark = light-dark(#d5efff, #104d87)
   color-border-default = light-dark(#d9d9e0, #363a3f)
   color-border-secondary = light-dark(#e0e1e6, #2e3135)
-  color-border-subtle = light-dark(#e5e7ec, #27292e)
+  color-border-subtle = light-dark(#e2e4ea, #2c2f36)
   color-border-hover = light-dark(#c7c8d1, #474c54)
   color-border-focus = light-dark(#0969da, #58a6ff)
   color-border-info = light-dark(#b8d8fc, #1e426e)
