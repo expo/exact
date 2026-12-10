@@ -121,6 +121,9 @@ extension NodeView {
     /// Shaped or elliptical corner outline for overflow clipping (and direct
     /// non-holder `backdrop-filter` clipping).
     func overflowShapedOutline() -> CGPath? {
+        if let look = flightLook, look.scale == nil, kind == "image" {
+            return flightCornerOutline(for: look.boxRadii, shape: look.cornerShape, in: bounds.size)
+        }
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let holder = frameHolder

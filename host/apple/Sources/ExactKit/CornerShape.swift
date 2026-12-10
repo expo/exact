@@ -35,6 +35,33 @@ package struct CornerShape: Equatable {
     /// Every corner Apple's: the layer can draw it when the radius is one.
     var isAppleContinuous: Bool { k.allSatisfy { $0.isNaN } }
 
+    /// Interpolate superellipse corner shapes across a flight (`nil` represents CSS `round`, `k = 1`).
+    package static func mix(_ a: CornerShape?, _ b: CornerShape?, progress p: CGFloat) -> CornerShape? {
+        if a == b { return a }
+        if p <= 0 { return a }
+        if p >= 1 { return b }
+        let t = Float(p)
+        let ka = a?.k ?? [1, 1, 1, 1]
+        let kb = b?.k ?? [1, 1, 1, 1]
+        var out: [Float] = []
+        out.reserveCapacity(4)
+        for i in 0..<4 {
+            let x = ka[i], y = kb[i]
+            if x.isNaN && y.isNaN {
+                out.append(.nan)
+            } else if x.isInfinite || y.isInfinite {
+                out.append(t < 0.5 ? x : y)
+            } else {
+                // Apple continuous approximates a squircle (k ≈ 1.6) when blending with finite superellipses.
+                let fx: Float = x.isNaN ? 1.6 : x
+                let fy: Float = y.isNaN ? 1.6 : y
+                out.append(fx + (fy - fx) * t)
+            }
+        }
+        if out.allSatisfy({ !$0.isNaN && abs($0 - 1) < 1e-4 }) { return nil }
+        return CornerShape(k: out)
+    }
+
     /// The border box `rect` with these corners, `radii` already reduced as
     /// CSS reduces them, clockwise on screen.
     package func outline(_ rect: CGRect, _ radii: [CGSize]) -> CGMutablePath {

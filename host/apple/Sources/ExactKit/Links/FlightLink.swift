@@ -11,39 +11,56 @@ import AppKit
 import UIKit
 #endif
 
-/// Per-corner radii `[topLeft, topRight, bottomRight, bottomLeft]` interpolated across a flight.
+/// Per-corner elliptical radii `[topLeft, topRight, bottomRight, bottomLeft]` interpolated across a flight.
 package struct FlightCornerRadii: Equatable {
-    package var topLeft: CGFloat
-    package var topRight: CGFloat
-    package var bottomRight: CGFloat
-    package var bottomLeft: CGFloat
+    package var topLeft: CGSize
+    package var topRight: CGSize
+    package var bottomRight: CGSize
+    package var bottomLeft: CGSize
 
-    package static let zero = Self(0, 0, 0, 0)
+    package static let zero = Self(.zero, .zero, .zero, .zero)
+
+    private static func clamp(_ s: CGSize) -> CGSize { CGSize(width: max(0, s.width), height: max(0, s.height)) }
+
+    package init(_ tl: CGSize, _ tr: CGSize, _ br: CGSize, _ bl: CGSize) {
+        topLeft = Self.clamp(tl); topRight = Self.clamp(tr)
+        bottomRight = Self.clamp(br); bottomLeft = Self.clamp(bl)
+    }
 
     package init(_ tl: CGFloat, _ tr: CGFloat, _ br: CGFloat, _ bl: CGFloat) {
-        topLeft = max(0, tl); topRight = max(0, tr); bottomRight = max(0, br); bottomLeft = max(0, bl)
+        self.init(CGSize(width: tl, height: tl), CGSize(width: tr, height: tr),
+                  CGSize(width: br, height: br), CGSize(width: bl, height: bl))
     }
 
     package init(repeating r: CGFloat) { self.init(r, r, r, r) }
+
+    package init(sizes: [CGSize]) {
+        self.init(sizes.count > 0 ? sizes[0] : .zero, sizes.count > 1 ? sizes[1] : .zero,
+                  sizes.count > 2 ? sizes[2] : .zero, sizes.count > 3 ? sizes[3] : .zero)
+    }
 
     package init(_ values: [CGFloat]) {
         self.init(values.count > 0 ? values[0] : 0, values.count > 1 ? values[1] : 0,
                   values.count > 2 ? values[2] : 0, values.count > 3 ? values[3] : 0)
     }
 
-    package var maxRadius: CGFloat { max(max(topLeft, topRight), max(bottomRight, bottomLeft)) }
-    package var isZero: Bool { maxRadius <= 0.001 }
-    package var sizes: [CGSize] {
-        [CGSize(width: topLeft, height: topLeft), CGSize(width: topRight, height: topRight),
-         CGSize(width: bottomRight, height: bottomRight), CGSize(width: bottomLeft, height: bottomLeft)]
+    package var sizes: [CGSize] { [topLeft, topRight, bottomRight, bottomLeft] }
+
+    package var maxRadius: CGFloat {
+        sizes.reduce(0) { max($0, max($1.width, $1.height)) }
     }
 
-    /// The shared corner radius when every positive corner has the same radius (so `CALayer.cornerRadius` +
-    /// `maskedCorners` matches without a shape mask), or `nil` when positive corners differ.
+    package var isZero: Bool { maxRadius <= 0.001 }
+
+    /// The shared circular corner radius when every corner is circular (`width == height`) and every
+    /// positive corner has the same radius (so `CALayer.cornerRadius` + `maskedCorners` matches without
+    /// a shape mask), or `nil` when any corner is elliptical or positive corners differ.
     package var uniformRadius: CGFloat? {
         let r = maxRadius
         guard r > 0.001 else { return 0 }
-        let ok = [topLeft, topRight, bottomRight, bottomLeft].allSatisfy { $0 <= 0.001 || abs($0 - r) < 0.01 }
+        let ok = sizes.allSatisfy { s in
+            abs(s.width - s.height) < 0.01 && (max(s.width, s.height) <= 0.001 || abs(s.width - r) < 0.01)
+        }
         return ok ? r : nil
     }
 
@@ -52,17 +69,18 @@ package struct FlightCornerRadii: Equatable {
     package var cornerMask: CACornerMask {
         let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
         var out: CACornerMask = []
-        for (r, mask) in zip([topLeft, topRight, bottomRight, bottomLeft], masks) where r > 0.001 {
+        for (s, mask) in zip(sizes, masks) where s.width > 0.001 || s.height > 0.001 {
             out.insert(mask)
         }
         return out
     }
 
     package static func mix(_ a: Self, _ b: Self, progress p: CGFloat) -> Self {
-        Self(a.topLeft + (b.topLeft - a.topLeft) * p,
-             a.topRight + (b.topRight - a.topRight) * p,
-             a.bottomRight + (b.bottomRight - a.bottomRight) * p,
-             a.bottomLeft + (b.bottomLeft - a.bottomLeft) * p)
+        func m(_ x: CGSize, _ y: CGSize) -> CGSize {
+            CGSize(width: x.width + (y.width - x.width) * p, height: x.height + (y.height - x.height) * p)
+        }
+        return Self(m(a.topLeft, b.topLeft), m(a.topRight, b.topRight),
+                    m(a.bottomRight, b.bottomRight), m(a.bottomLeft, b.bottomLeft))
     }
 }
 
@@ -94,18 +112,21 @@ package struct FlightLook {
     package var scale: CGFloat? = nil
     /// Outer box per-corner radii at the current progress (preserved across interruptions).
     package var boxRadii: FlightCornerRadii = .zero
+    /// Interpolated `corner-shape` at the current progress (preserved across interruptions).
+    package var cornerShape: CornerShape? = nil
     /// Photo-edge corner radii and inside-photo fill applied directly to `imageLayer`.
     package var imageEdge: FlightPhotoEdge = .none
-    /// Whether the fitted image covers its box at the current flight progress (preserved across interruptions).
+    /// Whether the fitted image covers its padding box at the current flight progress (preserved across interruptions).
     package var coversBox: Bool = false
     /// Suppresses the box's background fill, gradient, and `backgroundColor` animations while flying so a
     /// loading placeholder on a `cover` end does not paint letterbox bars around a `contain` photo.
     package var hideBoxFill: Bool = false
     package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil,
                  scale: CGFloat? = nil, boxRadii: FlightCornerRadii = .zero,
-                 imageEdge: FlightPhotoEdge = .none, coversBox: Bool = false, hideBoxFill: Bool = false) {
+                 cornerShape: CornerShape? = nil, imageEdge: FlightPhotoEdge = .none,
+                 coversBox: Bool = false, hideBoxFill: Bool = false) {
         self.image = image; self.contentClip = contentClip; self.stand = stand; self.scale = scale
-        self.boxRadii = boxRadii; self.imageEdge = imageEdge
+        self.boxRadii = boxRadii; self.cornerShape = cornerShape; self.imageEdge = imageEdge
         self.coversBox = coversBox; self.hideBoxFill = hideBoxFill
     }
 }

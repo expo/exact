@@ -198,9 +198,8 @@ extension NodeView {
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
             l.sample(rendering: style["image_rendering"]?.string, hdr: bitmap.isHDR, headroom: bitmap.headroom,
                      limit: style["dynamic_range_limit"]?.string, fresh: !mounted)
-            applyFlightCorners(look.imageEdge.radii, to: l, replaceShapeMask: true)
-            let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
-            l.backgroundColor = opaqueAlpha ? nil : look.imageEdge.fill
+            applyFlightCorners(look.imageEdge.radii, shape: look.cornerShape, to: l, replaceShapeMask: true)
+            l.backgroundColor = Self.isOpaqueBitmap(frame) ? nil : look.imageEdge.fill
             return
         }
         let content = drawnContentBox()
@@ -656,7 +655,7 @@ extension NodeView {
             box.maskedCorners = corners
             box.cornerCurve = curve
         }
-        if layer.cornerCurve != curve { layer.cornerCurve = curve }
+        if flightLook == nil, layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()
         let picture = boxExtension?.picture?.layer
         let plainFill = shapedRadii ? nil : bg

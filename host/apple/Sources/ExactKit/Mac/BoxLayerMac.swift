@@ -245,7 +245,7 @@ extension NodeView {
         // A flight interpolates the radius itself (LLP 1013.000 D4).
         if flightLook == nil, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
         if flightLook == nil, layerRadius > 0, layer.maskedCorners != p.corners { layer.maskedCorners = p.corners }
-        if layer.cornerCurve != p.curve { layer.cornerCurve = p.curve }
+        if flightLook == nil, layer.cornerCurve != p.curve { layer.cornerCurve = p.curve }
         let fill = onLayer && !away && !cssVisibilityHidden ? p.fill : nil
         // An extended box's picture paints in its extension, at the border box (LLP 1123 D13);
         // a covering ancestor paints its own fill only in `ownBox`, leaving the cover strip clear.
@@ -525,7 +525,7 @@ extension NodeView {
         if ImageLink.pixelated?.owns(imageLayer) == true { imageLayer?.removeFromSuperlayer(); imageLayer = nil }
         if cssVisibilityHidden || style["image_rendering"]?.string == "pixelated" { imageLayer?.removeFromSuperlayer(); imageLayer = nil; return }
         if let look = flightLook, let layer, canFlyOnImageLayer(stand: look.stand), let bitmap = raster?.image ?? look.stand?.image {
-            guard let crop = RasterGeometry.crop(look.image, to: look.contentClip ?? bounds, flipped: layer.contentsAreFlipped()) else {
+            guard let crop = RasterGeometry.crop(look.image, to: look.contentClip ?? bounds, flipped: true) else {
                 imageLayer?.removeFromSuperlayer(); imageLayer = nil; return
             }
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -539,9 +539,8 @@ extension NodeView {
             let frame = ImageLink.animated?.frame(for: self) ?? bitmap.image
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
             RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
-            applyFlightCorners(look.imageEdge.radii, to: l, replaceShapeMask: true)
-            let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
-            l.backgroundColor = opaqueAlpha ? nil : look.imageEdge.fill
+            applyFlightCorners(look.imageEdge.radii, shape: look.cornerShape, to: l, replaceShapeMask: true)
+            l.backgroundColor = Self.isOpaqueBitmap(frame) ? nil : look.imageEdge.fill
             l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
             return
         }

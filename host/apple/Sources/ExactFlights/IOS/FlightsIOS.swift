@@ -31,6 +31,7 @@ struct Hold {
 struct FlightSource {
     var rect: CGRect // window coordinates
     var boxRadii: FlightCornerRadii
+    var cornerShape: CornerShape? = nil
     var radius: CGFloat { boxRadii.maxRadius }
     /// The picture and its content clip, as fractions of the leaver's box.
     var placement: FlightImagePlacement?
@@ -189,6 +190,7 @@ extension Presenter {
     /// Where `leaver` shows now, as a flight starts from it.
     func flightSource(_ leaver: NodeView) -> FlightSource {
         var source = FlightSource(rect: Self.shownRect(leaver), boxRadii: leaver.flightCornerRadii(in: leaver.bounds))
+        source.cornerShape = leaver.flightCornerShape
         if let flying = flights.values.first(where: { $0.view === leaver }), let look = leaver.flightLook {
             // A flight interrupted: from where it is now.
             let placement = FlightImagePlacement(image: look.image, clip: look.contentClip ?? leaver.bounds, coversBox: look.coversBox)
@@ -196,6 +198,7 @@ extension Presenter {
             source.placement = placement
             source.natural = flying.source.natural ?? leaver.raster?.image.naturalSize
             source.boxRadii = look.boxRadii
+            source.cornerShape = look.cornerShape
             source.wasHidingBoxFill = look.hideBoxFill
             source.photoEdge = FlightPhotoEdge(
                 radii: look.imageEdge.radii,
@@ -455,6 +458,7 @@ extension Presenter {
             view.layer.maskedCorners = NodeView.allFlightCorners
             view.flightLook = FlightLook(image: CGRect(origin: .zero, size: size),
                                          boxRadii: f.source.boxRadii,
+                                         cornerShape: f.source.cornerShape,
                                          imageEdge: f.source.photoEdge,
                                          coversBox: f.source.placement?.coversBox ?? true)
         } else {
@@ -566,12 +570,12 @@ extension Presenter {
             let look = view.flightImageLook(
                 start: f.source.placement, natural: natural, stand: stand,
                 fromSize: from.size, toSize: to.size, shownSize: shown.size, slotBounds: slot.bounds,
-                fromBoxRadii: f.source.boxRadii, fromEdge: f.source.photoEdge,
-                fromHidingBoxFill: f.source.wasHidingBoxFill, progress: p
+                fromBoxRadii: f.source.boxRadii, fromCornerShape: f.source.cornerShape,
+                fromEdge: f.source.photoEdge, fromHidingBoxFill: f.source.wasHidingBoxFill, progress: p
             )
             let prevHide = view.flightLook?.hideBoxFill ?? false
             view.flightLook = look
-            view.applyFlightCorners(look.boxRadii, to: view.layer, clipWhenZero: true, replaceShapeMask: view.flightOwnsBoxMask)
+            view.applyFlightBoxCorners(look)
             if prevHide != look.hideBoxFill {
                 view.syncBoxFillVisibility()
                 view.applyBoxLayer()
@@ -656,16 +660,6 @@ extension Presenter {
             root.bringSubviewToFront(layer)
         }
         showFlight(f)
-    }
-
-    /// Where a flying image is drawn in its shown box, at `progress`: the
-    /// image moves in points from where A drew it (`fit` of A's box) to where
-    /// B draws it (`fit` of B's), as UIKit's zoom moves it, so its offset in
-    /// the box and its size are each a mix of the two ends' own. A mix of the
-    /// two fractions times the mixed box is not linear: a cover thumbnail
-    /// opening into a contain photo grew 25% taller than either end.
-    static func flightImage(from: CGSize, fit start: CGRect, to: CGSize, fit end: CGRect, progress p: CGFloat) -> CGRect {
-        NodeView.interpolateFlightRect(from: from, fit: start, to: to, fit: end, progress: p)
     }
 }
 
