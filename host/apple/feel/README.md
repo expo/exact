@@ -285,7 +285,8 @@ only, as a system bar's glass is held to another layer's geometry. Both are read
 settle rule compares take a held layer's model values and never ask for its presentation layer: asking for it wakes
 the app's main run loop every time, so a screen with one would never settle. A stopped recording's render inventory (`RenderInventoryIOS.swift`)
 counts `mounted`, `layers`, `bounds`, `features` and `private` the same way, and `bench/scroll-render/run.mjs known`
-holds the two together.
+holds the two together. The agent's `perf render` reads that inventory of a settled screen, and `expect render` holds a test
+to it (`docs/contract-for-agents.md`).
 
 ## Limits
 
