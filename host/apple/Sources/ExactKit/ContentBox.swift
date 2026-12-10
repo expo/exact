@@ -23,6 +23,12 @@ package struct FlightImagePlacement {
         guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero) }
         return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box))
     }
+
+    /// Whether the fitted image fills the entire unit box with no letterbox or content-box margin.
+    package var coversBox: Bool {
+        image.minX <= 0.001 && image.minY <= 0.001 && image.maxX >= 0.999 && image.maxY >= 0.999
+            && clip.minX <= 0.001 && clip.minY <= 0.001 && clip.maxX >= 0.999 && clip.maxY >= 0.999
+    }
 }
 
 extension NodeView {
@@ -79,6 +85,22 @@ extension NodeView {
                                   position: style["object_position"]?.array)
             : box
         return FlightImagePlacement(image: image, clip: content).fraction(in: box)
+    }
+
+    /// Whether this image visibly paints a box matte (background fill, gradient, or border)
+    /// outside its fitted pixels — e.g. an intentional frame around a `contain` image.
+    package func hasImageBoxMatte(placement: FlightImagePlacement) -> Bool {
+        let hasFill = cgColor("background_color").map { $0.alpha > 0 } ?? false
+        let hasGradient = style["background_image"] != nil
+        let uniform = number("border_width")
+        let hasBorder = uniform > 0
+            || number("border_width_top", uniform) > 0
+            || number("border_width_right", uniform) > 0
+            || number("border_width_bottom", uniform) > 0
+            || number("border_width_left", uniform) > 0
+        if !hasFill && !hasGradient && !hasBorder { return false }
+        if hasBorder { return true }
+        return !placement.coversBox
     }
 
     /// A content-box update can move content without changing the node's frame.

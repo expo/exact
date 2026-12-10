@@ -3,6 +3,7 @@ import AppKit
 import XCTest
 @testable import ExactKit
 @testable import ExactFlights
+@testable import ExactImages
 
 /// LLP 1013.000 D4.4 as amended (2026-10-05), on AppKit (`FlightScaleIOSTests`):
 /// a flying view that is not an image keeps its own layout and is scaled
@@ -395,6 +396,68 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertFalse(p.isFlying(child))
         XCTAssertEqual(sv.magnification, 2.5, accuracy: 0.01)
         XCTAssertTrue(sv.zoom?.child === child)
+    }
+
+    func testContainCoverImageFlightHidesPlaceholderBarsAndRoundsPhotoLayer() throws {
+        _ = NSApplication.shared
+        let preferences = DisplayPreferences.agent
+        DisplayPreferences.agent = (false, false)
+        defer { DisplayPreferences.agent = preferences }
+        let rootDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-flight-letterbox-mac-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 300 * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(red: 0.9, green: 0.88, blue: 0.8, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(rootDir.appendingPathComponent("photo.png") as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: rootDir)
+        defer { loader.shutdown(); withExtendedLifetime(resolver) {}; p.reset() }
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 800)
+        let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        func land(_ view: NodeView) {
+            view.loadGeneration += 1
+            loader.load(view, source: "photo.png", resolver: resolver)
+            let end = Date(timeIntervalSinceNow: 5)
+            while view.raster == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[2]))
+        let rounded: [String: Any] = [
+            "object_fit": "cover",
+            "background_color": [30, 53, 69, 255],
+            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+            "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": rounded],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let card = try XCTUnwrap(p.views[4])
+        land(card)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        XCTAssertNil(card.layer?.backgroundColor, "placeholder fill must stay clear outside the flying photo")
+        XCTAssertNil(card.boxFill, "placeholder fill sublayer must stay clear outside the flying photo")
+        let cardImg = try XCTUnwrap(card.imageLayer)
+        XCTAssertEqual(cardImg.cornerRadius, 4.0, accuracy: 0.05)
+        XCTAssertTrue(cardImg.masksToBounds)
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertNotNil(card.layer?.backgroundColor ?? card.boxFill?.backgroundColor, "landing restores the card's background color")
     }
 }
 #endif

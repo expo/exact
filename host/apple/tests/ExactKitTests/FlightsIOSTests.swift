@@ -390,5 +390,83 @@ final class FlightsIOSTests: XCTestCase {
         XCTAssertTrue(arriver.accessibilityElementsHidden, "landing does not unhide an exiting ghost from accessibility")
         XCTAssertEqual(arriver.alpha, 0.25, accuracy: 0.01, "landing keeps the exit's presented alpha")
     }
+
+    /// A `contain` photo in a tall transparent box flying into a rounded `cover`
+    /// card with a placeholder `background_color` must not paint placeholder
+    /// letterbox bars outside the drawn photo, and must interpolate corner radius
+    /// on the drawn photo layer itself (both closing and opening), while still
+    /// keeping an intentional matte on a `contain` box with an opaque fill.
+    func testContainCoverImageFlightHidesPlaceholderBarsAndRoundsPhotoLayer() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-flight-letterbox-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try png(root, "photo.png", width: 300, height: 200)
+        let p = presenter(), loader = RasterLoader(), resolver = AssetResolver(root: root)
+        defer { loader.shutdown(); withExtendedLifetime(resolver) {} }
+        let rounded: [String: Any] = [
+            "object_fit": "cover",
+            "background_color": [30, 53, 69, 255],
+            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+            "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0,
+        ]
+        // 1. Close: tall transparent `contain` viewer -> rounded `cover` card with placeholder bg.
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "image", "props": ["testId": "viewer"], "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "feed"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0]]))
+        land(try XCTUnwrap(p.views[2]), "photo.png", loader, resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "card"], "style": rounded],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        let card = try XCTUnwrap(p.views[4])
+        card.layer.displayIfNeeded()
+        XCTAssertNil(card.layer.backgroundColor, "placeholder fill stays clear on frame 0 before arriver raster lands")
+        land(card, "photo.png", loader, resolver)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        card.layer.displayIfNeeded()
+        XCTAssertNil(card.layer.backgroundColor, "placeholder fill must stay clear outside the flying photo")
+        let cardImg = try XCTUnwrap(card.imageLayer)
+        XCTAssertEqual(cardImg.cornerRadius, 4.0, accuracy: 0.05, "photo sublayer carries the interpolated corner radius")
+        XCTAssertTrue(cardImg.masksToBounds, "photo sublayer clips to its interpolated corner radius")
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertNotNil(card.layer.backgroundColor, "landing restores the card's background color")
+        XCTAssertEqual(card.layer.cornerRadius, 16.0, accuracy: 0.05, "landing restores the card's resting radius")
+
+        // 2. Open: rounded `cover` card -> tall transparent `contain` viewer.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "props": ["testId": "viewer2"], "style": ["object_fit": "contain"]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.25, "y": 0.0]]))
+        let viewer2 = try XCTUnwrap(p.views[5])
+        let openImg = try XCTUnwrap(viewer2.imageLayer)
+        XCTAssertEqual(openImg.cornerRadius, 12.0, accuracy: 0.05, "opening photo smoothly un-rounds on the photo's own edges")
+        XCTAssertTrue(openImg.masksToBounds)
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+        land(viewer2, "photo.png", loader, resolver)
+
+        // 3. Intentional matte: `contain` box with an opaque background keeps its fill during flight.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 6, "from": 5], ["op": "destroy", "id": 5],
+            ["op": "create", "id": 6, "kind": "image", "props": ["testId": "matte"],
+             "style": ["object_fit": "contain", "background_color": [255, 255, 255, 255]]],
+            ["op": "children", "id": 3, "ids": [6]],
+            ["op": "frame", "id": 6, "x": 20.0, "y": 100.0, "w": 300.0, "h": 400.0],
+            ["op": "present", "id": 6, "property": "flight", "x": 0.5, "y": 0.0]]))
+        let matte = try XCTUnwrap(p.views[6])
+        land(matte, "photo.png", loader, resolver)
+        p.apply(wireBatch([["op": "present", "id": 6, "property": "flight", "x": 0.5, "y": 0.0]]))
+        matte.layer.displayIfNeeded()
+        XCTAssertNotNil(matte.layer.backgroundColor, "an intentional matte around a contain image stays painted")
+        p.landFlight(try XCTUnwrap(p.flights[6]))
+    }
 }
 #endif

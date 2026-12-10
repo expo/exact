@@ -198,8 +198,11 @@ extension NodeView {
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
             l.sample(rendering: style["image_rendering"]?.string, hdr: bitmap.isHDR, headroom: bitmap.headroom,
                      limit: style["dynamic_range_limit"]?.string, fresh: !mounted)
-            l.cornerRadius = 0
-            l.masksToBounds = false
+            let radius = look.imageRadius ?? 0
+            l.cornerRadius = radius
+            l.cornerCurve = layer.cornerCurve
+            l.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            l.masksToBounds = radius > 0
             return
         }
         let content = drawnContentBox()
@@ -511,7 +514,7 @@ extension NodeView {
         let authored = presenter?.segments.control(of: id) == nil && !groundIsSheets && !groundIsSplitColumns && !groundIsSessionCanvas && !progressTrack ? cgColor("background_color") : nil
         let ground = authored == nil ? fieldGround : nil
         let background = authored ?? ground
-        let fill = background.flatMap { $0.alpha > 0 ? $0 : nil }
+        let fill = flightLook?.hideBoxFill == true ? nil : background.flatMap { $0.alpha > 0 ? $0 : nil }
         let uniform = number("border_width")
         let w0 = devicePixels(number(Self.borderWidthKeys[0], uniform))
         let w1 = devicePixels(number(Self.borderWidthKeys[1], uniform))

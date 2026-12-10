@@ -25,8 +25,16 @@ package struct FlightLook {
     /// keeps this scale while it flies, as a style (UIKit) or a layout
     /// (AppKit) would otherwise undo it.
     package var scale: CGFloat? = nil
-    package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil, scale: CGFloat? = nil) {
+    /// Corner radius applied directly to the flying image sublayer when an
+    /// unmatted letterboxed image flies to or from a rounded box.
+    package var imageRadius: CGFloat? = nil
+    /// Suppresses the box's background fill while flying so a loading placeholder
+    /// on a `cover` end does not paint letterbox bars around a `contain` photo.
+    package var hideBoxFill: Bool = false
+    package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil,
+                 scale: CGFloat? = nil, imageRadius: CGFloat? = nil, hideBoxFill: Bool = false) {
         self.image = image; self.contentClip = contentClip; self.stand = stand; self.scale = scale
+        self.imageRadius = imageRadius; self.hideBoxFill = hideBoxFill
     }
 }
 
