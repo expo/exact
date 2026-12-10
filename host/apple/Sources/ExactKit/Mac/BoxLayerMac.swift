@@ -161,7 +161,7 @@ extension NodeView {
             && p.radius <= min(box.width, box.height) / 2 + 0.01
         p.corners = cornerMask(radii)
         p.partialCorners = p.radius > 0 && radii.contains(0)
-        let gradient = style["background_image"] != nil
+        let gradient = flightLook?.hideBoxFill != true && style["background_image"] != nil
         // A `corner-shape` the layer cannot say draws (LLP 1077 D1).
         let shape = CornerShape(style["corner_shape"])
         let continuous = shape?.isAppleContinuous == true && p.oneRadius
@@ -421,12 +421,19 @@ extension NodeView {
         }
     }
 
+    /// Refresh gradient/pattern sublayers for the current box plan (used by
+    /// flights toggling `hideBoxFill` and restoring on landing).
+    package func applyGradientLayer() {
+        guard layerBoxEligible else { return }
+        applyGradientLayer(boxPlan)
+    }
+
     /// A `background-image` gradient as a sublayer under everything else the
     /// layer holds, with the box's one radius; a box `draw(_:)` paints
     /// paints its gradient there instead.
     private func applyGradientLayer(_ p: BoxPlan) {
         applyGradientPattern(p)
-        guard materialContent == nil, let layer, layerBoxEligible, !(hasBoxPaint && p.drawn), surface == nil, !cssVisibilityHidden, let gradient = GradientLink.gradient(style["background_image"], tint: gradientTint), !gradient.needsDrawing else {
+        guard materialContent == nil, let layer, layerBoxEligible, flightLook?.hideBoxFill != true, !(hasBoxPaint && p.drawn), surface == nil, !cssVisibilityHidden, let gradient = GradientLink.gradient(style["background_image"], tint: gradientTint), !gradient.needsDrawing else {
             boxGradient?.removeFromSuperlayer(); boxGradient = nil; return
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -455,7 +462,7 @@ extension NodeView {
     /// paints the box, it paints them instead.
     private func applyGradientPattern(_ p: BoxPlan) {
         let layers = GradientLink.layers(style["background_image"], tint: gradientTint)
-        guard materialContent == nil, let layer, layerBoxEligible, !(hasBoxPaint && p.drawn), surface == nil, !cssVisibilityHidden, gradientPatterned(layers) else {
+        guard materialContent == nil, let layer, layerBoxEligible, flightLook?.hideBoxFill != true, !(hasBoxPaint && p.drawn), surface == nil, !cssVisibilityHidden, gradientPatterned(layers) else {
             boxPattern?.removeFromSuperlayer(); boxPattern = nil; return
         }
         guard let g = boxPattern ?? GradientLink.makePattern?() else { return }
@@ -540,8 +547,8 @@ extension NodeView {
             RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
             let radius = look.imageRadius ?? 0
             l.cornerRadius = radius
-            l.cornerCurve = layer.cornerCurve
-            l.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
+            l.maskedCorners = look.imageCorners ?? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
             l.masksToBounds = radius > 0
             l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
             return

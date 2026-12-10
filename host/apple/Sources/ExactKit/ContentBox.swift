@@ -14,20 +14,20 @@ import AppKit
 package struct FlightImagePlacement {
     package var image: CGRect
     package var clip: CGRect
+    /// Whether the fitted image covers the laid-out border box with no letterbox or content margin.
+    package var coversBox: Bool
 
-    package init(image: CGRect, clip: CGRect) {
+    package init(image: CGRect, clip: CGRect, coversBox: Bool? = nil) {
         self.image = image; self.clip = clip
-    }
-
-    package func fraction(in box: CGRect) -> Self {
-        guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero) }
-        return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box))
-    }
-
-    /// Whether the fitted image fills the entire unit box with no letterbox or content-box margin.
-    package var coversBox: Bool {
-        image.minX <= 0.001 && image.minY <= 0.001 && image.maxX >= 0.999 && image.maxY >= 0.999
+        self.coversBox = coversBox ?? (
+            image.minX <= 0.001 && image.minY <= 0.001 && image.maxX >= 0.999 && image.maxY >= 0.999
             && clip.minX <= 0.001 && clip.minY <= 0.001 && clip.maxX >= 0.999 && clip.maxY >= 0.999
+        )
+    }
+
+    package func fraction(in box: CGRect, coversBox: Bool? = nil) -> Self {
+        guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero, coversBox: coversBox ?? false) }
+        return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box), coversBox: coversBox)
     }
 }
 
@@ -78,29 +78,80 @@ extension NodeView {
     }
 
     package func flightImagePlacement(natural: CGSize, in box: CGRect) -> FlightImagePlacement {
+        let fit = style["object_fit"]?.string ?? "fill"
         let layout = CGRect(origin: box.origin, size: grid?.layout.size ?? box.size)
         let content = contentBox(in: layout)
-        let image = natural.width > 0 && natural.height > 0
-            ? RasterGeometry.rect(natural: natural, content: content, fit: style["object_fit"]?.string ?? "fill",
-                                  position: style["object_position"]?.array)
-            : box
-        return FlightImagePlacement(image: image, clip: content).fraction(in: box)
+        let image: CGRect
+        let covers: Bool
+        if layout.width > 0, layout.height > 0 {
+            image = natural.width > 0 && natural.height > 0
+                ? RasterGeometry.rect(natural: natural, content: content, fit: fit, position: style["object_position"]?.array)
+                : box
+            // Evaluate coverage in unsnapped layout coordinates so pixel-grid rounding never misclassifies a cover card.
+            let tol: CGFloat = 0.5
+            covers = image.minX <= layout.minX + tol && image.minY <= layout.minY + tol
+                && image.maxX >= layout.maxX - tol && image.maxY >= layout.maxY - tol
+                && content.minX <= layout.minX + tol && content.minY <= layout.minY + tol
+                && content.maxX >= layout.maxX - tol && content.maxY >= layout.maxY - tol
+        } else {
+            // Deferred zero-size layout (`hold_presented` Form 2): infer coverage from `object_fit` and content inset.
+            image = box
+            covers = (fit == "cover" || fit == "fill") && kernelContentBox == nil
+        }
+        return FlightImagePlacement(image: image, clip: content).fraction(in: box, coversBox: covers)
+    }
+
+    /// Corner mask of positive radii for a flying image sublayer.
+    /// `NodeView` is y-down (`isFlipped == true`) on every Apple platform, so
+    /// minY is always the top even before AppKit's first layout pass syncs `contentsAreFlipped`.
+    package func flightCornerMask(in box: CGRect) -> CACornerMask {
+        let radii = cornerRadii(in: box)
+        let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        var out: CACornerMask = []
+        for (r, mask) in zip(radii, masks) where r > 0 { out.insert(mask) }
+        return out
     }
 
     /// Whether this image visibly paints a box matte (background fill, gradient, or border)
     /// outside its fitted pixels — e.g. an intentional frame around a `contain` image.
     package func hasImageBoxMatte(placement: FlightImagePlacement) -> Bool {
+        let uniform = number("border_width")
+        let sides = ["top", "right", "bottom", "left"]
+        let hasBorder = sides.contains { side in
+            let styleName = style["border_style_" + side]?.string
+            return number("border_width_" + side, uniform) > 0 && styleName != "none" && styleName != "hidden"
+        }
+        if hasBorder { return true }
         let hasFill = cgColor("background_color").map { $0.alpha > 0 } ?? false
         let hasGradient = style["background_image"] != nil
-        let uniform = number("border_width")
-        let hasBorder = uniform > 0
-            || number("border_width_top", uniform) > 0
-            || number("border_width_right", uniform) > 0
-            || number("border_width_bottom", uniform) > 0
-            || number("border_width_left", uniform) > 0
-        if !hasFill && !hasGradient && !hasBorder { return false }
-        if hasBorder { return true }
-        return !placement.coversBox
+        return (hasFill || hasGradient) && !placement.coversBox
+    }
+
+    /// Whether `applyImageLayer` will render a bitmap sublayer for this flying node.
+    package func canFlyOnImageLayer(stand: (any ImageLease)?) -> Bool {
+        #if os(iOS) || os(tvOS)
+        let symbol = hasSymbol
+        #else
+        let symbol = hasSymbolLeaf
+        #endif
+        return kind == "image" && !cssVisibilityHidden && !symbol
+            && style["image_rendering"]?.string != "pixelated"
+            && style["tint_color"] == nil
+            && (raster?.image ?? stand?.image) != nil
+    }
+
+    /// Resolve whether to suppress placeholder box fill and what photo-edge corner radius/mask
+    /// to apply directly on `imageLayer` during an image flight.
+    package func flightImageDecoration(start: FlightImagePlacement, end: FlightImagePlacement, stand: (any ImageLease)?,
+                                       fromPhotoRadius: CGFloat, fromPhotoCorners: CACornerMask,
+                                       toBox: CGRect, progress: CGFloat) -> (hideBoxFill: Bool, radius: CGFloat?, corners: CACornerMask?) {
+        let hideFill = canFlyOnImageLayer(stand: stand) && (!start.coversBox || !end.coversBox) && !hasImageBoxMatte(placement: end)
+        guard hideFill else { return (false, nil, nil) }
+        let toRadius = end.coversBox ? (cornerRadii(in: toBox).max() ?? 0) : 0
+        let photoRadius = fromPhotoRadius + (toRadius - fromPhotoRadius) * progress
+        let toCorners = end.coversBox ? flightCornerMask(in: toBox) : []
+        let photoCorners = toCorners.isEmpty ? fromPhotoCorners : toCorners
+        return (true, photoRadius, photoCorners.isEmpty ? nil : photoCorners)
     }
 
     /// A content-box update can move content without changing the node's frame.

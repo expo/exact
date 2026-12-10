@@ -4,6 +4,7 @@ import XCTest
 @testable import ExactKit
 @testable import ExactFlights
 @testable import ExactImages
+@testable import ExactGradients
 
 /// LLP 1013.000 D4.4 as amended (2026-10-05), on AppKit (`FlightScaleIOSTests`):
 /// a flying view that is not an image keeps its own layout and is scaled
@@ -398,14 +399,37 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertTrue(sv.zoom?.child === child)
     }
 
-    func testContainCoverImageFlightHidesPlaceholderBarsAndRoundsPhotoLayer() throws {
+    private struct MacImageFlightFixture {
+        let rootDir: URL
+        let presenter: Presenter
+        let loader: RasterLoader
+        let resolver: AssetResolver
+        let window: NSWindow
+        let savedPrefs: (Bool, Bool)?
+        func land(_ view: NodeView) {
+            view.loadGeneration += 1
+            loader.load(view, source: "photo.png", resolver: resolver)
+            let end = Date(timeIntervalSinceNow: 5)
+            while view.raster == nil && Date() < end {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+        func teardown() {
+            loader.shutdown()
+            withExtendedLifetime(resolver) {}
+            presenter.reset()
+            window.close()
+            DisplayPreferences.agent = savedPrefs
+            try? FileManager.default.removeItem(at: rootDir)
+        }
+    }
+
+    private func makeMacImageFlightFixture() throws -> MacImageFlightFixture {
         _ = NSApplication.shared
-        let preferences = DisplayPreferences.agent
+        let savedPrefs = DisplayPreferences.agent
         DisplayPreferences.agent = (false, false)
-        defer { DisplayPreferences.agent = preferences }
         let rootDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-flight-letterbox-mac-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: rootDir) }
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 300 * 4,
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(red: 0.9, green: 0.88, blue: 0.8, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
@@ -413,18 +437,24 @@ final class FlightScaleMacTests: XCTestCase {
         CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
         XCTAssertTrue(CGImageDestinationFinalize(dest))
         let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: rootDir)
-        defer { loader.shutdown(); withExtendedLifetime(resolver) {}; p.reset() }
         p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 800)
         let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = p.viewport
-        defer { window.close() }
-        func land(_ view: NodeView) {
-            view.loadGeneration += 1
-            loader.load(view, source: "photo.png", resolver: resolver)
-            let end = Date(timeIntervalSinceNow: 5)
-            while view.raster == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
-        }
+        return MacImageFlightFixture(rootDir: rootDir, presenter: p, loader: loader, resolver: resolver, window: window, savedPrefs: savedPrefs)
+    }
+
+    private static let roundedCoverStyle: [String: Any] = [
+        "object_fit": "cover",
+        "background_color": [30, 53, 69, 255],
+        "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+        "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0,
+    ]
+
+    func testContainToCoverImageFlightHidesPlaceholderAndRoundsPhotoLayer() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
         p.apply(wireBatch([
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
@@ -434,30 +464,258 @@ final class FlightScaleMacTests: XCTestCase {
             ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
         ]))
-        land(try XCTUnwrap(p.views[2]))
-        let rounded: [String: Any] = [
-            "object_fit": "cover",
-            "background_color": [30, 53, 69, 255],
-            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
-            "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0,
-        ]
+        fx.land(try XCTUnwrap(p.views[2]))
         p.apply(wireBatch([
             ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
-            ["op": "create", "id": 4, "kind": "image", "style": rounded],
+            ["op": "create", "id": 4, "kind": "image", "style": Self.roundedCoverStyle],
             ["op": "children", "id": 3, "ids": [4]],
             ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
             ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
         ]))
         let card = try XCTUnwrap(p.views[4])
-        land(card)
+        card.displayIfNeeded()
+        XCTAssertNil(card.layer?.backgroundColor, "placeholder fill stays clear on frame 0 before arriver raster lands")
+        XCTAssertNil(card.boxFill, "placeholder fill sublayer stays clear on frame 0")
+        fx.land(card)
         p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
-        XCTAssertNil(card.layer?.backgroundColor, "placeholder fill must stay clear outside the flying photo")
-        XCTAssertNil(card.boxFill, "placeholder fill sublayer must stay clear outside the flying photo")
+        card.displayIfNeeded()
+        XCTAssertNil(card.layer?.backgroundColor)
+        XCTAssertNil(card.boxFill)
+        XCTAssertEqual(card.layer?.cornerRadius ?? -1, 0, accuracy: 0.01)
         let cardImg = try XCTUnwrap(card.imageLayer)
         XCTAssertEqual(cardImg.cornerRadius, 4.0, accuracy: 0.05)
         XCTAssertTrue(cardImg.masksToBounds)
         p.landFlight(try XCTUnwrap(p.flights[4]))
         XCTAssertNotNil(card.layer?.backgroundColor ?? card.boxFill?.backgroundColor, "landing restores the card's background color")
+    }
+
+    func testCoverToContainImageFlightUnroundsPhotoLayerEdges() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": Self.roundedCoverStyle],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let viewer = try XCTUnwrap(p.views[4])
+        let openImg = try XCTUnwrap(viewer.imageLayer)
+        XCTAssertEqual(openImg.cornerRadius, 12.0, accuracy: 0.05)
+        XCTAssertTrue(openImg.masksToBounds)
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+    }
+
+    func testContainImageMattePreservedOnArriverButDoesNotExposeCoverPlaceholder() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain", "background_color": [0, 0, 0, 255]]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 100.0, "w": 300.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": ["object_fit": "contain", "background_color": [255, 255, 255, 255]]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 20.0, "y": 100.0, "w": 300.0, "h": 400.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        let matte = try XCTUnwrap(p.views[4])
+        fx.land(matte)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0]]))
+        matte.displayIfNeeded()
+        XCTAssertNotNil(matte.layer?.backgroundColor ?? matte.boxFill?.backgroundColor, "an intentional matte stays painted")
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "style": Self.roundedCoverStyle],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let card = try XCTUnwrap(p.views[5])
+        fx.land(card)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.25, "y": 0.0]]))
+        card.displayIfNeeded()
+        XCTAssertNil(card.layer?.backgroundColor)
+        XCTAssertNil(card.boxFill)
+        XCTAssertEqual(try XCTUnwrap(card.imageLayer).cornerRadius, 4.0, accuracy: 0.05)
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+    }
+
+    func testFractionalPixelGridCoverCardMatchesSnappedCoverage() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": Self.roundedCoverStyle],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 10.25, "y": 20.25, "w": 100.75, "h": 66.75],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let frac = try XCTUnwrap(p.views[4])
+        fx.land(frac)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        frac.displayIfNeeded()
+        XCTAssertNil(frac.layer?.backgroundColor)
+        XCTAssertNil(frac.boxFill)
+        XCTAssertEqual(try XCTUnwrap(frac.imageLayer).cornerRadius, 4.0, accuracy: 0.05)
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "style": ["object_fit": "cover", "background_color": [220, 40, 40, 255]]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 40.0, "y": 200.0, "w": 160.0, "h": 120.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        let cover2 = try XCTUnwrap(p.views[5])
+        fx.land(cover2)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.5, "y": 0.0]]))
+        cover2.displayIfNeeded()
+        XCTAssertNotNil(cover2.layer?.backgroundColor ?? cover2.boxFill?.backgroundColor,
+                        "fractional cover-to-cover flight preserves destination background")
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+    }
+
+    func testRoundedContainAndPartialCornerImageFlightMatchesRestingCorners() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        let topRoundedCover: [String: Any] = [
+            "object_fit": "cover",
+            "background_color": [30, 53, 69, 255],
+            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+            "border_radius_bottom_right": 0.0, "border_radius_bottom_left": 0.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image",
+             "style": ["object_fit": "contain", "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+                       "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 300.0, "h": 500.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": topRoundedCover],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.0, "y": 0.0],
+        ]))
+        let topCard = try XCTUnwrap(p.views[4])
+        fx.land(topCard)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.0, "y": 0.0]]))
+        XCTAssertEqual(try XCTUnwrap(topCard.imageLayer).cornerRadius, 0.0, accuracy: 0.01)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 1.0, "y": 0.0]]))
+        let topImg = try XCTUnwrap(topCard.imageLayer)
+        XCTAssertEqual(topImg.cornerRadius, 16.0, accuracy: 0.05)
+        XCTAssertEqual(topImg.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner],
+                       "top-only rounded destination rounds only the top corners of imageLayer")
+        XCTAssertEqual(topCard.layer?.cornerRadius ?? -1, 0.0, accuracy: 0.01)
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+    }
+
+    func testSymbolImageFlightPreservesBackgroundFill() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 300.0, "h": 500.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image",
+             "props": ["imageSource": "symbol:sf/heart.fill", "symbolName": "heart.fill"],
+             "style": ["object_fit": "cover", "background_color": [220, 40, 40, 255]]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 40.0, "y": 200.0, "w": 80.0, "h": 80.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        let sym = try XCTUnwrap(p.views[4])
+        sym.displayIfNeeded()
+        XCTAssertTrue(sym.hasSymbolLeaf)
+        XCTAssertFalse(sym.flightLook?.hideBoxFill ?? true)
+        XCTAssertNotNil(sym.layer?.backgroundColor ?? sym.boxFill?.backgroundColor)
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+    }
+
+    func testGradientPlaceholderHiddenDuringContainCoverImageFlightAndRestored() throws {
+        ExactGradients.install()
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        let gradientCard: [String: Any] = [
+            "object_fit": "cover",
+            "background_image": ["linear": 180.0, "stops": [0.0, 30.0, 53.0, 69.0, 255.0, 1.0, 12.0, 24.0, 36.0, 255.0]],
+            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+            "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "style": gradientCard],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let gradCard = try XCTUnwrap(p.views[4])
+        fx.land(gradCard)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        gradCard.displayIfNeeded()
+        XCTAssertNil(gradCard.boxGradient, "gradient placeholder sublayer stays hidden during contain-to-cover flight")
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertNotNil(gradCard.boxGradient, "landing restores the gradient placeholder sublayer")
     }
 }
 #endif

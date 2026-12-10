@@ -200,8 +200,8 @@ extension NodeView {
                      limit: style["dynamic_range_limit"]?.string, fresh: !mounted)
             let radius = look.imageRadius ?? 0
             l.cornerRadius = radius
-            l.cornerCurve = layer.cornerCurve
-            l.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
+            l.maskedCorners = look.imageCorners ?? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
             l.masksToBounds = radius > 0
             return
         }
@@ -385,11 +385,11 @@ extension NodeView {
     /// border and children — clipped to its corners. A view that paints through
     /// `draw(_:)` paints the gradient there instead, in the same place —
     /// unless it is `background-attachment: fixed` (`gradientLayered`).
-    func applyGradientLayer() {
+    package func applyGradientLayer() {
         if style["background_image"] == nil, boxGradient == nil, boxPattern == nil { return }
         applyGradientPattern()
         let fixed = gradientLayered
-        guard !cssVisibilityHidden, !drawsPaint || fixed, surface == nil, let gradient = GradientLink.gradient(style["background_image"], tint: gradientTint), !gradient.needsDrawing else {
+        guard !cssVisibilityHidden, flightLook?.hideBoxFill != true, !drawsPaint || fixed, surface == nil, let gradient = GradientLink.gradient(style["background_image"], tint: gradientTint), !gradient.needsDrawing else {
             boxGradient?.removeFromSuperlayer(); boxGradient = nil
             presenter?.noteFixedGradient(self, fixed: false)
             return
@@ -427,7 +427,7 @@ extension NodeView {
     /// instead.
     func applyGradientPattern() {
         let layers = GradientLink.layers(style["background_image"], tint: gradientTint)
-        guard !cssVisibilityHidden, !drawsPaint, surface == nil, gradientPatterned(layers) else {
+        guard !cssVisibilityHidden, flightLook?.hideBoxFill != true, !drawsPaint, surface == nil, gradientPatterned(layers) else {
             boxPattern?.removeFromSuperlayer(); boxPattern = nil
             return
         }
@@ -584,7 +584,7 @@ extension NodeView {
             cornerSizesCached = nil
             r0 = 0; r1 = 0; r2 = 0; r3 = 0; radius = 0; oneRadius = true
         }
-        let gradient = style["background_image"] != nil
+        let gradient = flightLook?.hideBoxFill != true && style["background_image"] != nil
         // A `corner-shape` the layer cannot say draws (LLP 1077 D1); Apple's
         // continuous curve over one radius is the layer's `cornerCurve`.
         let shape = style["corner_shape"] != nil ? CornerShape(style["corner_shape"]) : nil
