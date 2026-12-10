@@ -47,12 +47,20 @@ let transitionId = 0;
 let latestReady = Promise.resolve();
 
 function stopActive() {
+  transitionId++;
   const t = running, cleanup = stopRunning;
   running = null;
   stopRunning = null;
   runningRoutes = [];
   try { t?.skipTransition(); } catch {}
   try { cleanup?.(); } catch (err) { console.error(err); }
+  if (style && !running) style.textContent = '';
+}
+
+/** Cancel any running route transition whose destination is no longer top (e.g. a browser-animated traversal). */
+export function cut() {
+  const root = document.getElementById('exact-root');
+  if (running && runningRoutes.length && root && runningRoutes.some(r => !stillTop(root, r))) stopActive();
 }
 
 const reducedMotionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -224,19 +232,33 @@ const selectorOf = (el, tabAttrs) => ({
   key: attrOf(el, 'navigationKey', tabAttrs),
   visit: attrOf(el, 'data-exact-visit', tabAttrs),
 });
-/** Match a navigation container's selector against a route element, matching `routes.js` `selectIn`:
- * router-backed selectors match equal visits or fall back to static unvisited routes (`visit == null`). */
-const matchesRoute = (navSel, routeSel) => navSel.key != null && navSel.key === routeSel.key
-  && (navSel.visit == null || routeSel.visit == null || navSel.visit === routeSel.visit);
-const exactSelector = (a, b) => a.key != null && a.key === b.key && a.visit === b.visit;
+/** Resolve which route in `list` `sel` selects, matching `routes.js` `selectIn`:
+ * router-backed selectors prefer an exact `(navigationKey, data-exact-visit)` match before
+ * falling back to an unvisited static route (`visit == null`). */
+function selectRoute(list, sel, tabAttrs) {
+  if (sel.key == null) return null;
+  if (sel.visit != null) {
+    return list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit === sel.visit; })
+      ?? list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit == null; })
+      ?? null;
+  }
+  return list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit == null; })
+    ?? list.find(r => selectorOf(r, tabAttrs).key === sel.key)
+    ?? null;
+}
 
 /** Whether `tabAttrs` switches one of `nav`'s own navigation tabs (matching `routes.js` `tabsOf`). */
 function isNavTabSwitch(nav, tabAttrs) {
   for (const [el, attrs] of tabAttrs) {
     if (attrs.get('aria-selected') !== 'true' || el.getAttribute('aria-selected') === 'true') continue;
-    if (el.getAttribute('role') !== 'tab' || !el.getAttribute('aria-controls')) continue;
-    const owner = el.closest?.('[navigationKey]');
-    if (!owner || owner === nav) return true;
+    const controls = el.getAttribute('aria-controls');
+    if (el.getAttribute('role') !== 'tab' || !controls) continue;
+    if (!nav.contains?.(el) || el.closest?.('[navigationKey]') !== nav) continue;
+    if (typeof nav.querySelector === 'function') {
+      const panel = nav.querySelector(`[role="tabpanel"][id="${CSS.escape(controls)}"]`);
+      if (!panel || panel.closest?.('[navigationKey]') !== nav) continue;
+    }
+    return true;
   }
   return false;
 }
@@ -417,9 +439,11 @@ function singlePop(nav, was, ranges, tabAttrs) {
   const hasNavSel = !!(navMap?.has('navigationKey') || navMap?.has('data-exact-visit'));
   const topRange = findRange(ranges, top);
   const navSel = selectorOf(nav, tabAttrs);
+  const topStatic = { key: top.getAttribute('navigationKey'), visit: top.getAttribute('data-exact-visit') };
   const popped = hasNavSel
-    ? matchesRoute(navSel, selectorOf(prev, tabAttrs))
-      || (!!topRange && !topRange[3] && matchesRoute(navSel, { key: top.getAttribute('navigationKey'), visit: top.getAttribute('data-exact-visit') }))
+    ? selectRoute(was, navSel, tabAttrs) === prev
+      || (!!topRange && !topRange[3] && navSel.key != null && navSel.key === topStatic.key
+        && (navSel.visit == null || topStatic.visit == null || navSel.visit === topStatic.visit))
     : !!topRange && !topRange[3];
   return popped ? { top, prev } : null;
 }
@@ -448,20 +472,22 @@ function collectRouteOld(routes, ranges, tabAttrs, arrives, scrollIds) {
       const navMap = tabAttrs.get(nav);
       if (!navMap?.has('navigationKey') && !navMap?.has('data-exact-visit')) continue;
       const nextSel = selectorOf(nav, tabAttrs);
-      if (nextSel.key == null || matchesRoute(nextSel, selectorOf(top, tabAttrs))) continue;
-      if (was.some(r => inRanges(ranges, r)) || was.slice(0, -1).some(r => matchesRoute(nextSel, selectorOf(r, tabAttrs)))) continue;
+      if (nextSel.key == null || was.some(r => inRanges(ranges, r))) continue;
       const parent = top.parentElement;
-      if (parent?.children) {
-        let seenTop = false;
-        let fallback = null;
-        for (const child of parent.children) {
-          if (child === top) { seenTop = true; continue; }
-          if (!seenTop || !child.hasAttribute?.('navigationKey')) continue;
-          const childSel = selectorOf(child, tabAttrs);
-          if (exactSelector(nextSel, childSel)) { target = child; break; }
-          if (!fallback && matchesRoute(nextSel, childSel)) fallback = child;
-        }
-        if (!target) target = fallback;
+      const siblings = parent?.children
+        ? [...parent.children].filter(c => c.hasAttribute?.('navigationKey'))
+        : was;
+      const chosen = selectRoute(siblings, nextSel, tabAttrs);
+      if (chosen && chosen !== top) {
+        if (was.includes(chosen) || siblings.indexOf(chosen) < siblings.indexOf(top)) continue;
+        target = chosen;
+      } else if (chosen === top) {
+        const topSel = selectorOf(top, tabAttrs);
+        // If `top` matched only as a static unvisited fallback while a due range in `parent`
+        // can mount an exact visited sibling, let the push capture and pair after flush.
+        const staticFallback = nextSel.visit != null && topSel.visit == null
+          && ranges.some(([a]) => a?.parentNode === parent || parent?.contains?.(a));
+        if (!staticFallback) continue;
       }
       if (target && (isExcludedRoute(target) || part(target, 'new') === 'none')) continue;
     }
@@ -747,6 +773,7 @@ function entrance(before, root, inflight, after) {
   const undo = () => {
     if (owner.style.viewTransitionName === id) owner.style.viewTransitionName = '';
     if (!released) { released = true; try { release(); } catch (err) { console.error(err); } }
+    if (style && transitionId === myId && !running) style.textContent = '';
   };
   style ??= document.head.appendChild(document.createElement('style'));
   style.textContent = `:root{view-transition-name:none}::view-transition-new(${id}){animation:${change.css}}`;
@@ -864,6 +891,7 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
     for (const el of named) if (own.has(el.style.viewTransitionName)) el.style.viewTransitionName = '';
     for (const restore of visRestores.splice(0)) { try { restore(); } catch (err) { console.error(err); } }
     for (const release of releases.splice(0)) { try { release(); } catch (err) { console.error(err); } }
+    if (style && transitionId === myId && !running) style.textContent = '';
   };
   let t;
   d.onHandoff(() => {

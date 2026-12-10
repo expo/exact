@@ -43,10 +43,14 @@ style Cuts
 component App
   state tick = 0
   state picked = "a"
+  state extTab = "t1"
   action go(to: string)
     nav = push(nav, to)
   action pickAndGo
     picked = "b"
+    nav = push(nav, path("detail"))
+  action pickExtTabAndGo
+    extTab = "t2"
     nav = push(nav, path("detail"))
   action back
     nav = back(nav)
@@ -65,6 +69,10 @@ component App
             column role="listbox" aria-label="Items"
               button role="option" aria-selected=(picked == "b") press=pickAndGo testId="pick-and-go"
                 text "Pick and Detail"
+            row role="tablist" aria-label="In-route tabs"
+              button role="tab" aria-controls="ext-panel" aria-selected=(extTab == "t2") press=pickExtTabAndGo testId="ext-tab-and-go"
+                text "Inner Tab + Detail"
+            box id="ext-panel" role="tabpanel"
             button press=go(path("detail")) testId="go-detail"
               text "Detail"
             button press=go(path("reveal")) testId="go-reveal"
@@ -271,6 +279,13 @@ afterAll(() => {
 
 const HOOK = () => {
   window.__vt = [];
+  window.__uaBack = false;
+  addEventListener('popstate', e => {
+    if (!window.__uaBack || e.hasUAVisualTransition) return;
+    window.__uaBack = false;
+    e.stopImmediatePropagation();
+    dispatchEvent(new PopStateEvent('popstate', { state: e.state, hasUAVisualTransition: true }));
+  }, true);
   const named = () => [...document.querySelectorAll('[data-shared-element]')]
     .filter(e => e.style.viewTransitionName)
     .map(e => e.dataset.testid)
@@ -372,6 +387,19 @@ engineTest.chromium('mounted-stack push and pop pair unique sharedElements with 
     expect(optionLog.length).toBe(1);
     expect(optionLog[0].skipped).toBe(false);
     expect(optionLog[0].after).toEqual(['detail-cover', 'detail-plain']);
+
+    // Selecting a standalone `role="tab"` outside `[navigationKey]` alongside push must not suppress the flight,
+    // and completing the flight clears the injected `:root{view-transition-name:none}` rule.
+    await p.click('[data-testid="back-detail"]');
+    await waitDone(2);
+    await reset();
+    await p.click('[data-testid="ext-tab-and-go"]');
+    await waitDone(1);
+    const extTabLog = await log();
+    expect(extTabLog.length).toBe(1);
+    expect(extTabLog[0].skipped).toBe(false);
+    expect(extTabLog[0].after).toEqual(['detail-cover', 'detail-plain']);
+    expect(await p.evaluate(() => [...document.head.querySelectorAll('style')].some(s => s.textContent.includes('view-transition-name:none')))).toBe(false);
     expect(errors).toEqual([]);
   } finally {
     await close();
@@ -445,6 +473,20 @@ engineTest.chromium('hybrid route part plays alongside cross-route sharedElement
     expect(interruptLog[1].after).toEqual(['home-cover']);
     expect(interruptLog[1].groups.some(g => g.duration === 300)).toBe(true);
     expect(await p.evaluate(() => document.querySelector('[data-testid="home-cover"]').style.visibility)).toBe('');
+
+    // Browser-animated traversal (`hasUAVisualTransition: true`) mid-flight cuts the active transition.
+    await reset();
+    await p.click('[data-testid="go-detail"]');
+    await p.waitForFunction(() => window.__vt.length === 1 && window.__vt[0].ready);
+    await p.evaluate(() => {
+      window.__uaBack = true;
+      history.back();
+    });
+    await p.waitForFunction(() => !document.querySelector('[data-testid="route-detail"]'));
+    await waitDone(1);
+    const uaLog = await log();
+    expect(uaLog.length).toBe(1);
+    expect(uaLog[0].skipped).toBe(true);
 
     // Popping a route root that carries an unpaired `sharedElement` (duplicate on home) still plays its declared exit.
     await reset();

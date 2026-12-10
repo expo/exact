@@ -1076,17 +1076,20 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   };
   // a Back or Forward is mirrored to the history first, and one the browser animated cuts (router.js `traversal`)
   const deferred = Sh && ok && !Traversal?.();
-  if (deferred) Output?.hold(cmds);
-  return deferred
-    ? Sh.commit(
-        tail,
-        Queue,
-        inflight,
-        After,
-        cmds.some(c => c[0] === 'startViewTransition'),
-        cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
-      )
-    : tail();
+  if (deferred) {
+    Output?.hold(cmds);
+    return Sh.commit(
+      tail,
+      Queue,
+      inflight,
+      After,
+      cmds.some(c => c[0] === 'startViewTransition'),
+      cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
+    );
+  }
+  const result = tail();
+  if (Sh && ok) Sh.cut?.();
+  return result;
   });
 }
 /** A commit made again after a write ended or the source became ready (the runner's `commit_again`). Refused while

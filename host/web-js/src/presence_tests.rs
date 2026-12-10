@@ -453,4 +453,29 @@ fn only_a_plan_with_a_view_transition_links_shared_js() {
         let js = js(head, action, root, row);
         assert!(js.contains("useShared();"), "{action}{row}: {js}");
     }
+    // Uncurved bare `sharedElement` eagerly boot-loads `pr()` only when navigation routes exist.
+    let uncurved = |with_nav: bool| {
+        let nav = if with_nav {
+            " navigationKey=\"home\" navigationBack=\"toggle\""
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            "component App\n  state on = false\n  action toggle\n    on = not on\n  view\n    column{nav}\n      button \"Toggle\" press=toggle\n      view sharedElement=\"box\" width=50 height=50\n"
+        ))
+        .unwrap();
+        crate::emit::emit(&plan, false, false).unwrap().js
+    };
+    let no_nav = uncurved(false);
+    assert!(no_nav.contains("useShared();"), "{no_nav}");
+    assert!(
+        !no_nav.contains("pr();"),
+        "route-free bare sharedElement must not eagerly load pr(): {no_nav}"
+    );
+    let with_nav = uncurved(true);
+    assert!(with_nav.contains("useShared();"), "{with_nav}");
+    assert!(
+        with_nav.contains("pr();"),
+        "routed bare sharedElement must boot-load pr(): {with_nav}"
+    );
 }
