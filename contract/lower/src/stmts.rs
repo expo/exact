@@ -175,7 +175,8 @@ impl Lowerer<'_> {
                     "observe" | "observeAttributes" | "observeFeedback"
                 ) =>
             {
-                let flat = expr::observe_args(name, args).expect("an observe command");
+                let flat =
+                    expr::observe_args(name, args, &self.types.shapes).expect("an observe command");
                 for arg in &flat {
                     expr::compile_or_none(self, asm, Some(arg), scope, locals)?;
                 }

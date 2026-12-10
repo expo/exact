@@ -1112,7 +1112,11 @@ impl Emitter<'_> {
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.
-                let parts = match contract_lower::expr::observe_args(name, args) {
+                let parts = match contract_lower::expr::observe_args(
+                    name,
+                    args,
+                    &self.checked.types.shapes,
+                ) {
                     Some(flat) => flat
                         .iter()
                         .map(|e| self.expr(e))

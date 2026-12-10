@@ -123,6 +123,74 @@ fn feedback_goes_positionally() {
 }
 
 #[test]
+fn observe_commands_include_omitted_field_defaults_and_fully_defaulted_shapes() {
+    let source = r#"shape Attrs
+  screen: string
+  tier: string = "free"
+
+shape AllDefault
+  tier: string = "pro"
+  count: number = 1
+
+component App
+  action send
+    observeAttributes(Attrs(screen="home"))
+    observeAttributes(AllDefault())
+    observe("viewed", Attrs(screen="home"))
+    observeFeedback("checkout", "ok", 5, AllDefault())
+  view
+    text ""
+"#;
+    let mut r = boot(source);
+    r.take_commands();
+    r.act("send", vec![]).unwrap();
+    let commands = r.take_commands();
+    assert_eq!(
+        commands[0].args,
+        vec![
+            Value::str("screen"),
+            Value::str("home"),
+            Value::str("tier"),
+            Value::str("free"),
+        ]
+    );
+    assert_eq!(
+        commands[1].args,
+        vec![
+            Value::str("tier"),
+            Value::str("pro"),
+            Value::str("count"),
+            Value::Number(1.),
+        ]
+    );
+    assert_eq!(
+        commands[2].args,
+        vec![
+            Value::str("viewed"),
+            Value::str("info"),
+            Value::str("screen"),
+            Value::str("home"),
+            Value::str("tier"),
+            Value::str("free"),
+        ]
+    );
+    assert_eq!(
+        commands[3].args,
+        vec![
+            Value::str("checkout"),
+            Value::str("ok"),
+            Value::Number(5.),
+            Value::Option(None),
+            Value::Option(None),
+            Value::str("tier"),
+            Value::str("pro"),
+            Value::str("count"),
+            Value::Number(1.),
+        ]
+    );
+}
+
+#[test]
 fn observe_arguments_are_checked() {
     for statement in [
         "observe()",
