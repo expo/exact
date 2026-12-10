@@ -16,6 +16,9 @@
 //!   the keyboard focus it took or lost, each for the allocation and session
 //!   it was made for.
 //!
+//! Where no engine shows frames, each frame hears `error` instead of `load`
+//! ([`Presenter::frame_errors`]).
+//!
 //! The web view is above the window's own drawing: painted content that
 //! overlaps a frame's box is hidden behind it.
 //!
@@ -40,6 +43,10 @@ pub(crate) struct Frames {
     /// The partitioned frames refused so far, with the partition and `src`
     /// each was refused for.
     refused: BTreeMap<NodeKey, (String, String)>,
+    /// The frames that heard `error` for the `src` each shows.
+    errored: BTreeMap<NodeKey, String>,
+    /// The tree's stamp when the frames were last given the engine's absence.
+    errors_checked: Option<(u64, u64)>,
     /// The engine, where the presenter drives it itself.
     #[cfg(target_os = "linux")]
     pub(crate) driven: Option<Box<host::Driven>>,
@@ -56,6 +63,8 @@ impl Frames {
         self.absence_said = false;
         self.posts.clear();
         self.refused.clear();
+        self.errored.clear();
+        self.errors_checked = None;
     }
 }
 
@@ -133,14 +142,66 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Whether the host's web engine runs (`Ok`), or why it does not. Without
-    /// one a live frame keeps its box and draws nothing, and the journal says
-    /// why once.
+    /// one a live frame keeps its box and draws nothing, the journal says why
+    /// once, and the frame hears `error` with why ([`Self::frame_errors`]).
     pub fn web_engine(&mut self, answer: Result<(), String>) {
         self.frames.engine = match answer {
             Ok(()) => Engine::Running,
             Err(why) => Engine::Missing(why),
         };
         self.frame_absence();
+        self.frames.errors_checked = None;
+        self.frame_errors();
+    }
+
+    /// Each live frame no engine shows hears `error`, with the reason the
+    /// journal gives, where it would otherwise have heard `load`: once for
+    /// each allocation and `src`, displayed or not, as an engine loads a
+    /// frame that is not displayed. A partitioned frame this host refuses
+    /// hears its `navigateerror` instead, and a frame whose `src` the engine
+    /// already refused with `error` hears nothing more for it.
+    pub(crate) fn frame_errors(&mut self) {
+        if cfg!(target_os = "android") || self.brush.has_native_output() {
+            return;
+        }
+        let Some(why) = self.frame_absence_reason() else {
+            return;
+        };
+        let kernel = self.host.kernel();
+        let (incarnation, epoch, _) = kernel.layout_stamp();
+        if self.frames.errors_checked == Some((incarnation, epoch)) {
+            return;
+        }
+        // A handler below can commit: the tree it leaves is checked again.
+        self.frames.errors_checked = Some((incarnation, epoch));
+        let ids = if kernel.has_type(NodeType::WebView) {
+            kernel.preorder_where(&kernel.roots(), |kind, _| kind == NodeType::WebView)
+        } else {
+            Vec::new()
+        };
+        let frames: Vec<_> = (ids.into_iter())
+            .filter_map(|id| kernel.node(id).map(|n| (id, n.key, src_of(n.props))))
+            .collect();
+        (self.frames.errored).retain(|key, _| frames.iter().any(|f| f.1 == *key));
+        for (view, key, shown) in frames {
+            let kernel = self.host.kernel();
+            let same =
+                (kernel.node(view)).is_some_and(|n| n.key == key && src_of(n.props) == shown);
+            if !same
+                || self.frames.errored.get(&key) == Some(&shown)
+                || self.web_frame_refused(view)
+            {
+                continue;
+            }
+            self.frames.errored.insert(key, shown);
+            if !(self.host.runner().handlers_of(view)).contains(&EventKind::Error) {
+                continue;
+            }
+            let sent = (self.host).dispatch_now(view, Event::Media(EventKind::Error, why.clone()));
+            if let Some(error) = sent.or(self.after_commit()) {
+                self.host.log(error);
+            }
+        }
     }
 
     /// Where a host's web engine keeps its data: in the app's own data
@@ -196,7 +257,8 @@ impl<D: DataSource> Presenter<D> {
     /// Every live unpartitioned frame, in tree order, with its `src` and
     /// `sandbox` as the tree has them now, placed as the last paint placed it
     /// at `scale` device pixels to the CSS pixel. A partitioned frame is left
-    /// out and refused at the frame, which can commit.
+    /// out and refused at the frame, and with no engine each frame hears its
+    /// `error` ([`Self::frame_errors`]); either can commit.
     pub fn web_frames(&mut self, scale: f32) -> Vec<WebFrame> {
         let kernel = self.host.kernel();
         if !kernel.has_type(NodeType::WebView) {
@@ -228,6 +290,7 @@ impl<D: DataSource> Presenter<D> {
         self.frames
             .refused
             .retain(|key, _| partitioned.iter().any(|p| p.1 == *key));
+        (self.frames.errored).retain(|key, _| frames.iter().any(|f| f.key == *key));
         if self.frames.engine != Engine::Absent {
             for (view, key, name, partition, src) in partitioned {
                 // An earlier refusal's handler can commit: a frame it changed
@@ -244,6 +307,9 @@ impl<D: DataSource> Presenter<D> {
                 self.refuse_partition(view, key, name, partition, src);
             }
         }
+        // As the host follows the tree, painted or not: a window that
+        // cannot be seen paints nothing.
+        self.frame_errors();
         frames
     }
 
@@ -310,6 +376,10 @@ impl<D: DataSource> Presenter<D> {
             WebFrameHeard::Message(text) => self.reader_frame_message(view, key, session, &text),
             WebFrameHeard::Close => self.web_frame_dispatch(view, key, session, Event::Close),
             WebFrameHeard::Error(why) => {
+                if self.live_frame(view, key, session) {
+                    let src = (self.host.kernel().node(view)).map(|n| src_of(n.props));
+                    self.frames.errored.insert(key, src.unwrap_or_default());
+                }
                 let error = Event::Media(EventKind::Error, why);
                 self.web_frame_dispatch(view, key, session, error)
             }
@@ -373,6 +443,11 @@ impl<D: DataSource> Presenter<D> {
         }
         true
     }
+}
+
+/// A frame's `src`; empty when unset.
+fn src_of(props: &exact_kernel::PropList) -> String {
+    props.str(PropId::Src).unwrap_or_default().to_owned()
 }
 
 fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {

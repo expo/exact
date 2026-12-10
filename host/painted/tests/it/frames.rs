@@ -434,3 +434,112 @@ fn a_frame_an_earlier_refusal_changed_is_refused_as_it_is_now() {
     }
     assert_eq!(heard(&p), "first;second;");
 }
+
+/// Frames no engine shows, each hearing `error` with what it shows.
+const UNSHOWN: &str = r#"component App
+  state heard = ""
+  state src = "https://example.com/"
+  state open = false
+  action refused(name: string, message: string)
+    heard = heard + name + " " + message + ";"
+  action failed(e: FrameNavigation)
+    heard = heard + "tab " + e.error + ";"
+  action loaded
+    heard = heard + "load;"
+  action move
+    src = "https://example.org/"
+  action show
+    open = true
+  view
+    column
+      button "Move" press=move testId="move" height=30
+      button "Show" press=show testId="show" height=30
+      iframe src=src load=loaded error=refused("guest") width=300 height=100 testId="guest"
+      iframe src="https://example.net/" error=refused("hidden") display="none" width=300 height=100
+      iframe src="https://example.com/" partition="persist:a" error=refused("tab") navigateerror=failed width=300 height=100
+      if open
+        iframe src="https://example.com/" error=refused("late") width=300 height=100
+      text heard testId="heard"
+"#;
+
+/// Where the host's engine does not run, each live frame hears `error`
+/// with the journal's reason in place of `load`: once for each allocation
+/// and `src`, displayed or not, and again only for a new `src`, a new mount
+/// or a replaced runner. A partitioned frame hears its `navigateerror`
+/// instead, and nothing is said before the host answers.
+#[test]
+fn a_frame_no_engine_shows_hears_error_once_for_each_source() {
+    const WHY: &str = "WebView2 is not installed";
+    let mut p = hosted_with(UNSHOWN);
+    p.frame();
+    assert!(!heard(&p).contains(WHY), "{}", heard(&p));
+    p.web_frames(1.);
+    p.web_engine(Err(WHY.into()));
+    for _ in 0..3 {
+        p.frame();
+        p.web_frames(1.);
+    }
+    let mut want = format!("tab NotSupportedError;guest {WHY};hidden {WHY};");
+    assert_eq!(heard(&p), want);
+
+    // With no paint between, as in a window that cannot be seen: the host
+    // follows the tree.
+    for test_id in ["move", "show"] {
+        let (id, _) = node(&p, test_id);
+        p.tap(id).unwrap();
+        p.run_commands(|| ());
+        p.web_frames(1.);
+    }
+    want += &format!("guest {WHY};late {WHY};");
+    assert_eq!(heard(&p), want);
+    p.frame();
+    assert_eq!(heard(&p), want);
+
+    // The reload keeps the state and makes the frames anew.
+    p.reload(&contract::compile(UNSHOWN).unwrap().encode(), ())
+        .unwrap();
+    p.frame();
+    p.frame();
+    want += &format!("guest {WHY};hidden {WHY};late {WHY};");
+    assert_eq!(heard(&p), want);
+}
+
+/// A host that shows no frame says so to each one after a paint; a `src`
+/// the engine refused before it stopped is not refused again; and frames an
+/// engine shows hear nothing of this.
+#[test]
+fn error_says_why_a_frame_shows_nothing_on_any_host() {
+    let plan = contract::compile(UNSHOWN).unwrap();
+    let (mut p, _) = Presenter::boot_with(
+        &plan.encode(),
+        (),
+        (400., 600.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    p.frame();
+    p.frame();
+    let why = "this host has no web engine";
+    let want = format!("guest {why};hidden {why};tab {why};");
+    assert_eq!(heard(&p), want);
+
+    use exact_painted::presenter::WebFrameHeard::Error;
+    let mut p = hosted_with(UNSHOWN);
+    p.web_engine(Ok(()));
+    let frame = p.web_frames(1.).remove(0);
+    let refused = Error("https://example.com/ is not served".into());
+    assert!(p.web_frame_heard(frame.view, frame.key, frame.session, refused));
+    p.frame();
+    p.web_engine(Err("its web process ended".into()));
+    p.frame();
+    let want = "tab NotSupportedError;guest https://example.com/ is not served;hidden its web process ended;";
+    assert_eq!(heard(&p), want);
+
+    let mut p = hosted_with(UNSHOWN);
+    p.web_engine(Ok(()));
+    p.web_frames(1.);
+    p.frame();
+    assert_eq!(heard(&p), "tab NotSupportedError;");
+}
