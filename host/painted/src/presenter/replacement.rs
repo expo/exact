@@ -298,12 +298,14 @@ impl<D: DataSource> Presenter<D> {
             }
             1 => {
                 self.reader.lifting_touch = true;
+                self.reader.lifting_crossing = crossing;
                 self.reader.height_scroll_release = None;
                 if crossing.is_some_and(|word| word != 0) {
                     self.disarm_plain_press();
                 }
                 let result = self.pointer_up_at(x, y, now, at);
                 self.reader.lifting_touch = false;
+                self.reader.lifting_crossing = None;
                 result.map(|_| ())
             }
             2 => self.reader_move(x, y, now, at, crossing),

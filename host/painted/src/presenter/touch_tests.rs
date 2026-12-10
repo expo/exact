@@ -1140,3 +1140,51 @@ fn multi_touch_tracks_siblings_same_node_independent_lifts_and_scroll_cancel() {
     p.pointer_cancel(3.).unwrap();
     assert_eq!(log(&p), " a-d:touch2 a-d:touch3 a-c:touch3 a-c:touch2|0");
 }
+
+#[test]
+fn reader_fast_flick_crossing_on_lift_fires_pan_and_panrelease_without_press() {
+    let source = r#"
+component App
+  state moved = 0
+  state released = 0
+  state vx = 0
+  state presses = 0
+  action onPan(dx: number, dy: number)
+    moved = moved + dx
+  action onRelease(velX: number, velY: number)
+    released = released + 1
+    vx = velX
+  action onPress
+    presses = presses + 1
+  view
+    column width=300 height=300 pan=onPan panrelease=onRelease touch-action="pan-y"
+      button testId="btn" width=200 height=200 press=onPress
+        text "Tap"
+"#;
+    let mut p = boot(source);
+    p.set_pointer_kind(PointerKind::Touch);
+    // Fast horizontal flick: down at (40, 100), lift at (120, 102) 25 ms later with reader crossing (+x = 1).
+    p.reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
+        .unwrap();
+    p.reader_touch_with_crossing(1, (120., 102.), "touch", (125., 125.), Some(1))
+        .unwrap();
+    let num = |p: &Presenter<()>, slot: &str| match p.host().runner().slot(slot) {
+        Some(exact_plan::Value::Number(n)) => *n,
+        other => panic!("expected number in {slot}, got {other:?}"),
+    };
+    assert!(num(&p, "moved") > 0., "expected pan dx on lift crossing");
+    assert_eq!(num(&p, "released"), 1., "expected panrelease on fast flick");
+    assert!(num(&p, "vx") > 500., "expected positive flick velocity, got {}", num(&p, "vx"));
+    assert_eq!(num(&p, "presses"), 0., "fast flick must not also activate press");
+
+    // A tap with crossing=0 still activates press and never starts pan.
+    let mut p2 = boot(source);
+    p2.set_pointer_kind(PointerKind::Touch);
+    p2.reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
+        .unwrap();
+    p2.reader_touch_with_crossing(1, (42., 100.), "touch", (120., 120.), Some(0))
+        .unwrap();
+    assert_eq!(num(&p2, "moved"), 0.);
+    assert_eq!(num(&p2, "released"), 0.);
+    assert_eq!(num(&p2, "presses"), 1.);
+}

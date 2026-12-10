@@ -1318,7 +1318,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.handler_tap_moved((x, y), event_ms);
         let slop = if self.reader.lifting_touch && self.contact_is_direct() {
-            Slop::Reader(None)
+            self.reader
+                .lifting_crossing
+                .map_or(Slop::Reader(None), Slop::from_reader)
         } else {
             Slop::Local
         };
