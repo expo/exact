@@ -25,6 +25,7 @@ extension Presenter {
             followLink?.invalidate(); followLink = nil
             scrollRestFollow?.cancel(); scrollRestFollow = nil
             followWake.cancel()
+            restScheduler.cancel()
             pointerHeld = nil; pointerPath = []; pointerSource = nil; pointerDrag = nil
             mouseChain.clearPointerDown()
             trackedPointerEvent = nil; trackedCanvas = nil
@@ -130,7 +131,9 @@ extension Presenter {
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)
-        for id in ids { views[id]?.fitScroll() }
+        ScrollEnd.whileClamping {
+            for id in ids { views[id]?.fitScroll() }
+        }
     }
 }
 #endif

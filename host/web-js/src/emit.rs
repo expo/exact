@@ -712,7 +712,7 @@ pub fn emit_with_answers(
             .collect(),
     ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};export const offersTools={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
@@ -720,7 +720,8 @@ pub fn emit_with_answers(
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
         serde_json::to_string(&persisted).unwrap(),
-        em.uses.commit_trap
+        em.uses.commit_trap,
+        exact_runner::activation::offers_tools(plan)
     );
     let action_names = em.action_names();
     let baked_reader = resources::baked_has_reader(plan, em.baked);
@@ -1180,8 +1181,16 @@ impl Em<'_> {
                 let _ = write!(self.out, "$portal({e},{f},{site});");
                 continue;
             }
-            // tvOS's focus guide has no DOM property, whether literal or bound.
-            if b.kind == BindingKind::Prop && b.id == PropId::FocusGuide as u16 {
+            // tvOS's focus guide and a panel link's URL have no DOM property,
+            // whether literal or bound (`PanelHref` only supplies the static
+            // default `tabindex="0"` when unauthored, and its panel command
+            // owns activation).
+            if b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::FocusGuide | PropId::PanelHref)
+                )
+            {
                 continue;
             }
             // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props, a tip (LLP 1035.006.000 D4)

@@ -164,6 +164,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The bar items last made, by node: one whose kind is unchanged is
     /// updated in place, so UIKit's glass animates the change (`barItemMade`).
     var barItemsMade: [UInt32: (item: HeaderShape.Item, bar: UIBarButtonItem, press: BarPress, menuFrom: UInt64?)] = [:]
+    /// Last `tintAdjustmentMode == .dimmed` state each bar item image was baked for (`BarFaceIOS.swift`).
+    var barItemDimmed: [UInt32: Bool] = [:]
     /// Kept bar item IDs currently mid-write so an aborted projection never trusts stale cache on retry.
     var dirtyBarItems: Set<UInt32> = []
     /// Whether the bar has been projected: the items of a later projection animate where it shows.
@@ -458,6 +460,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     }
 
     // Its route is laid out in this view's bounds (LLP 1123 D2).
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if let nav = parent as? UINavigationController {
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !NodeView.probingScroll else { return }
@@ -685,10 +694,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         host?.presenter.elementScrolls.userScrolled(scrollView)
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
-    #if DEBUG
-    /// Leaves UIKit's rest as UIKit proposed it, and checks the page has no range on an axis it does not scroll
+    #if os(iOS) || DEBUG
+    /// Leaves UIKit's rest as UIKit proposed it unless a pinch just lifted from the page, as the session's viewport does
+    /// (`ScrollPump`), and checks the page has no range on an axis it does not scroll
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        #if os(iOS)
+        host?.presenter.scrollPump.scrollViewWillEndDragging(scrollView, withVelocity: velocity, targetContentOffset: targetContentOffset)
+        #endif
+        #if DEBUG
         if let scroll = contentViewport, scrollView === scroll { scroll.assertKernelRangeOnHiddenAxes() }
+        #endif
     }
     #endif
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -781,7 +796,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.willMove(toParent: parent)
         guard let parent else { return }
         held = true
-        if let nav = parent as? UINavigationController { lastStack = nav }
+        if let nav = parent as? UINavigationController {
+            lastStack = nav
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
         host?.moved(into: parent)
         host?.moved(root: self)
     }

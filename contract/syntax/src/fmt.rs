@@ -39,6 +39,7 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
             id: "fmt-token-change",
             message: "formatting would change a source token; source was not written".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         });
     }
     // Nor may a break change what a line means: a moved line that does not
@@ -50,6 +51,7 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
             id: "fmt-tree-change",
             message: "formatting would change the parsed program; source was not written".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         });
     }
     Ok(out)
@@ -397,6 +399,20 @@ impl<'a> Layout<'a> {
                 }
                 if matches!(step, crate::Step::Size { .. } | crate::Step::Resize { .. })
                     && matches!(t.kind, TokenKind::Number(_))
+                {
+                    self.attached.insert(next.span);
+                }
+                // Bracketed keys in `state.<record>["..."]` keep `[` against the prior segment.
+                if matches!(
+                    step,
+                    crate::Step::ExpectState { .. } | crate::Step::Clock { .. }
+                ) && t.span.line == next.span.line
+                    && t.span.end_col == next.span.col
+                    && matches!(
+                        t.kind,
+                        TokenKind::Ident(_) | TokenKind::Number(_) | TokenKind::Punct("]")
+                    )
+                    && next.kind == TokenKind::Punct("[")
                 {
                     self.attached.insert(next.span);
                 }

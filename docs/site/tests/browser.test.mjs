@@ -17,6 +17,8 @@ import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 import { registerDocsRouteTests } from './docs-routes.mjs';
+import { registerVersioningTests } from './versioning.mjs';
+import { registerWebMcpTests } from './webmcp.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -64,6 +66,7 @@ test('a table-of-contents link scrolls the article to its heading', () => withPa
 }));
 
 registerFragmentLinkTests({ visit, withPage });
+registerVersioningTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();
@@ -688,11 +691,13 @@ test('the home page copies the instruction to read the repository guide, and the
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
 
   const setup = page.getByTestId('setup');
+  const setupPrompt = readSetupPrompt();
   expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt').textContent()).toBe(setupPrompt.split('\n\n').slice(0, 3).join('\n\n'));
   expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
   await setup.getByTestId('copy').click();
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
-  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+  expect(await page.evaluate(() => window.copiedText)).toBe(setupPrompt);
 }));
 
 registerAgentPillTests({ visit, withPage });
@@ -1464,16 +1469,7 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
-  const seen = await withProduction(page);
-  const call = await visitWithTools(page, '/docs/start', visitProduction);
-  await call('get_page_markdown', { path: '', section: '' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 1);
-  await call('navigate_page', { path: '/no-such-page' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 2);
-  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/docs/start' });
-  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
-}));
+registerWebMcpTests({ withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [

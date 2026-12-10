@@ -41,40 +41,42 @@ package struct ScrollInsetsIOS: Equatable {
     /// run once the writes end (`SafeAreaSteps`). Out of a window, or out of `owner`, the band is
     /// unavailable (D9) and nothing is written; `ScrollView` writes it again when it enters one.
     ///
-    /// `title` is the depth of a large title's inline bar, projected into the scroller's final frame, for the scroller a
-    /// navigation bar collapses its large title with, which its top indicator takes for the title's part (D14). A
+    /// `title` measures the inline bar for a scroller UIKit collapses a large title with, when Exact sets its indicators. A
     /// scroll view the writer has written keeps its inputs, so a padding mask's change writes it again
     /// (`ScrollView.paddingInset`). It writes them again in the owner view `ownerNow` then answers, where one is
     /// given, since a scroller's owner can change with its terms kept, as an arranged pane's does when it moves
     /// between its route's view and its holder; else in `owner`.
     @discardableResult
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil,
+                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, lentBaseline: Baseline? = nil,
+                              title: (() -> CGFloat?)? = nil,
                               ownerNow: (() -> UIView?)? = nil, fromLayout: Bool = false) -> Bool {
         guard let window = scroll.window, scroll.isDescendant(of: owner) else { return false }
+        let view = scroll as? ScrollView
         let apply: (Bool) -> Bool = { [weak scroll, weak owner] fromLayout in
             guard let scroll, let owner = ownerNow.map({ $0() }) ?? owner else { return false }
-            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title,
+            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, lentBaseline: lentBaseline, title: title,
                          ownerNow: ownerNow, fromLayout: fromLayout)
         }
         (scroll as? any SafeIndicators)?.rewrite = { _ = apply(true) }
         (scroll as? any SafeIndicators)?.clearPendingRewrite()
-        (scroll as? ScrollView)?.rewriteApplied = { apply(false) }
+        view?.rewriteApplied = { apply(false) }
         // Workaround (`SmoothScrollRetargetIOS.swift`): mark layout-pass rewrites so shifts defer to the next run-loop turn.
         SmoothScrollRetarget.withLayoutRewrite(fromLayout) {
         SafeAreaSteps.stepping {
             writing += 1; defer { writing -= 1 }
-            let collectionNode = (scroll as? ScrollView)?.scrollingNode
+            // The list whose port a write moves: one whose own scroll view this is
+            let collectionNode = view.flatMap { $0.ownNode($0.scrollingNode) }
             let scrollNode = collectionNode ?? (scroll as? any GroupedScroller)?.scrollingNode
             var mark = collectionNode.flatMap { $0.presenter?.collections.portMark($0.id) }
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
             let before = scroll.adjustedContentInset, free = scroll.activeScrollAxes(under: before)
-            let reversedX = ((scroll as? ScrollView)?.contentShift.x ?? 0) > 0 && scroll.bounds.width > 0 && scroll.contentSize.width > 0
+            let reversedX = (view?.contentShift.x ?? 0) > 0 && scroll.bounds.width > 0 && scroll.contentSize.width > 0
             let top = beforeOffset.y + before.top
             let left = reversedX ? beforeOffset.x - max(-before.left, scroll.contentSize.width + before.right - scroll.bounds.width) : beforeOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
-            let atEnd = (scroll as? ScrollView).flatMap { !free.y && $0.restsAtEnd ? $0 : nil }
+            let atEnd = view.flatMap { !free.y && $0.restsAtEnd ? $0 : nil }
             // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets and
             // both policies
             if let own = scroll as? any SafeIndicators, !own.writtenWhole {
@@ -83,7 +85,6 @@ package struct ScrollInsetsIOS: Equatable {
             }
             let behaviorChanged = scroll.contentInsetAdjustmentBehavior != rows.adjustment
             if behaviorChanged { scroll.contentInsetAdjustmentBehavior = rows.adjustment }
-            if scroll.automaticallyAdjustsScrollIndicatorInsets { scroll.automaticallyAdjustsScrollIndicatorInsets = false }
             let adjusted = scroll.adjustedContentInset, inset = scroll.contentInset
             #if os(iOS)
             let hasRefresh = scroll.refreshControl != nil
@@ -115,14 +116,14 @@ package struct ScrollInsetsIOS: Equatable {
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
             // The device's own band is the window's safe area over the scroller; the indicators keep inside a padding edge
             // that masks the scroll view (`ScrollView.clip(toPaddingEdge:inset:)`)
-            let mask = (scroll as? ScrollView).map { edges($0.paddingInset) } ?? [0, 0, 0, 0]
+            let mask = view.map { edges($0.paddingInset) } ?? [0, 0, 0, 0]
             let half = 0.5 / max(scroll.traitCollection.displayScale, 1)
             // A paired search's owner gives its ordinary band (LLP 1123, "Paired search"); where UIKit's band holds more,
             // the keys or the search field, the writer takes D14's signed branch, so what UIKit supplies counts once
             let raw = band(of: scroll, in: owner)
             let given = owner.ordinaryBand.map { band(of: scroll, in: owner, insets: $0) } ?? raw
             // Tell a native band consumer the resolved side clearance it may take, then read what its layout clears
-            if let view = scroll as? ScrollView {
+            if let view {
                 let eligible = lent == nil && view.acceptsCrossAxisX(terms: terms)
                 let containers = eligible ? terms.container(band: given) : [0, 0, 0, 0]
                 view.setCrossAxis(eligible, left: containers[3], right: containers[1], batched: false)
@@ -134,22 +135,34 @@ package struct ScrollInsetsIOS: Equatable {
             let consumed = lent ?? scroll.layoutConsumedBand ?? [0, 0, 0, 0]
             var held = held
             if refreshContent > 0 { held[0] += refreshContent }
-            if let view = scroll as? ScrollView, view is Viewport || view.scrollingNode == nil, view.implicitRevealRoom != 0 {
+            if let view, view is Viewport || view.scrollingNode == nil, view.implicitRevealRoom != 0 {
                 held[2] += view.implicitRevealRoom
             }
+            let writesIndicators = needsIndicatorInsets(terms: terms, rows: rows, mask: mask, half: half)
+            let device = writesIndicators ? band(of: scroll, in: window) : [0, 0, 0, 0]
+            let indicatorBand = writesIndicators ? visibleIndicatorBand(given, device: device, owner: owner, window: window, half: half) : nil
             let next = insets(terms: terms, rows: rows, held: held, band: given, platform: platform, consumed: consumed,
-                              device: band(of: scroll, in: window), title: title, mask: mask,
+                              device: device, title: writesIndicators ? title?() : nil, mask: mask, writesIndicators: writesIndicators,
+                              indicatorBand: indicatorBand,
                               signed: (0..<4).map { given[$0] < raw[$0] - half })
             let insetChanged = !near(inset, next.content, half)
             if insetChanged { scroll.contentInset = next.content }
-            if !near(scroll.verticalScrollIndicatorInsets, next.verticalIndicator, half) {
-                scroll.verticalScrollIndicatorInsets = next.verticalIndicator
+            let automatic = !writesIndicators && (lentBaseline?.indicatorsAdjust ?? true)
+            let vertical = writesIndicators ? next.verticalIndicator : lentBaseline?.verticalIndicator ?? .zero
+            let horizontal = writesIndicators ? next.horizontalIndicator : lentBaseline?.horizontalIndicator ?? .zero
+            if !automatic && scroll.automaticallyAdjustsScrollIndicatorInsets {
+                scroll.automaticallyAdjustsScrollIndicatorInsets = false
             }
-            if !near(scroll.horizontalScrollIndicatorInsets, next.horizontalIndicator, half) {
-                scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
+            let matches = { (current: UIEdgeInsets, expected: UIEdgeInsets) in
+                writesIndicators ? near(current, expected, half) : current == expected
+            }
+            if !matches(scroll.verticalScrollIndicatorInsets, vertical) { scroll.verticalScrollIndicatorInsets = vertical }
+            if !matches(scroll.horizontalScrollIndicatorInsets, horizontal) { scroll.horizontalScrollIndicatorInsets = horizontal }
+            if automatic && !scroll.automaticallyAdjustsScrollIndicatorInsets {
+                scroll.automaticallyAdjustsScrollIndicatorInsets = true
             }
             // Refit the content against the newly written insets before clamping the kept offset.
-            if let view = scroll as? ScrollView, let node = collectionNode { view.refitContentSize(for: node) }
+            if let view, let node = collectionNode { view.refitContentSize(for: node) }
             // The kept position lands clamped to the range the insets give, as CSS keeps a scroll position in its range,
             // on each axis a scroll under way does not hold; a refresh or a scroll to the top holds the vertical one
             // until the insets move
@@ -168,7 +181,7 @@ package struct ScrollInsetsIOS: Equatable {
                 }
                 if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             }
-            (scroll as? ScrollView)?.kept(under: scroll.adjustedContentInset)
+            view?.kept(under: scroll.adjustedContentInset)
             if let own = scroll as? any SafeIndicators, own.writtenWhole {
                 var saved = Baseline(of: scroll)
                 if refreshContent > 0 { saved.content.top -= refreshContent }
@@ -178,7 +191,41 @@ package struct ScrollInsetsIOS: Equatable {
             SmoothScrollRetarget.rewriteSettled(on: scroll)
         }
         }
+        // Measure again each time UIKit places the owner anew in a transition its controller is in: as the animation
+        // begins (at once if it has), as a finger lets the transition go, and as it ends. Exact's content and custom
+        // indicator insets use bands projected into the moving scroll view. A later write in the same transition queues
+        // nothing more, since each rewrite runs `rewrite`, which holds the last write's inputs.
+        if let own = scroll as? any SafeIndicators, let transition = ViewPresentation.controller(for: owner, layout: true)?.transitionCoordinator,
+           remeasured.object(forKey: scroll) !== transition as AnyObject {
+            remeasured.setObject(transition as AnyObject, forKey: scroll)
+            let remeasure: (any UIViewControllerTransitionCoordinatorContext) -> Void = { [weak own] _ in own?.scheduleRewrite() }
+            transition.animate(alongsideTransition: remeasure, completion: remeasure)
+            transition.notifyWhenInteractionChanges(remeasure)
+        }
         return true
+    }
+
+    /// Choose from Exact's inputs so an intermediate frame during a native transition cannot change who owns the tracks.
+    private static func needsIndicatorInsets(terms: Terms, rows: Rows, mask: [CGFloat], half: CGFloat) -> Bool {
+        if !rows.indicatorsFollow || rows.verticalIndicator.contains(where: { $0 != 0 })
+            || rows.horizontalIndicator.contains(where: { $0 != 0 }) || mask.contains(where: { $0 > 0 })
+            || terms.keyboard.contains(where: { $0 > 0 }) { return true }
+        return (0..<4).contains { e in
+            terms.container[e] && ((terms.bandExtra[e] ?? 0) > half || (terms.reserved[e] ?? 0) > half
+                                  || (terms.carried[e] ?? 0) > half)
+        }
+    }
+
+    private static func visibleIndicatorBand(_ band: [CGFloat], device: [CGFloat], owner: UIView,
+                                             window: UIWindow, half: CGFloat) -> [CGFloat]? {
+        let frame = owner.convert(owner.bounds, to: window)
+        // On a Duo fold UIKit can report the old owner's 172-point side band before resizing the owner to the cover
+        // screen. Use the current display's band for that overhanging side until the owner fits the window.
+        guard frame.width > window.bounds.width + half else { return nil }
+        var visible = band
+        if frame.maxX > window.bounds.maxX + half { visible[1] = min(band[1], device[1]) }
+        if frame.minX < window.bounds.minX - half { visible[3] = min(band[3], device[3]) }
+        return visible
     }
 
     /// Gives a scroll view the writer holds back as its first write found it, once the kernel withdraws its terms (LLP
@@ -198,7 +245,7 @@ package struct ScrollInsetsIOS: Equatable {
         }
         SafeAreaSteps.stepping {
             writing += 1; defer { writing -= 1 }
-            let collectionNode = (scroll as? ScrollView)?.scrollingNode
+            let collectionNode = (scroll as? ScrollView).flatMap { $0.ownNode($0.scrollingNode) }
             var mark = collectionNode.flatMap { $0.presenter?.collections.portMark($0.id) }
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
@@ -261,29 +308,34 @@ package struct ScrollInsetsIOS: Equatable {
     /// UIKit's adjustment holds what the policy excludes, which take the signed branch.
     package static func insets(terms: Terms, rows: Rows, held: [CGFloat] = [0, 0, 0, 0], band: [CGFloat],
                                platform: [CGFloat], consumed: [CGFloat] = [0, 0, 0, 0], device: [CGFloat] = [0, 0, 0, 0],
-                               title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0],
+                               title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0], writesIndicators: Bool = true,
+                               indicatorBand: [CGFloat]? = nil,
                                signed: [Bool] = [false, false, false, false]) -> ScrollInsetsIOS {
-        var content = [CGFloat](repeating: 0, count: 4), occupied = content
+        var content = [CGFloat](repeating: 0, count: 4)
         let containers = terms.container(band: band)
         for e in 0..<4 {
             let reaches = terms.bandReaches[e]
-            occupied[e] = max(containers[e], terms.keyboard[e], 0)
+            let occupied = max(containers[e], terms.keyboard[e], 0)
             // What the layout clears of an observed region is not the writer's, and UIKit's adjustment over it is
             // cancelled, unclamped; an inset cannot undo what it clears of an ignored one, which it is to clear none of,
             // nor what it clears past a shallower reservation, which it is to clear no more than
-            let past = occupied[e] - (terms.container[e] ? min(occupied[e], consumed[e]) : 0) - platform[e]
+            let past = occupied - (terms.container[e] ? min(occupied, consumed[e]) : 0) - platform[e]
             let clamped = terms.container[e] && terms.reserved[e] == nil && terms.carried[e] == nil && reaches && consumed[e] == 0 && !signed[e]
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
+        }
+        if !writesIndicators {
+            return ScrollInsetsIOS(content: edgeInsets(content), verticalIndicator: .zero, horizontalIndicator: .zero)
         }
         // D14's indicators, written whole with UIKit's adjustment off. A large title's part of the top edge is its inline
         // bar's depth where Exact reserves nothing there or stacks additively onto the live band (`bandExtra`), every
         // other obstruction keeping its whole depth
-        var covered = occupied
+        let indicatorContainers = indicatorBand.map { terms.container(band: $0) } ?? containers
+        var covered = (0..<4).map { max(indicatorContainers[$0], terms.keyboard[$0], 0) }
         if let title {
             if let extra = terms.bandExtra[0], terms.container[0] {
-                covered[0] = max(min(band[0], title) + extra, terms.keyboard[0], 0)
+                covered[0] = max(min((indicatorBand ?? band)[0], title) + extra, terms.keyboard[0], 0)
             } else if terms.reserved[0] == nil {
-                covered[0] = max(min(containers[0], title), terms.keyboard[0], 0)
+                covered[0] = max(min(indicatorContainers[0], title), terms.keyboard[0], 0)
             }
         }
         let indicator = { (authored: [CGFloat]) in
@@ -340,6 +392,8 @@ package struct ScrollInsetsIOS: Equatable {
 
     /// How many writes are under way, which the claim's report leaves out (`claimed`).
     nonisolated(unsafe) static var writing = 0
+    /// The transition in which `write` has queued each scroll view's rewrites, both held weakly.
+    nonisolated(unsafe) private static let remeasured = NSMapTable<UIScrollView, AnyObject>.weakToWeakObjects()
     #if EXACT_INSPECT
     /// The writes to a property D14's writer holds that another setter made (`UIScrollView.writerHolds`), each its
     /// property's name, which a development build keeps for tests and logs to the session's log.
@@ -402,14 +456,16 @@ package struct ScrollInsetsIOS: Equatable {
             return false
         }
         guard let window = scroll.window, scroll.isDescendant(of: owner) else { return false }
-        let safe = band(of: scroll, in: owner)
-        let device = band(of: scroll, in: window)
         var rows = Rows()
         rows.adjustment = .never
-        for e in [0, 1, 3] where safe[e] > device[e] + within {
-            let extra = safe[e] - device[e]
-            rows.verticalIndicator[e] = extra
-            rows.horizontalIndicator[e] = extra
+        if clamped > 0 {
+            let safe = band(of: scroll, in: owner)
+            let device = band(of: scroll, in: window)
+            for e in [0, 1, 3] where safe[e] > device[e] + within {
+                let extra = safe[e] - device[e]
+                rows.verticalIndicator[e] = extra
+                rows.horizontalIndicator[e] = extra
+            }
         }
         let terms = Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
                           keyboard: [0, 0, clamped, 0], bandReaches: [false, false, false, false],
@@ -662,7 +718,7 @@ extension NodeView {
 
     @discardableResult
     private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
-        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        if presenter?.scrollFitOwed.remove(id) != nil { ScrollEnd.whileClamping { fitScroll() } }
         if let view = sv as? ScrollView, presenter?.collections.owns(id) == true { view.refitContentSize(for: self) }
         func notifyGroupedIfNeeded() {
             guard groupedOwner else { return }
@@ -692,7 +748,7 @@ extension NodeView {
         }
         let wrote = ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
                                           held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
-                                          title: inlineTitleDepth, ownerNow: { [weak self] in self?.termsOwner })
+                                          title: { [weak self] in self?.inlineTitleDepth }, ownerNow: { [weak self] in self?.termsOwner })
         if wrote { presenter?.navigation.syncScrollOrigin(for: self) }
         notifyGroupedIfNeeded()
         return wrote

@@ -58,6 +58,12 @@ public final class Agent {
     }
 
     #if os(iOS) || os(tvOS)
+    /// Sessions that have already run the first-request hinge wait so hingeless devices do not re-wait.
+    nonisolated(unsafe) private static let hingeWaited = NSHashTable<AnyObject>.weakObjects()
+    #if DEBUG
+    nonisolated(unsafe) package static var testHingeWaitOverride: (available: Bool, timeout: TimeInterval)?
+    nonisolated(unsafe) package static var testHingeWaitPasses = 0
+    #endif
     // An agent-issued edit awaits its actual editor's native caret reveal.
     weak var pendingTextReveal: TextArea?
     /// The held contact on a `pan` node, recognized (LLP 1057 §10.6).
@@ -600,9 +606,14 @@ public final class Agent {
     /// waits for) names the remedy, as the web carrier's refusal does: the
     /// agent's clock does not wait for the platform's own timing (LLP
     /// 1086.000.000 D2; the first diaries' R2 retried until it found it).
+    /// Whether any visible scroller has an in-flight element animation or owed/pending `scrollend` completion.
+    func scrollEndInFlight() -> Bool {
+        presenter.views.values.contains { $0.hasLayoutBox && $0.scrollEnd?.pendingCompletion == true }
+    }
+
     func settling(_ r: [String: Any]) -> [String: Any] {
         // A refusal that already names it (a confirmation's) is left as it is.
-        guard let error = r["error"] as? String, !error.contains("clock settle"), nativeInFlight() else { return r }
+        guard let error = r["error"] as? String, !error.contains("clock settle"), nativeInFlight() || scrollEndInFlight() else { return r }
         var out = r
         out["error"] = "\(error); native work is still in flight (a transition, the keyboard or a scroll): `clock settle` first, then try again"
         return out
@@ -983,10 +994,25 @@ public final class Agent {
     private func preferFold(_ fold: [String: Any]) -> [String: Any]? {
         #if os(iOS) || os(tvOS)
         // The hinge interaction reports after the view attaches, a turn or two
-        // after boot; a drive's first `prefer` can arrive before it. Give it a
-        // bounded moment on a 27.1 device so the answer is the device's.
-        let deadline = Date(timeIntervalSinceNow: 0.3)
-        while ReservedRegions.available, !presenter.hingeReported, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        // after boot; a drive's first `prefer` can arrive before it. Wait at
+        // most once per session so a device without a hinge does not re-wait.
+        #if DEBUG
+        let hingeAvailable = Self.testHingeWaitOverride?.available ?? ReservedRegions.available
+        let hingeTimeout = Self.testHingeWaitOverride?.timeout ?? 0.3
+        #else
+        let hingeAvailable = ReservedRegions.available
+        let hingeTimeout: TimeInterval = 0.3
+        #endif
+        if hingeAvailable, !presenter.hingeReported, !Self.hingeWaited.contains(session) {
+            Self.hingeWaited.add(session)
+            #if DEBUG
+            Self.testHingeWaitPasses += 1
+            #endif
+            let deadline = Date(timeIntervalSinceNow: hingeTimeout)
+            while !presenter.hingeReported, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: min(0.02, hingeTimeout)))
+            }
+        }
         if presenter.hasFold { return ["error": "prefer: posture and segments: the device decides (it has a fold)"] }
         var next = session.view?.agentFold ?? presenter.fold
         #else
@@ -1250,20 +1276,22 @@ public final class Agent {
                 // resize before its animation exists. Require an idle native turn
                 // after work finishes, including work created by that completion.
                 let nativeDeadline = Date(timeIntervalSinceNow: 2)
-                var wasBusy = nativeInFlight()
+                var wasBusy = nativeInFlight() || scrollEndInFlight()
                 while true {
                     #if !(os(iOS) || os(tvOS))
                     if !wasBusy { break }
                     #endif
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-                    let busy = nativeInFlight()
+                    let busy = nativeInFlight() || scrollEndInFlight()
                     if !wasBusy && !busy { break }
                     if Date() >= nativeDeadline { return reply(landed, false, reason: "transition") }
                     wasBusy = busy
                 }
                 // A native completion can press an action, starting a request
-                // or queuing its answer's `then` during the wait above. Recheck
-                // the runner before claiming the fixed point (LLP 1012 §2).
+                // or queuing its answer's `then` during the wait above. Drain
+                // any posted route-overflow wake too so its diagnostic lands
+                // and does not mask a later throttle before rechecking (LLP 1012 §2).
+                if clockCounts().routeOverflowPending { session.apply(session.runtime.pump(now: landed)) }
                 let afterNative = max(landed, self.settle() ?? landed)
                 #if os(iOS) || os(tvOS)
                 let stillDeferred = presenter.deferredPresses.inFlight > 0
@@ -1371,10 +1399,11 @@ public final class Agent {
     }
 
     /// The two runner counts in a clock reply, from the same owner turn.
-    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool) {
+    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool, routeOverflowPending: Bool) {
         let data = Data(session.agent("{\"op\":\"clockCounts\",\"data\":\(forData)}").utf8)
         let counts = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0, counts?["answerTimerDue"] as? Bool ?? false)
+        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0,
+                counts?["answerTimerDue"] as? Bool ?? false, counts?["routeOverflowPending"] as? Bool ?? false)
     }
 
     /// Whether the launch left work for a later main-queue turn.

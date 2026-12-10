@@ -155,7 +155,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let hasHighlight = (style["accent_color"]?.tintAlpha ?? 1) < 1
             if hasHighlight { tintFlags |= 0b100000 }
             if hadHighlight != hasHighlight { presenter?.highlightAccentCount += hasHighlight ? 1 : -1 }
-            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1; syncScrollEndLayoutBoxes() }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
@@ -796,7 +796,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         presenter?.scrollPump.dragBegan(scrollView)
         #if os(iOS)
-        PinchLift.clearIfEnded(for: scrollView)
         presenter?.textSelection.scrollWillBeginDragging(scrollView)
         #endif
         if let session = presenter?.session { session.frameHealth.beginScroll(scrollView, session: session) }

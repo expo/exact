@@ -70,6 +70,8 @@ package protocol SafeIndicators: UIScrollView {
     func clearPendingRewrite()
     /// Whether a layout-pass D14 rewrite is queued (`safeAreaInsetsDidChange` fired and layout has not rewritten yet).
     var hasPendingRewrite: Bool { get }
+    /// Queues `rewrite` for the scroll view's next layout pass.
+    func scheduleRewrite()
     /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
     var rewriteSuppressionDepth: Int { get set }
 }
@@ -310,7 +312,6 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // settled the adjustment that follows the band, not while UIKit is still handing the band down
         scheduleRewrite()
     }
-    /// Marks a claimed scroll view to rewrite on its next layout pass (safe-area change or window re-entry).
     package func scheduleRewrite() {
         // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
         guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
@@ -865,7 +866,7 @@ final class PaddedRefreshControl: UIRefreshControl {
 #endif
 
 extension Presenter {
-    func finishScrollPositions(restoring: Bool) {
+    func finishScrollPositions(restoring: Bool, emptyBatch: Bool = false) {
         let ids = restoring ? scrollers.union(pendingScrolls) : pendingScrolls
         if restoring {
             // What the batch's `scrollIntoView`s will move, and the scrollers it writes `scrollTop` to.
@@ -882,7 +883,7 @@ extension Presenter {
                 if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }
             }
         }
-        for id in ids { views[id]?.settleZoom() }
+        for id in ids { views[id]?.settleZoomIfNeeded(emptyBatch: emptyBatch) }
         for id in materialNodes {
             guard let node = views[id] else { continue }
             if let material = node.materialView {
@@ -1337,12 +1338,8 @@ extension NodeView {
         // (as a modal presents, LLP 1035.003 D5), so `layout` reads the target.
         let smooth = !instant && extras?.pendingScrollTransfer != true && style["scroll_behavior"]?.string == "smooth"
             && !ExactEnv.agentFreezes && !DisplayPreferences.reducedMotion
-        // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).
-        // An offset Exact carries to a scroll view is where the reader was, and keeps it.
-        let to = scrollTarget(in: sv, left: pendingScrollLeft, top: pendingScrollTop), authored = extras?.pendingScrollTransfer != true
-        if authored, abs(to.x - sv.contentOffset.x) > 0.5 { scrollSnap?.rested[0] = .init() }
-        if authored, abs(to.y - sv.contentOffset.y) > 0.5 { scrollSnap?.rested[1] = .init() }
-        writeScrollPosition(in: sv, left: pendingScrollLeft, top: pendingScrollTop, animated: smooth)
+        let (left, top) = snapAuthoredScroll(in: sv, left: pendingScrollLeft, top: pendingScrollTop, authored: extras?.pendingScrollTransfer != true)
+        writeScrollPosition(in: sv, left: left, top: top, animated: smooth)
     }
 
     /// Scroller whose UIKit scroll animation is being replaced or stopped by `writeScrollPosition`,

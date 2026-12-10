@@ -124,6 +124,7 @@ package final class Presenter {
     package lazy var leaves: HeavyLeafHolding? = LeavesLink.make?(self)
     lazy package var selection = TextSelection(self)
     let textRasters = TextRasterizer()
+    let restScheduler = MacRestScheduler()
     lazy var mouseSwipe = MouseSwipe(self)
     lazy var mouseLayoutPan = MouseLayoutPan(self)
     /// The mouse drags (LLP 1047.001 D4: the Drag module's, when linked).
@@ -255,6 +256,7 @@ package final class Presenter {
         hoverLink?.invalidate()
         followLink?.invalidate()
         followWake.cancel()
+        restScheduler.cancel()
     }
 
     /// How far past its visible part a paragraph's text is painted, and how
@@ -484,6 +486,7 @@ package final class Presenter {
     /// A scroll container moved. Nothing here may take long: AppKit is inside
     /// its scroll synchronizer, and the scrolling thread is waiting on it.
     func scrolled(id: UInt32? = nil) {
+        restScheduler.noteActivity(presenter: self)
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
@@ -730,7 +733,6 @@ package final class Presenter {
     var onDrop: ((UInt32, String) -> Bool)?
     /// A `text`'s part of the selection changed: its text and source offsets.
     var onSelectionChange: ((UInt32, String, Int, Int, [CGRect]) -> Void)?
-    var onContextmenu: ((UInt32) -> Void)?
     var onDblclick: ((UInt32) -> Void)?
     /// The primary button went down on a node (`true`) or came up (LLP 1005 §3).
     var onPointer: ((UInt32, PointerKind, PointerSample) -> Void)?
@@ -881,7 +883,7 @@ package final class Presenter {
     /// Click count and device (`MouseEvent.detail`/`pointerType`); none for eventless presses.
     var pressInput: PressInput? { pressGivenInput ?? activeClick.map(NodeView.pressInput(of:)) ?? (pressWindowPoint == nil ? nil : PressInput(detail: 1, pointerType: "mouse")) }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
-    var pressSplitRow: (row: UInt32, list: UInt32)?
+    var pressSplitRow: (row: UInt32, list: UInt32, item: SplitItem?)?
     /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`); `outsideModal`: an app-wide menu item's (`ShortcutsMac.enabled`).
     package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil, splitList: UInt32? = nil) {
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
@@ -891,7 +893,7 @@ package final class Presenter {
         guard node.still(incarnation) else { return }
         // A route this press brings is the row's detail (SplitMac.swift): its batch says which row it was.
         let outer = pressSplitRow
-        pressSplitRow = outer ?? (splitList ?? navigation.stackSplit.paintedRowList(node)).map { (row: node.id, list: $0) }
+        pressSplitRow = outer ?? (splitList ?? navigation.stackSplit.paintedRowList(node)).map { (row: node.id, list: $0, item: tables.feeds[$0]?.selectionItem(forPress: node.id)) }
         defer { pressSplitRow = outer }
         let command = dialogs.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)
         let popover = menus.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)
@@ -997,7 +999,6 @@ package final class Presenter {
     package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) { send(id) { [self] in onClipboard?(id, kind, text) } }
     func selectionChange(_ id: UInt32, _ text: String, _ start: Int, _ end: Int, rects: [CGRect] = []) { send(id) { [self] in onSelectionChange?(id, text, start, end, rects) } }
-    func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
     /// A `contextmenu` with its point (10), a `wheel` (37) or a drag's event
     /// with its line (studio diary R22, R3, R19; MouseEventsMac.swift); a
     /// `drop` is `drop(_:_:settled:)` (Clipboard.swift).
@@ -1294,7 +1295,7 @@ package final class Presenter {
             if node.pendingScrollTop != nil || node.pendingScrollLeft != nil { collections.userIntent(node.id) }
             node.settleZoom() // the zoom, then the batch's offsets in its extent (LLP 1057.001.000 D2)
             node.applyPendingScroll()
-            node.resnap()
+            ScrollEnd.whileScrolling { node.resnap() }
         }
         pendingScrolls.removeAll()
         segments.sync()
@@ -1338,6 +1339,7 @@ package final class Presenter {
         let visibilityChanged = !reparented.isEmpty || ariaVisibilityChanged || (batch.controls && batch.controlReads == nil)
         syncAccessibility(changed: changed, disabledRoots: disabledRoots, visibilityChanged: visibilityChanged)
         _ = chrome.takeChangedNames()
+        if !batch.ops.isEmpty { restScheduler.noteActivity(presenter: self) }
     }
 
     /// A node's view, as its `create` op makes it; `register` puts it in the table.

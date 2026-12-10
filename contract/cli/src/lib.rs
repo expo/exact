@@ -190,9 +190,10 @@ impl std::fmt::Display for BakeError {
                  the refusal in the source (`e.code === 'bake'` in TypeScript) and answer a \
                  placeholder; every host asks the source again at launch"
             ),
-            BakeError::Runner(RunnerError::Plan(e @ exact_plan::PlanError::BadCount { .. })) => {
-                write!(f, "{e}")
-            }
+            BakeError::Runner(RunnerError::Plan(
+                e @ (exact_plan::PlanError::BadCount { .. }
+                | exact_plan::PlanError::SiteTooDeep { .. }),
+            )) => write!(f, "{e}"),
             BakeError::Runner(e) => write!(f, "{e:?}"),
             BakeError::Lint { id, message, .. } => write!(f, "[{id}] {message}"),
         }
@@ -304,28 +305,33 @@ macro_rules! from_pass {
         }
     };
 }
-from_pass!(contract_syntax::SyntaxError, "syntax");
-from_pass!(contract_types::TypeError, "types");
-impl From<contract_analyze::AnalyzeError> for CompileError {
-    fn from(error: contract_analyze::AnalyzeError) -> Self {
-        Self {
-            pass: "analyze",
-            id: error.id.into(),
-            message: error.message,
-            span: error.span,
-            file: None,
-            related: error
-                .related
-                .into_iter()
-                .map(|related| RelatedLocation {
-                    span: related.span,
+macro_rules! from_pass_related {
+    ($ty:path, $pass:expr) => {
+        impl From<$ty> for CompileError {
+            fn from(error: $ty) -> Self {
+                Self {
+                    pass: $pass,
+                    id: error.id.into(),
+                    message: error.message,
+                    span: error.span,
                     file: None,
-                    note: related.note,
-                })
-                .collect(),
+                    related: error
+                        .related
+                        .into_iter()
+                        .map(|related| RelatedLocation {
+                            span: related.span,
+                            file: None,
+                            note: related.note,
+                        })
+                        .collect(),
+                }
+            }
         }
-    }
+    };
 }
+from_pass_related!(contract_syntax::SyntaxError, "syntax");
+from_pass!(contract_types::TypeError, "types");
+from_pass_related!(contract_analyze::AnalyzeError, "analyze");
 from_pass!(contract_lower::LowerError, "lower");
 /// A source text's components' `param.` names as their tokens (LLP 1121
 /// D15), as the loader writes them for a file; a text with no path is
@@ -678,19 +684,7 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    if file.components.first().map(|c| c.name.as_str()) != Some(entry.component.as_str()) {
-        return Err(vec![CompileError {
-            pass: "watch",
-            id: "watch-component".to_owned(),
-            message: format!(
-                "app.json's watch.component is `{}`, which is not the first component of {}; make it the first, or name the first",
-                entry.component, entry.source
-            ),
-            span: Span::default(),
-            file: Some(path.clone().into_boxed_path()),
-            related: Box::default(),
-        }]);
-    }
+    watch::check_component(&file, &path, entry).map_err(|e| vec![e])?;
     compile_path_warned(
         &path,
         &src,

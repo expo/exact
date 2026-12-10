@@ -1028,32 +1028,43 @@ component-use chain wins and covers the providing component's whole view.
 The old view wrapper `provide name = expr` is refused. Use a small wrapper
 component if a subsection needs different values.
 
-`slot` declares a receiving component's one content slot. `children` places the
-caller's nodes in its view. The fill keeps its caller's variables and providers,
-not the receiving component's provider override. Do not invent named slots or
-render-function props.
+`slot` declares a receiving component's one content slot, and `children` places
+the caller's nodes in its view. The fill keeps its caller's variables and
+providers, not the receiving component's `provide` section. A `slot` section
+may also list indented `name = expr` or bare `name` entries (read in the
+receiving component's own scope) that fill matching `inject` fields of
+components in that use's fill at any depth, without reaching the receiving
+component's own view. An action listed under `slot` is typed from the receiving
+component itself, never from a fill, so any parameter not inferred there must
+declare its type. Using a component whose `slot` lists a name already supplied
+there by a `provide` section or another component's `slot` is refused
+(`syntax-slot-name-taken`), while nesting the same component reads the nearer
+use. Do not invent named slots or render-function props.
 
 ### Compound parts and copied components
 
-When you arrange a group's parts in a slot, hold the group's state in the caller
-and pass the current value and action to each part as props. Two groups that
-inject the same selection from one `provide` share that state, so place each
-group and its parts in their own caller component for independent selection.
+To share state across parts placed inside a slot without coupling sibling uses,
+hold the state in the receiving component and list the value and action under
+`slot` so each part reads them through `inject`; each use keeps independent
+state. Alternatively, hold the state in the caller and pass the current value
+and action to each part as props.
 
 ```contract
 component App
-  state format = "bold"
-  action setFormat(v: string)
-    format = v
   view
     ToggleGroup(label="Formatting")
-      ToggleItem(value="bold", label="Bold", current=format, onSelect=setFormat)
-      ToggleItem(value="italic", label="Italic", current=format, onSelect=setFormat)
+      ToggleItem(value="bold", label="Bold")
+      ToggleItem(value="italic", label="Italic")
 
 component ToggleGroup
   props
     label: string
+  state current = "bold"
+  action select(v: string)
+    current = v
   slot
+    groupValue = current
+    groupSelect = select
   view
     row role="group" aria-label=label gap=4
       children
@@ -1062,10 +1073,11 @@ component ToggleItem
   props
     value: string
     label: string
-    current: string
-    onSelect: action
+  inject
+    groupValue: string
+    groupSelect: action
   view
-    button label aria-pressed=(current == value) press=onSelect(value)
+    button label aria-pressed=(groupValue == value) press=groupSelect(value)
 ```
 
 If the app has an inline `theme`, [move it to the design file](#importing-a-shadcn-or-tailwind-theme)
@@ -3011,6 +3023,14 @@ offers to open the app.
 - A route with no `activate=` that would wait for the reader is `idle` in
   an app with a faced tool on the web door, so the agent finds the tools
   once the page has loaded. A declared `activate` is kept.
+- From Chrome 160 an agent may read a page's tools before `load`, so a
+  page that does not wait for interaction (`idle` included) asks it to wait
+  for them with `document.modelContext.waitForToolsUntil`: from its head,
+  until the runtime's first registrations settle, its load fails, or 10 s
+  pass. Each later registration, such as a tool offered again once its
+  `available when` is true, asks the agent to wait too. An
+  `activate=interaction` page asks nothing: it registers no tool before
+  the person acts.
 - `document.modelContext` exists only in a secure context: on `https`, on
   `localhost` and on `127.0.0.1`, not on a LAN address over `http`
   (Chrome 157 with `--enable-features=WebMCP`: none at
@@ -3374,11 +3394,16 @@ boundary; `clip` is not. When a commit moves the area a mandatory scroller rests
 on, the scroller follows it (iOS, macOS, Linux and Windows; on Android the
 reader keeps its offset). A commit that turns a scroller's `scroll-snap-type`
 mandatory snaps it: with the area it rested on if that area moved, otherwise to
-the nearest position (iOS, macOS, Linux and Windows). A virtualized list also reads at most 64 unmounted row
-roots near the projection (iOS, macOS; on Android around its offset when a touch
-lands and around the projection at the release), from their measured or
-estimated sizes, and an unmounted `always` row between the release and the rest
-holds it; descendants and layout-dependent displacement need mounted rows.
+the nearest position (iOS, macOS, Linux and Windows). On iOS, tvOS and macOS a
+written `scrollLeft` or `scrollTop`, or a non-zero `scrollBy(id, x, y)`, snaps
+along each axis `scroll-snap-type` names, as CSS Scroll Snap snaps a
+programmatic scroll (for proximity, only within a third of the snapport), and
+passes over `scroll-snap-stop="always"` areas. A virtualized list also reads at
+most 64 unmounted row roots near the projection (iOS, macOS; on Android around
+its offset when a touch lands and around the projection at the release), from
+their measured or estimated sizes, and an unmounted `always` row between the
+release and the rest holds it; descendants and layout-dependent displacement
+need mounted rows.
 
 To let a person pinch to zoom a photo, a diagram or a board, put it alone in a
 `scroll` and write `-exact-max-zoom` (and `-exact-min-zoom` below 1 to zoom a
@@ -5060,9 +5085,7 @@ stretched to the canvas, and `resolution` is the drawn picture's size. The unifo
 `devicePixelRatio` is the drawn picture's pixels per CSS pixel, which is the display's ratio
 at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, and its
 `devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
-of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
-size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
-children, so `renderScale` saves no GPU time there. `playbackRate` is a number of at least
+of its own from `exactViewport().devicePixelRatio`. `playbackRate` is a number of at least
 0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
 changed rate continues from the `time` the shader has reached, so the picture does not
 jump, where a uniform the shader multiplies by `time` moves the whole picture when it
@@ -5343,7 +5366,8 @@ Every build refuses these, naming the key and never its value:
   (`--release`, or `EXACT_UPDATE_TRUST=production`) or a distributed build
   (`--distribution`, or an archive that is not `--development`). On the web,
   it is a site to host (`--out`).
-  A development build without the key warns and builds.
+  Any other build without the key warns and builds; an Android `--release` build
+  still refuses it even under development trust.
 
 An `app.json` entry for a package that is not installed is a warning.
 
@@ -7790,7 +7814,8 @@ an event another listener dispatches as it hears the copy. Two copies are the fi
 hears of their act, with `replayed(event)` false: the click that stands for Enter or Space on a
 pressable that is not a button, where the module heard a key, and the copy of an act made
 before the module connected. Where the runtime starts before the module has connected,
-the module hears neither that act nor its copy.
+it keeps a copy of each such act and dispatches it once `connect` returns, with
+`replayed(event)` false and without running the runtime's own handler again.
 
 Put vendor `.xcframework` bundles beside an Apple native module's Swift files
 (`modules/apple`, or its platform-local replacement). The Apple build selects
@@ -10161,9 +10186,10 @@ picture under the bar:
   `-exact-scroll-content-inset` (1–4 signed lengths), `-exact-scroll-inset-adjustment`
   (`automatic | scrollable-axes | always | never`),
   `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`
-  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`, where
-  `auto` adds the edge's occupied depth and `none` uses only the authored indicator
-  insets).
+  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`).
+  Under `auto`, UIKit places the indicators unless authored insets or Exact's own
+  clearance require an override. AppKit adds the occupied depth to the authored
+  indicator insets. Under `none`, only the authored indicator insets apply.
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or

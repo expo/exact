@@ -130,7 +130,7 @@ impl SourceOwner {
             transient: false,
             after: None,
         });
-        let message = failure.message.clone();
+        let message = remote::redacted(&failure.message, &self.name);
         let transient = failure
             .transient
             .then(|| failure.after.unwrap_or_else(std::time::Instant::now));
@@ -144,7 +144,7 @@ impl SourceOwner {
         downloads.forget(&self.name, &body);
         eprintln!(
             "exact: image {}: {message}",
-            remote::without_query(&self.name)
+            super::journal::journal_source(&self.name)
         );
         *self.message.lock().unwrap() = Some(message);
     }
@@ -676,13 +676,12 @@ impl Backend {
             (self.state.lock().unwrap().sources.get(&demand.key.source)).and_then(Weak::upgrade);
         // A published capture is whole, and a part a decode of its own.
         let source = source.filter(|_| !optional && demand.key.crop.whole());
-        let area = |p: exact_raster::PixelSize| u64::from(p.width) * u64::from(p.height);
         let published = source
             .as_ref()
             .and_then(|s| {
                 super::published::current(&self.published, &self.session, s.generation, &s.name)
             })
-            .filter(|p| canvas || area(p.key.pixels) <= area(demand.key.pixels) * 5 / 2);
+            .filter(|p| published_fits(p.key.pixels, demand.key.pixels, canvas));
         drop(source);
         let mut requests = self.requests.lock().unwrap();
         let cached = published.and_then(|p| {
@@ -801,7 +800,7 @@ impl Backend {
                 let message = remote::redacted(&failure.message, &source.name);
                 eprintln!(
                     "exact: image {}: {message}",
-                    remote::without_query(&source.name)
+                    super::journal::journal_source(&source.name)
                 );
                 *source.message.lock().unwrap() = Some(message);
                 *source.transient.lock().unwrap() = failure
@@ -1215,6 +1214,22 @@ impl Workers {
             self.complete(permit);
         }
     }
+}
+
+fn published_fits(
+    published: exact_raster::PixelSize,
+    demand: exact_raster::PixelSize,
+    canvas: bool,
+) -> bool {
+    if canvas {
+        return true;
+    }
+    let area = |p: exact_raster::PixelSize| u64::from(p.width) * u64::from(p.height);
+    let max_side = demand
+        .width
+        .max(demand.height)
+        .max(super::sizing::MAX_ORDINARY_SIDE);
+    area(published) <= area(demand) * 5 / 2 && published.width.max(published.height) <= max_side
 }
 
 #[cfg(test)]
