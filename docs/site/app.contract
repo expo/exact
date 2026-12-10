@@ -450,6 +450,15 @@ component App
   action follow(url: string)
     close("search")
     openPage(url)
+  action jump(href: string)
+    nav = go(nav, top(nav).url + href)
+    if pageReady and href.startsWith("#")
+      let id = href.slice(1)
+      focus(id, preventScroll=true)
+      if still
+        scrollIntoView(id, block="start", behavior="instant")
+      else
+        scrollIntoView(id, block="start", behavior="smooth")
   action openPage(url: string)
     menu = false
     let next = go(nav, url)
@@ -650,7 +659,7 @@ component App
                       text "For AI agents" font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
                       image "symbol:icon.arrowright" aria-hidden=true width="0.95rem" height="0.95rem" color="var(--color-icon-tertiary)"
             else
-              Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, archivedLabel=archivedLabelOf(site, slot.page.version), latestHref=latestSwitchHref(site, slot.page.path, slot.page.version), opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+              Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, archivedLabel=archivedLabelOf(site, slot.page.version), latestHref=latestSwitchHref(site, slot.page.path, slot.page.version), opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, jump=jump, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
       view aria-hidden=true pointer-events="none" position="fixed" top=0 left=0 height=0 width=`calc(${atLeast(wideFrom(), "1px")} + ${atLeast(roomyFrom(), "1px")})` resize=measureLayout testId="layout-probe"
       if not shownPlaceholder
         // The article's border and corners, and the screen's background outside them, fixed over the page. The page's

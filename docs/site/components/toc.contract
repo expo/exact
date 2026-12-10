@@ -145,6 +145,7 @@ component Rail
     active: string
     voted: string
     vote: action
+    jump: action
     sidebar: bool
     sliding: bool
     steady: bool
@@ -159,10 +160,10 @@ component Rail
             column gap=2 border-left="1px solid var(--color-border-secondary)" padding-left=12
               for i in page.toc key=i.id
                 if i.href == `#${active}`
-                  link href=i.href class=TocLinkActive testId="toc-active"
+                  link href=i.href press=jump(i.href) class=TocLinkActive testId="toc-active"
                     row
                       text i.title font-size="var(--text-sm)" font-weight=500 line-height=1.4
                 else
-                  link href=i.href class=TocLink testId=`toc-${i.id}`
+                  link href=i.href press=jump(i.href) class=TocLink testId=`toc-${i.id}`
                     row
                       text i.title font-size="var(--text-sm)" line-height=1.4
