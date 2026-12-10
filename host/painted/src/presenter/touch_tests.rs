@@ -1174,8 +1174,16 @@ component App
     };
     assert!(num(&p, "moved") > 0., "expected pan dx on lift crossing");
     assert_eq!(num(&p, "released"), 1., "expected panrelease on fast flick");
-    assert!(num(&p, "vx") > 500., "expected positive flick velocity, got {}", num(&p, "vx"));
-    assert_eq!(num(&p, "presses"), 0., "fast flick must not also activate press");
+    assert!(
+        num(&p, "vx") > 500.,
+        "expected positive flick velocity, got {}",
+        num(&p, "vx")
+    );
+    assert_eq!(
+        num(&p, "presses"),
+        0.,
+        "fast flick must not also activate press"
+    );
 
     // A tap with crossing=0 still activates press and never starts pan.
     let mut p2 = boot(source);
@@ -1187,4 +1195,73 @@ component App
     assert_eq!(num(&p2, "moved"), 0.);
     assert_eq!(num(&p2, "released"), 0.);
     assert_eq!(num(&p2, "presses"), 1.);
+}
+
+#[test]
+fn reader_vertical_lift_crossing_in_vertical_scroller_does_not_fire_pan_or_press() {
+    let source = r#"
+component App
+  state movedX = 0
+  state movedY = 0
+  state released = 0
+  state presses = 0
+  action onPan(dx: number, dy: number)
+    movedX = movedX + dx
+    movedY = movedY + dy
+  action onRelease(velX: number, velY: number)
+    let _ = velX + velY
+    released = released + 1
+  action onPress
+    presses = presses + 1
+  view
+    column width=300 height=300 pan=onPan panrelease=onRelease touch-action="pan-y"
+      scroll width=300 height=300 overflow-x="hidden"
+        column width=300 height=900
+          button testId="btn" width=200 height=200 press=onPress
+            text "Tap"
+"#;
+    let num = |p: &Presenter<()>, slot: &str| match p.host().runner().slot(slot) {
+        Some(exact_plan::Value::Number(n)) => *n,
+        other => panic!("expected number in {slot}, got {other:?}"),
+    };
+
+    // Fast vertical flick crossing on lift (DOWN = 8) belongs to the vertical scroller:
+    // it must disarm plain press without firing pan or panrelease.
+    let mut vertical = boot(source);
+    vertical.set_pointer_kind(PointerKind::Touch);
+    vertical
+        .reader_touch_with_crossing(0, (100., 150.), "touch", (100., 100.), None)
+        .unwrap();
+    vertical
+        .reader_touch_with_crossing(1, (102., 60.), "touch", (125., 125.), Some(8))
+        .unwrap();
+    assert_eq!(num(&vertical, "movedX"), 0.);
+    assert_eq!(num(&vertical, "movedY"), 0.);
+    assert_eq!(num(&vertical, "released"), 0.);
+    assert_eq!(num(&vertical, "presses"), 0.);
+
+    // Fast horizontal flick crossing on lift (LEFT = 1) is kept by `touch-action="pan-y"`:
+    // it fires pan + panrelease and disarms press.
+    let mut horizontal = boot(source);
+    horizontal.set_pointer_kind(PointerKind::Touch);
+    horizontal
+        .reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
+        .unwrap();
+    horizontal
+        .reader_touch_with_crossing(1, (120., 102.), "touch", (125., 125.), Some(1))
+        .unwrap();
+    assert!(num(&horizontal, "movedX") > 0.);
+    assert_eq!(num(&horizontal, "released"), 1.);
+    assert_eq!(num(&horizontal, "presses"), 0.);
+
+    // Sub-slop tap (crossing = 0) still activates press.
+    let mut tap = boot(source);
+    tap.set_pointer_kind(PointerKind::Touch);
+    tap.reader_touch_with_crossing(0, (100., 100.), "touch", (100., 100.), None)
+        .unwrap();
+    tap.reader_touch_with_crossing(1, (102., 100.), "touch", (120., 120.), Some(0))
+        .unwrap();
+    assert_eq!(num(&tap, "movedX"), 0.);
+    assert_eq!(num(&tap, "released"), 0.);
+    assert_eq!(num(&tap, "presses"), 1.);
 }

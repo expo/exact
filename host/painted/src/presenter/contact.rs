@@ -1013,8 +1013,12 @@ impl<D: DataSource> Presenter<D> {
                 let css_keeps = contact.touch.intersects(direction);
                 let keep = |c: &Candidate| match c {
                     Candidate::Transform(_) => contact.transform_claim.intersects(direction),
-                    Candidate::Arrange(_) => css_keeps || !self.separate_surface_windows(),
+                    Candidate::Arrange(_) => {
+                        css_keeps
+                            || (!self.separate_surface_windows() && !self.reader.lifting_touch)
+                    }
                     Candidate::Swipe(_) => css_keeps || contact.retained.is_some(),
+                    Candidate::Pan(_) if self.reader.lifting_touch => css_keeps,
                     _ => true,
                 };
                 contact.candidate = contact.candidate.filter(keep);

@@ -130,6 +130,22 @@ internal data class TouchPolicy(val flags: Int) {
         return DECIDE_WATCH
     }
 
+    /** Arbitrate a lift-sample crossing with the same Rule P walk as scrolling without starting a scroll. */
+    fun decideLift(first: Crossing, openAxes: Int, slop: Float, hasX: Boolean, hasY: Boolean, hasSheet: Boolean): Crossing {
+        var axes = openAxes
+        var unowned: Crossing? = null
+        for (attempt in 0..1) {
+            val c = first.onAxes(axes, slop) ?: break
+            when (decideScroll(c, hasX, hasY, hasSheet)) {
+                DECIDE_THEIRS, DECIDE_HORIZONTAL, DECIDE_VERTICAL -> return c
+            }
+            if (c.directionMask() == 0 || !c.dx.isFinite() || !c.dy.isFinite()) break
+            if (unowned == null) unowned = c.unowned()
+            axes = axes and c.axis.inv()
+        }
+        return unowned ?: first
+    }
+
     /** Hosted axes can keep yieldable claims. A view that keeps the drag also gets it over a sheet (LLP 1133.008 D8). */
     fun claimsHosted(crossing: Crossing, kept: Boolean, axes: Int): Boolean {
         val dir = crossing.directionMask()

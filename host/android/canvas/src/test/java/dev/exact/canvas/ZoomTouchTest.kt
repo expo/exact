@@ -130,6 +130,34 @@ class ZoomTouchTest {
         assertTrue(thread.moved.isEmpty())
     }
 
+    @Test fun liftCrossingArbitratesOwnedAndUnownedDirections() {
+        val vOnly = scroller(1, 0, 500f, axes = 2)
+        // Vertical scroller with `pan-y` (claims = X): horizontal lift stays claimed (LEFT), vertical lift stays DOWN.
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(vOnly).also { it[0] = TouchPolicy.X })
+        touch(MotionEvent.ACTION_UP, 280f to 400f)
+        assertEquals(listOf(0, 1), thread.touches)
+        assertEquals(TouchPolicy.LEFT, thread.liftCrossing)
+        assertTrue(thread.moved.isEmpty())
+
+        setUp()
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(vOnly).also { it[0] = TouchPolicy.X })
+        touch(MotionEvent.ACTION_UP, 200f to 300f)
+        assertEquals(listOf(0, 1), thread.touches)
+        assertEquals(TouchPolicy.DOWN, thread.liftCrossing)
+        assertTrue(thread.moved.isEmpty())
+
+        // Vertical scroller with no horizontal claim: horizontal lift with no X scroller is UNOWNED, matching MOVE.
+        setUp()
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(vOnly))
+        touch(MotionEvent.ACTION_UP, 280f to 400f)
+        assertEquals(listOf(0, 1), thread.touches)
+        assertEquals(Crossing.UNOWNED, thread.liftCrossing)
+        assertTrue(thread.moved.isEmpty())
+    }
+
     @Test fun aPinchIsTheZoomsAndExact2LetsGoOfTheTouch() {
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
         answer(reply(zoomable))
