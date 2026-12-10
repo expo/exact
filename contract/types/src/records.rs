@@ -1,10 +1,69 @@
 //! Records built in expressions (LLP 1035.005.000 D3): `Shape(field=expr,
-//! …)` names every field of a declared shape once, none defaulted, and
-//! `Shape(base, field=expr, …)` copies `base` with the named fields replaced.
-//! Lowering reads the same arguments (`contract-lower`'s `record`).
+//! …)` names every field of a declared shape once, except one declared with
+//! a literal default (`field: type = literal`), and `Shape(base, field=expr,
+//! …)` copies `base` with the named fields replaced. Lowering reads the same
+//! arguments (`contract-lower`'s `record`). An answer, a stored record and
+//! a plan's conformance still need every field (expo/exact#3712).
 
 use super::{checks, err, infer, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span};
+use contract_syntax::{Expr, File, Span};
+
+/// Record each shape's defaulted fields, refusing a default its field's type
+/// does not accept.
+pub(crate) fn declare_defaults(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
+    for s in &file.shapes {
+        for f in &s.fields {
+            let Some(default) = &f.default else {
+                continue;
+            };
+            if let Some((_, want)) = shapes.field(&s.name, &f.name) {
+                let have = infer(default, &Scope::default(), shapes)?;
+                if !checks::accepts_expr(want, default, &have, &Scope::default(), shapes) {
+                    return err(
+                        "type-argument",
+                        format!(
+                            "field `{}` of `{}` is `{want}`, and its default is `{have}`",
+                            f.name, s.name
+                        ),
+                        default.span(),
+                    );
+                }
+            }
+            (shapes.defaults.entry(s.name.clone()).or_default())
+                .insert(f.name.clone(), default.clone());
+        }
+    }
+    Ok(())
+}
+
+/// The literal `Shape(…)` takes for `field` when it omits it.
+pub fn default<'a>(shapes: &'a Shapes, shape: &str, field: &str) -> Option<&'a Expr> {
+    shapes.defaults.get(shape)?.get(field)
+}
+
+/// Every `(field, expr)` a record call supplies: its named arguments, plus any
+/// omitted field's declared default when there is no positional base.
+pub fn record_fields<'a>(
+    shapes: &'a Shapes,
+    shape: &str,
+    args: &'a [Expr],
+) -> Vec<(&'a str, &'a Expr)> {
+    let mut out: Vec<(&'a str, &'a Expr)> = args
+        .iter()
+        .filter_map(|a| match a {
+            Expr::NamedArg(n, v, _) => Some((n.as_str(), v.as_ref())),
+            _ => None,
+        })
+        .collect();
+    if base(args).is_none() {
+        for (n, v) in shapes.defaults.get(shape).into_iter().flatten() {
+            if !out.iter().any(|(m, _)| *m == n.as_str()) {
+                out.push((n.as_str(), v));
+            }
+        }
+    }
+    out
+}
 
 /// The compiler shapes an app builds as it builds its own: the Media
 /// Session's `MediaMetadata`, by the API's constructor (LLP 1098 D1), and a
@@ -113,13 +172,13 @@ pub(crate) fn infer_record(
         let missing: Vec<&str> = fields
             .iter()
             .map(|(f, _)| f.as_str())
-            .filter(|f| !given.contains(f))
+            .filter(|f| !given.contains(f) && default(shapes, shape, f).is_none())
             .collect();
         if !missing.is_empty() {
             return err(
                 "type-record-missing",
                 format!(
-                    "`{shape}(…)` names every field, and {} {} missing: a field is never defaulted; `{shape}(base, field=value)` copies the rest from `base`",
+                    "`{shape}(…)` names every field without a default, and {} {} missing: declare `field: type = literal` to default one; `{shape}(base, field=value)` copies the rest from `base`",
                     missing
                         .iter()
                         .map(|f| format!("`{f}`"))

@@ -220,11 +220,11 @@ fn keyed_fields(shape: &str, keys: &Map<String, Value>, span: Span) -> Result<Ve
                     format!("`{shape}`'s key `{key}` has a type, or is a path's object")
                 })?,
             };
-            Ok(Field {
-                name: key.clone(),
-                ty: TypeExpr::Option(Box::new(type_expr(ty, span)?), span),
+            Ok(Field::new(
+                key.clone(),
+                TypeExpr::Option(Box::new(type_expr(ty, span)?), span),
                 span,
-            })
+            ))
         })
         .collect()
 }
@@ -255,11 +255,7 @@ fn fields<'a>(
                     .as_str()
                     .ok_or_else(|| format!("`{name}`'s type is a string, or a path's object"))?,
             };
-            Ok(Field {
-                name: name.clone(),
-                ty: type_expr(ty, span)?,
-                span,
-            })
+            Ok(Field::new(name.clone(), type_expr(ty, span)?, span))
         })
         .collect()
 }
@@ -535,11 +531,11 @@ fn member_decl(
         package: package.to_owned(),
         extension: package.rsplit('/').next().unwrap_or(package).to_owned(),
         kind: ModuleKind::Send,
-        options: vec![Field {
-            name: member.to_owned(),
-            ty: type_expr(&options, span)?,
+        options: vec![Field::new(
+            member.to_owned(),
+            type_expr(&options, span)?,
             span,
-        }],
+        )],
         words: Vec::new(),
         answers: Some(type_expr(&answers, span)?),
         args: Vec::new(),

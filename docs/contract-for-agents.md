@@ -536,7 +536,7 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   it reads props, injects and the states declared above it, nothing else
   (`type-initializer-scope`). Derive a value from a resource instead, or keep
   per-row state in a component used inside `for`.
-- `Shape(field=value, …)` constructs every field exactly once.
+- `Shape(field=value, …)` constructs every field without a default once; a shape field may declare a literal default (`field: type = literal`: number, string, `true`, `false`, `none`, or `[]`), which a literal takes when omitted (answers and stored records still require every field).
   `Shape(base, field=value, …)` copies a base of the same shape and replaces fields.
   The one positional base comes first. Compiler-owned shapes are not constructible.
 - Use field access, arithmetic, comparisons, boolean operators, ternaries, and

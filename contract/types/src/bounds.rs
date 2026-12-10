@@ -41,6 +41,8 @@ impl Shapes {
                 shapes.map.insert(s.name.clone(), fields);
             }
         }
+        // A default that does not type fails the checker, not this read.
+        let _ = crate::records::declare_defaults(file, &mut shapes);
         shapes.measure_shapes();
         for f in &file.fns {
             if shapes.fns.contains_key(&f.name)

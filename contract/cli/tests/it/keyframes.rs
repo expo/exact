@@ -591,7 +591,7 @@ component App
 #[test]
 fn keyframe_records_refuse_invalid_fields_and_runtime_inputs() {
     for (value, reason) in [
-        ("Cell(x=0.25)", "a field is never defaulted"),
+        ("Cell(x=0.25)", "`y` is missing"),
         ("Cell(x=0.25, x=0.5, y=0.75)", "is given twice"),
         ("Cell(x=0.25, y=true)", "field `y` of `Cell` is `number`"),
         (

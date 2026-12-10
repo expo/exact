@@ -493,8 +493,22 @@ pub struct Field {
     pub name: String,
     /// Type.
     pub ty: TypeExpr,
+    /// The literal `Shape(…)` takes when it omits the field (`field: type = literal`).
+    pub default: Option<Expr>,
     /// Where.
     pub span: Span,
+}
+
+impl Field {
+    /// A field without a default (for compiler-synthesised shapes).
+    pub fn new(name: String, ty: TypeExpr, span: Span) -> Self {
+        Self {
+            name,
+            ty,
+            default: None,
+            span,
+        }
+    }
 }
 /// A written type: `number`, `string`, `bool`, a shape name, `option<T>`, `T[]`.
 #[derive(Debug, Clone, PartialEq)]

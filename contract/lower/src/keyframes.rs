@@ -637,6 +637,8 @@ impl Constant<'_> {
             });
             if let Some(value) = value {
                 self.emit(asm, value, scope, locals)?;
+            } else if let (None, Some(value)) = (base, records::default(self.shapes, name, field)) {
+                self.emit(asm, value, scope, locals)?;
             } else {
                 asm.load_local(base?).field(i as u16);
             }

@@ -133,6 +133,7 @@ fn builtin_fields(name: &str) -> Option<Vec<contract_syntax::Field>> {
             .map(|(name, ty)| Field {
                 name: name.clone(),
                 ty: expression(ty, span),
+                default: None,
                 span,
             })
             .collect(),

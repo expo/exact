@@ -14,7 +14,7 @@ pub(crate) fn declare(shapes: &mut Shapes) {
             ("end".into(), Ty::Number),
         ],
     );
-    // A field is never defaulted (LLP 1035.005.000 D3): an empty `color` or
+    // A compiler record's field has no default (LLP 1035.005.000 D3): an empty `color` or
     // `backgroundColor` is the kind's paint, as an empty label is the default,
     // an empty `direction` follows the atom's line, and an empty `ariaLabel`
     // leaves the label as the accessible name.

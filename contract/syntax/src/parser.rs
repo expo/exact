@@ -898,8 +898,18 @@ impl Parser {
             let (name, span) = p.field_name()?;
             p.expect_punct(":")?;
             let ty = p.type_expr()?;
+            let default = if p.eat_punct("=") {
+                Some(p.field_default()?)
+            } else {
+                None
+            };
             p.newline()?;
-            Ok(Field { name, ty, span })
+            Ok(Field {
+                name,
+                ty,
+                default,
+                span,
+            })
         })?;
         for (index, field) in fields.iter().enumerate() {
             if let Some(first) = fields[..index]
@@ -910,6 +920,26 @@ impl Parser {
             }
         }
         Ok(ShapeDecl { name, fields, span })
+    }
+
+    /// A shape field's default: a literal, so a shape's declaration reads
+    /// nothing a literal could not.
+    fn field_default(&mut self) -> R<Expr> {
+        let e = self.expr()?;
+        let literal = match &e {
+            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => true,
+            Expr::Unary(UnOp::Neg, n, _) => matches!(**n, Expr::Number(..)),
+            Expr::List(items, _) => items.is_empty(),
+            _ => false,
+        };
+        if !literal {
+            return Err(SyntaxError {
+                id: "syntax-field-default",
+                message: "a field's default is a literal: a number, a string, `true`, `false`, `none` or `[]`".into(),
+                span: e.span(),
+            });
+        }
+        Ok(e)
     }
 
     fn enum_decl(&mut self) -> R<EnumDecl> {

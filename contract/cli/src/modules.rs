@@ -253,6 +253,7 @@ pub(crate) fn records(m: &ModuleDecl) -> Vec<ShapeDecl> {
         fields.push(Field {
             name: w.platform.clone(),
             ty: TypeExpr::Option(Box::new(TypeExpr::Named(shape.clone(), m.span)), m.span),
+            default: None,
             span: m.span,
         });
         out.push(ShapeDecl {
@@ -1034,6 +1035,7 @@ mod tests {
                     )),
                     Span::default(),
                 ),
+                default: None,
                 span: Span::default(),
             }],
             words: Vec::new(),

@@ -1119,7 +1119,7 @@ fn call(
 /// `Shape(field=expr, …)` or `Shape(base, field=expr, …)` (LLP 1035.005.000
 /// D3), checked already: each field's value in declaration order, then
 /// `Record`. A copy binds its base once as a local and reads each field it
-/// keeps from there.
+/// keeps from there; a literal takes an omitted field's declared default.
 fn record(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
@@ -1146,7 +1146,11 @@ fn record(
             Expr::NamedArg(n, value, _) if n == field => Some(value.as_ref()),
             _ => None,
         });
-        match (named, base) {
+        let default = base
+            .is_none()
+            .then(|| contract_types::records::default(&l.types.shapes, shape, field).cloned())
+            .flatten();
+        match (named.or(default.as_ref()), base) {
             (Some(value), _) => {
                 compile(l, asm, value, scope, locals)?;
             }

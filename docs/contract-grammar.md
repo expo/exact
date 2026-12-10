@@ -110,7 +110,8 @@ use           = "use" use-name { "," use-name } "from" STRING NL ;
 use-name      = IDENT [ "as" IDENT ] ;
 shape         = "shape" IDENT block(field) ;
 enum-decl     = "enum" IDENT block(STRING NL) ;
-field         = FIELD ":" type NL ;
+field         = FIELD ":" type [ "=" field-default ] NL ;
+field-default = NUMBER | "-" NUMBER | STRING | "true" | "false" | "none" | "[" "]" ;
 function      = "fn" IDENT "(" [ typed-params ] ")" ":" type "="
                 ( expr NL | NL INDENT expr NL DEDENT ) ;
 typed-params  = typed-param { "," typed-param } [ "," ] ;
@@ -1053,8 +1054,10 @@ Forma colour token. This position reserves `color`. If the app also declares a
 function named `color`, the surface call reports the collision. The function
 can still be called elsewhere. The token constructor requires a surface argument.
 
-An app-declared shape's call constructs a record: either all named fields, or one
-positional base followed by zero or more replacements. A `list` literal is
+An app-declared shape's call constructs a record: either named fields (every
+field without a declared `= literal` default, each omitted defaulted field
+taking its literal; answers, stored records and plan conformance still require
+every field), or one positional base followed by zero or more replacements. A `list` literal is
 a list of its items, left to right; their types meet as a ternary's arms do (`type-list-item` when they do
 not), and a trailing comma is kept. There is no spread (`[...xs, x]` is
 refused), object literal, bracket indexing, assignment

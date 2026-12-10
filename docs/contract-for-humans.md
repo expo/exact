@@ -239,14 +239,18 @@ component Editor
 ```
 
 `Fields(title=…, pinned=…)` constructs a record and must supply every field
-exactly once. `Fields(fields, title=value)` copies the base and replaces named
-fields. It does not mutate the base. Fields are read with `fields.title`.
-Only app-declared shapes can be constructed this way; compiler-owned shapes
-such as `Router` and `Geometry` come from their designated operations.
+without a default exactly once. A shape field may declare a literal default
+(`pinned: bool = false`: number, string, `true`, `false`, `none`, or `[]`),
+which `Shape(…)` takes when it omits the field. `Fields(fields, title=value)`
+copies the base and replaces named fields. It does not mutate the base. Fields
+are read with `fields.title`. Only app-declared shapes can be constructed this
+way; compiler-owned shapes such as `Router` and `Geometry` come from their
+designated operations.
 
 Records, lists, and options are values; equality is structural. Shape definitions
-must be finite and nonrecursive. Required record fields are never defaulted by
-record construction. A resource's placeholder is a separate concept.
+must be finite and nonrecursive. A field without a default is never defaulted by
+record construction, and answers, stored records, and plan conformance still
+require every field. A resource's placeholder is a separate concept.
 
 An `option<T>` is either `none` or `some(value)`. Unwrap it explicitly:
 
