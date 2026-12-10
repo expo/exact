@@ -1,5 +1,6 @@
 package dev.exact.canvas
 
+import android.graphics.Matrix
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -202,9 +203,12 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             field = !caughtFling && view.fields?.touch(e, isPrimary) == true
             val token = ++serial
             val scrollToken = scrolling.serial
+            // The list has a touch that caught its fling: its drag and its lift wait for no answer, which comes after
+            // whatever the exact thread is painting, unless a hosted view there may yet take the touch.
+            val drags = caughtFling && driving == null && scrolling.drags && view.natives?.mayTake(e.x, e.y) != true
             val fieldToken = view.fields?.serial ?: 0
             val first = MotionEvent.obtain(e)
-            waiting = true
+            waiting = !drags
             // A driven down needs the admission result before it can answer the socket.
             val finger = driving
             fun hit(words: IntArray) {
@@ -220,7 +224,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                     val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (policy.hasNestedSheet) 5 else 0)
                     longPresses = longPressesIn(words)
                     contextPending = words.getOrElse(at + 12) { 0 } != 0
-                    if (!field && words.size >= at + 13) {
+                    if (!field && !drags && words.size >= at + 13) {
                         val session = (words[at + 8].toLong() and 0xffffffffL) or (words[at + 9].toLong() shl 32)
                         candidate = view.natives?.taker(words[at], words[at + 5], words[at + 6], session)
                         if (finger != null && candidate !== finger.target) candidate = null
@@ -231,6 +235,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                             if (!contextPending) admit()
                         }
                     }
+                    if (drags) return
                     waiting = false
                     drain()
                 } finally { first.recycle() }
@@ -433,3 +438,11 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
 /** The events [Contacts] holds behind a hit reply at most: past them it abandons the reply. */
 private const val HELD = 240
+
+/** Whether [v] is drawn under ([x], [y]) of the reader, its clip aside. */
+internal fun Natives.drawnAt(v: View, x: Float, y: Float): Boolean {
+    val to = Matrix(); val from = Matrix()
+    if (!transform(v, to) || !to.invert(from)) return false
+    val at = floatArrayOf(x, y).also(from::mapPoints)
+    return at[0] >= 0f && at[1] >= 0f && at[0] < v.width && at[1] < v.height
+}
