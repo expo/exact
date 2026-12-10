@@ -33,9 +33,10 @@ import { selectedAppleBuild } from '../host/apple/link.mjs';
 import { compilerError, compilerWarnings, warningLines, depInfoInputs, newerThan, notBuildInput, otherHosts, packagedBuildChanges, receiptChanges, refuseBackendOrigin, refuseStale, staleError } from './agent-launch.mjs';
 import { CONFIG_JSON, DECLARATIONS, moduleGraph } from './module-graph.mjs';
 import { bakeOutput, bakeTarget, cargoEnvironment, claimLive, developmentBuildEnv, executableName, resolveApp, shaderWatchRoots } from './app.mjs';
-import { buildScriptOutput, refreshRustBindings } from './cargo-dep-info.mjs';
+import { buildScriptOutput, generatedBinding } from './cargo-dep-info.mjs';
 import { bakeTool, linkedBakeDir } from './linked-plan.mjs';
 import { buildHasTypescript, childValue, launchNames } from '../js/bake/src/__exact_env.mjs';
+import { appleImplementations } from '../js/bake/src/typescript.mjs';
 import { simulatorLaunch } from '../host/apple/devices.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -340,17 +341,17 @@ export function builtModule(app, receipt) {
 }
 
 /** The baker of a Rust-data app's build (bake/src/link.rs `take_linked`): its build script's executable, which links
- * the data crate the archive linked, registered in the directory the build linked its plan from. `{ baker }`, or
- * `{ refusal }` when that directory holds another bake (a build that failed after baking) or the executable is not the
- * registered one or was linked after the build ended (by a later build, even one that failed). */
+ * the data crate the archive linked, registered in the directory the build linked its plan from. `{ baker, linked }`,
+ * or `{ refusal }` when that directory holds another bake (a build that failed after baking) or the registered
+ * executable is not the one the build's receipt names (`linkedInputs.baker`, re-registered by a later build). */
 export function rustBaker(app, receipt) {
   const plan = receipt.build?.compat?.embedded?.plan?.sha256, platform = receipt.build?.compat?.inputs?.platform;
   const linked = receipt.target && plan ? linkedBakeDir({ EXACT_BAKE_OUTPUT: bakeOutput(app, developmentBuildEnv()) }, platform, receipt.target) : null;
   if (!linked || digestOf(resolve(linked, 'app.plan')) !== plan) return { refusal: 'the build did not link its plan from a bake this check can run again' };
   let baker; try { baker = JSON.parse(readFileSync(resolve(linked, 'rust-baker.json'), 'utf8')); } catch { return { refusal: 'the build registered no baker for its data crate' }; }
-  let linkedAt = NaN; try { linkedAt = statSync(baker.executable).mtimeMs; } catch {}
-  if (digestOf(baker.executable) !== baker.sha256 || !(linkedAt <= Date.parse(receipt.built))) return { refusal: "the data crate's baker was rebuilt after the build" };
-  return { baker };
+  const recorded = receipt.build?.linkedInputs?.baker;
+  if (!recorded || baker.sha256 !== recorded || digestOf(baker.executable) !== recorded) return { refusal: "the data crate's baker is not the one the build ran" };
+  return { baker, linked };
 }
 
 /** Why the build cannot run another plan of its app's, or null: what a development build that links every capability
@@ -370,23 +371,59 @@ export function buildRefusal(app, receipt) {
 const generatedInputs = (receipt, test) => (receipt.build?.binary?.inputs ?? [])
   .filter(input => typeof input?.name === 'string' && input.name.startsWith('generated:') && typeof input.path === 'string' && test(input.name));
 
+/** The first path at which `a` and `b` differ, or null. */
+const difference = (a, b, at = '') => {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return a === b ? null : at;
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const found = difference(a[key], b[key], Array.isArray(a) ? `${at}[${key}]` : `${at}.${key}`);
+    if (found !== null) return found;
+  }
+  return null;
+};
+
+/** Where the bake in `stage` differs from the build's own (`linked`) in what a build derives from a plan besides the
+ * plan: compat.json (reach, grants, assets, entries, the cohort's inputs) and artifacts.json (what the plan uses and
+ * loads, its sources, icons, extensions), from which the build composes its Swift products, Info.plist and
+ * entitlements. Only the plan's own digest and size may differ, and what the build adds to its bake's compat.json
+ * afterwards (its id, build host, target cfg and the data crate's resolved inputs, none of them read from the plan).
+ * null when they agree; a file either lacks is a difference. */
+export function derivedChange(stage, linked) {
+  const read = (dir, file) => { try { return JSON.parse(readFileSync(resolve(dir, file), 'utf8')); } catch { return null; } };
+  const compat = ({ id, buildHost, targetCfg, embedded: { plan, ...embedded } = {}, inputs: { dataCrate, ...inputs } = {}, ...rest }) => ({ ...rest, embedded, inputs });
+  const graph = ({ artifacts = [], ...rest }) => ({ ...rest, artifacts: artifacts.map(({ sha256, bytes, ...artifact }) => artifact.name === 'app.plan' ? artifact : { ...artifact, sha256, bytes }) });
+  for (const [file, strip] of [['compat.json', compat], ['artifacts.json', graph]]) {
+    const ours = read(stage, file), theirs = read(linked, file);
+    if (!ours || !theirs) return file;
+    const at = difference(strip(ours), strip(theirs));
+    if (at !== null) return `${file}${at}`;
+  }
+  return null;
+}
+
 /** Bakes a Rust-data app's plan-only edit into `stage` with the build's own baker: `{ made }`, `{ failed }` or
- * `{ refusal }`. A plan runs against the linked data crate only while the Rust the crate compiled from the Contract
- * (its shapes and sources, `contract::build_rust`) is what the Contract generates now, and while the bake writes the
- * entry the archive compiled. `refresh` regenerates a build script's generated Rust, as a build does first. */
-async function bakeRust(host, app, receipt, stage, log, refresh) {
-  const { baker, refusal } = rustBaker(app, receipt);
+ * `{ refusal }`. A plan runs against the linked data crate only while the Rust the build compiled from the Contract
+ * (each crate's shapes and sources, `contract::build_rust`) is what the Contract generates now, the bake writes the
+ * entry the archive compiled, and it derives from the plan what the build's bake did. Writes only into `stage`.
+ * `generate` reads what a build script would generate now, writing nothing. */
+async function bakeRust(host, app, receipt, stage, log, generate) {
+  const { baker, linked, refusal } = rustBaker(app, receipt);
   if (refusal) return { refusal };
+  // A build that composes Swift (host/apple/build.mjs `composing`) compiles Swift it projects from the Contract's
+  // components (`writeSwiftNames`), which no bake writes to compare.
+  const platform = receipt.target.includes('-tvos') ? 'tvos' : receipt.target.includes('-ios') ? 'ios' : 'macos';
+  if (app.modulesFor(platform, platform === 'tvos' ? 'ios' : undefined).apple.length || appleImplementations(app.dir, platform, receipt.build?.graph?.extensions).length) {
+    return { refusal: 'the build compiles Swift it generates from the Contract, which only a build makes' };
+  }
   const krate = app.manifest?.rust?.data?.crate;
-  const bindings = generatedInputs(receipt, name => name.startsWith(`generated:${krate}:`) && /\/(shapes|modules)\.rs$/.test(name));
-  if (!bindings.length) return { refusal: `the build records no Rust that ${krate} generated from the Contract, to check a new plan against` };
-  for (const { path, sha256 } of bindings) {
-    // Only what the build script says it generated from the Contract is generated again here.
-    const output = buildScriptOutput(dirname(dirname(path))), kind = path.split(sep).pop().replace(/\.rs$/, '');
-    let declared = false; try { declared = new RegExp(`^cargo::?metadata=exact-rust-${kind}=`, 'm').test(readFileSync(output, 'utf8')); } catch {}
-    if (!declared) return { refusal: `${krate}'s build script does not record ${kind}.rs as generated from the Contract, to check a new plan against` };
-    try { refresh(output); } catch { return { refusal: `${path} could not be generated again` }; }
-    if (digestOf(path) !== sha256) return { refusal: `the Contract changed the Rust ${krate} generates from it (${path.split(sep).pop()}), which only a build compiles` };
+  const bindings = generatedInputs(receipt, name => /\/(shapes|modules)\.rs$/.test(name));
+  if (!bindings.some(input => input.name.startsWith(`generated:${krate}:`))) return { refusal: `the build records no Rust that ${krate} generated from the Contract, to check a new plan against` };
+  for (const { name, path, sha256 } of bindings) {
+    const crate = name.split(':')[1], file = path.split(sep).pop();
+    let now = null; try { now = generate(buildScriptOutput(dirname(dirname(path))), path); } catch {}
+    if (!now) return { refusal: `${crate}'s build script does not record ${file} as generated from the Contract, to check a new plan against` };
+    if (now.stale) return { refusal: "the Contract compiler is older than its sources, and only a build makes it again" };
+    if (now.error) return { failed: now.error };
+    if (createHash('sha256').update(now.text).digest('hex') !== sha256) return { refusal: `the Contract changed the Rust ${crate} generates from it (${file}), which only a build compiles` };
   }
   const entry = generatedInputs(receipt, name => name.endsWith(`:${receipt.target}/entry.rs`));
   if (entry.length !== 1) return { refusal: 'the build records no generated entry to check a new plan against' };
@@ -395,6 +432,8 @@ async function bakeRust(host, app, receipt, stage, log, refresh) {
   const { code, output = '' } = await logged(baker.executable, [], log, { cwd: baker.cwd, env: { ...env, ...baker.env, OUT_DIR: stage, EXACT_BAKED: stage, EXACT_RUST_BAKE: '1' } });
   if (code) return { failed: output.trim() || `the bake exited ${code}` };
   if (digestOf(resolve(stage, 'entry.rs')) !== entry[0].sha256) return { refusal: 'the new plan changes the Rust the archive compiled (its generated entry.rs)' };
+  const derived = derivedChange(stage, linked);
+  if (derived) return { refusal: `the new plan changes what the build derived from its plan (${derived}), which only a build makes` };
   rmSync(resolve(stage, 'app.hbc'), { force: true });
   return { made: true, output };
 }
@@ -419,7 +458,7 @@ async function bakePlan(app, out, log, host) {
 /** Bakes the plan of `state`'s plan-only edit and keeps it beside the build:
  * `{ made }`; `{ failed }`, what the bake said (a build would fail on it too);
  * or `{ refusal }`, why the build needs a rebuild after all. */
-export async function makeOverride(host, app, state, { bake = bakePlan, log, refresh = output => refreshRustBindings(output) } = {}) {
+export async function makeOverride(host, app, state, { bake = bakePlan, log, generate = (output, file) => generatedBinding(output, file) } = {}) {
   let receipt, digest;
   try {
     const bytes = readFileSync(state.receipt);
@@ -436,7 +475,7 @@ export async function makeOverride(host, app, state, { bake = bakePlan, log, ref
     let output = '';
     if (rust) {
       mkdirSync(stage, { recursive: true });
-      const baked = await bakeRust(host, app, receipt, stage, log, refresh);
+      const baked = await bakeRust(host, app, receipt, stage, log, generate);
       if (!baked.made) return baked;
       output = baked.output;
     } else {
@@ -528,7 +567,7 @@ export async function waitForBuild(app, say = line => console.error(line), pause
  * plan-only edit is already baked beside it. A new plan-only edit is baked
  * instead of built, in one line; what its bake refuses fails the command, as
  * the build would have. A build another process claims first is waited for and the check made again. */
-export async function buildFirst(host, app, { say = line => console.error(line), build = appleBuild, wait = waitForBuild, bake = bakePlan, refresh, retries = 2 } = {}) {
+export async function buildFirst(host, app, { say = line => console.error(line), build = appleBuild, wait = waitForBuild, bake = bakePlan, generate, retries = 2 } = {}) {
   host = host === 'ios' ? 'ios' : 'macos';
   if (host === 'macos' && process.env.EXACT_MAC_BIN) return 0; // the caller's own binary: the driver says it did not check
   await wait(app, say);
@@ -546,7 +585,7 @@ export async function buildFirst(host, app, { say = line => console.error(line),
   if (!state.missing && state.changed.every(path => planSource(path, app, graph))) {
     const override = planOverride(host, app, state, graph);
     if (override) return checked(override.plan);
-    const log = resolve(app.dir, '.exact', `${host}-plan.log`), made = await makeOverride(host, app, state, { bake, log, ...(refresh ? { refresh } : {}) }), what = named(app, state.changed);
+    const log = resolve(app.dir, '.exact', `${host}-plan.log`), made = await makeOverride(host, app, state, { bake, log, ...(generate ? { generate } : {}) }), what = named(app, state.changed);
     if (made.made) {
       const baked = nativeBuild(host, app), override = planOverride(host, app, baked);
       if (!override) {
@@ -570,7 +609,7 @@ export async function buildFirst(host, app, { say = line => console.error(line),
   say(`building for ${label(host)}: ${reason}; its log: ${shown(log)}`);
   const { code, output } = await build(buildArgs(host, app), log, say, app);
   // Another build took the claim between the check and this one (two started together): wait for it, then decide again.
-  if (code && retries > 0 && /Apple build busy for/.test(output)) return buildFirst(host, app, { say, build, wait, bake, refresh, retries: retries - 1 });
+  if (code && retries > 0 && /Apple build busy for/.test(output)) return buildFirst(host, app, { say, build, wait, bake, generate, retries: retries - 1 });
   if (code) say(failureSummary(output, { host, code, log: shown(log) }));
   // The compiler's warnings, which Cargo said for the bake's build script (LLP 1116.004 D7): the new ones in full.
   else for (const line of warningLines(app.dir, host, compilerWarnings(output))) say(line);
