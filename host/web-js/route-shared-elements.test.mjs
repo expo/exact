@@ -733,9 +733,12 @@ engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, top-gated e
       await gated.waitSettled();
       const active = (await gated.log()).filter(e => !e.skipped && e.groups.length > 0);
       expect(active, go).toEqual([]);
+      await gated.reset();
       await gated.p.click(`[data-testid="${back}"]`);
       await gated.p.waitForFunction(sel => !document.querySelector(sel), `[data-testid="${back}"]`);
       await gated.waitSettled();
+      const backActive = (await gated.log()).filter(e => !e.skipped && e.groups.length > 0);
+      expect(backActive, back).toEqual([]);
     }
     await gated.reset();
     await gated.p.click('[data-testid="gated-cut"]');
@@ -886,7 +889,7 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
 
     // 8. Covered-route visibility probe on a route with `transition="all 600ms linear"` triggers
     //    zero spurious pre-snapshot CSS visibility/opacity transitions on pop.
-    await st.p.waitForTimeout(700);
+    await st.p.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running'));
     await st.reset();
     await st.p.click('[data-testid="edge-back-item-2"]');
     await st.waitDone(1);

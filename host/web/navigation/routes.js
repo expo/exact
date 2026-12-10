@@ -108,11 +108,14 @@ function beneathOf(nav) {
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
 export const visitOf = (el, attr) => {
-  const v = attr ? attr(el, "data-exact-visit") : el?.getAttribute?.("data-exact-visit");
+  const v = typeof attr === "function" ? attr(el, "data-exact-visit") : el?.getAttribute?.("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
-const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, visit: visitOf(el) });
+export const selectorOf = (el, attr) => ({
+  key: typeof attr === "function" ? attr(el, "navigationKey") : el?.getAttribute?.("navigationKey") ?? null,
+  visit: visitOf(el, attr),
+});
 /** Find the stack and route in `stacks` that `sel` selects, or null when none matches.
  * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
  * falling back only to unvisited static routes with that key — never a route carrying a different visit.
@@ -154,6 +157,11 @@ export function underlayOf(nav) {
   return { shown, id, url: id == null ? undefined : visits.get(String(id)) };
 }
 const routesIn = (node) => viewChildren(node).filter((r) => r.hasAttribute("navigationKey") && !leaving(r));
+/** Sibling routes sharing `route`'s stack container, unwrapping `data-exact-list-item` rows and skipping leaving routes. */
+export const siblingRoutesOf = (route) => {
+  const parent = route ? viewParent(route) : null;
+  return parent ? routesIn(parent) : [];
+};
 /** The navigation roots under `root`, in tree order. */
 export const navigationRoots = (root) => NAV_ROOTS && root ? treeWatch(root).carrying("navigationBack") : [];
 const setInert = (el, on) => {
@@ -1314,7 +1322,7 @@ export const navigation = {
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
-          shown.set(nav, showing.map(selectorOf));
+          shown.set(nav, showing.map((r) => selectorOf(r)));
           if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }

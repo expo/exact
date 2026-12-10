@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { visitOf, selectIn } from '../web/navigation/routes.js';
+import { visitOf, selectorOf, selectIn } from '../web/navigation/routes.js';
 
 let mockShownStacks = () => new Map();
 let mockHoldRoutes = () => () => {};
@@ -9,7 +9,9 @@ mock.module('./navigation.js', () => ({
   holdRoutes: (...args) => mockHoldRoutes(...args),
   navTabsOf: nav => mockNavTabsOf(nav),
   visitOf,
+  selectorOf,
   selectIn,
+  siblingRoutesOf: route => (route?.parentElement?.children ?? []).filter(c => c.hasAttribute?.('navigationKey') && !c.hasAttribute?.('data-exiting')),
   inertAncestor: () => false,
 }));
 
@@ -1327,6 +1329,36 @@ test('reduced motion and browser-animated traversal cut pending and running rout
     cut(true);
     expect(fadeEntry.skipped).toBe(true);
     fadeEntry.finishAll();
+    await globalThis.exact.viewTransition();
+
+    // Ordinary (non-UA) Back that changes stacks also cancels a running route-changing crossFade.
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [], inflight, [], true);
+    const ordFade = transitions.at(-1);
+    ordFade.finishUpdate();
+    commit(() => { mountedStack = [routeHome]; return true; }, [], inflight, [], false);
+    expect(ordFade.skipped).toBe(true);
+    ordFade.finishAll();
+    await globalThis.exact.viewTransition();
+
+    // Pending in-page shared flight on a routed app drains ahead of a UA traversal (`beforeTraversal`).
+    const inPageEl = makeEl('pill');
+    const inPageParent = {};
+    const inA = { parentNode: inPageParent, nextSibling: inPageEl };
+    const inB = { parentNode: inPageParent, nextSibling: null };
+    inPageEl.parentNode = inPageParent;
+    inPageEl.nextSibling = inB;
+    const inPageOrder = [];
+    mountedStack = [routeHome];
+    commit(() => { inPageOrder.push('in-page'); return true; }, [
+      { gone: false, s: 2, $r: () => ({ ranges: [[inA, inB, false, true]], scopes: [], arrives: ['pill'] }) },
+    ], inflight, [], false);
+    const pendingInPage = transitions.at(-1);
+    beforeTraversal();
+    inPageOrder.push('ua-back');
+    expect(pendingInPage.skipped).toBe(true);
+    expect(inPageOrder).toEqual(['in-page', 'ua-back']);
+    pendingInPage.finishAll();
     await globalThis.exact.viewTransition();
     expect(inflight.n).toBe(0);
   } finally {
