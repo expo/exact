@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runCaps } from '../../../scripts/caps.mjs';
 import { site as siteConfig } from '../constants/site.ts';
 import {
@@ -20,11 +21,13 @@ import {
   snapshotVersion,
   stripArchivedNavigation,
   updateVersionsRegistrySource,
+  versionIdProblems,
 } from '../tools/snapshot-version.ts';
 import createWorker from '../worker/index.ts';
 
 const SITE = resolve(import.meta.dir, '..');
-const EXACT2: ArchivedVersion = { id: 'exact2', label: 'Exact 2', archived: true };
+const EXACT2: ArchivedVersion = { id: 'exact2', label: 'Exact 2', archived: true, commit: 'e2'.repeat(20) };
+const BLOB = 'https://github.com/expo/exact/blob';
 
 test('version path helpers classify latest vs archived paths and resolve aliases', () => {
   expect(versionOfPath('/', [EXACT2])).toBe(LATEST_VERSION);
@@ -47,6 +50,14 @@ test('version path helpers classify latest vs archived paths and resolve aliases
   expect(resolveArchivedIndexAlias('/docs/exact2', [EXACT2])).toBe('/docs/exact2/start');
   expect(resolveArchivedIndexAlias('/docs/exact2/start', [EXACT2])).toBeNull();
   expect(defaultVersionLabel('exact2')).toBe('Exact 2');
+});
+
+test('a version id starts with a letter, and no two ids give the same route prefix', () => {
+  expect(versionIdProblems(['exact2', 'exact3', 'exact-4'])).toEqual([]);
+  expect(versionIdProblems(['2'])).toEqual(['Invalid version id "2": start with a lowercase letter, then use lowercase letters, digits, and hyphens.']);
+  expect(versionIdProblems(['-exact2', 'Exact2'])).toHaveLength(2);
+  expect(versionIdProblems(['exact2', 'exact-2'])).toEqual(['Version ids "exact2" and "exact-2" both prefix their routes with "exact2", so their pages would collide.']);
+  expect(versionIdProblems(['exact2', 'exact2'])).toHaveLength(1);
 });
 
 test('siteOverview keeps /llms.txt latest-only and adds one footnote line only when archived versions exist', () => {
@@ -89,6 +100,14 @@ test('snapshotVersion copies public docs and recipes, strips site-only nav entri
     writeFileSync(join(siteDir, 'prompts/recipes/website.md'), '```prompt Website\nRead docs/recipes/website.md.\n```\n');
     writeFileSync(join(siteDir, 'constants/versions.ts'), readFileSync(join(SITE, 'constants/versions.ts'), 'utf8'));
 
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.com');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'exact2 docs');
+    const head = git('rev-parse', 'HEAD');
+
     const sampleSections = [
       { title: 'Home', tab: 'home' as const, pages: [{ route: 'home', path: '/', source: 'site/pages/home.md', landing: true }] },
       { title: 'Get started', tab: 'home' as const, pages: [{ route: 'startHere', path: '/docs/start', source: 'start-here.md' }] },
@@ -118,6 +137,7 @@ test('snapshotVersion copies public docs and recipes, strips site-only nav entri
       existingVersions: [],
     });
 
+    expect(result.commit).toBe(head);
     expect(result.copiedTopLevel).toEqual(['start-here.md']);
     expect(result.copiedRecipes).toEqual(['website.md']);
     expect(result.copiedPrompts).toBe(true);
@@ -136,7 +156,7 @@ test('snapshotVersion copies public docs and recipes, strips site-only nav entri
     expect(frozenNav).not.toContain('site/pages/agents.md');
 
     const registry = readFileSync(join(siteDir, 'constants/versions.ts'), 'utf8');
-    expect(registry).toContain('{ id: "exact2", label: "Exact 2", archived: true }');
+    expect(registry).toContain(`{ id: "exact2", label: "Exact 2", archived: true, commit: "${head}" }`);
     expect(updateVersionsRegistrySource(registry, [])).toContain('export const archivedVersions: ArchivedVersion[] = [];');
 
     await expect(snapshotVersion({
@@ -168,6 +188,23 @@ test('snapshotVersion copies public docs and recipes, strips site-only nav entri
       tabs: sampleTabs,
       existingVersions: [],
     })).rejects.toThrow(/reserved/);
+
+    const rejected = (options: { id: string; nextVersion?: string }) => snapshotVersion({
+      ...options,
+      docsDir,
+      siteDir,
+      sections: sampleSections,
+      headTitles: sampleHeadTitles,
+      tabs: sampleTabs,
+      existingVersions: [EXACT2],
+    });
+    await expect(rejected({ id: '2' })).rejects.toThrow('Invalid version id "2"');
+    await expect(rejected({ id: 'exact3', nextVersion: '4' })).rejects.toThrow('Invalid --next version "4"');
+    await expect(rejected({ id: 'exact-2' })).rejects.toThrow('Version ids "exact2" and "exact-2" both prefix their routes with "exact2"');
+    await expect(rejected({ id: 'exact3', nextVersion: 'exact3' })).rejects.toThrow('is the version being archived');
+    await expect(rejected({ id: 'exact3', nextVersion: 'exact2' })).rejects.toThrow('is already archived');
+    expect(existsSync(join(docsDir, 'versions/exact-2'))).toBe(false);
+    expect(existsSync(join(docsDir, 'versions/exact3'))).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -270,7 +307,7 @@ test('caps.mjs ignores archived recipes and generated navigation snapshots under
   }
 });
 
-test('tools/gen.ts builds Latest and archived versions with version-scoped links, non-colliding routes, and Latest-only overview', () => {
+test('tools/gen.ts builds Latest and archived versions with version-scoped links, non-colliding routes, and Latest-only overview', async () => {
   const root = mkdtempSync(join(SITE, 'node_modules/.version-gen-'));
   const dir = join(root, 'docs/site');
   const write = (rel: string, content: string) => {
@@ -282,6 +319,7 @@ test('tools/gen.ts builds Latest and archived versions with version-scoped links
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
+      '../tools/snapshot-version.ts', '../app.ts', '../constants/search.ts',
       '../../../editors/vscode/syntaxes/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -304,10 +342,10 @@ export const sections = [
 ];
 `);
     write('pages/home.md', '# Exact Docs\n\nHome landing page for Exact.\n');
-    write('../start-here.md', '# Start here\n\nRead [the guide](guide.md) next.\n\n{{START_PROMPT}}\n');
+    write('../start-here.md', '# Start here\n\nRead [the guide](guide.md) and [the CLI](../contract/README.md) next.\n\n{{START_PROMPT}}\n');
     write('../guide.md', '# Guide\n\nBack to [start](start-here.md).\n');
     write('prompts/guide.md', '```prompt Latest guide prompt\nUse Exact 3 docs/{{SOURCE}}.\n```\n');
-    write('../versions/exact2/start-here.md', '# Start here\n\nRead [the Exact 2 guide](guide.md) and [testing](testing.md#perf) next.\n\n{{START_PROMPT}}\n');
+    write('../versions/exact2/start-here.md', '# Start here\n\nRead [the Exact 2 guide](guide.md), [testing](testing.md#perf) and [the CLI](../contract/README.md#usage) next.\n\n{{START_PROMPT}}\n');
     write('../versions/exact2/testing.md', '# Testing\n\nArchived testing notes.\n');
     write('../versions/exact2/guide.md', '# Guide\n\nBack to [Exact 2 start](start-here.md).\n');
     write('../versions/exact2/prompts/guide.md', '```prompt Frozen exact2 prompt\nUse Exact 2 docs/{{SOURCE}} and docs/start-here.md.\n```\n');
@@ -344,7 +382,11 @@ export const sections = [
     expect(exact2Start).not.toContain('"href":"/docs/guide"');
     expect(exact2Start).toContain('/docs/exact2/start.md');
     expect(exact2Start).not.toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
-    expect(exact2Start).toContain('docs/versions/exact2/testing.md#perf');
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    expect(latestStart).toContain(`"href":"${BLOB}/${head}/contract/README.md"`);
+    expect(exact2Start).toContain(`"href":"${BLOB}/${EXACT2.commit}/docs/testing.md#perf"`);
+    expect(exact2Start).toContain(`"href":"${BLOB}/${EXACT2.commit}/contract/README.md#usage"`);
+    expect(exact2Start).not.toContain(head);
 
     const latestGuideMd = readFileSync(join(dir, 'assets/markdown/guide.md'), 'utf8');
     const exact2GuideMd = readFileSync(join(dir, 'assets/markdown/exact2Guide.md'), 'utf8');
@@ -362,6 +404,14 @@ export const sections = [
     expect(overviewTs).not.toContain('/docs/exact2/start.md');
     expect(overviewTs).toContain('/docs/exact2/llms.txt');
 
+    const { answer } = await import(pathToFileURL(join(dir, 'app.ts')).href);
+    const moved = (url: string) => answer('resolveMoved', [url], {} as never, {} as never, {} as never);
+    const aliased = (location: string) => ({ to: location, go: location, suggestions: [] });
+    expect(await moved('/docs/latest/guide?ref=nav#part')).toEqual(aliased('/docs/guide?ref=nav#part'));
+    expect(await moved('/docs/latest.md#part')).toEqual(aliased('/docs#part'));
+    expect(await moved('/docs/exact2/?ref=nav')).toEqual(aliased('/docs/exact2/start?ref=nav'));
+    expect(await moved('/docs/latest/guide')).toEqual(aliased('/docs/guide'));
+
     write('constants/navigation.ts', `
 export const agentRows = [];
 export const searchSuggestions = [];
@@ -378,6 +428,32 @@ export const sections = [
     const clash = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
     expect(clash.exitCode).toBe(1);
     expect(clash.stderr.toString()).toContain('collides with archived version "exact2"');
+
+    write('constants/navigation.ts', `
+export const agentRows = [];
+export const searchSuggestions = [];
+export const headTitles = {};
+export const tabs = [{ id: 'home', title: 'Home', icon: 'symbol:icon.home' }];
+export const sections = [
+  { title: 'Home', tab: 'home', pages: [{ route: 'home', path: '/', source: 'site/pages/home.md', landing: true, description: 'Exact documentation home page for building apps across every host.' }] },
+  { title: 'Get started', tab: 'home', pages: [
+    { route: 'startHere', path: '/docs/start', source: 'start-here.md', description: 'Build an app with Exact 3 and read the latest guide.' },
+    { route: 'guide', path: '/docs/guide', source: 'guide.md', description: 'Latest guide covering Exact 3 architecture and patterns.' },
+    { route: 'exact2Guide', path: '/docs/exact2-guide', source: 'exact2-guide.md', description: 'Latest notes on what changed for apps built on Exact 2.' },
+  ] },
+];
+`);
+    write('../exact2-guide.md', '# Moving from Exact 2\n\nWhat to change in an older app.\n');
+    const renamed = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
+    expect(renamed.stderr.toString()).toBe('');
+    expect(renamed.exitCode).toBe(0);
+    const renamedPages = JSON.parse(readFileSync(join(dir, 'content/pages.json'), 'utf8')) as { version: string; path: string; route: string }[];
+    expect(renamedPages.map(p => [p.version, p.path, p.route])).toContainEqual(['latest', '/docs/exact2-guide', 'exact2Guide']);
+    expect(renamedPages.map(p => [p.version, p.path, p.route])).toContainEqual(['exact2', '/docs/exact2/guide', 'exact2Guide_2']);
+    expect(readFileSync(join(dir, 'content/exact2Guide.ts'), 'utf8')).toContain('"path":"/docs/exact2-guide"');
+    expect(readFileSync(join(dir, 'content/exact2Guide_2.ts'), 'utf8')).toContain('"path":"/docs/exact2/guide"');
+    expect(readFileSync(join(dir, 'app.contract'), 'utf8')).toContain('  exact2Guide_2 "/docs/exact2/guide" render=build activate=idle');
+    expect(readFileSync(join(dir, 'content/nav.ts'), 'utf8')).toContain('"route":"exact2Guide_2","depth":0,"parent":""');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -396,6 +472,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
+      '../tools/snapshot-version.ts',
       '../../../editors/vscode/syntaxes/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -429,13 +506,13 @@ export const sections = [
     git('add', '-A');
     git('commit', '-q', '-m', 'exact2 initial');
 
-    write('docs/start-here.md', '# Start here\n\nExact 2 final docs right before cutover.\n');
+    write('docs/start-here.md', '# Start here\n\nExact 2 final docs right before cutover. Read [the CLI](../contract/README.md).\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'exact2 final docs');
     const lastExact2Sha = git('rev-parse', 'HEAD');
 
     write('package.json', JSON.stringify({ name: 'exact3', private: true }, null, 2));
-    write('docs/start-here.md', '# Start here\n\nExact 3 brand new docs.\n');
+    write('docs/start-here.md', '# Start here\n\nExact 3 brand new docs. Read [the CLI](../contract/README.md).\n');
     write('docs/recipes/website.md', '# Recipe: a website\n\nExact 3 website recipe.\n');
     write('docs/site/prompts/recipes/website.md', '```prompt Exact 3 Website\nUse Exact 3 docs/recipes/website.md.\n```\n');
     write('docs/site/constants/navigation.ts', `
@@ -459,9 +536,16 @@ export const sections = [
 
     expect(findLastCommitForVersion(root, 'exact2')).toBe(lastExact2Sha);
 
+    const archivedOnly = await snapshotVersion({ id: 'exact2', fromGit: true, repoDir: root, docsDir: join(root, 'docs'), siteDir: dir });
+    expect([archivedOnly.ref, archivedOnly.commit, archivedOnly.nextVersion]).toEqual([lastExact2Sha, lastExact2Sha, undefined]);
+    const stillBlocked = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
+    expect(stillBlocked.exitCode).toBe(1);
+    expect(stillBlocked.stderr.toString()).toContain('"exact2" is archived. Once top-level docs/ holds the "exact3" docs, set CURRENT_DOCS_VERSION = "exact3" there.');
+
     const snapped = await snapshotVersion({
       id: 'exact2',
       fromGit: true,
+      force: true,
       nextVersion: 'exact3',
       repoDir: root,
       docsDir: join(root, 'docs'),
@@ -473,13 +557,21 @@ export const sections = [
     expect(readFileSync(join(root, 'docs/versions/exact2/prompts/recipes/website.md'), 'utf8')).toContain('Use Exact 2');
     const updatedVersions = readFileSync(join(dir, 'constants/versions.ts'), 'utf8');
     expect(updatedVersions).toContain('CURRENT_DOCS_VERSION = "exact3"');
-    expect(updatedVersions).toContain('{ id: "exact2", label: "Exact 2", archived: true }');
+    expect(updatedVersions).toContain(`{ id: "exact2", label: "Exact 2", archived: true, commit: "${lastExact2Sha}" }`);
 
     const unblocked = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
     expect(unblocked.stderr.toString()).toBe('');
     expect(unblocked.exitCode).toBe(0);
     expect(readFileSync(join(dir, 'content/startHere.ts'), 'utf8')).toContain('Exact 3 brand new docs.');
-    expect(readFileSync(join(dir, 'content/exact2StartHere.ts'), 'utf8')).toContain('Exact 2 final docs right before cutover.');
+    const exact2Start = readFileSync(join(dir, 'content/exact2StartHere.ts'), 'utf8');
+    expect(exact2Start).toContain('Exact 2 final docs right before cutover.');
+    expect(exact2Start).toContain(`"href":"${BLOB}/${lastExact2Sha}/contract/README.md"`);
+    expect(readFileSync(join(dir, 'content/startHere.ts'), 'utf8')).toContain(`"href":"${BLOB}/${git('rev-parse', 'HEAD')}/contract/README.md"`);
+
+    write('package.json', JSON.stringify({ name: 'exact4', private: true }, null, 2));
+    const skipped = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
+    expect(skipped.exitCode).toBe(1);
+    expect(skipped.stderr.toString()).toContain('bun --cwd docs/site run snapshot-version exact3 --from-git --next exact4');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

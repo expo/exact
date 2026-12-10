@@ -170,7 +170,10 @@ async function resolve(url: string): Promise<Result<'resolveMoved'>> {
   const go = (to: string) => ({ to, go: `${to}?from=${encodeURIComponent(clean)}`, suggestions: [] });
   if (moved.redirects[clean]) return go(moved.redirects[clean]);
   const alias = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean);
-  if (alias) return { to: alias, go: alias, suggestions: [] };
+  if (alias) {
+    const location = `${alias}${url.slice(url.search(/[?#]|$/))}`;
+    return { to: location, go: location, suggestions: [] };
+  }
   if (clean !== url && moved.pages.some(p => p.path === clean)) return { to: clean, go: clean, suggestions: [] };
   const asked = new Set(words(clean));
   const suggestions = moved.pages

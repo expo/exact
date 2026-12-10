@@ -10,6 +10,15 @@ export function registerVersioningTests({ visit, withPage }) {
     await visit(page, '/docs/latest/recipes/website');
     await page.waitForURL('**/docs/recipes/website');
     expect(new URL(page.url()).pathname).toBe('/docs/recipes/website');
+
+    await visit(page, '/docs/latest/recipes/website?ref=alias#a-deep-link');
+    await page.waitForURL(url => new URL(url).pathname === '/docs/recipes/website');
+    const { pathname, search, hash } = new URL(page.url());
+    expect([pathname, search, hash]).toEqual(['/docs/recipes/website', '?ref=alias', '#a-deep-link']);
+
+    await visit(page, '/docs/latest/recipes/website/#a-deep-link');
+    await page.waitForURL(url => new URL(url).pathname === '/docs/recipes/website');
+    expect(new URL(page.url()).hash).toBe('#a-deep-link');
   }));
 
   if (archivedVersions.length === 0) {

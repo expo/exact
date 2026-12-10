@@ -272,6 +272,10 @@ test('Markdown, the worker and the files it does not see', async () => {
   expect(await get('/.well-known/mcp.json')).toEqual({ status: 404, type: 'application/json', location: null });
   const install = await fetch(`${origin}/.exact/install/`);
   expect([install.status, install.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
+  for (const path of ['/assets/markdown/startHere.md', '/assets/markdown/tools/startHere.json']) {
+    const copy = await fetch(`${origin}${path}`);
+    expect([path, copy.status, copy.headers.get('X-Robots-Tag')]).toEqual([path, 200, 'noindex']);
+  }
 });
 
 test("a font named by its content is cached for a year, so the browser does not request it again when the runtime replaces the page's sheet", async () => {

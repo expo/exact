@@ -300,6 +300,8 @@ writeFileSync(
     CACHE_CONTENT_NAMED,
     '/assets/*',
     '  ! Cache-Control',
+    '/assets/markdown/*',
+    '  X-Robots-Tag: noindex',
     ...contentNamedFonts.flatMap(f => [`/${f}`, CACHE_CONTENT_NAMED]),
     ...(ORIGIN ? ['/.well-known/ard.json', '/.well-known/ai-catalog.json'].flatMap(path => [path, '  Content-Type: application/ai-catalog+json']) : []),
     ...archivedVersions.flatMap(v => [`/docs/${v.id}/*`, '  X-Robots-Tag: noindex']),

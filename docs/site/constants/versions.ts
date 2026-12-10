@@ -2,6 +2,7 @@ export type ArchivedVersion = {
   id: string;
   label: string;
   archived: true;
+  commit: string;
 };
 
 export const LATEST_VERSION = 'latest';

@@ -331,7 +331,8 @@ component App
   derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 1.5
   derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
   derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
-  resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
+  derive locationHash = fragment(top(nav)) == "" ? "" : `#${fragment(top(nav))}`
+  resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url + locationHash : "") as shape Moved else empty()
   mutation markdown as shape Markdown then copyFetched
   mutation address as shape Address then copyAddress
   mutation toolDestination as shape ToolDestination then openToolPage
@@ -364,7 +365,7 @@ component App
   state active = ""
   state visible: string[] = []
   derive from = pageReady and page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
-  derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) : ""
+  derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) + locationHash : ""
   derive destination = moved.go != "" ? moved.go : slashless
   state askedTool = ""
   state askedPath = ""

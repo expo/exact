@@ -42,9 +42,10 @@ between the edit and the full build removes the generated Markdown and indexes.
 
 ## Publishing
 
-`.github/workflows/docs.yml` builds the site after a push to `main` that changes `docs/` and
-publishes that build to the Cloudflare Pages project `exact-docs`. For a pull request with the
-`docs-preview` label it only builds, and `docs-preview-publish.yml` publishes that build at
+`.github/workflows/docs.yml` builds the site after a push to `main` that changes `docs/` or the
+root `package.json` (see "Versioned docs and major-version cutover") and publishes that build to
+the Cloudflare Pages project `exact-docs`. For a pull request with the `docs-preview` label it
+only builds, and `docs-preview-publish.yml` publishes that build at
 `https://pr-<number>.exact-docs.pages.dev` until the pull request closes or loses the label
 (`docs-preview-cleanup.yml`). A job that builds runs the branch's code and holds no secret; a job
 that holds the Cloudflare token uploads a build's files without running them.
@@ -263,10 +264,12 @@ a live endpoint, or anything else that someone must keep running, only to earn a
 Latest docs always build from top-level `docs/` to `/docs/...` (`/` and `/docs` are the home landing
 pages, and `/docs/latest` plus `/docs/latest/*` 301 redirect to `/docs` and `/docs/:splat`).
 Archived versions live under `docs/versions/<id>/` and are registered in `constants/versions.ts`,
-which also records `CURRENT_DOCS_VERSION`. `tools/gen.ts` compares root `package.json`'s `"name"`
-against `CURRENT_DOCS_VERSION` and fails loudly if a major version bump lands before the outgoing
-version is archived. There is no manual feature flag: the version switcher dropdown renders only when
-`archivedVersions` is non-empty.
+which also records `CURRENT_DOCS_VERSION`. `tools/gen.ts` fails whenever root `package.json`'s
+`"name"` differs from `CURRENT_DOCS_VERSION`, whether or not earlier versions are archived, so a
+major version bump cannot land before the outgoing version is archived and `CURRENT_DOCS_VERSION`
+names the new one. A version id starts with a lowercase letter, and no two ids may give the same
+route prefix (`exact2` and `exact-2` both give `exact2`). There is no manual feature flag: the
+version switcher dropdown renders only when `archivedVersions` is non-empty.
 
 Before (or right after) replacing top-level `docs/` for a major version (for example, freezing Exact 2
 when Exact 3 lands on `main`):
@@ -282,8 +285,10 @@ when Exact 3 lands on `main`):
    `--from-git` finds the last git commit whose root `package.json` `"name"` matched `exact2` (or pass
    `--from-ref <ref>` explicitly). This copies top-level `docs/*.md` (excluding `diary.md` and
    `issues.md`), `docs/recipes/`, `docs/site/prompts/`, and a stripped, frozen `navigation.ts` into
-   `docs/versions/exact2/`, registers `exact2` in `constants/versions.ts`, and updates
-   `CURRENT_DOCS_VERSION` to `exact3`.
+   `docs/versions/exact2/`, registers `exact2` in `constants/versions.ts` with the commit it copied
+   from, and updates `CURRENT_DOCS_VERSION` to `exact3`. An archived page's link to a file that is
+   not one of its pages, such as `../contract/README.md`, opens that file on GitHub at the recorded
+   commit.
 2. Replace top-level `docs/` and `constants/navigation.ts` with the new Latest docs, and add any
    moved-page redirects in `constants/redirects.ts`.
 3. Rebuild and commit the updated routes block in `app.contract`:
@@ -292,7 +297,8 @@ when Exact 3 lands on `main`):
    ```
    The build emits `/docs/exact2/...` pages, `/docs/exact2/llms.txt`, `version`/`archived` frontmatter
    on archived `.md` mirrors, `<meta name="robots" content="noindex, follow">`, and one wildcard
-   `X-Robots-Tag: noindex` rule for `/docs/exact2/*` in `_headers`, while keeping `sitemap.xml`,
+   `X-Robots-Tag: noindex` rule for `/docs/exact2/*` in `_headers` (`/assets/markdown/*`, the
+   copies the app reads, is `noindex` for every version), while keeping `sitemap.xml`,
    `sitemap.md`, and `/llms.txt` scoped to Latest (with a single footnote line in `/llms.txt` linking
    to `/docs/exact2/llms.txt`). Files under `docs/versions/` are outside `scripts/caps.mjs`'s recipe
    caps and Rust doc-test scans (`contract/cli/tests/it/docs.rs`).

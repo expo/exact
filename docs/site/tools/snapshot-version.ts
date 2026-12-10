@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { NavSection, NavTab } from '../constants/navigation.ts';
 import type { ArchivedVersion } from '../constants/versions.ts';
+import { routeName } from './headings.ts';
 
 const EXCLUDED_TOP_LEVEL = new Set(['diary.md', 'issues.md']);
-const VERSION_ID = /^[a-z0-9][a-z0-9-]*$/;
+const VERSION_ID = /^[a-z][a-z0-9-]*$/;
 
 export type SnapshotOptions = {
   id: string;
@@ -23,6 +24,22 @@ export type SnapshotOptions = {
   tabs?: { id: NavTab; title: string; icon: string }[];
   existingVersions?: ArchivedVersion[];
 };
+
+export function versionIdProblems(ids: readonly string[]): string[] {
+  const problems: string[] = [];
+  const idOfPrefix = new Map<string, string>();
+  for (const id of ids) {
+    if (!VERSION_ID.test(id)) {
+      problems.push(`Invalid version id "${id}": start with a lowercase letter, then use lowercase letters, digits, and hyphens.`);
+      continue;
+    }
+    const prefix = routeName(id);
+    const taken = idOfPrefix.get(prefix);
+    if (taken === undefined) idOfPrefix.set(prefix, id);
+    else problems.push(`Version ids "${taken}" and "${id}" both prefix their routes with "${prefix}", so their pages would collide.`);
+  }
+  return problems;
+}
 
 export function defaultVersionLabel(id: string): string {
   const match = /^([a-z]+)(\d+(?:\.\d+)*)$/i.exec(id);
@@ -89,7 +106,7 @@ export function updateVersionsRegistrySource(
   nextCurrentVersion?: string,
 ): string {
   const rendered = versions.length
-    ? `[\n${versions.map(v => `  { id: ${JSON.stringify(v.id)}, label: ${JSON.stringify(v.label)}, archived: true },`).join('\n')}\n]`
+    ? `[\n${versions.map(v => `  { id: ${JSON.stringify(v.id)}, label: ${JSON.stringify(v.label)}, archived: true, commit: ${JSON.stringify(v.commit)} },`).join('\n')}\n]`
     : '[]';
   const pattern = /export const archivedVersions: ArchivedVersion\[\] = \[[\s\S]*?\];/;
   if (!pattern.test(source)) {
@@ -174,11 +191,15 @@ export async function snapshotVersion(options: SnapshotOptions) {
   const docsDir = options.docsDir ?? resolve(siteDir, '..');
   const repoDir = options.repoDir ?? resolve(docsDir, '..');
 
+  const nextCurrent = options.nextVersion?.trim();
   if (!VERSION_ID.test(id)) {
-    throw new Error(`Invalid version id "${id}": use lowercase letters, digits, and hyphens.`);
+    throw new Error(`Invalid version id "${id}": start with a lowercase letter, then use lowercase letters, digits, and hyphens.`);
   }
-  if (options.nextVersion !== undefined && !VERSION_ID.test(options.nextVersion.trim())) {
-    throw new Error(`Invalid --next version "${options.nextVersion}": use lowercase letters, digits, and hyphens.`);
+  if (nextCurrent !== undefined && !VERSION_ID.test(nextCurrent)) {
+    throw new Error(`Invalid --next version "${options.nextVersion}": start with a lowercase letter, then use lowercase letters, digits, and hyphens.`);
+  }
+  if (nextCurrent === id) {
+    throw new Error(`--next "${nextCurrent}" is the version being archived: pass the version that replaces it.`);
   }
   if (options.fromGit && options.fromRef) {
     throw new Error('Pass either --from-git or --from-ref <ref>, not both.');
@@ -197,6 +218,18 @@ export async function snapshotVersion(options: SnapshotOptions) {
       extractDocsFromRef(repoDir, resolvedRef, stageDir);
       sourceDocsDir = join(stageDir, 'docs');
       sourceSiteDir = join(stageDir, 'docs/site');
+    }
+    const commit = resolvedRef ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+
+    const versionsFile = join(siteDir, 'constants/versions.ts');
+    const currentVersions = options.existingVersions ?? (
+      (await import(`${versionsFile}?versions=${Date.now()}-${Math.random()}`)) as { archivedVersions: ArchivedVersion[] }
+    ).archivedVersions;
+    const keptVersions = currentVersions.filter(v => v.id !== id);
+    const idProblems = versionIdProblems([...keptVersions.map(v => v.id), id]);
+    if (idProblems.length) throw new Error(idProblems.join('\n'));
+    if (nextCurrent !== undefined && keptVersions.some(v => v.id === nextCurrent)) {
+      throw new Error(`--next "${nextCurrent}" is already archived: pass the version that replaces "${id}".`);
     }
 
     let navSections = options.sections;
@@ -261,15 +294,7 @@ export async function snapshotVersion(options: SnapshotOptions) {
       formatArchivedNavigation(stripped.sections, stripped.headTitles, stripped.tabs),
     );
 
-    const versionsFile = join(siteDir, 'constants/versions.ts');
-    const currentVersions = options.existingVersions ?? (
-      (await import(`${versionsFile}?versions=${Date.now()}-${Math.random()}`)) as { archivedVersions: ArchivedVersion[] }
-    ).archivedVersions;
-    const nextVersions: ArchivedVersion[] = [
-      ...currentVersions.filter(v => v.id !== id),
-      { id, label, archived: true },
-    ];
-    const nextCurrent = options.nextVersion?.trim();
+    const nextVersions: ArchivedVersion[] = [...keptVersions, { id, label, archived: true, commit }];
     const updatedRegistry = updateVersionsRegistrySource(readFileSync(versionsFile, 'utf8'), nextVersions, nextCurrent);
     writeFileSync(versionsFile, updatedRegistry);
 
@@ -277,6 +302,7 @@ export async function snapshotVersion(options: SnapshotOptions) {
       id,
       label,
       ref: resolvedRef,
+      commit,
       nextVersion: nextCurrent,
       targetDir,
       copiedTopLevel,
@@ -335,7 +361,7 @@ if (import.meta.main) {
   try {
     const args = parseArgs(process.argv.slice(2));
     const result = await snapshotVersion(args);
-    console.log(`Snapshotted ${result.copiedTopLevel.length} docs and ${result.copiedRecipes.length} recipes${result.ref ? ` from ${result.ref.slice(0, 10)}` : ''} into ${result.targetDir}`);
+    console.log(`Snapshotted ${result.copiedTopLevel.length} docs and ${result.copiedRecipes.length} recipes${result.ref ? ` from ${result.ref.slice(0, 10)}` : ''} into ${result.targetDir}; its links to other repository files open at ${result.commit.slice(0, 10)}`);
     console.log(`Registered ${result.id} (${result.label}) in ${result.versionsFile}${result.nextVersion ? ` and set CURRENT_DOCS_VERSION = "${result.nextVersion}"` : ''}`);
     console.log('');
     console.log('Cutover reminders:');

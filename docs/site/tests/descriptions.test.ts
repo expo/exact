@@ -22,6 +22,7 @@ function withHeadingSite(run: (dir: string, write: (path: string, content: strin
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
+      '../tools/snapshot-version.ts',
       '../../../editors/vscode/syntaxes/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
