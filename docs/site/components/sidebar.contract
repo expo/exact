@@ -128,7 +128,7 @@ component NavLink
       if item.route == current
         link href=item.href aria-current="page" id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=GroupItem flex=1 min-width=0 padding-left=11 padding-right=0
           row
-            text item.title font-size="var(--text-sm)" font-weight=500 line-height=1.4
+            text item.title font-size="var(--text-sm)" font-weight=400 line-height=1.4
       else
         link href=item.href id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=GroupItem flex=1 min-width=0 padding-left=11 padding-right=0
           row
@@ -137,7 +137,7 @@ component NavLink
       if item.route == current
         link href=item.href aria-current="page" id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=ActiveItem flex=1 min-width=0 padding-left=(item.depth == 0 ? 11 : 9) padding-right=11
           row
-            text item.title font-size="var(--text-sm)" font-weight=500 line-height=1.4
+            text item.title font-size="var(--text-sm)" font-weight=400 line-height=1.4
       else
         link href=item.href id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=Item flex=1 min-width=0 padding-left=(item.depth == 0 ? 11 : 9) padding-right=11
           row
