@@ -282,3 +282,115 @@ fn a_commit_that_moves_and_resizes_or_scales_a_pager_reads_its_areas_again() {
         }
     }
 }
+
+/// A pager of three pages, the first as `page` says and around it `wrap`, whose
+/// `row` holds them. `insert` changes what `inserted` sets,
+/// and mounts a box above what `list` shows, so scroll anchoring moves it by 40.
+/// The column's padding changes too: a commit that leaves every box around the pager
+/// alone keeps its areas without this layout check (`advance_snap_layout`).
+fn changing_pager(pager: &str, row: &str, wrap: &str, page: &str) -> String {
+    format!(
+        r##"keyframes slide
+  from translate="0px"
+  to translate="100px"
+
+component App
+  state inserted = false
+  action insert
+    inserted = true
+  view
+    column width=400 padding-bottom=(inserted ? 8 : 0) timeline-scope="--read"
+      scroll testId="pager" position="relative" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=400 height=200 {pager}
+        row width=1200 height=200 position="relative" {row}
+          box {wrap}
+            box testId="page" {page} scroll-snap-align="start"
+          box position="absolute" left=400 width=400 height=200 scroll-snap-align="start"
+          box position="absolute" left=800 width=400 height=200 scroll-snap-align="start"
+      scroll testId="list" scroll-timeline="--read y" width=200 height=95
+        if inserted
+          box height=40 flex-shrink=0
+        box height=600 flex-shrink=0
+      button testId="insert" press=insert
+        text "Insert"
+"##
+    )
+}
+
+#[test]
+fn a_commit_that_paint_moves_an_area_by_reads_the_areas_again() {
+    let mut missed = Vec::new();
+    let size = "width=400 height=200";
+    let sticky = format!(r#"{size} position=(inserted ? "sticky" : "relative") left=0"#);
+    let inset = format!(r#"{size} position="sticky" left=(inserted ? 0 : -1000)"#);
+    let fixed = format!(r#"{size} position=(inserted ? "fixed" : "absolute") left=0 top=0"#);
+    // Scaled by a quarter, it stays inside the pager's range.
+    let deep = format!(
+        r#"width=400 height=100 top=50 position="relative" translate=(inserted ? "0px 0px 100px" : "0px 0px 0px")"#
+    );
+    let timeline = format!(
+        r#"{size} animation="slide 1s linear both" animation-timeline="--read" animation-range="60px 100px""#
+    );
+    let wrap = "width=1200 height=200";
+    let hidden = r#"position="absolute" display=(inserted ? "none" : "block")"#;
+    for (what, pager, row, wrap, page) in [
+        ("nothing", "", "", wrap, size),
+        ("a sticky area", "", "", wrap, sticky.as_str()),
+        ("a sticky inset", "", "", wrap, &inset),
+        ("a sticky wrapper", "", "", &sticky, size),
+        ("a fixed area", "", "", wrap, &fixed),
+        ("a fixed wrapper", "", "", &fixed, size),
+        (
+            "translate-z",
+            "",
+            "",
+            "width=400 height=200 perspective=500",
+            &deep,
+        ),
+        (
+            "translate-z around",
+            "",
+            "perspective=500",
+            &deep,
+            "width=400 height=100",
+        ),
+        ("a scroll timeline", "", "", wrap, &timeline),
+        ("a scroll timeline around", "", "", &timeline, size),
+        ("a hidden wrapper", "", "", hidden, "width=0 height=0"),
+        (
+            "scroll-padding",
+            "scroll-padding-left=(inserted ? 0.015 : 0)",
+            "",
+            wrap,
+            size,
+        ),
+    ] {
+        let mut p = boot(&changing_pager(pager, row, wrap, page));
+        let pager = id(&p, "pager");
+        p.scroll_to(id(&p, "list"), (0., 60.));
+        p.scroll_to(pager, (400., 0.));
+        // With no display to wait for, scroll anchoring moves the list at once.
+        p.frame();
+        p.frame();
+        assert_eq!(p.scroll_of(pager).0, 400., "{what}");
+        let probes = p.snap_layout.probe_paints;
+        p.tap(id(&p, "insert")).unwrap();
+        p.frame();
+        let read = p.snap_layout.probe_paints - probes;
+        if read != usize::from(what != "nothing") {
+            missed.push((what, read));
+        }
+    }
+    assert!(missed.is_empty(), "areas read: {missed:?}");
+}
+
+#[test]
+fn a_hidden_box_declares_no_snap_area() {
+    let hidden = r#"position="absolute" display=(inserted ? "none" : "block")"#;
+    let mut p = boot(&changing_pager("", "", hidden, "width=0 height=0"));
+    let pager = id(&p, "pager");
+    let areas = |p: &mut Presenter<()>| p.snap(pager, false).unwrap().areas.len();
+    assert_eq!(areas(&mut p), 3);
+    p.tap(id(&p, "insert")).unwrap();
+    present(&mut p);
+    assert_eq!(areas(&mut p), 2);
+}

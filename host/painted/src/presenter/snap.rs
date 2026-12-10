@@ -4,6 +4,9 @@
 //! at. Android's reader aims its fling with them ([`Presenter::reader_snaps`],
 //! `Scrolling.kt`'s `snapRest`); a desktop wheel snaps here (`wheel.rs`).
 //! Apple's is `host/apple/Sources/ExactKit/ScrollSnap.swift`.
+mod carry;
+
+use self::carry::AreaLayout;
 use super::reveal::Geometry;
 use super::*;
 use exact_kernel::id::IdSet;
@@ -38,29 +41,6 @@ struct AxisLayout {
     layout: Option<AreaLayout>,
 }
 
-/// The kernel's layout that a scroller's areas along one axis come from. While
-/// it stands, a commit elsewhere (a row mounted beside the scroller, a list
-/// that grew around it) leaves the areas as they were.
-struct AreaLayout {
-    node: exact_kernel::NodeKey,
-    lengths: Vec<f32>,
-    areas: Vec<(exact_kernel::NodeKey, SnapAlign, bool)>,
-}
-
-impl AreaLayout {
-    // Frames are absolute, so a scroller that only moved differs by rounding.
-    fn near(a: f32, b: f32) -> bool {
-        (a - b).abs() <= 0.02
-    }
-
-    fn same(&self, other: &Self) -> bool {
-        self.node == other.node
-            && self.areas == other.areas
-            && self.lengths.len() == other.lengths.len()
-            && (self.lengths.iter().zip(&other.lengths)).all(|(&a, &b)| Self::near(a, b))
-    }
-}
-
 /// The nodes that declare a snap area of `node` along an axis: each with its
 /// alignment, whether a snap stops at it, and its `scroll-margin` there. A
 /// nested scroll container captures its own.
@@ -73,6 +53,9 @@ fn area_nodes(
     let mut walk: Vec<ViewId> = node.children();
     while let Some(c) = walk.pop() {
         let Some(n) = kernel.node(c) else { continue };
+        if n.style.display == Display::None {
+            continue;
+        }
         if let Some(align) = n.style.scroll_snap_align.along(vertical) {
             let m = &n.style.rare;
             let grow = if vertical {
@@ -539,131 +522,6 @@ impl<D: DataSource> Presenter<D> {
                 Some(node.id)
             })
             .collect()
-    }
-
-    /// [`AreaLayout`] of `id` along one axis in the kernel's current layout;
-    /// `None` where what is painted depends on more than that layout (a
-    /// transform, a zoom, a list's unmounted rows), or nothing is painted.
-    fn area_layout(&self, id: ViewId, vertical: bool) -> Option<AreaLayout> {
-        let kernel = self.host.kernel();
-        let node = kernel.node(id)?;
-        let axes = node.style.scroll_snap_type.axes();
-        let limits = self.collection_scroll_limits();
-        if !(if vertical { axes.1 } else { axes.0 })
-            || self.host.content_region().is_some()
-            || limits.contains_key(&id)
-            || self.host.presented(id).scroll.is_some()
-            || (self.host.runner().collection_data())
-                .iter()
-                .any(|&(view, _, _)| view == id)
-        {
-            return None;
-        }
-        let mut up = kernel.node(id);
-        while let Some(n) = up {
-            if n.style.display == Display::None
-                || self.host.presented(n.id).moves()
-                || self.brush.zoom_bounds(kernel, &n).is_some()
-            {
-                return None;
-            }
-            up = n.parent.and_then(|p| kernel.node(p));
-        }
-        let max = (self.brush)
-            .scroll_bounds(
-                kernel,
-                None,
-                &node,
-                None,
-                &|id| self.host.presented(id),
-                self.host.transformed_presented(),
-            )
-            .max;
-        let (f, borders, r) = (node.frame, node.style.border_widths(), &node.style.rare);
-        let scrollport = if vertical {
-            f.height - borders[0] - borders[2]
-        } else {
-            f.width - borders[1] - borders[3]
-        };
-        let pads = if vertical {
-            [&r.scroll_padding_top, &r.scroll_padding_bottom]
-        } else {
-            [&r.scroll_padding_left, &r.scroll_padding_right]
-        };
-        let env = kernel.env_of(id);
-        let mut lengths = vec![f.width, f.height, max.0, max.1];
-        lengths.extend(borders);
-        lengths.extend(pads.map(|d| d.at_basis(&env, scrollport.max(0.0))));
-        let mut areas = Vec::new();
-        for (c, align, stop, grow) in area_nodes(kernel, &node, vertical) {
-            let area = kernel.node(c)?;
-            let mut up = Some(c).filter(|&c| c != id);
-            while let Some(at) = up {
-                if self.host.presented(at).moves() {
-                    return None;
-                }
-                up = kernel.node(at)?.parent.filter(|&p| p != id);
-            }
-            let a = area.frame;
-            lengths.extend([a.x - f.x, a.y - f.y, a.width, a.height]);
-            lengths.extend(grow);
-            areas.push((area.key, align, stop));
-        }
-        Some(AreaLayout {
-            node: node.key,
-            lengths,
-            areas,
-        })
-    }
-
-    /// [`Presenter::area_layout`] where the last paint put the scroller and
-    /// its areas as that layout says (a sticky or an inline area may differ).
-    fn painted_area_layout(&self, id: ViewId, vertical: bool) -> Option<AreaLayout> {
-        let layout = self.area_layout(id, vertical)?;
-        let kernel = self.host.kernel();
-        let painted = |id| self.boxes.iter().find(|b| b.id == id);
-        let port = painted(id)?;
-        let frame = kernel.node(id)?.frame;
-        let at = port.scroll.unwrap_or_else(|| self.scroll_of(id));
-        let near = AreaLayout::near;
-        let sized = near(port.rect.2, frame.width) && near(port.rect.3, frame.height);
-        let placed = layout.areas.iter().all(|&(key, _, _)| {
-            kernel.node_by_key(key).is_some_and(|n| {
-                painted(n.id).is_some_and(|b| {
-                    near(b.rect.0 - port.rect.0 + at.0, n.frame.x - frame.x)
-                        && near(b.rect.1 - port.rect.1 + at.1, n.frame.y - frame.y)
-                        && near(b.rect.2, n.frame.width)
-                        && near(b.rect.3, n.frame.height)
-                })
-            })
-        });
-        (sized && placed).then_some(layout)
-    }
-
-    /// Carry the saved areas of each scroller at rest on one of them to the
-    /// current layout, where that layout has them as they were: reading them
-    /// again takes a paint of the whole tree ([`Presenter::snap_probe_needed`]).
-    pub(crate) fn carry_snap_layouts(&mut self) {
-        let kernel = self.host.kernel();
-        let stamp = kernel.layout_stamp();
-        let stale: Vec<_> = (self.snap_layout.axes.iter())
-            .filter(|(_, axis)| axis.stamp != stamp && axis.absent != Some(stamp))
-            .filter(|(&(id, vertical), axis)| {
-                let at = self.scroll_of(id);
-                !self.snap_busy(id)
-                    && axis.rested(if vertical { at.1 } else { at.0 }).is_some()
-                    && axis.layout.as_ref().is_some_and(|saved| {
-                        self.area_layout(id, vertical)
-                            .is_some_and(|now| saved.same(&now))
-                    })
-            })
-            .map(|(&key, _)| key)
-            .collect();
-        for key in stale {
-            if let Some(axis) = self.snap_layout.axes.get_mut(&key) {
-                axis.stamp = stamp;
-            }
-        }
     }
 
     /// A gesture keeps the areas its release uses until it rests. Other scrollers can
