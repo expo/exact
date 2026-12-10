@@ -403,7 +403,7 @@ fn the_compiler_refuses_what_an_atom_cannot_be() {
         let error = refused(&source);
         assert!(error.contains(code), "{code} for\n{source}\n{error}");
     }
-    // A face names its paint, empty for its kind's: a field is never defaulted.
+    // A face names its paint, empty for its kind's: a compiler record's field has no default.
     let unpainted = APP.replace(
         ", color=\"light-dark(#d52c36, #ff6762)\", backgroundColor=\"\"",
         "",

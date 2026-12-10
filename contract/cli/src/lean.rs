@@ -946,10 +946,8 @@ impl Emitter<'_> {
                     None => ".none".into(),
                 };
                 let mut fields = Vec::new();
-                for a in args {
-                    if let Expr::NamedArg(n, v, _) = a {
-                        fields.push(format!("({}, {})", string(n), self.expr(v)?));
-                    }
+                for (n, v) in contract_types::records::record_fields(shapes, name, args) {
+                    fields.push(format!("({}, {})", string(n), self.expr(v)?));
                 }
                 format!("(.record {} {base} [{}])", string(name), fields.join(", "))
             }

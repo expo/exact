@@ -203,6 +203,9 @@ pub struct Shapes {
     pub routes: Option<exact_route::Table>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
+    /// Shape name → its defaulted fields' literals, which `Shape(…)` takes
+    /// for a field it omits. Answers and stored records still name every field.
+    pub defaults: BTreeMap<String, BTreeMap<String, contract_syntax::Expr>>,
     /// Declared named `enum`s → allowed string members in order (#2290).
     pub enums: BTreeMap<String, Vec<String>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
@@ -1172,6 +1175,7 @@ pub fn check_declarations(
         }
         shapes.map.insert(s.name.clone(), fields);
     }
+    records::declare_defaults(file, &mut shapes)?;
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
