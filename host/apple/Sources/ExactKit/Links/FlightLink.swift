@@ -11,6 +11,73 @@ import AppKit
 import UIKit
 #endif
 
+/// Per-corner radii `[topLeft, topRight, bottomRight, bottomLeft]` interpolated across a flight.
+package struct FlightCornerRadii: Equatable {
+    package var topLeft: CGFloat
+    package var topRight: CGFloat
+    package var bottomRight: CGFloat
+    package var bottomLeft: CGFloat
+
+    package static let zero = Self(0, 0, 0, 0)
+
+    package init(_ tl: CGFloat, _ tr: CGFloat, _ br: CGFloat, _ bl: CGFloat) {
+        topLeft = max(0, tl); topRight = max(0, tr); bottomRight = max(0, br); bottomLeft = max(0, bl)
+    }
+
+    package init(repeating r: CGFloat) { self.init(r, r, r, r) }
+
+    package init(_ values: [CGFloat]) {
+        self.init(values.count > 0 ? values[0] : 0, values.count > 1 ? values[1] : 0,
+                  values.count > 2 ? values[2] : 0, values.count > 3 ? values[3] : 0)
+    }
+
+    package var maxRadius: CGFloat { max(max(topLeft, topRight), max(bottomRight, bottomLeft)) }
+    package var isZero: Bool { maxRadius <= 0.001 }
+    package var sizes: [CGSize] {
+        [CGSize(width: topLeft, height: topLeft), CGSize(width: topRight, height: topRight),
+         CGSize(width: bottomRight, height: bottomRight), CGSize(width: bottomLeft, height: bottomLeft)]
+    }
+
+    /// The shared corner radius when every positive corner has the same radius (so `CALayer.cornerRadius` +
+    /// `maskedCorners` matches without a shape mask), or `nil` when positive corners differ.
+    package var uniformRadius: CGFloat? {
+        let r = maxRadius
+        guard r > 0.001 else { return 0 }
+        let ok = [topLeft, topRight, bottomRight, bottomLeft].allSatisfy { $0 <= 0.001 || abs($0 - r) < 0.01 }
+        return ok ? r : nil
+    }
+
+    /// Core Animation corner mask in y-down (`NodeView`) coordinates (matching iOS and flipped AppKit `NodeView`s,
+    /// even before AppKit attaches a newly added backing layer and updates `contentsAreFlipped()`).
+    package var cornerMask: CACornerMask {
+        let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        var out: CACornerMask = []
+        for (r, mask) in zip([topLeft, topRight, bottomRight, bottomLeft], masks) where r > 0.001 {
+            out.insert(mask)
+        }
+        return out
+    }
+
+    package static func mix(_ a: Self, _ b: Self, progress p: CGFloat) -> Self {
+        Self(a.topLeft + (b.topLeft - a.topLeft) * p,
+             a.topRight + (b.topRight - a.topRight) * p,
+             a.bottomRight + (b.bottomRight - a.bottomRight) * p,
+             a.bottomLeft + (b.bottomLeft - a.bottomLeft) * p)
+    }
+}
+
+/// Photo-edge appearance (per-corner radii and inside-photo fill) carried across an image flight.
+package struct FlightPhotoEdge {
+    package var radii: FlightCornerRadii
+    package var fill: CGColor?
+
+    package static let none = Self(radii: .zero, fill: nil)
+
+    package init(radii: FlightCornerRadii = .zero, fill: CGColor? = nil) {
+        self.radii = radii; self.fill = fill
+    }
+}
+
 /// The look an arriver shows while it flies: where its image is drawn,
 /// in its own bounds (`applyImageLayer` defers to it).
 package struct FlightLook {
@@ -25,23 +92,20 @@ package struct FlightLook {
     /// keeps this scale while it flies, as a style (UIKit) or a layout
     /// (AppKit) would otherwise undo it.
     package var scale: CGFloat? = nil
-    /// Corner radius and masked corners applied directly to the flying image
-    /// sublayer when an unmatted letterboxed image flies to or from a rounded box.
-    package var imageRadius: CGFloat? = nil
-    package var imageCorners: CACornerMask? = nil
-    /// Authored fill painted strictly inside `imageLayer` (never in letterbox bars)
-    /// when a transparent cover bitmap suppresses the outer box fill during flight.
-    package var imageFill: CGColor? = nil
+    /// Outer box per-corner radii at the current progress (preserved across interruptions).
+    package var boxRadii: FlightCornerRadii = .zero
+    /// Photo-edge corner radii and inside-photo fill applied directly to `imageLayer`.
+    package var imageEdge: FlightPhotoEdge = .none
     /// Whether the fitted image covers its box at the current flight progress (preserved across interruptions).
     package var coversBox: Bool = false
-    /// Suppresses the box's background fill and gradient while flying so a loading
-    /// placeholder on a `cover` end does not paint letterbox bars around a `contain` photo.
+    /// Suppresses the box's background fill, gradient, and `backgroundColor` animations while flying so a
+    /// loading placeholder on a `cover` end does not paint letterbox bars around a `contain` photo.
     package var hideBoxFill: Bool = false
     package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil,
-                 scale: CGFloat? = nil, imageRadius: CGFloat? = nil, imageCorners: CACornerMask? = nil,
-                 imageFill: CGColor? = nil, coversBox: Bool = false, hideBoxFill: Bool = false) {
+                 scale: CGFloat? = nil, boxRadii: FlightCornerRadii = .zero,
+                 imageEdge: FlightPhotoEdge = .none, coversBox: Bool = false, hideBoxFill: Bool = false) {
         self.image = image; self.contentClip = contentClip; self.stand = stand; self.scale = scale
-        self.imageRadius = imageRadius; self.imageCorners = imageCorners; self.imageFill = imageFill
+        self.boxRadii = boxRadii; self.imageEdge = imageEdge
         self.coversBox = coversBox; self.hideBoxFill = hideBoxFill
     }
 }

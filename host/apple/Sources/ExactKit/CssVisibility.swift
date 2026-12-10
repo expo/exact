@@ -118,7 +118,8 @@ extension NodeView {
     /// Suppresses or restores running `backgroundColor` Core Animation specs
     /// to match CSS visibility and `flightLook?.hideBoxFill`.
     package func syncBoxFillVisibility() {
-        presenter?.boxAnimations.boxVisibility(id, hidden: cssVisibilityHidden || flightLook?.hideBoxFill == true, clock: presenter?.session?.clock)
+        let hideFlight = flightLook?.hideBoxFill == true && presenter?.views[id] === self
+        presenter?.boxAnimations.boxVisibility(id, hidden: cssVisibilityHidden || hideFlight, clock: presenter?.session?.clock)
     }
 
     #if os(macOS)

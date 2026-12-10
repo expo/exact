@@ -17,12 +17,8 @@ package struct FlightImagePlacement {
     /// Whether the fitted image covers the laid-out border box with no letterbox or content margin.
     package var coversBox: Bool
 
-    package init(image: CGRect, clip: CGRect, coversBox: Bool? = nil) {
-        self.image = image; self.clip = clip
-        self.coversBox = coversBox ?? (
-            image.minX <= 0.001 && image.minY <= 0.001 && image.maxX >= 0.999 && image.maxY >= 0.999
-            && clip.minX <= 0.001 && clip.minY <= 0.001 && clip.maxX >= 0.999 && clip.maxY >= 0.999
-        )
+    package init(image: CGRect, clip: CGRect, coversBox: Bool) {
+        self.image = image; self.clip = clip; self.coversBox = coversBox
     }
 
     package static func rectCovers(image: CGRect, clip: CGRect, box: CGRect, tol: CGFloat = 0.5) -> Bool {
@@ -33,11 +29,13 @@ package struct FlightImagePlacement {
             && clip.maxX >= box.maxX - tol && clip.maxY >= box.maxY - tol
     }
 
-    package func fraction(in box: CGRect, coversBox: Bool? = nil) -> Self {
-        guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero, coversBox: coversBox ?? false) }
+    package func fraction(in box: CGRect, coversBox: Bool) -> Self {
+        guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero, coversBox: coversBox) }
         return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box), coversBox: coversBox)
     }
 }
+
+private final class FlightCornerMaskLayer: CAShapeLayer {}
 
 extension NodeView {
     /// Native fields keep their published editor box for field layout (LLP
@@ -102,19 +100,108 @@ extension NodeView {
             image = box
             covers = (fit == "cover" || fit == "fill") && kernelContentBox == nil
         }
-        return FlightImagePlacement(image: image, clip: content).fraction(in: box, coversBox: covers)
+        return FlightImagePlacement(image: image, clip: content, coversBox: covers).fraction(in: box, coversBox: covers)
     }
 
     package static let allFlightCorners: CACornerMask = [
         .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
     ]
 
-    /// Choose corner mask across a flight without snapping at progress 0 when two
-    /// different partial-corner masks meet (e.g. an interrupted flight).
-    package static func blendCorners(from: CACornerMask, to: CACornerMask, progress: CGFloat) -> CACornerMask {
-        if from.isEmpty { return to }
-        if to.isEmpty { return from }
-        return progress < 0.5 ? from : to
+    /// Visible solid `background_color` fill (non-zero alpha), or `nil` when absent/transparent.
+    package var visibleBackgroundFill: CGColor? {
+        cgColor("background_color").flatMap { $0.alpha > 0 ? $0 : nil }
+    }
+
+    /// Resolved per-corner radii `[tl, tr, br, bl]` in `box`.
+    package func flightCornerRadii(in box: CGRect) -> FlightCornerRadii {
+        FlightCornerRadii(cornerRadii(in: box))
+    }
+
+    /// Resting photo-edge appearance: corners and solid fill move onto `imageLayer` only when the
+    /// fitted photo covers the full box (a letterboxed `contain` image keeps square photo edges).
+    package func flightPhotoEdge(placement: FlightImagePlacement, in box: CGRect) -> FlightPhotoEdge {
+        placement.coversBox
+            ? FlightPhotoEdge(radii: flightCornerRadii(in: box), fill: visibleBackgroundFill)
+            : .none
+    }
+
+    /// Whether an active image flight owns this view's outer corner mask (so `applyBoxMask` leaves it intact).
+    package var flightOwnsBoxMask: Bool {
+        flightLook != nil && flightLook?.scale == nil && kind == "image"
+            && style["clip_path"] == nil && style["mask_image"] == nil && !hasBoxFilter
+    }
+
+    /// Apply interpolated per-corner radii to `target`, using `CALayer.cornerRadius` + `maskedCorners`
+    /// when a single circular/continuous radius represents all positive corners and a `CAShapeLayer` mask
+    /// otherwise so mixed or partial-to-partial corners interpolate smoothly without snapping.
+    package func applyFlightCorners(_ radii: FlightCornerRadii, to target: CALayer,
+                                    clipWhenZero: Bool = false, replaceShapeMask: Bool = false) {
+        let local = CGRect(origin: .zero, size: target.bounds.size)
+        let shape = CornerShape(style["corner_shape"])
+        let canReplaceMask = replaceShapeMask || target.mask == nil || target.mask is FlightCornerMaskLayer
+        if radii.isZero {
+            if canReplaceMask, target.mask != nil { target.mask = nil }
+            target.cornerRadius = 0
+            target.maskedCorners = Self.allFlightCorners
+            target.masksToBounds = clipWhenZero
+            return
+        }
+        let maxHalf = min(local.width, local.height) / 2 + 0.01
+        if let uniform = radii.uniformRadius, uniform > 0, uniform <= maxHalf,
+           shape == nil || shape?.isAppleContinuous == true {
+            if canReplaceMask, target.mask != nil { target.mask = nil }
+            target.cornerRadius = uniform
+            target.cornerCurve = shape?.isAppleContinuous == true ? .continuous : .circular
+            target.maskedCorners = radii.cornerMask
+            target.masksToBounds = true
+            return
+        }
+        if canReplaceMask, local.width > 0, local.height > 0 {
+            let reduced = BorderPaint.reduced(radii.sizes, in: local)
+            let mask = (target.mask as? FlightCornerMaskLayer) ?? FlightCornerMaskLayer()
+            mask.frame = local
+            mask.path = BorderPaint.roundedRect(local, reduced, shape: shape)
+            mask.fillColor = CGColor(gray: 1, alpha: 1)
+            if target.mask !== mask { target.mask = mask }
+            target.cornerRadius = 0
+            target.maskedCorners = Self.allFlightCorners
+            target.masksToBounds = true
+        } else {
+            target.cornerRadius = radii.maxRadius
+            target.cornerCurve = shape?.isAppleContinuous == true ? .continuous : .circular
+            let mask = radii.cornerMask
+            target.maskedCorners = mask.isEmpty ? Self.allFlightCorners : mask
+            target.masksToBounds = true
+        }
+    }
+
+    package func clearFlightCornerMask(from target: CALayer?) {
+        if target?.mask is FlightCornerMaskLayer { target?.mask = nil }
+    }
+
+    /// Restore a landed view's corner mask, fill suppression, box layer, gradient, and authored clip mask.
+    package func restoreFlightBox() {
+        #if os(iOS) || os(tvOS)
+        let target: CALayer? = layer
+        #else
+        let target: CALayer? = layer
+        #endif
+        clearFlightCornerMask(from: target)
+        target?.maskedCorners = Self.allFlightCorners
+        syncBoxFillVisibility()
+        applyBoxLayer()
+        applyGradientLayer()
+        applyBoxMask()
+    }
+
+    /// Where a flying image is drawn in its shown box at `progress`: moves in points from A's
+    /// drawn rectangle to B's.
+    package static func interpolateFlightRect(from: CGSize, fit start: CGRect, to: CGSize, fit end: CGRect, progress p: CGFloat) -> CGRect {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * p }
+        return CGRect(x: mix(start.minX * from.width, end.minX * to.width),
+                      y: mix(start.minY * from.height, end.minY * to.height),
+                      width: mix(start.width * from.width, end.width * to.width),
+                      height: mix(start.height * from.height, end.height * to.height))
     }
 
     private static func blendFill(from: CGColor?, to: CGColor?, progress: CGFloat) -> CGColor? {
@@ -142,19 +229,8 @@ extension NodeView {
         ])
     }
 
-    /// Corner mask of positive radii for a flying image sublayer.
-    /// `NodeView` is y-down (`isFlipped == true`) on every Apple platform, so
-    /// minY is always the top even before AppKit's first layout pass syncs `contentsAreFlipped`.
-    package func flightCornerMask(in box: CGRect) -> CACornerMask {
-        let radii = cornerRadii(in: box)
-        let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-        var out: CACornerMask = []
-        for (r, mask) in zip(radii, masks) where r > 0 { out.insert(mask) }
-        return out
-    }
-
-    /// Whether this image visibly paints a box matte (background fill, gradient, or border)
-    /// outside its fitted pixels — e.g. an intentional frame around a `contain` image.
+    /// Whether this image visibly paints a box matte (background fill, animated background, gradient,
+    /// or border) outside its fitted pixels — e.g. an intentional frame around a `contain` image.
     package func hasImageBoxMatte(placement: FlightImagePlacement) -> Bool {
         let uniform = number("border_width")
         let sides = ["top", "right", "bottom", "left"]
@@ -163,9 +239,10 @@ extension NodeView {
             return number("border_width_" + side, uniform) > 0 && styleName != "none" && styleName != "hidden"
         }
         if hasBorder { return true }
-        let hasFill = cgColor("background_color").map { $0.alpha > 0 } ?? false
+        let hasFill = visibleBackgroundFill != nil
+        let hasAnimatedFill = presenter?.boxAnimations.hasBackgroundColorAnimation(id) == true
         let hasGradient = style["background_image"] != nil
-        return (hasFill || hasGradient) && !placement.coversBox
+        return (hasFill || hasAnimatedFill || hasGradient) && !placement.coversBox
     }
 
     /// Whether `applyImageLayer` will render a bitmap sublayer for this flying node.
@@ -181,20 +258,30 @@ extension NodeView {
             && (raster?.image ?? stand?.image) != nil
     }
 
-    /// Resolve whether to suppress placeholder box fill and what photo-edge corner radius,
-    /// corner mask, and inside-photo fill to apply on `imageLayer` during an image flight.
-    package func flightImageDecoration(start: FlightImagePlacement, end: FlightImagePlacement, stand: (any ImageLease)?,
-                                       fromPhotoRadius: CGFloat, fromPhotoCorners: CACornerMask, fromPhotoFill: CGColor?,
-                                       toBox: CGRect, progress: CGFloat) -> (hideBoxFill: Bool, radius: CGFloat?, corners: CACornerMask?, fill: CGColor?) {
-        let hideFill = canFlyOnImageLayer(stand: stand) && (!start.coversBox || !end.coversBox) && !hasImageBoxMatte(placement: end)
-        guard hideFill else { return (false, nil, nil, nil) }
-        let toRadius = end.coversBox ? (cornerRadii(in: toBox).max() ?? 0) : 0
-        let photoRadius = fromPhotoRadius + (toRadius - fromPhotoRadius) * progress
-        let toCorners = end.coversBox ? flightCornerMask(in: toBox) : []
-        let photoCorners = Self.blendCorners(from: fromPhotoCorners, to: toCorners, progress: progress)
-        let toFill = end.coversBox ? cgColor("background_color").flatMap { $0.alpha > 0 ? $0 : nil } : nil
-        let photoFill = Self.blendFill(from: fromPhotoFill, to: toFill, progress: progress)
-        return (true, photoRadius, photoCorners.isEmpty ? nil : photoCorners, photoFill)
+    /// Compute the complete `FlightLook` for one frame of an image flight on iOS or macOS.
+    package func flightImageLook(start: FlightImagePlacement?, natural: CGSize, stand: (any ImageLease)?,
+                                 fromSize: CGSize, toSize: CGSize, shownSize: CGSize, slotBounds: CGRect,
+                                 fromBoxRadii: FlightCornerRadii, fromEdge: FlightPhotoEdge,
+                                 fromHidingBoxFill: Bool, progress p: CGFloat) -> FlightLook {
+        let toBox = CGRect(origin: .zero, size: toSize)
+        let end = flightImagePlacement(natural: natural, in: slotBounds)
+        let startP = start ?? end
+        let imgRect = Self.interpolateFlightRect(from: fromSize, fit: startP.image, to: toSize, fit: end.image, progress: p)
+        let clipRect = Self.interpolateFlightRect(from: fromSize, fit: startP.clip, to: toSize, fit: end.clip, progress: p)
+        let coversNow = (p <= 0 && startP.coversBox) || (p >= 1 && end.coversBox)
+            || (startP.coversBox && end.coversBox)
+            || FlightImagePlacement.rectCovers(image: imgRect, clip: clipRect, box: CGRect(origin: .zero, size: shownSize))
+        let boxRadii = FlightCornerRadii.mix(fromBoxRadii, flightCornerRadii(in: toBox), progress: p)
+        let canFly = canFlyOnImageLayer(stand: stand)
+        let matte = hasImageBoxMatte(placement: end)
+        let toEdge = flightPhotoEdge(placement: end, in: toBox)
+        let hideFill = canFly && !matte
+            && (!startP.coversBox || !end.coversBox || (fromHidingBoxFill && style["background_image"] == nil))
+        let photoRadii = canFly ? FlightCornerRadii.mix(fromEdge.radii, toEdge.radii, progress: p) : .zero
+        let photoFill = hideFill ? Self.blendFill(from: fromEdge.fill, to: toEdge.fill, progress: p) : nil
+        return FlightLook(image: imgRect, contentClip: clipRect, stand: stand, boxRadii: boxRadii,
+                          imageEdge: FlightPhotoEdge(radii: photoRadii, fill: photoFill),
+                          coversBox: coversNow, hideBoxFill: hideFill)
     }
 
     /// A content-box update can move content without changing the node's frame.

@@ -178,7 +178,7 @@ extension NodeView {
         if kind != "image", imageLayer == nil { return }
         if ImageLink.pixelated?.apply(self) == true { return }
         if ImageLink.pixelated?.owns(imageLayer) == true { imageLayer?.removeFromSuperlayer(); imageLayer = nil }
-        guard !cssVisibilityHidden, style["image_rendering"]?.string != "pixelated", kind == "image", !hasSymbol, style["tint_color"] == nil, let bitmap = raster?.image ?? flightLook?.stand?.image else {
+        guard canFlyOnImageLayer(stand: flightLook?.stand), let bitmap = raster?.image ?? flightLook?.stand?.image else {
             imageLayer?.removeFromSuperlayer(); imageLayer = nil; return
         }
         if let look = flightLook {
@@ -198,13 +198,9 @@ extension NodeView {
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
             l.sample(rendering: style["image_rendering"]?.string, hdr: bitmap.isHDR, headroom: bitmap.headroom,
                      limit: style["dynamic_range_limit"]?.string, fresh: !mounted)
-            let radius = look.imageRadius ?? 0
-            l.cornerRadius = radius
-            l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
-            l.maskedCorners = look.imageCorners ?? NodeView.allFlightCorners
-            l.masksToBounds = radius > 0
+            applyFlightCorners(look.imageEdge.radii, to: l, replaceShapeMask: true)
             let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
-            l.backgroundColor = opaqueAlpha ? nil : look.imageFill
+            l.backgroundColor = opaqueAlpha ? nil : look.imageEdge.fill
             return
         }
         let content = drawnContentBox()
@@ -255,7 +251,7 @@ extension NodeView {
         let holds = gravity.map { $0 == .resize || Self.naturalAspect(pixels, bitmap.naturalSize) } ?? false
         if let existing = imageLayer as? NodeImageLayer, existing.superlayer === pictureHost,
            existing.frame == clip, existing.cornerRadius == radius, existing.cornerCurve == layer.cornerCurve,
-           existing.backgroundColor == nil,
+           existing.backgroundColor == nil, existing.mask == nil,
            (radius == 0 || existing.maskedCorners == corners) {
             // A flight's look samples a crop of the pixels (`contentsRect`), which a landed picture leaves
             if holds, let gravity, existing.sublayers?.isEmpty != false, existing.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1),
@@ -292,10 +288,12 @@ extension NodeView {
         // the clip around it, or seeds one from the clip, in the caller's animation, looks again when the move ends
         let moves = picture.map { l.frame != clip || $0.frame != fitted } ?? (l.contents != nil && !holds)
         if animates, moves, Presenter.animationMayBeOpen { CATransaction.setCompletionBlock { [weak self] in self?.applyImageLayer() } }
+        clearFlightCornerMask(from: l)
         if l.frame != clip { l.frame = clip }
         if l.cornerRadius != radius { l.cornerRadius = radius }
         if l.cornerCurve != layer.cornerCurve { l.cornerCurve = layer.cornerCurve }
-        if radius > 0, l.maskedCorners != corners { l.maskedCorners = corners }
+        let restingCorners = radius > 0 ? corners : Self.allFlightCorners
+        if l.maskedCorners != restingCorners { l.maskedCorners = restingCorners }
         if l.backgroundColor != nil { l.backgroundColor = nil }
         if holds, let gravity {
             // A fitted picture moving to its centred place, or in a moving clip, shows the current pixels meanwhile

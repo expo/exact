@@ -98,13 +98,7 @@ extension NodeView {
     /// a node's layer is flipped (y down) as the view is, and iOS's names
     /// then mean the same corners.
     private func cornerMask(_ radii: [CGFloat]) -> CACornerMask {
-        let flipped = layer?.contentsAreFlipped() ?? true
-        let masks: [CACornerMask] = flipped
-            ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-            : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner, .layerMaxXMinYCorner, .layerMinXMinYCorner]
-        var corners: CACornerMask = []
-        for (r, mask) in zip(radii, masks) where r > 0 { corners.insert(mask) }
-        return corners
+        FlightCornerRadii(radii).cornerMask
     }
 
     private static let borderWidthKeys = ["border_width_top", "border_width_right", "border_width_bottom", "border_width_left"]
@@ -530,7 +524,7 @@ extension NodeView {
         if ImageLink.pixelated?.apply(self) == true { return }
         if ImageLink.pixelated?.owns(imageLayer) == true { imageLayer?.removeFromSuperlayer(); imageLayer = nil }
         if cssVisibilityHidden || style["image_rendering"]?.string == "pixelated" { imageLayer?.removeFromSuperlayer(); imageLayer = nil; return }
-        if let look = flightLook, let layer, kind == "image", !hasSymbolLeaf, style["tint_color"] == nil, let bitmap = raster?.image ?? look.stand?.image {
+        if let look = flightLook, let layer, canFlyOnImageLayer(stand: look.stand), let bitmap = raster?.image ?? look.stand?.image {
             guard let crop = RasterGeometry.crop(look.image, to: look.contentClip ?? bounds, flipped: layer.contentsAreFlipped()) else {
                 imageLayer?.removeFromSuperlayer(); imageLayer = nil; return
             }
@@ -545,13 +539,9 @@ extension NodeView {
             let frame = ImageLink.animated?.frame(for: self) ?? bitmap.image
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
             RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
-            let radius = look.imageRadius ?? 0
-            l.cornerRadius = radius
-            l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
-            l.maskedCorners = look.imageCorners ?? NodeView.allFlightCorners
-            l.masksToBounds = radius > 0
+            applyFlightCorners(look.imageEdge.radii, to: l, replaceShapeMask: true)
             let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
-            l.backgroundColor = opaqueAlpha ? nil : look.imageFill
+            l.backgroundColor = opaqueAlpha ? nil : look.imageEdge.fill
             l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
             return
         }
@@ -571,10 +561,12 @@ extension NodeView {
         if (l.contents as AnyObject?) !== frame { l.contents = frame }
         RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
         l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
+        clearFlightCornerMask(from: l)
         if l.cornerRadius != plan.radius { l.cornerRadius = plan.radius }
         let curve: CALayerCornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
         if l.cornerCurve != curve { l.cornerCurve = curve }
-        if plan.radius > 0, l.maskedCorners != plan.corners { l.maskedCorners = plan.corners }
+        let restingCorners = plan.radius > 0 ? plan.corners : Self.allFlightCorners
+        if l.maskedCorners != restingCorners { l.maskedCorners = restingCorners }
         let clips = plan.radius > 0
         if l.masksToBounds != clips { l.masksToBounds = clips }
         if l.backgroundColor != nil { l.backgroundColor = nil }

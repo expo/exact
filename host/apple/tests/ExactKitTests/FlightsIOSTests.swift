@@ -168,10 +168,10 @@ final class FlightsIOSTests: XCTestCase {
         let layer = try XCTUnwrap((p.views[4]?.superview as? FlightClip)?.superview as? FlightLayer)
         XCTAssertTrue(layer.superview === window)
     }
-    private func png(_ root: URL, _ name: String, width: Int, height: Int) throws {
+    private func png(_ root: URL, _ name: String, width: Int, height: Int, alpha: CGFloat = 1) throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(red: 0.9, green: 0.88, blue: 0.8, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 0.9, green: 0.88, blue: 0.8, alpha: alpha); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(root.appendingPathComponent(name) as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
@@ -404,10 +404,10 @@ final class FlightsIOSTests: XCTestCase {
         }
     }
 
-    private func makeImageFlightFixture() throws -> ImageFlightFixture {
+    private func makeImageFlightFixture(alpha: CGFloat = 1) throws -> ImageFlightFixture {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-flight-letterbox-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        try png(root, "photo.png", width: 300, height: 200)
+        try png(root, "photo.png", width: 300, height: 200, alpha: alpha)
         return ImageFlightFixture(root: root, presenter: presenter(), loader: RasterLoader(), resolver: AssetResolver(root: root))
     }
 
@@ -619,9 +619,28 @@ final class FlightsIOSTests: XCTestCase {
         XCTAssertEqual(topCard.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner],
                        "outer layer shares the top-only mask so bottom corners stay square")
         p.landFlight(try XCTUnwrap(p.flights[4]))
+    }
 
-        // Reverse: top-only rounded cover -> all-corner rounded contain must keep top-only mask on frame 0
-        // even when `applyBoxLayer()` runs on the `hideBoxFill` transition.
+    func testTopRoundedCoverToAllRoundedContainPreservesTopMaskAtLift() throws {
+        let fx = try makeImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        let topRoundedCover: [String: Any] = [
+            "object_fit": "cover",
+            "background_color": [30, 53, 69, 255],
+            "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+            "border_radius_bottom_right": 0.0, "border_radius_bottom_left": 0.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "topCard"], "style": topRoundedCover],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "stage"]],
+            ["op": "children", "id": 1, "ids": [4, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[4]), "photo.png", fx.loader, fx.resolver)
         p.apply(wireBatch([
             ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
             ["op": "create", "id": 5, "kind": "image", "props": ["testId": "allRoundedContain"],
@@ -925,6 +944,222 @@ final class FlightsIOSTests: XCTestCase {
         p.landFlight(try XCTUnwrap(p.flights[4]))
         XCTAssertTrue(pulseCard.layer.animation(forKey: "pulse") != nil || pulseCard.boxFill?.animation(forKey: "pulse") != nil,
                       "landing restores the backgroundColor CA animation")
+    }
+
+    func testMixedAndPartialCornerFlightsInterpolatePerCornerSmoothly() throws {
+        let fx = try makeImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        var top = Self.roundedCoverStyle
+        top["border_radius_bottom_left"] = 0.0; top["border_radius_bottom_right"] = 0.0
+        var bottom = Self.roundedCoverStyle
+        bottom["border_radius_top_left"] = 0.0; bottom["border_radius_top_right"] = 0.0
+        var unequal = Self.roundedCoverStyle
+        unequal["border_radius_top_left"] = 4.0; unequal["border_radius_bottom_left"] = 4.0
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "image", "props": ["testId": "src"], "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "stage"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[2]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "top"], "style": top],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        land(try XCTUnwrap(p.views[4]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0]]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "props": ["testId": "bottom"], "style": bottom],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.499, "y": 0.0],
+        ]))
+        let mid = try XCTUnwrap(p.views[5])
+        land(mid, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.499, "y": 0.0]]))
+        let rBefore = try XCTUnwrap(mid.flightLook?.imageEdge.radii)
+        XCTAssertTrue(mid.imageLayer?.mask is CAShapeLayer, "mixed partial corners render via per-corner shape mask")
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.501, "y": 0.0]]))
+        let rAfter = try XCTUnwrap(mid.flightLook?.imageEdge.radii)
+        XCTAssertEqual(abs(rAfter.topLeft - rBefore.topLeft), 0.016, accuracy: 0.005)
+        XCTAssertEqual(abs(rAfter.bottomLeft - rBefore.bottomLeft), 0.032, accuracy: 0.005)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 1.2, "y": 0.0]]))
+        XCTAssertGreaterThanOrEqual(mid.flightLook?.imageEdge.radii.topLeft ?? -1, 0)
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+
+        p.apply(wireBatch([
+            ["op": "flight", "id": 6, "from": 5], ["op": "destroy", "id": 5],
+            ["op": "create", "id": 6, "kind": "image", "props": ["testId": "uneven"], "style": unequal],
+            ["op": "children", "id": 3, "ids": [6]],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 6, "property": "flight", "x": 1.0, "y": 0.0],
+        ]))
+        let uneven = try XCTUnwrap(p.views[6])
+        land(uneven, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 6, "property": "flight", "x": 1.0, "y": 0.0]]))
+        XCTAssertTrue(uneven.imageLayer?.mask is CAShapeLayer, "unequal [4,16,16,4] corners use shape mask at p=1")
+        XCTAssertEqual(uneven.flightLook?.imageEdge.radii, FlightCornerRadii(4, 16, 16, 4))
+        p.landFlight(try XCTUnwrap(p.flights[6]))
+        XCTAssertNil(uneven.imageLayer?.mask)
+
+        p.apply(wireBatch([
+            ["op": "flight", "id": 7, "from": 6], ["op": "destroy", "id": 6],
+            ["op": "create", "id": 7, "kind": "image", "props": ["testId": "square"], "style": ["object_fit": "cover"]],
+            ["op": "children", "id": 3, "ids": [7]],
+            ["op": "frame", "id": 7, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 7, "property": "flight", "x": 1.0, "y": 0.0],
+        ]))
+        let square = try XCTUnwrap(p.views[7])
+        p.landFlight(try XCTUnwrap(p.flights[7]))
+        XCTAssertEqual(square.layer.maskedCorners, NodeView.allFlightCorners,
+                       "landing on a square box resets layer.maskedCorners")
+    }
+
+    func testInterruptedCoveredTranslucentFlightPreservesBlendedFillAlpha() throws {
+        let fx = try makeImageFlightFixture(alpha: 0.5)
+        defer { fx.teardown() }
+        let p = fx.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "image", "props": ["testId": "src"], "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "stage"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[2]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "first"], "style": Self.roundedCoverStyle],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 600.0, "h": 100.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.75, "y": 0.0],
+        ]))
+        let first = try XCTUnwrap(p.views[4])
+        land(first, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.75, "y": 0.0]]))
+        XCTAssertTrue(first.flightLook?.coversBox == true)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "props": ["testId": "second"], "style": Self.roundedCoverStyle],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 600.0, "h": 100.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.0, "y": 0.0],
+        ]))
+        let second = try XCTUnwrap(p.views[5])
+        land(second, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.0, "y": 0.0]]))
+        XCTAssertTrue(second.flightLook?.hideBoxFill == true)
+        XCTAssertNil(second.layer.backgroundColor)
+        XCTAssertEqual(second.imageLayer?.backgroundColor?.alpha ?? -1, 0.75, accuracy: 0.02)
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+    }
+
+    func testRoundedCoverToMatteAndAnimatedContainMattePreserveCornersAndMatte() throws {
+        let fx = try makeImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        let pulse: [String: Any] = ["id": "pulse", "k": "backgroundColor", "s": 0.0, "dl": 0.0, "d": 1.0, "n": 100.0,
+                                    "t": [0.0, 1.0], "v": [[220, 0, 0, 255], [220, 0, 0, 255]], "c": [], "fill": 3.0]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "image", "props": ["testId": "src"], "style": Self.roundedCoverStyle],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "stage"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[2]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "matted"],
+             "style": ["object_fit": "contain", "background_color": [255, 255, 255, 255]]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 300.0, "h": 500.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let matted = try XCTUnwrap(p.views[4])
+        land(matted, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        XCTAssertFalse(matted.flightLook?.hideBoxFill ?? true, "white contain matte stays visible")
+        XCTAssertEqual(try XCTUnwrap(matted.imageLayer).cornerRadius, 12.0, accuracy: 0.05,
+                       "photo corners interpolate smoothly even while preserving a contain matte")
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "props": ["testId": "animMatte"], "style": ["object_fit": "contain"]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 300.0, "h": 500.0],
+            ["op": "animations", "id": 5, "specs": [pulse]],
+            ["op": "present", "id": 5, "property": "flight", "x": 1.0, "y": 0.0],
+        ]))
+        let animMatte = try XCTUnwrap(p.views[5])
+        land(animMatte, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 1.0, "y": 0.0]]))
+        XCTAssertFalse(animMatte.flightLook?.hideBoxFill ?? true,
+                       "contain matte supplied by a backgroundColor animation stays un-suppressed")
+        XCTAssertNotNil(animMatte.layer.animation(forKey: "pulse"))
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+    }
+
+    func testInterruptedSquareFlightAndExitingHiddenFlightCleanup() throws {
+        let fx = try makeImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        var top = Self.roundedCoverStyle
+        top["border_radius_bottom_left"] = 0.0; top["border_radius_bottom_right"] = 0.0
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "image", "props": ["testId": "src"], "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "stage"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        land(try XCTUnwrap(p.views[2]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "sq"], "style": ["object_fit": "cover"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        land(try XCTUnwrap(p.views[4]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0]]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image", "props": ["testId": "partial"], "style": top],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let partial = try XCTUnwrap(p.views[5])
+        land(partial, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 5, "property": "flight", "x": 0.25, "y": 0.0]]))
+        XCTAssertEqual(partial.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner],
+                       "interrupted square flight does not leak allFlightCorners into a top-only destination")
+        XCTAssertEqual(partial.imageLayer?.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+
+        p.apply(wireBatch([
+            ["op": "exit", "id": 5],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        XCTAssertNil(p.views[5])
+        XCTAssertFalse(p.boxAnimations.tracks(5), "exiting flying image does not leak id into boxAnimations.hiddenBoxes")
+        p.apply(wireBatch([["op": "destroy", "id": 5]]))
+        XCTAssertFalse(p.boxAnimations.tracks(5))
     }
 }
 #endif

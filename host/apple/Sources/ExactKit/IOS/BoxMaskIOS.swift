@@ -25,8 +25,8 @@ extension NodeView {
     /// The layer's mask, rebuilt where the box's size is known (`display`).
     func applyBoxMask() {
         // A layout transition's surface clips with a mask of its own
-        // (`Surface.swift`) until it ends.
-        guard surface == nil else { return }
+        // (`Surface.swift`) until it ends; an image flight owns its layer's corner mask.
+        guard surface == nil, !flightOwnsBoxMask else { return }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
         // No outline where the clip's own radius rounds the corners: Core
         // Animation resizes that clip with the layer as a resize animates,
