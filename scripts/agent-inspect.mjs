@@ -254,7 +254,7 @@ const TABLE_ELEMENTS = /^(table|caption|thead|tbody|tfoot|tr|th|td|dl|dt|dd)$/;
  *           a contact's phase reads `tap {phase}`, a held request's answer `answered @{ticket} "{choice}"`, a reply with
  *           an error or `delivery: unsupported` `tap`|`type`, never `tapped`|`typed`; a delivered input whose answers did
  *           not land keeps its verb and says `landing failed: …`
- *   perf    {target} — seq [A..]B · clock [X..]Y ms · incarnation I [· partial: N walked]
+ *   perf    {target} — seq [A..]B · clock [X..]Y ms · incarnation I [· partial: what the bound reached leaves out]
  *           one row per site: component, file:line (or `site N`), then each counter the host has
  *   perf frames  period P ms (source) · presented N · late L · missed M [· overruns O] · segments S, the window's
  *           percentiles, then one line per late frame; `virtual clock: no frame was presented`
@@ -477,6 +477,19 @@ function renderNode(n, why = '') {
 /** The counters a `perf` site row may carry, in the order they print (LLP 1079 D1). */
 const COUNTERS = ['instances', 'created', 'retired', 'evaluated', 'unchanged', 'authored', 'inherited', 'moved', 'rowConstructed', 'rowRebound', 'rowRetired'];
 
+/** A `perf` read lists the `PERF_SITES` lowest-numbered sites and walks at most `PERF_VIEWS` views (LLP 1079 D2;
+ * runner/src/perf.rs, host/web-js/perf.js). What a truncated read reached: `sites`, the highest site it listed past
+ * the site bound, or exactly 500 when the walk stopped too; `views`, a walk that stopped, which leaves only `instances`
+ * low (other counters are site-wide); `unknown`, neither shown: a difference keeps only the sites that read listed. */
+export const PERF_SITES = 500, PERF_VIEWS = 20000;
+export function perfBounds(r) {
+  const sites = r.truncated && r.sites?.length >= PERF_SITES ? Math.max(...r.sites.map(x => x.site)) : null, views = !!r.truncated && r.walked >= PERF_VIEWS;
+  return { sites, views, unknown: !!r.truncated && sites == null && !views };
+}
+/** What a read reached, in words, for a refusal: the bound `b` names, else the walk. */
+export const perfBoundsText = (b, walked) => [...(b.sites != null ? [`listed ${PERF_SITES} sites, a read's most`] : []),
+  ...(b.views ? [`walked ${PERF_VIEWS} views, a read's most`] : [])].join(' and ') || `was partial (${walked} walked)`;
+
 /** `perf [<target>] [during "<op>" …]` and `perf frames [live <ms>] [late <n>]`
  * (LLP 1079 D2, D4). `during` reads, drives each quoted op through `step`, reads
  * again, and subtracts: the delta belongs to the driver, a read changes nothing.
@@ -644,7 +657,8 @@ export async function perfOp(s, args, line, step) {
     if (after.tick < before.tick || after.restarted !== before.restarted) throw Error('perf world: world restarted between reads');
     return {...after, from:{tick:before.tick, incarnation:before.incarnation, generation:before.generation, spanTicks:before.spanTicks}};
   }
-  return perfDelta(before, await s.perf(target));
+  // The whole page has no narrower target: its difference covers what the reads list.
+  return perfDelta(before, await s.perf(target), { partial: target === undefined });
 }
 
 // Session-wide work counters omitted by both hosts while still zero
@@ -656,18 +670,22 @@ const ZERO_OMITTED_WORK = new Set([
 /** Two `perf` reads' difference, site by site. Refused by name when they
  * describe different runs: another plan, another incarnation, or counters
  * that went backwards (a runner that restarted in place). A first read that
- * was partial is refused too, unless `partial`: then the difference covers
- * the sites both reads list and says `truncated`, and its resource asks and
- * session work, which no bound of the read touches, are whole. */
+ * was partial is refused too, naming the bound it reached, unless `partial`:
+ * then the difference says `truncated` and `bounds`. A read keeps the
+ * lowest-numbered sites, so it covers every site up to the lowest one either
+ * read cut at (`bounds.sites`): one the first read did not list below that
+ * had done no work. Its resource asks and session work, which no bound
+ * touches, are whole, and only `instances` reads the walk. */
 export function perfDelta(a, b, { partial = false } = {}) {
   if (!a.plan || !b.plan) throw Error('perf: a read names no plan; no difference is defined');
   // A bounded first read leaves sites out: their whole lifetime would read as new work.
-  if (a.truncated && !partial) throw Error(`perf: the first read was partial (${a.walked} walked); name a narrower target`);
+  if (a.truncated && !partial) throw Error(`perf: the first read ${perfBoundsText(perfBounds(a), a.walked)}; name a narrower target`);
   if (a.plan !== b.plan) throw Error(`perf: the plan changed between the reads (${a.plan?.slice(0, 12)} → ${b.plan?.slice(0, 12)}); no difference is defined`);
   if (a.generation !== b.generation) throw Error(`perf: generation ${a.generation} → ${b.generation} between the reads; no difference is defined`);
   if (a.incarnation !== b.incarnation) throw Error(`perf: incarnation ${a.incarnation} → ${b.incarnation} between the reads; no difference is defined`);
   if (b.seq < a.seq) throw Error(`perf: seq went back (${a.seq} → ${b.seq}): the runner restarted between the reads`);
-  const before = new Map(a.sites.map(x => [x.site, x])), covered = x => !a.truncated || before.has(x.site);
+  const [first, second] = [perfBounds(a), perfBounds(b)], cut = Math.min(first.sites ?? Infinity, second.sites ?? Infinity);
+  const before = new Map(a.sites.map(x => [x.site, x])), covered = x => x.site <= cut && (!first.unknown || before.has(x.site));
   const sites = b.sites.filter(covered).map(x => {
     const was = before.get(x.site), d = { ...x };
     for (const k of COUNTERS.slice(1)) if (typeof x[k] === 'number') {
@@ -734,7 +752,8 @@ export function perfDelta(a, b, { partial = false } = {}) {
   const walked = a.truncated && b.truncated
     ? (a.walked != null && b.walked != null ? Math.max(a.walked, b.walked) : (a.walked ?? b.walked))
     : a.truncated ? a.walked : b.walked;
-  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), walked, from: { seq: a.seq, clock: a.clock } };
+  const bounds = { sites: Number.isFinite(cut) ? cut : null, views: first.views || second.views, unknown: first.unknown || second.unknown };
+  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), bounds, walked, from: { seq: a.seq, clock: a.clock } };
 }
 
 function renderHatchPerf(r) {
@@ -860,7 +879,11 @@ export function renderPerf(r) {
       + (CONTINUOUS.has(h.event) && h.dispatched >= CONTINUOUS_FROM && h.committed * 10 >= h.dispatched * 9
         ? `\n    each ${h.event} event changed the tree, and each was a runner turn the main thread waited on`
         : ''));
-  return [`${r.target ?? 'every root'} — seq ${span(r.from?.seq, r.seq)} · clock ${span(r.from?.clock, r.clock)} ms · incarnation ${r.incarnation}${r.truncated ? ` · partial: ${r.walked} walked` : ''}${unmapped ? ` · source unavailable: ${unmapped.source?.reason ?? 'no development source map'}` : ''}`,
+  // What a bounded read leaves out (`perfBounds`): the sites past the last it lists, in plan order, and whole `instances`.
+  const bounds = r.truncated ? r.bounds ?? perfBounds(r) : null, last = bounds?.sites != null && r.sites.find(x => x.site === bounds.sites);
+  const partial = bounds ? ` · partial: ${[bounds.sites != null && `a read lists ${PERF_SITES} sites, so sites after ${last ? where(last) : `site ${bounds.sites}`} in plan order ${bounds.views ? 'may be' : 'are'} left out`,
+    bounds.views && `a read walks ${PERF_VIEWS} views, so \`instances\` counts only those`, bounds.unknown && `${r.walked} walked`].filter(Boolean).join('; ')}` : '';
+  return [`${r.target ?? 'every root'} — seq ${span(r.from?.seq, r.seq)} · clock ${span(r.from?.clock, r.clock)} ms · incarnation ${r.incarnation}${partial}${unmapped ? ` · source unavailable: ${unmapped.source?.reason ?? 'no development source map'}` : ''}`,
     pad(head), ...rows.map(pad), ...(handlers.length ? ['handlers', ...handlers] : []), ...(r.resources?.length ? ['resources asked', ...r.resources.map(x => `  ${x.name}: ${x.asked}`)] : []), ...['work', 'hostWork'].filter(k => r[k]).map(k => r[k].unmeasured ? `${k}: ${r[k].unmeasured}` : r[k].measured === false && r[k].since == null ? `${k}: no host work measured` : `${k}${r[k].measured === false ? ' (counting stopped; totals until then)' : ''} (${r[k].scope}, since ${r[k].since ?? 'unmeasured'} ${r[k].timebase}): ${Object.entries(r[k].counts ?? {}).map(([n,v]) => `${n}=${v}`).join(' ')}`)].join('\n');
 }
 
