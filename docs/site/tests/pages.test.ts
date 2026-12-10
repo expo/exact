@@ -65,13 +65,13 @@ async function get(path: string, headers: Record<string, string> = {}) {
 test('a page answers at its path, and every other spelling of it redirects there once', async () => {
   const page = { status: 200, type: 'text/html', location: null };
   expect(await get('/')).toEqual(page);
+  expect(await get('/docs')).toEqual(page);
+  expect(await get('/docs/')).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start')).toEqual(page);
   expect(await get('/docs/learn/contract-for-humans')).toEqual(page);
   expect(await get('/docs/learn/contract-for-humans/run-an-app')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
-  expect(await get('/docs')).toMatchObject({ status: 301, location: '/docs/start' });
-  expect(await get('/docs/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/start')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/start-here')).toMatchObject({ status: 301, location: '/docs/start' });
@@ -81,11 +81,13 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
 });
 
-test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md', async () => {
+test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
   const asksMarkdown = { Accept: 'text/markdown, text/html;q=0.8' };
+  expect(await get('/docs', asksMarkdown)).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  const docsCopy = await fetch(`${origin}/docs.md`);
+  if (siteConfig.origin) expect(docsCopy.headers.get('Link')).toContain(`<${siteConfig.origin}/docs>; rel="canonical"`);
   for (const [oldPath, targetMd] of [
-    ['/docs', '/docs/start.md'],
-    ['/docs/', '/docs/start.md'],
     ['/start', '/docs/start.md'],
     ['/start/', '/docs/start.md'],
     ['/start-here', '/docs/start.md'],
@@ -95,7 +97,6 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
   }
   for (const [oldMd, targetMd] of [
-    ['/docs.md', '/docs/start.md'],
     ['/start.md', '/docs/start.md'],
     ['/start-here.md', '/docs/start.md'],
     ['/recipes/website.md', '/docs/recipes/website.md'],
@@ -106,7 +107,7 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
 });
 
 test('static redirect fallbacks carry canonical /docs/... and noindex, and sitemap.xml/llms.txt/redirects stay within Pages caps', async () => {
-  for (const [oldPath, targetPath] of [['start', '/docs/start'], ['recipes/website', '/docs/recipes/website'], ['docs', '/docs/start']]) {
+  for (const [oldPath, targetPath] of [['start', '/docs/start'], ['recipes/website', '/docs/recipes/website']]) {
     const html = await Bun.file(resolve(site, 'dist', oldPath, 'index.html')).text();
     expect(html).toContain(`<link rel="canonical" href="${siteConfig.origin}${targetPath}">`);
     expect(html).toContain('<meta name="robots" content="noindex">');
@@ -118,8 +119,9 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
   const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
   const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locs).toContain(`${siteConfig.origin}/`);
+  expect(locs).toContain(`${siteConfig.origin}/docs`);
   expect(locs).toContain(`${siteConfig.origin}/docs/start`);
-  expect(locs.filter(loc => loc !== `${siteConfig.origin}/`).every(loc => loc.startsWith(`${siteConfig.origin}/docs/`))).toBe(true);
+  expect(locs.filter(loc => loc !== `${siteConfig.origin}/` && loc !== `${siteConfig.origin}/docs`).every(loc => loc.startsWith(`${siteConfig.origin}/docs/`))).toBe(true);
 });
 
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
@@ -141,16 +143,19 @@ test("llms.txt lists the pages in the sidebar's order, under its sections, with 
     .map(line => line.startsWith('## ') ? line : `${/^ */.exec(line)![0]}${/\]\((?:https?:\/\/[^/)]+)?(\/[^)]*)\.md\)/.exec(line)![1]}`);
   const expected = [...new Set(pages.map(page => page.section))].flatMap(section => [
     `## ${section}`,
-    ...pages.filter(page => page.section === section).map(page =>
-      `${pages.find(guide => guide.source === page.source) === page ? '' : '    '}${page.path === '/' ? '/index' : page.path}`),
+    ...pages.filter(page => page.section === section).map(page => {
+      const first = pages.find(guide => guide.source === page.source);
+      const indent = first !== page && first?.path !== '/' ? '    ' : '';
+      return `${indent}${page.path === '/' ? '/index' : page.path}`;
+    }),
   ]);
   expect(listed).toEqual(expected);
 });
 
 test('a page nests below a guide only when it is one of the pages the guide was split into', () => {
-  const page = (path: string, source: string) => ({ path, title: path, source, section: 'Learn' });
-  const pages = [page('/guide', 'guide.md'), page('/guide/install', 'guide.md'), page('/guide/faq', 'faq.md')];
-  expect(bySection(pages, p => p.path, () => '')).toBe('## Learn\n\n- [/guide](/guide)\n    - [/guide/install](/guide/install)\n- [/guide/faq](/guide/faq)');
+  const page = (path: string, source: string, section = 'Learn') => ({ path, title: path, source, section });
+  const listed = [page('/', 'home.md', 'Home'), page('/docs', 'home.md', 'Home'), page('/guide', 'guide.md'), page('/guide/install', 'guide.md'), page('/guide/faq', 'faq.md')];
+  expect(bySection(listed, p => p.path, () => '')).toBe('## Home\n\n- [/](/)'.concat('\n- [/docs](/docs)\n\n## Learn\n\n- [/guide](/guide)\n    - [/guide/install](/guide/install)\n- [/guide/faq](/guide/faq)'));
 });
 
 test('every recipe has a Markdown prompt that names its source', async () => {
@@ -200,6 +205,8 @@ test('a recipe uses its own prompt or expands both source references in the fold
 
 test('a chat fetcher gets Markdown at a published page path', async () => {
   const fetcher = { Accept: 'text/html', 'User-Agent': 'Claude-User/1.0' };
+  expect(await get('/docs', fetcher)).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/', fetcher)).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/learn/contract-for-humans/run-an-app', fetcher)).toEqual({ status: 200, type: 'text/markdown', location: null });
   expect(await get('/docs/start/', fetcher)).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/sitemap', fetcher)).toEqual({ status: 404, type: 'text/html', location: null });
@@ -306,7 +313,7 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   const textOf = async (id: number, name: string, args: object) => (await post(id, 'tools/call', { name, arguments: args }))[1].content[0].text;
   expect(await textOf(2, 'get_page_markdown', { path: '/docs/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
   expect(await textOf(3, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
-  expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
+  expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
   expect(await textOf(5, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);

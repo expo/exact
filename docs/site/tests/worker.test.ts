@@ -13,6 +13,8 @@ const discovery = { Link: '</llms.txt>; rel="llms-txt"', 'X-Llms-Txt': '/llms.tx
 const FILES: Record<string, [string, Record<string, string>]> = {
   '/': ['home page', HTML],
   '/index.md': ['# Home', MARKDOWN],
+  '/docs': ['docs home page', HTML],
+  '/docs.md': ['# Docs Home', MARKDOWN],
   '/docs/start': ['start page', HTML],
   '/docs/start.md': ['# Start', MARKDOWN],
   '/.exact/install/': ['install page', HTML],
@@ -22,15 +24,13 @@ const FILES: Record<string, [string, Record<string, string>]> = {
   '/llms.txt': ['# Exact Docs', { 'Content-Type': 'text/plain; charset=utf-8' }],
 };
 const REDIRECTS: Record<string, string> = {
+  '/docs/': '/docs',
   '/docs/start/': '/docs/start',
-  '/docs': '/docs/start',
-  '/docs/': '/docs/start',
-  '/docs.md': '/docs/start.md',
   '/start': '/docs/start',
   '/start/': '/docs/start',
   '/start.md': '/docs/start.md',
 };
-const worker = createWorker(['/', '/docs/start']);
+const worker = createWorker(['/', '/docs', '/docs/start']);
 const env = {
   ASSETS: {
     async fetch(request: Request) {
@@ -56,21 +56,24 @@ const fetcher = { 'User-Agent': 'Claude-User/1.0' };
 test('a request that prefers text/markdown gets the page as Markdown, and any other its HTML', async () => {
   expect(await get('/docs/start', asksMarkdown)).toMatchObject({ status: 200, type: MARKDOWN['Content-Type'], body: '# Start' });
   expect(await get('/', asksMarkdown)).toMatchObject({ status: 200, body: '# Home' });
+  expect(await get('/docs', asksMarkdown)).toMatchObject({ status: 200, type: MARKDOWN['Content-Type'], body: '# Docs Home' });
+  expect(await get('/docs', asksHtml)).toMatchObject({ status: 200, type: HTML['Content-Type'], body: 'docs home page' });
+  expect(await get('/docs/', asksHtml)).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start', { Accept: 'text/html, text/markdown;q=0.5' })).toMatchObject({ status: 200, type: HTML['Content-Type'], body: 'start page' });
   expect(await get('/docs/start.md')).toMatchObject({ status: 200, vary: null, body: '# Start' });
+  expect(await get('/docs.md')).toMatchObject({ status: 200, vary: null, body: '# Docs Home' });
   expect(await get('/.exact/install/', asksMarkdown)).toMatchObject({ status: 200, vary: 'Accept', body: 'install page' });
   expect(await get('/app.plan', asksMarkdown)).toMatchObject({ status: 200, vary: null, body: 'plan' });
 });
 
 test('moved root HTML, Markdown, and Accept: text/markdown requests 301 redirect cleanly to /docs/...', async () => {
-  for (const path of ['/start', '/start/', '/docs', '/docs/']) {
+  for (const path of ['/start', '/start/']) {
     expect([path, await get(path, asksHtml)]).toMatchObject([path, { status: 301, location: '/docs/start', vary: 'Accept' }]);
     expect([path, await get(path, asksMarkdown)]).toMatchObject([path, { status: 301, location: '/docs/start.md', vary: 'Accept' }]);
     expect([path, await get(path, { ...asksHtml, ...fetcher })]).toMatchObject([path, { status: 301, location: '/docs/start', vary: 'Accept' }]);
   }
   expect(await get('/start?utm=1', asksMarkdown)).toMatchObject({ status: 301, location: '/docs/start.md?utm=1', vary: 'Accept' });
   expect(await get('/start.md')).toMatchObject({ status: 301, location: '/docs/start.md', vary: null });
-  expect(await get('/docs.md')).toMatchObject({ status: 301, location: '/docs/start.md', vary: null });
   const head = await worker.fetch(new Request('https://docs.example.com/start.md', { method: 'HEAD' }), env);
   expect([head.status, head.headers.get('Location'), head.headers.get('Link')]).toEqual([301, '/docs/start.md', null]);
   const seenHosts: string[] = [];
@@ -106,6 +109,7 @@ test('a chat fetcher can omit Accept or send a wildcard range', async () => {
 });
 
 test('a chat fetcher leaves a trailing slash for Pages to redirect', async () => {
+  expect(await get('/docs/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs/start' });
 });
 
@@ -253,6 +257,7 @@ test('a page\'s Markdown copy names the page as its canonical URL, and other Mar
   const canonical = (path: string) => (siteConfig.origin ? `<${siteConfig.origin}${path}>; rel="canonical"` : null);
   for (const method of ['GET', 'HEAD']) {
     expect(await link('/docs/start.md', method)).toBe(canonical('/docs/start'));
+    expect(await link('/docs.md', method)).toBe(canonical('/docs'));
     expect(await link('/index.md', method)).toBe(canonical('/'));
   }
   for (const path of ['/sitemap.md', '/404.md', '/nope.md', '/start.md']) expect([path, await link(path)]).toEqual([path, null]);
@@ -389,8 +394,11 @@ test('an MCP client that sends initialize gets the handshake, three read-only to
   ]);
   const result = async (name: string, args: Record<string, unknown>) => (await rpc(rpcCall(4, 'tools/call', { name, arguments: args }), session)).body.result;
   expect(await result('get_page_markdown', { path: '/docs/start' })).toEqual({ content: [{ type: 'text', text: '# Start' }] });
-  for (const path of ['/docs/start/#a-section', '/docs/start.md', '/start', '/start/#a-section', '/start.md', '/start-here', '/docs', '/docs/', `${siteConfig.origin}/docs/start`, `${siteConfig.origin}/start`, 'https://docs.example.com/docs/start?tab=1']) {
+  for (const path of ['/docs/start/#a-section', '/docs/start.md', '/start', '/start/#a-section', '/start.md', '/start-here', `${siteConfig.origin}/docs/start`, `${siteConfig.origin}/start`, 'https://docs.example.com/docs/start?tab=1']) {
     expect([path, await result('get_page_markdown', { path })]).toEqual([path, { content: [{ type: 'text', text: '# Start' }] }]);
+  }
+  for (const path of ['/docs', '/docs/', '/docs.md', `${siteConfig.origin}/docs`]) {
+    expect([path, await result('get_page_markdown', { path })]).toEqual([path, { content: [{ type: 'text', text: '# Docs Home' }] }]);
   }
   expect(await result('get_page_markdown', { path: '/index.md' })).toEqual({ content: [{ type: 'text', text: '# Home' }] });
   expect(await result('get_site_overview', {})).toEqual({ content: [{ type: 'text', text: '# Exact Docs' }] });

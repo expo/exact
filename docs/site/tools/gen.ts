@@ -96,7 +96,11 @@ function routeName(path: string): string {
 }
 
 const GITHUB_DOCS = 'https://github.com/expo/exact/blob/main/docs/';
-const docsUrlOf = new Map(sections.flatMap(s => s.pages).map(p => [GITHUB_DOCS + p.source, ORIGIN ? `${ORIGIN}${p.path === '/' ? '/index' : p.path}.md` : GITHUB_DOCS + p.source]));
+const docsUrlOf = new Map<string, string>();
+for (const p of sections.flatMap(s => s.pages)) {
+  const key = GITHUB_DOCS + p.source;
+  if (!docsUrlOf.has(key)) docsUrlOf.set(key, ORIGIN ? `${ORIGIN}${p.path === '/' ? '/index' : p.path}.md` : key);
+}
 
 const PROMPTS = join(SITE, 'prompts');
 const folderPrompted: string[] = [];
@@ -146,7 +150,8 @@ if (recipeTitleProblems.length) {
   console.error(recipeTitleProblems.join('\n'));
   process.exit(1);
 }
-const bySource = new Map(docs.map(d => [d.nav.source, d]));
+const bySource = new Map<string, Doc>();
+for (const d of docs) if (!bySource.has(d.nav.source)) bySource.set(d.nav.source, d);
 const links: { from: string; to: string; anchor: string; ok: boolean }[] = [];
 
 function target(href: string, from: string, record = true): string {
@@ -451,7 +456,7 @@ const homeMarkdown = () => {
 const [homeTab] = tabs;
 const trailOf = (page: (typeof pages)[number]) => {
   const section = sections.find(s => s.pages.some(n => n.source === page.source));
-  if (!section || page.route === 'home') return [];
+  if (!section || page.landing) return [];
   const tab = tabs.find(t => t.id === section.tab)!;
   const entry = section.pages.find(n => n.source === page.source)!;
   const label = (title: string) => ({ title, path: '', icon: '' });
@@ -486,7 +491,7 @@ pages.forEach(page => {
   const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
   const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.source;
   const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
-  const body = `${markdown}\n${page.route === 'home' ? homeMarkdown() : ''}`;
+  const body = `${markdown}\n${page.landing ? homeMarkdown() : ''}`;
   writeFileSync(join(MARKDOWN, `${page.route}.md`), body);
   if (!page.hidden) {
     const { route, path, title, description } = page;

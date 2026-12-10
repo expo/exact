@@ -134,7 +134,7 @@ const WEBSITE = {
 };
 const graph = (...nodes: object[]) => ({ '@context': 'https://schema.org', '@graph': [...nodes, WEBSITE, EXPO] });
 function structuredData(p: Page): object {
-  if (p.path === '/') return graph();
+  if (p.path === '/' || p.path === '/docs') return graph();
   const article = {
     '@type': 'TechArticle',
     headline: p.title,
@@ -209,7 +209,7 @@ writeFileSync(
 );
 
 const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Recipes: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
-const parentOf = (p: Page) => pages.filter(q => q.path !== '/' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+const parentOf = (p: Page) => pages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = pages.find(p => p.path === '/docs/start');
 const startSite = pages.find(p => p.path === '/docs/start-site');
 function prerequisites(p: Page): string {

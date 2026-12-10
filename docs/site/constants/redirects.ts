@@ -3,7 +3,6 @@
 // hosts that read it, including the matching .md path) and a fallback page at each old path (serve and any static host).
 export const redirects: Record<string, string> = {
   '/agents': '/docs/agents',
-  '/docs': '/docs/start',
   '/learn/contract-for-agents': '/docs/learn/contract-for-agents',
   '/learn/contract-for-agents/completion-criteria': '/docs/learn/contract-for-agents/completion-criteria',
   '/learn/contract-for-agents/composition-and-lifetime': '/docs/learn/contract-for-agents/composition-and-lifetime',
