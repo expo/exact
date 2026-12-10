@@ -1282,4 +1282,43 @@ component App
         .reader_touch_with_crossing(1, (160., 100.), "touch", (125., 125.), Some(0))
         .unwrap();
     assert_eq!(slot_number(&plain, "presses"), 0.);
+
+    // Styled press_activates button inside a vertical scroller must also stay disarmed on DISARM.
+    let styled_source = r#"
+component App
+  state presses = 0
+  action onPress
+    presses = presses + 1
+  view
+    scroll width=300 height=300 overflow-x="hidden"
+      column width=300 height=900
+        button width=200 height=200 -exact-press-opacity=0.5 press=onPress
+          text "Styled"
+"#;
+    let mut styled = boot(styled_source);
+    styled.set_pointer_kind(PointerKind::Touch);
+    styled
+        .reader_touch_with_crossing(0, (100., 150.), "touch", (100., 100.), None)
+        .unwrap();
+    styled
+        .reader_touch_with_crossing(1, (102., 90.), "touch", (125., 125.), Some(64))
+        .unwrap();
+    assert_eq!(slot_number(&styled, "presses"), 0.);
+
+    // An active pan started on an unowned MOVE must still receive its final delta and panrelease on DISARM lift.
+    let mut active = boot(source);
+    active.set_pointer_kind(PointerKind::Touch);
+    active
+        .reader_touch_with_crossing(0, (40., 150.), "touch", (100., 100.), None)
+        .unwrap();
+    active
+        .reader_touch_with_crossing(2, (100., 150.), "touch", (112., 112.), Some(32))
+        .unwrap();
+    active
+        .reader_touch_with_crossing(1, (140., 90.), "touch", (125., 125.), Some(64))
+        .unwrap();
+    assert_eq!(slot_number(&active, "movedX"), 100.);
+    assert_eq!(slot_number(&active, "movedY"), -60.);
+    assert_eq!(slot_number(&active, "released"), 1.);
+    assert_eq!(slot_number(&active, "presses"), 0.);
 }
