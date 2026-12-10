@@ -8,7 +8,9 @@ export const LATEST_VERSION = 'latest';
 export const LATEST_LABEL = 'Latest';
 export const CURRENT_DOCS_VERSION = 'exact2';
 
-export const archivedVersions: ArchivedVersion[] = [];
+export const archivedVersions: ArchivedVersion[] = [
+  { id: "exact2", label: "Exact 2", archived: true },
+];
 
 export function versionPrefix(id: string): string {
   return id === LATEST_VERSION ? '/docs' : `/docs/${id}`;
