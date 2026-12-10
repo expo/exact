@@ -20,6 +20,7 @@ const SOURCE = `routes nav
   cut "/cut"
   sheet "/sheet"
   zoom "/zoom"
+  rootdup "/rootdup"
   plain "/plain"
 
 keyframes enter
@@ -74,6 +75,8 @@ component App
               text "Sheet"
             button press=go(path("zoom")) testId="go-zoom"
               text "Zoom"
+            button press=go(path("rootdup")) testId="go-rootdup"
+              text "RootDup"
             button press=go(path("plain")) testId="go-plain"
               text "Plain"
         else if e.name == "detail"
@@ -105,6 +108,11 @@ component App
             button id="back" press=back testId="back-zoom"
               text "Back"
             box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="zoom-cover"
+        else if e.name == "rootdup"
+          column navigationKey=\`\${e.id}\` class=Reveal sharedElement="dup" testId="route-rootdup" position="absolute" inset=0 background-color="#eef2f6" padding=16 gap=8
+            button id="back" press=back testId="back-rootdup"
+              text "Back"
+            text "Route root with duplicate sharedElement"
         else
           column navigationKey=\`\${e.id}\` testId="route-plain" position="absolute" inset=0 background-color="white" padding=16 gap=8
             button id="back" press=back testId="back-plain"
@@ -191,6 +199,29 @@ component App
             box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa"
 `;
 
+// Static-keyed pre-mounted routes (`navigationKey=top(nav).name` with static "home"/"detail" keys).
+const STATIC_SOURCE = `routes nav
+  home "/"
+  detail "/detail"
+
+component App
+  action go
+    nav = push(nav, path("detail"))
+  action back
+    nav = back(nav)
+
+  view
+    main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%"
+      column navigationKey="home" testId="static-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
+        box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=80 height=60 background-color="#2266aa" testId="static-home-cover"
+        button press=go testId="static-go"
+          text "Go"
+      column navigationKey="detail" testId="static-detail" position="absolute" inset=0 background-color="white" padding=16 gap=8
+        button id="back" press=back testId="static-back"
+          text "Back"
+        box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="static-detail-cover"
+`;
+
 function serveDist(dist) {
   const base = resolve(dist);
   return Bun.serve({
@@ -221,17 +252,18 @@ async function buildFixture(name, source) {
   return { dir, server: serveDist(dist) };
 }
 
-let mainFx, bareFx, gatedFx;
+let mainFx, bareFx, gatedFx, staticFx;
 beforeAll(async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
-  [mainFx, bareFx, gatedFx] = await Promise.all([
+  [mainFx, bareFx, gatedFx, staticFx] = await Promise.all([
     buildFixture('route-shared', SOURCE),
     buildFixture('route-shared-bare', BARE_SOURCE),
     buildFixture('route-shared-gated', GATED_SOURCE),
+    buildFixture('route-shared-static', STATIC_SOURCE),
   ]);
 }, 120_000);
 afterAll(() => {
-  for (const fx of [mainFx, bareFx, gatedFx]) {
+  for (const fx of [mainFx, bareFx, gatedFx, staticFx]) {
     fx?.server?.stop(true);
     if (fx?.dir) rmSync(fx.dir, { recursive: true, force: true });
   }
@@ -413,6 +445,44 @@ engineTest.chromium('hybrid route part plays alongside cross-route sharedElement
     expect(interruptLog[1].after).toEqual(['home-cover']);
     expect(interruptLog[1].groups.some(g => g.duration === 300)).toBe(true);
     expect(await p.evaluate(() => document.querySelector('[data-testid="home-cover"]').style.visibility)).toBe('');
+
+    // Popping a route root that carries an unpaired `sharedElement` (duplicate on home) still plays its declared exit.
+    await reset();
+    await p.click('[data-testid="go-rootdup"]');
+    await waitDone(1);
+    await reset();
+    await p.click('[data-testid="back-rootdup"]');
+    await waitDone(1);
+    const rootDupPop = await log();
+    expect(rootDupPop.length).toBe(1);
+    expect(rootDupPop[0].skipped).toBe(false);
+    expect(rootDupPop[0].parts).toEqual(['::view-transition-old leave']);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+engineTest.chromium('static-keyed pre-mounted routes fly shared elements on both push and pop', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage(staticFx);
+  try {
+    await reset();
+    await p.click('[data-testid="static-go"]');
+    await waitDone(1);
+    const pushLog = await log();
+    expect(pushLog.length).toBe(1);
+    expect(pushLog[0].skipped).toBe(false);
+    expect(pushLog[0].before).toEqual(['static-home-cover']);
+    expect(pushLog[0].after).toEqual(['static-detail-cover']);
+
+    await reset();
+    await p.click('[data-testid="static-back"]');
+    await waitDone(1);
+    const popLog = await log();
+    expect(popLog.length).toBe(1);
+    expect(popLog[0].skipped).toBe(false);
+    expect(popLog[0].before).toEqual(['static-detail-cover']);
+    expect(popLog[0].after).toEqual(['static-home-cover']);
     expect(errors).toEqual([]);
   } finally {
     await close();

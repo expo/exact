@@ -224,7 +224,11 @@ const selectorOf = (el, tabAttrs) => ({
   key: attrOf(el, 'navigationKey', tabAttrs),
   visit: attrOf(el, 'data-exact-visit', tabAttrs),
 });
-const sameSelector = (a, b) => a.key != null && a.key === b.key && a.visit === b.visit;
+/** Match a navigation container's selector against a route element, matching `routes.js` `selectIn`:
+ * router-backed selectors match equal visits or fall back to static unvisited routes (`visit == null`). */
+const matchesRoute = (navSel, routeSel) => navSel.key != null && navSel.key === routeSel.key
+  && (navSel.visit == null || routeSel.visit == null || navSel.visit === routeSel.visit);
+const exactSelector = (a, b) => a.key != null && a.key === b.key && a.visit === b.visit;
 
 /** Whether `tabAttrs` switches one of `nav`'s own navigation tabs (matching `routes.js` `tabsOf`). */
 function isNavTabSwitch(nav, tabAttrs) {
@@ -412,9 +416,10 @@ function singlePop(nav, was, ranges, tabAttrs) {
   const navMap = tabAttrs.get(nav);
   const hasNavSel = !!(navMap?.has('navigationKey') || navMap?.has('data-exact-visit'));
   const topRange = findRange(ranges, top);
+  const navSel = selectorOf(nav, tabAttrs);
   const popped = hasNavSel
-    ? sameSelector(selectorOf(nav, tabAttrs), selectorOf(prev, tabAttrs))
-      || (!!topRange && !topRange[3] && sameSelector(selectorOf(nav, tabAttrs), { key: top.getAttribute('navigationKey'), visit: top.getAttribute('data-exact-visit') }))
+    ? matchesRoute(navSel, selectorOf(prev, tabAttrs))
+      || (!!topRange && !topRange[3] && matchesRoute(navSel, { key: top.getAttribute('navigationKey'), visit: top.getAttribute('data-exact-visit') }))
     : !!topRange && !topRange[3];
   return popped ? { top, prev } : null;
 }
@@ -443,16 +448,20 @@ function collectRouteOld(routes, ranges, tabAttrs, arrives, scrollIds) {
       const navMap = tabAttrs.get(nav);
       if (!navMap?.has('navigationKey') && !navMap?.has('data-exact-visit')) continue;
       const nextSel = selectorOf(nav, tabAttrs);
-      if (nextSel.key == null || sameSelector(nextSel, selectorOf(top, tabAttrs))) continue;
-      if (was.some(r => inRanges(ranges, r)) || was.slice(0, -1).some(r => sameSelector(selectorOf(r, tabAttrs), nextSel))) continue;
+      if (nextSel.key == null || matchesRoute(nextSel, selectorOf(top, tabAttrs))) continue;
+      if (was.some(r => inRanges(ranges, r)) || was.slice(0, -1).some(r => matchesRoute(nextSel, selectorOf(r, tabAttrs)))) continue;
       const parent = top.parentElement;
       if (parent?.children) {
         let seenTop = false;
+        let fallback = null;
         for (const child of parent.children) {
           if (child === top) { seenTop = true; continue; }
           if (!seenTop || !child.hasAttribute?.('navigationKey')) continue;
-          if (sameSelector(selectorOf(child, tabAttrs), nextSel)) { target = child; break; }
+          const childSel = selectorOf(child, tabAttrs);
+          if (exactSelector(nextSel, childSel)) { target = child; break; }
+          if (!fallback && matchesRoute(nextSel, childSel)) fallback = child;
         }
+        if (!target) target = fallback;
       }
       if (target && (isExcludedRoute(target) || part(target, 'new') === 'none')) continue;
     }
@@ -954,6 +963,7 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
       const c = to && (curve(to) ?? curves.get(el));
       if (!c) {
         for (const [e, g] of left) {
+          if (exits.has(e)) continue;
           if (e.isConnected && !g) e.style.viewTransitionName = '';
           rules.push(`::view-transition-group(${ids.get(e)}){display:none}`);
         }
