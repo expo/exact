@@ -1141,6 +1141,13 @@ fn multi_touch_tracks_siblings_same_node_independent_lifts_and_scroll_cancel() {
     assert_eq!(log(&p), " a-d:touch2 a-d:touch3 a-c:touch3 a-c:touch2|0");
 }
 
+fn slot_number(p: &Presenter<()>, slot: &str) -> f64 {
+    match p.host().runner().slot(slot) {
+        Some(exact_plan::Value::Number(n)) => *n,
+        other => panic!("expected number in {slot}, got {other:?}"),
+    }
+}
+
 #[test]
 fn reader_fast_flick_crossing_on_lift_fires_pan_and_panrelease_without_press() {
     let source = r#"
@@ -1150,55 +1157,57 @@ component App
   state vx = 0
   state presses = 0
   action onPan(dx: number, dy: number)
+    let _ = dy
     moved = moved + dx
   action onRelease(velX: number, velY: number)
+    let _ = velY
     released = released + 1
     vx = velX
   action onPress
     presses = presses + 1
   view
     column width=300 height=300 pan=onPan panrelease=onRelease touch-action="pan-y"
-      button testId="btn" width=200 height=200 press=onPress
+      button testId="btn" width=200 height=150 press=onPress
         text "Tap"
+      button testId="disabled" disabled=true width=200 height=150 press=onPress
+        text "Disabled"
 "#;
     let mut p = boot(source);
     p.set_pointer_kind(PointerKind::Touch);
-    // Fast horizontal flick: down at (40, 100), lift at (120, 102) 25 ms later with reader crossing (+x = 1).
-    p.reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
+    p.reader_touch_with_crossing(0, (40., 60.), "touch", (100., 100.), None)
         .unwrap();
-    p.reader_touch_with_crossing(1, (120., 102.), "touch", (125., 125.), Some(1))
+    p.reader_touch_with_crossing(1, (120., 62.), "touch", (125., 125.), Some(1))
         .unwrap();
-    let num = |p: &Presenter<()>, slot: &str| match p.host().runner().slot(slot) {
-        Some(exact_plan::Value::Number(n)) => *n,
-        other => panic!("expected number in {slot}, got {other:?}"),
-    };
-    assert!(num(&p, "moved") > 0., "expected pan dx on lift crossing");
-    assert_eq!(num(&p, "released"), 1., "expected panrelease on fast flick");
-    assert!(
-        num(&p, "vx") > 500.,
-        "expected positive flick velocity, got {}",
-        num(&p, "vx")
-    );
-    assert_eq!(
-        num(&p, "presses"),
-        0.,
-        "fast flick must not also activate press"
-    );
+    assert!(slot_number(&p, "moved") > 0.);
+    assert_eq!(slot_number(&p, "released"), 1.);
+    assert!(slot_number(&p, "vx") > 500.);
+    assert_eq!(slot_number(&p, "presses"), 0.);
 
-    // A tap with crossing=0 still activates press and never starts pan.
-    let mut p2 = boot(source);
-    p2.set_pointer_kind(PointerKind::Touch);
-    p2.reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
+    let mut disabled = boot(source);
+    disabled.set_pointer_kind(PointerKind::Touch);
+    disabled
+        .reader_touch_with_crossing(0, (40., 200.), "touch", (100., 100.), None)
         .unwrap();
-    p2.reader_touch_with_crossing(1, (42., 100.), "touch", (120., 120.), Some(0))
+    disabled
+        .reader_touch_with_crossing(1, (120., 202.), "touch", (125., 125.), Some(1))
         .unwrap();
-    assert_eq!(num(&p2, "moved"), 0.);
-    assert_eq!(num(&p2, "released"), 0.);
-    assert_eq!(num(&p2, "presses"), 1.);
+    assert!(slot_number(&disabled, "moved") > 0.);
+    assert_eq!(slot_number(&disabled, "released"), 1.);
+    assert_eq!(slot_number(&disabled, "presses"), 0.);
+
+    let mut tap = boot(source);
+    tap.set_pointer_kind(PointerKind::Touch);
+    tap.reader_touch_with_crossing(0, (40., 60.), "touch", (100., 100.), None)
+        .unwrap();
+    tap.reader_touch_with_crossing(1, (42., 60.), "touch", (120., 120.), Some(0))
+        .unwrap();
+    assert_eq!(slot_number(&tap, "moved"), 0.);
+    assert_eq!(slot_number(&tap, "released"), 0.);
+    assert_eq!(slot_number(&tap, "presses"), 1.);
 }
 
 #[test]
-fn reader_vertical_lift_crossing_in_vertical_scroller_does_not_fire_pan_or_press() {
+fn reader_disarm_lift_crossing_blocks_pan_and_press_directly_and_from_history() {
     let source = r#"
 component App
   state movedX = 0
@@ -1220,48 +1229,57 @@ component App
           button testId="btn" width=200 height=200 press=onPress
             text "Tap"
 "#;
-    let num = |p: &Presenter<()>, slot: &str| match p.host().runner().slot(slot) {
-        Some(exact_plan::Value::Number(n)) => *n,
-        other => panic!("expected number in {slot}, got {other:?}"),
-    };
-
-    // Fast vertical flick crossing on lift (DOWN = 8) belongs to the vertical scroller:
-    // it must disarm plain press without firing pan or panrelease.
-    let mut vertical = boot(source);
-    vertical.set_pointer_kind(PointerKind::Touch);
-    vertical
+    // Direct scroller-owned lift crossing (DISARM = 64) disarms plain press and starts no pan.
+    let mut direct = boot(source);
+    direct.set_pointer_kind(PointerKind::Touch);
+    direct
         .reader_touch_with_crossing(0, (100., 150.), "touch", (100., 100.), None)
         .unwrap();
-    vertical
-        .reader_touch_with_crossing(1, (102., 60.), "touch", (125., 125.), Some(8))
+    direct
+        .reader_touch_with_crossing(1, (102., 60.), "touch", (125., 125.), Some(64))
         .unwrap();
-    assert_eq!(num(&vertical, "movedX"), 0.);
-    assert_eq!(num(&vertical, "movedY"), 0.);
-    assert_eq!(num(&vertical, "released"), 0.);
-    assert_eq!(num(&vertical, "presses"), 0.);
+    assert_eq!(slot_number(&direct, "movedX"), 0.);
+    assert_eq!(slot_number(&direct, "movedY"), 0.);
+    assert_eq!(slot_number(&direct, "released"), 0.);
+    assert_eq!(slot_number(&direct, "presses"), 0.);
 
-    // Fast horizontal flick crossing on lift (LEFT = 1) is kept by `touch-action="pan-y"`:
-    // it fires pan + panrelease and disarms press.
-    let mut horizontal = boot(source);
-    horizontal.set_pointer_kind(PointerKind::Touch);
-    horizontal
+    // Batched lift whose historical sample carried DISARM (action=2, 64) before UP (action=1, 0).
+    let mut batched = boot(source);
+    batched.set_pointer_kind(PointerKind::Touch);
+    batched
+        .reader_touch_with_crossing(0, (100., 150.), "touch", (100., 100.), None)
+        .unwrap();
+    batched
+        .reader_touch_with_crossing(2, (101., 90.), "touch", (112., 112.), Some(64))
+        .unwrap();
+    batched
+        .reader_touch_with_crossing(1, (102., 60.), "touch", (125., 125.), Some(0))
+        .unwrap();
+    assert_eq!(slot_number(&batched, "movedX"), 0.);
+    assert_eq!(slot_number(&batched, "movedY"), 0.);
+    assert_eq!(slot_number(&batched, "released"), 0.);
+    assert_eq!(slot_number(&batched, "presses"), 0.);
+
+    // Plain press under touch-action="none" whose crossing landed in lift history must stay disarmed.
+    let plain_source = r#"
+component App
+  state presses = 0
+  action onPress
+    presses = presses + 1
+  view
+    box width=300 height=200 press=onPress touch-action="none"
+      text "Press"
+"#;
+    let mut plain = boot(plain_source);
+    plain.set_pointer_kind(PointerKind::Touch);
+    plain
         .reader_touch_with_crossing(0, (40., 100.), "touch", (100., 100.), None)
         .unwrap();
-    horizontal
-        .reader_touch_with_crossing(1, (120., 102.), "touch", (125., 125.), Some(1))
+    plain
+        .reader_touch_with_crossing(2, (120., 100.), "touch", (112., 112.), Some(1))
         .unwrap();
-    assert!(num(&horizontal, "movedX") > 0.);
-    assert_eq!(num(&horizontal, "released"), 1.);
-    assert_eq!(num(&horizontal, "presses"), 0.);
-
-    // Sub-slop tap (crossing = 0) still activates press.
-    let mut tap = boot(source);
-    tap.set_pointer_kind(PointerKind::Touch);
-    tap.reader_touch_with_crossing(0, (100., 100.), "touch", (100., 100.), None)
+    plain
+        .reader_touch_with_crossing(1, (160., 100.), "touch", (125., 125.), Some(0))
         .unwrap();
-    tap.reader_touch_with_crossing(1, (102., 100.), "touch", (120., 120.), Some(0))
-        .unwrap();
-    assert_eq!(num(&tap, "movedX"), 0.);
-    assert_eq!(num(&tap, "released"), 0.);
-    assert_eq!(num(&tap, "presses"), 1.);
+    assert_eq!(slot_number(&plain, "presses"), 0.);
 }

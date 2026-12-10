@@ -213,7 +213,6 @@ class OwnerTouchTest {
         assertEquals(listOf("touch 2 1", "touch 5 2", "touch 5 3", "touch 5 4", "touch 2 5"), heard())
     }
 
-    /** A lift whose batch carries historical points places the reader crossing on the sample that crossed slop. */
     @Test fun liftForwardsCrossingToItsHistoricalSampleOrToTheLift() {
         val withHistory = MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 10f, 0f, 0).apply {
             addBatch(10, 40f, 0f, 1f, 1f, 0)

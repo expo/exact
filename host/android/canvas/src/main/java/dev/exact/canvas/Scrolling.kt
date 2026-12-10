@@ -372,8 +372,9 @@ internal class Scrolling(private val view: ExactView) {
                 if (lifted) tracker?.addMovement(e)
                 val was = mode
                 if (lifted && was == WATCHING) engineCrossing = crossing?.takeIf { it.dx.isFinite() && it.dy.isFinite() }?.let {
-                    if (disallowIntercept || view.fieldKeeps()) it
-                    else policy.decideLift(it, openAxes, slop.toFloat(), chain.any { l -> l.x }, chain.any { l -> l.y }, sheet != null)
+                    val idx = e.findPointerIndex(pointer)
+                    if (disallowIntercept || view.fieldKeeps()) it else policy.decideLift(it, openAxes, slop.toFloat(),
+                        chain.any { l -> l.x }, chain.any { l -> l.y }, sheet != null) { s, a -> if (idx >= 0) crossingOf(e, idx, s, a) else null }
                 }
                 if (was == THEIRS && lifted) tracker?.let {
                     it.computeCurrentVelocity(1000, maxFling.toFloat())
@@ -714,7 +715,7 @@ internal class Scrolling(private val view: ExactView) {
 
     private fun awaitScrolled() { if (catchingUp) owesPaint = true else view.awaitScrolled() }
 
-    private fun crossingOf(e: MotionEvent, i: Int, start: Int = 0): Crossing? {
+    private fun crossingOf(e: MotionEvent, i: Int, start: Int = 0, axes: Int = openAxes): Crossing? {
         var from = start
         // A pointer handoff can name only one finite origin. Keep that axis's accumulated travel.
         while (from <= e.historySize && (!downX.isFinite() || !downY.isFinite())) {
@@ -724,7 +725,7 @@ internal class Scrolling(private val view: ExactView) {
             from++
         }
         return Crossing.of(downX, downY, slop.toFloat(), e.historySize + 1,
-            { e.sampleX(i, it) }, { e.sampleY(i, it) }, openAxes, from)
+            { e.sampleX(i, it) }, { e.sampleY(i, it) }, axes, from)
     }
 
     private fun decide(e: MotionEvent, i: Int, first: Crossing, keptByChild: ((Crossing) -> Boolean)?,
