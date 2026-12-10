@@ -943,7 +943,7 @@ package final class MenuHost: NSObject {
     func renewed(_ view: NodeView) {
         if let menu = itemMenu, menu.source === view, let pop = menu.shows { close(pop, restoreFocus: false) }
         if let alert = presenter?.alerts.presented, alert.source === view || alert.invoker === view, let node = alert.node { presenter?.alerts.close(node) }
-        for entry in entries where entry.previous === view { entry.previous = nil }
+        for entry in entries where entry.previous?.belongs(to: view) == true { entry.previous = nil }
         for entry in entries where entry.source === view || entry.invoker === view {
             entry.source = nil; entry.invoker = nil
             close(entry.popover, restoreFocus: entry.previous.map { !$0.isDescendant(of: view) } ?? true)

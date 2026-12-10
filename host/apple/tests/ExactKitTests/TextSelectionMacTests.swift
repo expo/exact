@@ -327,6 +327,25 @@ final class TextSelectionMacTests: XCTestCase {
         XCTAssertEqual(heard, [])
     }
 
+    /// A `selectionchange` handler that renews a later paragraph for another
+    /// item (LLP 1078) ends that pass's reports for it: the new item hears
+    /// none of the old item's selection. One drag selects 2 and 9 together.
+    func testAParagraphRenewedByAnEarlierReportHearsNothingOfThatPass() throws {
+        let p = fixture()
+        let first = try XCTUnwrap(p.views[2]), last = try XCTUnwrap(p.views[9])
+        var heard: [String] = []
+        p.onSelectionChange = { [weak p] id, text, start, end, _ in
+            heard.append("\(id) \(start)-\(end):\(text)")
+            if id == 2, end > start { p?.renew(9) }
+        }
+        let from = first.convert(NSPoint(x: 1, y: -1), to: nil), to = last.convert(NSPoint(x: 299, y: 21), to: nil)
+        first.mouseDown(with: mouse(.leftMouseDown, from))
+        first.mouseDragged(with: mouse(.leftMouseDragged, to))
+        XCTAssertTrue(heard.contains { $0.hasPrefix("2 0-16") }, "\(heard)")
+        XCTAssertFalse(heard.contains { $0.hasPrefix("9 ") }, "\(heard)")
+        first.mouseUp(with: mouse(.leftMouseUp, to))
+    }
+
     func testAClickOnTextOrIntoAFieldStillClears() throws {
         let p = fixture()
         var heard: [String] = []

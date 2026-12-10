@@ -53,7 +53,7 @@ package final class DialogHost {
     /// A view a list renewed for another item (LLP 1078, RenewMac.swift) is
     /// no place to give the focus back to, as a destroyed one is not.
     func renewed(_ view: NodeView) {
-        for entry in entries where entry.previous === view { entry.previous = nil }
+        for entry in entries where entry.previous?.belongs(to: view) == true { entry.previous = nil }
     }
     /// The last rank issued in this session's top layer.
     private var topLayerOrder = 0

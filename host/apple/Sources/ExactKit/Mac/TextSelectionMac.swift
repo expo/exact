@@ -270,7 +270,10 @@ package final class TextSelection {
     private func report(_ next: [UInt32: NSRange]) {
         guard let presenter else { return }
         var seen = Set<UInt32>()
+        // A handler may renew a paragraph after it for another item: that one reports nothing of the old (`still`).
+        let incarnations = Dictionary(paragraphs.map { ($0.id, $0.incarnation) }, uniquingKeysWith: { a, _ in a })
         for node in paragraphs where node.handlers.contains("selectionchange") || node.inlineText.contains(where: { $0.handlers.contains("selectionchange") }) {
+            guard let incarnation = incarnations[node.id], node.still(incarnation) else { continue }
             let text = node.paragraphText as NSString
             var source = NSRange(location: 0, length: 0)
             if let requested, requested.id == node.id, anchor === node, requested.text == node.paragraphText {
@@ -284,6 +287,7 @@ package final class TextSelection {
             if node.handlers.contains("selectionchange") { targets.append((node.id, NSRange(location: 0, length: text.length))) }
             targets += node.inlineText.filter { $0.handlers.contains("selectionchange") }.map { ($0.id, $0.range) }
             for (id, extent) in targets {
+                guard node.still(incarnation) else { break }
                 seen.insert(id)
                 let part = NSIntersectionRange(source, extent)
                 let local = part.length > 0 ? NSRange(location: part.location - extent.location, length: part.length) : NSRange(location: 0, length: 0)
