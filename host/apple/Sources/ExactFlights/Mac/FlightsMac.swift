@@ -416,10 +416,13 @@ extension Presenter {
             let deco = view.flightImageDecoration(start: start, end: end, stand: stand,
                                                   fromPhotoRadius: f.source.photoRadius, fromPhotoCorners: f.source.photoCorners,
                                                   fromPhotoFill: f.source.photoFill, toBox: toBox, progress: p)
-            let coversNow = p <= 0 ? start.coversBox : (p >= 1 ? end.coversBox : (start.coversBox && end.coversBox))
+            let imgRect = Self.flightImage(from: from.size, fit: start.image, to: to.size, fit: end.image, progress: p)
+            let clipRect = Self.flightImage(from: from.size, fit: start.clip, to: to.size, fit: end.clip, progress: p)
+            let coversNow = (p <= 0 && start.coversBox) || (p >= 1 && end.coversBox)
+                || (start.coversBox && end.coversBox)
+                || FlightImagePlacement.rectCovers(image: imgRect, clip: clipRect, box: CGRect(origin: .zero, size: shown.size))
             let prevHide = view.flightLook?.hideBoxFill ?? false
-            view.flightLook = FlightLook(image: Self.flightImage(from: from.size, fit: start.image, to: to.size, fit: end.image, progress: p),
-                                         contentClip: Self.flightImage(from: from.size, fit: start.clip, to: to.size, fit: end.clip, progress: p),
+            view.flightLook = FlightLook(image: imgRect, contentClip: clipRect,
                                          stand: stand, imageRadius: deco.radius, imageCorners: deco.corners,
                                          imageFill: deco.fill, coversBox: coversNow, hideBoxFill: deco.hideBoxFill)
             if prevHide != deco.hideBoxFill {

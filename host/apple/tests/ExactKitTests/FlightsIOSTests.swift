@@ -778,6 +778,26 @@ final class FlightsIOSTests: XCTestCase {
         XCTAssertFalse(last.flightLook?.hideBoxFill ?? true,
                        "interrupting a fractional cover flight into another cover preserves coversBox and fill")
         p.landFlight(try XCTUnwrap(p.flights[8]))
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 9, "kind": "image", "props": ["testId": "wideSrc"], "style": ["object_fit": "contain"]],
+            ["op": "children", "id": 3, "ids": [5, 8, 9]],
+            ["op": "frame", "id": 9, "x": 0.0, "y": 0.0, "w": 300.0, "h": 400.0],
+        ]))
+        land(try XCTUnwrap(p.views[9]), "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 10, "from": 9], ["op": "destroy", "id": 9],
+            ["op": "create", "id": 10, "kind": "image", "props": ["testId": "wideDest"], "style": Self.roundedCoverStyle],
+            ["op": "children", "id": 3, "ids": [5, 8, 10]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 600.0, "h": 100.0],
+            ["op": "present", "id": 10, "property": "flight", "x": 0.75, "y": 0.0],
+        ]))
+        let wideDest = try XCTUnwrap(p.views[10])
+        land(wideDest, "photo.png", fx.loader, fx.resolver)
+        p.apply(wireBatch([["op": "present", "id": 10, "property": "flight", "x": 0.75, "y": 0.0]]))
+        XCTAssertTrue(wideDest.flightLook?.coversBox ?? false,
+                      "mid-flight interpolated image that already fills shown marks coversBox true")
+        p.landFlight(try XCTUnwrap(p.flights[10]))
     }
 
     func testSymbolImageFlightPreservesBackgroundFill() throws {

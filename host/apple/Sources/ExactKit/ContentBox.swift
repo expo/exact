@@ -25,6 +25,14 @@ package struct FlightImagePlacement {
         )
     }
 
+    package static func rectCovers(image: CGRect, clip: CGRect, box: CGRect, tol: CGFloat = 0.5) -> Bool {
+        box.width > 0 && box.height > 0
+            && image.minX <= box.minX + tol && image.minY <= box.minY + tol
+            && image.maxX >= box.maxX - tol && image.maxY >= box.maxY - tol
+            && clip.minX <= box.minX + tol && clip.minY <= box.minY + tol
+            && clip.maxX >= box.maxX - tol && clip.maxY >= box.maxY - tol
+    }
+
     package func fraction(in box: CGRect, coversBox: Bool? = nil) -> Self {
         guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero, coversBox: coversBox ?? false) }
         return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box), coversBox: coversBox)
@@ -88,11 +96,7 @@ extension NodeView {
                 ? RasterGeometry.rect(natural: natural, content: content, fit: fit, position: style["object_position"]?.array)
                 : box
             // Evaluate coverage in unsnapped layout coordinates so pixel-grid rounding never misclassifies a cover card.
-            let tol: CGFloat = 0.5
-            covers = image.minX <= layout.minX + tol && image.minY <= layout.minY + tol
-                && image.maxX >= layout.maxX - tol && image.maxY >= layout.maxY - tol
-                && content.minX <= layout.minX + tol && content.minY <= layout.minY + tol
-                && content.maxX >= layout.maxX - tol && content.maxY >= layout.maxY - tol
+            covers = FlightImagePlacement.rectCovers(image: image, clip: content, box: layout)
         } else {
             // Deferred zero-size layout (`hold_presented` Form 2): infer coverage from `object_fit` and content inset.
             image = box
