@@ -528,8 +528,7 @@ pub fn emit_with_answers(
     // `sharedElement` may have no mounted layout/exit style at first paint.
     // `startViewTransition()` plays through shared.js too, so an action that
     // names it does the same.
-    let route_shared =
-        em.shared.has_any && (roots || commands::has_prop(plan, PropId::NavigationKey));
+    let route_shared = em.shared.has_any && commands::has_prop(plan, PropId::NavigationBack);
     if em.route_parts || route_shared || commands.iter().any(|c| c == "startViewTransition") {
         let (shared, load) = (em.uses.rt("useShared"), em.uses.rt("pr"));
         let _ = write!(after, "{shared}();{load}();");

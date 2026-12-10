@@ -31,24 +31,33 @@
 import { hold, within } from './focus.js';
 import { rt as Link, probe } from './rt-link.js';
 import { rowKey } from './rows.js';
-import { shownStacks, holdRoutes, navTabsOf } from './navigation.js';
+import { shownStacks, holdRoutes, navTabsOf, visitOf, selectIn } from './navigation.js';
 
 const NAME = '[data-shared-element]';
 // Default web cross-route shared-element flight curve (LLP 1013.004 D1) when neither endpoint declares -exact-layout-transition.
 const DEFAULT_ROUTE_FLIGHT = { duration: 320, delay: 0, timing: 'cubic-bezier(0.32, 0.72, 0, 1)' };
 let pending = null; // the tails waiting for a transition's update
-let active = null; // { t, stop, routes, stacks, isRoute } for the transition in flight, if any
+let active = null; // { t, stop, routes, stacks, isRoute, isFade } for the transition in flight, if any
 const flightHidden = new WeakSet(); // leavers temporarily hidden in a visible beneath route
 let style = null;
-let probeStyle = null;
+let hostStyle = null;
 let serial = 0;
 let transitionId = 0;
 let latestReady = Promise.resolve();
 
-const clearActive = t => { if (active?.t === t) active = null; };
+const clearActive = rec => { if (active === rec) active = null; };
 const isReducedMotion = () =>
   typeof document.startViewTransition !== 'function'
   || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+function ensureHostStyle() {
+  if (hostStyle || typeof document === 'undefined' || !document.head) return;
+  hostStyle = document.head.appendChild(document.createElement('style'));
+  hostStyle.textContent =
+    '[data-exact-route-probe],[data-exact-route-probe] *{transition:none!important}'
+    + '[data-exact-route-probe="on"]{visibility:visible!important}'
+    + '[data-exact-flight-hidden]{visibility:hidden!important}';
+}
 
 function stacksDiffer(a, b) {
   if (!a || !b || a.size !== b.size) return a?.size !== b?.size;
@@ -68,13 +77,22 @@ function stopActive() {
   if (style && !active) style.textContent = '';
 }
 
+/** Flush any pending route or fade transition ahead of a synchronous browser-animated traversal
+ * (`hasUAVisualTransition`) so earlier commits never apply out of order after the traversal. */
+export function beforeTraversal() {
+  if (!pending || pending.draining || !active) return;
+  const root = document.getElementById('exact-root');
+  const hasRoutes = root ? shownStacks(root).size > 0 : false;
+  if (active.isRoute || (active.isFade && hasRoutes)) finishPending();
+}
+
 /** Cancel any active transition superseded by navigation or a browser-animated traversal (`traversal = true`). */
 export function cut(traversal = false) {
   if (!active) return;
   const root = document.getElementById('exact-root');
   const nowStacks = root ? shownStacks(root) : new Map();
   const changed = active.routes.some(r => !stillTop(root, r)) || (traversal && stacksDiffer(active.stacks, nowStacks));
-  if (!changed && !(traversal && active.isRoute)) return;
+  if (!changed && !(traversal && (active.isRoute || (active.isFade && nowStacks.size > 0)))) return;
   if (pending && !pending.draining) finishPending();
   else stopActive();
 }
@@ -247,32 +265,19 @@ function emptyArrives() {
 }
 
 const isExcludedRoute = r => ['modal', 'popover'].includes(r.getAttribute('navigationPresentation')) || !!r.getAttribute('navigationSource');
-const parseVisit = v => (v != null && /^\d+$/.test(v) ? Number(v) : null);
-const attrOf = (el, name, tabAttrs) => {
+const attrReader = tabAttrs => (el, name) => {
   const m = tabAttrs.get(el);
-  return m?.has(name) ? m.get(name) : el.getAttribute(name);
+  return m?.has(name) ? m.get(name) : el?.getAttribute?.(name) ?? null;
 };
-const selectorOf = (el, tabAttrs) => ({
-  key: attrOf(el, 'navigationKey', tabAttrs),
-  visit: parseVisit(attrOf(el, 'data-exact-visit', tabAttrs)),
-});
-/** Resolve which route in `list` `sel` selects, matching `routes.js` `selectIn`:
- * router-backed selectors prefer an exact `(navigationKey, data-exact-visit)` match before
- * falling back to an unvisited static route (`visit == null`). */
-function selectRoute(list, sel, tabAttrs) {
-  if (sel.key == null) return null;
-  if (sel.visit != null) {
-    return list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit === sel.visit; })
-      ?? list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit == null; })
-      ?? null;
-  }
-  return list.find(r => { const s = selectorOf(r, tabAttrs); return s.key === sel.key && s.visit == null; })
-    ?? list.find(r => selectorOf(r, tabAttrs).key === sel.key)
-    ?? null;
-}
+const selectorOf = (el, tabAttrs) => {
+  const read = attrReader(tabAttrs);
+  return { key: read(el, 'navigationKey'), visit: visitOf(el, read) };
+};
+const selectRoute = (list, sel, tabAttrs) => selectIn([list], sel, attrReader(tabAttrs))?.route ?? null;
 
 /** Whether `tabAttrs` switches one of `nav`'s own navigation tabs (`routes.js` `tabsOf`). */
 function isNavTabSwitch(nav, tabAttrs) {
+  if (!tabAttrs.size) return false;
   for (const tab of navTabsOf?.(nav) ?? []) {
     const attrs = tabAttrs.get(tab);
     if (attrs?.get('aria-selected') === 'true' && tab.getAttribute('aria-selected') !== 'true') return true;
@@ -295,7 +300,15 @@ function routeBoxVisible(route) {
 
 function routeElementVisible(el, route, visCache = null) {
   if (!el?.isConnected || !routeBoxVisible(route)) return false;
+  if (typeof el.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+  }
   const canStyle = typeof getComputedStyle === 'function' && typeof Element === 'function';
+  if (el === route) {
+    if (canStyle && route instanceof Element && Number(getComputedStyle(route).opacity) < 0.01) return false;
+    return true;
+  }
   const chain = [];
   let ok = true;
   for (let p = el; p && p !== route; p = p.parentElement) {
@@ -306,7 +319,8 @@ function routeElementVisible(el, route, visCache = null) {
       || (p.style?.visibility === 'hidden' && !flightHidden.has(p))) { ok = false; break; }
     if (canStyle && p instanceof Element) {
       const cs = getComputedStyle(p);
-      if (cs.display === 'none' || (cs.visibility === 'hidden' && !hasFlightHiddenAncestor(p, route))) { ok = false; break; }
+      if (cs.display === 'none' || Number(cs.opacity) < 0.01
+        || (cs.visibility === 'hidden' && !hasFlightHiddenAncestor(p, route))) { ok = false; break; }
     }
   }
   if (visCache) for (const node of chain) visCache.set(node, ok);
@@ -319,21 +333,18 @@ function forEachRouteNamed(route, visit) {
   for (const el of route.querySelectorAll?.(NAME) ?? []) visit(el);
 }
 
-/** Each `sharedElement` name held once by a rendered element in `route` (LLP 1013.004 D1).
- * When `unmaskHiddenRoute` is true on a covered beneath route, temporarily lifts `[data-exact-route-hidden]`
- * (keeping `opacity:0;transition:none` via a static probe rule) so CSS-class `visibility:hidden` descendants
- * resolve to their true authored visibility without mutating inline styles or triggering transitions. */
-function uniqueRouteNamed(route, unmaskHiddenRoute = false) {
-  if (!routeBoxVisible(route)) return new Map();
+/** Partition rendered `sharedElement` names in `route` into unique matches and duplicates (LLP 1013.004 D1).
+ * When `unmaskHiddenRoute` is true on a covered beneath route, lifts `[data-exact-route-hidden]` under a
+ * two-phase `transition:none` probe and flushes style before re-enabling transitions so authored transitions
+ * on `opacity`, `visibility`, or `all` never fire spuriously. */
+function routeNamedState(route, unmaskHiddenRoute = false) {
+  if (!routeBoxVisible(route)) return { unique: new Map(), duplicates: new Set() };
   const hadAttr = !!route.hasAttribute?.('data-exact-route-hidden');
   const covered = unmaskHiddenRoute && (hadAttr || route.style?.visibility === 'hidden')
     && typeof route.removeAttribute === 'function' && typeof route.setAttribute === 'function';
   if (covered) {
-    if (!probeStyle && typeof document !== 'undefined' && document.head) {
-      probeStyle = document.head.appendChild(document.createElement('style'));
-      probeStyle.textContent = '[data-exact-route-probe]{opacity:0!important;visibility:visible!important;transition:none!important}';
-    }
-    route.setAttribute('data-exact-route-probe', '');
+    ensureHostStyle();
+    route.setAttribute('data-exact-route-probe', 'on');
     if (hadAttr) route.removeAttribute('data-exact-route-hidden');
   }
   try {
@@ -343,16 +354,25 @@ function uniqueRouteNamed(route, unmaskHiddenRoute = false) {
       const name = el.getAttribute('data-shared-element');
       if (name) seen.set(name, seen.has(name) ? null : el);
     });
-    const out = new Map();
-    for (const [name, el] of seen) if (el) out.set(name, el);
-    return out;
+    const unique = new Map(), duplicates = new Set();
+    for (const [name, el] of seen) {
+      if (el) unique.set(name, el);
+      else duplicates.add(name);
+    }
+    return { unique, duplicates };
   } finally {
     if (covered) {
       if (hadAttr) route.setAttribute('data-exact-route-hidden', '');
+      route.setAttribute('data-exact-route-probe', 'off');
+      if (typeof getComputedStyle === 'function' && typeof Element === 'function' && route instanceof Element) {
+        getComputedStyle(route).visibility;
+      }
       route.removeAttribute('data-exact-route-probe');
     }
   }
 }
+
+const uniqueRouteNamed = (route, unmaskHiddenRoute = false) => routeNamedState(route, unmaskHiddenRoute).unique;
 
 function routeNamedSet(route) {
   const names = new Set();
@@ -503,7 +523,7 @@ function singlePop(nav, was, ranges, tabAttrs) {
   const hasNavSel = !!(navMap?.has('navigationKey') || navMap?.has('data-exact-visit'));
   const topRange = findRange(ranges, top);
   const navSel = selectorOf(nav, tabAttrs);
-  const topStatic = { key: top.getAttribute('navigationKey'), visit: parseVisit(top.getAttribute('data-exact-visit')) };
+  const topStatic = { key: top.getAttribute('navigationKey'), visit: visitOf(top) };
   const popped = hasNavSel
     ? selectRoute(was, navSel, tabAttrs) === prev
       || (!!topRange && !topRange[3] && navSel.key != null && navSel.key === topStatic.key
@@ -562,10 +582,17 @@ function collectRoutes(routes, ranges, insertAnchors, tabAttrs, arrives, scrollI
     const targetNames = target ? routeNamedSet(target) : null;
     if (isPop) {
       const hasOverlap = [...fromMap.keys()].some(name => targetNames?.has(name));
-      const popMap = hasOverlap ? uniqueRouteNamed(target, true) : new Map();
+      const { unique: popMap, duplicates: popDups } = hasOverlap ? routeNamedState(target, true) : { unique: new Map(), duplicates: new Set() };
       for (const [name, el] of fromMap) {
         const expectedTo = popMap.get(name);
-        if (expectedTo) routeOld.set(el, { name, route: top, expectedTo });
+        if (expectedTo) {
+          routeOld.set(el, { name, route: top, expectedTo });
+        } else if (!popDups.has(name)) {
+          loadExtraArrives();
+          if (targetNames?.has(name) || arrives.any || arrives.names.has(name)) {
+            routeOld.set(el, { name, route: top, expectedTo: null });
+          }
+        }
       }
     } else {
       loadExtraArrives();
@@ -817,6 +844,29 @@ function stillTop(root, owner) {
   return false;
 }
 
+/** Hold `pending` as a temporary staging queue while `run()` executes (e.g. `stopActive()` or `handoff()`),
+ * preserving FIFO order for any reentrant commits and returning `null` if a reentrant fade took ownership. */
+function staged(tails, initialAfter, isFade, run, captureQueues = false) {
+  const box = [...tails];
+  box.after = [...initialAfter];
+  box.isFade = isFade;
+  if (captureQueues) {
+    box.reenteredQueues = [];
+    box.reenteredScrollIds = [];
+  }
+  pending = box;
+  run();
+  if (pending !== box) return null;
+  const out = {
+    tails: box.splice(0),
+    after: box.after.splice(0),
+    queues: box.reenteredQueues ?? [],
+    scrollIds: box.reenteredScrollIds ?? [],
+  };
+  pending = null;
+  return out;
+}
+
 /** After a commit's flush that needed no transition: a push whose route declares its entrance plays it, in a
  * transition started now. */
 function entrance(before, root, inflight, after) {
@@ -824,7 +874,7 @@ function entrance(before, root, inflight, after) {
   const change = routeChanges(before, shownStacks(root)).find(c => c.which === 'new' && plays(c.css));
   if (!change) return;
   stopActive();
-  if (pending || Link.poisoned?.() || isReducedMotion() || !stillTop(root, change.owner)) return;
+  if (pending || Link.poisoned?.() || !stillTop(root, change.owner)) return;
   const myId = ++transitionId;
   const id = ident(), { owner } = change;
   const release = holdRoutes(change.beneath, owner);
@@ -846,12 +896,14 @@ function entrance(before, root, inflight, after) {
   d.pending.capturedRouteOld = new Map();
   d.pending.capturedExits = new Set();
   d.pending.scrollIds = [];
-  let t;
+  const rec = { t: null, stop: undo, routes: [owner], stacks: shownStacks(root), isRoute: true, isFade: false };
+  active = rec;
   d.onHandoff(() => {
-    clearActive(t);
+    clearActive(rec);
     undo();
-    try { t?.skipTransition(); } catch {}
+    try { rec.t?.skipTransition(); } catch {}
   });
+  let t;
   try {
     t = document.startViewTransition(() => {
       d.drain();
@@ -860,13 +912,15 @@ function entrance(before, root, inflight, after) {
       entered = true;
     });
   } catch {
+    clearActive(rec);
     undo();
     d.abort();
     return;
   }
-  active = { t, stop: undo, routes: [owner], stacks: shownStacks(root), isRoute: true };
+  rec.t = t;
+  if (active !== rec) { try { t.skipTransition(); } catch {} }
   const clean = () => {
-    clearActive(t);
+    clearActive(rec);
     undo();
     d.fallback();
   };
@@ -875,49 +929,34 @@ function entrance(before, root, inflight, after) {
   t.finished.then(clean, clean);
 }
 
-function drainSync(list, afterList) {
-  let res = true, firstErr, threw = false;
-  try {
-    list.forEach((f, i) => {
-      try { const r = f(); if (i === 0) res = r; }
-      catch (err) { if (!threw) { firstErr = err; threw = true; } else console.error(err); }
-    });
-  } finally {
-    for (const f of list) if (!f.ran) { try { f.release?.(); } catch (err) { console.error(err); } }
-    for (const f of afterList) { try { f(); } catch (err) { console.error(err); } }
-  }
-  if (threw) throw firstErr;
-  return res;
-}
-
 /** `startViewTransition()` (LLP 1013.003): the commit's tree update `runs` inside a transition of the whole page, the
  * root's own cross-fade as the browser plays it; its pushes and pops play nothing of their own. */
 function crossFade(runs, inflight, after, initialAfter = []) {
   const list = Array.isArray(runs) ? runs : [runs];
-  const staging = [...list];
-  staging.after = [...initialAfter];
-  staging.isFade = true;
-  pending = staging;
-  stopActive();
-  const allTails = staging.splice(0);
-  const allAfter = staging.after.splice(0);
-  pending = null;
-  if (isReducedMotion()) { drainSync(allTails, allAfter); return true; }
+  const held = staged(list, initialAfter, true, stopActive);
+  if (!held) return true;
   const root = document.getElementById('exact-root');
   const stacks = root ? shownStacks(root) : new Map();
-  const d = defer(allTails, inflight, f => f(), true, allAfter);
+  const d = defer(held.tails, inflight, f => f(), true, held.after);
+  const rec = { t: null, stop: null, routes: [], stacks, isRoute: false, isFade: true };
+  active = rec;
   let t;
   try {
     t = document.startViewTransition(() => {
       d.drain();
+      const nowStacks = root ? shownStacks(root) : new Map();
+      rec.stacks = nowStacks;
+      if (stacksDiffer(stacks, nowStacks)) rec.isRoute = true;
     });
   } catch {
+    clearActive(rec);
     d.abort();
     return true;
   }
-  active = { t, stop: null, routes: [], stacks, isRoute: false };
+  rec.t = t;
+  if (active !== rec) { try { t.skipTransition(); } catch {} }
   d.settleReady(t, after);
-  const clean = () => { clearActive(t); d.fallback(); };
+  const clean = () => { clearActive(rec); d.fallback(); };
   t.updateCallbackDone.then(null, d.fallback);
   t.finished.then(clean, clean);
   return true;
@@ -926,16 +965,18 @@ function crossFade(runs, inflight, after, initialAfter = []) {
 function startShared(tails, old, routeOld, exits, root, routes, inflight, after, initialAfter = [], scrollIds = []) {
   // Stage `pending` while ending any active transition so reentrant commits from `holdRoutes` release
   // queue in FIFO order (or promote cleanly to a fade) instead of flushing early or leaking `inflight.n`.
-  const staging = [...tails];
-  staging.after = [...initialAfter];
-  staging.isFade = false;
-  pending = staging;
-  stopActive();
-  if (pending !== staging) return true;
-  const allTails = staging.splice(0);
-  const allAfter = staging.after.splice(0);
-  pending = null;
-  if (isReducedMotion()) return drainSync(allTails, allAfter);
+  const held = staged(tails, initialAfter, false, stopActive, true);
+  if (!held) return true;
+  const allScrollIds = held.scrollIds.length ? [...scrollIds, ...held.scrollIds] : scrollIds;
+  if (held.queues.length) {
+    const liveRoutes = root ? shownStacks(root) : routes;
+    const flatQueue = held.queues.flat();
+    const extra = inspect(flatQueue, allScrollIds);
+    const extraRoutes = collectRoutes(liveRoutes, extra.ranges, extra.insertAnchors, extra.tabAttrs, extra.arrives, allScrollIds);
+    for (const [el, name] of extra.old) if (!old.has(el)) old.set(el, name);
+    for (const [el, info] of extraRoutes.routeOld) if (!routeOld.has(el)) routeOld.set(el, info);
+    for (const [el, id] of extraRoutes.exits) if (!exits.has(el)) exits.set(el, id);
+  }
   const before = new Map([...document.querySelectorAll(NAME)].map(e => [e, e.getAttribute('data-shared-element')])); // an arriver did not already hold this name
   const oldRouteOf = new Map();
   for (const el of old.keys()) {
@@ -973,15 +1014,15 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
   // Only the pairs move: the root and unpaired leavers are not shown.
   style ??= document.head.appendChild(document.createElement('style'));
   style.textContent = ':root{view-transition-name:none}';
-  let paired = false, routed = false, result = true, settledTargets = [], settledStacks = routes;
-  const d = defer(allTails, inflight, (f, i) => {
+  let paired = false, routed = false, result = true;
+  const d = defer(held.tails, inflight, (f, i) => {
     const r = f();
     if (i === 0) result = r;
-  }, false, allAfter);
+  }, false, held.after);
   d.pending.capturedOld = new Set(old.keys());
   d.pending.capturedRouteOld = new Map(routeOld);
   d.pending.capturedExits = new Set(exits.keys());
-  d.pending.scrollIds = [...scrollIds];
+  d.pending.scrollIds = [...allScrollIds];
   const rules = [], named = [...new Set([...ids.keys(), ...exits.keys()])], visRestores = [], releases = [];
   const undoNames = () => {
     for (const el of named) if (own.has(el.style.viewTransitionName)) el.style.viewTransitionName = '';
@@ -989,12 +1030,14 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
     for (const release of releases.splice(0)) { try { release(); } catch (err) { console.error(err); } }
     if (style && transitionId === myId && !active) style.textContent = '';
   };
-  let t;
+  const rec = { t: null, stop: undoNames, routes: [], stacks: routes, isRoute: !!(routeOld.size || exits.size), isFade: false };
+  active = rec;
   d.onHandoff(() => {
-    clearActive(t);
+    clearActive(rec);
     undoNames();
-    try { t?.skipTransition(); } catch {}
+    try { rec.t?.skipTransition(); } catch {}
   });
+  let t;
   try {
     t = document.startViewTransition(() => {
     d.drain();
@@ -1004,14 +1047,11 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
     const nowStacks = root ? shownStacks(root) : new Map();
     const allChanges = root ? allRouteChanges(routes, nowStacks) : [];
     const changes = allChanges.filter(c => !c.excluded);
-    const excludedBoundaries = allChanges.filter(c => c.excluded).map(c => ({
-      leaving: c.which === 'new' ? c.beneath : c.owner,
-      arriving: c.which === 'new' ? c.owner : c.beneath,
-    }));
     const poppedRoutes = new Set(changes.filter(c => c.which === 'old').map(c => c.owner));
     const clearOld = [], applyPairs = [], targets = [];
     const pairedOld = new Set(), claimedTo = new Map(), routePairedNames = new Set();
     const recordPair = (el, to, id, ghost, cCurve, { hideInVisible = false, zTop = false } = {}) => {
+      claimedTo.set(to, id);
       clearOld.push(() => {
         if (el === to) return;
         if (ghost === el) el.remove();
@@ -1021,12 +1061,12 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
         } else if (el.isConnected) {
           el.style.viewTransitionName = '';
           if (hideInVisible) {
-            const prevVis = el.style.visibility;
-            el.style.visibility = 'hidden';
+            ensureHostStyle();
+            el.setAttribute?.('data-exact-flight-hidden', '');
             flightHidden.add(el);
             visRestores.push(() => {
               flightHidden.delete(el);
-              if (el.style.visibility === 'hidden') el.style.visibility = prevVis;
+              el.removeAttribute?.('data-exact-flight-hidden');
             });
           }
         }
@@ -1070,15 +1110,25 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
         const id = ids.get(el);
         const cCurve = curve(to) ?? curves.get(el) ?? DEFAULT_ROUTE_FLIGHT;
         pairedOld.add(el);
-        claimedTo.set(to, id);
         routePairedNames.add(info.name);
         targets.push(arriving);
         const ghost = el.isConnected ? el.closest?.('[data-exiting]') : null;
         recordPair(el, to, id, ghost, cCurve, { hideInVisible: leavingVisible && el !== leaving, zTop: true });
       }
     }
+    const enclosingRoute = el => {
+      let best = null;
+      for (const was of nowStacks.values()) {
+        const top = was.at(-1);
+        if (top && (el === top || top.contains?.(el))) {
+          if (!best || best.contains?.(top)) best = top;
+        }
+      }
+      return best ?? el?.closest?.('[navigationKey]:not([navigationBack])') ?? null;
+    };
     // In-commit handoffs: leavers that left their region or list pair with newly arrived holders,
-    // never crossing an excluded presentation (sheet/zoom), retargeting a held pop, or duplicating a route-paired name.
+    // never crossing an excluded presentation (sheet/zoom, including replace), retargeting a held pop,
+    // or duplicating a route-paired name.
     const gone = new Map();
     for (const [el, name] of old) {
       if (pairedOld.has(el)) continue;
@@ -1101,7 +1151,9 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
       const [el, ghost] = left[0];
       const candidate = left.length === 1 && arrivers.length === 1 ? arrivers[0] : null;
       const fromRoute = oldRouteOf.get(el);
-      const crossesExcluded = candidate && fromRoute && excludedBoundaries.some(b => b.leaving === fromRoute && (b.arriving === candidate || b.arriving.contains?.(candidate)));
+      const toRoute = candidate ? enclosingRoute(candidate) : null;
+      const crossesExcluded = candidate && fromRoute && toRoute && fromRoute !== toRoute
+        && (isExcludedRoute(fromRoute) || isExcludedRoute(toRoute));
       const to = crossesExcluded ? null : candidate;
       const c = to && (curve(to) ?? curves.get(el));
       if (!c) {
@@ -1147,29 +1199,28 @@ function startShared(tails, old, routeOld, exits, root, routes, inflight, after,
       routed = true;
     }
     if (transitionId !== myId || Link.poisoned?.()) { paired = routed = false; undoNames(); return; }
+    // Clear all connected leavers before assigning any arriver name so two connected elements swapping names ([a, b] -> [b, a]) keep both.
     for (const clear of clearOld) clear();
     for (const applyPair of applyPairs) applyPair();
-    settledTargets = targets;
-    settledStacks = nowStacks;
-    if (active?.t === t) {
-      active.routes = targets;
-      active.stacks = nowStacks;
-      if (targets.length) active.isRoute = true;
-    }
+    rec.routes = targets;
+    rec.stacks = nowStacks;
+    if (targets.length) rec.isRoute = true;
     style.textContent = `:root{view-transition-name:none}${rules.join('')}`;
     });
   } catch {
+    clearActive(rec);
     undoNames();
     d.abort();
     return result;
   }
-  active = { t, stop: undoNames, routes: settledTargets, stacks: settledStacks, isRoute: !!(routeOld.size || exits.size || settledTargets.length) };
+  rec.t = t;
+  if (active !== rec) { try { t.skipTransition(); } catch {} }
   const clean = () => {
-    clearActive(t);
+    clearActive(rec);
     undoNames();
     d.fallback();
   };
-  t.updateCallbackDone.then(() => { if (!paired && !routed && active?.t === t) stopActive(); }, d.fallback);
+  t.updateCallbackDone.then(() => { if (!paired && !routed && active === rec) stopActive(); }, d.fallback);
   // Its animations exist once it is ready: what runs after a commit's tree
   // (the agent's clock registers and seeks them) runs again then. The agent
   // waits for that before it moves the clock (agent.js).
@@ -1200,22 +1251,12 @@ export function commit(tail, queue, inflight, after, fade, scrollIds = []) {
     if (fade && !pending.isFade) {
       // Promote an unrun non-fade transition (whose `:root` was excluded from its old snapshot)
       // into a whole-page cross-fade carrying every waiting tail and afterCommit hook.
-      // Hold `pending` as a temporary fade queue across `handoff()` so ANY reentrant commit
-      // triggered by route-hold release (cut, shared, or fade) queues in FIFO order instead
-      // of flushing DOM writes prematurely or overwriting `pending`.
       const next = deferred();
-      const staging = [];
-      staging.after = [];
-      staging.isFade = true;
       const oldPending = pending;
       const oldTails = oldPending.splice(0);
       const oldAfter = oldPending.after.splice(0);
-      pending = staging;
-      oldPending.handoff?.();
-      const reentered = staging.splice(0);
-      const reenteredAfter = staging.after.splice(0);
-      pending = null;
-      return crossFade([...oldTails, next, ...reentered], inflight, after, [...oldAfter, ...reenteredAfter]);
+      const held = staged([...oldTails, next], oldAfter, true, () => oldPending.handoff?.());
+      return held ? crossFade(held.tails, inflight, after, held.after) : true;
     }
     if (!fade && !pending.isFade && !pending.draining && pending.capturedOld && (queue.length || scrollIds.length)) {
       // A second commit arriving before the pending transition flushes may remove additional
@@ -1234,19 +1275,23 @@ export function commit(tail, queue, inflight, after, fade, scrollIds = []) {
         const mergedRouteOld = new Map([...prevRouteOld, ...routeOld]);
         const next = deferred();
         const oldPending = pending;
-        // Stage older work ahead of `handoff()` so a reentrant fade inherits it in FIFO order.
-        const staging = [...oldPending.splice(0), next];
-        staging.after = oldPending.after.splice(0);
-        staging.isFade = false;
-        pending = staging;
-        oldPending.handoff?.();
-        if (pending !== staging) return true;
-        const allTails = staging.splice(0);
-        const allAfter = staging.after.splice(0);
-        pending = null;
-        return startShared(allTails, old, mergedRouteOld, exits, root, routes, inflight, after, allAfter, allScrollIds);
+        const held = staged([...oldPending.splice(0), next], oldPending.after.splice(0), false, () => oldPending.handoff?.(), true);
+        if (!held) return true;
+        const mergedScrollIds = held.scrollIds.length ? [...allScrollIds, ...held.scrollIds] : allScrollIds;
+        if (held.queues.length) {
+          const extra = inspect(held.queues.flat(), mergedScrollIds);
+          const extraRoutes = collectRoutes(routes, extra.ranges, extra.insertAnchors, extra.tabAttrs, extra.arrives, mergedScrollIds);
+          for (const [el, name] of extra.old) if (!old.has(el)) old.set(el, name);
+          for (const [el, info] of extraRoutes.routeOld) if (!mergedRouteOld.has(el)) mergedRouteOld.set(el, info);
+          for (const [el, id] of extraRoutes.exits) if (!exits.has(el)) exits.set(el, id);
+        }
+        return startShared(held.tails, old, mergedRouteOld, exits, root, routes, inflight, after, held.after, mergedScrollIds);
       }
       if (scrollIds.length) pending.scrollIds = allScrollIds;
+    }
+    if (pending.reenteredQueues && (queue.length || scrollIds.length)) {
+      pending.reenteredQueues.push(queue);
+      if (scrollIds.length) pending.reenteredScrollIds.push(...scrollIds);
     }
     pending.push(deferred());
     return true;

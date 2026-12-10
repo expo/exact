@@ -1087,6 +1087,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
     );
   }
+  if (Sh && ok) Sh.beforeTraversal();
   const result = tail();
   if (Sh && ok) Sh.cut(true);
   return result;

@@ -107,8 +107,8 @@ function beneathOf(nav) {
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
-export const visitOf = (el) => {
-  const v = el?.getAttribute?.("data-exact-visit");
+export const visitOf = (el, attr) => {
+  const v = attr ? attr(el, "data-exact-visit") : el?.getAttribute?.("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
@@ -117,9 +117,10 @@ const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, vi
  * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
  * falling back only to unvisited static routes with that key — never a route carrying a different visit.
  * A local selector (`visit === null`) prefers an unvisited route with that key, falling back to any route with it. */
-function selectIn(stacks, sel) {
+export function selectIn(stacks, sel, attr) {
   const { key, visit } = sel;
   if (key === null) return null;
+  const keyOf = (r) => (attr ? attr(r, "navigationKey") : r.getAttribute("navigationKey"));
   const locate = (pred) => {
     for (let at = 0; at < stacks.length; at++) {
       const index = stacks[at].findIndex(pred);
@@ -128,11 +129,11 @@ function selectIn(stacks, sel) {
     return null;
   };
   if (visit !== null) {
-    return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === visit)
-      ?? locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null);
+    return locate((r) => keyOf(r) === key && visitOf(r, attr) === visit)
+      ?? locate((r) => keyOf(r) === key && visitOf(r, attr) === null);
   }
-  return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null)
-    ?? locate((r) => r.getAttribute("navigationKey") === key);
+  return locate((r) => keyOf(r) === key && visitOf(r, attr) === null)
+    ?? locate((r) => keyOf(r) === key);
 }
 /** The visit `nav`'s selected route shows (`shown`) and the one beneath it (`id`, at `url`), each null where the route
  * is no visit of the router: read from each route's `data-exact-visit` (LLP 1038 D7), with a router-backed route over a

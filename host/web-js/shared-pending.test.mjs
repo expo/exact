@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { visitOf, selectIn } from '../web/navigation/routes.js';
 
 let mockShownStacks = () => new Map();
 let mockHoldRoutes = () => () => {};
@@ -7,6 +8,8 @@ mock.module('./navigation.js', () => ({
   shownStacks: root => mockShownStacks(root),
   holdRoutes: (...args) => mockHoldRoutes(...args),
   navTabsOf: nav => mockNavTabsOf(nav),
+  visitOf,
+  selectIn,
   inertAncestor: () => false,
 }));
 
@@ -1221,7 +1224,7 @@ test('mounted-stack cross-route sharedElement respects navTabsOf, visit selectio
 test('reduced motion and browser-animated traversal cut pending and running route flights cleanly', async () => {
   const { transitions, makeEl, teardown } = createRouteSharedHarness();
   try {
-    const { commit, cut } = await import('./shared.js');
+    const { commit, cut, beforeTraversal } = await import('./shared.js');
     const navRoot = makeEl(null, { attrs: { navigationKey: 'home' } });
     const homeCard = makeEl('hero');
     const detailCard = makeEl('hero');
@@ -1297,6 +1300,35 @@ test('reduced motion and browser-animated traversal cut pending and running rout
     runningUa.finishAll();
     await globalThis.exact.viewTransition();
     expect(inflight.n).toBe(0);
+
+    // `beforeTraversal()` drains a pending route commit BEFORE a synchronous UA traversal runs,
+    // preserving FIFO commit order, and `cut(true)` cancels a running route-changing crossFade.
+    const uaOrder = [];
+    mountedStack = [routeHome];
+    commit(() => { uaOrder.push('commit1-push'); mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    const pendingOrderEntry = transitions.at(-1);
+    beforeTraversal();
+    uaOrder.push('commit2-ua-back');
+    mountedStack = [routeHome];
+    cut(true);
+    expect(pendingOrderEntry.skipped).toBe(true);
+    expect(uaOrder).toEqual(['commit1-push', 'commit2-ua-back']);
+    pendingOrderEntry.finishAll();
+    await globalThis.exact.viewTransition();
+
+    // Running route-changing crossFade interrupted by UA Back back to the original stack is cancelled.
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [], inflight, [], true);
+    const fadeEntry = transitions.at(-1);
+    fadeEntry.finishUpdate();
+    mountedStack = [routeHome];
+    cut(true);
+    expect(fadeEntry.skipped).toBe(true);
+    fadeEntry.finishAll();
+    await globalThis.exact.viewTransition();
+    expect(inflight.n).toBe(0);
   } finally {
     teardown();
   }
@@ -1363,6 +1395,36 @@ test('reentrant commits during stopActive holdRoutes release preserve FIFO order
     transitions.at(-1).finishAll();
     await globalThis.exact.viewTransition();
     expect(order2).toEqual(['outer-fade', 'reentrant-plain']);
+    expect(inflight.n).toBe(0);
+
+    // Case 3: active entrance's holdRoutes release reenters a non-fade sharedElement commit during startShared stopActive(),
+    // capturing the reentered leaver's viewTransitionName before the snapshot.
+    const extraOld = makeEl('extra');
+    const extraParent = {};
+    const extraA = { parentNode: extraParent, nextSibling: extraOld };
+    const extraB = { parentNode: extraParent, nextSibling: null };
+    extraOld.parentNode = extraParent;
+    extraOld.nextSibling = extraB;
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [], inflight, [], false);
+    const ent3 = transitions.at(-1);
+    ent3.finishUpdate();
+    const order3 = [];
+    releaseAction = () => {
+      commit(() => { order3.push('reentrant-shared'); return true; }, [
+        { gone: false, s: 2, $r: () => ({ ranges: [[extraA, extraB, false, true]], scopes: [], arrives: ['extra'] }) },
+      ], inflight, [], false);
+    };
+    commit(() => { order3.push('outer-pop'); mountedStack = [routeHome]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'home'] },
+    ], inflight, [], false);
+    expect(extraOld.style.viewTransitionName).not.toBe('');
+    ent3.finishAll();
+    transitions.at(-1).finishUpdate();
+    transitions.at(-1).finishAll();
+    await globalThis.exact.viewTransition();
+    expect(order3).toEqual(['outer-pop', 'reentrant-shared']);
+    expect(extraOld.style.viewTransitionName).toBe('');
     expect(inflight.n).toBe(0);
   } finally {
     teardown();

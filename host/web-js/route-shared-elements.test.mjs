@@ -175,6 +175,8 @@ style Cuts
 component App
   action go(to: string)
     nav = push(nav, to)
+  action swap(to: string)
+    nav = replace(nav, to)
   action back
     nav = back(nav)
 
@@ -191,6 +193,10 @@ component App
                 text "Sheet"
               button press=go(path("zoom")) testId="gated-zoom"
                 text "Zoom"
+              button press=swap(path("sheet")) testId="gated-replace-sheet"
+                text "Replace Sheet"
+              button press=swap(path("zoom")) testId="gated-replace-zoom"
+                text "Replace Zoom"
         else if e.name == "cut"
           column navigationKey=\`\${e.id}\` class=Cuts position="absolute" inset=0 background-color="white" padding=16 gap=8
             button id="back" press=back testId="gated-back-cut"
@@ -221,10 +227,14 @@ const EDGE_SOURCE = `routes nav
 component App
   state addDup = false
   state revealMounted = false
+  state revealHomePop = false
   state secondTab = false
 
   action goDetail
     nav = push(nav, path("detail"))
+  action goDetailFade
+    nav = push(nav, path("detail"))
+    startViewTransition()
   action goDetailWithSecondTablist
     secondTab = true
     nav = push(nav, path("detail"))
@@ -233,6 +243,7 @@ component App
     nav = push(nav, path("detail"))
   action backAddingDup
     addDup = true
+    revealHomePop = true
     nav = back(nav)
   action back
     nav = back(nav)
@@ -246,12 +257,21 @@ component App
         column navigationKey="home" testId="edge-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
           box sharedElement="visdup" width=60 height=40 background-color="#228866" testId="edge-home-vis"
           box sharedElement="visdup" visibility="hidden" width=60 height=40 background-color="#228866" testId="edge-home-css-hidden"
+          box sharedElement="opdup" width=60 height=40 background-color="#228866" testId="edge-home-op-vis"
+          box sharedElement="opdup" opacity=0 width=60 height=40 background-color="#228866" testId="edge-home-op-zero"
+          box sharedElement="emptydup" width=60 height=40 background-color="#228866" testId="edge-home-empty-vis"
+          box sharedElement="emptydup" width=0 height=0 background-color="#228866" testId="edge-home-empty-zero"
           box sharedElement="cover" width=60 height=40 background-color="#6644aa" testId="edge-home-orig"
           if addDup
             box sharedElement="cover" width=60 height=40 background-color="#aa6644" testId="edge-home-dup"
           box sharedElement="late" width=60 height=40 background-color="#226688" testId="edge-home-late"
+          box sharedElement="popreveal" display=(revealHomePop ? "flex" : "none") width=60 height=40 background-color="#226688" testId="edge-home-popreveal"
+          if top(nav).name == "home"
+            box sharedElement="baregated" width=60 height=40 background-color="#448866" testId="edge-home-baregated"
           button press=goDetail testId="edge-go-detail"
             text "Detail"
+          button press=goDetailFade testId="edge-go-fade"
+            text "Detail Fade"
           button press=goDetailWithSecondTablist testId="edge-go-inner-tab"
             text "Detail + Second Tablist"
           button press=goDetailRevealing testId="edge-go-reveal-late"
@@ -262,8 +282,12 @@ component App
           button press=backAddingDup testId="edge-back-dup"
             text "Back + Dup"
           box sharedElement="visdup" width=180 height=100 background-color="#228866" testId="edge-detail-vis"
+          box sharedElement="opdup" width=180 height=100 background-color="#228866" testId="edge-detail-op"
+          box sharedElement="emptydup" width=180 height=100 background-color="#228866" testId="edge-detail-empty"
           box sharedElement="cover" width=180 height=100 background-color="#6644aa" testId="edge-detail-cover"
           box sharedElement="late" display=(revealMounted ? "flex" : "none") width=180 height=100 background-color="#226688" testId="edge-detail-late"
+          box sharedElement="popreveal" width=180 height=100 background-color="#226688" testId="edge-detail-popreveal"
+          box sharedElement="baregated" width=180 height=100 background-color="#448866" testId="edge-detail-baregated"
       row role="tablist" aria-label="Secondary"
         button role="tab" aria-controls="secondary-panel" aria-selected=secondTab
           text "Secondary"
@@ -292,8 +316,11 @@ style SlowReveal
     animation="leave 300ms linear both"
 
 component App
+  state hideOuter = false
   action goReveal
     nav = push(nav, path("reveal"))
+  action hideHomeOuter
+    hideOuter = true
   action goItem1
     nav = push(nav, "/item/1")
   action goItem2
@@ -304,7 +331,7 @@ component App
   view
     main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%" display="flex" flex-direction="column"
       column navigationKey="home" testId="edge-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
-        column sharedElement="outer" -exact-layout-transition="1400ms 0ms linear" width=120 height=90 background-color="#2266aa" testId="edge-home-outer"
+        column sharedElement="outer" visibility=(hideOuter ? "hidden" : "visible") -exact-layout-transition="1400ms 0ms linear" width=120 height=90 background-color="#2266aa" testId="edge-home-outer"
           column padding=4
             box sharedElement="inner" -exact-layout-transition="1400ms 0ms linear" width=40 height=30 background-color="#aa4422" testId="edge-home-inner"
         box sharedElement="visdup" width=60 height=40 background-color="#228866" testId="edge-home-vis"
@@ -317,11 +344,13 @@ component App
           column navigationKey=e.name class=SlowReveal testId="edge-reveal" position="absolute" inset=0 background-color="white" padding=16 gap=8
             button id="back" press=back testId="edge-back-reveal"
               text "Back"
+            button press=hideHomeOuter testId="edge-hide-outer"
+              text "Hide Outer"
             column sharedElement="outer" -exact-layout-transition="1400ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="edge-reveal-outer"
               column padding=8
                 box sharedElement="inner" -exact-layout-transition="1400ms 0ms linear" width=80 height=60 background-color="#aa4422" testId="edge-reveal-inner"
         else if e.url == "/item/1"
-          column navigationKey="item" testId="edge-item-static" position="absolute" inset=0 background-color="white" padding=16 gap=8
+          column navigationKey="item" testId="edge-item-static" position="absolute" inset=0 background-color="white" padding=16 gap=8 transition="all 600ms linear"
             button id="back" press=back testId="edge-back-item-1"
               text "Back"
             button press=goItem2 testId="edge-go-item-2"
@@ -425,6 +454,8 @@ const HOOK = () => {
       before: named(),
       after: null,
       leaverHiddenDuring: null,
+      beforeProbeAnims: null,
+      beforeProbeVis: null,
       skipped: false,
       ready: false,
       finished: false,
@@ -432,12 +463,19 @@ const HOOK = () => {
       parts: [],
       groupZ: [],
     };
+    const probeTarget = document.querySelector('[data-testid="edge-item-static"]');
+    if (probeTarget) {
+      entry.beforeProbeVis = getComputedStyle(probeTarget).visibility;
+      entry.beforeProbeAnims = document.getAnimations()
+        .filter(a => a instanceof CSSTransition && a.effect?.target === probeTarget)
+        .map(a => a.transitionProperty);
+    }
     window.__vt.push(entry);
     const t = start.call(this, () => {
       const r = update();
       entry.after = named();
       const homeCover = document.querySelector('[data-testid="home-cover"]');
-      entry.leaverHiddenDuring = homeCover ? homeCover.style.visibility : null;
+      entry.leaverHiddenDuring = homeCover ? getComputedStyle(homeCover).visibility : null;
       return r;
     });
     const origSkip = t.skipTransition.bind(t);
@@ -721,13 +759,28 @@ engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, top-gated e
   } finally {
     await gated.close();
   }
+
+  // Replacing into sheet or zoom (`replace(nav, to)`) also blocks in-commit curved handoffs.
+  for (const [go, back] of [['gated-replace-sheet', 'gated-back-sheet'], ['gated-replace-zoom', 'gated-back-zoom']]) {
+    const rep = await openPage(gatedFx);
+    try {
+      await rep.reset();
+      await rep.p.click(`[data-testid="${go}"]`);
+      await rep.p.waitForSelector(`[data-testid="${back}"]`);
+      await rep.waitSettled();
+      const active = (await rep.log()).filter(e => !e.skipped && e.groups.length > 0);
+      expect(active, go).toEqual([]);
+      expect(rep.errors).toEqual([]);
+    } finally {
+      await rep.close();
+    }
+  }
 }, 60_000);
 
-engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS visibility:hidden, display:none reveal, inner tablist, and nested flightHidden', async () => {
-  const { p, errors, reset, log, waitDone, close } = await openPage(edgeFx);
+engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS visibility:hidden, opacity:0/0x0, transition probe, display:none reveal, inner tablist, and nested flightHidden', async () => {
+  const { p, errors, reset, log, waitDone, waitSettled, close } = await openPage(edgeFx);
   try {
-    // 1. Selecting a tab in a second non-navigation tablist alongside a push must not suppress the push,
-    //    and revealing a `display:none -> flex` mounted holder in the same action flies it.
+    // 1. Opacity:0 and 0x0 duplicates do not suppress visible pairs, and revealing a `display:none -> flex` mounted holder flies it.
     await reset();
     await p.click('[data-testid="edge-go-reveal-late"]');
     await p.waitForSelector('[data-testid="edge-back-detail"]');
@@ -736,10 +789,15 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
     expect(latePush.skipped).toBe(false);
     expect(latePush.after).toContain('edge-detail-late');
     expect(latePush.after).toContain('edge-detail-vis');
+    expect(latePush.after).toContain('edge-detail-op');
+    expect(latePush.after).toContain('edge-detail-empty');
     expect(latePush.after).toContain('edge-detail-cover');
+    expect(latePush.after).toContain('edge-detail-baregated');
 
-    // 2. Popping into a destination with a CSS-class `visibility:hidden` duplicate still flies `visdup`,
-    //    and Back adding a new duplicate `cover` still flies to the captured pre-pop `edge-home-orig`.
+    // 2. Popping into a covered destination:
+    //    - excludes CSS-class `visibility:hidden`, `opacity:0`, and `0x0` duplicates,
+    //    - preserves captured pre-pop `edge-home-orig` when Back adds `edge-home-dup`,
+    //    - flies both top-gated bare `edge-home-baregated` and `display:none -> flex` `edge-home-popreveal`.
     await reset();
     await p.click('[data-testid="edge-back-dup"]');
     await p.waitForSelector('[data-testid="edge-home-dup"]');
@@ -747,11 +805,15 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
     const [dupPop] = await log();
     expect(dupPop.skipped).toBe(false);
     expect(dupPop.after).toContain('edge-home-vis');
+    expect(dupPop.after).toContain('edge-home-op-vis');
+    expect(dupPop.after).toContain('edge-home-empty-vis');
     expect(dupPop.after).toContain('edge-home-orig');
+    expect(dupPop.after).toContain('edge-home-popreveal');
+    expect(dupPop.after).toContain('edge-home-baregated');
     expect(dupPop.after).not.toContain('edge-home-dup');
     expect(dupPop.after).not.toContain('edge-home-css-hidden');
 
-    // 3. Selecting a tab in an in-route tablist alongside a push still flies.
+    // 3. Selecting a tab in a second non-navigation tablist alongside a push still flies.
     await reset();
     await p.click('[data-testid="edge-go-inner-tab"]');
     await p.waitForSelector('[data-testid="edge-back-detail"]');
@@ -759,6 +821,21 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
     const [innerTabPush] = await log();
     expect(innerTabPush.skipped).toBe(false);
     expect(innerTabPush.after).toContain('edge-detail-vis');
+    await reset();
+    await p.click('[data-testid="edge-back-detail"]');
+    await p.waitForSelector('[data-testid="edge-go-fade"]');
+    await waitDone(1);
+
+    // 4. A running route-changing crossFade (`startViewTransition()`) is cancelled by a browser-animated Back (`hasUAVisualTransition`).
+    await reset();
+    await p.click('[data-testid="edge-go-fade"]');
+    await p.waitForFunction(() => window.__vt.length === 1 && window.__vt[0].ready);
+    await p.evaluate(() => { window.__uaBack = true; history.back(); });
+    await p.waitForSelector('[data-testid="edge-go-fade"]');
+    await waitSettled();
+    const fadeLog = await log();
+    expect(fadeLog.length).toBe(1);
+    expect(fadeLog[0].skipped).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await close();
@@ -766,7 +843,7 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
 
   const st = await openPage(edgeStackFx);
   try {
-    // 4. Mid-flight Back from a hybrid `SlowReveal` with a nested `sharedElement` inside a `flightHidden` container
+    // 5. Mid-flight Back from a hybrid `SlowReveal` with a nested `sharedElement` inside a `flightHidden` container
     //    flies BOTH `outer` and `inner` back to home.
     await st.reset();
     await st.p.click('[data-testid="edge-go-reveal"]');
@@ -779,7 +856,20 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
     expect(revealMidBack.before).toEqual(['edge-reveal-inner', 'edge-reveal-outer']);
     expect(revealMidBack.after).toEqual(['edge-home-inner', 'edge-home-outer']);
 
-    // 5. Pushing from an unvisited static-keyed route (`navigationKey="item"`) to a newly inserted
+    // 6. Changing authored visibility to `hidden` on a flight-hidden source mid-flight stays `hidden` after cleanup.
+    await st.reset();
+    await st.p.click('[data-testid="edge-go-reveal"]');
+    await st.p.waitForFunction(() => window.__vt.length === 1 && window.__vt[0].ready);
+    await st.p.evaluate(() => { document.querySelector('[data-testid="edge-hide-outer"]').click(); });
+    await st.waitDone(1);
+    await st.reset();
+    await st.p.click('[data-testid="edge-back-reveal"]');
+    await st.p.waitForSelector('[data-testid="edge-go-item-1"]');
+    await st.waitSettled();
+    const outerAfterHide = await st.p.evaluate(() => getComputedStyle(document.querySelector('[data-testid="edge-home-outer"]')).visibility);
+    expect(outerAfterHide).toBe('hidden');
+
+    // 7. Pushing from an unvisited static-keyed route (`navigationKey="item"`) to a newly inserted
     //    visited sibling with the same key (`navigationKey=e.name`, insertion-only `each`) flies cleanly.
     await st.reset();
     await st.p.click('[data-testid="edge-go-item-1"]');
@@ -793,6 +883,16 @@ engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS v
     expect(hvPush.skipped).toBe(false);
     expect(hvPush.before).toEqual(['edge-item-1-vis']);
     expect(hvPush.after).toEqual(['edge-item-2-vis']);
+
+    // 8. Covered-route visibility probe on a route with `transition="all 600ms linear"` triggers
+    //    zero spurious pre-snapshot CSS visibility/opacity transitions on pop.
+    await st.p.waitForTimeout(700);
+    await st.reset();
+    await st.p.click('[data-testid="edge-back-item-2"]');
+    await st.waitDone(1);
+    const [probePop] = await st.log();
+    expect(probePop.beforeProbeVis).toBe('hidden');
+    expect(probePop.beforeProbeAnims).toEqual([]);
     expect(st.errors).toEqual([]);
   } finally {
     await st.close();

@@ -478,4 +478,15 @@ fn only_a_plan_with_a_view_transition_links_shared_js() {
         with_nav.contains("pr();"),
         "routed bare sharedElement must boot-load pr(): {with_nav}"
     );
+    let router_only_plan = contract::compile(
+        "routes nav\n  home \"/\"\n\ncomponent App\n  view\n    column\n      view sharedElement=\"box\" width=50 height=50\n",
+    )
+    .unwrap();
+    let router_only = crate::emit::emit(&router_only_plan, false, false)
+        .unwrap()
+        .js;
+    assert!(
+        !router_only.contains("pr();"),
+        "router-only plan without navigationBack must not boot-load pr(): {router_only}"
+    );
 }

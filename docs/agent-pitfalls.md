@@ -2488,11 +2488,13 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `sharedElement` name held once by the leaving route and once by the arriving route on a
   mounted stack (`for e in t.stack`) flies across pushes and pops on the web as it does on
   iOS and Android, with or without `-exact-layout-transition` and alongside any declared
-  `::view-transition-new` or `::view-transition-old` route part. Explicit route cuts
-  (`animation="none"`), sheets, `navigationSource` zooms, duplicates in one route, reduced
-  motion, and browser-animated traversals (`hasUAVisualTransition`) fly nothing. Keeping
-  route bodies mounted also preserves scroll position and local state beneath the top
-  route without needing an `if e.id == top(nav).id` gate.
+  `::view-transition-new` or `::view-transition-old` route part. On a mounted stack,
+  explicit route cuts (`animation="none"`), sheets, `navigationSource` zooms, duplicates
+  in one route, reduced motion, and browser-animated traversals (`hasUAVisualTransition`)
+  fly nothing; an explicit curved in-commit handoff in a top-gated stack (`if e.id ==
+  top(nav).id`, such as the Flight demo) still flies across a cut route. Keeping route
+  bodies mounted also preserves scroll position and local state beneath the top route
+  without needing an `if e.id == top(nav).id` gate.
 
 - **A parameterized page is absent from a static build unless its route lists its
   pages.** Declare it with `render=build pages=productPages()`. The source returns
