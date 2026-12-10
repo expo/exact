@@ -3,7 +3,9 @@
    Named after Tailwind v4's theme variables; `bun exact.mjs forma import css tokens.css` writes them into app.forma. */
 :root {
   --color-text-default: light-dark(#1c2024, #edeef0);
+  --color-text-muted: light-dark(#444850, #b8bcc4);
   --color-text-secondary: light-dark(#60646c, #b0b4ba);
+  --color-text-label: light-dark(#6b6f78, #868a93);
   --color-text-tertiary: light-dark(#80838d, #777b84);
   --color-text-quaternary: light-dark(#8b8d98, #696e77);
   --color-text-success: light-dark(#007545, #3dd68c);
@@ -16,6 +18,10 @@
   --color-background-subtle: light-dark(#f9f9fb, #212225);
   --color-background-code: light-dark(#f9f9fb, #131416);
   --color-background-element: light-dark(#f0f0f3, #272a2d);
+  --color-background-hover: light-dark(#f2f3f6, #191a1e);
+  --color-background-active: light-dark(#eaecf0, #212328);
+  --color-background-active-hover: light-dark(#e2e5eb, #282b31);
+  --color-background-pressed: light-dark(#dde0e7, #2b2e35);
   --color-background-selected: light-dark(#e7e8ec, #2e3135);
   --color-background-screen: light-dark(#fbfcfd, #111113);
   --color-background-info: light-dark(#f0f7ff, #112238);
@@ -26,7 +32,9 @@
   --color-background-mark: light-dark(#d5efff, #104d87);
   --color-border-default: light-dark(#d9d9e0, #363a3f);
   --color-border-secondary: light-dark(#e0e1e6, #2e3135);
+  --color-border-subtle: light-dark(#e5e7ec, #27292e);
   --color-border-hover: light-dark(#c7c8d1, #474c54);
+  --color-border-focus: light-dark(#0969da, #58a6ff);
   --color-border-info: light-dark(#b8d8fc, #1e426e);
   --color-border-tip: light-dark(#a6dec0, #23593f);
   --color-border-warning: light-dark(#f2d291, #5c4217);
@@ -35,6 +43,7 @@
   --color-border-avatar: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
   --color-accent: #1e8fff;
 
+  --spacing-0-5: 2px;
   --spacing-1: 4px;
   --spacing-1-5: 6px;
   --spacing-2: 8px;
@@ -58,6 +67,7 @@
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --text-xs: 12px;
+  --text-caption: 13px;
   --text-sm: 14px;
   --text-base: 16px;
   --text-xl: 20px;
