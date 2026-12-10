@@ -250,7 +250,7 @@ extension NodeView {
         let layerRadius = clipsToBounds && !coverPastOwn && p.oneRadius && !p.shaped && !p.partialCorners ? p.radius : 0
         // A flight interpolates the radius itself (LLP 1013.000 D4).
         if flightLook == nil, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
-        if layerRadius > 0, layer.maskedCorners != p.corners { layer.maskedCorners = p.corners }
+        if flightLook == nil, layerRadius > 0, layer.maskedCorners != p.corners { layer.maskedCorners = p.corners }
         if layer.cornerCurve != p.curve { layer.cornerCurve = p.curve }
         let fill = onLayer && !away && !cssVisibilityHidden ? p.fill : nil
         // An extended box's picture paints in its extension, at the border box (LLP 1123 D13);

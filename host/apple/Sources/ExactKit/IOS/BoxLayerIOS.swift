@@ -691,7 +691,7 @@ extension NodeView {
             v.layer.maskedCorners = corners
             v.clipsToBounds = cornerRadius > 0
         }
-        if layerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
+        if flightLook == nil, layerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
         if let picture {
             picture.cornerRadius = cornerRadius; picture.maskedCorners = corners; picture.cornerCurve = curve
         } else if let strip = boxExtension?.view as? ExtensionStrip {

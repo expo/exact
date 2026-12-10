@@ -370,6 +370,7 @@ extension Presenter {
         // not the view. A gradient sublayer copies the layer's radius when
         // the view displays, so it displays again.
         view.layer.masksToBounds = view.clipsItself
+        view.syncBoxFillVisibility()
         view.applyBoxLayer()
         view.applyGradientLayer()
         view.setNeedsDisplay()
@@ -578,6 +579,7 @@ extension Presenter {
                                          stand: stand, imageRadius: deco.radius, imageCorners: deco.corners,
                                          imageFill: deco.fill, coversBox: coversNow, hideBoxFill: deco.hideBoxFill)
             if prevHide != deco.hideBoxFill {
+                view.syncBoxFillVisibility()
                 view.applyBoxLayer()
                 view.applyGradientLayer()
                 view.setNeedsDisplay()

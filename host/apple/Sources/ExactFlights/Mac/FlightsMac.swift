@@ -266,6 +266,7 @@ extension Presenter {
     private func restore(_ view: NodeView) {
         view.clipsToBounds = view.clipsItself
         view.layer?.masksToBounds = view.clipsToBounds
+        view.syncBoxFillVisibility()
         view.applyBoxLayer()
         view.applyGradientLayer()
     }
@@ -426,6 +427,7 @@ extension Presenter {
                                          stand: stand, imageRadius: deco.radius, imageCorners: deco.corners,
                                          imageFill: deco.fill, coversBox: coversNow, hideBoxFill: deco.hideBoxFill)
             if prevHide != deco.hideBoxFill {
+                view.syncBoxFillVisibility()
                 view.applyBoxLayer()
                 view.applyGradientLayer()
                 view.needsDisplay = true

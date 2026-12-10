@@ -650,6 +650,26 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertEqual(topCard.layer?.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner],
                        "outer layer shares the top-only mask so bottom corners stay square")
         p.landFlight(try XCTUnwrap(p.flights[4]))
+
+        // Reverse: top-only rounded cover -> all-corner rounded contain must keep top-only mask on frame 0
+        // even when `applyBoxLayer()` runs on the `hideBoxFill` transition.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 5, "from": 4], ["op": "destroy", "id": 4],
+            ["op": "create", "id": 5, "kind": "image",
+             "style": ["object_fit": "contain", "overflow_x": "hidden", "overflow_y": "hidden",
+                       "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+                       "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 10.0, "y": 80.0, "w": 300.0, "h": 500.0],
+            ["op": "present", "id": 5, "property": "flight", "x": 0.0, "y": 0.0],
+        ]))
+        let allRounded = try XCTUnwrap(p.views[5])
+        allRounded.displayIfNeeded()
+        XCTAssertEqual(allRounded.layer?.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner],
+                       "applyBoxLayer must not overwrite the flight's blended maskedCorners on frame 0")
+        p.landFlight(try XCTUnwrap(p.flights[5]))
+        XCTAssertEqual(allRounded.layer?.maskedCorners, NodeView.allFlightCorners,
+                       "landing restores all four corners on the destination layer")
     }
 
     func testNearEdgeRoundedContainAndNonImageSourcePreserveBoxClip() throws {
@@ -892,6 +912,45 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertNil(gradCard.boxGradient, "gradient placeholder sublayer stays hidden during contain-to-cover flight")
         p.landFlight(try XCTUnwrap(p.flights[4]))
         XCTAssertNotNil(gradCard.boxGradient, "landing restores the gradient placeholder sublayer")
+    }
+
+    func testBackgroundColorAnimationHiddenDuringHideBoxFillAndRestored() throws {
+        let fx = try makeMacImageFlightFixture()
+        defer { fx.teardown() }
+        let p = fx.presenter
+        let pulse: [String: Any] = ["id": "pulse", "k": "backgroundColor", "s": 0.0, "dl": 0.0, "d": 1.0, "n": 100.0,
+                                    "t": [0.0, 1.0], "v": [[30, 53, 69, 255], [12, 24, 36, 255]], "c": [], "fill": 3.0]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "contain"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 80.0, "w": 370.0, "h": 700.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        fx.land(try XCTUnwrap(p.views[2]))
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2], ["op": "destroy", "id": 2],
+            ["op": "create", "id": 4, "kind": "image",
+             "style": ["object_fit": "cover", "background_color": [30, 53, 69, 255],
+                       "border_radius_top_left": 16.0, "border_radius_top_right": 16.0,
+                       "border_radius_bottom_right": 16.0, "border_radius_bottom_left": 16.0]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 30.0, "y": 320.0, "w": 330.0, "h": 210.0],
+            ["op": "animations", "id": 4, "specs": [pulse]],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
+        ]))
+        let pulseCard = try XCTUnwrap(p.views[4])
+        fx.land(pulseCard)
+        p.apply(wireBatch([["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0]]))
+        XCTAssertTrue(pulseCard.flightLook?.hideBoxFill == true)
+        XCTAssertNil(pulseCard.layer?.animation(forKey: "pulse"),
+                     "backgroundColor CA animation stays suppressed while hideBoxFill is active")
+        XCTAssertNil(pulseCard.boxFill?.animation(forKey: "pulse"))
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertTrue(pulseCard.layer?.animation(forKey: "pulse") != nil || pulseCard.boxFill?.animation(forKey: "pulse") != nil,
+                      "landing restores the backgroundColor CA animation")
     }
 }
 #endif
