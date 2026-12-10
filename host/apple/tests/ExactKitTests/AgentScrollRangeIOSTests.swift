@@ -166,10 +166,11 @@ final class AgentScrollRangeIOSTests: XCTestCase {
         node.scrollsToTop()
         XCTAssertTrue(node.holdsSize(sv, for: CGSize(width: 2000, height: 650)))
         XCTAssertEqual(sv.contentSize, CGSize(width: 2000, height: 600))
-        // A collection extent update during the hold keeps UIKit's live size and updates the queued held size.
+        // A collection correction during the hold invokes `CollectionHost.fit` via `shift`, keeping UIKit's live size
+        // and updating the queued held size.
         p.apply(wireBatch([
             ["op": "collections", "items": [["view": 2, "axis": "x", "revision": 2, "scrollSequence": 0, "count": 24, "totalExtent": 2400,
-                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]],
+                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": ["scrollSequence": 0, "from": 0.0, "offset": 0.0]]]],
         ]))
         XCTAssertEqual(sv.contentSize, CGSize(width: 2000, height: 600), "live size stays held during scroll to top")
         XCTAssertEqual(node.heldSize, CGSize(width: 2400, height: 650), "held size keeps queued height and takes new width")
