@@ -210,7 +210,7 @@ export const sheetLeaves = (el) => SHEETS && slideAway(el);
 // Attribute and parent walks also work in the server renderer's DOM, which has no selector engine.
 const tabsOf = (nav) => {
   if (!TABS) {
-    return [null, []];
+    return [null, [], []];
   }
   // The root's own elements, in tree order: each whose nearest route or root above it is this root, with no leaving
   // element on the way. The walk enters no route, so a long route's rows cost a projection nothing. It reads through
@@ -247,17 +247,25 @@ const tabsOf = (nav) => {
     return nav ? find(nav) : undefined;
   };
   for (const list of owned.filter((el) => getAttr(el, "role") === "tablist")) {
-    const panels = viewChildren(list)
-      .filter((tab) => getAttr(tab, "role") === "tab" && getAttr(tab, "aria-controls") && owns.has(tab))
-      .map((tab) => firstWithId(getAttr(tab, "aria-controls")))
-      .filter((panel) => panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel));
+    const tabs = [], panels = [];
+    for (const tab of viewChildren(list)) {
+      if (getAttr(tab, "role") !== "tab" || !owns.has(tab)) continue;
+      const controls = getAttr(tab, "aria-controls");
+      if (!controls) continue;
+      const panel = firstWithId(controls);
+      if (panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel)) {
+        tabs.push(tab);
+        panels.push(panel);
+      }
+    }
     if (panels.length) {
-      return [list, panels];
+      return [list, panels, tabs];
     }
   }
-  return [null, []];
+  return [null, [], []];
 };
 export const panelsOf = (nav) => tabsOf(nav)[1];
+export const navTabsOf = (nav) => tabsOf(nav)[2];
 const stacksOf = (nav) => {
   const panels = panelsOf(nav);
   return panels.length ? panels.map(routesIn) : [nav ? routesIn(nav) : []];

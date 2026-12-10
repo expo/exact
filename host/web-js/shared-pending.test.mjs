@@ -2,9 +2,11 @@ import { expect, mock, test } from 'bun:test';
 
 let mockShownStacks = () => new Map();
 let mockHoldRoutes = () => () => {};
+let mockNavTabsOf = () => [];
 mock.module('./navigation.js', () => ({
   shownStacks: root => mockShownStacks(root),
   holdRoutes: (...args) => mockHoldRoutes(...args),
+  navTabsOf: nav => mockNavTabsOf(nav),
   inertAncestor: () => false,
 }));
 
@@ -1051,161 +1053,318 @@ test('non-pairing commits leave a running shared-element flight alive while genu
     await globalThis.exact.viewTransition();
     expect(fifoOrder).toEqual(['A', 'B', 'C', 'hook A', 'hook C', 'hook B']);
     expect(inflight.n).toBe(0);
-
-    // 20. Mounted-stack cross-route sharedElement: owned tab switches do not capture,
-    //     non-tab `aria-selected` does not block push, and pre-mounted sibling push + pop pair cleanly.
-    const navPanel = Object.assign(makeEl(null, { attrs: { role: 'tabpanel', id: 'panel-b' } }), {
-      closest: sel => (sel === '[navigationKey]' ? navRoot : null),
-    });
-    const navRoot = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
-      contains: el => el !== externalTab,
-      querySelector: sel => (sel === '[role="tabpanel"][id="panel-b"]' ? navPanel : null),
-    });
-    const ownedTab = Object.assign(makeEl(null, { attrs: { role: 'tab', 'aria-controls': 'panel-b', 'aria-selected': 'false' } }), {
-      closest: sel => (sel === '[navigationKey]' ? navRoot : null),
-    });
-    const externalTab = Object.assign(makeEl(null, { attrs: { role: 'tab', 'aria-controls': 'ext-panel', 'aria-selected': 'false' } }), {
-      closest: () => null,
-    });
-    const listOption = Object.assign(makeEl(null, { attrs: { role: 'option', 'aria-selected': 'false' } }), {
-      closest: sel => (sel === '[navigationKey]' ? routeHome : null),
-    });
-    const homeCard = makeEl('hero');
-    const detailCard = makeEl('hero');
-    const detailVisitCard = makeEl('hero');
-    const routeHome = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
-      hasAttribute: k => k === 'navigationKey',
-      querySelectorAll: () => [homeCard],
-      contains: n => n === homeCard,
-    });
-    const routeDetail = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail' } }), {
-      hasAttribute: k => k === 'navigationKey',
-      querySelectorAll: () => [detailCard],
-      contains: n => n === detailCard,
-    });
-    const routeDetailVisit3 = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail', 'data-exact-visit': '3' } }), {
-      hasAttribute: k => k === 'navigationKey' || k === 'data-exact-visit',
-      querySelectorAll: () => [detailVisitCard],
-      contains: n => n === detailVisitCard,
-    });
-    const stackParent = { children: [routeHome, routeDetail, routeDetailVisit3] };
-    routeHome.parentElement = stackParent;
-    routeDetail.parentElement = stackParent;
-    routeDetailVisit3.parentElement = stackParent;
-    homeCard.parentElement = routeHome;
-    detailCard.parentElement = routeDetail;
-    detailVisitCard.parentElement = routeDetailVisit3;
-    const mockRootEl = { querySelectorAll: () => [] };
-    globalThis.document.getElementById = id => (id === 'exact-root' ? mockRootEl : null);
-    let mountedStack = [routeHome];
-    mockShownStacks = () => new Map([[navRoot, mountedStack]]);
-    const beforeCount = transitions.length;
-    // Owned navigation tab switch (`role="tab"`, `aria-controls` -> owned `tabpanel`) must not capture cross-route shared elements.
-    commit(() => { tailCalls++; return true; }, [
-      { gone: false, s: 2, $tabAttr: [ownedTab, 'aria-selected', () => 'true'] },
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount);
-    // Standalone `role="tab"` outside any `[navigationKey]` and in-route `role="option"` must not suppress push.
-    commit(() => {
-      mountedStack = [routeHome, routeDetail];
-      return true;
-    }, [
-      { gone: false, s: 2, $tabAttr: [externalTab, 'aria-selected', () => 'true'] },
-      { gone: false, s: 2, $tabAttr: [listOption, 'aria-selected', () => 'true'] },
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount + 1);
-    const heroVtName = homeCard.style.viewTransitionName;
-    expect(heroVtName).not.toBe('');
-    transitions.at(-1).finishUpdate();
-    expect(homeCard.style.viewTransitionName).toBe('');
-    expect(detailCard.style.viewTransitionName).toBe(heroVtName);
-    transitions.at(-1).finishAll();
-    await globalThis.exact.viewTransition();
-    expect(detailCard.style.viewTransitionName).toBe('');
-    // Static unvisited top route (`routeDetail`) must not shadow a pushed visited sibling (`routeDetailVisit3`).
-    commit(() => {
-      mountedStack = [routeHome, routeDetail, routeDetailVisit3];
-      return true;
-    }, [
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
-      { gone: false, s: 2, $tabAttr: [navRoot, 'data-exact-visit', () => '3'] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount + 2);
-    const visitVtName = detailCard.style.viewTransitionName;
-    expect(visitVtName).not.toBe('');
-    transitions.at(-1).finishUpdate();
-    expect(detailCard.style.viewTransitionName).toBe('');
-    expect(detailVisitCard.style.viewTransitionName).toBe(visitVtName);
-    transitions.at(-1).finishAll();
-    await globalThis.exact.viewTransition();
-    expect(detailVisitCard.style.viewTransitionName).toBe('');
-    // Pre-mounted sibling pop flies `detailVisitCard -> detailCard`.
-    commit(() => {
-      mountedStack = [routeHome, routeDetail];
-      return true;
-    }, [
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
-      { gone: false, s: 2, $tabAttr: [navRoot, 'data-exact-visit', () => null] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount + 3);
-    const backVtName = detailVisitCard.style.viewTransitionName;
-    expect(backVtName).not.toBe('');
-    transitions.at(-1).finishUpdate();
-    expect(detailVisitCard.style.viewTransitionName).toBe('');
-    expect(detailCard.style.viewTransitionName).toBe(backVtName);
-    transitions.at(-1).finishAll();
-    await globalThis.exact.viewTransition();
-    expect(detailCard.style.viewTransitionName).toBe('');
-    // Cancelling via `reducedMotionQuery` before a queued ViewTransition's update callback runs
-    // must advance `transitionId` so the update callback writes no viewTransitionName or scrollIntoView.
-    let scrolledCancelled = false;
-    homeCard.scrollIntoView = () => { scrolledCancelled = true; };
-    commit(() => {
-      mountedStack = [routeHome];
-      return true;
-    }, [
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'home'] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount + 4);
-    const cancelledEntry = transitions.at(-1);
-    mockReducedMotion.matches = true;
-    for (const fn of mockReducedMotion.listeners) fn();
-    mockReducedMotion.matches = false;
-    expect(cancelledEntry.skipped).toBe(true);
-    expect(detailCard.style.viewTransitionName).toBe('');
-    cancelledEntry.finishUpdate();
-    expect(homeCard.style.viewTransitionName).toBe('');
-    expect(scrolledCancelled).toBe(false);
-    cancelledEntry.finishAll();
-    await globalThis.exact.viewTransition();
-    // `cut()` (browser-animated traversal) cancels an in-flight route flight whose destination is no longer top.
-    commit(() => {
-      mountedStack = [routeHome, routeDetail];
-      return true;
-    }, [
-      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
-    ], inflight, [], false);
-    expect(transitions.length).toBe(beforeCount + 5);
-    const uaEntry = transitions.at(-1);
-    uaEntry.finishUpdate();
-    expect(detailCard.style.viewTransitionName).not.toBe('');
-    mountedStack = [routeHome];
-    cut();
-    expect(uaEntry.skipped).toBe(true);
-    expect(detailCard.style.viewTransitionName).toBe('');
-    uaEntry.finishAll();
-    await globalThis.exact.viewTransition();
-    mockShownStacks = () => new Map();
-    globalThis.document.getElementById = () => null;
   } finally {
     mockShownStacks = () => new Map();
+    mockNavTabsOf = () => [];
     rt.waitingShared = prevWaiting;
     rt.listsShared = prevLists;
     if (prev.CSS === undefined) delete globalThis.CSS; else globalThis.CSS = prev.CSS;
     if (prev.document === undefined) delete globalThis.document; else globalThis.document = prev.document;
     if (prev.matchMedia === undefined) delete globalThis.matchMedia; else globalThis.matchMedia = prev.matchMedia;
     if (prev.exact === undefined) delete globalThis.exact; else globalThis.exact = prev.exact;
+  }
+});
+
+function createRouteSharedHarness() {
+  const prev = {
+    document: globalThis.document,
+    matchMedia: globalThis.matchMedia,
+    exact: globalThis.exact,
+    CSS: globalThis.CSS,
+  };
+  globalThis.CSS = { escape: s => s };
+  const style = { textContent: '' };
+  const transitions = [];
+  const makeEl = (name, extra = {}) => ({
+    nodeType: 1,
+    isConnected: true,
+    style: {
+      viewTransitionName: '',
+      getPropertyValue: k => (k === '--exact-layout-transition' ? (extra.curve ?? '1000ms linear') : extra.css?.[k] ?? ''),
+    },
+    matches: sel => sel === '[data-shared-element]' && name != null,
+    hasAttribute: k => (k === 'data-shared-element' ? name != null : extra.attrs?.[k] !== undefined),
+    getAttribute: k => (k === 'data-shared-element' ? name : extra.attrs?.[k] ?? null),
+    querySelectorAll: () => extra.children ?? [],
+    closest: () => null,
+    contains: () => false,
+    scrollIntoView() {},
+  });
+  const rootEl = { querySelectorAll: () => [] };
+  globalThis.document = {
+    head: { appendChild: el => el },
+    createElement: () => style,
+    getElementById: id => (id === 'exact-root' ? rootEl : null),
+    querySelectorAll: () => [],
+    startViewTransition(update) {
+      let resolveReady, resolveFinished, resolveUpdate;
+      const entry = {
+        skipped: false,
+        finishUpdate() { update(); resolveUpdate(); },
+        finishAll() { resolveReady(); resolveFinished(); },
+      };
+      transitions.push(entry);
+      return {
+        ready: new Promise(r => { resolveReady = r; }),
+        finished: new Promise(r => { resolveFinished = r; }),
+        updateCallbackDone: new Promise(r => { resolveUpdate = r; }),
+        skipTransition() { entry.skipped = true; },
+      };
+    },
+  };
+  globalThis.matchMedia = () => mockReducedMotion;
+  globalThis.exact = {};
+  const teardown = () => {
+    mockReducedMotion.matches = false;
+    mockShownStacks = () => new Map();
+    mockHoldRoutes = () => () => {};
+    mockNavTabsOf = () => [];
+    if (prev.CSS === undefined) delete globalThis.CSS; else globalThis.CSS = prev.CSS;
+    if (prev.document === undefined) delete globalThis.document; else globalThis.document = prev.document;
+    if (prev.matchMedia === undefined) delete globalThis.matchMedia; else globalThis.matchMedia = prev.matchMedia;
+    if (prev.exact === undefined) delete globalThis.exact; else globalThis.exact = prev.exact;
+  };
+  return { style, transitions, makeEl, teardown };
+}
+
+test('mounted-stack cross-route sharedElement respects navTabsOf, visit selection, push and pop', async () => {
+  const { transitions, makeEl, teardown } = createRouteSharedHarness();
+  try {
+    const { commit } = await import('./shared.js');
+    const navRoot = makeEl(null, { attrs: { navigationKey: 'home' } });
+    const ownedTab = makeEl(null, { attrs: { role: 'tab', 'aria-controls': 'panel-b', 'aria-selected': 'false' } });
+    const secondListTab = makeEl(null, { attrs: { role: 'tab', 'aria-controls': 'sub-panel', 'aria-selected': 'false' } });
+    const listOption = makeEl(null, { attrs: { role: 'option', 'aria-selected': 'false' } });
+    const homeCard = makeEl('hero');
+    const detailCard = makeEl('hero');
+    const detailVisitCard = makeEl('hero');
+    const routeHome = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
+      querySelectorAll: () => [homeCard],
+      contains: n => n === homeCard,
+    });
+    const routeDetail = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail' } }), {
+      querySelectorAll: () => [detailCard],
+      contains: n => n === detailCard,
+    });
+    const routeDetailVisit3 = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail', 'data-exact-visit': '3' } }), {
+      querySelectorAll: () => [detailVisitCard],
+      contains: n => n === detailVisitCard,
+    });
+    const stackParent = { children: [routeHome, routeDetail, routeDetailVisit3] };
+    routeHome.parentElement = routeDetail.parentElement = routeDetailVisit3.parentElement = stackParent;
+    homeCard.parentElement = routeHome;
+    detailCard.parentElement = routeDetail;
+    detailVisitCard.parentElement = routeDetailVisit3;
+    let mountedStack = [routeHome];
+    mockShownStacks = () => new Map([[navRoot, mountedStack]]);
+    mockNavTabsOf = nav => (nav === navRoot ? [ownedTab] : []);
+    const inflight = { n: 0 };
+
+    // Owned navigation tab switch must not capture cross-route shared elements.
+    commit(() => true, [
+      { gone: false, s: 2, $tabAttr: [ownedTab, 'aria-selected', () => 'true'] },
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(0);
+
+    // A tab in a second non-navigation tablist and an in-route option must not suppress push.
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [secondListTab, 'aria-selected', () => 'true'] },
+      { gone: false, s: 2, $tabAttr: [listOption, 'aria-selected', () => 'true'] },
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(1);
+    const heroVtName = homeCard.style.viewTransitionName;
+    expect(heroVtName).not.toBe('');
+    transitions[0].finishUpdate();
+    expect(homeCard.style.viewTransitionName).toBe('');
+    expect(detailCard.style.viewTransitionName).toBe(heroVtName);
+    transitions[0].finishAll();
+    await globalThis.exact.viewTransition();
+    expect(detailCard.style.viewTransitionName).toBe('');
+
+    // Static unvisited top route must not shadow a pushed visited sibling.
+    commit(() => { mountedStack = [routeHome, routeDetail, routeDetailVisit3]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+      { gone: false, s: 2, $tabAttr: [navRoot, 'data-exact-visit', () => '3'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(2);
+    const visitVtName = detailCard.style.viewTransitionName;
+    expect(visitVtName).not.toBe('');
+    transitions[1].finishUpdate();
+    expect(detailCard.style.viewTransitionName).toBe('');
+    expect(detailVisitCard.style.viewTransitionName).toBe(visitVtName);
+    transitions[1].finishAll();
+    await globalThis.exact.viewTransition();
+    expect(detailVisitCard.style.viewTransitionName).toBe('');
+
+    // Pre-mounted sibling pop flies `detailVisitCard -> detailCard`.
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+      { gone: false, s: 2, $tabAttr: [navRoot, 'data-exact-visit', () => null] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(3);
+    const backVtName = detailVisitCard.style.viewTransitionName;
+    expect(backVtName).not.toBe('');
+    transitions[2].finishUpdate();
+    expect(detailVisitCard.style.viewTransitionName).toBe('');
+    expect(detailCard.style.viewTransitionName).toBe(backVtName);
+    transitions[2].finishAll();
+    await globalThis.exact.viewTransition();
+    expect(detailCard.style.viewTransitionName).toBe('');
+    expect(inflight.n).toBe(0);
+  } finally {
+    teardown();
+  }
+});
+
+test('reduced motion and browser-animated traversal cut pending and running route flights cleanly', async () => {
+  const { transitions, makeEl, teardown } = createRouteSharedHarness();
+  try {
+    const { commit, cut } = await import('./shared.js');
+    const navRoot = makeEl(null, { attrs: { navigationKey: 'home' } });
+    const homeCard = makeEl('hero');
+    const detailCard = makeEl('hero');
+    const routeHome = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
+      querySelectorAll: () => [homeCard],
+      contains: n => n === homeCard,
+    });
+    const routeDetail = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail' } }), {
+      querySelectorAll: () => [detailCard],
+      contains: n => n === detailCard,
+    });
+    const stackParent = { children: [routeHome, routeDetail] };
+    routeHome.parentElement = routeDetail.parentElement = stackParent;
+    homeCard.parentElement = routeHome;
+    detailCard.parentElement = routeDetail;
+    let mountedStack = [routeHome];
+    mockShownStacks = () => new Map([[navRoot, mountedStack]]);
+    const inflight = { n: 0 };
+
+    // Enabling reduced motion while a push transition is pending drains queued updates in FIFO order
+    // without starting a promoted fade transition or writing names/scrolls when the skipped callback fires.
+    let scrolledCancelled = false;
+    detailCard.scrollIntoView = () => { scrolledCancelled = true; };
+    const rmOrder = [];
+    commit(() => { rmOrder.push('push'); mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(1);
+    const pendingPush = transitions[0];
+    mockReducedMotion.matches = true;
+    commit(() => { rmOrder.push('fade-after-rm'); return true; }, [], inflight, [], true);
+    expect(transitions.length).toBe(1);
+    expect(pendingPush.skipped).toBe(true);
+    expect(rmOrder).toEqual(['push', 'fade-after-rm']);
+    pendingPush.finishUpdate();
+    expect(detailCard.style.viewTransitionName).toBe('');
+    expect(scrolledCancelled).toBe(false);
+    pendingPush.finishAll();
+    await globalThis.exact.viewTransition();
+    expect(inflight.n).toBe(0);
+    mockReducedMotion.matches = false;
+
+    // `cut(true)` cancels a PENDING (pre-callback) route push on browser-animated traversal.
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(2);
+    const pendingUa = transitions[1];
+    mountedStack = [routeHome];
+    cut(true);
+    expect(pendingUa.skipped).toBe(true);
+    expect(homeCard.style.viewTransitionName).toBe('');
+    pendingUa.finishUpdate();
+    expect(detailCard.style.viewTransitionName).toBe('');
+    pendingUa.finishAll();
+    await globalThis.exact.viewTransition();
+    expect(inflight.n).toBe(0);
+
+    // `cut(true)` also cancels a RUNNING (post-callback) route flight whose destination is no longer top.
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(3);
+    const runningUa = transitions[2];
+    runningUa.finishUpdate();
+    expect(detailCard.style.viewTransitionName).not.toBe('');
+    mountedStack = [routeHome];
+    cut(true);
+    expect(runningUa.skipped).toBe(true);
+    expect(detailCard.style.viewTransitionName).toBe('');
+    runningUa.finishAll();
+    await globalThis.exact.viewTransition();
+    expect(inflight.n).toBe(0);
+  } finally {
+    teardown();
+  }
+});
+
+test('reentrant commits during stopActive holdRoutes release preserve FIFO order and balance inflight.n', async () => {
+  const { transitions, makeEl, teardown } = createRouteSharedHarness();
+  try {
+    const { commit } = await import('./shared.js');
+    const navRoot = makeEl(null, { attrs: { navigationKey: 'home' } });
+    const homeCard = makeEl('hero');
+    const detailCard = makeEl('hero');
+    const routeHome = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
+      querySelectorAll: () => [homeCard],
+      contains: n => n === homeCard,
+    });
+    const routeDetail = Object.assign(makeEl(null, {
+      attrs: { navigationKey: 'detail' },
+      css: { '--exact-view-transition-new': 'fade-in 300ms ease-out both' },
+    }), {
+      querySelectorAll: () => [detailCard],
+      contains: n => n === detailCard,
+    });
+    const stackParent = { children: [routeHome, routeDetail] };
+    routeHome.parentElement = routeDetail.parentElement = stackParent;
+    homeCard.parentElement = routeHome;
+    detailCard.parentElement = routeDetail;
+    let mountedStack = [routeHome];
+    mockShownStacks = () => new Map([[navRoot, mountedStack]]);
+    const inflight = { n: 0 };
+
+    // Case 1: active entrance's holdRoutes release reenters a fade commit when startShared calls stopActive().
+    const order1 = [];
+    let releaseAction = null;
+    mockHoldRoutes = () => () => { const fn = releaseAction; releaseAction = null; fn?.(); };
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [], inflight, [], false);
+    expect(transitions.length).toBe(1);
+    transitions[0].finishUpdate();
+    releaseAction = () => {
+      commit(() => { order1.push('reentrant-fade'); return true; }, [], inflight, [], true);
+    };
+    commit(() => { order1.push('outer-pop'); mountedStack = [routeHome]; return true; }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'home'] },
+    ], inflight, [], false);
+    transitions[0].finishAll();
+    transitions.at(-1).finishUpdate();
+    transitions.at(-1).finishAll();
+    await globalThis.exact.viewTransition();
+    expect(order1).toEqual(['outer-pop', 'reentrant-fade']);
+    expect(inflight.n).toBe(0);
+
+    // Case 2: active entrance's holdRoutes release reenters a plain commit when crossFade calls stopActive().
+    const order2 = [];
+    mountedStack = [routeHome];
+    commit(() => { mountedStack = [routeHome, routeDetail]; return true; }, [], inflight, [], false);
+    const ent2 = transitions.at(-1);
+    ent2.finishUpdate();
+    releaseAction = () => {
+      commit(() => { order2.push('reentrant-plain'); return true; }, [], inflight, [], false);
+    };
+    commit(() => { order2.push('outer-fade'); return true; }, [], inflight, [], true);
+    ent2.finishAll();
+    transitions.at(-1).finishUpdate();
+    transitions.at(-1).finishAll();
+    await globalThis.exact.viewTransition();
+    expect(order2).toEqual(['outer-fade', 'reentrant-plain']);
+    expect(inflight.n).toBe(0);
+  } finally {
+    teardown();
   }
 });

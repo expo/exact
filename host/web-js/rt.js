@@ -1088,7 +1088,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     );
   }
   const result = tail();
-  if (Sh && ok) Sh.cut?.();
+  if (Sh && ok) Sh.cut(true);
   return result;
   });
 }

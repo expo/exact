@@ -158,7 +158,8 @@ component App
             box id="detail-slot" width=240 height=160
 `;
 
-// Top-gated stack (`if e.id == top(nav).id`) verifying excluded routes (cut/sheet/zoom) still block flights.
+// Top-gated stack (`if e.id == top(nav).id`): sheet and zoom block in-commit handoffs,
+// while explicit curved in-commit flights across a `Cuts` route (`apps/shared-elements` Flight pattern) still fly.
 const GATED_SOURCE = `routes nav
   home "/"
   cut "/cut"
@@ -194,7 +195,8 @@ component App
           column navigationKey=\`\${e.id}\` class=Cuts position="absolute" inset=0 background-color="white" padding=16 gap=8
             button id="back" press=back testId="gated-back-cut"
               text "Back"
-            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa"
+            if e.id == top(nav).id
+              box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="gated-cut-cover"
         else if e.name == "sheet"
           column navigationKey=\`\${e.id}\` navigationPresentation="modal" background-color="white" padding=16 gap=8
             button id="back" press=back testId="gated-back-sheet"
@@ -205,6 +207,131 @@ component App
             button id="back" press=back testId="gated-back-zoom"
               text "Back"
             box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa"
+`;
+
+// Edge-case fixture (pre-mounted static routes + two tablists under `main`):
+// - Back adding a duplicate `sharedElement` keeps the captured pre-pop destination
+// - Second non-navigation tablist sibling under `main` does not suppress push in first tablist
+// - Mounted destination switching `display:none -> flex` during push
+// - CSS-class `visibility:hidden` duplicate on covered pop destination
+const EDGE_SOURCE = `routes nav
+  home "/"
+  detail "/detail"
+
+component App
+  state addDup = false
+  state revealMounted = false
+  state secondTab = false
+
+  action goDetail
+    nav = push(nav, path("detail"))
+  action goDetailWithSecondTablist
+    secondTab = true
+    nav = push(nav, path("detail"))
+  action goDetailRevealing
+    revealMounted = true
+    nav = push(nav, path("detail"))
+  action backAddingDup
+    addDup = true
+    nav = back(nav)
+  action back
+    nav = back(nav)
+
+  view
+    main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%" display="flex" flex-direction="column"
+      row role="tablist" aria-label="Primary"
+        button role="tab" aria-controls="primary-panel" aria-selected=true
+          text "Primary"
+      column id="primary-panel" role="tabpanel" position="relative" flex=1
+        column navigationKey="home" testId="edge-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
+          box sharedElement="visdup" width=60 height=40 background-color="#228866" testId="edge-home-vis"
+          box sharedElement="visdup" visibility="hidden" width=60 height=40 background-color="#228866" testId="edge-home-css-hidden"
+          box sharedElement="cover" width=60 height=40 background-color="#6644aa" testId="edge-home-orig"
+          if addDup
+            box sharedElement="cover" width=60 height=40 background-color="#aa6644" testId="edge-home-dup"
+          box sharedElement="late" width=60 height=40 background-color="#226688" testId="edge-home-late"
+          button press=goDetail testId="edge-go-detail"
+            text "Detail"
+          button press=goDetailWithSecondTablist testId="edge-go-inner-tab"
+            text "Detail + Second Tablist"
+          button press=goDetailRevealing testId="edge-go-reveal-late"
+            text "Detail + Reveal Late"
+        column navigationKey="detail" testId="edge-detail" position="absolute" inset=0 background-color="white" padding=16 gap=8
+          button id="back" press=back testId="edge-back-detail"
+            text "Back"
+          button press=backAddingDup testId="edge-back-dup"
+            text "Back + Dup"
+          box sharedElement="visdup" width=180 height=100 background-color="#228866" testId="edge-detail-vis"
+          box sharedElement="cover" width=180 height=100 background-color="#6644aa" testId="edge-detail-cover"
+          box sharedElement="late" display=(revealMounted ? "flex" : "none") width=180 height=100 background-color="#226688" testId="edge-detail-late"
+      row role="tablist" aria-label="Secondary"
+        button role="tab" aria-controls="secondary-panel" aria-selected=secondTab
+          text "Secondary"
+      column id="secondary-panel" role="tabpanel"
+        text "Secondary content"
+`;
+
+// Edge-case fixture (static fallback + insertion-only `for e in stack(nav)` + nested `flightHidden` mid-flight Back).
+const EDGE_STACK_SOURCE = `routes nav
+  home "/"
+  reveal "/reveal"
+  item "/item/:id"
+
+keyframes enter
+  from opacity=0
+  to opacity=1
+
+keyframes leave
+  from opacity=1
+  to opacity=0
+
+style SlowReveal
+  ::view-transition-new
+    animation="enter 1400ms linear both"
+  ::view-transition-old
+    animation="leave 300ms linear both"
+
+component App
+  action goReveal
+    nav = push(nav, path("reveal"))
+  action goItem1
+    nav = push(nav, "/item/1")
+  action goItem2
+    nav = push(nav, "/item/2")
+  action back
+    nav = back(nav)
+
+  view
+    main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%" display="flex" flex-direction="column"
+      column navigationKey="home" testId="edge-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
+        column sharedElement="outer" -exact-layout-transition="1400ms 0ms linear" width=120 height=90 background-color="#2266aa" testId="edge-home-outer"
+          column padding=4
+            box sharedElement="inner" -exact-layout-transition="1400ms 0ms linear" width=40 height=30 background-color="#aa4422" testId="edge-home-inner"
+        box sharedElement="visdup" width=60 height=40 background-color="#228866" testId="edge-home-vis"
+        button press=goReveal testId="edge-go-reveal"
+          text "Reveal"
+        button press=goItem1 testId="edge-go-item-1"
+          text "Item 1"
+      for e in stack(nav) key=e.id
+        if e.name == "reveal"
+          column navigationKey=e.name class=SlowReveal testId="edge-reveal" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="edge-back-reveal"
+              text "Back"
+            column sharedElement="outer" -exact-layout-transition="1400ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="edge-reveal-outer"
+              column padding=8
+                box sharedElement="inner" -exact-layout-transition="1400ms 0ms linear" width=80 height=60 background-color="#aa4422" testId="edge-reveal-inner"
+        else if e.url == "/item/1"
+          column navigationKey="item" testId="edge-item-static" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="edge-back-item-1"
+              text "Back"
+            button press=goItem2 testId="edge-go-item-2"
+              text "Item 2"
+            box sharedElement="visdup" width=120 height=80 background-color="#228866" testId="edge-item-1-vis"
+        else if e.url == "/item/2"
+          column navigationKey=e.name testId="edge-item-2" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="edge-back-item-2"
+              text "Back"
+            box sharedElement="visdup" width=200 height=120 background-color="#228866" testId="edge-item-2-vis"
 `;
 
 // Static-keyed pre-mounted routes (`navigationKey=top(nav).name` with static "home"/"detail" keys).
@@ -219,7 +346,7 @@ component App
     nav = back(nav)
 
   view
-    main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%"
+    main navigationKey=top(nav).name navigationBack="back" position="relative" width="100%" height="100%" display="flex" flex-direction="column"
       column navigationKey="home" testId="static-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
         box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=80 height=60 background-color="#2266aa" testId="static-home-cover"
         button press=go testId="static-go"
@@ -260,18 +387,20 @@ async function buildFixture(name, source) {
   return { dir, server: serveDist(dist) };
 }
 
-let mainFx, bareFx, gatedFx, staticFx;
+let mainFx, bareFx, gatedFx, staticFx, edgeFx, edgeStackFx;
 beforeAll(async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
-  [mainFx, bareFx, gatedFx, staticFx] = await Promise.all([
+  [mainFx, bareFx, gatedFx, staticFx, edgeFx, edgeStackFx] = await Promise.all([
     buildFixture('route-shared', SOURCE),
     buildFixture('route-shared-bare', BARE_SOURCE),
     buildFixture('route-shared-gated', GATED_SOURCE),
     buildFixture('route-shared-static', STATIC_SOURCE),
+    buildFixture('route-shared-edge', EDGE_SOURCE),
+    buildFixture('route-shared-edge-stack', EDGE_STACK_SOURCE),
   ]);
 }, 120_000);
 afterAll(() => {
-  for (const fx of [mainFx, bareFx, gatedFx, staticFx]) {
+  for (const fx of [mainFx, bareFx, gatedFx, staticFx, edgeFx, edgeStackFx]) {
     fx?.server?.stop(true);
     if (fx?.dir) rmSync(fx.dir, { recursive: true, force: true });
   }
@@ -554,10 +683,12 @@ engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, top-gated e
     await close();
   }
 
-  // Even when a top-gated `if e.id == top(nav).id` unmounts the source, excluded routes fly nothing.
+  // When a top-gated `if e.id == top(nav).id` unmounts the source:
+  // - `sheet` and `zoom` block in-commit curved handoffs,
+  // - `Cuts` still allows explicit curved in-commit handoffs (`apps/shared-elements` Flight pattern) both ways.
   const gated = await openPage(gatedFx);
   try {
-    for (const [go, back] of [['gated-cut', 'gated-back-cut'], ['gated-sheet', 'gated-back-sheet'], ['gated-zoom', 'gated-back-zoom']]) {
+    for (const [go, back] of [['gated-sheet', 'gated-back-sheet'], ['gated-zoom', 'gated-back-zoom']]) {
       await gated.reset();
       await gated.p.click(`[data-testid="${go}"]`);
       await gated.p.waitForSelector(`[data-testid="${back}"]`);
@@ -568,9 +699,103 @@ engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, top-gated e
       await gated.p.waitForFunction(sel => !document.querySelector(sel), `[data-testid="${back}"]`);
       await gated.waitSettled();
     }
+    await gated.reset();
+    await gated.p.click('[data-testid="gated-cut"]');
+    await gated.p.waitForSelector('[data-testid="gated-back-cut"]');
+    await gated.waitDone(1);
+    const [cutOpen] = await gated.log();
+    expect(cutOpen.skipped).toBe(false);
+    expect(cutOpen.before).toEqual(['gated-home-cover']);
+    expect(cutOpen.after).toEqual(['gated-cut-cover']);
+    expect(cutOpen.groups.map(g => g.duration)).toEqual([300]);
+    await gated.reset();
+    await gated.p.click('[data-testid="gated-back-cut"]');
+    await gated.p.waitForSelector('[data-testid="gated-home-cover"]');
+    await gated.waitDone(1);
+    const [cutBack] = await gated.log();
+    expect(cutBack.skipped).toBe(false);
+    expect(cutBack.before).toEqual(['gated-cut-cover']);
+    expect(cutBack.after).toEqual(['gated-home-cover']);
+    expect(cutBack.groups.map(g => g.duration)).toEqual([300]);
     expect(gated.errors).toEqual([]);
   } finally {
     await gated.close();
+  }
+}, 60_000);
+
+engineTest.chromium('mounted-stack edge cases: pop duplicate preservation, CSS visibility:hidden, display:none reveal, inner tablist, and nested flightHidden', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage(edgeFx);
+  try {
+    // 1. Selecting a tab in a second non-navigation tablist alongside a push must not suppress the push,
+    //    and revealing a `display:none -> flex` mounted holder in the same action flies it.
+    await reset();
+    await p.click('[data-testid="edge-go-reveal-late"]');
+    await p.waitForSelector('[data-testid="edge-back-detail"]');
+    await waitDone(1);
+    const [latePush] = await log();
+    expect(latePush.skipped).toBe(false);
+    expect(latePush.after).toContain('edge-detail-late');
+    expect(latePush.after).toContain('edge-detail-vis');
+    expect(latePush.after).toContain('edge-detail-cover');
+
+    // 2. Popping into a destination with a CSS-class `visibility:hidden` duplicate still flies `visdup`,
+    //    and Back adding a new duplicate `cover` still flies to the captured pre-pop `edge-home-orig`.
+    await reset();
+    await p.click('[data-testid="edge-back-dup"]');
+    await p.waitForSelector('[data-testid="edge-home-dup"]');
+    await waitDone(1);
+    const [dupPop] = await log();
+    expect(dupPop.skipped).toBe(false);
+    expect(dupPop.after).toContain('edge-home-vis');
+    expect(dupPop.after).toContain('edge-home-orig');
+    expect(dupPop.after).not.toContain('edge-home-dup');
+    expect(dupPop.after).not.toContain('edge-home-css-hidden');
+
+    // 3. Selecting a tab in an in-route tablist alongside a push still flies.
+    await reset();
+    await p.click('[data-testid="edge-go-inner-tab"]');
+    await p.waitForSelector('[data-testid="edge-back-detail"]');
+    await waitDone(1);
+    const [innerTabPush] = await log();
+    expect(innerTabPush.skipped).toBe(false);
+    expect(innerTabPush.after).toContain('edge-detail-vis');
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+
+  const st = await openPage(edgeStackFx);
+  try {
+    // 4. Mid-flight Back from a hybrid `SlowReveal` with a nested `sharedElement` inside a `flightHidden` container
+    //    flies BOTH `outer` and `inner` back to home.
+    await st.reset();
+    await st.p.click('[data-testid="edge-go-reveal"]');
+    await st.p.waitForFunction(() => window.__vt.length === 1 && window.__vt[0].ready);
+    await st.p.evaluate(() => { document.querySelector('[data-testid="edge-back-reveal"]').click(); });
+    await st.p.waitForFunction(() => window.__vt.length === 2 && window.__vt[1].finished);
+    const [revealPush, revealMidBack] = await st.log();
+    expect(revealPush.after).toEqual(['edge-reveal-inner', 'edge-reveal-outer']);
+    expect(revealMidBack.skipped).toBe(false);
+    expect(revealMidBack.before).toEqual(['edge-reveal-inner', 'edge-reveal-outer']);
+    expect(revealMidBack.after).toEqual(['edge-home-inner', 'edge-home-outer']);
+
+    // 5. Pushing from an unvisited static-keyed route (`navigationKey="item"`) to a newly inserted
+    //    visited sibling with the same key (`navigationKey=e.name`, insertion-only `each`) flies cleanly.
+    await st.reset();
+    await st.p.click('[data-testid="edge-go-item-1"]');
+    await st.p.waitForSelector('[data-testid="edge-go-item-2"]');
+    await st.waitDone(1);
+    await st.reset();
+    await st.p.click('[data-testid="edge-go-item-2"]');
+    await st.p.waitForSelector('[data-testid="edge-item-2-vis"]');
+    await st.waitDone(1);
+    const [hvPush] = await st.log();
+    expect(hvPush.skipped).toBe(false);
+    expect(hvPush.before).toEqual(['edge-item-1-vis']);
+    expect(hvPush.after).toEqual(['edge-item-2-vis']);
+    expect(st.errors).toEqual([]);
+  } finally {
+    await st.close();
   }
 }, 60_000);
 
