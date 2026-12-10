@@ -526,6 +526,13 @@ public final class Agent {
             emit(session.canvases.decorate(req, reply))
         case "state":
             Agent.raw(stateReply(for: req, line: line))
+        // `perf render` (LLP 1144 D10): what the window gives Core Animation that can cost the render server an offscreen pass
+        case "perf" where req["render"] as? Bool == true:
+            #if os(iOS) || os(tvOS)
+            emit(tagged(render(req)))
+            #else
+            emit(["error": "perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); AppKit decides which views have layers, so a Mac app's are not counted, and Instruments times its frames"])
+            #endif
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls, timed, and what their code recorded.
         case "perf" where req["hatches"] as? Bool == true:
             emit(session.hatchPerf())

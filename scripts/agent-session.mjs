@@ -16,6 +16,7 @@ import {
 } from './agent-inspect.mjs';
 import { preferGroups, preferOp } from './agent-prefer.mjs';
 import { axTree } from './agent-ax.mjs';
+import { renderRefusal } from './agent-render.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { encodePng } from './png.mjs';
@@ -544,6 +545,15 @@ export async function open({
           site.source = n.sourceMap;
         }
       return { target: target ?? null, ...r };
+    },
+    /** `perf render` (LLP 1144 D10): what the window gives Core Animation that can cost the render server an
+     * offscreen pass, read from the model layer tree once the screen settles, on iOS. `scroller`, a target or `'page'`
+     * for the document's own, places the rows in its content as `content`. */
+    async render({ scroller } = {}) {
+      const refused = renderRefusal(carrier.host);
+      if (refused) throw new Error(refused);
+      if (scroller == null) return s.op({ op: 'perf', render: true });
+      return s.op({ op: 'perf', render: true, scroller: scroller === 'page' ? 'page' : (await s.find(scroller)).id });
     },
     /** The component names the development source map of plan `digest` declares, or null without one (LLP 1146 D3). */
     components(digest) {

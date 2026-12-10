@@ -39,7 +39,7 @@ extension Agent {
         setPictureHold(false)
     }
 
-    private func settlePicture(_ req: [String: Any], in window: UIWindow? = nil) -> (loading: Int, moving: Bool) {
+    func settlePicture(_ req: [String: Any], in window: UIWindow? = nil) -> (loading: Int, moving: Bool) {
         let loading = settleForPicture()
         let moving = req["film"] as? Bool != true && req["skipMotion"] as? Bool != true && !settleMotion(in: window)
         // A canvas painting its children through its surface (LLP 1014)
