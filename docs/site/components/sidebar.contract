@@ -14,7 +14,7 @@ style TabLink
     outline-offset="1px"
 
 style TabLinkActive
-  padding="6px 11px 6px 9px" border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
+  padding="6px 11px 6px 9px" border="1px solid transparent" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
@@ -39,7 +39,7 @@ style Item
     outline-offset="1px"
 
 style ActiveItem
-  padding-top=6 padding-bottom=6 border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
+  padding-top=6 padding-bottom=6 border="1px solid transparent" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
@@ -61,7 +61,7 @@ style GroupRow
     color="var(--color-text-default)"
 
 style GroupRowActive
-  border="1px solid var(--color-border-subtle)" border-radius="var(--radius-lg)"
+  border="1px solid transparent" border-radius="var(--radius-lg)"
   background-color="var(--color-background-active)" color="var(--color-text-default)"
   transition="color 100ms ease"
   :hover
