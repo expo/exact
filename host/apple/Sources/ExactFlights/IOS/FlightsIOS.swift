@@ -36,9 +36,12 @@ struct FlightSource {
     var natural: CGSize?
     /// The leaver's decoded image (`FlightLook.stand`), held for the flight.
     package var raster: (any ImageLease)?
-    /// The leaver's photo-edge corner radius and mask when flying on `imageLayer`.
+    /// The leaver's box corner mask (`view.layer.maskedCorners` during flight).
+    var corners: CACornerMask = []
+    /// The leaver's photo-edge corner radius, mask, and inside-photo fill when flying on `imageLayer`.
     var photoRadius: CGFloat = 0
     var photoCorners: CACornerMask = []
+    var photoFill: CGColor? = nil
     /// The root of the presentation the leaver was in: a flight from an
     /// overlay over the routes into a route flies over that overlay.
     weak var root: UIView?
@@ -178,16 +181,21 @@ extension Presenter {
 
     /// Where `leaver` shows now, as a flight starts from it.
     func flightSource(_ leaver: NodeView) -> FlightSource {
-        var source = FlightSource(rect: Self.shownRect(leaver), radius: leaver.cornerRadii(in: leaver.bounds).max() ?? 0)
+        var source = FlightSource(rect: Self.shownRect(leaver), radius: leaver.cornerRadii(in: leaver.bounds).max() ?? 0,
+                                  corners: leaver.flightCornerMask(in: leaver.bounds))
         if let flying = flights.values.first(where: { $0.view === leaver }), let look = leaver.flightLook {
             // A flight interrupted: from where it is now.
             let placement = FlightImagePlacement(image: look.image, clip: look.contentClip ?? leaver.bounds)
-                .fraction(in: leaver.bounds)
+                .fraction(in: leaver.bounds, coversBox: look.coversBox)
             source.placement = placement
             source.natural = flying.source.natural ?? leaver.raster?.image.naturalSize
-            source.radius = look.hideBoxFill ? (look.imageRadius ?? 0) : leaver.layer.cornerRadius
+            source.radius = leaver.layer.cornerRadius
+            source.corners = leaver.layer.maskedCorners
             source.photoRadius = look.imageRadius ?? (placement.coversBox ? leaver.layer.cornerRadius : 0)
-            source.photoCorners = look.imageCorners ?? (placement.coversBox ? leaver.flightCornerMask(in: leaver.bounds) : [])
+            source.photoCorners = look.imageCorners ?? (placement.coversBox ? leaver.layer.maskedCorners : [])
+            source.photoFill = look.hideBoxFill
+                ? look.imageFill
+                : (placement.coversBox ? leaver.cgColor("background_color").flatMap { $0.alpha > 0 ? $0 : nil } : nil)
             if let clip = flying.clip {
                 // Scaled in its clip: where and how round the clip is shown.
                 source.rect = clip.convert(clip.bounds, to: nil)
@@ -201,7 +209,8 @@ extension Presenter {
             let placement = leaver.flightImagePlacement(natural: natural, in: leaver.bounds)
             source.placement = placement
             source.photoRadius = placement.coversBox ? source.radius : 0
-            source.photoCorners = placement.coversBox ? leaver.flightCornerMask(in: leaver.bounds) : []
+            source.photoCorners = placement.coversBox ? source.corners : []
+            source.photoFill = placement.coversBox ? leaver.cgColor("background_color").flatMap { $0.alpha > 0 ? $0 : nil } : nil
             source.natural = natural
             source.raster = leaver.raster
         }
@@ -546,21 +555,25 @@ extension Presenter {
         }
         view.transform = .identity
         view.frame = shown
-        let radius = mix(f.source.radius, view.cornerRadii(in: CGRect(origin: .zero, size: to.size)).max() ?? 0)
+        let toBox = CGRect(origin: .zero, size: to.size)
+        let radius = mix(f.source.radius, view.cornerRadii(in: toBox).max() ?? 0)
+        view.layer.cornerRadius = radius
         if view.kind == "image" {
+            let boxCorners = NodeView.blendCorners(from: f.source.corners, to: view.flightCornerMask(in: toBox), progress: p)
+            view.layer.maskedCorners = boxCorners.isEmpty ? NodeView.allFlightCorners : boxCorners
             let natural = view.raster?.image.naturalSize ?? f.source.raster?.image.naturalSize ?? f.source.natural ?? .zero
             let end = view.flightImagePlacement(natural: natural, in: slot.bounds)
             let start = f.source.placement ?? end
             let stand = view.raster == nil ? f.source.raster : nil
             let deco = view.flightImageDecoration(start: start, end: end, stand: stand,
                                                   fromPhotoRadius: f.source.photoRadius, fromPhotoCorners: f.source.photoCorners,
-                                                  toBox: CGRect(origin: .zero, size: to.size), progress: p)
-            view.layer.cornerRadius = deco.hideBoxFill ? 0 : radius
+                                                  fromPhotoFill: f.source.photoFill, toBox: toBox, progress: p)
+            let coversNow = p <= 0 ? start.coversBox : (p >= 1 ? end.coversBox : (start.coversBox && end.coversBox))
             let prevHide = view.flightLook?.hideBoxFill ?? false
             view.flightLook = FlightLook(image: Self.flightImage(from: from.size, fit: start.image, to: to.size, fit: end.image, progress: p),
                                          contentClip: Self.flightImage(from: from.size, fit: start.clip, to: to.size, fit: end.clip, progress: p),
                                          stand: stand, imageRadius: deco.radius, imageCorners: deco.corners,
-                                         hideBoxFill: deco.hideBoxFill)
+                                         imageFill: deco.fill, coversBox: coversNow, hideBoxFill: deco.hideBoxFill)
             if prevHide != deco.hideBoxFill {
                 view.applyBoxLayer()
                 view.applyGradientLayer()
@@ -568,7 +581,6 @@ extension Presenter {
             }
             view.applyImageLayer()
         } else {
-            view.layer.cornerRadius = radius
             view.flightLook = FlightLook(image: CGRect(origin: .zero, size: shown.size))
         }
         CATransaction.commit()

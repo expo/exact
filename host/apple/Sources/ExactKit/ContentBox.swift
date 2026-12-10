@@ -101,6 +101,43 @@ extension NodeView {
         return FlightImagePlacement(image: image, clip: content).fraction(in: box, coversBox: covers)
     }
 
+    package static let allFlightCorners: CACornerMask = [
+        .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
+    ]
+
+    /// Choose corner mask across a flight without snapping at progress 0 when two
+    /// different partial-corner masks meet (e.g. an interrupted flight).
+    package static func blendCorners(from: CACornerMask, to: CACornerMask, progress: CGFloat) -> CACornerMask {
+        if from.isEmpty { return to }
+        if to.isEmpty { return from }
+        return progress < 0.5 ? from : to
+    }
+
+    private static func blendFill(from: CGColor?, to: CGColor?, progress: CGFloat) -> CGColor? {
+        guard from != nil || to != nil else { return nil }
+        let p = max(0, min(1, progress))
+        if let from, to == nil {
+            if p >= 1 { return nil }
+            return p <= 0 ? from : from.copy(alpha: from.alpha * (1 - p))
+        }
+        if let to, from == nil {
+            if p <= 0 { return nil }
+            return p >= 1 ? to : to.copy(alpha: to.alpha * p)
+        }
+        guard let from, let to else { return nil }
+        if p <= 0 { return from }
+        if p >= 1 { return to }
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let a = from.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, a.count == 4,
+              let b = to.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, b.count == 4 else {
+            return p < 0.5 ? from : to
+        }
+        return CGColor(colorSpace: srgb, components: [
+            a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p,
+            a[2] + (b[2] - a[2]) * p, a[3] + (b[3] - a[3]) * p,
+        ])
+    }
+
     /// Corner mask of positive radii for a flying image sublayer.
     /// `NodeView` is y-down (`isFlipped == true`) on every Apple platform, so
     /// minY is always the top even before AppKit's first layout pass syncs `contentsAreFlipped`.
@@ -140,18 +177,20 @@ extension NodeView {
             && (raster?.image ?? stand?.image) != nil
     }
 
-    /// Resolve whether to suppress placeholder box fill and what photo-edge corner radius/mask
-    /// to apply directly on `imageLayer` during an image flight.
+    /// Resolve whether to suppress placeholder box fill and what photo-edge corner radius,
+    /// corner mask, and inside-photo fill to apply on `imageLayer` during an image flight.
     package func flightImageDecoration(start: FlightImagePlacement, end: FlightImagePlacement, stand: (any ImageLease)?,
-                                       fromPhotoRadius: CGFloat, fromPhotoCorners: CACornerMask,
-                                       toBox: CGRect, progress: CGFloat) -> (hideBoxFill: Bool, radius: CGFloat?, corners: CACornerMask?) {
+                                       fromPhotoRadius: CGFloat, fromPhotoCorners: CACornerMask, fromPhotoFill: CGColor?,
+                                       toBox: CGRect, progress: CGFloat) -> (hideBoxFill: Bool, radius: CGFloat?, corners: CACornerMask?, fill: CGColor?) {
         let hideFill = canFlyOnImageLayer(stand: stand) && (!start.coversBox || !end.coversBox) && !hasImageBoxMatte(placement: end)
-        guard hideFill else { return (false, nil, nil) }
+        guard hideFill else { return (false, nil, nil, nil) }
         let toRadius = end.coversBox ? (cornerRadii(in: toBox).max() ?? 0) : 0
         let photoRadius = fromPhotoRadius + (toRadius - fromPhotoRadius) * progress
         let toCorners = end.coversBox ? flightCornerMask(in: toBox) : []
-        let photoCorners = toCorners.isEmpty ? fromPhotoCorners : toCorners
-        return (true, photoRadius, photoCorners.isEmpty ? nil : photoCorners)
+        let photoCorners = Self.blendCorners(from: fromPhotoCorners, to: toCorners, progress: progress)
+        let toFill = end.coversBox ? cgColor("background_color").flatMap { $0.alpha > 0 ? $0 : nil } : nil
+        let photoFill = Self.blendFill(from: fromPhotoFill, to: toFill, progress: progress)
+        return (true, photoRadius, photoCorners.isEmpty ? nil : photoCorners, photoFill)
     }
 
     /// A content-box update can move content without changing the node's frame.

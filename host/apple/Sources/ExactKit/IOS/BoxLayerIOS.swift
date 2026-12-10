@@ -201,8 +201,10 @@ extension NodeView {
             let radius = look.imageRadius ?? 0
             l.cornerRadius = radius
             l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
-            l.maskedCorners = look.imageCorners ?? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            l.maskedCorners = look.imageCorners ?? NodeView.allFlightCorners
             l.masksToBounds = radius > 0
+            let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
+            l.backgroundColor = opaqueAlpha ? nil : look.imageFill
             return
         }
         let content = drawnContentBox()
@@ -253,6 +255,7 @@ extension NodeView {
         let holds = gravity.map { $0 == .resize || Self.naturalAspect(pixels, bitmap.naturalSize) } ?? false
         if let existing = imageLayer as? NodeImageLayer, existing.superlayer === pictureHost,
            existing.frame == clip, existing.cornerRadius == radius, existing.cornerCurve == layer.cornerCurve,
+           existing.backgroundColor == nil,
            (radius == 0 || existing.maskedCorners == corners) {
             // A flight's look samples a crop of the pixels (`contentsRect`), which a landed picture leaves
             if holds, let gravity, existing.sublayers?.isEmpty != false, existing.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1),
@@ -293,6 +296,7 @@ extension NodeView {
         if l.cornerRadius != radius { l.cornerRadius = radius }
         if l.cornerCurve != layer.cornerCurve { l.cornerCurve = layer.cornerCurve }
         if radius > 0, l.maskedCorners != corners { l.maskedCorners = corners }
+        if l.backgroundColor != nil { l.backgroundColor = nil }
         if holds, let gravity {
             // A fitted picture moving to its centred place, or in a moving clip, shows the current pixels meanwhile
             if let picture, picture.contents != nil {

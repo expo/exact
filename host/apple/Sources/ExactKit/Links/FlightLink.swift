@@ -29,14 +29,20 @@ package struct FlightLook {
     /// sublayer when an unmatted letterboxed image flies to or from a rounded box.
     package var imageRadius: CGFloat? = nil
     package var imageCorners: CACornerMask? = nil
+    /// Authored fill painted strictly inside `imageLayer` (never in letterbox bars)
+    /// when a transparent cover bitmap suppresses the outer box fill during flight.
+    package var imageFill: CGColor? = nil
+    /// Whether the fitted image covers its box at the current flight progress (preserved across interruptions).
+    package var coversBox: Bool = false
     /// Suppresses the box's background fill and gradient while flying so a loading
     /// placeholder on a `cover` end does not paint letterbox bars around a `contain` photo.
     package var hideBoxFill: Bool = false
     package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil,
                  scale: CGFloat? = nil, imageRadius: CGFloat? = nil, imageCorners: CACornerMask? = nil,
-                 hideBoxFill: Bool = false) {
+                 imageFill: CGColor? = nil, coversBox: Bool = false, hideBoxFill: Bool = false) {
         self.image = image; self.contentClip = contentClip; self.stand = stand; self.scale = scale
-        self.imageRadius = imageRadius; self.imageCorners = imageCorners; self.hideBoxFill = hideBoxFill
+        self.imageRadius = imageRadius; self.imageCorners = imageCorners; self.imageFill = imageFill
+        self.coversBox = coversBox; self.hideBoxFill = hideBoxFill
     }
 }
 

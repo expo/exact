@@ -548,8 +548,10 @@ extension NodeView {
             let radius = look.imageRadius ?? 0
             l.cornerRadius = radius
             l.cornerCurve = CornerShape(style["corner_shape"])?.isAppleContinuous == true ? .continuous : .circular
-            l.maskedCorners = look.imageCorners ?? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            l.maskedCorners = look.imageCorners ?? NodeView.allFlightCorners
             l.masksToBounds = radius > 0
+            let opaqueAlpha = bitmap.image.alphaInfo == .none || bitmap.image.alphaInfo == .noneSkipFirst || bitmap.image.alphaInfo == .noneSkipLast
+            l.backgroundColor = opaqueAlpha ? nil : look.imageFill
             l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
             return
         }
@@ -575,6 +577,7 @@ extension NodeView {
         if plan.radius > 0, l.maskedCorners != plan.corners { l.maskedCorners = plan.corners }
         let clips = plan.radius > 0
         if l.masksToBounds != clips { l.masksToBounds = clips }
+        if l.backgroundColor != nil { l.backgroundColor = nil }
     }
 
     /// The box's sublayers keep CSS's paint order, all under the children:
