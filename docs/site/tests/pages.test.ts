@@ -81,8 +81,8 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/developers')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/recipes/website')).toMatchObject({ status: 301, location: '/docs/recipes/website' });
   expect(await get('/agents')).toMatchObject({ status: 301, location: '/docs/agents' });
-  expect(await get('/docs/latest')).toMatchObject({ status: 301, location: '/docs/start' });
-  expect(await get('/docs/latest/')).toMatchObject({ status: 301, location: '/docs/start' });
+  expect(await get('/docs/latest')).toMatchObject({ status: 301, location: '/docs' });
+  expect(await get('/docs/latest/')).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/latest/recipes/website')).toMatchObject({ status: 301, location: '/docs/recipes/website' });
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
 });
@@ -99,8 +99,8 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here', '/docs/start.md'],
     ['/recipes/website', '/docs/recipes/website.md'],
     ['/agents', '/docs/agents.md'],
-    ['/docs/latest', '/docs/start.md'],
-    ['/docs/latest/', '/docs/start.md'],
+    ['/docs/latest', '/docs.md'],
+    ['/docs/latest/', '/docs.md'],
     ['/docs/latest/recipes/website', '/docs/recipes/website.md'],
   ]) {
     expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
@@ -110,7 +110,7 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here.md', '/docs/start.md'],
     ['/recipes/website.md', '/docs/recipes/website.md'],
     ['/agents.md', '/docs/agents.md'],
-    ['/docs/latest.md', '/docs/start.md'],
+    ['/docs/latest.md', '/docs.md'],
     ['/docs/latest/recipes/website.md', '/docs/recipes/website.md'],
   ]) {
     expect([oldMd, await get(oldMd)]).toMatchObject([oldMd, { status: 301, location: targetMd }]);

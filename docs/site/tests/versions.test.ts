@@ -41,7 +41,7 @@ test('version path helpers classify latest vs archived paths and resolve aliases
   expect(slugFromPath('/docs/exact2', 'exact2')).toBe('');
   expect(slugFromPath('/docs/exact2/recipes/website', 'exact2')).toBe('/recipes/website');
 
-  expect(resolveLatestAlias('/docs/latest')).toBe('/docs/start');
+  expect(resolveLatestAlias('/docs/latest')).toBe('/docs');
   expect(resolveLatestAlias('/docs/latest/recipes/website')).toBe('/docs/recipes/website');
   expect(resolveLatestAlias('/docs/start')).toBeNull();
   expect(resolveArchivedIndexAlias('/docs/exact2', [EXACT2])).toBe('/docs/exact2/start');
@@ -178,6 +178,8 @@ test('worker stamps X-Robots-Tag: noindex on archived paths on production host w
   const MARKDOWN = { 'Content-Type': 'text/markdown; charset=utf-8' };
   const PLAIN = { 'Content-Type': 'text/plain; charset=utf-8' };
   const FILES: Record<string, [string, Record<string, string>]> = {
+    '/docs': ['docs home', HTML],
+    '/docs.md': ['---\ntitle: "Exact Documentation"\n---\n# Exact Documentation\n', MARKDOWN],
     '/docs/start': ['latest start', HTML],
     '/docs/start.md': ['---\ntitle: "Start"\n---\n# Start\n', MARKDOWN],
     '/docs/exact2/start': ['exact2 start', HTML],
@@ -186,13 +188,13 @@ test('worker stamps X-Robots-Tag: noindex on archived paths on production host w
     '/404.md': ['# Page not found', MARKDOWN],
   };
   const REDIRECTS: Record<string, string> = {
-    '/docs/latest': '/docs/start',
-    '/docs/latest/': '/docs/start',
-    '/docs/latest.md': '/docs/start.md',
+    '/docs/latest': '/docs',
+    '/docs/latest/': '/docs',
+    '/docs/latest.md': '/docs.md',
     '/docs/latest/start': '/docs/start',
     '/docs/latest/start.md': '/docs/start.md',
   };
-  const worker = createWorker(['/docs/start', '/docs/exact2/start'], ['exact2']);
+  const worker = createWorker(['/docs', '/docs/start', '/docs/exact2/start'], ['exact2']);
   const env = {
     ASSETS: {
       async fetch(request: Request) {
@@ -220,7 +222,7 @@ test('worker stamps X-Robots-Tag: noindex on archived paths on production host w
   expect([archivedLlms.status, archivedLlms.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
 
   const latestRedirect = await worker.fetch(new Request(`${prod}/docs/latest`, { headers: { Accept: 'text/markdown' } }), env);
-  expect([latestRedirect.status, latestRedirect.headers.get('Location')]).toEqual([301, '/docs/start.md']);
+  expect([latestRedirect.status, latestRedirect.headers.get('Location')]).toEqual([301, '/docs.md']);
 
   const mcpCall = async (path: string) => {
     const response = await worker.fetch(new Request(`${prod}/mcp`, {
@@ -231,7 +233,7 @@ test('worker stamps X-Robots-Tag: noindex on archived paths on production host w
     return (await response.json()).result.content[0].text as string;
   };
   expect(await mcpCall('/docs/exact2/start')).toContain('version: "exact2"');
-  expect(await mcpCall('/docs/latest')).toContain('# Start');
+  expect(await mcpCall('/docs/latest')).toContain('# Exact Documentation');
 });
 
 test('caps.mjs ignores archived recipes and generated navigation snapshots under docs/versions/', () => {

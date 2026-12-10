@@ -33,7 +33,7 @@ export function slugFromPath(path: string, version: string): string {
 }
 
 export function resolveLatestAlias(cleanPath: string): string | null {
-  if (cleanPath === '/docs/latest') return '/docs/start';
+  if (cleanPath === '/docs/latest') return '/docs';
   if (cleanPath.startsWith('/docs/latest/')) return `/docs${cleanPath.slice('/docs/latest'.length)}`;
   return null;
 }

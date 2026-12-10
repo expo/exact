@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 import { archivedVersions } from '../constants/versions.ts';
 
 export function registerVersioningTests({ visit, withPage }) {
-  test('/docs/latest and /docs/latest/* redirect cleanly to /docs/start and /docs/*', () => withPage({}, async page => {
+  test('/docs/latest and /docs/latest/* redirect cleanly to /docs and /docs/*', () => withPage({}, async page => {
     await visit(page, '/docs/latest');
-    await page.waitForURL('**/docs/start');
-    expect(new URL(page.url()).pathname).toBe('/docs/start');
+    await page.waitForURL(url => new URL(url).pathname === '/docs');
+    expect(new URL(page.url()).pathname).toBe('/docs');
 
     await visit(page, '/docs/latest/recipes/website');
     await page.waitForURL('**/docs/recipes/website');
