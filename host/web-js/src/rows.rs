@@ -179,7 +179,11 @@ impl Em<'_> {
                 parser.emit(self.plan, &mut self.uses)
             })
         {
-            let f = if b.kind == BindingKind::Style && b.id == StyleId::BackdropFilter as u16 {
+            let filter = [
+                StyleId::BackdropFilter as u16,
+                StyleId::BackdropPartFilter as u16,
+            ];
+            let f = if b.kind == BindingKind::Style && filter.contains(&b.id) {
                 format!("()=>{}(({f})(),false)", self.uses.rt("backdropValue"))
             } else {
                 f.to_string()
@@ -455,17 +459,21 @@ impl Em<'_> {
         // may name one inside it. The plan's colour map: one module constant
         // every such site shares.
         use exact_kernel::StyleCodec as C;
-        let cm = matches!(
-            id.codec(),
-            C::ColorValue
-                | C::KeywordColor
-                | C::Paint
-                | C::BackgroundImage
-                | C::MaskImage
-                | C::BoxShadow
-                | C::TextShadow
-                | C::Filter
-        )
+        let literal_url = style::binding_literal(plan, b)
+            .and_then(|v| v.as_str().map(super::svg_refs::is_plain_url_ref))
+            .unwrap_or(false);
+        let cm = (!literal_url
+            && matches!(
+                id.codec(),
+                C::ColorValue
+                    | C::KeywordColor
+                    | C::Paint
+                    | C::BackgroundImage
+                    | C::MaskImage
+                    | C::BoxShadow
+                    | C::TextShadow
+                    | C::Filter
+            ))
         .then(|| self.uses.constant("$cm", || style::color_map(plan)));
         // (name, unit, map): a map is JavaScript of the value (`null` writes none).
         let one = |name: &str, map: Option<String>| vec![(name.to_string(), String::new(), map)];
@@ -516,9 +524,10 @@ impl Em<'_> {
                 "perspective",
                 Some("v=>v==null?v:/^\\s*[+-]?(0+\\.?0*|\\.0+)(px)?\\s*$/i.test(v)?\"none\":typeof v===\"number\"?`${v}px`:v".into()),
             ),
-            StyleId::BackdropFilter => {
+            StyleId::BackdropFilter | StyleId::BackdropPartFilter => {
                 let check = self.uses.rt("backdropValue");
-                one("backdrop-filter", Some(format!("v=>{check}(v)")))
+                let name = if id == StyleId::BackdropFilter { "backdrop-filter" } else { "--exact-backdrop-filter" };
+                one(name, Some(format!("v=>{check}(v)")))
             }
             // @ref LLP 1093 §1 — the row's 0 is CSS `auto`, as css.rs writes
             // it. `setProperty("column-count", "0")` does not stick, so the
@@ -675,9 +684,11 @@ impl Em<'_> {
                 let t = self.uses.rt("svgTransform");
                 one("transform", Some(format!("v=>{t}(v)")))
             }
-            StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
+            StyleId::ClipPath if literal_url => one("clip-path", None),
+            StyleId::SvgMask | StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
                 let (name, _) = style::style_marker(id);
-                one(&name, Some("v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into()))
+                let map = (!literal_url).then(|| "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into());
+                one(&name, map)
             }
             // Animate the authored transform bases under the press factors
             StyleId::Translate if shift => {
@@ -737,16 +748,16 @@ impl Em<'_> {
                 writes
             }
             StyleId::PressTransition => {
-                if has_press {
+                let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
+                let map = if has_press {
                     let spring = self.uses.constant("$transitionSpring", style::transition_spring);
-                    let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
-                    let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
-                    let map = crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)));
-                    let map = self.uses.share('m', map);
-                    one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
+                    crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)))
                 } else {
-                    vec![]
-                }
+                    crate::paint::press_timing_check(&parser, &say, &view)
+                };
+                let map = self.uses.share('m', map);
+                one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
             }
             StyleId::LayoutTransition => {
                 let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
@@ -919,7 +930,7 @@ impl Em<'_> {
         // A reference (`url(#…)`) names an element by its authored id, which
         // the kernel scopes to the instance (LLP 1055.000 D3): resolved at
         // run time from the node (`Sr`).
-        let refs = style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("));
+        let refs = self.use_targets.style_uses_sr(plan, id, plan.code(b.expr));
         let s = self.uses.rt(if refs {
             "Sr"
         } else if self.is_motion_node(i) {
@@ -1168,60 +1179,55 @@ pub(super) fn press_keyframes(plan: &exact_plan::Plan) -> Vec<String> {
         .collect()
 }
 
-/// Whether a dynamic style row can reference an element (`url(#…)`).
-pub(super) fn can_refer(plan: &exact_plan::Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Style
-            && style::literal(plan, plan.code(b.expr)).is_none()
-            && style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("))
-    })
-}
-
 /// Take the presence rows' declarations (LLP 1063) out of a node's static
 /// CSS, returned in the order they were written.
-pub(super) fn presence_decls(css: &mut String) -> String {
+pub(super) fn presence_decls(css: &mut String, media: &[(String, String)]) -> String {
+    let keep_press_timing = media
+        .iter()
+        .any(|(_, d)| d.contains("--exact-press-timing:"));
     let mut kept = String::new();
     let mut taken = String::new();
     for decl in css.split_inclusive(';') {
         // The drag timelines' too (LLP 1057.003 D2, D4): motion-glue.js
         // reads each from the element's own declaration.
-        if super::motion::PRESENCE_ROWS
-            .iter()
-            .chain(&[
-                "--exact-drag-timeline:",
-                "--exact-animation-timeline:",
-                "--exact-animation-play-state:",
-                // A synced animation's clock (LLP 1055.002), read the same way.
-                "--exact-animation-clock:",
-                "--exact-animation-range:",
-                "--exact-timeline-scope:",
-                "--exact-scroll-timeline:",
-                // A browser timeline's consumer, which index.html's `[style*=…]` finds.
-                "--exact-css-timeline:",
-                "--exact-view-timeline:",
-                // The press feedback's factor (LLP 1061) and haptic (LLP 1077
-                // D14), which input-glue.js reads from the element's own style.
-                "--exact-press:",
-                "--exact-press-haptic:",
-                // The pressed paint (LLP 1061 D7), read the same way.
-                "--exact-press-translate:",
-                "--exact-press-x:",
-                "--exact-press-y:",
-                "--exact-base-translated:",
-                "--exact-press-timing:",
-                "--exact-press-timing-in:",
-                "--exact-press-opacity:",
-                "--exact-press-opacity-to:",
-                "--exact-press-background-color:",
-                "--exact-press-color:",
-                // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
-                // D12), which navigation.js finds by them.
-                "--exact-fit:",
-                "--exact-symbol-effect:",
-                // A hit slop's sides, which index.html's `[style*=…]` finds.
-                "--exact-hit-slop-",
-            ])
-            .any(|p| decl.starts_with(p))
+        if !(keep_press_timing && decl.starts_with("--exact-press-timing:"))
+            && super::motion::PRESENCE_ROWS
+                .iter()
+                .chain(&[
+                    "--exact-drag-timeline:",
+                    "--exact-animation-timeline:",
+                    "--exact-animation-play-state:",
+                    // A synced animation's clock (LLP 1055.002), read the same way.
+                    "--exact-animation-clock:",
+                    "--exact-animation-range:",
+                    "--exact-timeline-scope:",
+                    "--exact-scroll-timeline:",
+                    // A browser timeline's consumer, which index.html's `[style*=…]` finds.
+                    "--exact-css-timeline:",
+                    "--exact-view-timeline:",
+                    // The press feedback's factor (LLP 1061) and haptic (LLP 1077
+                    // D14), which input-glue.js reads from the element's own style.
+                    "--exact-press:",
+                    "--exact-press-haptic:",
+                    // The pressed paint (LLP 1061 D7), read the same way.
+                    "--exact-press-translate:",
+                    "--exact-press-x:",
+                    "--exact-press-y:",
+                    "--exact-base-translated:",
+                    "--exact-press-timing:",
+                    "--exact-press-timing-in:",
+                    "--exact-press-opacity:",
+                    "--exact-press-opacity-to:",
+                    "--exact-press-background-color:",
+                    "--exact-press-color:",
+                    // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
+                    // D12), which navigation.js finds by them.
+                    "--exact-fit:",
+                    "--exact-symbol-effect:",
+                    // A hit slop's sides, which index.html's `[style*=…]` finds.
+                    "--exact-hit-slop-",
+                ])
+                .any(|p| decl.starts_with(p))
         {
             taken.push_str(decl);
         } else {

@@ -90,6 +90,35 @@ export const unbootedPage = () => {
 /** The line of a boot failure that gives `read`'s page state, or why it could not be read. */
 export const pageStateLine = read => read.then(seen => `page: ${seen}`, error => `page state unreadable: ${String(error?.message ?? error).split('\n')[0]}`);
 
+const MISSING_ADAPTER = '__EXACT_MISSING_AGENT_ADAPTER__';
+const sanitizedPageUrl = raw => {
+  if (!raw) return '';
+  try {
+    const at = new URL(raw);
+    at.username = at.password = at.search = at.hash = '';
+    return at.href;
+  } catch {
+    return '';
+  }
+};
+/** Whether an evaluation failure came from a top-level navigation destroying the page's execution context. */
+export const isNavigationContextError = error =>
+  /Execution context was destroyed|Cannot find context|Inspected target navigated|most likely because of a navigation/i.test(error?.message ?? '');
+/** Error reported when an operation cannot find `exact.agentSettled` on the driven page. */
+export function missingAdapterError({ replaced = false, url = '', cause } = {}) {
+  if (replaced) {
+    const at = sanitizedPageUrl(url);
+    return new Error(
+      `a navigation replaced the driven document${at ? ` (${at})` : ''}: the page no longer has an agent adapter`,
+      cause ? { cause } : undefined,
+    );
+  }
+  return new Error(
+    'the page has no agent adapter: open a development build with ?agent=1',
+    cause ? { cause } : undefined,
+  );
+}
+
 /** Package substitutes belong only to the driven top-level document. */
 export function substitutesScript(values, origin, restore) {
   return `if (window === window.top && location.origin === ${JSON.stringify(origin)}) globalThis.__exactLaunchSubstitutes = JSON.parse(${JSON.stringify(JSON.stringify({ values, restore }))});`;
@@ -103,13 +132,19 @@ export function storedScript(env, origin) {
     if (window !== window.top || location.origin !== origin) return;
     globalThis.__exactSeedStored = (prefix, secret, plainSecrets) => {
       delete globalThis.__exactSeedStored;
-      const allowed = Array.isArray(plainSecrets) ? new Set(plainSecrets) : null;
+      const allowed = new Set(Array.isArray(plainSecrets) ? plainSecrets : []);
+      for (const [name] of entries) {
+        if (!name.startsWith('#oauth.') && !name.startsWith('#secret.')) continue;
+        const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
+        if (!allowed.has(key)) {
+          const message = `stored: secret "${key}" requires a plain secret.keep grant`;
+          globalThis.__exactSeedError = message;
+          throw new Error(message);
+        }
+      }
       for (const [name, json] of entries) {
         if (name.startsWith('#oauth.') || name.startsWith('#secret.')) {
           const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
-          if (allowed && !allowed.has(key)) {
-            throw new Error(`stored: secret "${key}" requires a plain secret.keep grant`);
-          }
           localStorage.setItem(secret + key, json);
           continue;
         }
@@ -509,6 +544,8 @@ export async function attachWebTarget({
   try {
     const heldKeys = new Map();
     let documentLoader = null;
+    let bootedLoader = null;
+    let documentUrl = '';
     const localOrigin = pageURL ? new URL(pageURL).origin : `http://127.0.0.1:${port}`;
     const isExternalUrl = raw => {
       if (typeof raw !== 'string' || !raw || /^(?:about|data|blob|javascript):/i.test(raw)) return false;
@@ -525,8 +562,10 @@ export async function attachWebTarget({
     };
     listen(msg => {
       if (msg.sessionId !== sessionId) return;
-      if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId)
+      if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId) {
         documentLoader = msg.params.frame.loaderId;
+        documentUrl = msg.params.frame.url ?? '';
+      }
       if (msg.method === 'Runtime.consoleAPICalled')
         hostLines.push(
           `console.${msg.params.type}: ` + msg.params.args.map(a => a.value ?? a.description ?? a.type).join(' '),
@@ -616,6 +655,8 @@ export async function attachWebTarget({
     const seedScript = stored && await call('Page.addScriptToEvaluateOnNewDocument', { source: stored });
     let faultScript, faultHeader = '';
     const { frameTree } = await call('Page.getFrameTree');
+    documentLoader ??= frameTree.frame.loaderId;
+    documentUrl ||= frameTree.frame.url ?? '';
     listen(msg => {
       if (msg.sessionId !== sessionId || msg.method !== 'Fetch.requestPaused') return;
       const { requestId, request, frameId } = msg.params, url = new URL(request.url);
@@ -668,13 +709,18 @@ export async function attachWebTarget({
     while (boot == null) {
       if (Date.now() - t > 30000) throw await neverBooted('the page never booted');
       await sleep(15);
-      boot = await evaluate("document.getElementById('exact-root')?.dataset.bootMs ?? null").catch(() => null);
+      const seen = await evaluate("({ boot: document.getElementById('exact-root')?.dataset.bootMs ?? null, seedError: globalThis.__exactSeedError ?? null })").catch(() => null);
+      if (seen?.seedError) throw Object.assign(new Error(seen.seedError), { testFailure: true });
+      boot = seen?.boot ?? null;
     }
     if (seedScript) {
       await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: seedScript.identifier });
-      if (await evaluate('!!globalThis.__exactSeedStored')) throw new Error('stored: the web build did not load the initial persisted state');
+      const seed = await evaluate('({ pending: !!globalThis.__exactSeedStored, error: globalThis.__exactSeedError ?? null })');
+      if (seed.error) throw Object.assign(new Error(seed.error), { testFailure: true });
+      if (seed.pending) throw Object.assign(new Error('stored: the web build did not load the initial persisted state'), { testFailure: true });
     }
     await ready('the page never booted', t + 30000);
+    bootedLoader = documentLoader;
     if (plan && !js) {
       const carry = world
         ? `exact.worldCarry = Uint8Array.from(atob(${JSON.stringify(worldFile(world).toString('base64'))}), c => c.charCodeAt(0));`
@@ -733,12 +779,24 @@ export async function attachWebTarget({
       const expr = hasFaults
         ? `{...JSON.parse(${JSON.stringify(JSON.stringify({ ...req, faults: null }))}),faults:${jsFaultValue(req.faults)}}`
         : `JSON.parse(${JSON.stringify(JSON.stringify(req))})`;
-      return JSON.parse(
-        await evaluate(
-          `(typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${expr}) : Promise.reject(new Error('the page has no agent adapter: open a development build with ?agent=1'))).then((r) => JSON.stringify(r))`,
+      let reply;
+      try {
+        reply = await evaluate(
+          `typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${expr}).then((r) => JSON.stringify(r)) : Promise.resolve(${JSON.stringify(MISSING_ADAPTER)})`,
           timeout,
-        ),
-      );
+        );
+      } catch (error) {
+        const replaced = bootedLoader != null && documentLoader !== bootedLoader;
+        if (replaced || isNavigationContextError(error)) {
+          throw missingAdapterError({ replaced: true, url: replaced ? documentUrl : '', cause: error });
+        }
+        throw error;
+      }
+      if (reply === MISSING_ADAPTER) {
+        const replaced = bootedLoader != null && documentLoader !== bootedLoader;
+        throw missingAdapterError({ replaced, url: replaced ? documentUrl : '' });
+      }
+      return JSON.parse(reply);
     };
     const ask = req => rawAsk(req).then(MalformedOperation.reply);
     return {
@@ -766,6 +824,23 @@ export async function attachWebTarget({
             await call('Emulation.setSafeAreaInsetsOverride', { insets: {} });
             carrierState.safeArea = undefined;
           }
+          if (carrierState.fold.posture !== 'continuous') {
+            await call('Emulation.clearDevicePostureOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+          }
+          if (carrierState.fold.cols > 1 || carrierState.fold.rows > 1 || carrierState.fold.gap > 0) {
+            await call('Emulation.clearDisplayFeaturesOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+            await call('Emulation.setDeviceMetricsOverride', {
+              width: size[0],
+              height: size[1],
+              deviceScaleFactor: scale ? 0 : 1,
+              mobile: false,
+            });
+          }
+          carrierState.fold = { posture: 'continuous', cols: 1, rows: 1, gap: 0 };
           await carryDisplayMode(null);
           await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];
@@ -817,6 +892,7 @@ export async function attachWebTarget({
           await sleep(15);
         }
         await ready('the reused page never booted', deadline);
+        bootedLoader = documentLoader;
         this.boot = Number(boot);
       },
       ask,
@@ -826,8 +902,8 @@ export async function attachWebTarget({
         return r;
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
-      prefer(media, page, fold, mode) {
-        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
+      prefer(media, page, fold, mode, tag = null) {
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale, tag });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {
@@ -856,8 +932,11 @@ export async function attachWebTarget({
           kind === 'key' &&
           (opts.phase != null ||
             (await evaluate(
-              `exact.gpu?.wantsInput(${id}) || exact.views.get(${id})?.matches('button, a[href], [role="button"], [role="link"]') || false`,
-            )))
+              `globalThis.exact?.gpu?.wantsInput(${id}) || globalThis.exact?.views?.get(${id})?.matches('button, a[href], [role="button"], [role="link"]') || false`,
+            ).catch(error => {
+              if (isNavigationContextError(error)) return false;
+              throw error;
+            })))
         ) {
           return browserKey({ id, opts, evaluate, ask, call, frame });
         }
@@ -908,12 +987,13 @@ export async function attachWebTarget({
           }
         }
         const outOfBox = r != null && point != null && (point[0] < 0 || point[1] < 0 || point[0] >= r.w || point[1] >= r.h);
+        const placed = point != null || opts.x != null || opts.y != null;
         if (id != null && (['press', 'contextmenu', 'dblclick', 'auxclick', 'clicks', 'mouse'].includes(kind) || (kind === 'hover' && outOfBox))) {
           // An ancestor under the point takes the press itself, never the target's handlers: a miss, unless the target
           // passes its presses through (`pointer-events: none`), as a person's would be (reader: a tap between a run's
           // lines reported success). Out-of-box points (candidate SVG overflow) must hit the target or a descendant.
           const why = await evaluate(
-            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || (!${outOfBox} && hit.contains(el) && getComputedStyle(el).pointerEvents === 'none') ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the ${kind === 'hover' ? 'hover' : 'press'}: no box the target draws is there' : name + ' covers its middle'; })()`,
+            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || (!${outOfBox} && hit.contains(el) && getComputedStyle(el).pointerEvents === 'none') ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the ${kind === 'hover' ? 'hover' : 'press'}: no box the target draws is there' : name + ' covers ${placed ? 'that point' : 'its middle'}'; })()`,
           );
           if (why) throw new Error(`tap #${id} at (${x}, ${y}): ${why}`);
         }
@@ -1169,7 +1249,9 @@ export async function attachWebTarget({
           if (f.error) throw new Error(f.error);
           await call('Input.insertText', { text: opts.text });
         }
-        await frame();
+        await frame().catch(error => {
+          if (!isNavigationContextError(error)) throw error;
+        });
         return { at: [x, y], ...(avoided ? { avoided } : {}) };
       },
       async screenshot(path, window = false, film = false) {

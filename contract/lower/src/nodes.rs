@@ -231,8 +231,6 @@ impl Lowerer<'_> {
         let literal_bottom = routes::bottom_toolbar::bottom(attrs);
         let mut authored = std::borrow::Cow::Borrowed(attrs.as_slice());
         values::fold_attr_templates(&mut authored, &constant);
-        let folded_errors =
-            crate::anchor_inset::filter_folded(attrs, &mut authored, &self.non_literal_insets);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
         let row_flags = grouped::row_flags(attrs);
@@ -263,7 +261,6 @@ impl Lowerer<'_> {
         }
         let folded = |e: &Expr| constant(e, false);
         let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
-        self.errors.extend(folded_errors);
         self.errors.extend(refused);
         let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope, locals);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
@@ -848,7 +845,10 @@ impl Lowerer<'_> {
         }
         let flex = tags::flex_container(tag, expanded);
         self.element_children = !children.is_empty();
-        let (custom, refused_custom) = custom_props::merged(expanded, scope, &self.types.shapes);
+        let (custom, refused_custom) =
+            custom_props::merged(expanded, scope, &self.types.shapes, |a| {
+                self.is_authored_whole(a)
+            });
         self.errors.extend(refused_custom);
         for (index, a) in expanded.iter().enumerate() {
             // LLP 1048.003 D1: literal none leaves optional head text fields unwritten.
@@ -892,7 +892,7 @@ impl Lowerer<'_> {
             if crate::handlers::swipe::skipped(tag, a) {
                 continue;
             }
-            let whole = states.as_ref().is_none_or(|s| index < s.base_len);
+            let whole = true;
             let payload_ctrl = contract_syntax::payload_control(tag, attrs);
             let cache_key = lower_cache::attr_key(
                 tag,
@@ -900,7 +900,7 @@ impl Lowerer<'_> {
                 a,
                 &font,
                 whole,
-                whole && self.is_authored_whole(a),
+                self.is_authored_whole(a),
                 self.svg_depth > 0,
             );
             if !cache_key
@@ -927,7 +927,18 @@ impl Lowerer<'_> {
                     &font,
                     whole,
                 ) {
-                    self.errors.push(native::name_the_fix(n, e));
+                    self.errors.push(e);
+                }
+                if self.errors.len() > before.1 {
+                    let added: Vec<_> = self.errors.drain(before.1..).collect();
+                    for e in added {
+                        let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                            *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                        });
+                        if !duplicate {
+                            self.errors.push(native::name_the_fix(n, e));
+                        }
+                    }
                 } else if let Some(key) = cache_key {
                     if self.errors.len() == before.1
                         && handlers.len() == before.2
@@ -1300,7 +1311,12 @@ impl Lowerer<'_> {
                 "hover" => "hover",
                 _ => "focus-visible",
             };
+            let mut failed_span: Option<Span> = None;
             for a in attrs {
+                if failed_span == Some(a.span) {
+                    continue;
+                }
+                let before = self.errors.len();
                 let (mut handlers, mut surface) = (Vec::new(), None);
                 self.attr(
                     tag,
@@ -1312,8 +1328,20 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
-                    false,
+                    true,
                 )?;
+                if self.errors.len() > before {
+                    let added: Vec<_> = self.errors.drain(before..).collect();
+                    for e in added {
+                        let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                            *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                        });
+                        if !duplicate {
+                            self.errors.push(e);
+                        }
+                    }
+                    failed_span = Some(a.span);
+                }
                 if self.sites.is_none() {
                     continue;
                 }

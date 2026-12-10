@@ -29,7 +29,7 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
-import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
+import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
@@ -40,12 +40,13 @@ import { createBuildCache, createVirtualGen, readHostText } from './build-cache.
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { assetNames, packageStaticTrees } from '../web/serve.mjs';
 import { servedAssetNames } from './dev-gallery.mjs';
-import { prepareWebOutput, requireWebInputs, requireWebOutput, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
+import { prepareWebOutput, requireWebInputs, requireWebOutput, resolveOutputParent, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 let importNonce = 0;
 export class BuildExit extends Error { constructor(code = 0) { super(); this.code = code; } }
 export async function runBuild(args = process.argv.slice(2), runtimeCtx = {}) {
-const exit = (code = 0) => { if (runtimeCtx.inProcess) throw new BuildExit(code); process.exit(code); };
+let scratchOut = null;
+const cleanScratch = () => { if (scratchOut) { rmSync(scratchOut, { recursive: true, force: true }); scratchOut = null; } }, exit = (code = 0) => { cleanScratch(); if (runtimeCtx.inProcess) throw new BuildExit(code); process.exit(code); };
 invalidatePackageOriginCache();
 const buildCache = runtimeCtx.cache ?? createBuildCache(root, process.env);
 const cachedHost = (name, opts) => buildCache.bundleHostModule(name, opts, () => bundleHostModule(root, name, opts));
@@ -64,8 +65,7 @@ const inputFlags = { '--plan': pathOption('--plan'), '--contract': pathOption('-
 const planPath = inputFlags['--plan']?.path, contractPath = inputFlags['--contract']?.path;
 const dataPath = inputFlags['--data']?.path, frame = inputFlags['--frame']?.path;
 const defaultOut = frame ? resolve('/tmp/exact-web-js-frames', createHash('sha256').update(frame).digest('hex')) : `/tmp/exact-web-js-dist/${app}`;
-const output = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut);
-const out = output.path, gen = resolve(out, '.gen');
+const rawOutput = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut), output = { arg: rawOutput.arg, path: resolveOutputParent(rawOutput.path) }, out = output.path;
 requireWebOutput(output, inputFlags);
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp (#115).
 try { installedFileDependencies(appDir); } catch (error) { console.error(`error: ${error.message}`); exit(1); }
@@ -108,7 +108,8 @@ if (args.includes('--native') && !checkOnly) { console.error('--native requires 
 const prerequisitesOnly = args.includes('--prerequisites');
 const revision = production ? null : runtimeCtx.provenance ? Promise.resolve(runtimeCtx.provenance) : sourceProvenance(appDir);
 requireWebInputs(inputFlags);
-prepareWebOutput(output, inputFlags);
+const workOut = prepareWebOutput(output, inputFlags, { checkOnly: checkOnly || prerequisitesOnly }), gen = resolve(workOut, '.gen');
+if (workOut !== out) { scratchOut = workOut; process.once('exit', cleanScratch); }
 mkdirSync(gen);
 const planFile = resolve(gen, 'app.plan'), input = planPath ? planFile : contractPath ?? resolve(appDir, 'app.contract');
 const manifestNotes = [];
@@ -343,15 +344,14 @@ if (production) vgen.write('resources.js', vgen.read('resources.js').replace("im
 // Specialize the URL boundaries only. Root builds keep the ordinary runtime's bytes.
 if (siteBase !== '/') vgen.applySiteBase(siteBase, runtime);
 const mediaHashes = plan.includes('assets/') ? collectMediaAssetHashes(plan, assets, parsedPlan()) : null;
-const releasePrefix = production ? releaseStatePrefix(resolvedAppId) : null;
+const releasePrefix = production ? releaseStatePrefix(resolvedAppId) : null, releaseSecret = production ? releaseSecretPrefix(resolvedAppId) : null, releaseAuthReturn = production ? releaseAuthReturnKey(resolvedAppId) : null;
 vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes],
-  ['rt.js', 'RELEASE_STATE', releasePrefix]]);
+  ['rt.js', 'RELEASE_STATE', releasePrefix], ['rt.js', 'RELEASE_SECRET', releaseSecret]]);
 // The live table's runtime is the dev loop's build's alone.
 if (!devReload) vgen.write('modes.js', withoutDev(hostSrc(resolve(here, 'modes.js'))));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
 if (devReload) for (const f of inspectHooked) vgen.write(f, withInspectHooks(f, hostSrc(resolve(here, f))));
-const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null, parsed: parsedPlan() }), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
-if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
+const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null, parsed: parsedPlan() });
 // A native module's names and extensions (modules.js, LLP 1133.002 D13), the app's web launch services, and whether
 // external code can write inside `#exact-root` (which keeps every plan-gated path live).
 const moduleFlag = existsSync(resolve(gen, 'modules.flag')) ? JSON.parse(readFileSync(resolve(gen, 'modules.flag'), 'utf8')) : { extensions: {}, sources: [] };
@@ -361,10 +361,16 @@ const otherWriter = pageModules ? 'its page module (modules/web/index.js), which
   : Object.keys(moduleFlag.extensions).length ? `its native module ${Object.keys(moduleFlag.extensions)[0]}'s view` : null;
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
+const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || plan.includes('./list.js')), hasTaskRegions = !!(otherWriter || plan.includes('ownedTasks'));
+const hasScrollCommands = !!(otherWriter || hasLists || /\bscroll(?:IntoView|By)\b/.test(plan)), hasFullscreen = !!(otherWriter || /\brequestFullscreen\b/.test(plan));
+const hasDocumentScroll = !!(otherWriter || plan.includes('./document-scroll.js')), hasMenuRoles = !!(otherWriter || hasLists || !existsSync(resolve(gen, 'input.flag')) || !readFileSync(resolve(gen, 'input.flag'), 'utf8').split('\n').includes('ROVING'));
+const flagFalse = (file, pairs) => { const off = pairs.filter(([, on]) => !on).map(([k]) => k); if (off.length) vgen.write(file, writeFalse(vgen.read(file), `host/web-js/${file}`, off)); };
+flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen]]);
+flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles]]);
+flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions]]);
+flagFalse('commands.js', [['MARKUP_EDITOR', !!(otherWriter || existsSync(resolve(gen, 'editor.flag')))]]);
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
-// Gate boot autofocus and early-focus bookkeeping on rendered plans that need them.
-const focusFlags = [...!bootAutofocus ? ['BOOT_AUTOFOCUS'] : [], ...!earlyFocus ? ['EARLY_FOCUS'] : []];
-if (focusFlags.length) vgen.write('focus.js', writeFalse(vgen.read('focus.js'), 'host/web-js/focus.js', focusFlags));
+flagFalse('focus.js', [['AUTOFOCUS', hasAutofocus], ['BOOT_AUTOFOCUS', bootAutofocus], ['EARLY_FOCUS', earlyFocus]]);
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
 { const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }
@@ -619,8 +625,8 @@ vgen.write('main.js', [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, statePrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
-  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
+  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), secretPrefix(), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(runtimeAppId)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
   ...(production ? [] : ["import { develop } from './perf.js';"]),
@@ -731,9 +737,11 @@ vgen.write('page-checkpoint.js', localImports(checkpointFlags.length ? writeFals
 // The behaviours a flag says the plan cannot use (input.flag, navigation.flag; LLP 1047.002 D2.1, D4.2), which the page
 // leaves out; `left-out.json` names them for the hourly check (conform-cut.mjs).
 const unusedOf = flag => otherWriter ? [] : readFileSync(resolve(gen, flag), 'utf8').split('\n').filter(Boolean);
-writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedOf('navigation.flag'), ...unusedOf('input.flag')]));
+const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.flag'), hasScrollLock = !!(otherWriter || dialogs || !unusedNav.includes('SHEETS') || hasLists || languages || plan.includes('presence-glue.js') || plan.includes('"inert"') || plan.includes('shared.js'));
+writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput]));
 // The web host's own pieces the runtime loads (glue.mjs).
-vgen.stageHostGlue(unusedOf('input.flag'));
+vgen.stageHostGlue([...unusedInput, ...unusedNav.includes('NAV_ROOTS') ? ['NAV_ROOTS'] : []]);
+vgen.bindConstants([['auth-glue.js', 'RELEASE_AUTH_RETURN', releaseAuthReturn]]);
 // The input piece imports the dialog glue for the wasm host; this page imports it where the plan has a dialog (main.js,
 // above).
 {
@@ -742,7 +750,7 @@ vgen.stageHostGlue(unusedOf('input.flag'));
   vgen.write('input-glue.js', lines.reduce((text, line) => text.replace(line, ''), code));
 }
 // Keep navigation one runtime module and admission a separate lazy module on the JS target.
-vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: unusedOf('navigation.flag') }));
+vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: hasScrollLock ? unusedNav : [...unusedNav, 'SCROLL_LOCK'] }));
 
 const [grantModule, networkModule] = await Promise.all([
   import('../web/grant-admission.js'),
@@ -876,8 +884,8 @@ vgen.write('main-server.js', [
   "import { segmentOf } from './route-pattern.js';",
   ...(siteBase === '/' ? [] : ["import { appLocation } from './site.js';"]),
   ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { compileReaders } from './markdown.js';", 'globalThis.__markdown = () => compileReaders(markdownPaths, planResources.map(g => g.r));'] : []),
-  "import { viewportFacts } from './facts.js';",
-  "import { answers } from './checkpoint.js';",
+  "import { viewportFacts } from './facts.js'; import { answers } from './checkpoint.js';",
+  ...(production ? [] : ["import { sourceFaultSpec, hasSourceRule } from './faults.js';"]),
   `import { markBars, ${dialogs ? 'markMenuItems, ' : ''}routeTitle } from './navigation.js';`,
   "import { markRoutes } from './document.js';",
   ...(ts ? ["import './ts-link.js';", "import { unfinishedIO } from './ts-fetch.js';"] : []),
@@ -893,7 +901,7 @@ vgen.write('main-server.js', [
   ] : []),
   // Two steps, so a server can send the page's head between them
   // (render.mjs): the app starts and names its route, then settles.
-  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)}; globalThis.__exactPages = pages;`,
+  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)}; globalThis.__exactPages = pages;${production ? '' : ' globalThis.__exactSourceTypes = sourceTypes;'}`,
   'let t0, route, planResources;',
   'const prepare = async () => {',
   ...(ts ? [`  (await import('./ts-data.js')).install(data, ${JSON.stringify(rustSources)});`] : []),
@@ -953,7 +961,7 @@ vgen.write('main-server.js', [
   '  const root = document.getElementById("exact-root");',
   '  return { root: document.rootHTML(resolvedLanguage()?.[1]), held: document.heldHTML(resolvedLanguage()?.[1]), hero, title: Head.headTitle ?? routeTitle(root), description: Head.headDescription, image: Head.headImage, canonical: Head.headCanonical, robots: Head.headRobots, themeColor: Head.headThemeColor,',
   // The manifest's origin, against which a crawler's URLs are made absolute (page.rs `page_head`).
-  `    origin: ${JSON.stringify(manifest.app?.origin ?? null)}, status: Head.headStatus ?? null, time: clock.now, ...answers(planResources, types[2], sourceTypes),`,
+  `    origin: ${JSON.stringify(manifest.app?.origin ?? null)}, status: Head.headStatus ?? null, time: clock.now, ...answers(planResources, types[2], sourceTypes${production ? '' : ', sourceFaultSpec, hasSourceRule'}),`,
   // Each resource whose source failed, with its message: the server's log names it (render.mjs), as the page cannot.
   '    failed: Resources.filter(r => r.failed).map(r => `${r.name}: ${r.error}`),',
   // Each pending resource deferred to the reader's device, by its request or call, for the log.
@@ -1268,16 +1276,16 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 }
 
 // The host bootstrap can restore appearance while the app module waits for activation.
-const headStatePrefix = releasePrefix ?? developmentStatePrefix(developmentStoreName(resolvedAppId)), schemeKey = headStatePrefix + '#scheme';
+const headStatePrefix = releasePrefix ?? developmentStatePrefix(developmentStoreName(resolvedAppId)), headSecretPrefix = releaseSecret ?? developmentSecretPrefix(developmentStoreName(resolvedAppId)), schemeKey = headStatePrefix + '#scheme';
 const schemeMeta = schemeHead(choosesScheme ? schemeKey : null, { development: !production });
 // A development build admits agent mode (LLP 1069.007 D2) and says so before the title, which both renderers keep: the capture script, the same
 // text in every build, starts a page that waits for the reader under `?agent` only then, and connects the page module the head names (`exact-native`).
 const agentMeta = production ? '' : '<meta name="exact-agent" content="admitted">\n';
 const attr = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-const [persistedApp, persistedWindow] = persisted;
-// Rendered pages waiting for interaction wake when any declared persisted slot is stored (LLP 1048.003 D5, LLP 1116 D5).
-const stateMeta = persistedApp.length || persistedWindow.length
-  ? `<meta name="exact-state" content="${attr(headStatePrefix)}"${persistedApp.length ? ` data-app="${attr(persistedApp.join(' '))}"` : ''}${persistedWindow.length ? ` data-window="${attr(persistedWindow.join(' '))}"` : ''}>\n`
+const [persistedApp, persistedWindow] = persisted, hasSecrets = secretNames.length > 0;
+// Rendered pages waiting for interaction wake when any declared persisted slot or kept secret is stored (LLP 1048.003 D5, LLP 1116 D5).
+const stateMeta = persistedApp.length || persistedWindow.length || hasSecrets
+  ? `<meta name="exact-state" content="${attr(headStatePrefix)}"${persistedApp.length ? ` data-app="${attr(persistedApp.join(' '))}"` : ''}${persistedWindow.length ? ` data-window="${attr(persistedWindow.join(' '))}"` : ''}${hasSecrets ? ` data-secret="${attr(headSecretPrefix)}"` : ''}>\n`
   : '';
 // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).
 const icon = rewriteHtmlHrefAssets(webIconLinks(manifest, appDir, shell.match(/<link rel="icon"[^>]*>/)[0]), assets);
@@ -1483,10 +1491,10 @@ if (auth) {
   }
   mkdirSync(dirname(resolve(out, authCallback.slice(1))), { recursive: true });
   writeFileSync(resolve(out, authCallback.slice(1)), page.replace('./callback.js', `./${basename(authCallback)}.js`));
-  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), hostCopy('host/web/auth-callback.js'));
+  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), (code => releaseAuthReturn ? code.replace('const RELEASE_AUTH_RETURN = null;', () => `const RELEASE_AUTH_RETURN = ${JSON.stringify(releaseAuthReturn)};`) : code)(hostCopy('host/web/auth-callback.js')));
 }
 const builtBytes = statSync(resolve(out, contentFiles['app.js'])).size;
 console.log(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);
 const large = sizeWarning(contentFiles['app.js'], builtBytes, planCosts); if (large) console.error(large);
 }
-if (import.meta.main) await runBuild(process.argv.slice(2));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runBuild(process.argv.slice(2));

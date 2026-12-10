@@ -75,6 +75,7 @@ export function resEach(name, source, list, key, args, type, elem, zero) {
   const remove = (k, e) => {
     members.delete(k);
     const r = e.g.r;
+    if (r.asks) (Resources.retired ??= Object.create(null))[name] = (Resources.retired[name] ?? 0) + r.asks;
     if (r.ticket) {
       Invocation.letGo(r.ticket);
       say(`forget ticket ${r.ticket.id} (${name})`);
@@ -95,6 +96,7 @@ export function resEach(name, source, list, key, args, type, elem, zero) {
         e = untracked(() => { const item = sig(x), e = { item }; e.s = scope(() => { e.g = res(name, source, () => e.left ? r.ticket?.args ?? r.settled : args(item()), undefined, undefined, elem, zero, false, keptMember(name, source, () => args(x), elem, k, true)); }, parent); const r = e.g.r; return e; }); // a leaving element asks nothing more
         e.g.r.family = g.r;
         e.g.r.member = true; // diagnostics key it apart from the other elements (resource-inspection.js `resourceKey`)
+        e.g.r.memberKey = k;
         join(e.g.r);
         members.set(k, e);
         // A refused join has no checkpoint to restore: the element goes, and the next commit reads the list again.

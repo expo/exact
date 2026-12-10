@@ -322,7 +322,7 @@ public final class HeadlessSession {
     public func back(root: UInt32, route key: String, at now: Double) throws -> Snapshot? {
         switch Owner.shared.sync({ way(root: root, route: key) }) {
         case .press(let control)?: return try press(control, at: now)
-        case .navigate(let location)?: return try turn { core.runtime.navigate(root, location, now: now) }
+        case .navigate?: return try turn { core.runtime.navigate(root, "\u{01}\(key)", now: now) }
         case .pop?:
             guard let batch = core.runtime.hostBack(key, now: now) else { return nil }
             return try turn { batch }
@@ -490,12 +490,14 @@ public final class HeadlessSession {
             // its runs carry the font the kernel measured it in.
             guard let node = nodes[id], node.kind == "text" || node.kind == "time" else { continue }
             var markdown: [ExactCore.Run]?
-            if node.props["markup"] == "markdown" {
+            let isMarkdown = node.props["markup"] == "markdown"
+            let hasAtoms = node.props["atoms"].map { !$0.isEmpty && $0 != "[]" } ?? false
+            if isMarkdown || hasAtoms {
                 let source = TextStyle.run(node.props["text"] ?? node.inline.map(\.text).joined(),
                                            style: node.style, defaultSize: rootFontSize)
-                markdown = core.text.presentation?.markdown(core.text, source: source, lineHeightRatio: node.style["line_height"]?.number,
+                markdown = core.text.presentation?.markdown(core.text, source: source, lineHeightRatio: isMarkdown ? node.style["line_height"]?.number : nil,
                                                             atoms: node.props["atoms"] ?? "", faces: node.props["atomFaces"] ?? "",
-                                                            rtl: node.style["direction"]?.string == "rtl")
+                                                            rtl: node.style["direction"]?.string == "rtl", plain: !isMarkdown)
                 if markdown == nil { core.text.refusedMarkdown = id }
             }
             nodes[id]?.textLines = HeadlessLines(node: node, engine: core.text, language: language,

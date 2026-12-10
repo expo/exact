@@ -615,19 +615,22 @@ extension NodeView {
             if w3 > 0 { patterned = patterned || isPattern(3); if let sc = sideColor { if c3 != sc { sameSideColor = false } } else { sideColor = c3 } }
         }
         let edges = !patterned && !oneBorder && !own && radius == 0 && sameSideColor
-        let shapedRadii = !oneRadius && shape == nil && oneBorder
+        var corners: CACornerMask = []
+        if r0 > 0 { corners.insert(.layerMinXMinYCorner) }
+        if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
+        if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
+        if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
+        let partialCorners = radius > 0 && corners != [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        // `CALayer.render(in:)` ignores `maskedCorners`, so a filtered box with partial corners and a border or
+        // `clipBox` paints its fill and border as shape paths instead of a layer radius.
+        let shapedRadii = (!oneRadius || (hasBoxFilter && partialCorners && (anyBorder || clipBox != nil))) && shape == nil && oneBorder
         // Sublayers sit above a backing store. A shaped fill must draw with
         // content painted there, or it covers the image or text.
         let paintsContent = (kind == "image" && !hasSymbol && raster != nil) || (isParagraph && !canRasterText)
             || (Capture.drawsCanvases && kind == "canvas") || (Capture.capturing && Capture.web[id] != nil)
         boxDrawn = !away && ((shapedRadii && paintsContent) || patterned || !((oneBorder || edges) && (oneRadius || shapedRadii) && (shape == nil || continuous)) || gradientDraws || backgroundClip != "border-box") && (fill != nil || gradient || anyBorder)
         let onLayer = !boxDrawn
-        var corners: CACornerMask = []
-        if r0 > 0 { corners.insert(.layerMinXMinYCorner) }
-        if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
-        if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
-        if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
-        var cornerRadius = onLayer && oneRadius && (shape == nil || continuous) ? radius : 0
+        var cornerRadius = onLayer && oneRadius && !shapedRadii && (shape == nil || continuous) ? radius : 0
         // The design's Field under a field's own bezel: on the bezel's corners.
         if ground != nil, onLayer, cornerRadius == 0, !isCellField {
             cornerRadius = FieldChromeCache.textareaRadius
@@ -754,13 +757,17 @@ extension NodeView {
 extension NodeView {
     /// The box's sublayers keep CSS's paint order, all under the children:
     /// a fill lent to a menu's stand-in (where the layer's own fill paints),
-    /// shadow, gradient, inset shadow, image, border, text — whichever of
-    /// them joins first (as `Mac/BoxLayerMac.swift`).
+    /// shadow, fill, gradient, pattern, inset shadow, image, border, column
+    /// rules, symbol, text — whichever of them joins first (as `Mac/BoxLayerMac.swift`).
     package func insertBoxSublayer(_ l: CALayer) {
         let host = pictureLayers.contains { $0 === l } ? pictureHost : layer
         let text = textLayer
-        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, symbolLayer, text]
+        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer, symbolLayer, text]
         guard let rank = order.firstIndex(where: { $0 === l }) else { return }
+        if l !== symbolLayer && l !== text {
+            let z: CGFloat = host === layer ? boxDecorationDepth : 0
+            if l.zPosition != z { l.zPosition = z; Shadow.active?.rank(l, z) }
+        }
         if let below = order[..<rank].reversed().compactMap({ $0 }).first(where: { $0.superlayer === host }) {
             host.insertSublayer(l, above: below)
         } else {
@@ -790,5 +797,28 @@ extension NodeView {
 
     /// The layers of the box's picture that exist now (`pictureHost`).
     package var pictureLayers: [CALayer] { [boxFill, boxGradient, boxPattern, insetCaster, imageLayer].compactMap { $0 } }
+}
+
+extension NodeView: BoxDecorationHost {
+    func syncBoxDecorationDepth(_ z: CGFloat) {
+        let layers: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer]
+        for l in layers.compactMap({ $0 }) where l.superlayer === layer {
+            if l.zPosition != z { l.zPosition = z; Shadow.active?.rank(l, z) }
+        }
+    }
+}
+
+extension UIView {
+    /// Inserts `child` at subview index `index` without placing its layer beneath
+    /// non-view box sublayers (`insertSubview(_:at:)` counts every sublayer).
+    func placeChildView(_ child: UIView, at index: Int, current: [UIView]) {
+        if index > 0, index - 1 < current.count, current[index - 1] !== child {
+            insertSubview(child, aboveSubview: current[index - 1])
+        } else if let next = current.dropFirst(index).first(where: { $0 !== child }) {
+            insertSubview(child, belowSubview: next)
+        } else {
+            addSubview(child)
+        }
+    }
 }
 #endif

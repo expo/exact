@@ -507,7 +507,7 @@ impl<D: DataSource> Presenter<D> {
             }) => {
                 let (sideways, upward) = match slop {
                     Slop::Reader(Some(crossing)) => (crossing.sideways, crossing.signs.1 < 0),
-                    Slop::Reader(None) | Slop::ReaderUnowned => return false,
+                    Slop::Reader(None) | Slop::ReaderUnowned | Slop::ReaderDisarm => return false,
                     Slop::Local => {
                         let dx = (x - finger.0).abs();
                         let dy = (y - finger.1).abs();
@@ -641,9 +641,9 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// A down lets go of any contact before it, but keeps the drag
-    /// `stage_down` began for this one.
+    /// `stage_down` and pending popover light-dismiss began for this one.
     pub(in crate::presenter) fn cancel_before_down(&mut self, now: f64) -> Result<(), String> {
-        self.cancel_before_chrome(now, 1)
+        self.cancel_before_chrome(now, 1 | 8)
     }
 
     pub(in crate::presenter) fn stage_cancel(&mut self, now: f64) {
@@ -825,11 +825,13 @@ impl<D: DataSource> Presenter<D> {
             (self.host.runner().handlers_of(r)).contains(&exact_plan::EventKind::Navigate)
         });
         let beneath = visit.and_then(|v| self.host.runner().location_beneath(v));
-        if let (true, Some(root), Some(location)) = (routes > 1 && hears, root, beneath) {
+        if let (true, Some(root), Some(visit), Some(_)) =
+            (routes > 1 && hears, root, visit, beneath)
+        {
             // A Back by the root's `navigate` starts no work of the person's (LLP 1123 D6)
             let error = self.not_the_persons(|p| {
                 (p.host)
-                    .dispatch_at(root, Event::Navigate(location), now)
+                    .host_back_navigate(root, visit, now)
                     .or(p.after_commit())
             });
             if let Some(error) = error {

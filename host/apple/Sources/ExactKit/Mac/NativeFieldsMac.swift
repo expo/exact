@@ -155,7 +155,7 @@ extension NodeView {
     /// `n` in `f`'s place, which `install` puts it in, keeping the editing
     /// and its selection.
     func replaceField(_ f: NSTextField, with n: NSTextField, install: () -> Void) {
-        if let editor = f.currentEditor() as? NSTextView, !(editor is FieldEditor) {
+        if let editor = f.currentEditor() as? NSTextView {
             editor.showEditorLines(of: nil)
         }
         let selection = editingEditor.map { presenter?.fieldSelections.current(self) ?? FieldSelection($0.selectedRange()) }
@@ -287,7 +287,7 @@ extension NodeView {
     /// `controlTextDidChange`, and undo/redo catch up).
     func applyFieldEditorDecoration(to editor: NSTextView) {
         guard !editor.hasMarkedText() else { return }
-        if drawsFieldLines { editor.needsDisplay = true }
+        editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil)
         let wanted = fieldDecorationAttributes(currentColor: fieldInk)
         fieldHadDecoration = !wanted.isEmpty
         let typingMatches = Self.sameFieldDecoration(editor.typingAttributes, wanted)
@@ -311,9 +311,9 @@ extension NodeView {
     func styleFieldEditor(_ editor: NSTextView) {
         editor.insertionPointColor = caretColor
         editor.drawAntialiased(drawsAntialiased)
-        editor.needsDisplay = true // it draws a line of the field's own (`fieldDrawnLines`) in `draw(_:)`
-        // AppKit's secure editor draws none: a view over its text does (`EditorLinesView`).
-        if !(editor is FieldEditor) { editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil) }
+        // Custom decoration lines draw in `EditorLinesView` over both the session's
+        // `FieldEditor` (preserving TextKit 2) and AppKit's secure field editor.
+        editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil)
         if !editor.hasMarkedText() {
             if isNativeTextControl {
                 let selected = editor.selectedRange()
@@ -568,5 +568,85 @@ extension NodeView {
         if f.placeholderAttributedString != words { keepingEditing(f) { f.placeholderAttributedString = words } }
     }
 
+}
+
+func bareFieldMask(_ field: NSTextField) -> NSRect? {
+    guard let owner = field.fieldOwner else { return nil }
+    if !owner.isNativeTextControl || owner.fieldGround != nil {
+        let box = owner.focusRingOffsetBox(in: owner.bounds)
+        return box.isEmpty ? .zero : field.convert(box, from: owner)
+    }
+    guard let offset = owner.style["outline_offset"]?.number, offset != 0 else { return nil }
+    return owner.focusRingOffsetBox(in: field.bounds)
+}
+func drawBareFieldMask(_ field: NSTextField) -> Bool {
+    guard let owner = field.fieldOwner else { return false }
+    if !owner.isNativeTextControl || owner.fieldGround != nil {
+        guard let path = owner.focusRingOffsetPath(in: owner.bounds) else { return true }
+        let origin = field.convert(NSPoint.zero, from: owner)
+        NSGraphicsContext.saveGraphicsState()
+        (AffineTransform(translationByX: origin.x, byY: origin.y) as NSAffineTransform).concat()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return true
+    }
+    guard let offset = owner.style["outline_offset"]?.number, offset != 0 else { return false }
+    if let path = owner.focusRingOffsetPath(in: field.bounds) { path.fill() }
+    return true
+}
+/// An input's press, from its field or its editor (`tracksPointer`).
+func pressingField(_ owner: Any?, _ event: NSEvent, _ editor: NSView, _ track: () -> Void) {
+    guard let node = owner as? NodeView else { return track() }
+    if node.pressesUntracked(editor, event) { return }
+    guard let fields = node.presenter?.fieldSelections else { return node.tracksPointer(event, track) }
+    fields.pressing(node, event) { node.tracksPointer(event, track) }
+}
+/// The field editor selects the whole value as it takes a field, which is
+/// no `select` of the person's; a selection a script set while the field
+/// had no focus is shown instead (x2apps codeedit #2).
+func focused(_ delegate: NSTextFieldDelegate?, _ become: () -> Bool) -> Bool {
+    let owner = delegate as? NodeView, selections = owner?.presenter?.fieldSelections
+    let ok = selections?.quietly(become) ?? become()
+    if ok, let owner { selections?.focused(owner) }
+    if ok { owner?.showFieldFocus(true) }
+    // The window's one field editor still has the last field's checking.
+    if ok, let owner, let editor = owner.field?.currentEditor() as? NSTextView { owner.styleFieldEditor(editor) }
+    if ok, let owner { owner.presenter?.focus(owner.id) }
+    return ok
+}
+
+extension SecureField {
+    func trackTransformedPress(_ event: NSEvent, owner: NodeView) {
+        guard let window else { return }
+        if currentEditor() == nil { _ = window.makeFirstResponder(self) }
+        guard let editor = currentEditor() as? NSTextView else { return }
+        func index(for windowPoint: NSPoint) -> Int {
+            let local = editor.convert(owner.local(windowPoint), from: owner)
+            return min((editor.string as NSString).length, editor.characterIndexForInsertion(at: local))
+        }
+        let anchor = index(for: event.locationInWindow)
+        if event.clickCount >= 3 {
+            editor.setSelectedRange(editor.selectionRange(forProposedRange: NSRange(location: anchor, length: 0), granularity: .selectByParagraph))
+        } else if event.clickCount == 2 {
+            editor.setSelectedRange(editor.selectionRange(forProposedRange: NSRange(location: anchor, length: 0), granularity: .selectByWord))
+        } else if event.modifierFlags.contains(.shift) {
+            let cur = editor.selectedRange()
+            let base = anchor < cur.location ? NSMaxRange(cur) : cur.location
+            editor.setSelectedRange(NSRange(location: min(base, anchor), length: abs(anchor - base)))
+        } else {
+            editor.setSelectedRange(NSRange(location: anchor, length: 0))
+        }
+        let dragAnchor = editor.selectedRange()
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: NSEvent.foreverDuration, mode: .eventTracking) { next, stop in
+            guard let next else { stop.pointee = true; return }
+            if next.type == .leftMouseDragged {
+                let at = index(for: next.locationInWindow)
+                let start = min(dragAnchor.location, at), end = max(NSMaxRange(dragAnchor), at)
+                editor.setSelectedRange(NSRange(location: start, length: end - start))
+            } else if next.type == .leftMouseUp {
+                stop.pointee = true
+            }
+        }
+    }
 }
 #endif

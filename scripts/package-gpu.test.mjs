@@ -5,13 +5,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { appCrateName, ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, joinsGpu, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
+import { appCrateName, ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, joinsGpu, lockBlocks, mergeLockBlocks, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
 import { bakeTarget, carriesWebView, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, patchLines } from './app.mjs';
 import { ANDROID_TARGET, androidBinary, androidBuild } from './agent-android.mjs';
 import { bakedPlans, linuxPlanBinary, webChanges, webNeeds } from './agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('package GPU device requirements reach the module inputs', () => {
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-requirements-'));
@@ -679,4 +680,25 @@ test('joinsGpu refuses a generated-workspace GPU crate whose package name does n
     writeFileSync(resolve(dir, 'gpu/Cargo.toml'), '[package]\nname = "exact-build-seed-gpu"\nworkspace = "../.exact/gpu"\n');
     assert.equal(joinsGpu(dir, 'exact-build-seed-gpu'), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('lockBlocks, mergeLockBlocks, and packageGpuLock read packages from CRLF Cargo.lock files', () => {
+  const crlf = text => text.replaceAll('\n', '\r\n');
+  const pkg = (name, version, deps = []) => [
+    '[[package]]',
+    `name = "${name}"`,
+    `version = "${version}"`,
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    ...(deps.length ? ['dependencies = [', ...deps.map(d => ` "${d}",`), ']'] : []),
+  ].join('\n');
+  const sdkLf = `version = 4\n\n${pkg('exact-gpu', '0.2.0', ['shared 1.0.0'])}\n\n${pkg('shared', '1.0.0')}\n`;
+  const ownLf = `version = 4\n\n${pkg('exact-gpu', '0.1.0', ['shared 1.0.0'])}\n\n${pkg('shared', '1.0.1')}\n\n${pkg('pkg-only', '0.5.0', ['shared 1.0.1'])}\n`;
+  assert.equal(lockBlocks(crlf(sdkLf)).length, 2);
+  assert.deepEqual(lockBlocks(crlf(sdkLf)), lockBlocks(sdkLf));
+  assert.equal(mergeLockBlocks(crlf(sdkLf), lockBlocks(crlf(ownLf))), mergeLockBlocks(sdkLf, lockBlocks(ownLf)));
+  for (const attempt of ['merged', 'package-first', 'sdk-first']) {
+    assert.equal(packageGpuLock(crlf(sdkLf), crlf(ownLf), attempt), packageGpuLock(sdkLf, ownLf, attempt));
+    const names = Bun.TOML.parse(packageGpuLock(crlf(sdkLf), crlf(ownLf), attempt)).package.map(p => p.name);
+    assert.ok(names.includes('exact-gpu') && names.includes('pkg-only'), attempt);
+  }
 });

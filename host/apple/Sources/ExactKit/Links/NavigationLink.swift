@@ -398,6 +398,8 @@ package protocol NavigationHosting: AnyObject {
     func prepare(_ batch: Batch, rowsOnly: Bool)
     func installInitialOwner(_ batch: Batch)
     var syncOwed: Bool { get }
+    /// Clears a post-transition check once UIKit rests matching the projection, at one fixed batch step.
+    func settleNativeMove()
     /// `syncOwed` is the presenter's read of it after the batch's ops.
     func batchApplied(_ batch: Batch, rowsOnly: Bool, syncOwed: Bool)
     func reset(clearFocus: Bool)
@@ -743,7 +745,6 @@ package protocol ModalHosting: AnyObject {
     /// Re-check fitted sheets after a non-`OwnersIOS.tell()` batch lands (LLP 1123 D7).
     func refreshFittedSheets()
     /// Live routes whose fitted modal retired and need a one-shot `fitUnsettled = false` clear.
-    var hasClearedFitUnsettled: Bool { get }
     func takeClearedFitUnsettled() -> [UInt32]
     func rollbackClearedFitUnsettled()
     func commitClearedFitUnsettled()
@@ -807,6 +808,7 @@ package final class NoNavigation: NavigationHosting {
     /// A sync stays owed until one has run in a window: a rows-only batch
     /// takes no shortcut before then, or while the view is out of its window.
     package var syncOwed: Bool { windowless || !settled }
+    package func settleNativeMove() {}
     package func batchApplied(_ batch: Batch, rowsOnly: Bool, syncOwed owed: Bool) {
         if !rowsOnly || owed { sync() } else if batch.ops.isEmpty { fitOwner() }
         presenter.modals.inheritFromAncestors()
@@ -1028,7 +1030,6 @@ package final class NoModals: ModalHosting {
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}
     package func refreshFittedSheets() {}
-    package var hasClearedFitUnsettled: Bool { false }
     package func takeClearedFitUnsettled() -> [UInt32] { [] }
     package func rollbackClearedFitUnsettled() {}
     package func commitClearedFitUnsettled() {}

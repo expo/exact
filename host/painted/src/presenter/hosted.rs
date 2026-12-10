@@ -468,7 +468,7 @@ impl<D: DataSource> Presenter<D> {
         let style = node.computed_style(StyleMask::INHERITED);
         let dark = node.color_scheme_dark().unwrap_or(self.brush.dark);
         let textarea = props.str(PropId::SemanticTag) == Some("textarea");
-        let kind = props.str(PropId::Type).unwrap_or("text");
+        let kind = exact_kernel::control::resolved_input_type(props);
         let disabled = props.bool(PropId::Disabled) == Some(true);
         let off = |id: PropId| matches!(props.str(id), Some("off" | "false"));
         let face = crate::fields::face(
@@ -716,6 +716,9 @@ impl<D: DataSource> Presenter<D> {
             self.keyboard_changed();
             return;
         }
+        if focused {
+            self.dismiss_popovers_for(Some(id), now_ms);
+        }
         let next = match focused {
             true if self.focusable(id) => Some(id),
             false if self.focus == Some(id) => None,
@@ -741,7 +744,13 @@ impl<D: DataSource> Presenter<D> {
             self.host.flights.focus_prevent_scroll = false;
             self.hold_input(Some(id));
             match kind {
-                1 => self.touched(),
+                1 => {
+                    self.touched();
+                    if !self.top_inert(id) {
+                        let now = self.host.now();
+                        self.dismiss_popovers_for(Some(id), now);
+                    }
+                }
                 2 => self.key_shows_ring("Unidentified"),
                 _ => {}
             }

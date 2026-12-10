@@ -7,7 +7,7 @@ import { layoutArgs, perfOp, layoutBox } from './agent-inspect.mjs';
 import { cdpFailureContext, copyCdpFailureContext } from './agent-launch.mjs';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { FIELDS } from '../host/web/drag-in.js';
+import { FIELDS, FILE_INPUT } from '../host/web/drag-in.js';
 
 /** Observed only while CDP holds a finger. Cancellation ends the DOM pointer
  * stream even though the driver still has to lift its injected touch. */
@@ -134,6 +134,8 @@ function dragLeg(opts) {
 }
 
 export const dragLegs = (opts) => [opts, ...(opts.path ?? [])].map(({ dx, dy, press = 0, over = 250, hold = 0, during = [] }) => ({ dx, dy, press, over, hold, during }));
+// A still drag whose first leg runs `during` ops adds `REACH_MS` to that hold under `--touch platform`.
+const stillReach = (legs, to) => (to === undefined && !legs.some(l => l.dx !== 0 || l.dy !== 0) && legs[0].during.length ? REACH_MS : 0);
 export function dragArguments(opts) {
   if (opts.into !== undefined && opts.into !== 'keyboard') throw new MalformedOperation('drag: into takes keyboard');
   if (opts.beforeInput !== undefined && typeof opts.beforeInput !== 'function') throw new MalformedOperation('drag: beforeInput is a function');
@@ -143,10 +145,12 @@ export function dragArguments(opts) {
     if (!leg || typeof leg !== 'object' || Object.keys(leg).some(k => !['dx', 'dy', 'over', 'hold', 'during'].includes(k))) throw new MalformedOperation('drag: a further leg takes dx, dy, over, hold and during');
     dragLeg(leg);
   }
-  for (const leg of dragLegs(opts)) if (!Array.isArray(leg.during) || leg.during.some(op => typeof op !== 'function')) throw new MalformedOperation('drag: during is an array of read functions');
-  if (dragLegs(opts).reduce((sum, l) => sum + (l.dx || l.dy ? l.over : 0), 0) > DRAG_BOUNDS.over) throw new MalformedOperation(`drag: path travel lasts past ${DRAG_BOUNDS.over} ms`);
-  const total = dragLegs(opts).reduce((sum, l) => sum + l.press + l.hold + (l.dx || l.dy ? l.over : 0), 0);
-  if (total > DRAG_BOUNDS.total) throw new MalformedOperation(`drag: the gesture lasts past ${DRAG_BOUNDS.total} ms`);
+  const legs = dragLegs(opts);
+  for (const leg of legs) if (!Array.isArray(leg.during) || leg.during.some(op => typeof op !== 'function')) throw new MalformedOperation('drag: during is an array of read functions');
+  if (legs.reduce((sum, l) => sum + (l.dx || l.dy ? l.over : 0), 0) > DRAG_BOUNDS.over) throw new MalformedOperation(`drag: path travel lasts past ${DRAG_BOUNDS.over} ms`);
+  const reach = stillReach(legs, opts.to);
+  const total = legs.reduce((sum, l) => sum + l.press + l.hold + (l.dx || l.dy ? l.over : 0), 0) + reach;
+  if (total > DRAG_BOUNDS.total) throw new MalformedOperation(`drag: the gesture lasts past ${DRAG_BOUNDS.total} ms${reach ? ` (${total} ms with ${reach} ms reach allowance for a still drag with during)` : ''}`);
 }
 
 /** The words of a drag's text: a quoted target or read, escapes included, is one word. */
@@ -276,7 +280,7 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     // FRICTION 10) and its own `performanceNow()` reads a hold's length (#1333), as `tap down`, `clock +<ms> real`,
     // `tap up` does; the finger is held only as long as asked (`heldTick`). Under platform timing the clock is the
     // wall's already.
-    const reach = !moves && during.length ? REACH_MS : 0;
+    const reach = stillReach(legs);
     // The runner's offsets count the reach inside the first leg's hold; the clock counts only the time asked.
     const base = s.now, first = press + (dx || dy ? over : 0) + hold;
     const asked = (ms) => ms <= first + reach ? Math.min(ms, first) : ms - reach;
@@ -589,6 +593,8 @@ const aimed = (id) => `(!at ? 'unreachable' : ((m) => { if (!m) return 'ok'; con
 /** `tap <target> drop|dragenter [<path…>] [--text "…"] [--url "…"]` and `tap <target> dragleave` on Chrome; returns
  * the drag it leaves held. */
 export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }) {
+  const where = opts?.at != null ? 'that point' : 'its middle';
+  const missed = (key) => (key === 'covered' ? `something else covers ${where}, and a drag there reaches what is over it` : MISSED[key]);
   // A drag from outside the page as Chrome takes one (`Input.dispatchDragEvent`, the paths themselves, so its
   // DataTransfer is the browser's own, folders included, with the text as `text/plain` and the link as
   // `text/uri-list`): it comes over the point, then drops there, or is cancelled. A drop no element takes is
@@ -685,7 +691,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
     const held = (e) => { throw 'dragged' in e ? e : Object.assign(e, { dragged }); };
     const sameDocument = inherited ? `if (globalThis[Symbol.for("exact.dropDocId")] !== ${docToken}) return 'gone';` : '';
     // The verdict at the point: a target that refuses the drag is forbidden, and nothing that takes it there is cancel (LLP 1094.002 D3)
-    const verdict = kind === 'drop' ? await evaluate(`(() => { ${sameDocument} ${probe} const over = new DragEvent('dragover', { clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true, dataTransfer: dt }); over.exactProbe = true; over.exactProbeFiles = ${JSON.stringify(probeMeta)}; const at = document.elementFromPoint(${x}, ${y}), aim = ${aimed(id)}; if (aim !== 'ok') { globalThis[Symbol.for("exact.dropDocId")] = ${JSON.stringify(releaseToken)}; return aim; } at.dispatchEvent(over); const field = over.exactProbeField ?? (() => { let cur = at; while (cur && cur.namespaceURI && cur.namespaceURI !== 'http://www.w3.org/1999/xhtml') cur = cur.parentElement; if (!cur) return false; if (cur.closest?.(${JSON.stringify(textControl)})) return true; if (typeof cur.isContentEditable === 'boolean') return cur.isContentEditable; const f = cur.closest?.(${JSON.stringify(FIELDS)}); if (!f) return false; const i = cur.closest?.('[contenteditable="false" i]'); return !(i && i !== f && f.contains?.(i)); })(); const ok = (over.exactProbeVerdict ? over.exactProbeVerdict === 'copy' : over.defaultPrevented) || (over.exactProbeVerdict !== 'forbidden' && field && dt.types.includes('text/plain') && !dt.types.includes('Files')); globalThis[Symbol.for("exact.dropDocId")] = ${JSON.stringify(releaseToken)}; return ok ? 'copy' : over.exactProbeVerdict === 'forbidden' ? 'forbidden' : 'cancel'; })()`).catch(held) : 'copy';
+    const verdict = kind === 'drop' ? await evaluate(`(() => { ${sameDocument} ${probe} const over = new DragEvent('dragover', { clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true, dataTransfer: dt }); over.exactProbe = true; over.exactProbeFiles = ${JSON.stringify(probeMeta)}; const at = document.elementFromPoint(${x}, ${y}), aim = ${aimed(id)}; if (aim !== 'ok') { globalThis[Symbol.for("exact.dropDocId")] = ${JSON.stringify(releaseToken)}; return aim; } at.dispatchEvent(over); const field = over.exactProbeField ?? (() => { let cur = at; while (cur && cur.namespaceURI && cur.namespaceURI !== 'http://www.w3.org/1999/xhtml') cur = cur.parentElement; if (!cur) return false; if (cur.closest?.(${JSON.stringify(textControl)})) return true; if (typeof cur.isContentEditable === 'boolean') return cur.isContentEditable; const f = cur.closest?.(${JSON.stringify(FIELDS)}); if (!f) return false; const i = cur.closest?.('[contenteditable="false" i]'); return !(i && i !== f && f.contains?.(i)); })(); const fileInput = (() => { const el = at?.nodeType === 3 ? at.parentElement : at; const fi = el?.closest?.(${JSON.stringify(FILE_INPUT)}); return Boolean(fi && dt.files.length > 0 && (fi.multiple || dt.files.length === 1)); })(); const ok = (over.exactProbeVerdict ? over.exactProbeVerdict === 'copy' : over.defaultPrevented) || (over.exactProbeVerdict !== 'forbidden' && ((field && dt.types.includes('text/plain') && !dt.types.includes('Files')) || fileInput)); globalThis[Symbol.for("exact.dropDocId")] = ${JSON.stringify(releaseToken)}; return ok ? 'copy' : over.exactProbeVerdict === 'forbidden' ? 'forbidden' : 'cancel'; })()`).catch(held) : 'copy';
     if (verdict === 'gone') throw Object.assign(new Error(`view ${id} took no drop: ${MISSED.gone}`), { dragged: null });
     // A target the probe finds refusing still gets the release, where the drag enters for real: an ancestor's `dragenter`
     // action can change the target's rule, and the page's record of the release says whether it refused (LLP 1094.002
@@ -693,7 +699,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
     if (verdict !== 'copy' && verdict !== 'forbidden') {
       // A drag held over the page leaves it as `dragleave` takes it away, and the caller holds none (`error.dragged`)
       const cleanup = dragged ? await away(dragged.data, releaseToken).then((left) => (left ? null : GONE), (e) => e) : null;
-      throw untaken(MISSED[verdict] ?? 'nothing at its middle takes this drag', false, cleanup);
+      throw untaken(missed(verdict) ?? `nothing at ${where} takes this drag`, false, cleanup);
     }
     // A drop's move to its point and its release run no hover frame between them, as the release sends no waiting
     // `dragover`; the hold ends once the release is through, whatever came of it
@@ -741,7 +747,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         // In the armed document still, what the drag's own entry put over the named node would take the drop, or refuse
         // it, in that node's name
         const aim = await evaluate(`(() => { if (globalThis[Symbol.for("exact.dropReleaseId")] !== ${JSON.stringify(releaseToken)}) return 'navigated'; const at = document.elementFromPoint(${x}, ${y}); return ${aimed(id)}; })()`);
-        if (aim !== 'ok') throw new Error(`view ${id} took no drop: ${MISSED[aim] ?? MISSED.navigated}`);
+        if (aim !== 'ok') throw new Error(`view ${id} took no drop: ${missed(aim) ?? MISSED.navigated}`);
         await call('Input.dispatchDragEvent', { type: 'drop', x, y, data });
       } catch (e) {
         // A release Chrome refused (or a page that navigated before drop) takes the drag out of the page undropped
@@ -762,7 +768,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         }
         const st = await evaluate(readNavStatusJs, 500).catch(() => null);
         if (st === 'armed' || st === 'unclaimed') {
-          throw Object.assign(new Error(`view ${id} took no drop: nothing at its middle takes this drag`), { dragged: null });
+          throw Object.assign(new Error(`view ${id} took no drop: nothing at ${where} takes this drag`), { dragged: null });
         }
         if (st !== 'claimed') {
           const detail = endError instanceof Error ? endError.message : String(endError);
@@ -776,7 +782,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         if (['refused-dropped', 'refused-nodrop', 'unclaimed-dropped', 'unclaimed-nodrop'].includes(outcome)) {
           const cleanup = outcome.endsWith('-nodrop') ? await away(data, releaseToken).then((left) => (left ? null : GONE), (e) => e) : null;
           const refused = outcome.startsWith('refused');
-          throw untaken(refused ? 'the page refused it at release' : 'nothing at its middle takes this drag', refused, cleanup);
+          throw untaken(refused ? 'the page refused it at release' : `nothing at ${where} takes this drag`, refused, cleanup);
         }
         if (outcome !== 'claimed') {
           const detail = outcome === 'unverifiable'
@@ -789,7 +795,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
     } else {
       // The aimed document is the one the drag enters and is held in
       const aim = await evaluate(`(() => { ${sameDocument} const at = document.elementFromPoint(${x}, ${y}), aim = ${aimed(id)}; if (aim === 'ok') globalThis[Symbol.for("exact.dropDocId")] = ${docToken}; return aim; })()`).catch(held);
-      if (MISSED[aim]) throw Object.assign(new Error(`view ${id} holds no drag: ${MISSED[aim]}`), { dragged });
+      if (missed(aim)) throw Object.assign(new Error(`view ${id} holds no drag: ${missed(aim)}`), { dragged });
       // The drag is held, repeating no native event as a person's does; the step runs one hover frame of its own, so
       // the next step reads what its `dragover`s did (LLP 1094.000 D18)
       const here = `globalThis[Symbol.for("exact.dropDocId")] === ${docToken}`;
@@ -804,7 +810,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         dragged = { x, y, data };
         // In the aimed document still: one hover frame, then what the entry left over the named node
         left = await evaluate(`(() => { if (!(${here})) return 'navigated'; globalThis.exact?.documents?.holds?.(true); globalThis.exact?.documents?.hoverNow?.(); const at = document.elementFromPoint(${x}, ${y}); return ${aimed(id)}; })()`);
-        if (left !== 'ok') throw new Error(`view ${id} holds no drag: ${MISSED[left] ?? MISSED.navigated}`);
+        if (left !== 'ok') throw new Error(`view ${id} holds no drag: ${missed(left) ?? MISSED.navigated}`);
       } catch (e) {
         // A step that fails takes the drag away in that document, and leaves none held
         if (entered) await away(data, holdToken).catch(() => {});

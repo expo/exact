@@ -301,6 +301,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus: Option<ViewId>,
     /// A focus command selected a node before its first presented layout.
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
+    /// `scrollIntoView` requests waiting for their target's first acknowledged frame.
+    pub(crate) pending_scroll_reveals: Vec<reveal::PendingScrollReveal>,
     pub(crate) focus_prevented_scroll: Option<ViewId>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
@@ -396,6 +398,8 @@ pub struct Presenter<D: DataSource> {
     access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
+    /// Per-presentation-epoch cache of resolved `svg` hit scenes (`svg_hit.rs`).
+    svg_hit_cache: std::cell::RefCell<svg_hit::HitSceneCache>,
     pub(crate) dirty: bool,
     /// Unpresented picture damage left behind by a geometry-only or non-window
     /// paint; keeps `dirty()` true without forcing repeated `boxes()` walks.
@@ -406,6 +410,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    /// A refused device report waiting to be retried when sent again or when the window moves.
+    pending_device: Option<Device>,
     #[cfg(any(target_os = "android", test))]
     fine_pointer: device::FinePointer,
     text_scale: f32,
@@ -468,6 +474,9 @@ pub struct Presenter<D: DataSource> {
     fragment_seen: u64,
     fragment_anchor: Option<(ViewId, u64)>,
     person_scrolls: u64,
+    /// The commits finished, for a test that counts the work an input costs.
+    #[cfg(test)]
+    finished_commits: usize,
     /// Smooth element reveals under way (`glide.rs`).
     glides: glide::Glides,
     /// Zoomable scroll containers' zooms and the double tap (`zoom.rs`).
@@ -714,6 +723,7 @@ impl<D: DataSource> Presenter<D> {
             hosts: 0,
             focus: None,
             focus_reveal: None,
+            pending_scroll_reveals: Vec::new(),
             focus_prevented_scroll: None,
             type_ahead: Default::default(),
             focus_state: Default::default(),
@@ -773,6 +783,7 @@ impl<D: DataSource> Presenter<D> {
             boxes_serial: 0,
             access_boxes_serial: 0,
             ranges: Default::default(),
+            svg_hit_cache: Default::default(),
             dirty: true,
             picture_dirty: false,
             image_paint_pending: false,
@@ -787,6 +798,7 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            pending_device: None,
             #[cfg(any(target_os = "android", test))]
             fine_pointer: Default::default(),
             text_scale: 1.0,
@@ -831,6 +843,8 @@ impl<D: DataSource> Presenter<D> {
             fragment_seen: 0,
             fragment_anchor: None,
             person_scrolls: 0,
+            #[cfg(test)]
+            finished_commits: 0,
             glides: Default::default(),
             zooms: Default::default(),
             focus_start: None,
@@ -998,6 +1012,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn finish_commit(&mut self) -> Option<String> {
+        #[cfg(test)]
+        {
+            self.finished_commits += 1;
+        }
         self.host.acts.sync_dispatch += 1;
         let error = self.service_commit();
         self.drag_committed();

@@ -196,6 +196,9 @@ pub struct Host<D: DataSource> {
     pub(crate) presented_generation: u64,
     /// Bumped when an active presented `visibility` override changes (`paint_motion.rs`).
     pub(crate) visibility_generation: u64,
+    /// Bumped when host-side presentation state read by SVG hit scenes changes
+    /// outside a kernel commit or `presented_generation` bump.
+    pub(crate) svg_hit_generation: u64,
     /// False until boot's initial presentation finishes, so boot restates seed without motion.
     pub(super) booted: bool,
     /// True once a display host acknowledges a picture or takes over presentation.
@@ -336,6 +339,7 @@ impl<D: DataSource> Host<D> {
         exact_kernel::style::link_segments();
         exact_kernel::style::link_wide_colors();
         exact_kernel::timeline::link();
+        crate::text::markup::link_reader();
         let mut kernel = Kernel::new(measurer);
         // Under the neutral look a field and a button take the page's
         // type, as they do on the web (LLP 1104 D4; LLP 1115.000 D17), so
@@ -464,6 +468,7 @@ impl<D: DataSource> Host<D> {
             painted_press_generation: 0,
             presented_generation: 0,
             visibility_generation: 0,
+            svg_hit_generation: 0,
             booted: false,
             picture_acknowledged: false,
             restated_motion: false,
@@ -839,6 +844,15 @@ impl<D: DataSource> Host<D> {
         let looks = self.looks_shown.on(id);
         press::present(&node, self.press_progress(node.key), looks, &mut shown);
         shown
+    }
+
+    /// Whether any node currently carries active press feedback.
+    pub(crate) fn has_presses(&self) -> bool {
+        !self.presses.is_empty()
+    }
+
+    pub(crate) fn invalidate_svg_hit(&mut self) {
+        self.svg_hit_generation = self.svg_hit_generation.wrapping_add(1);
     }
 
     /// Whether any node shows press feedback now.
@@ -1342,6 +1356,9 @@ impl<D: DataSource> Host<D> {
                 paint = true;
             }
         }
+        // Restate viewport-relative translations before retiring holds so a
+        // cancelled transform drag targets the new viewport basis, not the stale one.
+        self.restate_translation();
         self.retire_height_binding();
         self.retire_transform_binding();
         let seek = self.engine.advance(self.now_ms / 1000.0);

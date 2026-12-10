@@ -9,6 +9,7 @@
 // - the signed publish (`publishStream`): under the stream's lock, `seq` reserved durably in the local mark and the head
 //   signed before blobs are written and read back, then an immutable release record and conditional head put (LLP 1026 D11).
 import { addedSwiftPackageInputs, swiftPackageInputChanged } from './package-libraries.mjs';
+import { webLockInputChanged } from './web-lock.mjs';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
@@ -217,7 +218,7 @@ export function planGraph(tool, app, plan, compat, env, entries, entryName) {
       icons.push(...(entry.appleIcons ?? []));
       const req = entry.artifacts[0].requires;
       const copied = {};
-      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'viewportFullscreen', 'eventRecordFields', 'compositionEvents', 'dropAcceptEndings', 'unbakedSourceFallbacks', 'listedInput', 'forgetState', 'fieldControlSize', 'documentScrollBy', 'svgShapeFocus']) {
+      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'viewportFullscreen', 'eventRecordFields', 'compositionEvents', 'dropAcceptEndings', 'unbakedSourceFallbacks', 'listedInput', 'forgetState', 'fieldControlSize', 'documentScrollBy', 'svgShapeFocus', 'dialogCancelPreventDefault', 'plainAtoms']) {
         if (req[key] !== undefined) copied[key] = req[key];
       }
       const androidWidget = app.manifest?.widgets?.some(w => w.kind === kind && w.families?.some(f => f.startsWith('system')));
@@ -313,6 +314,10 @@ export function binaryInputChanges(bytes, app, compat, appleIcons, evidence = bi
     if (!Object.hasOwn(roots, row.root)) refuse(`the binary input receipt names an unknown source root ${row.root}`);
     if (row.kind === 'swift-package') {
       if (swiftPackageInputChanged(resolve(roots[row.root], row.path), row.identity)) changed.push(`${row.identity.interface}/${row.identity.directory} Swift package`);
+      continue;
+    }
+    if (row.kind === 'web-lock') {
+      if (webLockInputChanged(resolve(roots[row.root], row.path), row.identity)) changed.push(`${row.root}/${row.path}`);
       continue;
     }
     if (row.kind !== 'notification-service') refuse(`the binary input receipt names an unknown inventory ${row.kind}`);

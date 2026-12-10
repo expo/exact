@@ -274,22 +274,22 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
-    /// A deferred projection, a removed owner or UIKit's disagreement with the router still owes a sync, even for a
-    /// batch that only fills list rows. The coordinator terms cover `changing`'s push or pop, which is on a presented
-    /// stack, a split column or `primaryNavigation`: reading `changing` too would ask UIKit for them again.
+    private var transitionUnsettled: Bool {
+        syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
+            || routerStacks.contains(where: routesInFlight) || restDifference != nil
+    }
+    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        if heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
-            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil }) { return true }
-        if nativeMove == .transition {
-            guard !syncing, !resyncOwed, tapping == nil, !presenter.modalHost.inTransition,
-                  !routerStacks.contains(where: routesInFlight), restDifference == nil else { return true }
-            // UIKit finished the projected push or restored a cancelled pop.
-            // Check once per transition, not once per row fill.
-            nativeMove = .none
-        }
-        return false
+            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
+            || (nativeMove == .transition && transitionUnsettled)
+    }
+    /// Clears `.transition` once UIKit rests with the stacks matching the projection, so later row fills skip `restDifference`.
+    func settleNativeMove() {
+        guard nativeMove == .transition, !syncOwed else { return }
+        nativeMove = .none
     }
     /// A removed owner needs restoration even when the remaining stacks
     /// agree. A transition can finish exactly what was already projected.
@@ -378,7 +378,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // offscreen. Replacing an existing root still retires its command.
             reset(clearFocus: container != nil)
             container = root
-            logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }]
+            logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView)?.id }]
             // Fold this batch's lists again for a new root, known only from here, which the first install reads
             // while the batch is still being applied (`installInitialOwner`)
             foldChildren(batch)
@@ -387,7 +387,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // time still holds its rows, and its children ops say the rest.
         let tabs = NavigationTabs.of(root, presenter)
         for panel in tabs?.panels ?? [] where logicalChildren[panel.id] == nil {
-            logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }
+            logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView)?.id }
         }
         // The lists of the nodes that hold panels, whose children ops ran before they were known to (LLP 1083.000 D4)
         if tabs != nil { siblings.record(batch, holders: panelHolders) }
@@ -505,7 +505,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         parent.addChild(nav)
         let mount = ownerMount(p.root)
         nav.view.frame = ownerFrame(nav, in: mount)
-        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        nav.view.autoresizingMask = []
         mount.addSubview(nav.view)
         nav.view.setPaintForeground(aboveAuthored: false)
         fitOwner()
@@ -1422,11 +1422,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         for route in poppedByUIKit() where pops(route, on: navigationController) { route.held = false }
         lastTransition = "completed"
-        if let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: poppingInspectorKey, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
-        } else {
-            goBack()
-        }
+        goBackFromTop(inspecting: poppingInspectorKey, holdOnRefusal: true)
     }
 
     func reset(clearFocus: Bool = true) {

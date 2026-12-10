@@ -8,11 +8,30 @@ import UIKit
 import ExactKit
 
 extension NavigationHost {
+    /// The Back of `source`, the top of a stack shown (its bar's Back button, its sheet's dismissal), when a pop of
+    /// that top takes it away (`NavigationRules.poppedTop`): the selected route, or the detail's top while the
+    /// inspector's column shows the selected route (the inspector, LLP 1127 §7).
     func invokeBack(from source: NodeView) {
         guard presenter.session?.view?.window != nil,
-              presenter.views[source.id] === source, routeIDSet.contains(source.id),
-              source.props["navigationKey"] == selectedKey else { return }
-        goBack()
+              presenter.views[source.id] === source, routeIDSet.contains(source.id), let selected = selectedKey,
+              source.props["navigationKey"] == NavigationRules.poppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) else { return }
+        // Refuse with a line in the journal, as the swipe's gate does, a Back the selected route refuses: the bar shows
+        // the detail's top's Back, which can go where the inspector's route's does not
+        guard back != nil else {
+            presenter.session?.log("back button refused: \(backRefusal)")
+            return
+        }
+        goBackFromTop(inspecting: inspectorKey)
+    }
+
+    /// Back as a pop of the top of the stack shown takes it (`NavigationRules.beneathPoppedTop`): past the
+    /// inspector's route (`inspecting`) to the route beneath the detail's top, else the selected route's Back.
+    func goBackFromTop(inspecting: String?, holdOnRefusal: Bool = false) {
+        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspecting, shownKeys: shownKeys) {
+            goBack(from: selected, to: to, holdOnRefusal: holdOnRefusal)
+        } else {
+            goBack()
+        }
     }
 
     /// Whether the platform's Back goes from the selected route (LLP 1115 D5).
@@ -79,12 +98,7 @@ extension NavigationHost {
         let depth = modalNavigation == nil ? split?.shown.count : nil
         guard (depth ?? navigation?.viewControllers.count ?? 0) > 1 else { return nil }
         guard back != nil else { return backRefusal }
-        // The detail's Back pops the detail's top, and the inspector's route above it with it (LLP 1127 D14)
-        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
-        } else {
-            goBack()
-        }
+        goBackFromTop(inspecting: inspectorKey)
         return ""
     }
 
@@ -110,7 +124,8 @@ extension NavigationHost {
         case .press(let id)?: presenter.press(id)
         case .navigate(let location)?:
             guard let root = container, let session = presenter.session else { return }
-            session.navigate(location, at: root)
+            let payload = selectedRoute?.props["navigationKey"].map { "\u{01}\($0)" } ?? location
+            session.navigate(payload, at: root)
         case .pop?:
             guard let key = selectedRoute?.props["navigationKey"], let session = presenter.session else { return }
             session.hostBack(key)
@@ -119,19 +134,22 @@ extension NavigationHost {
     }
 
     /// A history jump uses navigation; the authored Back control handles the adjacent intent.
-    func goBack(from source: String, to destination: String) {
-        projectionHeld = true
+    /// `holdOnRefusal` keeps `projectionHeld` set when UIKit already mutated its stack or sheet
+    /// (a swipe pop or user sheet dismissal) so the transition's completion restores it.
+    func goBack(from source: String, to destination: String, holdOnRefusal: Bool = false) {
+        if holdOnRefusal { projectionHeld = true }
+        let restore = holdOnRefusal ? "; the declared stack is restored" : ""
         guard let session = presenter.session, let root = container,
-              let location = session.runtime.visitLocation(destination) else {
-            presenter.session?.log("Back history refused: the destination has no router visit; the declared stack is restored")
+              session.runtime.visitLocation(destination) != nil else {
+            presenter.session?.log("Back history refused: the destination has no router visit\(restore)")
             return
         }
         if root.handlers.contains("navigate") {
-            session.navigate(location, at: root)
-            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit; the declared stack is restored") }
+            session.navigate("\u{01}\(source):\(destination)", at: root)
+            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit\(restore)") }
         } else {
             session.hostBack(from: source, to: destination)
-            if selectedKey != destination { session.log("Back history: the requested destination is not selected; the declared stack is restored") }
+            if selectedKey != destination { session.log("Back history: the requested destination is not selected\(restore)") }
         }
     }
 
@@ -143,7 +161,7 @@ extension NavigationHost {
     /// several routes is (`followPops`). nil when the sheet's route is not in
     /// the stack shown, or when Back from the selected route is refused (its
     /// `navigationBack` control is disabled or has no `press`).
-    func sheetBack(from route: NodeView) -> (() -> Void)? {
+    func sheetBack(from route: NodeView, dismissed: Bool = false) -> (() -> Void)? {
         guard let key = route.props["navigationKey"], let at = shownKeys.firstIndex(of: key), at > 0,
               let top = selectedKey, shownKeys.last == top, back != nil else { return nil }
         if top == key {
@@ -155,7 +173,7 @@ extension NavigationHost {
         let beneath = shownKeys[at - 1]
         return { [weak self, weak presenter = livePresenter] in
             guard let self, presenter != nil else { return }
-            goBack(from: top, to: beneath)
+            goBack(from: top, to: beneath, holdOnRefusal: dismissed)
         }
     }
 
@@ -342,17 +360,19 @@ extension NavigationHost {
     /// Defers one main-queue turn (matching `BarPress`) so UIKit finishes button
     /// dispatch before Exact runs the authored Back action or root `navigate`,
     /// letting the app refuse, open confirmation UI, redirect, or pop cleanly.
+    /// A tap UIKit delivers is a Back, whatever is moving: the router takes it
+    /// and the stacks follow once the move ends (LLP 1127 D15).
     private func backActionTriggered(from route: RouteController) {
-        guard !syncing, !changing, !presenter.modalHost.inTransition, !backActionPending else { return }
+        // Drop a second tap before the first's Back has run: with UIKit's own Back it would land in the pop the first
+        // began, which ignores it (LLP 1127 D9)
+        guard !backActionPending else { return }
         backActionPending = true
         presenter.enqueueBarWork { [weak self, weak presenter = livePresenter, weak route] in
-            guard let self, let presenter else { return }
+            guard let self, presenter != nil else { return }
             self.backActionPending = false
-            guard let route,
-                  !self.syncing, !self.changing, !presenter.modalHost.inTransition,
-                  let nav = route.navigationController,
-                  nav.topViewController === route,
-                  self.follows(nav) else { return }
+            // Drop the Back of a route no longer on top of a stack the router follows: a pop, a push or a sheet took
+            // its place in the turn, and UIKit's Back is only ever its top item's
+            guard let route, let nav = route.navigationController, nav.topViewController === route, self.follows(nav) else { return }
             self.invokeBack(from: route.node)
         }
     }
@@ -1235,8 +1255,11 @@ extension NavigationHost {
 extension NavigationHost {
     /// Whether the Siri Remote's Menu goes back: a route to pop and a Back control.
     var menuGoesBack: Bool { (navigation?.viewControllers.count ?? 0) > 1 && canInvokeBack }
+    /// Menu presses the active route's Back while a route can pop (LLP 1008 §9, the Siri Remote), while something moves
+    /// too: tvOS's own stack, pressed during its pop, pops again once that pop ends (measured). The router takes it, and
+    /// the stack follows once the move ends.
     func menuBack() {
-        guard menuGoesBack, !changing else { return }
+        guard menuGoesBack else { return }
         goBack()
     }
 }

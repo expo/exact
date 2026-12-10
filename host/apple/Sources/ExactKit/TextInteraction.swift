@@ -52,7 +52,7 @@ extension NodeView {
     }
     /// What a face draws of it: the runs `visibility` hides are left out, and an `aria-hidden` run is kept.
     var drawnParagraphText: String {
-        if props["markup"] == "markdown", props["text"] != nil { return drawnContent }
+        if usesAtomMarkup, props["text"] != nil { return drawnContent }
         guard !inlineText.isEmpty else { return paragraphText }
         return inlineText.lazy.filter { $0.paints && $0.isVisibleForReading }.map(\.readingText).joined()
     }
@@ -62,7 +62,7 @@ extension NodeView {
     var spokenParagraphText: String { spokenParagraphText(excluding: []) }
 
     func spokenParagraphText(excluding: Set<UInt32>) -> String {
-        if props["markup"] == "markdown", props["text"] != nil { return spokenContent }
+        if usesAtomMarkup, props["text"] != nil { return spokenContent }
         guard inlineText.contains(where: { $0.props["accessibilityElementsHidden"] == "true" || excluding.contains($0.id) }) else {
             return drawnParagraphText
         }
@@ -144,22 +144,48 @@ extension NodeView {
         let words = spokenParagraphText.trimmingCharacters(in: .whitespacesAndNewlines)
         return words.isEmpty || words == label ? nil : words
     }
+    /// Whether every visible painted word in this paragraph is `aria-hidden`, with
+    /// no authored label or exposed inline/atom child, so it has nothing to say.
+    var allWordsAriaHidden: Bool {
+        isParagraph && authoredLabel == nil && !inlineText.isEmpty
+            && !drawnParagraphText.isEmpty && spokenParagraphText.isEmpty
+            && interactiveRuns.isEmpty && !hasReaderAtoms
+    }
+
     func updateTextAccessibility() {
         guard isParagraph else { return }
+        let hiddenAll = allWordsAriaHidden
         let label = props["accessibilityLabel"] ?? spokenParagraphText
         #if os(macOS)
         // A live-region or dialog role is a group holding these words (`updateRoleAccessibility`).
-        guard groupSubrole == nil else { setAccessibilityElement(true); lastAccessibilityWrite.text = nil; return }
+        guard groupSubrole == nil else {
+            setAccessibilityElement(!hiddenAll)
+            lastAccessibilityWrite.text = nil
+            return
+        }
         // Each AppKit setter asks the view for its attribute names, and a
         // list's scroll rewrites every paragraph it rebinds or makes: what
         // is written again only differs. `updateRoleAccessibility` and a
         // label of the props' forget what was written when they write over it.
         let level = headingLevel
-        let written = TextAccessibilityWrite(heading: level, value: level == nil ? spokenValue ?? label : nil, label: label)
+        let written = TextAccessibilityWrite(
+            element: !hiddenAll,
+            heading: hiddenAll ? nil : level,
+            value: hiddenAll ? nil : (level == nil ? spokenValue ?? label : nil),
+            label: hiddenAll ? "" : label
+        )
         let last = lastAccessibilityWrite.text
         guard last != written else { return }
+        if hiddenAll {
+            setAccessibilityElement(false)
+            if accessibilitySubrole() != nil { setAccessibilitySubrole(nil) }
+            setAccessibilityValue(nil)
+            setAccessibilityLabel(nil)
+            lastAccessibilityWrite.text = written
+            return
+        }
         // A paragraph rebound to another item (a list's row) keeps its role: only its words are written.
-        let role = last == nil || (last?.heading == nil) != (level == nil)
+        let role = last == nil || last?.element == false || (last?.heading == nil) != (level == nil)
         if role {
             setAccessibilityElement(true)
             if accessibilitySubrole() != nil { setAccessibilitySubrole(nil) }
@@ -179,7 +205,7 @@ extension NodeView {
         // UIKit does not visit a container's children when it is itself an
         // accessibility element. Expose the paragraph plus its link/atom targets.
         // An image in the text is read in its words (LLP 1011.002 D4): no run of its own.
-        let wantElement = interactiveRuns.isEmpty && !hasReaderAtoms
+        let wantElement = interactiveRuns.isEmpty && !hasReaderAtoms && !hiddenAll
         if heldAccessibilityElement != wantElement { isAccessibilityElement = wantElement }
         let currentTraits = heldAccessibilityTraits
         var nextTraits = currentTraits
@@ -275,6 +301,7 @@ extension NodeView {
 /// What `updateTextAccessibility` last wrote of a paragraph: its heading
 /// level (a static text without one), its value and its label.
 struct TextAccessibilityWrite: Equatable {
+    var element = true
     var heading: Int?
     var value: String?
     var label: String
@@ -339,7 +366,8 @@ private final class InlineAccessibility: NSAccessibilityElement, InspectionOwned
     }
     override func accessibilityPerformPress() -> Bool {
         guard owner?.canActivateInline(id) == true else { return false }
-        DispatchQueue.main.async { [weak owner, id] in _ = owner?.activateInline(id) }
+        let incarnation = owner?.incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak owner, id] in if owner?.incarnation == incarnation { _ = owner?.activateInline(id) } }
         return true
     }
     // VoiceOver's show menu: the `contextmenu` of the run or the nearest run

@@ -407,7 +407,7 @@ fn an_abandoned_worker_turn_reports_in_flight_until_done_then_counts_draws_and_c
 }
 
 #[test]
-fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
+fn a_worker_s_independent_continuation_dispatches_with_its_call_id() {
     struct IndWork;
     impl exact_runner::HostWork for IndWork {}
 
@@ -495,7 +495,11 @@ fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
     );
     assert_eq!(
         *seen.lock().unwrap(),
-        [("ask", Some(42)), ("dispatch", None), ("parse", Some(42))]
+        [
+            ("ask", Some(42)),
+            ("dispatch", Some(42)),
+            ("parse", Some(42))
+        ]
     );
 }
 
@@ -603,4 +607,75 @@ fn worker_tool_independent_continuation_survives_forgotten_and_discards_cleanly(
     placed.discard(token2);
     assert!(matches!(placed.dispatch(token2, &store), Dispatch::Missing));
     assert!(placed.stages.is_empty());
+}
+
+#[test]
+fn placed_worker_forwards_in_flight_call_ids_in_turn_order() {
+    type Recorded = Vec<Vec<(Target, Option<u64>)>>;
+    struct Track(Arc<Mutex<Recorded>>);
+    impl DataSource for Track {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer_for(
+            &mut self,
+            _: Target,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            Ok(Answer::Now(Value::Unit))
+        }
+        fn forgotten(&mut self, _: &Store, in_flight: &[exact_runner::InFlight<'_>]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(in_flight.iter().map(|f| (f.target, f.call)).collect());
+        }
+    }
+
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mut placed = Placed::new(Track(heard.clone()), Placement::Worker);
+    placed.activate().unwrap();
+    let store = Store::new("", []);
+    let (r0, s1) = (Target::Resource(0), Target::Sent(2, 7));
+    placed.forgotten(
+        &store,
+        &[
+            exact_runner::InFlight {
+                target: r0,
+                source: "a",
+                args: &[],
+                fetch: None,
+                continuation: None,
+                call: Some(11),
+            },
+            exact_runner::InFlight {
+                target: s1,
+                source: "b",
+                args: &[],
+                fetch: None,
+                continuation: None,
+                call: Some(22),
+            },
+        ],
+    );
+    // Flush the worker queue with a synchronous turn.
+    let mut mut_store = Store::new("", []);
+    let Answer::Later(turn) = placed.answer_for(r0, &mut mut_store, "a", &[]).unwrap() else {
+        panic!("expected worker turn");
+    };
+    let Dispatch::Run(Work::Later(work)) = placed.dispatch(turn.continuation.unwrap(), &mut_store)
+    else {
+        panic!("expected worker work");
+    };
+    let (tx, rx) = channel();
+    work(Reply::new(move |o| {
+        let _ = tx.send(o);
+    }));
+    let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [vec![(r0, Some(11)), (s1, Some(22))]]
+    );
 }

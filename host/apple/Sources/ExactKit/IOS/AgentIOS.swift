@@ -160,7 +160,7 @@ extension Agent {
     /// in the viewport's space, the resize policy, whether a drag is
     /// dismissing it; the route the root names, UIKit's stack by key, the
     /// presentation and its close policy, and the transition's phase.
-    func stateSections() -> [String: Any] {
+    func stateSections(runnerState: String? = nil) -> [String: Any] {
         let vp = presenter.viewport
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(),
                                     "native": NSNull(), "events": ResignTrace.events]
@@ -222,8 +222,7 @@ extension Agent {
         // The list pool and the leaves it holds mid-fling (LLP 1068 §6, §5.1).
         var pool = presenter.pool.observation.merging(presenter.leaves?.observation ?? [:]) { a, _ in a }.merging(presenter.flats.observation) { a, _ in a }
         pool["native"] = session.natives.observation
-        let kernelState = (try? JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8))) as? [String: Any]
-        let kernelLayout = kernelState?["kernelLayout"] as? [String: Any] ?? [:]
+        let kernelLayout = Agent.topLevelJSONObjectField("kernelLayout", in: runnerState ?? session.agent("{\"op\":\"state\"}")) ?? [:]
         let layout = kernelLayout.merging(["provisional": session.fieldChrome.presentedProvisional]) { _, host in host }
         return ["layout": layout, "focus": focus, "keyboard": keyboard, "navigation": navigation, "window": window, "pool": pool, "hatches": presenter.elements.observation(presenter.session?.hatchDiagnostics)]
     }
@@ -682,20 +681,18 @@ extension Agent {
             }
             return (b, svgOverflow, nil)
         }
+        let vRef = NodeRef(wrappedValue: v), targetID = v.id
         var aim = aimed()
         if let refusal = aim.refusal { return refusal }
-        var b = aim.box
-        var p = window(CGPoint(x: b.midX, y: b.midY))
-        var at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+        var b = aim.box, p = window(CGPoint(x: b.midX, y: b.midY)), at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         // The wait runs the run loop, and what was pending there may move the
         // target (a bar settling in a container the app took): it is aimed at
         // again where it is after the wait, not where it was before it.
         if req["wheel"] == nil, req["hover"] == nil, awaitAppOverlay(at: p, in: win) {
+            guard vRef.wrappedValue === v, presenter.views[targetID] === v else { return ["error": "tap #\(targetID): target left the tree while waiting"] }
             aim = aimed()
             if let refusal = aim.refusal { return refusal }
-            b = aim.box
-            p = window(CGPoint(x: b.midX, y: b.midY))
-            at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+            b = aim.box; p = window(CGPoint(x: b.midX, y: b.midY)); at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         }
         let seen = win.hitTest(p, with: nil)
         // A finger lands only where the target is seen (LLP 1035.003: action
@@ -1254,9 +1251,10 @@ extension Agent {
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
             if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: hadFocus ? focusRef.wrappedValue : presenter.focusedNode) {
+                let shortcutID = node.id
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
-                return ["typed": Int(typedID), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
+                return ["typed": Int(typedID), "key": key, "shortcut": Int(shortcutID), "delivery": "recognized"]
             }
             #endif
             let unprevented = phase != "up" && !presenter.keyDown(at: focusRef.wrappedValue, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)

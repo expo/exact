@@ -99,6 +99,19 @@ pub(in crate::runner) struct Declared {
     app_icon: Option<String>,
 }
 
+impl Declared {
+    pub(super) fn has_hold(&self, hold: u64) -> bool {
+        self.held.iter().any(|h| h.hold == hold)
+    }
+
+    pub(super) fn held_for<'a>(&'a self, permission: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.held
+            .iter()
+            .filter(move |h| h.permission == permission)
+            .map(|h| h.hold)
+    }
+}
+
 /// One entry of a keyed list.
 #[derive(Clone)]
 struct Listed {
@@ -227,23 +240,17 @@ impl<D: DataSource> Runner<D> {
         cause: Cause,
     ) -> Effect {
         let declared = self.plan.str(row.declared).to_owned();
-        // The grants, origin and foreground every call is held to (LLP
-        // 1133.002 D14), before anything else; a grant matched by value
-        // fails with its own code.
-        if let Err((code, why)) = self.value_grants(row, &args) {
-            self.log(format!("{}: refused, {why}", self.key(row)));
-            return Effect::Now(json!({ "error": code, "message": why }));
-        }
-        if let Some((refused, why)) = self.undeclared_refusal(row, &args) {
-            self.log(format!("{}: refused, {why}", self.key(row)));
+        // The member, person, grant, origin and foreground rules every call
+        // is held to (LLP 1133.002 D14), before anything else.
+        if let Some(refused) = self.admit_prefix(row, cause) {
             return Effect::Now(refused);
         }
-        if let Err(why) = self.admit(row, &args, cause) {
+        if let Err((err, why, person)) = self.admit_gate(row, &args, cause) {
             self.log(format!("{}: refused, {why}", self.key(row)));
-            let message = why
-                .starts_with("person-required")
-                .then_some("person-required");
-            return Effect::Now(json!({ "error": "NotAllowedError", "message": message }));
+            if person {
+                self.call_person_required();
+            }
+            return Effect::Now(err);
         }
         if self.host_target() == "android" && self.substitute(row)["list"]["androidGroups"] == true
         {
@@ -327,7 +334,7 @@ impl<D: DataSource> Runner<D> {
                 None => Effect::Now(Json::Null),
             };
         }
-        let said = self.say_person_required(row, true, cause);
+        let said = self.say_person_required(row, &args, true, cause);
         // The permission that settles the call: its own, or one it requires.
         let sub = self.substitute_for(row, &args);
         let permission = &sub["permission"];
@@ -681,8 +688,33 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
+    /// Apply a permission ticket's tap choice (`allow`, `deny`, or a declared
+    /// choice such as `limited`). Returns `false` when the tap dismissed the
+    /// prompt instead of settling the permission.
+    pub(super) fn apply_permission_choice(
+        &mut self,
+        row: &ModulesRow,
+        name: &str,
+        choice: &str,
+    ) -> bool {
+        let chosen = self.permission_named(row, name)["choices"][choice].is_object();
+        // The access the request asked (`asks`, LLP 1133.018 D13 item 3).
+        let asked = self.asked_line(row);
+        match choice {
+            "allow" => self.set_permission_asked(name, "granted", "allow", asked.as_deref()),
+            "deny" => self.set_permission(name, "denied"),
+            // A grant of less than all (`limited`, LLP 1133.019 D11 item 3).
+            choice if chosen => {
+                self.set_permission_asked(name, "granted", choice, asked.as_deref())
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The agent answered `hold`: an effect held on it is done or refused.
-    /// False when the hold is no effect's.
+    /// False when the hold is no effect's (or when a dismissed shared hold
+    /// still has non-effect waiters to fail).
     pub(super) fn effect_answered(&mut self, hold: u64, answer: &HoldAnswer) -> bool {
         let Some(h) = self
             .extensions
@@ -695,26 +727,21 @@ impl<D: DataSource> Runner<D> {
         };
         let row = self.module_row(&h.source);
         let name = h.permission.clone();
-        match answer {
-            HoldAnswer::Choice(c) if c == "allow" => self.set_permission(&name, "granted"),
-            HoldAnswer::Choice(c) if c == "deny" => self.set_permission(&name, "denied"),
-            _ => {
-                let at = self
-                    .extensions
-                    .declared
-                    .held
-                    .iter()
-                    .position(|h| h.hold == hold);
-                let h = self
-                    .extensions
-                    .declared
-                    .held
-                    .remove(at.expect("found above"));
-                let code = self.permission_named(&row, &h.permission)["denied"].clone();
-                self.finish_effect(h, json!({ "error": code }));
+        if let HoldAnswer::Choice(c) = answer {
+            if self.apply_permission_choice(&row, &name, c) {
+                return true;
             }
         }
-        true
+        let (mine, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.extensions.declared.held)
+            .into_iter()
+            .partition(|h| h.hold == hold);
+        self.extensions.declared.held = keep;
+        for h in mine {
+            let row = self.module_row(&h.source);
+            let code = self.permission_named(&row, &h.permission)["denied"].clone();
+            self.finish_effect(h, json!({ "error": code }));
+        }
+        !self.extensions.held.iter().any(|h| h.hold == hold)
     }
 
     /// Permission `name` became `state`: its held effects are done

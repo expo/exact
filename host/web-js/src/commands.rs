@@ -71,12 +71,43 @@ pub(crate) fn link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts)
         && said(PropId::ReorderFor).next().is_none()
 }
 
+/// Literal native role stripped from static attributes that must be restored
+/// whenever a bound attribute (`href` on `<a>`, `multiple` on `<select>`) removes
+/// the element's native role at runtime.
+pub(crate) fn role_fallback(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    parts: &Parts,
+    prop: PropId,
+) -> Option<&'static str> {
+    if prop == PropId::Href && link_role(plan, node, parts) {
+        return Some(",\"link\"");
+    }
+    if prop == PropId::Multiple && parts.tag == "select" {
+        let combobox = node
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::AccessibilityRole as u16)
+            .last()
+            .is_some_and(|b| {
+                b.written
+                    && style::literal(plan, plan.code(b.expr))
+                        .is_some_and(|v| v.as_str() == Some("combobox"))
+            });
+        if combobox {
+            return Some(",\"combobox\"");
+        }
+    }
+    None
+}
+
 /// Whether the node binds `href`, `rel` or `target` to other than a literal, or
-/// has a literal slashless `http:`/`https:` `href` with no literal `target`
-/// (whose `target`/`rel` depend on the served page's protocol).
+/// has a literal `href` with no literal `target` whose external classification
+/// depends on the served page's protocol or non-root `host.web.base`.
 fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let mut has_target = false;
-    let mut scheme_dependent = false;
+    let mut dynamic_target = false;
     for b in node.bindings.iter().map(|b| plan.binding(b)) {
         if b.kind != BindingKind::Prop
             || ![PropId::Href, PropId::Rel, PropId::Target]
@@ -89,14 +120,15 @@ fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
             None => return true,
             Some(v) if b.id == PropId::Target as u16 => has_target = v.as_str().is_some(),
             Some(v) if b.id == PropId::Href as u16 => {
-                scheme_dependent = v
-                    .as_str()
-                    .is_some_and(exact_web::document::scheme_dependent_href);
+                dynamic_target = v.as_str().is_some_and(|href| {
+                    exact_web::document::scheme_dependent_href(href)
+                        || exact_web::document::base_dependent_href(href)
+                });
             }
             Some(_) => {}
         }
     }
-    scheme_dependent && !has_target
+    dynamic_target && !has_target
 }
 
 /// Whether the view has an iframe, whose guest origin, sources and app files
@@ -398,13 +430,17 @@ mod tests {
         for view in [
             "      link href=\"http:docs.example/help\"\n        text \"Go\"\n",
             "      link href=\"https:/docs.example/help\"\n        text \"Go\"\n",
+            "      link href=\"/\\\\docs.example/guide\"\n        text \"Go\"\n",
+            "      link href=\"\\\\\\\\example.invalid\\\\guide\"\n        text \"Go\"\n",
         ] {
             assert!(emitted(view).contains("from\"./links.js\";"), "{view}");
         }
         for view in [
             "      link href=\"https://example.invalid/\"\n        text \"Go\"\n",
+            "      link href=\"//example.invalid/guide\"\n        text \"Go\"\n",
             "      link href=\"https:#help\"\n        text \"Go\"\n",
             "      link href=\"http:docs.example/help\" target=\"_self\"\n        text \"Go\"\n",
+            "      link href=\"/\\\\docs.example/guide\" target=\"_self\"\n        text \"Go\"\n",
         ] {
             assert!(!emitted(view).contains("links.js"), "{view}");
         }

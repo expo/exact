@@ -39,17 +39,17 @@ object Native {
     @JvmStatic external fun startAsync(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean)
     /** Wait for [startAsync]'s host and run it on this thread from now on; whether it booted. */
     @JvmStatic external fun adopt(): Boolean
-    /** The device's settings and secondary pointer reading, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
+    /** The device's settings and secondary pointer capability bits, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
      * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
-     * changes. */
+     * changes. Returns whether the report committed without refusal (or was queued before boot). */
     @JvmStatic external fun configure(
         night: Boolean, fontScale: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Boolean,
-    )
-    /** Whether an enabled touchpad or external mouse is connected ([Device.reportsFinePointer], LLP 1069.000 D1): on
-     * the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
-    @JvmStatic external fun finePointer(present: Boolean): Boolean
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+    ): Boolean
+    /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
+     * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
+    @JvmStatic external fun finePointer(bits: Int): Boolean
     /** The device's colours ([Palette], LLP 1115.001 D4): Material 3's colour roles as the reader resolved them for
      * this device, light then dark in ARGB, followed by the float bits of the system contrast level. Before [start],
      * from any thread, so the host boots resolving every colour role by them, and again on the host's thread whenever
@@ -83,8 +83,9 @@ object Native {
     @JvmStatic external fun timerObservation(scrolling: Boolean, sampling: Boolean, applying: Boolean, idle: Boolean): Boolean
     @JvmStatic external fun timerHeld(): Int
     /** A display tick: Choreographer's frame time, when its callback began (`System.nanoTime`), the display's fastest
-     * period in nanoseconds, thermal code, and this tick's scheduled period ([HostFacts.turned]). */
-    @JvmStatic external fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long)
+     * period in nanoseconds, thermal code, this tick's scheduled period, and this frame's deadline in `System.nanoTime`
+     * (0 where none is known) ([HostFacts.turned]). */
+    @JvmStatic external fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long, deadline: Long)
     /** `perf frames` (LLP 1079.000 §6.2), all on exact2's thread and in `System.nanoTime`: a Choreographer turn at
      * [vsync], its frame's [deadline] and its vsyncs' [period] (0 where Choreographer gave none), when it ran from
      * [arrival] to [finished], and the publication it made (0: none), whose ingest finishes its work. */
@@ -279,6 +280,10 @@ object Native {
      * nanoseconds, or -1, so a stylus keeps one proximity identity across hover exit and touchdown. While a touch is
      * down ([touching]) a move hovers nothing; once the touch lets go, what rests there is hovered. */
     @JvmStatic external fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering surface [serial]'s window at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering bar [which] at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
     /** The [android.view.PointerIcon] type for the view to show under the mouse or pen, asked after each turn: the CSS
      * `cursor` there; [Hover.HIDE] for `cursor: none` (`TYPE_NULL`); -1 for the platform's own (`auto`, over a view
      * the page hosts, and once the pointer left); or [Hover.UNCHANGED] (0) while the view shows what it was last

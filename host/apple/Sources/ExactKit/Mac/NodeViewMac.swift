@@ -40,7 +40,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     weak var ghostParent: NodeView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    var inlineText: [InlineText] = [] { didSet { inlineAccessibility = nil } }
+    var inlineText: [InlineText] = [] { didSet { inlineAccessibility = nil; hasInlineHitSlop = inlineText.contains(where: \.hasHitSlop) } }
+    private(set) var hasInlineHitSlop = false
     /// Its runs' elements, kept until the runs change, and what else made
     /// them (`textAccessibilityChildren`).
     var inlineKeyViews: [UInt32: InlineKeyView] = [:]
@@ -358,6 +359,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// under the pointer.
     static var hitInert: [ObjectIdentifier: Bool]?
     static var hitDepth = 0
+    /// Runs `body` with the ancestor walk's answers kept, as a hit test keeps them, for a pass over
+    /// many nodes that changes nothing that decides whether one is inert.
+    static func askingInertOnce<T>(_ body: () -> T) -> T {
+        let outermost = hitInert == nil
+        if outermost { hitInert = [:] }
+        defer { if outermost { hitInert = nil } }
+        return body()
+    }
     /// `aria-hidden` on this node or an ancestor: off the accessibility tree.
     var accessibilityHiddenByProp: Bool {
         sequence(first: self as NSView, next: { self.presenter?.authoredSuperview(of: $0) ?? $0.superview }).contains { ($0 as? NodeView)?.props["accessibilityElementsHidden"] == "true" }
@@ -477,9 +486,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // Per-shape SVG cursors update dynamically on move and `cursorUpdate` (LLP 1055.000 D17).
         if hasSvgShapeCursor { return }
         if let cursor = boxCursor { addCursorRect(ownBox, cursor: cursor); return }
-        // An inline link has a pointing hand over its own fragments (LLP 1115 §3).
-        for run in inlineText where run.isLink && !run.hidden {
-            for rect in inlineRects(run) { addCursorRect(rect, cursor: .pointingHand) }
+        // An inline link has a pointing hand over its own fragments and slop (LLP 1115 §3).
+        for run in inlineText where run.isLink && isInlinePointerTarget(run) {
+            for rect in inlineHitRects(run) { addCursorRect(rect, cursor: .pointingHand) }
         }
     }
     package override func cursorUpdate(with event: NSEvent) {
@@ -612,7 +621,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// The view is gone: no load in flight may report for it.
     func forget() {
         presenter?.fieldSelections.retireComposition(self)
-        if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
+        if let editor = field?.currentEditor() as? NSTextView { editor.showEditorLines(of: nil) }
         springLoadingHighlight = .none
         if let sv = scroll { detachScroll(sv) }
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
@@ -1084,8 +1093,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             sv.contentView.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification, object: sv.contentView)
             observeLiveScroll(sv, replacing: scroll)
+            // The boxes the base container holds (a glass group keeps its own), taken before `scroll` names the scroller
+            let children = NodeView.structural(baseContainer.subviews)
             GlassGroups.moving(in: self) {
-                let children = structuralChildren
                 scroll = sv
                 addSubview(sv)
                 for child in children { sv.documentView?.addSubview(child) }
@@ -1095,18 +1105,20 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 syncAncestorsCover()
                 sv.frame = scrollFrame
             }
-            presenter?.scrollers.insert(id)
+            presenter?.scrollers.insert(id); presenter?.fixedOverlay.raise(in: self)
         }
         if ox != "scroll" && ox != "auto" && oy != "scroll" && oy != "auto", let sv = scroll {
             // Neither axis scrolls any more: the children come back out.
+            let children = NodeView.structural(baseContainer.subviews)
+            scroll = nil
+            let target = container
             GlassGroups.moving(in: self) {
-                for child in sv.documentView?.subviews ?? [] where child is NodeView { (overlay ?? materialContent ?? self).addSubview(child) }
+                for child in children { target.addSubview(child) }
                 sv.removeFromSuperview()
             }
             detachScroll(sv)
-            scroll = nil
             presenter?.covers.report("scroller-\(id)", [:])
-            presenter?.scrollers.remove(id)
+            presenter?.scrollers.remove(id); presenter?.fixedOverlay.raise(in: self)
         }
         scroll?.scrollsX = (ox == "scroll" || ox == "auto")
         scroll?.scrollsY = (oy == "scroll" || oy == "auto")
@@ -1466,17 +1478,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func accessibilityPerformPress() -> Bool {
         if isSurfaceControl { return control("down") && control("up") }
         guard !disabled, !inert, pressable else { return false }
-        DispatchQueue.main.async { [weak self] in if let self { self.presenter?.press(self.id) } }
+        let incarnation = incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak self] in if let self, self.incarnation == incarnation { self.presenter?.press(self.id) } }
         return true
     }
     package override func rightMouseDown(with event: NSEvent) {
         handleRightMouseDown(with: event) { super.rightMouseDown(with: $0) }
-    }
-    package override func scrollWheel(with event: NSEvent) {
-        // A canvas that wants input scrolls itself; the nodes' `wheel` is
-        // still heard (review b5-b 2).
-        if canvasInput?.wheel(event) == true { _ = wheel(event); return }
-        if presenter?.mouseDrags.transform.scroll(self, event: event) != true, !wheel(event) { super.scrollWheel(with: event) }
     }
     package override func magnify(with event: NSEvent) {
         // A canvas that wants input hears a pinch as a ctrl wheel, as the web does.

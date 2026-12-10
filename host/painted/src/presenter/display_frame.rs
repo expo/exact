@@ -59,6 +59,7 @@ pub(super) struct Witness {
 pub(super) struct WitnessMenu {
     pub select: ViewId,
     pub key: NodeKey,
+    pub serial: u32,
     pub rect: crate::paint::Rect4,
     pub row: f32,
     pub offset: f32,
@@ -847,6 +848,7 @@ impl<D: DataSource> Presenter<D> {
                 // A keyboard rose under the field being edited before this
                 // picture: these are the boxes that show where it left it.
                 self.reveal_owed();
+                self.drain_pending_scroll_reveals();
                 self.recheck_stale_parts();
                 if let Some(pixels) = pixels.filter(|_| self.host.content_region().is_some()) {
                     let before = self.host.content_region().unwrap().publication_painted();
@@ -875,6 +877,8 @@ impl<D: DataSource> Presenter<D> {
             && self.activation_failed.is_none()
         {
             self.activate_first_pixel();
+            // No hatch runs before first pixel (LLP 1075.003.000.001 §2.1).
+            self.connect_hatches();
         }
         true
     }
@@ -922,7 +926,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.land_cold_share();
         self.land_launch_share();
-        self.land_launch_documents();
+        if !self.pending_launch.defer_documents {
+            self.land_launch_documents();
+        }
         if (!self.reader_blesses || self.reader_drew_after_paint) && !self.blessed {
             self.blessed = true;
             if let Some(u) = self.updates.as_mut() {

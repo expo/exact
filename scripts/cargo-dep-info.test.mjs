@@ -1,9 +1,9 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { crateDir, fresh, unitDepInfo } from './cargo-dep-info.mjs';
+import { crateDir, fresh, freshCompiler, generatedBinding, refreshWorkspaceBindings, unitDepInfo } from './cargo-dep-info.mjs';
 
 function makeCase(fn) {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-dep-info-'));
@@ -162,3 +162,47 @@ test('crateDir and fresh find the nearest [package] Cargo.toml even under a path
     assert.equal(fresh(product, dep), true);
   });
 });
+
+test('a build is told its data crates\' generated Rust is fresh only once the refresh has run', () => makeCase(root => {
+  // A build script that saw EXACT_RUST_BINDINGS watches only the Rust it generated; told so without a refresh, Cargo
+  // would compile a crate against the shapes of an earlier Contract.
+  const target = resolve(root, 'target'), told = env => Object.hasOwn(env, 'EXACT_RUST_BINDINGS');
+  const env = (extra = {}) => { const { CARGO_BUILD_BUILD_DIR: _, ...rest } = process.env; return { ...rest, CARGO_TARGET_DIR: target, ...extra }; };
+  const refused = env({ EXACT_RUST_BINDINGS: '1' });
+  refreshWorkspaceBindings(root, 'x86_64-unknown-linux-gnu', 'host-dev', refused);
+  assert.equal(told(refused), false, 'Cargo found no workspace: an inherited value is cleared');
+  writeFileSync(resolve(root, 'Cargo.toml'), '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\npath = "lib.rs"\n');
+  writeFileSync(resolve(root, 'lib.rs'), '');
+  const unreadable = resolve(target, 'host-dev/build/probe/0123456789abcdef/run/stdout');
+  mkdirSync(unreadable, { recursive: true });
+  const failed = env({ EXACT_RUST_BINDINGS: '1' });
+  assert.throws(() => refreshWorkspaceBindings(root, 'x86_64-unknown-linux-gnu', 'host-dev', failed), { code: 'EISDIR' });
+  assert.equal(told(failed), false, 'a refresh that failed part-way leaves it unset');
+  rmSync(unreadable, { recursive: true });
+  const refreshed = env();
+  refreshWorkspaceBindings(root, 'x86_64-unknown-linux-gnu', 'host-dev', refreshed);
+  assert.equal(refreshed.EXACT_RUST_BINDINGS, '1');
+}));
+
+const compiler = resolve(import.meta.dir, '../target/debug', `contract${process.platform === 'win32' ? '.exe' : ''}`);
+test.skipIf(!freshCompiler(compiler))('what a build script would generate from the Contract now is read without writing its output', () => makeCase(root => {
+  const contract = resolve(root, 'app.contract'), unit = resolve(root, 'build/data/0123456789abcdef');
+  const output = resolve(unit, 'run/stdout'), shapes = resolve(unit, 'out/shapes.rs');
+  mkdirSync(dirname(output), { recursive: true }); mkdirSync(dirname(shapes), { recursive: true });
+  writeFileSync(contract, 'shape Greeting\n  text: string\n\ncomponent App\n  view\n    text "hi"\n');
+  writeFileSync(output, `cargo:metadata=exact-rust-shapes=${JSON.stringify({ source: contract, package: root })}\n`);
+  writeFileSync(shapes, 'what the build generated');
+  const before = statSync(shapes).mtimeMs;
+  assert.match(generatedBinding(output, shapes).text, /struct Greeting/);
+  writeFileSync(contract, 'component App\n  view\n    txet "hi"\n');
+  assert.match(generatedBinding(output, shapes).error, /txet/);
+  assert.deepEqual([readFileSync(shapes, 'utf8'), statSync(shapes).mtimeMs], ['what the build generated', before], 'the output is left as the build wrote it');
+  assert.equal(generatedBinding(output, resolve(unit, 'out/modules.rs')), null, 'a file the build script does not declare');
+}));
+
+test('a compiler that would first have to be built is said, not built', () => makeCase(root => {
+  const output = resolve(root, 'run/stdout'), shapes = resolve(root, 'out/shapes.rs');
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, `cargo:metadata=exact-rust-shapes=${JSON.stringify({ source: resolve(root, 'app.contract'), package: root })}\n`);
+  assert.deepEqual(generatedBinding(output, shapes, process.env, resolve(root, 'contract')), { stale: true });
+}));

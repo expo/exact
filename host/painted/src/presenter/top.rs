@@ -181,6 +181,8 @@ pub(super) struct Open {
     /// The kernel epoch its plan was read at, and the palette revision it measured with.
     epoch: u64,
     palette: u64,
+    /// Persistent `position-area` fallback choice across re-measures and moves (#2788).
+    placement: area::History,
     /// A status item's menu, in its host's window of its own, not the page's.
     detached: bool,
 }
@@ -244,6 +246,8 @@ pub(super) struct State {
     aside: Option<present::Aside>,
     /// Its Exit was chosen, and the host has not yet taken it.
     exited: bool,
+    /// Pending non-modal popover light-dismiss state captured on `pointerdown`.
+    pub(in crate::presenter) popover_down: Option<alert::PopoverDown>,
 }
 
 /// The open surface, for a driver and a test.
@@ -370,6 +374,7 @@ impl<D: DataSource> Presenter<D> {
         self.top.overlay.pressed = None;
         self.clear_painted_menu_pointer();
         self.top.aside = None;
+        self.top.popover_down = None;
         if self.top.open.take().is_some() {
             self.surface_changed();
         }
@@ -405,12 +410,12 @@ impl<D: DataSource> Presenter<D> {
             _ => SurfaceOpen::Popover,
         };
         let targets = RefCell::new(BTreeMap::new());
-        self.surface_plan_with(pop, mode == SurfaceOpen::Modal, &|key| {
+        self.surface_plan_with(pop, mode, &|key| {
             *targets.borrow_mut().entry(key).or_insert_with(|| {
                 let target = self.host.kernel().node_by_key(key);
                 let plan = target
                     .filter(|target| self.shell_presents(target.id, opens))
-                    .and_then(|target| self.surface_shape(target.id));
+                    .and_then(|target| self.surface_shape(target.id, opens));
                 matches!(plan, Some(Plan::Menu { .. }))
             })
         })
@@ -430,8 +435,8 @@ impl<D: DataSource> Presenter<D> {
     /// `pop`'s shape as a popover, whatever its `popover` state, for a
     /// reader of no row's [`shape::Opens::menu`]: no target is read, and
     /// each `menu` is false.
-    fn surface_shape(&self, pop: ViewId) -> Option<Plan> {
-        self.surface_plan_with(pop, false, &|_| false)
+    fn surface_shape(&self, pop: ViewId, mode: SurfaceOpen) -> Option<Plan> {
+        self.surface_plan_with(pop, mode, &|_| false)
     }
 
     /// [`Self::surface_plan`], asking `is_menu` whether a row's target is a
@@ -440,16 +445,26 @@ impl<D: DataSource> Presenter<D> {
     fn surface_plan_with(
         &self,
         pop: ViewId,
-        modal: bool,
+        mode: SurfaceOpen,
         is_menu: &dyn Fn(NodeKey) -> bool,
     ) -> Option<Plan> {
         if self.is_select(pop) {
             return self.select_plan(pop);
         }
+        let modal = mode == SurfaceOpen::Modal;
         let runner = self.host.runner();
         let pressed = |id: ViewId| runner.handlers_of(id).contains(&EventKind::Press);
         let kernel = self.host.kernel();
         let plan = shape::alert(kernel, pop, &pressed, modal).or_else(|| {
+            // An author-painted popover without a menu/listbox role opens as
+            // the author's card in the page even when its children are buttons
+            // (LLP 1035.001 D11, expo/exact#3179).
+            if mode != SurfaceOpen::Status
+                && self.painted_surface(Some(pop), false)
+                && !self.menu_role(Some(pop))
+            {
+                return None;
+            }
             if self.top.overlay.enabled {
                 let role = kernel.node(pop)?.props.str(PropId::AccessibilityRole);
                 let menu = role == Some("menu")
@@ -543,10 +558,21 @@ impl<D: DataSource> Presenter<D> {
         layout
     }
 
+    /// Context-click point for `open`, or its current computed `left`/`top` inset point.
+    fn surface_point(&self, open: &Open) -> Option<(f32, f32)> {
+        open.point
+            .or_else(|| self.popover_inset_point(Some(open.key), open.modal))
+    }
+
     /// Where the open menu hangs, in the window's points: the point a
-    /// context menu was asked at, else its invoker's box as last painted.
+    /// context menu was asked at (or its current inset point), else its invoker's box as last painted.
     fn surface_anchor(&mut self) -> Rect4 {
-        let Some((invoker, point)) = self.top.open.as_ref().map(|o| (o.invoker, o.point)) else {
+        let Some((invoker, point)) = self
+            .top
+            .open
+            .as_ref()
+            .map(|o| (o.invoker, self.surface_point(o)))
+        else {
             return (0.0, 0.0, 0.0, 0.0);
         };
         let [px, py, ..] = self.chrome().frame;
@@ -579,32 +605,6 @@ impl<D: DataSource> Presenter<D> {
     /// (`exact_kernel::invocation::element`).
     pub(super) fn element(&self, name: &str) -> Option<NodeKey> {
         exact_kernel::invocation::element(self.host.kernel(), name)
-    }
-
-    /// Close any previous non-manual surface and carry its original focus return target.
-    /// Open `popover="manual"` surfaces stay open (HTML popover rules; #2311).
-    pub(super) fn replace_surface(&mut self, invoker: Option<ViewId>, now: f64) -> Option<NodeKey> {
-        let key = |id| self.host.kernel().node(id).map(|n| n.key);
-        let restore = if let Some(open) = self.top.open.as_ref().filter(|_| !self.manual_surface())
-        {
-            match self.select_holder_to_replace(open.node) {
-                Some(holder) => holder.restore,
-                None => open.restore.and_then(key),
-            }
-        } else if let Some(open) = self.first_dismissible_alert() {
-            open.restore
-        } else {
-            self.focus.or(invoker).and_then(key)
-        };
-        let select_list = self.top.open.as_ref().is_some_and(|o| o.select_list);
-        if self.top.open.is_some() && !self.manual_surface() {
-            self.close_shape_surface(now, !select_list);
-        }
-        if self.menu.is_some() {
-            self.close_painted_menu();
-        }
-        self.alert_close_non_manual(now);
-        restore
     }
 
     /// Close the specific open surface `target` (shell surface or authored alert/popover).
@@ -785,7 +785,12 @@ impl<D: DataSource> Presenter<D> {
         let Some(row) = open.plan.rows().nth(index).filter(|r| r.enabled).cloned() else {
             return;
         };
-        let (invoker, point, menu, serial) = (open.invoker, open.point, open.key, open.serial);
+        let (invoker, point, menu, serial) = (
+            open.invoker,
+            self.surface_point(open),
+            open.key,
+            open.serial,
+        );
         let status = self.top.status.clone().filter(|_| open.detached);
         self.top.exited |= status.is_some() && row.node == EXIT;
         let key = self.host.kernel().node(row.node).map(|node| node.key);
@@ -1260,6 +1265,28 @@ impl<D: DataSource> Presenter<D> {
     fn place_surface(&mut self) {
         let (window, margins) = self.surface_window();
         let scale = self.brush.scale;
+        let area_menu = self.top.open.as_ref().and_then(|open| {
+            if open.kind != SurfaceKind::Menu
+                || open.detached
+                || open.select_list
+                || open.point.is_some()
+                || open.invoker.is_none()
+            {
+                return None;
+            }
+            let k = self.host.kernel();
+            let node = k.node_by_key(open.key)?;
+            let style = node.placed_style(exact_kernel::StyleMask::INHERITED);
+            (style.position_area != exact_kernel::PositionArea::None)
+                .then(|| (style, k.env_of(node.id), k.document_direction()))
+        });
+        let safe_y = if self.top.overlay.enabled {
+            (0.0, 0.0)
+        } else {
+            self.window()
+                .map(|w| (w.bars[0].max(w.cutout[0]), w.bars[2].max(w.cutout[2])))
+                .unwrap_or((0.0, 0.0))
+        };
         let Some(open) = self.top.open.as_mut() else {
             return;
         };
@@ -1274,12 +1301,26 @@ impl<D: DataSource> Presenter<D> {
             SurfaceKind::Alert => ((0.0, 0.0), 0),
             SurfaceKind::Menu if open.detached => ((0.0, 0.0), 0),
             SurfaceKind::Menu => {
-                let direction = if self.top.overlay.enabled {
-                    exact_kernel::Direction::Ltr
+                let at = if let Some((style, env, dir)) = area_menu {
+                    area::menu_origin(
+                        &style,
+                        &env,
+                        dir,
+                        open.anchor,
+                        open.layout.size,
+                        window,
+                        safe_y,
+                        &mut open.placement,
+                    )
                 } else {
-                    open.inputs.direction
+                    open.placement = area::History::default();
+                    let direction = if self.top.overlay.enabled {
+                        exact_kernel::Direction::Ltr
+                    } else {
+                        open.inputs.direction
+                    };
+                    look::place(open.anchor, open.layout.size, window, margins, direction)
                 };
-                let at = look::place(open.anchor, open.layout.size, window, margins, direction);
                 (at, look::origin(open.anchor, at, open.layout.size))
             }
         };

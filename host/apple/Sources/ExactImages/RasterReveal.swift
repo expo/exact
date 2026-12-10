@@ -39,12 +39,9 @@ final class RevealCoordinator {
     /// reveal/affected pass, held until their normal wake reconcile turn.
     var stagedReady: [UInt64: NativeRasterLease] = [:]
 
-    /// Unsubmitted-frame allowance state. Armed once on the first check that
-    /// can delay this frame's publication (before any scoped layout), shared
-    /// across takeovers in the same frame, and cleared once the frame submits.
+    /// When the allowance ends, while one stands. It is armed on the first check that can delay the frame's
+    /// publication, before any scoped layout, and shared by every reveal and takeover until it ends.
     private var allowanceEnd: Double?
-    private var allowanceFrameID: UInt64 = 0
-    private var resetScheduled = false
     var frameWaitedPictures = 0
     var frameOutputPixels: UInt64 = 0
 
@@ -104,46 +101,21 @@ final class RevealCoordinator {
         carriedSource = nil
     }
 
-    /// Arm the single 4 ms frame allowance (clamped to frame deadline) if not
-    /// already armed for this unsubmitted frame.
-    func armAllowance(now: Double, deadline: Double?) -> Double {
-        let frameID = RevealFrameClock.shared.frameID
-        if frameID != allowanceFrameID {
-            allowanceEnd = nil
-            allowanceFrameID = frameID
-            frameWaitedPictures = 0
-            frameOutputPixels = 0
-        }
-        if let existing = allowanceEnd {
-            return existing
-        }
-        let limit = min(now + Self.allowanceSeconds, deadline ?? .infinity)
-        allowanceEnd = limit
-        scheduleFrameReset(for: frameID)
-        return limit
+    /// Arms the allowance unless one stands, and returns when it ends: 4 ms from `now`. The host asks UIKit and AppKit
+    /// for no frame deadline and hears of no commit, so the main queue's turn stands for the frame: its next turn
+    /// ends the allowance and its counts of pictures and pixels (LLP 1145 D6, "The frame on Apple").
+    func armAllowance(now: Double) -> Double {
+        if let allowanceEnd { return allowanceEnd }
+        let end = now + Self.allowanceSeconds
+        allowanceEnd = end
+        DispatchQueue.main.async { [weak self] in self?.resetFrameAllowance() }
+        return end
     }
 
     func resetFrameAllowance() {
         allowanceEnd = nil
-        resetScheduled = false
         frameWaitedPictures = 0
         frameOutputPixels = 0
-    }
-
-    private func scheduleFrameReset(for frameID: UInt64) {
-        guard !resetScheduled else { return }
-        resetScheduled = true
-        // Resets once the current run-loop turn's implicit transaction commits
-        // (or on the next frame if CATransaction completion runs first).
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.resetScheduled = false
-            if self.allowanceFrameID == frameID {
-                self.allowanceEnd = nil
-                self.frameWaitedPictures = 0
-                self.frameOutputPixels = 0
-            }
-        }
     }
 
     func recordWait(ms: Double, waited: Int, landed: Int) {
@@ -173,10 +145,7 @@ final class RevealCoordinator {
     func reset() {
         clearBatchAffected()
         stagedReady.removeAll()
-        allowanceEnd = nil
-        resetScheduled = false
-        frameWaitedPictures = 0
-        frameOutputPixels = 0
+        resetFrameAllowance()
         clearCarriedReveal()
         misses.removeAll()
     }
@@ -441,7 +410,7 @@ extension RasterLoader {
                                settled: inout [(view: NodeView, generation: Int?, failure: String?)],
                                tookFor: inout Presenter?) {
         let now = CACurrentMediaTime()
-        let deadline = reveal.armAllowance(now: now, deadline: RevealFrameClock.shared.currentDeadline)
+        let deadline = reveal.armAllowance(now: now)
         if now >= deadline {
             for view in initialSyncViews where view.raster == nil {
                 reveal.recordMiss(view: view.id, reason: "allowance spent", session: session)
@@ -515,30 +484,52 @@ extension RasterLoader {
             let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: orderNow)
             guard order.onScreen else { continue }
 
+            if pictures.isPackage(sourceName) {
+                reveal.recordMiss(view: view.id, reason: "package picture", session: session); continue
+            }
+
+            let dependsOnNatural = Self.dependsOnNaturalSize(view)
             // Promote from ordinary `deferred` admission using the reveal header reserve.
+            // A picture sized by its unread header is not waited for and must not take
+            // one of the 16 reveal header places (LLP 1145 D6), though a new view of an
+            // already-read source reuses that source without taking a header place.
             if let def = deferred[view.id], def.generation == view.loadGeneration, let resolver = def.resolver {
                 if !pictures.isPackage(def.source) {
-                    var snap = Self.snapshot(view, generation: def.generation, order: order)
-                    snap.reveal = true
-                    let want = RasterWant(snap)
-                    if case .source(let src, let registered) = backend.acquire(def.source, resolver: resolver, order: order, want: want, reveal: true) {
-                        deferred.removeValue(forKey: view.id)
-                        backend.setHasDeferred(!deferred.isEmpty)
-                        var interest = Interest(view: view, generation: def.generation, source: src, order: order,
-                                                announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
-                        if registered { interest.want = want; liveWants.insert(view.id) }
-                        interests[view.id] = interest
-                        timings.admitted(view.id)
+                    let hasReady = backend.hasReadyMetadata(def.source, resolver: resolver)
+                    if dependsOnNatural && !hasReady {
+                        if case .source(let src, _) = backend.acquire(def.source, resolver: resolver, order: order, want: nil, reveal: false) {
+                            deferred.removeValue(forKey: view.id)
+                            backend.setHasDeferred(!deferred.isEmpty)
+                            interests[view.id] = Interest(view: view, generation: def.generation, source: src, order: order,
+                                                          announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
+                            timings.admitted(view.id)
+                        } else {
+                            let reason = RasterInput.remote(def.source) != nil ? "download in flight" : "depends on natural size"
+                            reveal.recordMiss(view: view.id, reason: reason, session: session)
+                            continue
+                        }
+                    } else if hasReady || reveal.frameWaitedPictures < RevealCoordinator.maxPictures {
+                        var snap = Self.snapshot(view, generation: def.generation, order: order)
+                        snap.reveal = true
+                        let want = RasterWant(snap)
+                        if case .source(let src, let registered) = backend.acquire(def.source, resolver: resolver, order: order, want: want, reveal: true) {
+                            deferred.removeValue(forKey: view.id)
+                            backend.setHasDeferred(!deferred.isEmpty)
+                            var interest = Interest(view: view, generation: def.generation, source: src, order: order,
+                                                    announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
+                            if registered { interest.want = want; liveWants.insert(view.id) }
+                            interests[view.id] = interest
+                            timings.admitted(view.id)
+                        }
                     }
                 }
             }
 
-            if pictures.isPackage(sourceName) {
-                reveal.recordMiss(view: view.id, reason: "package picture", session: session); continue
-            }
             guard var item = interests[view.id], item.generation == view.loadGeneration, !item.delivered else {
                 if deferred[view.id] != nil {
-                    reveal.recordMiss(view: view.id, reason: "reveal header reserve full", session: session)
+                    let reason = reveal.frameWaitedPictures >= RevealCoordinator.maxPictures
+                        ? "over 16 pictures" : "reveal header reserve full"
+                    reveal.recordMiss(view: view.id, reason: reason, session: session)
                 }
                 continue
             }
@@ -557,7 +548,7 @@ extension RasterLoader {
             if let headerFailure {
                 reveal.recordMiss(view: view.id, reason: headerFailure, session: session); continue
             }
-            if metadata == nil && Self.dependsOnNaturalSize(view) {
+            if metadata == nil && dependsOnNatural {
                 reveal.recordMiss(view: view.id, reason: "depends on natural size", session: session); continue
             }
             if let metadata {

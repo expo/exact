@@ -305,6 +305,26 @@ impl<'a> IntoIterator for &'a mut ResourceTable {
     }
 }
 
+impl ResourceState {
+    pub(super) fn same_as(&self, other: &Self) -> bool {
+        self.inspection_generation == other.inspection_generation
+            && self.store_revision == other.store_revision
+            && self.placeholder == other.placeholder
+            && self.kept_seed == other.kept_seed
+            && self.from_page == other.from_page
+            && self.origin == other.origin
+            && self.asleep == other.asleep
+            && self.slept == other.slept
+            && self.value.ptr_eq(&other.value)
+            && crate::compare::unchanged_arguments(&self.args, &other.args)
+            && match (&self.answered_for, &other.answered_for) {
+                (None, None) => true,
+                (Some(a), Some(b)) => crate::compare::unchanged_arguments(a, b),
+                _ => false,
+            }
+    }
+}
+
 impl ResourceRow {
     /// Secret names whose changes ask this row again (LLP 1146 / 1069.005).
     /// A plan-marked or page-checkpoint reader whose names this run has not
@@ -423,17 +443,57 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Run one call into the data source with the store's clock and `call` set,
-    /// clearing `call` after it.
+    /// restoring the prior `call` on normal return or unwind.
     pub(super) fn with_source_store<T>(
         &mut self,
         call: Option<u64>,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        struct Reset<'a, D: DataSource>(&'a mut Runner<D>, Option<u64>);
+        impl<D: DataSource> Drop for Reset<'_, D> {
+            fn drop(&mut self) {
+                self.0.store.set_call(self.1);
+            }
+        }
         debug_assert_eq!(self.store.call(), None);
         self.sync_store_clock();
+        let prior = self.store.call();
         self.store.set_call(call);
-        let out = run(self);
-        self.store.set_call(None);
+        let guard = Reset(self, prior);
+        run(guard.0)
+    }
+
+    /// [`Runner::with_source_store`] for a call that answers or parses for
+    /// `source`. While measuring (a development build), a call that held
+    /// this thread, which the UI waits on, past a TypeScript turn's default
+    /// budget is held for [`Runner::take_data_logs`] to journal as exact-js
+    /// journals such a turn (`turn.rs`), so a Rust source's slow `answer` or
+    /// `parse` is named as a TypeScript one's is. wasm32 has no
+    /// `Instant::now`; a production build times nothing.
+    pub(super) fn source_turn<T>(
+        &mut self,
+        call: Option<u64>,
+        source: &str,
+        run: impl FnOnce(&mut Self) -> Result<T, DataError>,
+    ) -> Result<T, DataError> {
+        if self.ids.work.sites.is_empty() || cfg!(target_arch = "wasm32") {
+            return self.with_source_store(call, run);
+        }
+        // Time the page spent in the background is no UI's wait. `Native`
+        // can move it there from any thread, so both ends are read as they
+        // pass.
+        let slot = self.native_slot();
+        let started = std::time::Instant::now();
+        let background = slot.background_time_at(started);
+        let out = self.with_source_store(call, run);
+        let ended = std::time::Instant::now();
+        let background = slot.background_time_at(ended).saturating_sub(background);
+        let held = (ended.saturating_duration_since(started)).saturating_sub(background);
+        let held_ms = held.as_secs_f64() * 1e3;
+        // A TypeScript turn refused as an overrun has its own alert.
+        if held_ms > lines::HELD_MS && !matches!(out, Err(DataError::Overrun(_))) {
+            self.ids.work.held.push((source.to_owned(), held_ms));
+        }
         out
     }
 
@@ -453,7 +513,7 @@ impl<D: DataSource> Runner<D> {
         };
         let writes_before = self.store.writes().len();
         self.store.take_continued();
-        let answer = self.with_source_store(Some(call), |r| {
+        let answer = self.source_turn(Some(call), source, |r| {
             r.store.set_resource_site(site);
             let out = r
                 .data
@@ -776,9 +836,26 @@ impl<D: DataSource> Runner<D> {
         self.resources[i].failed_why = Some(failure);
     }
 
+    pub(super) fn clear_resource_readers(&mut self, i: usize) {
+        let r = &self.resources[i];
+        if r.store_reader
+            || r.fact_reader
+            || r.ask_fact_reader
+            || r.reads_known
+            || !matches!(r.secret_reads, crate::StoreReadSet::None)
+        {
+            let r = &mut self.resources[i];
+            r.store_reader = false;
+            r.fact_reader = false;
+            r.ask_fact_reader = false;
+            r.secret_reads = crate::StoreReadSet::None;
+            r.reads_known = false;
+        }
+    }
+
     pub(super) fn finish_settled_fault(&mut self, i: usize, clear: bool) {
         self.source_fault_ask = None;
-        if clear {
+        if clear && self.resources[i].source_fault_value {
             self.resources[i].source_fault_value = false;
         }
     }

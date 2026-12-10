@@ -22,10 +22,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var clipboardListening = false
     var paintLifted = false
     var paintGhost = false
-    /// The opacity saved while a reveal holds the box off screen (`holdOffstage`).
-    var offstageAlpha: CGFloat?
-    var stage = Stage.committed
-    var needsTeardownForget = false
     /// The box is `draw(_:)`'s to paint: Core Animation cannot say it (`applyBoxLayer`).
     var boxDrawn = false
     /// The key is set and paints the whole paragraph (not a band of it).
@@ -81,9 +77,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     weak var paintParent: PaintView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true }; if hasInlineContextPopover || hasInlineLink { presenter?.inlineMenuTexts.insert(id) } else { presenter?.inlineMenuTexts.remove(id) } } }
-    /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).
-    private(set) var hasInlineContextPopover = false, hasInlineLink = false
+    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true }; hasInlineHitSlop = inlineText.contains(where: \.hasHitSlop); if hasInlineContextPopover || hasInlineLink { presenter?.inlineMenuTexts.insert(id) } else { presenter?.inlineMenuTexts.remove(id) } } }
+    /// A run names a context popover, is a link with the host's own menu (`hasLinkMenu`), or carries `-exact-hit-slop`.
+    private(set) var hasInlineContextPopover = false, hasInlineLink = false, hasInlineHitSlop = false
     /// The rarely set fields (`NodeExtrasIOS.swift`); nil until one is set.
     var extras: NodeExtras?
     /// A box's gradient and shadows (`NodePaintExtras`); nil until one is set.
@@ -177,6 +173,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var hiddenByHost: Bool {
         get { hostHidden }
         set { hostHidden = newValue; isHidden = newValue }
+    }
+    /// Whether author styles or disclosure state hide this view, apart from native projection hiding (`hostHidden`).
+    var hiddenByAuthor: Bool {
+        style["display"]?.string == "none" || props["fixedHidden"] == "true" || disclosureHidden
     }
     package override var isHidden: Bool {
         get { super.isHidden }
@@ -347,7 +347,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     package var scroll: ScrollView? {
         didSet {
-            if scrollView == nil || held { presenter?.scrollers.remove(id) }
+            if scrollView == nil { presenter?.scrollers.remove(id) }
             else { presenter?.scrollers.insert(id) }
         }
     }
@@ -370,7 +370,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// The assigned flag before placeholder suppression, for save and restore.
     package var storedAccessibilityElementsHidden: Bool { super.accessibilityElementsHidden }
     package override var accessibilityElementsHidden: Bool {
-        get { super.accessibilityElementsHidden || held || isEmptyPanelPlaceholder || presenter?.navigation.searchCovers(self) == true }
+        get { super.accessibilityElementsHidden || isEmptyPanelPlaceholder || presenter?.navigation.searchCovers(self) == true }
         set { if newValue { a11yDirty |= A11yDirty.hidden }; super.accessibilityElementsHidden = newValue }
     }
     /// Marked before `becomeFirstResponder` runs: its `focus` handler can
@@ -442,7 +442,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// not `accessibilityElementsHidden`, which would hide them too.
     package override var isAccessibilityElement: Bool {
         get {
-            guard !held, !hasSvgInteractiveAccessibility else { return false }
+            guard !hasSvgInteractiveAccessibility else { return false }
             guard kind == "native" else { return accessibilityExposed && (super.isAccessibilityElement || isReorderAccessibilityButton || isTableCellElement) }
             // A native module's box (LLP 1024): the module's own elements
             // when its view has some; else the box, named by the Contract.
@@ -492,10 +492,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package static var onFirstResponderRebaseQuery: ((NodeView) -> Void)?
     package override var canBecomeFirstResponder: Bool {
         NodeView.onFirstResponderRebaseQuery?(self)
-        return !held && !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
+        return !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
     }
     package override func becomeFirstResponder() -> Bool {
-        guard !held, !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
+        guard !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
         let ok = super.becomeFirstResponder()
         if ok { presenter?.collections.pinsChanged(); if !isFormEditor { inputCanvas?.canvasInput?.focused() } }
         if ok, presenter?.menus.focus.quiet != true { presenter?.focus(id) } // a menu's set-aside focus returns quietly (MenuFocusIOS)
@@ -531,18 +531,19 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     @objc func focusNextNode() { presenter?.moveFocus(backward: false) }
     @objc func focusPreviousNode() { presenter?.moveFocus(backward: true) }
-    /// The keyboard moved the focus here (Tab, an arrow in a radio group), or a focus it
-    /// moved comes back (`MenuFocus`, `CarriedFocus`): its ring, unless a `focus` handler
-    /// has already sent the focus on (`Presenter.focusElement`).
-    func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
+    /// The keyboard moved the focus here (Tab, an arrow in a radio group, or an action's
+    /// `focus()` while a hardware keyboard drives), or a focus it moved comes back (`MenuFocus`,
+    /// `CarriedFocus`, `GlassGroups.moving`, a closed dialog sheet): its ring, unless a `focus`
+    /// handler has already sent the focus on (`Presenter.focusElement`).
+    package func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
     /// The ring a keyboard-focused control shows, as the web's `:focus-visible`
-    /// and AppKit's focus ring do: drawn when Tab moved the focus here, never
+    /// and AppKit's focus ring do: drawn when the keyboard drives focus, never
     /// for a touch; feeds `:focus-visible` looks and `updateFocusRing()` (`NativeFieldsIOS.swift`).
     func showFocusRing(_ shown: Bool) {
-        focusVisible = shown
-        lookState(focus: shown)
-        updateFocusRing()
+        if focusVisible != shown { focusVisible = shown } else { updateFocusRing() }
     }
+    override var hasKeyboardFocusRing: Bool { focusVisible }
+    override func restoreKeyboardFocusRing() { keyboardFocused() }
     package override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         #if os(tvOS)
         if remoteSelect(presses, down: true) { return }
@@ -593,7 +594,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var hadFormActionRefs = false
     var actionSummary: UIAccessibilityElement?
     package override var accessibilityElements: [Any]? {
-        get { held ? [] : svgAccessibilityChildren() ?? textAccessibilityChildren() ?? childrenWithActions(tableElementsInDrawnOrder ?? super.accessibilityElements ?? presenter?.navigation.lifted?.accessibilityElements(of: self) ?? NodeView.emptyBoxAccessibility(of: self)) }
+        get { svgAccessibilityChildren() ?? textAccessibilityChildren() ?? childrenWithActions(tableElementsInDrawnOrder ?? super.accessibilityElements ?? presenter?.navigation.lifted?.accessibilityElements(of: self) ?? NodeView.emptyBoxAccessibility(of: self)) }
         set { super.accessibilityElements = newValue }
     }
     /// A text field's Enter as a key (its characters are its `input`, the
@@ -765,7 +766,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func willMove(toWindow newWindow: UIWindow?) {
-        if isParagraph, !held { presenter?.movingText.insert(id) }
+        if isParagraph { presenter?.movingText.insert(id) }
         super.willMove(toWindow: newWindow)
     }
 
@@ -865,7 +866,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         } else { queueScrollEvent() }
     }
     func sendScrollEvent() {
-        guard !held, handlers.contains("scroll"), let sv = scrollView,
+        guard handlers.contains("scroll"), let sv = scrollView,
               presenter?.views[id] === self, hasLayoutBox else { return }
         let base = liveScrollMetrics(sv)
         // A zoomable scroller adds its zoom (LLP 1057.001.000 D2).
@@ -916,7 +917,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if held { return nil }
         // A true leaf cannot hit beyond its bounds; flat children and unclipped SVG scenes can overflow.
         if !bounds.contains(point), heldSubviews.isEmpty,
            presenter?.flats.holdsLeaves(id) != true, layoutHits == nil, !hitBounds.contains(point),
@@ -952,8 +952,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             if outsideX && (style["overflow_x"]?.string ?? "visible") != "visible" { return nil }
             if outsideY && (style["overflow_y"]?.string ?? "visible") != "visible" { return nil }
             let svgHits = kind == "svg" && presenter?.svg?.hits(id, at: point) == true
-            let passesThrough = (style["pointer_events"]?.string == "none" && !svgHits)
-                || (cssVisibilityHidden && !inlineRunShows(at: point) && !svgHits)
+            let inlineHits = inlineRunShows(at: point)
+            let passesThrough = (style["pointer_events"]?.string == "none" && !svgHits && !inlineHits)
+                || (cssVisibilityHidden && !inlineHits && !svgHits)
             if reachesChildren(at: point), let hit = NodeView.hitChildren(in: self, at: point, with: event, visit: { child in
                 if child === (self.glassSlot ?? self.materialView), Materials.glass(self.materialKind) || self.blurHostsChildren, let contentView = self.materialView?.contentView {
                     // The effect's UIKit bounds check must not hide authored
@@ -1202,7 +1203,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
         if focusRing != nil || focusVisible || pressPaint.focusShown || holds("focus-visible"),
-           old["appearance"] != s["appearance"] || old["outline_style"] != s["outline_style"] || old["outline_width"] != s["outline_width"] || old["outline_color"] != s["outline_color"] || old["outline_offset"] != s["outline_offset"] || old["text_color"] != s["text_color"] {
+           old["appearance"] != s["appearance"] || old["outline_style"] != s["outline_style"] || old["outline_width"] != s["outline_width"] || old["outline_color"] != s["outline_color"] || old["outline_offset"] != s["outline_offset"] || old["text_color"] != s["text_color"]
+           || old["accent_color"] != s["accent_color"] || old["tint_adjustment"] != s["tint_adjustment"]
+           || BorderPaint.cornersChanged(from: old, to: s) {
             updateFocusRing() // LLP 1104 D6, LLP 1121 D8
         }
         if s["transform_origin"] != origin || s["transform_box"] != old["transform_box"] || s["transform"] != old["transform"] { applyTransform() }
@@ -1240,13 +1243,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // Placed by its box and its reach as one value (`scrollFrame`; LLP 1123, the insets model's "Frames"), never by
             // its box alone
             sv.autoresizingMask = []
+            // The boxes the base container holds (a glass group keeps its own), taken before `scroll` names the scroller
+            let children = NodeView.structural(baseContainer.subviews)
             GlassGroups.moving(in: self) {
-                // In the window first, as `syncClipBox` says.
-                let children = subviews.filter { $0 is NodeView }
-                addSubview(sv); ScrollportBars.raise(in: self)
+                // In the window first, as `syncClipBox` says, and before it is the node's scroll view, which
+                // `didMoveToWindow` writes for
+                addSubview(sv); scroll = sv; ScrollportBars.raise(in: self); presenter?.fixedOverlay.raise(in: self)
                 for child in children { sv.content?.addSubview(child) }
             }
-            scroll = sv
             applyScrollEdge(sv) // a scroll view made when first needed (`needScroll`) has no restyle to give it its edge effects
             forgetReach()
             // It reaches and is inset by the terms the node kept, as the old backend was, before the kernel sends new ones:
@@ -1267,12 +1271,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             KeyboardDrag.bind(sv, to: nil) // no longer the node's scroller
             ScrollInsetsIOS.release(sv) // the writer lets it go with the node (LLP 1123 D14)
             // Neither axis scrolls any more: the children come back out.
+            let children = NodeView.structural(baseContainer.subviews)
+            scroll = nil; sv.snap = ScrollSnap.State()
+            let target = container
             GlassGroups.moving(in: self) {
-                for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
-                scroll = nil; sv.snap = ScrollSnap.State()
+                for child in children { target.addSubview(child) }
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
             }
+            presenter?.fixedOverlay.raise(in: self)
             forgetReach()
             if extras?.nativeScrollView == nil { presenter?.scrollBackendChanged(self, registeredEdge: ownedEdge) }
         }

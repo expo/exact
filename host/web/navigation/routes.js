@@ -14,7 +14,7 @@ import { knowsPopoverOpen } from "./facts.js";
 import { placeOf } from "./history-replace.js";
 import { linkDestination } from "./urls.js";
 import { contains, descendantsWithId, treeWatch, withId } from "./watch.js";
-import { pop, queue, settled, commit, delivery, entryShown, entryBeneath, entryFor, settling as isSettling, returning as isReturning, carries, applied, popstate, reset as resetHistory, travel, ran as delivered } from "./history.js";
+import { pop, queue, settled, commit, delivery, entryShown, entryBeneath, entryFor, settling as isSettling, returning as isReturning, carries, applied, popstate, reset as resetHistory, travel, ran as delivered, syncTarget, isSyncingTarget } from "./history.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // @ref LLP 1047.002 D2.1 — the behaviours that act only on what a plan makes: a tablist's panels and the sidebar, a
@@ -62,7 +62,7 @@ function captureLink(event) {
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
       link.hasAttribute('download') || link.target && link.target !== '_self') return;
   const url = linkDestination(link, navigation.entry?.url);
-  if (url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
+  if (!url || url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
   // `url` names the link as clicked; `at` is the router's spelling of it, which a stored visit keeps.
   const press = pressedLink = { event, from: last?.top, url: url.pathname + url.search + url.hash, at: canonicalOf(url.pathname + url.search) };
   setTimeout(() => { if (pressedLink === press) pressedLink = null; }, 0);
@@ -97,8 +97,8 @@ function beneathOf(nav) {
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
-const visitOf = (el) => {
-  const v = el?.getAttribute("data-exact-visit");
+export const visitOf = (el) => {
+  const v = el?.getAttribute?.("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
@@ -412,8 +412,8 @@ function unselectedWithin(nav, keepList) {
   const hit = selectIn(stacks, selectorOf(nav));
   if (!hit) return [];
   const { at, routes, index, route: top } = hit;
-  const inspecting = keepList && top?.getAttribute("data-exact-split") === "inspector";
-  const keepLeading = keepList && (!sheet(top) || inspecting);
+  const inspecting = SPLITS && keepList && top?.getAttribute("data-exact-split") === "inspector";
+  const keepLeading = SPLITS && keepList && (!sheet(top) || inspecting);
   const leading = (r) => { const c = r.getAttribute("data-exact-split"); return c === "list" || c === "middle"; };
   const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < index && r.getAttribute("data-exact-split") === "detail") : top;
   return [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== detail && !(keepLeading && leading(r)))];
@@ -945,14 +945,22 @@ function appBack(route, record) {
   }
   const at = hit.routes.indexOf(route);
   const leadingBack = SPLITS && at > 0 && at < hit.index && route.getAttribute("data-exact-split") === "list";
-  if (route !== hit.route && !leadingBack) {
+  // The detail's top beside the inspector's column, whose selected route a pop of that top takes too (the inspector,
+  // LLP 1127 §7): a history selection past both, to the route beneath it, unless the selected route's Back control refuses
+  const underInspector = SPLITS && at > 0 && at === hit.index - 1 && hit.route.getAttribute("data-exact-split") === "inspector";
+  if (route !== hit.route && !leadingBack && !underInspector) {
     return;
   }
-  if (leadingBack) {
+  if (leadingBack || underInspector) {
     const below = hit.routes[at - 1];
     record ??= deliveryForRoute(below);
-    if (backControl(nav, route)) {
+    const control = backControl(nav, leadingBack ? route : hit.route);
+    if (leadingBack && control) {
       return pressBack(nav, record, route);
+    }
+    const refused = underInspector && control ? refusal(control) : undefined;
+    if (refused) {
+      return refused;
     }
     const belowId = visitOf(below), belowUrl = belowId == null ? undefined : visits.get(String(belowId));
     const location = (record?.url || belowUrl)?.split("#")[0];
@@ -992,7 +1000,7 @@ export const closedNone = (route) => sheet(route) && route.getAttribute("closedb
  * inert, and an inspector's only while it holds the focus. A route pushed inside a sheet is its Back too, which goes
  * to the route before it in the sheet, as Android's Back does there. */
 export function shownSheet() {
-  if (NAV_ROOTS) for (const nav of navigationRoots(root).reverse()) {
+  if (NAV_ROOTS && SHEETS) for (const nav of navigationRoots(root).reverse()) {
     const hit = selectIn(stacksOf(nav), selectorOf(nav));
     const route = hit?.route, inSheet = !!hit && sheetAt(hit.routes, hit.index) >= 0;
     if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !contains(route, document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
@@ -1020,17 +1028,22 @@ export function pressBack(nav, record, route = selectedRoute(nav)) {
   if (!control) {
     return `route ${route.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control`;
   }
-  if (control.matches(":disabled") || inertAncestor(control)) {
+  const refused = refusal(control);
+  if (refused) {
     if (sheet(route)) {
       route.dispatchEvent(new Event("cancel"));
     }
-    return `its id="${control.id}" control is disabled or inert`;
+    return refused;
   }
   pressing = record;
   try { control.click(); } finally { pressing = null; }
 }
+/** Why a Back control presses nothing, as `pressBack` reads it: it is disabled or inert. */
+const refusal = (control) => control.matches(":disabled") || inertAncestor(control) ? `its id="${control.id}" control is disabled or inert` : undefined;
 export const navigation = {
   get entry() { return entryShown(); },
+  syncTarget() { syncTarget(); },
+  get syncingTarget() { return isSyncingTarget(); },
   samePage(url) { return canonicalOf(url) === navigation.entry?.url.split("#")[0]; },
   /** The router's form of a path and query, which an entry's `url` is in. */
   canonical: (location) => canonicalOf(location),
@@ -1297,22 +1310,26 @@ export const navigation = {
           const off = !active && !(popover && covered);
           setRouteInactive(route, !active);
           setInert(route, off || arrivingRoutes.has(route) || !!route.authoredInert);
-          const column = !split ? null : index === found.leadingStart ? "list" : found.columns === 3 && index === 1 ? "middle" : index === inspector ? "inspector" : index < found.leadingStart || sheet(route) || shownIn[index] >= 0 ? null : "detail";
-          if (route.getAttribute("data-exact-split") !== column) {
-            column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");
+          if (SPLITS) {
+            const column = !split ? null : index === found.leadingStart ? "list" : found.columns === 3 && index === 1 ? "middle" : index === inspector ? "inspector" : index < found.leadingStart || sheet(route) || shownIn[index] >= 0 ? null : "detail";
+            if (route.getAttribute("data-exact-split") !== column) {
+              column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");
+            }
+            route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
+            route.style.setProperty("--exact-split", column ? `${split}px` : "");
+            route.style.setProperty("--exact-split-middle", column === "middle" ? `${found.middle}px` : "");
+            route.style.setProperty("--exact-split-detail", column === "middle" ? `${found.middle}px` : column ? `${found.detail}px` : "");
+            placeEdge(route, column === "list" || column === "middle" ? split : column === "detail" ? found.detail : null, routes[0]);
+            route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           }
-          route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
-          route.style.setProperty("--exact-split", column ? `${split}px` : "");
-          route.style.setProperty("--exact-split-middle", column === "middle" ? `${found.middle}px` : "");
-          route.style.setProperty("--exact-split-detail", column === "middle" ? `${found.middle}px` : column ? `${found.detail}px` : "");
-          SPLITS && placeEdge(route, column === "list" || column === "middle" ? split : column === "detail" ? found.detail : null, routes[0]);
-          route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           SHEETS && syncDialogFrame(route);
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
-          const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
-          const outerBar = outer ? headerOf(outer) : null;
-          route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
+          if (BARS) {
+            const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
+            const outerBar = outer ? headerOf(outer) : null;
+            route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
+          }
           clearBar(route);
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list

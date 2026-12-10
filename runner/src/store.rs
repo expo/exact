@@ -261,6 +261,51 @@ impl From<StoreError> for DataError {
     }
 }
 
+/// Pre-parsed store grants shared across turns of a worker or mixed child
+/// source so `grants` text is parsed once at construction instead of per turn.
+#[derive(Clone, Debug)]
+pub struct ParsedGrants {
+    granted: Vec<String>,
+    presence: Vec<(String, exact_grants::Presence)>,
+    unparsed: Option<String>,
+    scope_reader: ScopeReader,
+}
+
+impl ParsedGrants {
+    /// Parse `grants` once with the linked grant parser.
+    pub fn parse(grants: &str) -> Self {
+        Self::parse_linked(grants, Some(&crate::grants::LINKED))
+    }
+
+    /// Parse `grants` once with an explicit grant parser link.
+    pub fn parse_linked(grants: &str, link: crate::grants::GrantsLink) -> Self {
+        let (granted, presence, unparsed): (Vec<String>, Vec<_>, _) =
+            match crate::grants::parse_with(grants, link) {
+                Ok(set) => (
+                    set.secrets().map(str::to_string).collect(),
+                    set.presence().map(|(n, p)| (n.to_string(), p)).collect(),
+                    None,
+                ),
+                Err(errors) => (
+                    Vec::new(),
+                    Vec::new(),
+                    Some(crate::grants::refusal(&errors)),
+                ),
+            };
+        Self {
+            granted,
+            presence,
+            unparsed,
+            scope_reader: ScopeReader::Strict(link),
+        }
+    }
+
+    /// Secret names admitted by the parsed grant set.
+    pub fn granted(&self) -> &[String] {
+        &self.granted
+    }
+}
+
 pub(crate) struct StoreCheckpoint {
     pub(crate) revision: u64,
     /// How many writes stood at the checkpoint: the ones after it are new.
@@ -309,6 +354,20 @@ impl Store {
         link: crate::grants::GrantsLink,
     ) -> Store {
         Store::from_snapshot(grants, snapshot.into_iter().collect(), link)
+    }
+
+    /// [`Store::new`] reusing grants already parsed by [`ParsedGrants::parse`].
+    pub fn new_parsed(
+        grants: &ParsedGrants,
+        snapshot: impl IntoIterator<Item = (String, Vec<u8>)>,
+    ) -> Store {
+        Self::from_names(
+            grants.granted.clone(),
+            grants.presence.clone(),
+            grants.unparsed.clone(),
+            grants.scope_reader,
+            snapshot.into_iter().collect(),
+        )
     }
 
     fn from_snapshot(
@@ -1145,9 +1204,10 @@ impl Store {
     }
 
     /// The host's id for the targeted call being made: the same number at its
-    /// `answer_for` and at each `parse_for` and `parse_fetch_for` of its
-    /// replies; `None` in an untargeted `answer` and in `dispatch` (a source
-    /// records it with the token). A source parks a call's state under it.
+    /// `answer_for`, its continuation `dispatch`, and each `parse_for` and
+    /// `parse_fetch_for` of its replies; `None` in an untargeted `answer`,
+    /// background work, or kept-reply delivery. A source parks a call's state
+    /// under it.
     pub fn call(&self) -> Option<u64> {
         self.call.get()
     }

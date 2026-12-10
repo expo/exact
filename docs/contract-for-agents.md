@@ -3811,11 +3811,12 @@ minimum or maximum widths still size the control's layout box.
 What lies over the page beneath a modal `dialog` is the platform's dim:
 UIKit's beneath a sheet or the top layer, the web's and the painted hosts'
 scrim. To colour it, write CSS's `::backdrop` as a block under the `dialog`
-(its value may compute) or in a `style`; it admits `background-color` alone,
-with its own alpha, so `transparent` lays nothing over the page and a
-full-window panel that paints its own dim is not dimmed twice. The dim fades
-in as the dialog opens and out as it leaves (LLP 1035.001 D11; `contract
-vocab ::backdrop`):
+(its value may compute) or in a `style`; its `background-color` has its own
+alpha, so `transparent` lays nothing over the page and a full-window panel
+that paints its own dim is not dimmed twice. Its `backdrop-filter` filters
+the whole window beneath that colour. Both come and go with the dialog, fading
+where the platform fades its dim (LLP 1035.001 D11; `contract vocab
+::backdrop`):
 
 ```contract
 component App
@@ -4776,11 +4777,14 @@ give each source a face with `atomFaces=` (its label, icon and tooltip, its
 colours when one chip is not coloured as its kind is, and its direction when a
 chip must read left to right in right-to-left text, `direction="ltr"`, and its
 accessible name when the drawn label is not what a screen reader should say,
-`ariaLabel=`) and hear `atompress=`
+`ariaLabel=`), add `role="none"` on an `atom` that only shows (read once inline
+with no button stop and no `atompress`, while a press still selects it), and hear
+`atompress=`
 ([inline atoms](contract-grammar.md#inline-atoms-atom-atoms-atomfaces-atompress)).
-On the web a `text` or `textarea` without `markup="markdown"` (or with `markup="none"`)
-draws the same pills in literal text. Apple hosts, Linux, Windows, Android and the
-terminal refuse `atoms` without `markup="markdown"` at build or boot.
+On the web and Apple hosts (macOS, iOS, tvOS) a `text` or `textarea` without
+`markup="markdown"` (or with `markup="none"`) draws the same pills in literal
+text. watchOS, Linux, Windows, Android and the terminal refuse `atoms` without
+`markup="markdown"` at build or boot.
 Unsaid, a pill is the platform's token; when the design draws its chips another
 way, write that on the `atom` as CSS (`padding-inline`, `border`,
 `border-radius`, an icon's size and the gap after it with `-exact-icon-size` and
@@ -6123,8 +6127,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `UINavigationItem` API has no picture beside an expanded `aria-level=1` large title —
   put a brand mark below the `header` in the scrollable page
   head, or an account avatar in a trailing badge button); buttons, links and badges as above;
-  readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
-  or empty between them, lay them out. Anything else (a spinner or a picture beside the
+  readouts; one search field; and one tablist of titled tabs. A wrapper box that draws
+  glass (`backgroundMaterial="glass"`) is the title's own capsule: the bar draws that
+  surface around the heading, with a sized symbol image before it as the mark. Plain boxes
+  around them, or empty between them, lay them out. Anything else (a spinner or a picture beside the
   heading, a second text with words, a switch, a pressed row of more than words, a
   button with a dot beside its label or a coloured text, a button inside a readout)
   fails the build (`lower-header-item`), and the error names the repair: make it one of those, move it
@@ -6203,14 +6209,19 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   is its bar item, a filled box holding a text is the item's badge (the tab stays the
   platform's tab; the web draws the box as a badge on the symbol), and the
   tablist's `accent-color` (inherited, as in CSS) tints the selected item; a tab whose
-  symbol has a `.fill` form shows that form, selected or not. A tab with no text whose
-  one image is a symbol or a local raster (bundled or `app:/`), named by `aria-label`,
-  draws its glyph with no title, and VoiceOver speaks the label; where the glyph fails
-  to load, or the tabs show as a sidebar, the label is drawn instead. A local raster
-  icon takes the bar's tint unless the image sets `-exact-symbol-rendering="multicolor"`,
-  which keeps its own colours. The unselected colour, the label's font and the badge's
-  colour and size are UIKit's, and nothing authored reaches them. `tap tab-…` works on
-  every host. An app's `bun exact.mjs agent ios` and `test ios` drive what a
+  symbol has a `.fill` form shows that form, selected or not; a bundled raster
+  (`image "assets/…"`) may name `selected-image="assets/…"`, the picture the bar draws
+  while its tab is selected, so UIKit's Liquid Glass selection cross-fades between an
+  outline and a filled form instead of tinting one picture (UIKit's `UITab.selectedImage`
+  is iOS and tvOS 26.1 and later, so on iOS 18–26.0 a bar built from `UITab`s — an
+  iPad's, or an iPhone's with a search tab — draws only the unselected raster). A tab
+  with no text whose one image is a symbol or a local raster (bundled or `app:/`),
+  named by `aria-label`, draws its glyph with no title, and VoiceOver speaks the label;
+  where the glyph fails to load, or the tabs show as a sidebar, the label is drawn
+  instead. A local raster icon takes the bar's tint unless the image sets
+  `-exact-symbol-rendering="multicolor"`, which keeps its own colours. The unselected
+  colour, the label's font and the badge's colour and size are UIKit's, and nothing
+  authored reaches them. `tap tab-…` works on every host. An app's `bun exact.mjs agent ios` and `test ios` drive what a
   person sees (`--chrome platform`; `--chrome agent` paints the authored tablist and
   header instead, as `scripts/agent.mjs` does by default): UIKit's tab bar, navigation bars and sheets show,
   `screenshot "file" window` draws them (`display` reads the simulator's screen as it
@@ -6698,8 +6709,8 @@ the gate cancels pending work. A refused action is spent until its key changes o
 its gate reopens; a refused input commit queues nothing. On the agent's clock,
 `clock settle` runs this work without advancing time. A reload starts fresh.
 The compiler rejects an action that can write or refresh its own trigger's inputs,
-including through derives, resource arguments, called actions, mutations or other
-change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
+including through derives, resource arguments, called actions, a mutation it sends
+(its `refreshes` and its `then`) or other change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
 `change` takes no timer options; existing `after` and `every` schedules keep their
 elapsed-time behavior.
 
@@ -7489,7 +7500,8 @@ selected standard items. Its whitespace-separated list must be literal; unknown
 ids and non-root use are refused. The fixed ids are `close-all`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,
 `move-tab-to-new-window`, `merge-all-windows`, `back` (Go ▸ Back), `forward` (Go ▸ Forward), `develop` (the
-Develop menu; its chords stay), `paste-and-match-style`, `find`,
+Develop menu; its chords, ⌘R, ⌘O or ⇧⌘O, ⌘D and ⌥⌘T, stay. `EXACT_DEV_MENU=0` at launch, or at build
+when the launch sets none, removes the menu and its chords), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`.
 Other standard items remain; other hosts ignore removal.
@@ -7825,7 +7837,6 @@ set at a tall `line-height` takes a tap in the space between lines. A run with s
 front of the runs without it, as the web's positioned slop does, so it takes a tap on a
 plain neighbour's glyphs. Where two runs' slop overlaps, the later run takes the tap; to
 send a tap between lines to the nearer line, keep the vertical slop within half the gap.
-iOS and macOS do not apply slop to inline runs yet.
 
 Haptics are already there (LLP 1077 D14). `-exact-press-haptic` (`selection`,
 `impact-light|medium|heavy|soft|rigid`) plays at touch-down without a round
@@ -9316,10 +9327,12 @@ request in flight (or each named) has had one reply, the server's own timeout an
 data` lands what that reply started. Past its bound (20 s) it answers `settled: false, reason: "held"`,
 naming the targets that had none.
 A stream counts as landed when its first mapped value commits, so for state it
-reaches later (a socket's READY after HELLO),
-wait with `clock until state <path> == <literal> within <ms>`: real time with the clock frozen, polling `state`
-until it equals the literal; a miss fails naming the last value. The literal is JSON, compared whole: a string
-in double quotes, a number, true, false, null or a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
+reaches later (a socket's READY after HELLO), wait with
+`clock until state <path> == <literal> within <ms>` (or `state.<record>` for a
+record of the `state` reply): real time with the clock frozen, polling `state`
+until it equals the literal; a miss fails naming the last value. The literal is
+JSON, compared whole: a string in double quotes, a number, true, false, null or
+a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
 anything else.
 `clock settle` can advance virtual time for running finite, unpaused transitions
 and animations, firing timers due on the way. It can also advance to a task
@@ -9597,10 +9610,11 @@ the down, then every 83 ms),
 above; paths are the test file's), `clock settle|data|+ms|+ms real|ms` (`data`:
 what is in flight lands, with each answer's `then`, the clock unmoved), `clock held [<resource>…] [<n>s|<n>ms]`
 (the driver's: real time with the clock frozen until each held request, or each named, has had a reply, such as a
-long poll's after a push the test caused, within the bound, 20 s unless given; then `clock data`), `clock until
-state <path> == <literal> within <ms>` (real time with the clock frozen until `expect state`'s path equals a
-string, number, `true`, `false` or `null`), `resize
-800x600` (the window, mid-test), `reload`
+long poll's after a push the test caused, within the bound, 20 s unless given;
+then `clock data`), `clock until state <path> == <literal> within <ms>` (or
+`state.<record>` for a record of the `state` reply; real time with the clock
+frozen until it equals a string, number, `true`, `false`, `null` or a list of
+them), `resize 800x600` (the window, mid-test), `reload`
 (the app restarts on the store it had, including a `secret.keep`, its state and
 clock starting over, so a test shows what persists; the web reloads its current
 URL, including its agent launch facts; on Linux, Windows, macOS and iOS a
@@ -9999,7 +10013,11 @@ bar puts the content at 122. On an edge the route clears, every box whose final 
 edge stays clear of the band reads `var(--exact-safe-area-inset-<edge>)` as 0. If the route
 ends at 810 in an 844-point viewport, an absolutely positioned child at `bottom="-12px"`
 relative to the route ends at 822 and reads 12 on that edge. A scroller at the route's top or bottom
-reaches into the band there and takes it as its content inset. `-exact-safe-area-ignore` on
+reaches into the band there and takes it as its content inset. One that starts where the band ends,
+below a box laid out in the band (a list under a header that fills a title bar the page covers), is
+not at the route's top and stays in its own box. So does a box with only a background colour
+that such a box lays out in the band, as a hairline along that header's bottom: it paints where it
+lies. `-exact-safe-area-ignore` on
 the route or a box inside it takes the band back:
 `container` for every edge, `container top` for one, `keyboard` for the keyboard's region. A
 box that takes an edge is extended to the band's outer side and reads the band's depth there,
@@ -10169,8 +10187,9 @@ scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). I
 animates in `keyframes`, `transition`, and `animation-timeline` on the web, iOS, tvOS,
 macOS, Linux, Windows and Android (on macOS an `iframe`, and a glass in a `glassGroup`,
 keep the list's translation, rotation and scale and draw upright; on Android a text field
-draws and takes touches with its box, but its selection handles, magnifier and
-accessibility bounds stay at the box's upright corner). In `keyframes` and `transition`,
+draws and takes touches with its box, and its view takes the box's translation, rotation
+and scale, leaving only a shear upright for its selection handles, magnifier and
+accessibility bounds). In `keyframes` and `transition`,
 matching primitives interpolate linearly (keeping `skewX`, `skewY` and `skew` distinct),
 `none` and shorter prefixes pad with identity functions when no `matrix()` remains,
 mismatched suffixes decompose via 2D matrix decomposition, and a singular mismatched

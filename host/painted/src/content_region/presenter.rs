@@ -43,6 +43,7 @@ impl<D: DataSource> Presenter<D> {
         self.host.content_region_fd()
     }
     pub(super) fn poll_content_region(&mut self) -> Option<String> {
+        let _roles = self.host.runner().bind_roles();
         if let Some(error) = self.host.content_region_paint_scale(self.brush.scale) {
             return Some(error);
         }
@@ -87,7 +88,11 @@ impl<D: DataSource> Presenter<D> {
         let frame = crate::text::cache::deferring_eviction(|| {
             // The probe draws nothing, so the canvases' tick stays with the frame's own paint.
             let resnap = self.snap_probe_needed();
-            if resnap || self.focus_reveal.is_some() || !self.host.flights.reveal.is_empty() {
+            if resnap
+                || self.focus_reveal.is_some()
+                || !self.host.flights.reveal.is_empty()
+                || self.has_instant_scroll_reveal()
+            {
                 self.paint_frame(FrameTarget::Geometry, false, true);
                 if self.last_frame_succeeded {
                     if resnap {

@@ -253,6 +253,7 @@ open class ExactActivity : Activity() {
             true
         }
         setContentView(root)
+        applyCallLockScreen(CallsPush.ringing)
         accessibility.addAccessibilityStateChangeListener(accessWatch)
         // A restored share keeps its route; an auth callback can recreate a destroyed activity with saved state.
         if (!launching && (arrived || intent.data?.let { Auth.claims(this, it) } == true)) received(intent)
@@ -261,8 +262,14 @@ open class ExactActivity : Activity() {
             if (again) Shares.request(this, intent)?.let { Exact.launchShare(it) } ?: launchUrl()?.let { Exact.launch(it) }
             // A notification's tap that started the app: held until the first frame ([Activations]); a control's
             // press until the app is ready in front ([Controls]).
-            if (!Controls.receive(this, intent)) Activations.receive(this, intent)
+            if (!CallsPush.receiveIntent(this, intent) && !Controls.receive(this, intent)) Activations.receive(this, intent)
         }
+    }
+
+    /** Show over the lock screen and turn the screen on only while an incoming call rings (LLP 1133.033 D11). */
+    internal fun applyCallLockScreen(ringing: Boolean) {
+        setShowWhenLocked(ringing)
+        setTurnScreenOn(ringing)
     }
 
     /** The launching intent's URL (LLP 1133.023 D15 item 3): the activity is exported, so any app may start it with
@@ -279,6 +286,7 @@ open class ExactActivity : Activity() {
     }
 
     private fun received(intent: android.content.Intent) {
+        if (CallsPush.receiveIntent(this, intent)) return
         if (Auth.receive(this, intent)) return
         if (Controls.receive(this, intent)) return
         if (Activations.receive(this, intent)) return
@@ -591,6 +599,7 @@ open class ExactActivity : Activity() {
         view.chrome = { c -> chrome(c) }
         view.asked = { r -> requests.perform(r) }
         view.owner = owner
+        view.hover.panes = { icon -> requests.surfaces?.pointerIcon(icon); view.bars?.pointerIcon(icon) }
         owner?.pointerIcon = view.hover::show
         requests.view = view
         Exact.answered = { view.onPublished() }
@@ -857,12 +866,13 @@ open class ExactActivity : Activity() {
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
             @Suppress("DEPRECATION")
-            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.lastDevice?.orientation) configure()
+            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.currentDevice()?.orientation) configure()
         }
     }
     private fun pumpReader() { if (::view.isInitialized && view.started) view.pump() }
     internal fun refreshView() { if (::view.isInitialized) view.refresh() }
     private var stopContrastUpdates: (() -> Unit)? = null
+    private var stopDurationScaleUpdates: (() -> Unit)? = null
     private val screenReaderChanged = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { configure() }
 
     /** The device's colours as the host was last told them ([Palette]). */
@@ -874,7 +884,7 @@ open class ExactActivity : Activity() {
         if (!reads()) return
         val owner = view.owner
         val now = Device.read(this)
-        if (now != PointerWatch.lastDevice) {
+        if (!PointerWatch.isCurrent(now)) {
             val pointer = Device.reportsFinePointer(this, now.tv)
             if (owner != null) owner.configure(now, pointer)
             else { now.tell(pointer); if (stopped) Exact.mainThreadTurned() else view.refresh() }
@@ -938,6 +948,14 @@ open class ExactActivity : Activity() {
             val ui = stopContrastUpdates
             stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val scaleListener = android.animation.ValueAnimator.DurationScaleChangeListener {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) configure()
+                else root.post { if (nativeStarted) configure() }
+            }
+            android.animation.ValueAnimator.registerDurationScaleChangeListener(scaleListener)
+            stopDurationScaleUpdates = { android.animation.ValueAnimator.unregisterDurationScaleChangeListener(scaleListener) }
+        }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
@@ -955,6 +973,7 @@ open class ExactActivity : Activity() {
         view.running(true)
         requests.foreground(true)
         if (measured) Exact.owner?.windowFrames?.attach(window)
+        applyCallLockScreen(CallsPush.ringing)
     }
 
     /** A driver's launch: the window's frames are measured for `perf frames` while it shows (LLP 1079.000 §6.2). */
@@ -998,7 +1017,7 @@ open class ExactActivity : Activity() {
         nativeStarted = false
         modulePhase = 1; moduleOwners?.move(modulePhase)
         requests.foreground(false)
-        if (reads()) Auth.stopped()
+        if (reads()) Auth.stopped(isInMultiWindowMode)
         // A replaced activity's stop can come after its successor's start: the page is the successor's to hide.
         if (reads()) Exact.hidden(true)
         if (reads()) pads.background()
@@ -1015,6 +1034,8 @@ open class ExactActivity : Activity() {
         if (reads() && !isChangingConfigurations) updateWidgets()
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
+        stopDurationScaleUpdates?.invoke()
+        stopDurationScaleUpdates = null
         contentResolver.unregisterContentObserver(settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.removeTouchExplorationStateChangeListener(screenReaderChanged)
@@ -1045,9 +1066,10 @@ open class ExactActivity : Activity() {
         picture.pageReady()
         modulePhase = 3; moduleOwners?.move(modulePhase)
         natives?.lifecycle?.event(ViewLifecycle.RESUME)
-        Auth.resumed()
+        Auth.resumed(isInMultiWindowMode)
         requests.resumed()
         Extensions.resumed()
+        CallsPush.onActivityResumed(applicationContext)
         Activities.resumed()
         Controls.ready(this)
     }

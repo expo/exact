@@ -238,15 +238,25 @@ struct HeaderShape: Equatable {
             hasPaintedFace = badge != nil
             #endif
             let invocation = button.presenter?.invocation(of: button)
+            #if os(iOS)
+            if hosted {
+                menu = button.presenter?.menus.hostedBarPresentation(of: button) == .menu
+            } else {
+                menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            }
+            #else
             menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            #endif
             menuTitle = menu ? invocation?.target.menuTitle ?? "" : ""
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text
             let readoutOnly = hosted && !actionable
-            let contentName = readoutOnly || face != nil ? "" : button.exposedContent(naming: true)
+            let contentName = readoutOnly ? "" : (face.map { $0.accessibleTitle ?? "" } ?? button.exposedContent(naming: true))
             nameIncludesBadge = !hosted && face == nil && button.authoredLabel == nil && customBadge != nil
-            label = readoutOnly ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
+            let authored = button.authoredLabel ?? face?.label
+            let allHiddenText = !text.isEmpty && contentName.isEmpty && symbol == nil
+            label = readoutOnly ? nil : authored ?? (contentName.isEmpty ? (allHiddenText ? "" : nil) : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
             accessibilityDisabled = button.ariaUnavailable

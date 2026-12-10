@@ -15,7 +15,9 @@ package final class Presenter {
     var documentDirection = "ltr"
     /// Intervals a trace can lay beside its frames (Instruments' os_signpost):
     /// what the main thread spent on a list window, a batch, a text slice.
-    static let signposts = OSSignposter(subsystem: "com.exact.host", category: "scroll")
+    static let signpostLog = OSLog(subsystem: "com.exact.host", category: "scroll")
+    static let signposts = OSSignposter(logHandle: signpostLog)
+    weak var svgFontsText: AnyObject?
     var autofocusProcessed: Set<ObjectIdentifier> = []
     /// Set the turn after the session's first activation. A booted session's autofocus waits for it.
     var launchAutofocusReleased = false
@@ -885,8 +887,9 @@ package final class Presenter {
     package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil, splitList: UInt32? = nil) {
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
+        let incarnation = node.incarnation // the app code below may renew it for another item (`still`)
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
-        guard views[node.id] === node else { return }
+        guard node.still(incarnation) else { return }
         // A route this press brings is the row's detail (SplitMac.swift): its batch says which row it was.
         let outer = pressSplitRow
         pressSplitRow = outer ?? (splitList ?? navigation.stackSplit.paintedRowList(node)).map { (row: node.id, list: $0) }
@@ -899,9 +902,9 @@ package final class Presenter {
             return
         }
         // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
-        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
         else if (command == nil && popover == nil) || node.handlers.contains("press") { dispatchPress(id, held: held, click: click, nativeClick: nativeClick, at: at, input: input) }
-        guard views[node.id] === node else { return }
+        guard node.still(incarnation) else { return }
         guard node !== menus.invocationOwner else { return }
         dialogs.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)?()
         menus.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)?()
@@ -937,7 +940,7 @@ package final class Presenter {
     package func controlValue(_ id: UInt32, _ value: String, input: Bool, change: Bool) { onControlValue?(id, value, input, change) }
     /// A select's options and the one it shows, read from the kernel.
     package var selectOptions: ((UInt32) -> SelectMenu)?
-    var buttonFace: ((UInt32) -> ButtonFace)?
+    var buttonFace: ((UInt32) -> ButtonFace)? { didSet { controls.facesChanged() } }
 
     /// An event a view reports: sent only while the presenter still has the
     /// view (the platform fires editing-ended as a destroyed field leaves the
@@ -1053,13 +1056,15 @@ package final class Presenter {
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }
+        if applyPresentOnly(batch, languageChanged: languageChanged) { return }
         if let inspectors = batch.routeInspectors {
             routeInspectors = Dictionary(inspectors.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
         }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin()
-        let post = Self.signposts.beginInterval("apply", "\(batch.ops.count) ops"), phase = HostPhases.shared.begin(.apply)
-        defer { Self.signposts.endInterval("apply", post); HostPhases.shared.end(phase) }
+        let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply", "\(batch.ops.count) ops") : nil
+        let phase = HostPhases.shared.begin(.apply)
+        defer { if let post { Self.signposts.endInterval("apply", post) }; HostPhases.shared.end(phase) }
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
@@ -1077,7 +1082,8 @@ package final class Presenter {
             views[id]?.captureScrollPosition(focused: anchorFocus)
         }
         if let e = batch.error { FileHandle.standardError.write(Data("exact: \(e)\n".utf8)) }
-        if let text = session?.text {
+        if let text = session?.text, svgFontsText !== text {
+            svgFontsText = text
             // SVG text shapes with the session's fonts (LLP 1055.000 D11).
             svg?.useFonts { [weak text] size, weight, family, italic in
                 (text?.font(size: size, weight: weight, family: family, italic: italic)).map { $0 as CTFont }
@@ -1313,6 +1319,7 @@ package final class Presenter {
         positionContexts()
         if bar || toolbar.inputsChanged() {
             toolbar.sync()
+            menus.repointWindowed()
         } else {
             #if DEBUG
             toolbar.shadowCheck()
@@ -1446,8 +1453,8 @@ package final class Presenter {
     /// it, and itself for its own `children` op.
     func touched(_ id: UInt32, children: Bool = false, textChanged: Bool = false, paintsText: Bool = true) {
         // A filtered box draws again when it or anything in it changes.
-        if let boxFilters, !boxFilters.isEmpty, let start = views[id] { boxFilters.touched(start) }
-        guard let start = views[id] else { return }
+        guard let start = views[id] ?? leaving[id]?.view else { return }
+        if let boxFilters, !boxFilters.isEmpty { boxFilters.touched(start) }
         if paintsText {
             var paragraph: NodeView? = start
             while let node = paragraph, node.kind == "text" {

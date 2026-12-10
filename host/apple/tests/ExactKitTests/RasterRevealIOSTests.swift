@@ -7,9 +7,9 @@ import CExact
 @testable import ExactImages
 
 /// LLP 1145 D6 on iOS: ready pixels on affected/laid-out views, bounded 4 ms
-/// reveal waits for `decoding="sync"` pictures on discrete inputs, shared
-/// per-frame allowance, expanded projection fresh allowance, scroll
-/// cancellation, and ineligible picture miss journaling.
+/// reveal waits for `decoding="sync"` pictures on discrete inputs, the
+/// allowance its turn's reveals share, scroll cancellation, and ineligible
+/// picture miss journaling.
 final class RasterRevealIOSTests: XCTestCase {
     private func makeAppPNG(in dir: URL, name: String, width: Int, height: Int, padBytes: Int = 0) throws -> String {
         let url = dir.appendingPathComponent(name)
@@ -36,6 +36,12 @@ final class RasterRevealIOSTests: XCTestCase {
         presenter.viewport.frame = window.bounds
         controller.view.addSubview(presenter.viewport)
         return window
+    }
+
+    /// The reveal journal's misses, which say why a wait was cut or skipped
+    private func journal(_ loader: RasterLoader) -> String {
+        let misses = (loader.diagnostics["reveal"] as? [String: Any])?["misses"] as? [[String: Any]] ?? []
+        return "misses: \(misses.map { "\($0["view"] ?? "?") \($0["reason"] ?? "?")" })"
     }
 
     private func mountBatch(id: UInt32, source: String, decoding: String?, size: Int = 48, hidden: Bool = false) -> Batch {
@@ -77,7 +83,7 @@ final class RasterRevealIOSTests: XCTestCase {
             session.applyNow(mountBatch(id: 10, source: appPath, decoding: "sync", size: 48))
         }
         let view = try XCTUnwrap(presenter.views[10])
-        XCTAssertNotNil(view.raster, "discrete-input reveal should wait for small sync thumbnail in the same frame")
+        XCTAssertNotNil(view.raster, "discrete-input reveal should wait for small sync thumbnail in the same frame; \(journal(loader))")
         XCTAssertNotNil(view.imageContentLayer?.contents, "pixels should be placed on layer before frame commit")
         let revealDiag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
         if let waits = revealDiag["waits"] as? Int, waits > 0 {
@@ -106,7 +112,9 @@ final class RasterRevealIOSTests: XCTestCase {
         waitFor("ordinary async decode completes") { presenter.views[11]?.raster != nil }
     }
 
-    func testTwoEligibleChangesShareOneFrameAllowanceAndProjectionArmsFreshFrame() throws {
+    /// Reveals in one main-queue turn share one allowance, spent or not. The next turn ends it and its counts, and a
+    /// reveal after that arms its own.
+    func testRevealsInATurnShareOneAllowanceAndTheNextTurnEndsIt() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
         ExactImages.install()
         let session = ExactApp.shared.makeSession(label: "d6-reveal-allowance")
@@ -121,23 +129,23 @@ final class RasterRevealIOSTests: XCTestCase {
         let p1 = try makeAppPNG(in: dir, name: "a-\(UUID().uuidString).png", width: 64, height: 64)
         let p2 = try makeAppPNG(in: dir, name: "b-\(UUID().uuidString).png", width: 64, height: 64)
 
-        // Exhaust the current frame's allowance before the second change in the same frame.
-        _ = loader.reveal.armAllowance(now: CACurrentMediaTime() - 0.010, deadline: nil)
+        // An earlier reveal in this turn spent the allowance, and waited for three pictures
+        let spent = loader.reveal.armAllowance(now: CACurrentMediaTime() - 0.010)
+        loader.reveal.frameWaitedPictures = 3
+        XCTAssertEqual(loader.reveal.armAllowance(now: CACurrentMediaTime()), spent, "a later reveal in the turn shares it")
         session.withRevealSource(.press) {
             session.applyNow(mountBatch(id: 20, source: p1, decoding: "sync", size: 48))
         }
         let diag1 = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
-        XCTAssertEqual(diag1["waits"] as? Int, 0, "spent frame allowance skips waiting")
+        XCTAssertEqual(diag1["waits"] as? Int, 0, "a spent allowance skips the wait")
         let misses = (diag1["misses"] as? [[String: Any]]) ?? []
         XCTAssertTrue(misses.contains { ($0["reason"] as? String) == "allowance spent" }, "should journal spent allowance: \(misses)")
 
-        // Next frame submission resets allowance; a carried projection arms that frame's fresh allowance.
-        RevealFrameClock.shared.noteFrameSubmitted()
+        waitForMainQueue("the main queue's next turn ends the allowance")
+        XCTAssertEqual(loader.reveal.frameWaitedPictures, 0, "and its counts")
         loader.reveal.beginOrTakeOverReveal(.key)
         session.applyNow(mountBatch(id: 21, source: p2, decoding: "sync", size: 48))
-        let root = try XCTUnwrap(presenter.views[21])
-        loader.presentProjection(root, in: session)
-        XCTAssertNotNil(root.raster, "expanded projection on next display tick arms fresh allowance and lands sync pixels")
+        XCTAssertNotNil(presenter.views[21]?.raster, "a reveal in a later turn arms its own allowance and lands sync pixels; \(journal(loader))")
     }
 
     func testScrollCancelsUnpresentedRevealAndCapRejectsSeventeenthPicture() throws {
@@ -190,12 +198,11 @@ final class RasterRevealIOSTests: XCTestCase {
             lock.lock(); let n = waiters; lock.unlock()
             for _ in 0..<max(n, 32) { gate.signal() }
         }
-        RevealFrameClock.shared.noteFrameSubmitted()
         session.withRevealSource(.press) {
             session.applyNow(wireBatch(ops))
         }
         let diag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
-        XCTAssertEqual(diag["waits"] as? Int, 1, "bounded reveal wait should run once")
+        XCTAssertEqual(diag["waits"] as? Int, 1, "bounded reveal wait should run once; \(journal(loader))")
         let misses = (diag["misses"] as? [[String: Any]]) ?? []
         XCTAssertTrue(misses.contains { ($0["reason"] as? String) == "over 16 pictures" }, "17th sync image should journal cap miss: \(misses)")
     }
@@ -224,6 +231,100 @@ final class RasterRevealIOSTests: XCTestCase {
         }
         XCTAssertEqual(loader.reveal.testReadyPixelScans, before,
                        "takeReadyPixels(under:) must return immediately without scanning interests when no delivery waits")
+    }
+
+    func testNaturalSizeSyncPictureDoesNotStealRevealHeaderSlotAndReadSourceLandsPixels() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
+        ExactImages.install()
+        let session = ExactApp.shared.makeSession(label: "d6-reveal-natural-slot")
+        let presenter = session.presenter
+        let window = show(presenter, in: scene)
+        defer { session.destroy(); window.isHidden = true }
+        let loader = try XCTUnwrap(session.rasters as? RasterLoader)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("d6-nat-slot-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tag = UUID().uuidString
+
+        // Warm one source ("shared.png") on view 2 so its header and pixels are already ready.
+        let sharedPath = try makeAppPNG(in: dir, name: "shared-\(tag).png", width: 16, height: 16)
+        session.applyNow(mountBatch(id: 2, source: sharedPath, decoding: nil, size: 16))
+        waitFor("shared source warmed") { presenter.views[2]?.raster != nil }
+
+        // Hold worker inspection so ordinary metadata admission (64 slots) fills completely,
+        // forcing the next reveal's sync pictures into `deferred`.
+        let gate = DispatchSemaphore(value: 0)
+        var waiters = 0
+        let lock = NSLock()
+        loader.backend.testBeforeInspect = { _ in
+            lock.lock(); waiters += 1; lock.unlock()
+            _ = gate.wait(timeout: .now() + 2)
+        }
+        defer {
+            loader.backend.testBeforeInspect = nil
+            lock.lock(); let n = waiters; lock.unlock()
+            for _ in 0..<max(n, 96) { gate.signal() }
+        }
+
+        var ordinaryOps: [[String: Any]] = []
+        var rootIDs: [UInt32] = [2]
+        for i in 1...64 {
+            let ap = try makeAppPNG(in: dir, name: "ord-\(tag)-\(i).png", width: 16, height: 16)
+            let id = UInt32(200 + i)
+            rootIDs.append(id)
+            ordinaryOps.append(["op": "create", "id": id, "kind": "image",
+                                "props": ["imageSource": ap],
+                                "style": ["width": "16px", "height": "16px"]])
+        }
+        ordinaryOps.append(["op": "roots", "ids": rootIDs])
+        for i in 1...64 {
+            ordinaryOps.append(["op": "frame", "id": UInt32(200 + i), "x": 0.0, "y": 0.0, "w": 16.0, "h": 16.0])
+        }
+        session.applyNow(wireBatch(ordinaryOps))
+
+        // Reveal: view 300 is a NEW natural-size view of already-read `sharedPath`,
+        // view 301 is a natural-size unread picture (must NOT take a reveal header slot),
+        // followed by 16 fixed-size unread pictures (302..317) that need all 16 reveal slots.
+        let unreadNat = try makeAppPNG(in: dir, name: "nat-\(tag).png", width: 16, height: 16)
+        var revealOps: [[String: Any]] = [
+            ["op": "create", "id": 300, "kind": "image",
+             "props": ["imageSource": sharedPath, "decoding": "sync"],
+             "style": [:]],
+            ["op": "create", "id": 301, "kind": "image",
+             "props": ["imageSource": unreadNat, "decoding": "sync"],
+             "style": [:]],
+        ]
+        rootIDs.append(contentsOf: [300, 301])
+        for i in 0..<16 {
+            let ap = try makeAppPNG(in: dir, name: "fixed-\(tag)-\(i).png", width: 16, height: 16)
+            let id = UInt32(302 + i)
+            rootIDs.append(id)
+            revealOps.append(["op": "create", "id": id, "kind": "image",
+                              "props": ["imageSource": ap, "decoding": "sync"],
+                              "style": ["width": "16px", "height": "16px"]])
+        }
+        revealOps.append(["op": "roots", "ids": rootIDs])
+        revealOps.append(["op": "frame", "id": 300, "x": 0.0, "y": 20.0, "w": 16.0, "h": 16.0])
+        revealOps.append(["op": "frame", "id": 301, "x": 20.0, "y": 20.0, "w": 16.0, "h": 16.0])
+        for i in 0..<16 {
+            revealOps.append(["op": "frame", "id": UInt32(302 + i), "x": Double((i % 5) * 20), "y": Double(40 + (i / 5) * 20), "w": 16.0, "h": 16.0])
+        }
+
+        loader.reveal.resetFrameAllowance()
+        session.withRevealSource(.press) {
+            session.applyNow(wireBatch(revealOps))
+        }
+
+        let sharedNew = try XCTUnwrap(presenter.views[300])
+        XCTAssertNotNil(sharedNew.raster, "new natural-size view of already-read source should reuse its header and land pixels in-frame")
+        let diag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
+        XCTAssertEqual(diag["lastWaited"] as? Int, 16, "all 16 fixed-size sync pictures should enter the reveal barrier: \(diag)")
+        let misses = (diag["misses"] as? [[String: Any]]) ?? []
+        XCTAssertTrue(misses.contains { ($0["view"] as? NSNumber)?.uint32Value == 301 && ($0["reason"] as? String) == "depends on natural size" },
+                      "unread natural-size picture should miss as depends on natural size: \(misses)")
+        XCTAssertFalse(misses.contains { ($0["reason"] as? String) == "reveal header reserve full" },
+                       "unread natural-size picture must not consume a reveal header slot from waited pictures: \(misses)")
     }
 }
 #endif

@@ -39,10 +39,15 @@ thread_local! {
 }
 
 pub(crate) struct Sources {
+    /// Canonical directory of a linked-out entry's real file, when it lies
+    /// outside `app_root` (LLP 1091 D9).
+    pub(crate) real_dir: Option<PathBuf>,
     pub(crate) frame_components: Option<Vec<contract_syntax::Component>>,
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
+    /// The entry's real parent directory when linked out of `app_root` and used to admit app imports.
+    pub(crate) entry_real_dir: Option<PathBuf>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
     /// Every package a `use` reached, by each name it was reached by (one
@@ -745,14 +750,18 @@ struct Loader<'a> {
 impl<'a> Loader<'a> {
     /// A loader of the root `src`, the file `first` names, canonically `root_key`.
     fn new(app_root: &'a Path, path: &Path, first: PathBuf, src: &str, root_key: &Path) -> Self {
+        let root = Root::new(path, root_key, app_root);
+        let real_dir = root.real.clone();
         Loader {
             app_root,
-            root: Root::new(path, root_key, app_root),
+            root,
             entry: 0,
             sources: Sources {
+                real_dir,
                 frame_components: None,
                 paths: vec![first],
                 origins: vec![Origin::App],
+                entry_real_dir: None,
                 digests: vec![digest(src)],
                 homes: Vec::new(),
                 texts: vec![src.into()],

@@ -2,6 +2,11 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+extension UIView {
+    @objc var hasKeyboardFocusRing: Bool { false }
+    @objc func restoreKeyboardFocusRing() {}
+}
+
 extension NodeView {
     /// CSS `outline-style: none` (LLP 1104 D6): Exact's ring stays off a
     /// focused button, pressable or `tabindex` box, whose author draws the
@@ -458,7 +463,7 @@ extension Presenter {
         // columns) and a field's words are laid out in the box again.
         if v.isParagraph {
             v.textRasterGeometryChanged()
-            if applying, !v.held, v.textRasterKey == nil { changedText.insert(v.id) }
+            if applying, v.textRasterKey == nil { changedText.insert(v.id) }
         }
         touched(v.id, textChanged: !v.isParagraph || !v.canRasterText)
         controls.faceChanged(v.id)

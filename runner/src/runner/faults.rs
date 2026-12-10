@@ -27,7 +27,7 @@ use crate::{
 };
 use exact_grants::same_fault_prefix;
 use fault_prefix::url_prefix_match_len;
-pub(in crate::runner) use fault_prefix::url_starts_with_prefix;
+pub(in crate::runner) use fault_prefix::{canonical_http_url, url_starts_with_prefix};
 use fault_share::next_arm;
 pub use fault_share::FaultSnapshot;
 pub(in crate::runner) use fault_spec::check_hold_method;
@@ -535,7 +535,23 @@ impl Faults {
         }
     }
 
-    fn replace_entry(&self, mut entry: Fault) -> Result<(), String> {
+    /// Serialized launch-table size including hit-count growth, for bounding a
+    /// combined wasm fault table across the runner and page halves.
+    pub fn table_bytes(&self) -> usize {
+        fault_spec::table_bytes(&self.table())
+    }
+
+    /// Whether any entry in this table carries a fixture payload subject to the
+    /// 64 KiB reload bound.
+    pub fn has_payload(&self) -> bool {
+        self.table().iter().any(Fault::has_payload)
+    }
+
+    fn replace_entry(&self, entry: Fault) -> Result<(), String> {
+        self.replace_entry_extra(entry, 0)
+    }
+
+    fn replace_entry_extra(&self, mut entry: Fault, extra_bytes: usize) -> Result<(), String> {
         let mut table = self.table();
         let old = table.iter().find(|f| f.same(&entry));
         entry.failure_hits = old.map_or(0, |f| f.failure_hits);
@@ -543,7 +559,7 @@ impl Faults {
         let mut next = table.clone();
         next.retain(|f| !entry.replaces(f));
         next.push(entry);
-        table_fits(&next)?;
+        table_fits_extra(&next, extra_bytes)?;
         *table = next;
         Ok(())
     }
@@ -681,6 +697,10 @@ impl Faults {
         }
     }
 
+    pub(super) fn log_url(url: &str) -> &str {
+        url.split(['?', '#']).next().unwrap_or(url)
+    }
+
     pub(super) fn count_fetch_delivery(
         &self,
         prefix: &str,
@@ -698,10 +718,11 @@ impl Faults {
                 entry.failure_hits += 1;
             }
         }
+        let logged = Self::log_url(url);
         self.push_log(if timed_out {
-            format!("fetch timed out (driver fixture): {url}")
+            format!("fetch timed out (driver fixture): {logged}")
         } else {
-            format!("fetch answered (driver fixture): {url}")
+            format!("fetch answered (driver fixture): {logged}")
         });
     }
 
@@ -734,11 +755,24 @@ impl Faults {
     }
 
     /// Arms a source-boundary fault for `source` with an optional error message and count.
+    #[cfg(test)]
     pub(crate) fn arm_source(
         &self,
         source: &str,
         message: Option<&str>,
         times: Option<u32>,
+    ) -> Result<(), String> {
+        self.arm_source_extra(source, message, times, 0)
+    }
+
+    /// Arms a source-boundary fault for `source`, bounded alongside `extra_bytes`
+    /// of page-side rules on the wasm web target.
+    pub(crate) fn arm_source_extra(
+        &self,
+        source: &str,
+        message: Option<&str>,
+        times: Option<u32>,
+        extra_bytes: usize,
     ) -> Result<(), String> {
         if source.is_empty() || source.contains(['\t', '\r', '\n']) {
             return Err("fail source needs a source name without tabs or newlines".into());
@@ -751,16 +785,35 @@ impl Faults {
         if times == Some(0) {
             return Err("fail source: `times` is a positive integer".into());
         }
-        self.set_source_entry("fail", source, times, message.map(str::to_string), None)
+        self.set_source_entry(
+            "fail",
+            source,
+            times,
+            message.map(str::to_string),
+            None,
+            extra_bytes,
+        )
     }
 
     /// Install a scripted JSON answer for `source` (#2322).
+    #[cfg(test)]
     pub(crate) fn answer_source(
         &self,
         source: &str,
         value: serde_json::Value,
     ) -> Result<(), String> {
-        self.set_source_entry("answer", source, None, None, Some(value))
+        self.answer_source_extra(source, value, 0)
+    }
+
+    /// Installs a scripted JSON answer for `source` (#2322), bounded alongside
+    /// `extra_bytes` of page-side rules on the wasm web target.
+    pub(crate) fn answer_source_extra(
+        &self,
+        source: &str,
+        value: serde_json::Value,
+        extra_bytes: usize,
+    ) -> Result<(), String> {
+        self.set_source_entry("answer", source, None, None, Some(value), extra_bytes)
     }
 
     fn set_source_entry(
@@ -770,21 +823,25 @@ impl Faults {
         times: Option<u32>,
         message: Option<String>,
         source_value: Option<serde_json::Value>,
+        extra_bytes: usize,
     ) -> Result<(), String> {
         if source.is_empty() || source.contains(['\t', '\r', '\n']) {
             return Err(format!(
                 "{verb} source needs a source name without tabs or newlines"
             ));
         }
-        self.replace_entry(Fault {
-            family: FaultFamily::Source,
-            prefix: source.into(),
-            times,
-            left: times,
-            message,
-            source_value,
-            ..Default::default()
-        })
+        self.replace_entry_extra(
+            Fault {
+                family: FaultFamily::Source,
+                prefix: source.into(),
+                times,
+                left: times,
+                message,
+                source_value,
+                ..Default::default()
+            },
+            extra_bytes,
+        )
     }
 
     /// Arms `hold source <source>` (LLP 1103 D5a). Arming an armed hold
@@ -1323,8 +1380,9 @@ impl<D: DataSource> Runner<D> {
         self.faults
             .take_method(&request.url, &request.method, answers)?;
         self.fault_failed(r.ticket);
+        let logged = Faults::log_url(&request.url);
+        self.log(format!("fetch failed (driver fault): {logged}"));
         let message = format!("fetch failed (driver fault): {}", request.url);
-        self.log(message.clone());
         Some(Dispatch::Run(Work::Now(Box::new(move || {
             Outcome::Failed {
                 kind: FailureKind::Network,
@@ -1332,6 +1390,30 @@ impl<D: DataSource> Runner<D> {
             }
         }))))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fixture_journal_strips_url_query_and_fragment() {
+    let faults = Faults::default();
+    faults
+        .answer(
+            "https://api.test/items",
+            &serde_json::json!({ "status": 200, "headers": {}, "body": "{}" }),
+        )
+        .unwrap();
+    let fixture = faults.table()[0].response.clone().unwrap();
+    let url = "https://api.test/items?key=secret#access_token=tok";
+    faults.count_fetch_delivery("https://api.test/items", &fixture, false, url);
+    faults.count_fetch_delivery("https://api.test/items", &fixture, true, url);
+    let logged: Vec<String> = faults.lines.lock().unwrap().drain(..).collect();
+    assert_eq!(
+        logged,
+        vec![
+            "fetch answered (driver fixture): https://api.test/items",
+            "fetch timed out (driver fixture): https://api.test/items",
+        ]
+    );
 }
 
 #[cfg(test)]

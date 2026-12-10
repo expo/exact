@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGame } from './new.mjs';
 import { directoryRegistry } from '../scripts/test-workspace.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // Exercise the copied files unchanged, including their manifests and shared bake.
 test('a newly generated game builds, reports empty pins and captures without editing', async () => {
@@ -1075,6 +1076,10 @@ test('SDK graph drift is repaired by the async lock refresh before locked consum
     renameSync(lock, resolve(root, 'Cargo.lock'));
     writeFileSync(lock, before);
     assert.throws(() => sdkLock(sdk, {env}), /stale for the SDK/);
+    // CRLF line endings in both locks still parse registry blocks during the update retry.
+    const rootLockPath = resolve(root, 'Cargo.lock');
+    writeFileSync(rootLockPath, readFileSync(rootLockPath, 'utf8').replaceAll('\n', '\r\n'));
+    writeFileSync(lock, before.replaceAll('\n', '\r\n'));
     sdkLock(sdk, {update:true, env});
     sdkLock(sdk, {env});
     const updated = readFileSync(lock, 'utf8');

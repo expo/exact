@@ -625,7 +625,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // The page's path as the runtime compares it with the browser's (page-checkpoint.js `read`), for the capture
         // script, which starts the runtime at once where the two differ.
         const path = esc(documentPath(canonical(checkpointLocation)), true);
-        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
+        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${out.memberKeys?.length ? `,"memberKeys":${JSON.stringify(out.memberKeys)}` : ''}${out.faults ? `,"faults":${JSON.stringify(out.faults)}` : ''}${out.faultRows ? `,"faultRows":${out.faultRows}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
         const held = out.held ?? '';
         const style = `<style data-exact-page>${select(rules, tokens(out.root + held + shell.slice(root)))}</style>\n`;
@@ -741,7 +741,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   // And whether it reads the primary input (`pointer`, `hover`): only then is a phone's page kept apart for it.
   let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
-  const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
+  const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Viewport-Width, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
   const send = (header, html, status, cacheControl, contentType = 'text/html; charset=utf-8') => {
     const headers = varies({ 'content-type': contentType, 'cache-control': cacheControl, ...(status === 503 ? { 'retry-after': '1' } : {}) });
     if (!brotli(header)) return { status, headers, body: html };

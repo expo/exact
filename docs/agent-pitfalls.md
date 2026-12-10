@@ -146,18 +146,12 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `commandfor`/`command="close"`), or clear `draft` in the mutation's `then` or the dialog's
   `close` handler. (Feedback `b39da82a`, web and native hosts, 2026-11-19.)
 
-- **A dialog's `::backdrop` refuses `backdrop-filter` and `opacity`.** Symptom: writing
-  `backdrop-filter="blur(8px)"` or `opacity=0.5` inside a `dialog`'s `::backdrop` block
-  fails with `lower-unknown-attr`. Cause: `::backdrop` admits `background-color` alone,
-  with the colour's alpha as its opacity (LLP 1035.001 D11). Fix: set opacity in
-  `::backdrop`'s `background-color` alpha (for example `rgba(0, 0, 0, 0.4)`); for a blurred
-  backdrop, size the `dialog` to the window (`width="100%" height="100%" max-width="100%"
-  max-height="100%" background-color="transparent" border-radius=0`), set `::backdrop`'s
-  `background-color="transparent"`, place the dialog's content in a `view position="relative"
-  z-index=1`, and put `backdrop-filter` on a `view position="absolute" inset=0` beneath it
-  (`contract vocab ::backdrop`). On macOS, `backdrop-filter` samples only its parent's
-  subtree (the transparent `dialog`), so the page outside it stays sharp; use `::backdrop`'s
-  `background-color` to dim there. (#3622, web in Chromium, 2026-12-06.)
+- **A dialog's `::backdrop` refuses `opacity`.** Symptom: writing `opacity=0.5` inside a
+  `dialog`'s `::backdrop` block fails with `lower-unknown-attr`. Cause: the colour's alpha is
+  the backdrop's opacity (LLP 1035.001 D11). Fix: write the alpha in `::backdrop`'s
+  `background-color` (for example `rgba(0, 0, 0, 0.4)`). For a blurred backdrop, write
+  `backdrop-filter` in the same block (`contract vocab ::backdrop`). (#3622, web in Chromium,
+  2026-12-06.)
 
 - **A root with `min-height="100%"` and `overflow-y="auto"` does not scroll itself.**
   `min-height` lets the box grow with its in-flow content (CSS), so it has nothing to
@@ -2026,7 +2020,8 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   A Windows frame shows `http`, `https`, `data`, `about` and `blob` URLs and pages
   under `assets/` and `deck/`; an `app:/` file, or a URL on `exact.invalid` (where
   Windows serves its frames), fires the frame's `error`, and a `partition` its
-  `navigateerror`.
+  `navigateerror`. Without the WebView2 runtime a frame draws nothing, and its
+  `error` says why.
 
 - **On Linux an `iframe` needs the system's WPE WebKit 2.54 or later.** Debian
   testing (forky) and unstable (sid) package it (`libwpewebkit-2.0-1`); Debian 13
@@ -2034,7 +2029,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   frame keeps its box, draws nothing, `tree` calls it `unavailable`, and the
   journal says why once. WebKit's sandbox (bubblewrap) must be allowed to make
   namespaces: in a container with Docker's default confinement the frame is
-  unavailable, and the journal says so. The guest loads on real time: drive it
+  unavailable, and the journal says so. Wherever a frame is unavailable, on
+  Windows too, its `error` fires with the journal's reason where `load` would
+  have: once when it mounts and again for each new `src`, whether or not it is
+  displayed. Handle `error=` to show a fallback instead of waiting for a `load`
+  that will not come. The guest loads on real time: drive it
   with `clock +N real`, not `clock settle`. The agent's `tap` and `type` act on the
   app, never on the guest; only the person's own pointer and keys reach it, and
   a press in a frame gives it the keyboard (Tab leaves a frame but does not

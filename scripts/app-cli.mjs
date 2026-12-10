@@ -109,9 +109,10 @@ export function compilerWarnings(text, cwd = process.cwd()) {
 export const compilerError = (line) => /^.+:\d+:\d+ \[[\w-]+\] /.test(line);
 
 const checkWarning = /^(?:(.+):)?(\d+):(\d+) warning \[([\w-]+)\] (.*)/;
+const tsDiagnosticHeader = /^.+\(\d+,\d+\): error TS\d+:/;
 /** Whether `line` of a check's report, with or without its newline, is a warning: the compiler's form, or a
  * `warning: …` line. */
-export const checkWarningLine = (line) => line.startsWith('warning: ') || checkWarning.test(line);
+export const checkWarningLine = (line) => !tsDiagnosticHeader.test(line) && (line.startsWith('warning: ') || checkWarning.test(line));
 const checkDiagnostic = (severity, id, message, file, line = 0, col = 0) => ({ id, severity, message, file, line, col, end_col: col, related: [] });
 
 /** A failed check's report as `build --json` diagnostics: the web compiler's refusals of the plan built from
@@ -147,6 +148,7 @@ export function typeDiagnostics(report, source, { target = false } = {}) {
 export function checkWarnings(report, source) {
   const dir = dirname(source), at = (file) => relative(process.cwd(), resolve(dir, file));
   return report.split(/\r?\n/).flatMap((line) => {
+    if (tsDiagnosticHeader.test(line)) return [];
     const m = checkWarning.exec(line);
     if (m) return [checkDiagnostic('warning', m[4], m[5], !m[1] ? at(source) : existsSync(resolve(dir, m[1])) ? at(m[1]) : m[1], +m[2], +m[3])];
     return line.startsWith('warning: ') ? [checkDiagnostic('warning', 'typescript-warning', line.slice('warning: '.length), at('app.ts'))] : [];
@@ -208,7 +210,7 @@ export function webBuildFailure(stderr) {
   const ambientDiagnostic = (l) => /^.+:\d+:\d+: .+ is unavailable in data sources[;:]/.test(l);
   const failed = buildScriptFailures((stderr ?? '').trim().split(/\r?\n/));
   const all = failed.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || !/^\s*(Compiling|Finished|Running)/.test(l) && !compilerWarnings(l).length);
-  const warnings = all.filter((l) => !ambientDiagnostic(l) && /^warning: /.test(l)), lines = all.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || !/^\s*warning/.test(l));
+  const warnings = all.filter((l) => !ambientDiagnostic(l) && !tsDiagnosticHeader.test(l) && /^warning: /.test(l)), lines = all.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || tsDiagnosticHeader.test(l) || !/^\s*warning/.test(l));
   // Keep TypeScript's lines (`app.ts(2,8): error TS…`), the shared ambient
   // check's file:line:col diagnostics, including paths with spaces, and its
   // refusals of package code (js/bake/src/typescript.mjs `capturedSources`).
@@ -942,7 +944,7 @@ export async function reportAndroidLock(dir) {
     mavenCoordinates, mavenGraph, runGradle } = await import('./agent-android.mjs');
   const { androidPackageId, resolveApp } = await import('./app.mjs');
   const { androidImplementations } = await import('../js/bake/src/typescript.mjs');
-  const { androidLibraryArgs } = await import('./android-manifest.mjs');
+  const { androidLibraryArgs, withCallsPush } = await import('./android-manifest.mjs');
   const { mavenRepositories } = await import('./android-maven.mjs');
   const { contractTool, ROOT } = await import('./tools.mjs');
   const app = resolveApp(dir, { useOutput: false }), command = androidLockCommand(app);
@@ -954,7 +956,7 @@ export async function reportAndroidLock(dir) {
   compiler.done();
   if (plan.status !== 0) throw new Error(`${lock}: could not read Android dependencies: ${plan.stderr || plan.error?.message}`);
   const { uses, extensions } = JSON.parse(plan.stdout);
-  const bound = androidImplementations(dir, extensions), maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
+  const bound = withCallsPush(androidImplementations(dir, extensions), uses.includes('callsPush')), maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!maven.length) return `${lock}: the app and its bound packages declare no Maven libraries`;
   if (!existsSync(resolve(dir, 'gradle-verification.xml'))) return `${lock}: gradle-verification.xml is missing. Run ${command}`;
   const env = androidJavaEnv(process.env);

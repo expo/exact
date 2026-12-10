@@ -14,7 +14,7 @@ mod sized;
 mod svg;
 #[path = "element_symbol.rs"]
 pub(super) mod symbol;
-pub use button_css::{button_size_words, is_native_button, mark_padding};
+pub use button_css::{button_size_words, is_native_button, mark_padding, media_face_rows};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
@@ -23,7 +23,7 @@ pub use semantic::{
     tags_by_data,
 };
 pub use svg::{attribute_rows, svg_props_of};
-pub(super) use svg::{svg_authored_id, svg_props};
+pub(super) use svg::{rewrite_svg_urls, svg_authored_id, svg_props, svg_refs};
 
 /// How a projection finds the element an SVG reference names: the kernel's
 /// `resolve_id`, or a tree's own (LLP 1055.000 D3). The answer is the view
@@ -635,6 +635,15 @@ pub fn css_style_of<'a>(
     resolve: Resolve<'_>,
     node: &NodeFacts<'a>,
 ) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
+    css_style_with_rows(&|from, _, id| resolve(from, id), node)
+}
+
+/// [`css_style_of`], passing each reference's [`StyleId`] so a document can fall back to the
+/// template's static target only for a literal row.
+pub(crate) fn css_style_with_rows<'a>(
+    resolve: &dyn Fn(exact_kernel::ViewId, StyleId, &str) -> Option<exact_kernel::ViewId>,
+    node: &NodeFacts<'a>,
+) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
     let as_attributes = attribute_rows(node.node_type);
     let url = |p: &Paint| matches!(p, Paint::Url(..));
     let browser_row = semantic::browser_row(node);
@@ -672,53 +681,7 @@ pub fn css_style_of<'a>(
         mask.set(row);
     }
     style.clear(mask);
-    // @ref LLP 1055.000 D10 — a clipPath by the id the page gives it.
-    if let Some(target) = style
-        .rare
-        .clip_path
-        .url()
-        .and_then(|id| resolve(node.id, id))
-    {
-        if let Some(c) = exact_kernel::clip::ClipPath::parse(&format!("url(#{})", dom_id(target))) {
-            style.rare.clip_path = c;
-        }
-    }
-    // @ref LLP 1055.000 D14 — a filter by the id the page gives it.
-    for f in style.filter.0.iter_mut() {
-        if let exact_kernel::svg::filter::FilterFn::Url(id) = f {
-            if let Some(target) = resolve(node.id, id) {
-                *id = dom_id(target).into();
-            }
-        }
-    }
-    // @ref LLP 1055.000 D10 — a mask by the id the page gives it.
-    if let Some(target) = style
-        .rare
-        .svg_mask
-        .url()
-        .and_then(|id| resolve(node.id, id))
-    {
-        style.rare.svg_mask = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
-    }
-    // @ref LLP 1055.000 D9 — a marker by the id the page gives it.
-    let rows = &mut *style.ordinary;
-    for marker in [
-        &mut rows.marker_start,
-        &mut rows.marker_mid,
-        &mut rows.marker_end,
-    ] {
-        if let Some(target) = marker.url().and_then(|id| resolve(node.id, id)) {
-            *marker = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
-        }
-    }
-    // @ref LLP 1055.000 D3 — a paint server by the id the page gives it.
-    for paint in [&mut rows.fill, &mut rows.stroke] {
-        if let Paint::Url(id, fallback) = paint {
-            if let Some(target) = resolve(node.id, id) {
-                *paint = Paint::Url(dom_id(target).into(), *fallback);
-            }
-        }
-    }
+    rewrite_svg_urls(resolve, node.id, &mut style);
     std::borrow::Cow::Owned(style)
 }
 
@@ -1361,9 +1324,9 @@ pub(crate) fn props_of_with_protocol(
         let need: &[&str] = match out.get("target").map(String::as_str) {
             Some(t) if t.eq_ignore_ascii_case("_blank") => &["noopener"],
             Some(_) => &[],
-            None if out
-                .get("href")
-                .is_some_and(|h| super::document::leaves_app_for(h, protocol)) =>
+            None if out.get("href").is_some_and(|h| {
+                super::document::leaves_app_for(&super::document::mounted_href(h), protocol)
+            }) =>
             {
                 out.insert("target".into(), "_blank".into());
                 &["external", "noopener"]
@@ -1377,8 +1340,7 @@ pub(crate) fn props_of_with_protocol(
     }
     // A role the element already has natively is left off (ARIA in HTML:
     // authors should not restate it). Its accessibility is the element's own.
-    let implicit =
-        super::roles::implicit_role(element(node), |name| out.get(name).map(String::as_str));
+    let implicit = super::roles::implicit_role_from_props(element(node), &out);
     if implicit.is_some() && out.get("role").map(String::as_str) == implicit {
         out.remove("role");
     }

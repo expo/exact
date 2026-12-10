@@ -85,6 +85,10 @@ final class NativeButtonCellMac: NSButtonCell {
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
+        if attribute == .title, let written = (controlView as? NativeButtonMac)?.written,
+           written.label != written.face.title {
+            return written.label ?? ""
+        }
         return super.accessibilityAttributeValue(attribute)
     }
     /// An assistive app's press (VoiceOver's VO-Space, Switch Control)
@@ -127,6 +131,9 @@ final class NativeButtonMac: NSButton {
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
+        if attribute == .title, let written, written.label != written.face.title {
+            return written.label ?? ""
+        }
         return super.accessibilityAttributeValue(attribute)
     }
     override var bezelColor: NSColor? {
@@ -177,6 +184,7 @@ final class NativeButtonMac: NSButton {
         func draws(as other: Written) -> Bool {
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
+            face.spokenTitle = nil; theirs.spokenTitle = nil
             face.rows.button["written"] = nil; theirs.rows.button["written"] = nil
             face.rows.title["written"] = nil; theirs.rows.title["written"] = nil
             face.rows.subtitle["written"] = nil; theirs.rows.subtitle["written"] = nil
@@ -580,7 +588,7 @@ extension ControlHost {
         let accent = red ? NSColor.systemRed : accent
         let written = NativeButtonMac.Written(
             face: face, active: NativeButtonState(owner), accent: accent, destructive: destructive, red: red, disabled: owner.props["disabled"],
-            label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
+            label: owner.authoredLabel ?? face.accessibleTitle, testId: owner.props["testId"],
             selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.state == "true" } == true,
             expanded: owner.props["accessibilityExpanded"].map { $0 == "true" },
             pressed: owner.pressedState, role: owner.isMenuItem ? .menuItem : .button, appearance: owner.effectiveAppearance.name.rawValue,
@@ -649,9 +657,15 @@ extension Presenter {
         onPress?(id)
     }
 
-    func dispatchButtonAncestor(_ source: NodeView, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
-        let point = click.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.locationInWindow : nil }
-        guard let listener = buttonPressListener(above: source, at: point) else { return }
+    func dispatchButtonAncestor(_ source: NodeView, fromNativeMenu: Bool = false, bubbled: Bool = false, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let eventPoint = (click ?? nativeClick).flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? NodeView.point($0, in: source.window) : nil } ?? at
+        let centre: CGPoint? = eventPoint != nil || !source.isNativeButton || fromNativeMenu || bubbled
+            || source.window == nil || source.bounds.isEmpty || source.isHiddenOrHasHiddenAncestor
+            || toolbar.contains(source) || segments.shown(source) != nil
+            || sidebar.shows(source) != nil || dataTables.shows(source) != nil
+            ? nil
+            : source.drawnPoint(NSPoint(x: source.bounds.midX, y: source.bounds.midY))
+        guard let listener = buttonPressListener(above: source, at: eventPoint ?? centre, pointer: eventPoint != nil) else { return }
         dispatchPress(listener.id, held: held, click: click, nativeClick: nativeClick, at: at, input: input)
     }
 }

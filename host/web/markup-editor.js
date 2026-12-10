@@ -735,7 +735,7 @@ function installMarkupEditor(textarea, host) {
     const n = put(value), bits = wasm.mde_reconcile_range(h, from, to, n, Math.min(a, b), Math.max(a, b), now());
     if (rebuild) {
       records = []; lines = []; el.replaceChildren();
-      if (!(bits & SOURCE)) { render(); place(false); }
+      if (!(bits & SOURCE)) { render(); if (!(bits & PLACE)) place(false); }
     }
     return after(bits, edit);
   }
@@ -970,11 +970,10 @@ function installMarkupEditor(textarea, host) {
       after(wasm.mde_move(h, from, to, at, put(plainAtoms ? '' : data), now()), { inputType: e.inputType, data: e.data });
       return;
     }
-    if (drop && target) wasm.mde_set_selection(h, a, b);
     let inputData = e.data;
     const limit = maxLength();
     if (limit !== Infinity && kind >= KINDS.insertParagraph && kind <= KINDS.insertFromPaste) {
-      const replacement = target && kind === KINDS.insertReplacementText;
+      const replacement = target && (drop || kind === KINDS.insertReplacementText);
       let [start, end] = replacement ? [a, b] : sel();
       if (replacement && start !== end) {
         for (const atom of islands()) {
@@ -1131,7 +1130,7 @@ function installMarkupEditor(textarea, host) {
       else commitChange();
     });
   }
-  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable()) return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
+  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable() || atom.box.getAttribute('role') === 'none') return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
   el.addEventListener('dblclick', e => { if (pressed(e)) e.preventDefault(); });
   document.addEventListener('selectionchange', selectionChanged);
 

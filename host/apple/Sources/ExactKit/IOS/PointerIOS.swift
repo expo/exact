@@ -32,6 +32,7 @@ extension UITouch {
 extension Presenter {
     /// `at`: touch point in window; `input`: touch or agent press input, nil for eventless presses.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, input: PressInput? = nil, bubbled: Bool = false) {
+        if at != nil { focusByKeyboard = false }
         fieldSelections.flush(); navigation.finishBootOwner()
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
@@ -42,7 +43,7 @@ extension Presenter {
         // A link takes its press, followed or not: no `press` above it hears
         if let original, let url = original.defaultLink {
             if original.activateLink(url, bubbled: bubbled) { return }
-        } else { dispatchPressHandler(id, from: original) }
+        } else { dispatchPressHandler(id, from: original, at: at, bubbled: bubbled) }
         if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
     }
     /// Touches whose `pointerdown` retired or rebound the hit node or closed an
@@ -196,6 +197,8 @@ final class PointerRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
+        node?.presenter?.focusByKeyboard = false
+        relay?.presenter?.focusByKeyboard = false
         // Held touches that ended unseen go first.
         releaseEnded()
         let initialHits: [ObjectIdentifier: HeldNode] = touches.count > 1 ? Dictionary(uniqueKeysWithValues: touches.compactMap { t in
@@ -851,6 +854,7 @@ extension NodeView {
     // bubbles. A pan cancels it (the scroll view's `canCancelContentTouches`):
     // scroll always wins.
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        presenter?.focusByKeyboard = false
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
@@ -981,11 +985,15 @@ extension NodeView {
         let inside = ownsPress && (heldTouch.map(pressLands) ?? false)
         // The press's target settles the focus, its hit resolved, from the
         // node the touch landed in; a touch that presses nothing settles it
-        // where it landed (`focusForPress`).
-        let touched = Self.innermost(heldTouch?.view ?? self) ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
+        // where it landed (`focusForPress`), unless it landed in UIKit's views
+        // of a controller the node hosts (the floating search bar, a bar, a
+        // column's container), whose touches UIKit forwards up the responder
+        // chain and which leave the focus where it is.
+        let landing = Self.landing(heldTouch?.view ?? self)
+        let touched = landing.node ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
-        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas) {
+        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas && !landing.inHostedController) {
             handoff = touched.focusForPress(target: ownsPress ? self : nil)
             handoff?.point = heldTouch?.location(in: nil)
         }
@@ -1186,8 +1194,10 @@ extension NodeView {
     /// `retainFocus`, or past a disabled node, the press changes nothing.
     /// The press's handoff begins first, so an autofocus its `focus` handler
     /// mounts may take the focus; the caller tells it when the press's
-    /// dispatch has returned (PressHandoffIOS).
-    package func focusForPress(target: NodeView?) -> PressHandoff? {
+    /// dispatch has returned (PressHandoffIOS). `presents`: the press opens
+    /// UIKit's own surface over the screen (a date picker's popover), which
+    /// ends the editing in UIKit's search results too.
+    package func focusForPress(target: NodeView?, presents: Bool = false) -> PressHandoff? {
         guard let presenter else { return nil }
         let handoff = presenter.beginPress(control: target.map { $0.textArea ?? $0.field ?? $0 })
         guard !presenter.contextRetainsFocus(self) else { return handoff }
@@ -1228,7 +1238,8 @@ extension NodeView {
         // the first responder alone: what was typed is committed (`change`),
         // as the web's blur commits it, and the field is not blurred. Ground
         // that presses nothing ends the editing, as a hand-built screen's
-        // tap on its background does.
+        // tap on its background does, except in UIKit's search results,
+        // which leave their search field editing (`endEditing(pressed:)`).
         if let target, target.actsAsButton || target.isNativeButton {
             // The focus the press leaves is the editor's, which an autofocus
             // the press mounts may take, as it took the button's (`pressHandsOff`).
@@ -1240,7 +1251,7 @@ extension NodeView {
             }
             return handoff
         }
-        presenter.endEditing()
+        presenter.endEditing(pressed: presents ? nil : self)
         return handoff
     }
     /// A finger's touch bubbling from this node reaches a node it pressed
@@ -1250,10 +1261,20 @@ extension NodeView {
         return false
     }
     /// The node a touch landed in: its view, or that view's nearest node
-    package static func innermost(_ view: UIView) -> NodeView? {
-        var at: UIView? = view
-        while let candidate = at { if let node = candidate as? NodeView { return node }; at = candidate.superview }
-        return nil
+    package static func innermost(_ view: UIView) -> NodeView? { landing(view).node }
+    /// The node a touch on `view` landed in, and whether it landed in UIKit's views of a controller that node hosts
+    /// rather than in Exact's: a controller's root view comes before the node. Any hosted controller counts, an app's or
+    /// a package's screen and a native view's safe-area controller (LLP 1123 D15) included, but a route's own view, the
+    /// mount its controller shows (`RouteController`), is Exact's ground beside a route that does not fill its block.
+    package static func landing(_ view: UIView) -> (node: NodeView?, inHostedController: Bool) {
+        let routeGround = view is PresentationMount && view.next is UIViewController
+        var at: UIView? = view, hosted = false
+        while let candidate = at {
+            if let node = candidate as? NodeView { return (node, hosted && !routeGround) }
+            hosted = hosted || candidate.next is UIViewController
+            at = candidate.superview
+        }
+        return (nil, hosted && !routeGround)
     }
 }
 #endif

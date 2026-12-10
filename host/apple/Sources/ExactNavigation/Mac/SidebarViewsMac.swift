@@ -1007,20 +1007,31 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {
-        let wants = !types.isEmpty && rows.indices.contains { host.tabNode(at: $0)?.props["springload"] != nil }
+        let wants = !types.isEmpty && rows.indices.contains { host.tabWantsDrag(at: $0) }
         let desired = wants ? types : []
         guard desired != registeredTypes else { return }
         registeredTypes = desired
         if desired.isEmpty { table.unregisterDraggedTypes() } else { table.registerForDraggedTypes(desired) }
     }
 
-    // MARK: AppKit's spring loading on sidebar rows (LLP 1094.002 D5)
+    // MARK: AppKit's drop and spring loading on sidebar rows (LLP 1094.002 D5)
+
+    /// The authored tab behind the row under `point` (in window coordinates), or
+    /// `nil` in a gap between rows, outside the table's visible rect, or while covered.
+    func rowNode(atWindowPoint point: NSPoint) -> (row: Int, node: NodeView)? {
+        guard !table.covered, !table.isHiddenOrHasHiddenAncestor else { return nil }
+        let local = table.convert(point, from: nil)
+        guard table.visibleRect.contains(local) else { return nil }
+        let row = table.row(at: local)
+        guard row >= 0 else { return nil }
+        let cell = table.frameOfCell(atColumn: 0, row: row)
+        guard local.y >= cell.minY, local.y <= cell.maxY else { return nil }
+        guard let node = host.tabNode(at: row) else { return nil }
+        return (row, node)
+    }
 
     private func eligibleRow(for info: NSDraggingInfo) -> (row: Int, node: NodeView)? {
-        guard !table.covered else { return nil }
-        let local = table.convert(info.draggingLocation, from: nil)
-        let row = table.row(at: local)
-        guard row >= 0, let node = host.tabNode(at: row),
+        guard let (row, node) = rowNode(atWindowPoint: info.draggingLocation),
               node.props["springload"] == "true",
               !node.disabled, !node.formDisabled, !node.inert else { return nil }
         if node.handlers.contains("drop"), !host.acceptsDrag(node, info) { return nil }
@@ -1139,17 +1150,33 @@ private final class SidebarSplitView: NSSplitView {
     }
 }
 
-/// The source list's table, which takes no keyboard while a full-screen route covers it
-/// and passes AppKit's spring-loading callbacks to `SidebarList` (LLP 1094.002 D5).
-private final class SidebarTable: NSTableView, NSSpringLoadingDestination {
+/// The source list's table, which takes no keyboard while a full-screen route covers it,
+/// resolves projected sidebar rows to their authored tabs for `FileDrag`, and passes
+/// AppKit's drop and spring-loading callbacks to `FileDrag` and `SidebarList` (LLP 1094.002 D5).
+private final class SidebarTable: NSTableView, NSSpringLoadingDestination, SidebarDragTarget {
     var covered = false
     weak var springList: SidebarList?
 
+    func dragNode(atWindowPoint point: NSPoint) -> NodeView? {
+        springList?.rowNode(atWindowPoint: point)?.node
+    }
+
     override var acceptsFirstResponder: Bool { !covered && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool { !covered && super.becomeFirstResponder() }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
-    override func draggingEnded(_ sender: NSDraggingInfo) { springList?.springLoadingEnded(sender) }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.prepare(self, sender) == true }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let result = FileDrag.perform(self, sender) { return result }
+        FileDrag.unclaimedDrop(sender)
+        return false
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {}
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        springList?.springLoadingEnded(sender)
+        FileDrag.ended(sender)
+    }
 
     func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
         springList?.springLoadingUpdate(draggingInfo) ?? []
@@ -1168,11 +1195,35 @@ private final class SidebarTable: NSTableView, NSSpringLoadingDestination {
     }
 }
 
+/// A sidebar row's title field when its spoken text differs from its drawn string
+/// (for example, an `aria-hidden` inline run). Overrides `accessibilityValue` and
+/// `accessibilityLabel` so VoiceOver never reads the hidden run.
+private final class SidebarTitleField: NSTextField {
+    var spokenTitle: String?
+    override func accessibilityValue() -> String? { spokenTitle ?? super.accessibilityValue() }
+    override func accessibilityLabel() -> String? { spokenTitle ?? super.accessibilityLabel() }
+}
+
+/// A row's badge cell: exposes the spoken count when it differs from the drawn title.
+private final class SidebarBadgeCell: NSButtonCell {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if let badge = controlView as? SidebarBadge, let spoken = badge.spokenTitle,
+           attribute == .title || attribute == .description {
+            return spoken
+        }
+        return super.accessibilityAttributeValue(attribute)
+    }
+}
+
 /// A row's badge: AppKit's own badge button, which draws a count in a
 /// source list (secondary at rest, the selection's colour in a selected
 /// row). It shows; it takes no click.
 private final class SidebarBadge: NSButton {
+    override class var cellClass: AnyClass? { get { SidebarBadgeCell.self } set {} }
+    var spokenTitle: String?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func accessibilityTitle() -> String? { spokenTitle ?? super.accessibilityTitle() }
+    override func accessibilityLabel() -> String? { spokenTitle ?? super.accessibilityLabel() }
 }
 
 /// A row: the cell's own image view and text field, with no frame and no
@@ -1214,9 +1265,18 @@ final class SidebarCell: NSTableCellView {
 
     init(_ row: SidebarRow) {
         super.init(frame: .zero)
-        let title = NSTextField(labelWithString: row.face.title)
+        let title = SidebarTitleField(labelWithString: row.face.title)
         title.lineBreakMode = .byTruncatingTail
         title.isEnabled = !row.face.disabled
+        if row.face.spokenTitle != row.face.title {
+            if row.face.spokenTitle.isEmpty {
+                title.setAccessibilityElement(false)
+                title.setAccessibilityHidden(true)
+            } else {
+                title.spokenTitle = row.face.spokenTitle
+                title.setAccessibilityLabel(row.face.spokenTitle)
+            }
+        }
         addSubview(title)
         textField = title
         if let name = row.face.base, let symbol = FaceSymbol.image(name) {
@@ -1229,7 +1289,18 @@ final class SidebarCell: NSTableCellView {
             let badge = SidebarBadge(title: count, target: nil, action: nil)
             badge.bezelStyle = .badge
             badge.refusesFirstResponder = true
-            badge.setAccessibilityRole(.staticText)
+            if row.face.spokenBadge != count {
+                if let spoken = row.face.spokenBadge, !spoken.isEmpty {
+                    badge.spokenTitle = spoken
+                    badge.setAccessibilityRole(.staticText)
+                    badge.setAccessibilityLabel(spoken)
+                } else {
+                    badge.setAccessibilityElement(false)
+                    badge.setAccessibilityHidden(true)
+                }
+            } else {
+                badge.setAccessibilityRole(.staticText)
+            }
             badge.translatesAutoresizingMaskIntoConstraints = false
             addSubview(badge)
             NSLayoutConstraint.activate([badge.trailingAnchor.constraint(equalTo: trailingAnchor), badge.centerYAnchor.constraint(equalTo: centerYAnchor)])

@@ -12,7 +12,7 @@
 use super::{Carried, CommitReceipt, DataSource, Event, Runner, RunnerError};
 use exact_kernel::{SortedSet, ViewId};
 use exact_plan::{EventKind, Plan, SlotsId, Stdlib, TypeKind, TypesId, Value};
-use exact_route::{Entry, Router, Tab, Table};
+use exact_route::{Router, Tab, Table};
 use router_context::{element, integer, list, primitive, record, shape};
 use std::cell::RefCell;
 
@@ -21,7 +21,7 @@ mod back;
 pub use back::TabBackTarget;
 #[path = "router_change.rs"]
 mod change;
-pub use change::{InputCommit, RouterChange};
+pub use change::{InputCommit, LaunchedEntry, RouterChange};
 
 /// Share bindings as `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` lists.
 pub type ShareIdState = (
@@ -58,12 +58,12 @@ pub trait Routing {
     fn back_to(&self, value: &Value, source: u64, destination: u64) -> Option<Value>;
     /// Android's cached start-destination Back target for the committed router revision.
     fn tab_back_target(&self) -> Option<&TabBackTarget>;
-    /// Arm tab-Back commit resolution for one `navigate` action body.
-    fn begin_tab_back(&mut self, location: &str, selection: Value);
+    /// Arm native Back commit resolution for one `navigate` action body.
+    fn begin_back_override(&mut self, location: &str, selection: Value);
     /// Drop any recorded `go` results from before the action body starts.
-    fn clear_tab_back_returns(&self);
-    /// Resolve an accepted tab-Back router assignment and clear pending tab-Back state.
-    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value>;
+    fn clear_back_override_returns(&self);
+    /// Resolve an accepted native Back router assignment and clear pending state.
+    fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value>;
     /// `location`'s screen as the only visit ([`exact_route::root`]); `None`
     /// when no route matches it.
     fn root(&self, value: &Value, location: &str) -> Option<Value>;
@@ -205,7 +205,7 @@ pub struct RouterContext {
     /// native host's Forward goes (`history.rs`).
     ahead: Vec<String>,
     forward: bool,
-    tab_back: Option<back::TabBack>,
+    back_override: Option<back::BackOverride>,
     /// What each `open`, `push`, `replace` or `go` to a location with a
     /// fragment returned in the commit being made, with the visit and
     /// fragment it left on top: an explicit navigation, which scrolls even
@@ -240,6 +240,9 @@ pub struct RouterContext {
     /// The launch was rooted (LLP 1030.004 D2): a launch or relaunch opens
     /// the location's screen alone, and only the tabs selected are retained.
     rooted: bool,
+    /// Earlier browser entries replayed by the initial launch, published once
+    /// on the boot [`RouterChange`] and cleared on commit (LLP 1038 D7).
+    pub(super) launched: RefCell<Vec<Option<LaunchedEntry>>>,
     pub(super) web: bool,
 }
 
@@ -305,7 +308,7 @@ impl RouterContext {
             activations: 0,
             ahead: Vec::new(),
             forward: false,
-            tab_back: None,
+            back_override: None,
             navigations: RefCell::new(Vec::new()),
             traversals: RefCell::new(Vec::new()),
             refusals: RefCell::new(Vec::new()),
@@ -326,6 +329,7 @@ impl RouterContext {
             share_file_tokens: RefCell::new(std::collections::BTreeMap::new()),
             claims: RefCell::new(crate::time::launch_claims()),
             rooted: crate::time::launch_rooted(),
+            launched: RefCell::new(Vec::new()),
             web: false,
         }))
     }
@@ -696,23 +700,23 @@ impl Routing for RouterContext {
         self.tab_back_target.as_ref()
     }
 
-    fn begin_tab_back(&mut self, location: &str, selection: Value) {
-        debug_assert!(self.tab_back.is_none());
-        self.tab_back = Some(back::TabBack {
+    fn begin_back_override(&mut self, location: &str, selection: Value) {
+        debug_assert!(self.back_override.is_none());
+        self.back_override = Some(back::BackOverride {
             location: location.to_owned(),
             selection,
             returns: RefCell::new(Vec::new()),
         });
     }
 
-    fn clear_tab_back_returns(&self) {
-        if let Some(back) = &self.tab_back {
+    fn clear_back_override_returns(&self) {
+        if let Some(back) = &self.back_override {
             back.returns.borrow_mut().clear();
         }
     }
 
-    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value> {
-        let back = self.tab_back.take()?;
+    fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value> {
+        let back = self.back_override.take()?;
         let written = written?;
         let returns = back.returns.borrow();
         returns
@@ -759,80 +763,7 @@ impl Routing for RouterContext {
     }
 
     fn change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
-        // A committed value was validated, so it holds no NaN: the same
-        // object is an equal one.
-        if self
-            .committed
-            .as_ref()
-            .is_some_and(|c| crate::compare::same(c, value) || c == value)
-        {
-            return Ok(None);
-        }
-        // A value the reads hold was validated (or built valid) when read.
-        let read = self
-            .reads
-            .borrow()
-            .as_ref()
-            .filter(|reads| crate::compare::same(&reads.value, value))
-            .map(|reads| reads.router.clone());
-        let r = match read {
-            Some(r) => r,
-            None => self
-                .router(value)
-                .ok_or_else(|| invalid("invalid router value"))?,
-        };
-        let top = exact_route::top(&r).ok_or_else(|| invalid("router has no top"))?;
-        let ids: SortedSet<_> = r.tabs.iter().flat_map(|t| &t.stack).map(|e| e.id).collect();
-        let committed = self.committed.as_ref().and_then(|v| self.router(v));
-        let shown = committed.as_ref().and_then(exact_route::top).map(|e| e.id);
-        let before: Vec<Entry> = committed
-            .into_iter()
-            .flat_map(|r| r.tabs)
-            .flat_map(|t| t.stack)
-            .collect();
-        // @ref LLP 1153 D5, D5.1 — a new visit with a fragment, a fragment
-        // that changed, a navigation to the top's fragment, or the top at
-        // another path (a new page in the same visit) scrolls; a visit
-        // returned to, or given only a new query, keeps its place.
-        let scroll = self.activates(value, top)
-            || self.unshown.contains(&top.id)
-            || match before.iter().find(|e| e.id == top.id) {
-                Some(old) => {
-                    old.fragment != top.fragment
-                        || old.url.split('?').next() != top.url.split('?').next()
-                }
-                None => !top.fragment.is_empty(),
-            };
-        let removed = before
-            .iter()
-            .filter(|e| !ids.contains(&e.id))
-            .map(|e| e.id)
-            .collect();
-        let (pattern, params, chain) = self.route_facts(top);
-        Ok(Some(RouterChange {
-            top: top.id,
-            url: top.url.clone(),
-            external: self.opens_external(&top.url),
-            fragment: top.fragment.clone(),
-            scroll,
-            activation: 0,
-            removed,
-            visits: r
-                .tabs
-                .iter()
-                .flat_map(|t| &t.stack)
-                .map(|e| (e.id, e.url.clone()))
-                .collect(),
-            roots: change::roots(&r),
-            previous: change::previous(&r, shown),
-            tab: r.tab.clone(),
-            chain,
-            pattern,
-            params,
-            due: false,
-            traversed: self.traversed(value),
-            delivery: None,
-        }))
+        self.build_change(value)
     }
 
     fn commit(
@@ -885,10 +816,12 @@ impl Routing for RouterContext {
                 due: false,
                 traversed,
                 delivery: None,
+                launched: Vec::new(),
             })
         });
         self.navigations.borrow_mut().clear();
         self.traversals.borrow_mut().clear();
+        self.launched.borrow_mut().clear();
         let revised = self
             .committed
             .as_ref()
@@ -955,6 +888,9 @@ impl Routing for RouterContext {
                 if let Some((id, _)) = pending.previous {
                     let r = self.committed.as_ref().and_then(|v| self.router(v));
                     change.previous = r.and_then(|r| change::previous(&r, Some(id)));
+                }
+                if change.launched.is_empty() && !pending.launched.is_empty() {
+                    change.launched = pending.launched;
                 }
                 if !change.scroll
                     && pending.scroll
@@ -1210,10 +1146,25 @@ impl<D: DataSource> Runner<D> {
         self.commands.push(command);
     }
 
-    /// A refused commit's navigation intent goes with it (LLP 1153 D5).
-    pub(super) fn conclude_router(&self, refused: bool) {
-        if let Some(router) = self.router.as_deref().filter(|_| refused) {
+    /// A refused commit's navigation intent and speculative refusals go with it
+    /// (LLP 1153 D5). When `log_path_refusals` is set (`Trap::PathParameter`),
+    /// journal only the `router path refused:` entry that caused the trap.
+    pub(super) fn conclude_router(&mut self, refused: bool, log_path_refusals: bool) {
+        if !refused {
+            return;
+        }
+        let refusals = if let Some(router) = self.router.as_deref() {
             router.forget_activation();
+            router.take_refusals()
+        } else {
+            return;
+        };
+        if log_path_refusals {
+            for line in refusals {
+                if line.starts_with("router path refused:") {
+                    self.log(line);
+                }
+            }
         }
     }
 

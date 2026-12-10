@@ -22,7 +22,9 @@ mod completion;
 mod control;
 mod errors;
 mod reply;
+mod reply_batch;
 pub use completion::{Completion, CompletionCapability, CompletionReply, CompletionSubscription};
+pub use reply_batch::{BatchOutcome, ReadyReply};
 #[cfg(test)]
 mod request_set_tests;
 #[cfg(test)]
@@ -202,7 +204,7 @@ pub use carry::Carried;
 pub use checkpoint::{Checkpoint, FaultRow, RenderHttpPolicy};
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
-pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
+pub use router::{launch_matches, routing, InputCommit, LaunchedEntry, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
 
@@ -291,6 +293,7 @@ struct PendingReq {
     asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
+    continuation_dispatched: bool,
     source_turn: bool,
     /// Store revision supplied to a dispatched worker turn.
     worker_revision: Option<u64>,
@@ -457,8 +460,8 @@ pub struct Runner<D: DataSource> {
     renewed: Vec<ViewId>,
     /// Rows the next batch mounts out of their port, and those that showed (LLP 1055 D13).
     shown: crate::list_api::RowsShown,
-    /// Retiring list rows are rebound to new items ([`Runner::set_row_reuse`]).
-    reuse: bool,
+    /// Which retiring list rows are rebound to new items ([`list_seam::RowReuse`]).
+    reuse: list_seam::RowReuse,
     /// Exact rows built or rebound by the last collection feedback or continuation turn.
     last_collection_built: usize,
     /// The 2D canvases (LLP 1056 D4), when Canvas 2D is linked.
@@ -470,6 +473,8 @@ pub struct Runner<D: DataSource> {
     )>,
     /// Requests in flight (LLP 1016): indexed by ticket, target, and open sockets.
     pending: in_flight::PendingTable,
+    /// Replies deferred when a coalesced batch stopped on a yield or rollback.
+    deferred_replies: std::collections::VecDeque<reply_batch::DeferredReply>,
     /// This commit let a request go: `conclude` tells the source what is still in flight.
     forgot: bool,
     /// The fetches the app aborted ([`DataSource::take_aborted`]) that name no
@@ -1011,12 +1016,13 @@ impl<D: DataSource> Runner<D> {
             surface_colors: Default::default(),
             renewed: Vec::new(),
             shown: Default::default(),
-            reuse: false,
+            reuse: Default::default(),
             last_collection_built: 0,
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),
             pending: in_flight::PendingTable::default(),
+            deferred_replies: std::collections::VecDeque::new(),
             pending_mut: Vec::new(),
             announced: Default::default(),
             native: Native::default(),
@@ -1475,7 +1481,7 @@ impl<D: DataSource> Runner<D> {
     /// building one (LLP 1078; off by default). The receipts name every view of a rebound row `renewed`: a host that
     /// turns this on resets what it keeps by view for each of them, as for a new one.
     pub fn set_row_reuse(&mut self, on: bool) {
-        self.reuse = on;
+        self.reuse.scroll = on;
     }
 
     /// Whether an update failed after the tree began to change (see

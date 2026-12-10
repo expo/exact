@@ -120,10 +120,10 @@ extension NodeView {
         return mapped
     }
 
-    /// Whether a point in this view's space hits a fragmented box: only
-    /// inside a fragment, never in its union's gap (LLP 1093 D8).
+    /// Whether a point in this view's space hits a fragmented box: inside a
+    /// fragment, or inside an inline run's hit slop reaching past its fragment.
     func fragmentHit(_ point: CGPoint) -> Bool {
-        columnRecord?.fragments.isEmpty != false || paragraphPoint(point) != nil
+        columnRecord?.fragments.isEmpty != false || paragraphPoint(point) != nil || inlineSlopContains(point)
     }
 
     #if os(macOS)
@@ -208,18 +208,26 @@ extension NodeView {
         let origin = scroll?.kernelDocumentOrigin ?? .zero
         #else
         let view: UIView = own ? self : scroll?.content ?? self
-        let host = view.layer, origin = CGPoint.zero
+        // On iOS a reached non-scrolling box keeps `bounds.origin == .zero` and places
+        // its laid-out box at `laidOutOrigin` (`BoxReachIOS.swift`).
+        let host = view.layer, origin = view === self ? CGPoint(x: -laidOutOrigin.x, y: -laidOutOrigin.y) : .zero
         #endif
         let rules = columnRulesLayer ?? CALayer()
         if rules.superlayer !== host {
             leaveColumnRulesHost()
             rules.name = "exact-column-rules"
             rules.zPosition = 0
-            host.insertSublayer(rules, at: 0)
             columnRulesLayer = rules
-            // A scroller's children join that view at any time, at any rank:
-            // their ranking keeps the rules under them all (`paintUnderlay`).
-            if view !== self { view.paintUnderlay = rules }
+            if view === self {
+                // CSS Multi-column Layout §4.4: column rules sit just above the
+                // box's border and beneath its inline content and children.
+                insertBoxSublayer(rules)
+            } else {
+                host.insertSublayer(rules, at: 0)
+                // A scroller's children join that view at any time, at any rank:
+                // their ranking keeps the rules under them all (`paintUnderlay`).
+                view.paintUnderlay = rules
+            }
         }
         let c = channels("column_rule_color") ?? channels("text_color") ?? [0, 0, 0, 255]
         rules.sublayers = zip(columns, columns.dropFirst()).compactMap { a, b in

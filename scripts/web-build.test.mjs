@@ -14,6 +14,7 @@ import { bakeTarget, buildBake, pendingBuildInputs, resolveApp } from './app.mjs
 import { pinned } from './test-workspace.mjs';
 import { receiptChanges, webChanges, webInputDigests, webInputPresent } from './agent-launch.mjs';
 import { replaceBuild } from '../host/web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // A recorded input in a tree the build copies whole is still one only when no part of its path from the tree's root is a
 // link, as the copy requires; elsewhere the build reads through links.
@@ -829,6 +830,18 @@ test('a failed type check keeps its error in a form no pattern knows', () => {
   const unknown = 'Command failed: tsc --noEmit\napp.ts: the staged origin is not a string\n      at check (/x/typescript.mjs:1445:9)';
   expect(webBuildFailure(`warning: one\n${unknown}\nerror: app: app.ts failed the type check every host's build runs\n`))
     .toEqual(['warning: one', `Command failed: tsc --noEmit\napp.ts: the staged origin is not a string\nerror: app: app.ts failed the type check every host's build runs`]);
+});
+
+test('webBuildFailure keeps TypeScript errors in files whose names start with warning', () => {
+  const first = "warnings.ts(1,2): error TS2322: Type 'string' is not assignable to type 'number'.";
+  const second = "warning: a.ts(3,4): error TS2322: Type 'boolean' is not assignable to type 'number'.";
+  const note = 'note: check tsconfig';
+  const closing = "error: app: app.ts failed the type check every host's build runs";
+  const stderr = ['warning: real warning', first, second, note, closing].join('\n');
+  expect(webBuildFailure(stderr)).toEqual([
+    'warning: real warning',
+    [first, second, note, closing].join('\n'),
+  ]);
 });
 
 // LLP 1156.006.000 D4: a built app.js past 8 MiB is said, with the compiler's plan code by component when it gave it.

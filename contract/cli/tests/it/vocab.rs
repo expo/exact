@@ -327,6 +327,7 @@ fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
 #[test]
 fn a_handler_and_a_tag_say_what_they_are() {
     assert!(stdout(&vocab(&["press"])).contains("press: handler attribute"));
+    assert!(stdout(&vocab(&["key"])).contains("A list's key goes on its `for`"));
     let column = stdout(&vocab(&["column"]));
     assert!(column.contains("column: tag, View"), "{column}");
     assert!(column.contains("flex_direction: column"), "{column}");
@@ -1169,7 +1170,10 @@ fn menu_bar_attributes_explain_the_fixed_removal_ids() {
 /// part's declaration is no attribute.
 #[test]
 fn parts_answer_with_their_blocks() {
-    let (colour, background) = ("admits `color` alone", "admits `background-color` alone");
+    let (colour, background) = (
+        "admits `color` alone",
+        "`::backdrop { background-color; backdrop-filter }`",
+    );
     for (name, part, admits) in [
         ("::placeholder", "::placeholder", colour),
         ("placeholder-color", "::placeholder", colour),

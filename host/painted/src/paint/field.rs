@@ -249,10 +249,7 @@ impl PaintedField {
         let computed = field_style(node);
         node.props.str(PropId::Markup) != Some("markdown")
             && node.props.get(PropId::Decorations).is_none()
-            && matches!(
-                node.props.str(PropId::Type),
-                None | Some("text" | "search" | "email" | "url" | "tel")
-            )
+            && exact_kernel::control::is_plain_text_input_type(node.props)
             && text.default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal
@@ -907,10 +904,7 @@ impl Painter {
             && field.decorations.is_none()
             && !has_decoration
             && node.props.str(PropId::Markup) != Some("markdown")
-            && matches!(
-                node.props.str(PropId::Type),
-                None | Some("text" | "search" | "email" | "url" | "tel")
-            )
+            && exact_kernel::control::is_plain_text_input_type(node.props)
             && self.text.borrow().default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal
@@ -1129,13 +1123,18 @@ impl Painter {
 /// A node's effective overflow per axis — the kernel's own rule: a
 /// `ScrollView`/`List` scrolls on y unless its row says otherwise, and an
 /// unset axis beside a non-visible one is scrollable (CSS Overflow §3). A
-/// neutral top-layer box and alert part read their structural defaults too.
+/// neutral top-layer box, an alert part, and a Material plain dialog read
+/// their structural defaults too.
 pub fn effective_overflow(node: &NodeRef<'_>) -> (Overflow, Overflow) {
     let resolved;
-    let s = if look::neutral()
+    let s = if (look::neutral()
         && (node.props.get(PropId::AlertPart).is_some()
             || node.props.str(PropId::SemanticTag) == Some("dialog")
-            || node.props.str(PropId::Popover).is_some())
+            || node.props.str(PropId::Popover).is_some()))
+        || (look::material()
+            && node.props.str(PropId::SemanticTag) == Some("dialog")
+            && node.props.str(PropId::AccessibilityRole) != Some("alertdialog")
+            && node.props.str(PropId::Popover).is_none())
     {
         resolved = node.computed_style(StyleMask::EMPTY);
         &resolved

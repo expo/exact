@@ -2500,6 +2500,12 @@
       "name": "accessibilityRoleDescription",
       "kind": "str",
       "_comment": "ARIA `aria-roledescription`: a non-empty custom role name on an element that has an explicit concrete role (other than `none`, `presentation` or `generic`) or an implicit HTML-AAM role. The web writes `aria-roledescription`, AppKit sets `AXRoleDescription`, AccessKit sets `role_description`, and Android sets `AccessibilityNodeInfo.roleDescription`. UIKit has no public counterpart, so iOS and tvOS expose none."
+    },
+    {
+      "id": 394,
+      "name": "selectedImage",
+      "kind": "str",
+      "_comment": "The picture an `image` in a tab's face draws while its tab is selected (UIKit's `UITabBarItem.selectedImage`, `UITab.selectedImage`), where the tab's unselected picture is the image's own source. A bundled raster (`assets/…` or an `app:/` file); without it the one picture draws in both states. UIKit cross-fades between the two as the person selects, drags or hovers over a tab, so an outline and a filled form morph instead of tinting one picture."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -3967,7 +3973,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowX",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 34,
@@ -3976,7 +3988,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowY",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 35,
@@ -4257,7 +4275,7 @@
       "codec": "backdrop-filter",
       "hosts": [
         { "host": "macos", "fidelity": "best-effort", "why": "it samples only the parent's subtree; make the glass a sibling of what it covers (LLP 1053.000 §3)" },
-        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, whatever radius or saturation is asked, and does not follow the appearance (LLP 1053.000)" }
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000)" }
       ],
       "cold": true
     },
@@ -4784,7 +4802,7 @@
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
         { "host": "macos", "on": "box", "fidelity": "best-effort", "why": "an `iframe`, and a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw upright: AppKit places the web view and the glass by view geometry, which cannot shear (a glass the list turns or mirrors stays where layout put it, as with `rotate`; LLP 1055.000 D5)" },
-        { "host": "android", "on": "box", "fidelity": "best-effort", "why": "a text field draws with its box and takes touches where it is drawn, but its view, which places its selection handles, its magnifier, the keyboard's cursor anchor and the bounds TalkBack reports for it, stays upright and unscaled at its box's corner, as it does under `rotate` and `scale`; an Android view can be turned and scaled, never sheared (LLP 1055.000 D5)" }
+        { "host": "android", "on": "box", "fidelity": "best-effort", "why": "a text field draws with its box and takes touches where it is drawn, and its view, which places its selection handles, its magnifier, the keyboard's cursor anchor and the bounds TalkBack reports for it, takes the box's translation, rotation and scale; under a shear the view stays upright and unscaled at its box's corner, because an Android view can be turned and scaled, never sheared (LLP 1055.000 D5)" }
       ],
       "cold": true
     },
@@ -4870,7 +4888,11 @@
       "terminal": "admit",
       "codec": "enum:PointerEvents",
       "inherited": true,
-      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted)."
+      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted).",
+      "appleInline": {
+        "read": "string",
+        "member": "pointerEvents"
+      }
     },
     {
       "bit": 128,
@@ -5728,7 +5750,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all."
+      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all.",
+      "appleInline": {
+        "read": "slop",
+        "index": 0
+      }
     },
     {
       "bit": 229,
@@ -5737,7 +5763,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The right side of `hit_slop_top`'s slop."
+      "_comment": "The right side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 1
+      }
     },
     {
       "bit": 230,
@@ -5746,7 +5776,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The bottom side of `hit_slop_top`'s slop."
+      "_comment": "The bottom side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 2
+      }
     },
     {
       "bit": 231,
@@ -5755,7 +5789,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The left side of `hit_slop_top`'s slop."
+      "_comment": "The left side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 3
+      }
     },
     {
       "bit": 232,
@@ -6617,6 +6655,18 @@
       "rare": true,
       "layout": true,
       "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the inset pair (`inset-inline-start`, `inset-inline-end`, `inset-inline`): `left` holds the inline start and `right` the end. Not inherited."
+    },
+    {
+      "bit": 326,
+      "field": "backdrop_part_filter",
+      "rare": true,
+      "codec": "backdrop-filter",
+      "hosts": [
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000 §3); under Reduce Transparency UIKit draws its opaque fill instead; a confirmation UIKit presents as its alert keeps UIKit's dim (LLP 1035.001 D11)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "it filters the window's content view, not its title bar or toolbar, and its radius does not follow page zoom; a confirmation AppKit presents as its alert keeps AppKit's (LLP 1035.001 D11)" },
+        { "host": "android", "fidelity": "best-effort", "why": "before Android 12 nothing is filtered, as a box's `backdrop-filter`; a confirmation in Android's alert window keeps its scrim (LLP 1035.001 D11)" }
+      ],
+      "_comment": "@ref LLP 1035.001 D11: CSS `::backdrop { backdrop-filter }`, written as Contract's `::backdrop` part block on a `dialog`: what lies beneath the modal dialog is filtered, beneath the backdrop's colour (`backdrop_color`, or the platform's dim where that is unset), over what the dim covers. LLP 1053.000 D1's grammar. It fades in and out with the dialog's presentation. Not inherited (it is the dialog's own part)."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 visibility; 29 is CSS's `border-color` shorthand; 30 is a path's `d`, LLP 1055.000 D15; 31 is `filter`, LLP 1003.002; 32 is a box's `clip-path`, LLP 1003.003; 33 is `transform`, LLP 1055.000 D5), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

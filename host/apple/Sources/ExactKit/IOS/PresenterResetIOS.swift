@@ -24,6 +24,7 @@ extension Presenter {
             WakeLockLink.hold?(self, false) // the new host's first batch says it again
             rootTabs = [:] // the new host's first batch says them again
             releaseOrientationLock()
+            focusByKeyboard = false
             focusEvents.reset(); TipLink.installed?.withdraw(owner: self)
             // Every hatched node ends first, its view and platform object there.
             elements.reset(); deferredPresses.reset()
@@ -67,8 +68,6 @@ extension Presenter {
             session?.canvases.reset()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
-            teardown.finish()
-            revealing = nil; preparing = nil
             views.values.forEach { $0.forget() }
             root.subviews.forEach { $0.removeFromSuperview() }
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
@@ -77,7 +76,7 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
@@ -114,7 +113,7 @@ extension Presenter {
               !batch.replacesTree, batch.rides.isEmpty,
               !batch.splitChanged, batch.routeInspectors == nil,
               batch.rootTabs == nil, batch.segmentGroups == nil,
-              batch.controlReads == nil, !batch.controls,
+              batch.controlReads?.isEmpty != false, !batch.controls,
               batch.error == nil, batch.wakelock == nil, batch.orientation == nil,
               !batch.layoutProvisional, batch.input == nil,
               // Test the batch's own terms first: `syncOwed` asks UIKit for transition coordinators
@@ -184,6 +183,10 @@ extension Presenter {
     /// Fits each plain scroll view whose frame or content changed in the batch once all frames,
     /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
     func flushScrollFits() {
+        // Drops the places still kept, so each lasts until its scroller's next fit or the end of the next pass. One
+        // whose fit has not come, as where a staged preparation places a frame in one slice and its content in a later
+        // one, leaves UIKit's clamp
+        defer { leftBeforeFrame.removeAll(keepingCapacity: true) }
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)

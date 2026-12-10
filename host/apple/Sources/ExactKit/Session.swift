@@ -508,7 +508,7 @@ public final class ExactSession {
     /// Owner work has published a batch the native hierarchy has yet to apply.
     package var hasStagedBatches: Bool { landing || stage != nil || !pending.isEmpty || hasPublished() }
     // Weak live gesture ownership only; no historical tokens or row registry.
-    private let inputHolds = NSHashTable<SwipeHold>.weakObjects()
+    private let inputHolds = NSHashTable<SwipeHold>(options: [.weakMemory, .objectPointerPersonality])
     weak package var heightInputHold: DragInput?
     weak package var transformInputHold: DragInput?
     func trackInputHold(_ hold: SwipeHold) { inputHolds.add(hold) }
@@ -1135,7 +1135,7 @@ public final class ExactSession {
     func oweColorsForTests() { colorsOwed = true }
     #endif
 
-    /// Batches that reached `apply` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried: the batch that ends a person's act (`endIfLanded`) carries none, and lands as soon as the act's owner sample is told.
+    /// Batches that reached `applyNow` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried.
     private(set) var appliedBatches = 0, appliedOps = 0; package let revealState = SessionRevealState()
     var missingCapabilities: Set<String> = []
 

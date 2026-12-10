@@ -60,7 +60,11 @@ impl<D: DataSource> Presenter<D> {
         if geometry_changed {
             self.collection.advance_all();
         }
-        self.after_commit()
+        let error = self.after_commit();
+        if error.is_none() {
+            return self.retry_pending_device();
+        }
+        error
     }
 }
 
@@ -207,7 +211,11 @@ impl<D: DataSource> Presenter<D> {
         // A window that lays nothing out still changes what each owner reads of it, its keyboard first (D7)
         let synced = self.window.owner_syncs;
         let error = self.fit_window();
-        self.sync_owners_after(synced, error)
+        let error = self.sync_owners_after(synced, error);
+        if error.is_none() {
+            return self.retry_pending_device();
+        }
+        error
     }
 
     /// The window the shell last told, if it has told one.
@@ -462,10 +470,10 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// A keyboard inset will move the field only after its new port is shown.
+    /// A keyboard inset or deferred `scrollIntoView` waits for its target's picture.
     #[cfg(target_os = "linux")]
     pub(super) fn reveal_waits_for_picture(&self) -> bool {
-        self.window.reveal.is_some()
+        self.window.reveal.is_some() || !self.pending_scroll_reveals.is_empty()
     }
 
     /// The reader's or the host's web view for iframe `id` took the
@@ -479,6 +487,10 @@ impl<D: DataSource> Presenter<D> {
         focused: bool,
     ) {
         if focused && self.live_frame(id, key, session) {
+            if !self.top_inert(id) {
+                let now = self.host.now();
+                self.dismiss_popovers_for(Some(id), now);
+            }
             self.window.guest = Some((id, key, session));
             // Focused while the keyboard is already up (moving from a field to the frame's).
             if self.window.keyboard > 0.0 {
