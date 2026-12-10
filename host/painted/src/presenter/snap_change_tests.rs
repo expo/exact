@@ -217,3 +217,68 @@ fn separating_end_clamped_snap_areas_prefer_the_focused_area() {
         "when end-clamped areas separate, re-snap must follow the focused area"
     );
 }
+
+/// A pager in a column, below a box that `insert` mounts.
+const PAGER_IN_A_COLUMN: &str = r#"component App
+  state inserted = false
+  action insert
+    inserted = true
+  view
+    column width=400
+      if inserted
+        box height=ABOVE
+          text "Above"
+      box id="row" SCALE
+        scroll testId="pager" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" display="flex" width=WIDTH height=200
+          for i in [1, 2, 3] key=i
+            box width="100%" height=200 flex-shrink=0 scroll-snap-align="start"
+              text "Page"
+      button testId="insert" press=insert
+        text "Insert"
+"#;
+
+fn pager_in_a_column(above: &str, scale: &str, width: &str) -> String {
+    PAGER_IN_A_COLUMN
+        .replace("ABOVE", above)
+        .replace("SCALE", scale)
+        .replace("WIDTH", width)
+}
+
+#[test]
+fn a_commit_that_only_moves_a_pager_adds_no_probe_paint() {
+    for above in ["0", "33.3", "60"] {
+        let mut p = boot(&pager_in_a_column(above, "", "400"));
+        let pager = id(&p, "pager");
+        p.scroll_to(pager, (400., 0.));
+        present(&mut p);
+        present(&mut p);
+        assert_eq!(p.scroll_of(pager).0, 400.);
+        let probes = p.snap_layout.probe_paints;
+        p.tap(id(&p, "insert")).unwrap();
+        present(&mut p);
+        assert_eq!(p.snap_layout.probe_paints, probes, "above={above}");
+        assert_eq!(p.scroll_of(pager).0, 400.);
+        assert!(!p.snap_probe_needed());
+    }
+}
+
+#[test]
+fn a_commit_that_moves_and_resizes_or_scales_a_pager_reads_its_areas_again() {
+    for (scale, width, rests) in [
+        ("", "(inserted ? 300 : 400)", Some(300.)),
+        ("scale=(inserted ? 0.5 : 1)", "400", None),
+    ] {
+        let mut p = boot(&pager_in_a_column("60", scale, width));
+        let pager = id(&p, "pager");
+        p.scroll_to(pager, (400., 0.));
+        present(&mut p);
+        present(&mut p);
+        let probes = p.snap_layout.probe_paints;
+        p.tap(id(&p, "insert")).unwrap();
+        present(&mut p);
+        assert_eq!(p.snap_layout.probe_paints, probes + 1, "{scale} {width}");
+        if let Some(to) = rests {
+            assert_eq!(p.scroll_of(pager).0, to);
+        }
+    }
+}

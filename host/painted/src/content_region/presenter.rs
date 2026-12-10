@@ -87,6 +87,7 @@ impl<D: DataSource> Presenter<D> {
         let _roles = self.host.runner().bind_roles();
         let frame = crate::text::cache::deferring_eviction(|| {
             // The probe draws nothing, so the canvases' tick stays with the frame's own paint.
+            self.carry_snap_layouts();
             let resnap = self.snap_probe_needed();
             if resnap
                 || self.focus_reveal.is_some()
