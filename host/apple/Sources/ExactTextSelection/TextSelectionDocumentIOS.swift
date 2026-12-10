@@ -114,7 +114,7 @@ final class SelectionDocument {
             var clips: [CGRect] = [], paths: [CGPath] = [], radii: [CGFloat] = []
             for view in clipAncestors(of: part.node) {
                 paths += nonrectangularClips(of: view).map(\.path)
-                if view.clipsToBounds {
+                if view.clipsShown {
                     clips.append(view.convert(view.bounds, to: surface))
                     if view.layer.cornerRadius > 0 { radii.append(view.layer.cornerRadius) }
                 }
@@ -180,10 +180,10 @@ final class SelectionDocument {
         var raw: [(path: CGPath, offset: CGPoint)] = []
         if let box = view as? ClipPathProviding {
             if let path = box.presentedClipPath { raw.append((path, .zero)) }
-            if view.clipsToBounds, let outline = box.overflowOutline() { raw.append((outline, .zero)) }
+            if view.clipsShown, let outline = box.overflowOutline() { raw.append((outline, .zero)) }
         } else if let mask = view.layer.mask as? CAShapeLayer, let path = mask.path {
             raw.append((path, mask.frame.origin))
-        } else if view.clipsToBounds, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
+        } else if view.clipsShown, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
             raw.append((BorderPaint.radiusOutline(of: view.layer), .zero))
         }
         guard !raw.isEmpty else { return [] }
@@ -229,7 +229,7 @@ final class SelectionDocument {
         guard owner?.container != nil else { return rect }
         var box = rect
         for view in clipAncestors(of: node) {
-            if view.clipsToBounds {
+            if view.clipsShown {
                 box = box.intersection(view.convert(view.bounds, to: surface))
                 if box.isNull || box.height <= 0 || (!allowZeroWidth && box.width <= 0) { return nil }
             }

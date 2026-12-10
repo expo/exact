@@ -133,6 +133,35 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertEqual(p.pool.count, 0)
     }
 
+    /// A rounded row whose child holds its top corners comes back for the next row with nothing lent under the old
+    /// ids: the child moved inside the row, at its old size and style, is square (LLP 1171 D26).
+    func testARecycledRowKeepsNoCornersLentUnderTheOldIds() throws {
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        func row(_ base: Int, childY: Double) -> [[String: Any]] {
+            [["op": "create", "id": base, "kind": "view", "style": ["overflow_x": "clip", "overflow_y": "clip", "border_radius": 12]],
+             ["op": "create", "id": base + 1, "kind": "view", "handlers": ["press"], "style": ["background_color": [255, 0, 0, 255]]],
+             ["op": "children", "id": base, "ids": [base + 1]],
+             ["op": "frame", "id": base, "x": 0.0, "y": 0.0, "w": 300.0, "h": 80.0],
+             ["op": "frame", "id": base + 1, "x": 0.0, "y": childY, "w": 300.0, "h": 30.0]]
+        }
+        p.apply(wireBatch([collections([(10, 10)]), ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]]]
+            + row(10, childY: 0)
+            + [["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
+               ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+               ["op": "content", "id": 1, "w": 300.0, "h": 2000.0]]))
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        let child = try XCTUnwrap(p.views[11])
+        XCTAssertEqual(child.layer.cornerRadius, 12, "the child holds the row's top corners")
+        p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11]) + row(20, childY: 25)
+            + [["op": "children", "id": 1, "ids": [20]]]))
+        XCTAssertTrue(p.views[21] === child, "the same view, under the next row's id")
+        XCTAssertEqual(child.layer.cornerRadius, 0, "square inside the row")
+    }
+
     /// A row whose box extends (LLP 1123 D13) is parked like any other, and its views come back with no extension.
     func testAnExtendedRowIsParkedAndComesBackWithNoExtension() throws {
         let p = fixture()

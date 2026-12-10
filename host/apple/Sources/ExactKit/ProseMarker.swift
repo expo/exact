@@ -40,6 +40,12 @@ extension NodeView {
         marker.contentsScale = scale
         marker.isHidden = cssVisibilityHidden
         marker.string = words
-        marker.frame = CGRect(x: x, y: top, width: width, height: ceil(measured.height))
+        let frame = CGRect(x: x, y: top, width: width, height: ceil(measured.height))
+        guard marker.frame != frame else { return }
+        marker.frame = frame
+        #if os(iOS) || os(tvOS)
+        // The marker hangs outside the box, where a rounded clip held off above may have to cut it (`ClipElisionIOS.swift`)
+        paintMoved()
+        #endif
     }
 }

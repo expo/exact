@@ -803,6 +803,7 @@ extension NodeView {
         hasRasterInterest = false
         paintExtras?.lastTintColor = nil
         id = newID
+        roundedClipRebound()
         incarnation = NodePool.issue()
         scrollEnd?.reset()
         afterScrollAnimation = nil
