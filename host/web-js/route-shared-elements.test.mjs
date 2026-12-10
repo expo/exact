@@ -1,0 +1,306 @@
+// Cross-route `sharedElement` flights on mounted stacks on the JS target (LLP 1013.004 D1):
+// pushing or popping a route on a mounted stack (`for e in stack(nav)`) pairs each name held
+// once by the leaving route and once by the arriving route, with or without an authored
+// `-exact-layout-transition`, alongside declared route parts, while cuts (`animation="none"`),
+// sheets, zoom (`navigationSource`), duplicates, and reduced motion fly nothing.
+import { expect, beforeAll, afterAll } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { webCompiler } from './module.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
+
+const engineTest = await engineTests(['chromium']);
+
+const SOURCE = `routes nav
+  home "/"
+  detail "/detail"
+  reveal "/reveal"
+  cut "/cut"
+  sheet "/sheet"
+  zoom "/zoom"
+  plain "/plain"
+
+keyframes enter
+  from opacity=0
+keyframes leave
+  to opacity=0
+
+style Reveal
+  ::view-transition-new
+    animation="enter 400ms linear both"
+  ::view-transition-old
+    animation="leave 400ms linear both"
+
+style Cuts
+  ::view-transition-new
+    animation="none"
+  ::view-transition-old
+    animation="none"
+
+component App
+  state tick = 0
+  action go(to: string)
+    nav = push(nav, to)
+  action back
+    nav = back(nav)
+  action bump
+    tick = tick + 1
+
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" position="relative" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` testId="route-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            box id="zoom-src" sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=80 height=60 background-color="#2266aa" testId="home-cover"
+            text "Badge" sharedElement="plain" testId="home-plain"
+            box sharedElement="dup" width=20 height=20 background-color="#aa2222" testId="home-dup-1"
+            box sharedElement="dup" width=20 height=20 background-color="#aa2222" testId="home-dup-2"
+            button press=go(path("detail")) testId="go-detail"
+              text "Detail"
+            button press=go(path("reveal")) testId="go-reveal"
+              text "Reveal"
+            button press=go(path("cut")) testId="go-cut"
+              text "Cut"
+            button press=go(path("sheet")) testId="go-sheet"
+              text "Sheet"
+            button press=go(path("zoom")) testId="go-zoom"
+              text "Zoom"
+            button press=go(path("plain")) testId="go-plain"
+              text "Plain"
+        else if e.name == "detail"
+          column navigationKey=\`\${e.id}\` testId="route-detail" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="back-detail"
+              text "Back"
+            button press=bump testId="bump-detail"
+              text \`Tick \${tick}\`
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="detail-cover"
+            text "Badge" sharedElement="plain" testId="detail-plain"
+            box sharedElement="dup" width=40 height=40 background-color="#aa2222" testId="detail-dup"
+        else if e.name == "reveal"
+          column navigationKey=\`\${e.id}\` class=Reveal testId="route-reveal" position="absolute" inset=0 background-color="#eef2f6" padding=16 gap=8
+            button id="back" press=back testId="back-reveal"
+              text "Back"
+            box sharedElement="cover" -exact-layout-transition="400ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="reveal-cover"
+        else if e.name == "cut"
+          column navigationKey=\`\${e.id}\` class=Cuts testId="route-cut" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="back-cut"
+              text "Back"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="cut-cover"
+        else if e.name == "sheet"
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" testId="route-sheet" background-color="white" padding=16 gap=8
+            button id="back" press=back testId="back-sheet"
+              text "Close"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=200 height=120 background-color="#2266aa" testId="sheet-cover"
+        else if e.name == "zoom"
+          column navigationKey=\`\${e.id}\` navigationSource="zoom-src" testId="route-zoom" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="back-zoom"
+              text "Back"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa" testId="zoom-cover"
+        else
+          column navigationKey=\`\${e.id}\` testId="route-plain" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="back-plain"
+              text "Back"
+            text "No shared elements here"
+`;
+
+let dir, server;
+beforeAll(async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..');
+  dir = mkdtempSync(resolve(root, 'target/route-shared-elements-test-'));
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Route Shared', app: { id: 'test.route-shared', name: 'Route Shared' }, host: { web: {} } }));
+  writeFileSync(resolve(dir, 'app.contract'), SOURCE);
+  const dist = resolve(dir, 'dist');
+  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'route-shared', '--out', dist, '--render', 'none'], {
+    cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+  });
+  const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
+  server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const path = new URL(req.url).pathname, file = Bun.file(resolve(dist, path === '/' || !path.includes('.') ? 'index.html' : path.slice(1)));
+    return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
+  } });
+}, 120_000);
+afterAll(() => { server?.stop(true); if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+const HOOK = () => {
+  window.__vt = [];
+  const named = () => [...document.querySelectorAll('[data-shared-element]')]
+    .filter(e => e.style.viewTransitionName)
+    .map(e => e.dataset.testid)
+    .sort();
+  const start = Document.prototype.startViewTransition;
+  Document.prototype.startViewTransition = function (update) {
+    const entry = {
+      before: named(),
+      after: null,
+      leaverHiddenDuring: null,
+      skipped: false,
+      ready: false,
+      finished: false,
+      groups: [],
+      parts: [],
+      groupZ: [],
+    };
+    window.__vt.push(entry);
+    const t = start.call(this, () => {
+      const r = update();
+      entry.after = named();
+      const homeCover = document.querySelector('[data-testid="home-cover"]');
+      entry.leaverHiddenDuring = homeCover ? homeCover.style.visibility : null;
+      return r;
+    });
+    const origSkip = t.skipTransition.bind(t);
+    t.skipTransition = () => { entry.skipped = true; return origSkip(); };
+    t.ready.then(() => {
+      entry.ready = true;
+      const anims = document.getAnimations().filter(a => String(a.effect?.pseudoElement ?? '').startsWith('::view-transition'));
+      entry.groups = anims
+        .filter(a => a.effect.pseudoElement.startsWith('::view-transition-group'))
+        .map(a => ({ pseudo: a.effect.pseudoElement, duration: a.effect.getTiming().duration }));
+      entry.parts = anims
+        .filter(a => a.effect.pseudoElement.startsWith('::view-transition-new') || a.effect.pseudoElement.startsWith('::view-transition-old'))
+        .filter(a => a.animationName === 'enter' || a.animationName === 'leave')
+        .map(a => `${a.effect.pseudoElement.replace(/\(.*\)/, '')} ${a.animationName}`)
+        .sort();
+      const sheet = [...document.head.querySelectorAll('style')].map(s => s.textContent).join('');
+      entry.groupZ = [...sheet.matchAll(/::view-transition-group\([^)]+\)\{z-index:(\d+)\}/g)].map(m => Number(m[1]));
+    }, () => {});
+    t.finished.then(() => { entry.finished = true; }, () => { entry.finished = true; });
+    return t;
+  };
+};
+
+async function openPage({ reducedMotion = 'no-preference' } = {}) {
+  const browser = await suiteBrowser('chromium');
+  const context = await browser.newContext({ viewport: { width: 390, height: 700 }, reducedMotion });
+  const p = await context.newPage(), errors = [];
+  p.on('pageerror', e => errors.push(e.message));
+  await p.addInitScript(HOOK);
+  await p.goto(server.url.href);
+  await p.waitForFunction(() => typeof globalThis.exact?.afterCommit === 'function');
+  const reset = () => p.evaluate(() => { window.__vt.length = 0; });
+  const log = () => p.evaluate(() => window.__vt.slice());
+  const waitDone = (count = 1) => p.waitForFunction(n => window.__vt.length >= n && window.__vt.every(e => e.finished), count);
+  return { p, errors, reset, log, waitDone, close: () => context.close() };
+}
+
+engineTest.chromium('mounted-stack push and pop pair unique sharedElements with and without -exact-layout-transition and skip duplicates', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage();
+  try {
+    await reset();
+    await p.click('[data-testid="go-detail"]');
+    await waitDone(1);
+    const pushLog = await log();
+    expect(pushLog.length).toBe(1);
+    expect(pushLog[0].skipped).toBe(false);
+    expect(pushLog[0].ready).toBe(true);
+    expect(pushLog[0].before).toEqual(['home-cover', 'home-plain']);
+    expect(pushLog[0].after).toEqual(['detail-cover', 'detail-plain']);
+    expect(pushLog[0].groups.map(g => g.duration).sort((a, b) => a - b)).toEqual([300, 320]);
+
+    // An unrelated state update on the mounted stack does not start a transition.
+    await reset();
+    await p.click('[data-testid="bump-detail"]');
+    await p.waitForFunction(() => document.querySelector('[data-testid="bump-detail"]')?.textContent === 'Tick 1');
+    expect((await log()).length).toBe(0);
+
+    // Popping back flies both pairs back into the already-mounted home route.
+    await reset();
+    await p.click('[data-testid="back-detail"]');
+    await waitDone(1);
+    const popLog = await log();
+    expect(popLog.length).toBe(1);
+    expect(popLog[0].skipped).toBe(false);
+    expect(popLog[0].ready).toBe(true);
+    expect(popLog[0].before).toEqual(['detail-cover', 'detail-plain']);
+    expect(popLog[0].after).toEqual(['home-cover', 'home-plain']);
+    expect(popLog[0].groups.map(g => g.duration).sort((a, b) => a - b)).toEqual([300, 320]);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+engineTest.chromium('hybrid route part plays alongside cross-route sharedElement, hides leaver in held beneath route, and restores it', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage();
+  try {
+    await reset();
+    await p.click('[data-testid="go-reveal"]');
+    await waitDone(1);
+    const pushLog = await log();
+    expect(pushLog.length).toBe(1);
+    expect(pushLog[0].skipped).toBe(false);
+    expect(pushLog[0].before).toContain('home-cover');
+    expect(pushLog[0].after).toEqual(['reveal-cover']);
+    expect(pushLog[0].leaverHiddenDuring).toBe('hidden');
+    expect(pushLog[0].parts).toEqual(['::view-transition-new enter']);
+    expect(pushLog[0].groups.some(g => g.duration === 400)).toBe(true);
+    expect(pushLog[0].groupZ).toContain(1);
+    // Inline visibility on the leaving element is restored once the transition ends.
+    expect(await p.evaluate(() => document.querySelector('[data-testid="home-cover"]').style.visibility)).toBe('');
+
+    await reset();
+    await p.click('[data-testid="back-reveal"]');
+    await waitDone(1);
+    const popLog = await log();
+    expect(popLog.length).toBe(1);
+    expect(popLog[0].skipped).toBe(false);
+    expect(popLog[0].before).toEqual(['reveal-cover']);
+    expect(popLog[0].after).toEqual(['home-cover']);
+    expect(popLog[0].parts).toEqual(['::view-transition-old leave']);
+    expect(popLog[0].groups.some(g => g.duration === 300)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, and reduced motion fly no cross-route shared elements', async () => {
+  const { p, errors, reset, log, close } = await openPage();
+  try {
+    for (const [go, back] of [['go-cut', 'back-cut'], ['go-sheet', 'back-sheet'], ['go-zoom', 'back-zoom'], ['go-plain', 'back-plain']]) {
+      await reset();
+      await p.click(`[data-testid="${go}"]`);
+      await p.waitForSelector(`[data-testid="${back}"]`);
+      await p.waitForTimeout(80);
+      const pushActive = (await log()).filter(e => !e.skipped && e.groups.length > 0);
+      expect(pushActive, go).toEqual([]);
+      await reset();
+      await p.click(`[data-testid="${back}"]`);
+      await p.waitForFunction(sel => !document.querySelector(sel), `[data-testid="${back}"]`);
+      await p.waitForTimeout(80);
+      const popActive = (await log()).filter(e => !e.skipped && e.groups.length > 0);
+      expect(popActive, back).toEqual([]);
+    }
+    // Popping a route with no sharedElement starts zero view transitions.
+    await p.click('[data-testid="go-plain"]');
+    await p.waitForSelector('[data-testid="back-plain"]');
+    await p.waitForTimeout(50);
+    await reset();
+    await p.click('[data-testid="back-plain"]');
+    await p.waitForTimeout(50);
+    expect((await log()).length).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+engineTest.chromium('reduced motion starts zero view transitions on mounted-stack sharedElement push and pop', async () => {
+  const { p, errors, reset, log, close } = await openPage({ reducedMotion: 'reduce' });
+  try {
+    await reset();
+    await p.click('[data-testid="go-detail"]');
+    await p.waitForSelector('[data-testid="back-detail"]');
+    await p.waitForTimeout(50);
+    await p.click('[data-testid="back-detail"]');
+    await p.waitForTimeout(50);
+    expect((await log()).length).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);

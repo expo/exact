@@ -1046,6 +1046,62 @@ test('non-pairing commits leave a running shared-element flight alive while genu
     await globalThis.exact.viewTransition();
     expect(fifoOrder).toEqual(['A', 'B', 'C', 'hook A', 'hook C', 'hook B']);
     expect(inflight.n).toBe(0);
+
+    // 20. Mounted-stack cross-route sharedElement: pre-mounted sibling push/pop pairs,
+    //     tab switches do not capture, and a same-element portal keeps its transition name.
+    const navRoot = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), { contains: () => true });
+    const tabBtn = makeEl(null, { attrs: { 'aria-selected': 'false' } });
+    const homeCard = makeEl('hero');
+    const detailCard = makeEl('hero');
+    const portalCard = makeEl('portal-video');
+    const routeHome = Object.assign(makeEl(null, { attrs: { navigationKey: 'home' } }), {
+      hasAttribute: k => k === 'navigationKey',
+      querySelectorAll: () => [homeCard, portalCard],
+    });
+    const routeDetail = Object.assign(makeEl(null, { attrs: { navigationKey: 'detail' } }), {
+      hasAttribute: k => k === 'navigationKey',
+      querySelectorAll: () => [detailCard, portalCard],
+    });
+    const stackParent = { children: [routeHome, routeDetail] };
+    routeHome.parentElement = stackParent;
+    routeDetail.parentElement = stackParent;
+    homeCard.parentElement = routeHome;
+    detailCard.parentElement = routeDetail;
+    portalCard.parentElement = routeHome;
+    const mockRootEl = { querySelectorAll: () => [] };
+    globalThis.document.getElementById = id => (id === 'exact-root' ? mockRootEl : null);
+    let mountedStack = [routeHome];
+    mockShownStacks = () => new Map([[navRoot, mountedStack]]);
+    const beforeCount = transitions.length;
+    // Tab switch (`aria-selected` -> 'true') must not capture cross-route shared elements.
+    commit(() => { tailCalls++; return true; }, [
+      { gone: false, s: 2, $tabAttr: [tabBtn, 'aria-selected', () => 'true'] },
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(beforeCount);
+    // Pre-mounted sibling push pairs both `homeCard -> detailCard` and same-element `portalCard -> portalCard`.
+    commit(() => {
+      mountedStack = [routeHome, routeDetail];
+      portalCard.parentElement = routeDetail;
+      return true;
+    }, [
+      { gone: false, s: 2, $tabAttr: [navRoot, 'navigationKey', () => 'detail'] },
+    ], inflight, [], false);
+    expect(transitions.length).toBe(beforeCount + 1);
+    const heroVtName = homeCard.style.viewTransitionName;
+    const portalVtName = portalCard.style.viewTransitionName;
+    expect(heroVtName).not.toBe('');
+    expect(portalVtName).not.toBe('');
+    transitions.at(-1).finishUpdate();
+    expect(homeCard.style.viewTransitionName).toBe('');
+    expect(detailCard.style.viewTransitionName).toBe(heroVtName);
+    expect(portalCard.style.viewTransitionName).toBe(portalVtName);
+    transitions.at(-1).finishAll();
+    await globalThis.exact.viewTransition();
+    expect(detailCard.style.viewTransitionName).toBe('');
+    expect(portalCard.style.viewTransitionName).toBe('');
+    mockShownStacks = () => new Map();
+    globalThis.document.getElementById = () => null;
   } finally {
     mockShownStacks = () => new Map();
     rt.waitingShared = prevWaiting;
