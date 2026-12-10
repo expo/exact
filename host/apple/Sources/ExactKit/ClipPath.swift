@@ -56,20 +56,19 @@ extension NodeView {
         return BorderPaint.roundedRect(bounds, sizes)
     }
 
-    /// The layer's mask as CSS composes it — `mask-image` over `clip-path`
-    /// over the clip's outline (`BoxMaskIOS.swift`, `BoxMaskMac.swift`) — for
-    /// a filtered box's picture.
-    func resolvedClipMask() -> CALayer? {
+    /// A filtered box's masks, in the order CSS applies them (LLP 1055.000
+    /// D14): `input`, the outline its own layer's overflow clips to
+    /// (`BoxMaskIOS.swift`, `BoxMaskMac.swift`), through which its picture's
+    /// input is drawn; and `clip`, `mask-image` over `clip-path`, which the
+    /// picture shows through after the filter. A box that shows itself
+    /// rather than a picture (`pictured` false) shows through all of them, as
+    /// `clip`.
+    func filterMasks(pictured: Bool) -> (input: CALayer?, clip: CALayer?) {
         #if os(macOS)
         let outline = clipBox == nil && !materialClipsContent && frameHolder?.clipView == nil ? overflowShapedOutline() : nil
         #else
-        // Keep the outline even where the layer's own radius rounds the
-        // corners, which `applyBoxMask` leaves to the radius: a filtered
-        // box's clip is chosen as a batch ends, before the box displays its
-        // new style and its layer takes the new corners. It masks the
-        // picture, which `BoxFilter` draws with a partial radius cleared, or,
-        // under a lone `opacity()`, the box itself.
-        let outline = clipBox == nil && !materialClipsContent ? shapedOutline() : nil
+        // A separate clip layer takes the outline itself (`applyBoxMask`)
+        let outline = separateClipLayer == nil ? shapedOutline() : nil
         #endif
         let image = style["mask_image"]
         #if os(macOS)
@@ -78,13 +77,15 @@ extension NodeView {
         let scale = traitCollection.displayScale
         #endif
         let shown = surface?.bounds ?? bounds
-        let key = BoxMaskState.FilterKey(image: image, clip: style["clip_path"], outline: outline,
+        let key = BoxMaskState.FilterKey(image: image, clip: style["clip_path"], outline: outline, pictured: pictured,
                                          bounds: shown, dark: drawsDark, scale: scale, tint: gradientTintKey(for: image))
         let state = BoxMaskState.of(self)
-        if state.filterKey == key { return state.filterMask }
+        if state.filterKey == key { return (state.filterInput, state.filterMask) }
         state.filterKey = key
-        state.filterMask = composedMask(shaped: ClipPath.mask(outline))
-        return state.filterMask
+        let shaped = ClipPath.mask(outline)
+        state.filterInput = pictured ? shaped : nil
+        state.filterMask = composedMask(shaped: pictured ? nil : shaped)
+        return (state.filterInput, state.filterMask)
     }
 
     /// The clip's outline follows a new size or a backdrop coming or going.
@@ -106,7 +107,7 @@ final class BoxMaskState {
         var caster: Bool = false
     }
     struct FilterKey: Equatable {
-        var image: BatchValue?, clip: BatchValue?, outline: CGPath?
+        var image: BatchValue?, clip: BatchValue?, outline: CGPath?, pictured: Bool
         var bounds: CGRect
         var dark: Bool
         var scale: CGFloat
@@ -114,6 +115,7 @@ final class BoxMaskState {
     }
     var key: Key?
     var filterKey: FilterKey?
+    var filterInput: CALayer?
     var filterMask: CALayer?
     var layerMask: CALayer?
     var boxMask: CALayer?
@@ -133,8 +135,10 @@ final class BoxMaskState {
     }
 }
 
+/// What text selection reads of a box's clips.
 package protocol ClipPathProviding: AnyObject {
     var presentedClipPath: CGPath? { get }
+    func overflowOutline() -> CGPath?
 }
 
 extension NodeView: ClipPathProviding {}

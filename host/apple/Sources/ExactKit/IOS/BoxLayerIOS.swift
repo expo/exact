@@ -218,10 +218,7 @@ extension NodeView {
             let sizes = cornerSizes(in: paintBox)
             let r0 = sizes[0].width, r1 = sizes[1].width, r2 = sizes[2].width, r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
-            let oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
-                && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
-                && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
-                && radius <= min(paintBox.width, paintBox.height) / 2 + 0.01
+            let oneRadius = oneLayerRadius(sizes, in: paintBox)
             let shape = CornerShape(style["corner_shape"])
             let box = laidOutBox
             let entire = abs(content.minX - box.minX) < 0.01 && abs(content.minY - box.minY) < 0.01
@@ -502,6 +499,19 @@ extension NodeView {
     private static let borderColorKeys = ["border_color_top", "border_color_right", "border_color_bottom", "border_color_left"]
     private static let borderStyleKeys = ["border_style_top", "border_style_right", "border_style_bottom", "border_style_left"]
 
+    /// Whether one layer radius says corners of `sizes` in `box`: one
+    /// circle's radius over the corners that have one, within Core
+    /// Animation's limit of half the shorter side, and over all four where the
+    /// box is pictured (`BoxFilterEffect.pictures`). `CALayer.render(in:)`,
+    /// which draws the picture, rounds every corner of a radius and ignores
+    /// `maskedCorners`, so a pictured box's partial corners are paths.
+    func oneLayerRadius(_ sizes: [CGSize], in box: CGRect) -> Bool {
+        let radius = sizes.map(\.width).max() ?? 0
+        guard radius <= min(box.width, box.height) / 2 + 0.01,
+              sizes.allSatisfy({ abs($0.width - $0.height) < 0.01 && ($0.width == 0 || abs($0.width - radius) < 0.01) }) else { return false }
+        return radius == 0 || sizes.allSatisfy { $0.width > 0 } || boxFilter?.pictures(layer) != true
+    }
+
     /// The box onto the layer, or `boxDrawn` when `draw(_:)` must paint it.
     /// The web's box: background and border inside the border box, a
     /// uniform border following the curve, the radius clipping children only
@@ -560,8 +570,7 @@ extension NodeView {
         }
         let width = w0
         let oneBorder = w0 == w1 && w0 == w2 && w0 == w3 && (!anyBorder || (c0 == c1 && c0 == c2 && c0 == c3))
-        // One radius over the corners that have one; CSS's reduction first,
-        // and Core Animation's own limit (half the shorter side) not reached.
+        // One radius over the corners that have one (`oneLayerRadius`), CSS's reduction first
         let hasRadius = style["border_radius"] != nil || style["border_radius_top_left"] != nil
             || style["border_radius_top_right"] != nil || style["border_radius_bottom_right"] != nil
             || style["border_radius_bottom_left"] != nil
@@ -573,10 +582,7 @@ extension NodeView {
             cornerSizesCached = sizes
             r0 = sizes[0].width; r1 = sizes[1].width; r2 = sizes[2].width; r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
-            oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
-                && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
-                && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
-                && radius <= min(paintBox.width, paintBox.height) / 2 + 0.01
+            oneRadius = oneLayerRadius(sizes, in: paintBox)
         } else {
             cornerSizesCached = nil
             r0 = 0; r1 = 0; r2 = 0; r3 = 0; radius = 0; oneRadius = true
@@ -618,10 +624,7 @@ extension NodeView {
         if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
         if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
         if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
-        let partialCorners = radius > 0 && corners != [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-        // `CALayer.render(in:)` ignores `maskedCorners`, so a filtered box with partial corners and a border or
-        // `clipBox` paints its fill and border as shape paths instead of a layer radius.
-        let shapedRadii = (!oneRadius || (hasBoxFilter && partialCorners && (anyBorder || clipBox != nil))) && shape == nil && oneBorder
+        let shapedRadii = !oneRadius && shape == nil && oneBorder
         // Sublayers sit above a backing store. A shaped fill must draw with
         // content painted there, or it covers the image or text.
         let paintsContent = (kind == "image" && !hasSymbol && raster != nil) || (isParagraph && !canRasterText)
@@ -646,12 +649,15 @@ extension NodeView {
         let animateGeometry = !CATransaction.disableActions()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let box = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) {
+        // The corner record (`cornerLayer`): here on a separate clip layer, below on the box's own, except while a
+        // flight shows the box with the radius it interpolates, until it lands (LLP 1013.000 D4)
+        let flying = flightLook != nil
+        if let box = separateClipLayer, !flying {
             box.cornerRadius = clipsOneAxis ? 0 : cornerRadius
             box.maskedCorners = corners
             box.cornerCurve = curve
         }
-        if layer.cornerCurve != curve { layer.cornerCurve = curve }
+        if !flying, layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()
         let picture = boxExtension?.picture?.layer
         let plainFill = shapedRadii ? nil : bg
@@ -676,15 +682,14 @@ extension NodeView {
             if layer.backgroundColor != nil { layer.backgroundColor = nil }
             if picture.backgroundColor != plainFill { picture.backgroundColor = plainFill }
         } else if layer.backgroundColor != layerFill { layer.backgroundColor = layerFill }
-        // A flight interpolates the radius itself (LLP 1013.000 D4).
         let layerRadius = coveredPastOwn ? 0 : cornerRadius
-        if flightLook == nil, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
+        if !flying, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
+        if !flying, layerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
         if let v = vibrancyView, !isParagraph {
             v.layer.cornerRadius = cornerRadius
             v.layer.maskedCorners = corners
             v.clipsToBounds = cornerRadius > 0
         }
-        if layerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
         if let picture {
             picture.cornerRadius = cornerRadius; picture.maskedCorners = corners; picture.cornerCurve = curve
         } else if let strip = boxExtension?.view as? ExtensionStrip {
