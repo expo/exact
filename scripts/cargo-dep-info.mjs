@@ -1084,6 +1084,19 @@ export function refreshCargoRustBindings(targetDir, target, profile, packages, e
   }
 }
 
+/** What `buildBake` does before its Cargo, for a build that runs Cargo on `workspace` itself (the Linux host's, and
+ * Android's headless one): EXACT_RUST_BINDINGS set in `env`, and each data crate's generated Rust refreshed. The
+ * crate's build script then watches that output rather than the Contract, so an edit that leaves it unchanged
+ * rebuilds no data crate. A data crate can be a path dependency outside the workspace, so every local package is
+ * refreshed, not only the members. */
+export function refreshWorkspaceBindings(workspace, target, profile, env) {
+  env.EXACT_RUST_BINDINGS = '1';
+  const listed = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: workspace, env, encoding: 'utf8', maxBuffer: 256 << 20 });
+  if (listed.status !== 0) return; // the build names what Cargo refused
+  const { packages, build_directory } = JSON.parse(listed.stdout);
+  refreshCargoRustBindings(env.CARGO_TARGET_DIR, target, profile, packages.filter(pkg => !pkg.source), env, build_directory);
+}
+
 /** `fresh`, for a compiler binary: also stale after an edit to the lockfile
  * or to the manifest of the workspace or of any crate it was built from. */
 export function freshCompiler(product) {
