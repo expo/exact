@@ -142,6 +142,44 @@ final class AgentScrollRangeIOSTests: XCTestCase {
         XCTAssertEqual(list["ry"] as? Double, 0, "the bottom inset is no range down: \(list)")
     }
 
+    /// A horizontal collection whose vertical axis also scrolls holds its size during a scroll to the top,
+    /// preserving any queued held height and applying the latest width and height once released.
+    func testAHorizontalCollectionFitRespectsAHeldSize() throws {
+        let (_, p) = mounted([
+            ["op": "collections", "items": [["view": 2, "axis": "x", "revision": 1, "scrollSequence": 0, "count": 20, "totalExtent": 2000,
+                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "list", "style": ["overflow_x": "scroll", "overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 600.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 100.0, "h": 600.0],
+            ["op": "content", "id": 2, "w": 2000.0, "h": 600.0],
+        ])
+        let node = try XCTUnwrap(p.views[2]), sv = try XCTUnwrap(node.scroll)
+        XCTAssertTrue(p.collections.owns(2))
+        XCTAssertTrue(sv.allowsVerticalScroll)
+        sv.contentSize = CGSize(width: 2000, height: 600)
+        // Overshoot above the top during a scroll to the top so `holdsSize` defers resizes.
+        sv.contentOffset.y = -40
+        node.scrollsToTop()
+        XCTAssertTrue(node.holdsSize(sv, for: CGSize(width: 2000, height: 650)))
+        XCTAssertEqual(sv.contentSize, CGSize(width: 2000, height: 600))
+        // A collection extent update during the hold keeps UIKit's live size and updates the queued held size.
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 2, "axis": "x", "revision": 2, "scrollSequence": 0, "count": 24, "totalExtent": 2400,
+                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]],
+        ]))
+        XCTAssertEqual(sv.contentSize, CGSize(width: 2000, height: 600), "live size stays held during scroll to top")
+        XCTAssertEqual(node.heldSize, CGSize(width: 2400, height: 650), "held size keeps queued height and takes new width")
+        // Once back in range and scroll to top ends, release applies the latest width and height.
+        sv.contentOffset.y = 0
+        node.scrollViewDidScrollToTop(sv)
+        XCTAssertNil(node.heldSize)
+        XCTAssertEqual(sv.contentSize, CGSize(width: 2400, height: 650))
+    }
+
     /// A scroller UIKit insets, as its bar does at the top, reports its scrollport (`port`) inside those insets: where
     /// its content shows, which the Duo smoke reads as the list's top edge under UIKit's bar.
     func testAnInsetScrollerReportsItsPortInsideTheInsets() throws {
