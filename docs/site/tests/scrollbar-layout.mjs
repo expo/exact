@@ -39,37 +39,56 @@ export function registerScrollbarLayoutTests({ visit }) {
     }
   });
 
-  test('the setup tabs draw no scrollbar, keep the underline on the header hairline, and scroll sideways when narrow', async () => {
+  test('the setup header shows tabs without a scrollbar above 640px, and a dropdown that fits its labels at 640px and below', async () => {
     const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {
       const page = await chrome.newPage();
-      for (const width of [1440, 390]) {
+      for (const width of [1440, 641]) {
         await page.setViewportSize({ width, height: 900 });
         await visit(page, '/');
         const strip = await page.evaluate(() => {
           const tablist = document.querySelector('[data-testid="setup"] [role="tablist"]');
           const bottom = element => element.getBoundingClientRect().bottom;
           const active = tablist.querySelector('[aria-selected="true"]');
-          const hidden = tablist.scrollWidth - tablist.clientWidth;
-          tablist.scrollLeft = hidden;
-          const reached = tablist.scrollLeft;
-          tablist.scrollLeft = 0;
           return {
+            dropdown: document.querySelector('[data-testid="setup-select"]').checkVisibility(),
             bars: [tablist.offsetWidth - tablist.clientWidth, tablist.offsetHeight - tablist.clientHeight],
-            overflowsVertically: tablist.scrollHeight > tablist.clientHeight,
+            overflows: [tablist.scrollWidth > tablist.clientWidth, tablist.scrollHeight > tablist.clientHeight],
             underlineClipped: bottom(active) - bottom(tablist) >= 0.5,
             underlineOffHairline: Math.abs(bottom(active) - bottom(tablist.parentElement)) >= 0.5,
-            scrollsSideways: hidden > 0 && Math.abs(reached - hidden) < 1,
           };
         });
         expect([width, strip]).toEqual([width, {
+          dropdown: false,
           bars: [0, 0],
-          overflowsVertically: false,
+          overflows: [false, false],
           underlineClipped: false,
           underlineOffHairline: false,
-          scrollsSideways: width < 600,
         }]);
       }
+      for (const width of [640, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, '/');
+        const picker = await page.evaluate(() => {
+          const select = document.querySelector('[data-testid="setup-select"]');
+          const style = getComputedStyle(select);
+          const context = document.createElement('canvas').getContext('2d');
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          const textEnd = select.getBoundingClientRect().right - parseFloat(style.paddingRight);
+          return {
+            tabs: document.querySelector('[data-testid="setup"] [role="tablist"]').checkVisibility(),
+            options: [...select.options].map(option => option.text),
+            labelsFit: [...select.options].every(option => context.measureText(option.text).width <= room),
+            chevronClearOfLabel: select.nextElementSibling.getBoundingClientRect().left >= textEnd,
+          };
+        });
+        expect([width, picker]).toEqual([width, { tabs: false, options: ['Agent prompt', 'CLI', 'Web & native'], labelsFit: true, chevronClearOfLabel: true }]);
+      }
+      await page.selectOption('[data-testid="setup-select"]', 'platforms');
+      await page.waitForFunction(() => document.getElementById('setup-tab-platforms').getAttribute('aria-selected') === 'true'
+        && document.getElementById('setup-panel-platforms').checkVisibility()
+        && !document.getElementById('setup-panel-prompt').checkVisibility());
     } finally {
       await chrome.close();
     }
