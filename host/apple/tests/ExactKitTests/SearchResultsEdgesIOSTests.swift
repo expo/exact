@@ -10,6 +10,31 @@ import XCTest
 /// its insets keep its first and last rows clear of the bars and the keys. As the keys go down, or the results' area
 /// changes size as in a fold, it stays drawn to those edges, and only its insets follow.
 extension SearchLevelsIOSTests {
+    func testAKeptQueryStaysInTheSearchFieldAsItCloses() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.openQuery("Fuji")
+        XCTAssertEqual(textDrawnDuringCancel(in: fixture), ["Fuji"], "the visible field keeps its query throughout dismissal")
+        XCTAssertEqual(fixture.search.controller.searchBar.text, "Fuji")
+        XCTAssertEqual(fixture.count("cancelCount"), 1)
+        XCTAssertEqual(fixture.count("emptyEdits"), 0)
+    }
+
+    func textDrawnDuringCancel(in fixture: Fixture) -> Set<String> {
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        var drawnText: Set<String> = []
+        let sampler = EachFrame {
+            let field = bar.searchTextField
+            guard controller.isBeingDismissed, field.window != nil, !field.isHidden,
+                  let drawn = field.layer.presentation(), drawn.opacity > 0, drawn.bounds.width > 48 else { return }
+            drawnText.insert(field.text ?? "")
+        }
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("the search closes")
+        sampler.stop()
+        return drawnText
+    }
+
     /// The results are a D2 owner with their ordinary band, whose content root clears the bars and whose list reaches
     /// back under them, D14's writer insetting it for the keys and the field (LLP 1123, "Paired search").
     func testTheResultsListRunsUnderTheBarsAndOnlyItsInsetsFollowTheKeysAndTheArea() throws {

@@ -81,6 +81,22 @@ extension SearchLevelsIOSTests {
         try checkDraft(fixture, bar: "", binding: "newer", heard: "xyzに")
     }
 
+    func testPairedCancelShowsTheMarkedDraftThroughDismissalBeforeClearingIt() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try draftFixture(detail: true)
+        try fixture.navigate("/take-query")
+        let editor = fixture.search.bindEditor()
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        waitFor("the app hears the marked text") { self.draftSlots(fixture)["heard"] as? String == "xyzに" }
+        XCTAssertTrue(fixture.session.navigate("/new-query"))
+        try checkDraft(fixture, bar: "xyzに", binding: "newer", heard: "xyzに")
+        XCTAssertNotNil(editor.markedTextRange)
+
+        XCTAssertEqual(textDrawnDuringCancel(in: fixture), ["xyzに"], "the visible field keeps the draft throughout dismissal")
+        XCTAssertFalse(fixture.search.controller.isActive)
+        try checkDraft(fixture, bar: "", binding: "newer", heard: "", empties: 1, cancels: 1)
+    }
+
     func testPairedCancelThatFocusesTheFieldReopensTheSearchWithItsDraft() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
         let fixture = try draftFixture()
