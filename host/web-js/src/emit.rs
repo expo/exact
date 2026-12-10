@@ -521,13 +521,14 @@ pub fn emit_with_answers(
         let language = em.uses.rt("language");
         let _ = write!(after, "{language}(s_{});", slot.0);
     }
-    // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
-    // shared.js, which loads with the presence piece after first paint: a
-    // plan with one links it and asks at boot, since the route that declares
-    // it is seldom mounted then, and its first push would otherwise cut.
+    // @ref LLP 1013.001 D2, LLP 1013.004 D1 — a route's own entrance/exit and
+    // cross-route `sharedElement` pairs play through shared.js, which loads
+    // with the presence piece after first paint: a plan with any of them links
+    // it and asks at boot, since a route that declares a part or an uncurved
+    // `sharedElement` may have no mounted layout/exit style at first paint.
     // `startViewTransition()` plays through shared.js too, so an action that
     // names it does the same.
-    if em.route_parts || commands.iter().any(|c| c == "startViewTransition") {
+    if em.route_parts || em.shared.has_any || commands.iter().any(|c| c == "startViewTransition") {
         let (shared, load) = (em.uses.rt("useShared"), em.uses.rt("pr"));
         let _ = write!(after, "{shared}();{load}();");
     }

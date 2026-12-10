@@ -2484,14 +2484,15 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Websites
 
-- **A photo that should fly between two pages stays put while the page beneath is
-  mounted.** On the web as natively, a `sharedElement` name pairs only when the leaver is
-  destroyed and the arriver created in one commit. A site that keeps every stack entry's
-  content (`for e in t.stack`) destroys nothing on a push. Keep each route's `navigationKey`
-  column mounted (the host's Back needs the route beneath) and put its content under
-  `if inApp or e.id == top(nav).id`: in a browser the card leaves as the product arrives, and
-  `shared.js` runs a view transition. A Back or Forward flies too, unless the browser
-  animated it itself (`hasUAVisualTransition`: a phone browser's swipe back can).
+- **Cross-route `sharedElement` pairs fly on mounted web stacks (LLP 1013.004).** A
+  `sharedElement` name held once by the leaving route and once by the arriving route on a
+  mounted stack (`for e in t.stack`) flies across pushes and pops on the web as it does on
+  iOS and Android, with or without `-exact-layout-transition` and alongside any declared
+  `::view-transition-new` or `::view-transition-old` route part. Explicit route cuts
+  (`animation="none"`), sheets, `navigationSource` zooms, duplicates in one route, reduced
+  motion, and browser-animated traversals (`hasUAVisualTransition`) fly nothing. Keeping
+  route bodies mounted also preserves scroll position and local state beneath the top
+  route without needing an `if e.id == top(nav).id` gate.
 
 - **A parameterized page is absent from a static build unless its route lists its
   pages.** Declare it with `render=build pages=productPages()`. The source returns

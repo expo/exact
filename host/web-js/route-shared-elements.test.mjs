@@ -1,11 +1,11 @@
 // Cross-route `sharedElement` flights on mounted stacks on the JS target (LLP 1013.004 D1):
 // pushing or popping a route on a mounted stack (`for e in stack(nav)`) pairs each name held
 // once by the leaving route and once by the arriving route, with or without an authored
-// `-exact-layout-transition`, alongside declared route parts, while cuts (`animation="none"`),
-// sheets, zoom (`navigationSource`), duplicates, and reduced motion fly nothing.
+// `-exact-layout-transition` or route parts, alongside declared route parts, while cuts
+// (`animation="none"`), sheets, zoom (`navigationSource`), duplicates, and reduced motion fly nothing.
 import { expect, beforeAll, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { webCompiler } from './module.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
@@ -41,8 +41,12 @@ style Cuts
 
 component App
   state tick = 0
+  state picked = "a"
   action go(to: string)
     nav = push(nav, to)
+  action pickAndGo
+    picked = "b"
+    nav = push(nav, path("detail"))
   action back
     nav = back(nav)
   action bump
@@ -57,6 +61,9 @@ component App
             text "Badge" sharedElement="plain" testId="home-plain"
             box sharedElement="dup" width=20 height=20 background-color="#aa2222" testId="home-dup-1"
             box sharedElement="dup" width=20 height=20 background-color="#aa2222" testId="home-dup-2"
+            column role="listbox" aria-label="Items"
+              button role="option" aria-selected=(picked == "b") press=pickAndGo testId="pick-and-go"
+                text "Pick and Detail"
             button press=go(path("detail")) testId="go-detail"
               text "Detail"
             button press=go(path("reveal")) testId="go-reveal"
@@ -105,25 +112,130 @@ component App
             text "No shared elements here"
 `;
 
-let dir, server;
-beforeAll(async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+// Minimal standalone app with ONLY bare `sharedElement` (no `-exact-layout-transition`,
+// no `::view-transition-*`, no `startViewTransition()`), plus a cross-route portal mover.
+const BARE_SOURCE = `routes nav
+  home "/"
+  detail "/detail"
+
+component App
+  action go
+    nav = push(nav, path("detail"))
+  action back
+    nav = back(nav)
+
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" position="relative" width="100%" height="100%"
+      box portal=(top(nav).name == "home" ? "home-slot" : "detail-slot") sharedElement="live-player" width=120 height=80 background-color="#118855" testId="live-player"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` testId="bare-home" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            box sharedElement="cover" width=80 height=60 background-color="#2266aa" testId="bare-home-cover"
+            box id="home-slot" width=120 height=80
+            button press=go testId="bare-go"
+              text "Go"
+        else
+          column navigationKey=\`\${e.id}\` testId="bare-detail" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="bare-back"
+              text "Back"
+            box sharedElement="cover" width=240 height=160 background-color="#2266aa" testId="bare-detail-cover"
+            box id="detail-slot" width=240 height=160
+`;
+
+// Top-gated stack (`if e.id == top(nav).id`) verifying excluded routes (cut/sheet/zoom) still block flights.
+const GATED_SOURCE = `routes nav
+  home "/"
+  cut "/cut"
+  sheet "/sheet"
+  zoom "/zoom"
+
+style Cuts
+  ::view-transition-new
+    animation="none"
+  ::view-transition-old
+    animation="none"
+
+component App
+  action go(to: string)
+    nav = push(nav, to)
+  action back
+    nav = back(nav)
+
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" position="relative" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 background-color="white" padding=16 gap=8
+            if e.id == top(nav).id
+              box id="gated-src" sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=80 height=60 background-color="#2266aa" testId="gated-home-cover"
+              button press=go(path("cut")) testId="gated-cut"
+                text "Cut"
+              button press=go(path("sheet")) testId="gated-sheet"
+                text "Sheet"
+              button press=go(path("zoom")) testId="gated-zoom"
+                text "Zoom"
+        else if e.name == "cut"
+          column navigationKey=\`\${e.id}\` class=Cuts position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="gated-back-cut"
+              text "Back"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa"
+        else if e.name == "sheet"
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" background-color="white" padding=16 gap=8
+            button id="back" press=back testId="gated-back-sheet"
+              text "Close"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=200 height=120 background-color="#2266aa"
+        else
+          column navigationKey=\`\${e.id}\` navigationSource="gated-src" position="absolute" inset=0 background-color="white" padding=16 gap=8
+            button id="back" press=back testId="gated-back-zoom"
+              text "Back"
+            box sharedElement="cover" -exact-layout-transition="300ms 0ms linear" width=240 height=160 background-color="#2266aa"
+`;
+
+function serveDist(dist) {
+  const base = resolve(dist);
+  return Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const pathname = new URL(req.url).pathname;
+      const rel = pathname === '/' || !pathname.includes('.') ? 'index.html' : pathname.slice(1);
+      const target = resolve(base, rel);
+      if (target !== base && !target.startsWith(base + sep)) return new Response('forbidden', { status: 403 });
+      const file = Bun.file(target);
+      return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
+    },
+  });
+}
+
+async function buildFixture(name, source) {
   const root = resolve(import.meta.dir, '../..');
-  dir = mkdtempSync(resolve(root, 'target/route-shared-elements-test-'));
-  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Route Shared', app: { id: 'test.route-shared', name: 'Route Shared' }, host: { web: {} } }));
-  writeFileSync(resolve(dir, 'app.contract'), SOURCE);
+  const dir = mkdtempSync(resolve(root, `target/${name}-test-`));
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name, app: { id: `test.${name}`, name }, host: { web: {} } }));
+  writeFileSync(resolve(dir, 'app.contract'), source);
   const dist = resolve(dir, 'dist');
-  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'route-shared', '--out', dist, '--render', 'none'], {
+  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', name, '--out', dist, '--render', 'none'], {
     cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
   });
   const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
   expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
-  server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
-    const path = new URL(req.url).pathname, file = Bun.file(resolve(dist, path === '/' || !path.includes('.') ? 'index.html' : path.slice(1)));
-    return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
-  } });
+  return { dir, server: serveDist(dist) };
+}
+
+let mainFx, bareFx, gatedFx;
+beforeAll(async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  [mainFx, bareFx, gatedFx] = await Promise.all([
+    buildFixture('route-shared', SOURCE),
+    buildFixture('route-shared-bare', BARE_SOURCE),
+    buildFixture('route-shared-gated', GATED_SOURCE),
+  ]);
 }, 120_000);
-afterAll(() => { server?.stop(true); if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => {
+  for (const fx of [mainFx, bareFx, gatedFx]) {
+    fx?.server?.stop(true);
+    if (fx?.dir) rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
 
 const HOOK = () => {
   window.__vt = [];
@@ -173,22 +285,23 @@ const HOOK = () => {
   };
 };
 
-async function openPage({ reducedMotion = 'no-preference' } = {}) {
+async function openPage(fx, { reducedMotion = 'no-preference' } = {}) {
   const browser = await suiteBrowser('chromium');
   const context = await browser.newContext({ viewport: { width: 390, height: 700 }, reducedMotion });
   const p = await context.newPage(), errors = [];
   p.on('pageerror', e => errors.push(e.message));
   await p.addInitScript(HOOK);
-  await p.goto(server.url.href);
+  await p.goto(fx.server.url.href);
   await p.waitForFunction(() => typeof globalThis.exact?.afterCommit === 'function');
   const reset = () => p.evaluate(() => { window.__vt.length = 0; });
   const log = () => p.evaluate(() => window.__vt.slice());
+  const waitSettled = () => p.waitForFunction(() => window.__vt.every(e => e.finished) && !document.getAnimations().some(a => a.playState === 'running'));
   const waitDone = (count = 1) => p.waitForFunction(n => window.__vt.length >= n && window.__vt.every(e => e.finished), count);
-  return { p, errors, reset, log, waitDone, close: () => context.close() };
+  return { p, errors, reset, log, waitDone, waitSettled, close: () => context.close() };
 }
 
 engineTest.chromium('mounted-stack push and pop pair unique sharedElements with and without -exact-layout-transition and skip duplicates', async () => {
-  const { p, errors, reset, log, waitDone, close } = await openPage();
+  const { p, errors, reset, log, waitDone, close } = await openPage(mainFx);
   try {
     await reset();
     await p.click('[data-testid="go-detail"]');
@@ -218,14 +331,50 @@ engineTest.chromium('mounted-stack push and pop pair unique sharedElements with 
     expect(popLog[0].before).toEqual(['detail-cover', 'detail-plain']);
     expect(popLog[0].after).toEqual(['home-cover', 'home-plain']);
     expect(popLog[0].groups.map(g => g.duration).sort((a, b) => a - b)).toEqual([300, 320]);
+
+    // Selecting a listbox option (`aria-selected="true"`) alongside push must not suppress the flight.
+    await reset();
+    await p.click('[data-testid="pick-and-go"]');
+    await waitDone(1);
+    const optionLog = await log();
+    expect(optionLog.length).toBe(1);
+    expect(optionLog[0].skipped).toBe(false);
+    expect(optionLog[0].after).toEqual(['detail-cover', 'detail-plain']);
     expect(errors).toEqual([]);
   } finally {
     await close();
   }
 }, 60_000);
 
-engineTest.chromium('hybrid route part plays alongside cross-route sharedElement, hides leaver in held beneath route, and restores it', async () => {
-  const { p, errors, reset, log, waitDone, close } = await openPage();
+engineTest.chromium('standalone bare sharedElement app loads shared.js at boot and flies cover and portal across push and pop', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage(bareFx);
+  try {
+    await reset();
+    await p.click('[data-testid="bare-go"]');
+    await waitDone(1);
+    const pushLog = await log();
+    expect(pushLog.length).toBe(1);
+    expect(pushLog[0].skipped).toBe(false);
+    expect(pushLog[0].before).toEqual(['bare-home-cover', 'live-player']);
+    expect(pushLog[0].after).toEqual(['bare-detail-cover', 'live-player']);
+    expect(pushLog[0].groups.map(g => g.duration)).toEqual([320, 320]);
+
+    await reset();
+    await p.click('[data-testid="bare-back"]');
+    await waitDone(1);
+    const popLog = await log();
+    expect(popLog.length).toBe(1);
+    expect(popLog[0].skipped).toBe(false);
+    expect(popLog[0].before).toEqual(['bare-detail-cover', 'live-player']);
+    expect(popLog[0].after).toEqual(['bare-home-cover', 'live-player']);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+engineTest.chromium('hybrid route part plays alongside cross-route sharedElement, hides leaver in held beneath route, and handles mid-flight Back', async () => {
+  const { p, errors, reset, log, waitDone, close } = await openPage(mainFx);
   try {
     await reset();
     await p.click('[data-testid="go-reveal"]');
@@ -239,7 +388,6 @@ engineTest.chromium('hybrid route part plays alongside cross-route sharedElement
     expect(pushLog[0].parts).toEqual(['::view-transition-new enter']);
     expect(pushLog[0].groups.some(g => g.duration === 400)).toBe(true);
     expect(pushLog[0].groupZ).toContain(1);
-    // Inline visibility on the leaving element is restored once the transition ends.
     expect(await p.evaluate(() => document.querySelector('[data-testid="home-cover"]').style.visibility)).toBe('');
 
     await reset();
@@ -252,52 +400,78 @@ engineTest.chromium('hybrid route part plays alongside cross-route sharedElement
     expect(popLog[0].after).toEqual(['home-cover']);
     expect(popLog[0].parts).toEqual(['::view-transition-old leave']);
     expect(popLog[0].groups.some(g => g.duration === 300)).toBe(true);
+
+    // Mid-flight Back while Reveal entrance is still running must fly back cleanly and restore home visibility.
+    await reset();
+    await p.click('[data-testid="go-reveal"]');
+    await p.waitForFunction(() => window.__vt.length === 1 && window.__vt[0].ready);
+    await p.evaluate(() => document.querySelector('[data-testid="back-reveal"]').click());
+    await waitDone(2);
+    const interruptLog = await log();
+    expect(interruptLog[0].skipped).toBe(true);
+    expect(interruptLog[1].skipped).toBe(false);
+    expect(interruptLog[1].after).toEqual(['home-cover']);
+    expect(interruptLog[1].groups.some(g => g.duration === 300)).toBe(true);
+    expect(await p.evaluate(() => document.querySelector('[data-testid="home-cover"]').style.visibility)).toBe('');
     expect(errors).toEqual([]);
   } finally {
     await close();
   }
 }, 60_000);
 
-engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, and reduced motion fly no cross-route shared elements', async () => {
-  const { p, errors, reset, log, close } = await openPage();
+engineTest.chromium('cuts, sheets, zoom routes, non-matching routes, top-gated exclusions, and reduced motion fly no cross-route shared elements', async () => {
+  const { p, errors, reset, log, waitSettled, close } = await openPage(mainFx);
   try {
     for (const [go, back] of [['go-cut', 'back-cut'], ['go-sheet', 'back-sheet'], ['go-zoom', 'back-zoom'], ['go-plain', 'back-plain']]) {
       await reset();
       await p.click(`[data-testid="${go}"]`);
       await p.waitForSelector(`[data-testid="${back}"]`);
-      await p.waitForTimeout(80);
+      await waitSettled();
       const pushActive = (await log()).filter(e => !e.skipped && e.groups.length > 0);
       expect(pushActive, go).toEqual([]);
       await reset();
       await p.click(`[data-testid="${back}"]`);
       await p.waitForFunction(sel => !document.querySelector(sel), `[data-testid="${back}"]`);
-      await p.waitForTimeout(80);
-      const popActive = (await log()).filter(e => !e.skipped && e.groups.length > 0);
-      expect(popActive, back).toEqual([]);
+      await waitSettled();
+      const popLog = await log();
+      expect(popLog.filter(e => !e.skipped && e.groups.length > 0), back).toEqual([]);
+      if (back === 'back-plain') expect(popLog.length).toBe(0);
     }
-    // Popping a route with no sharedElement starts zero view transitions.
-    await p.click('[data-testid="go-plain"]');
-    await p.waitForSelector('[data-testid="back-plain"]');
-    await p.waitForTimeout(50);
-    await reset();
-    await p.click('[data-testid="back-plain"]');
-    await p.waitForTimeout(50);
-    expect((await log()).length).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await close();
   }
+
+  // Even when a top-gated `if e.id == top(nav).id` unmounts the source, excluded routes fly nothing.
+  const gated = await openPage(gatedFx);
+  try {
+    for (const [go, back] of [['gated-cut', 'gated-back-cut'], ['gated-sheet', 'gated-back-sheet'], ['gated-zoom', 'gated-back-zoom']]) {
+      await gated.reset();
+      await gated.p.click(`[data-testid="${go}"]`);
+      await gated.p.waitForSelector(`[data-testid="${back}"]`);
+      await gated.waitSettled();
+      const active = (await gated.log()).filter(e => !e.skipped && e.groups.length > 0);
+      expect(active, go).toEqual([]);
+      await gated.p.click(`[data-testid="${back}"]`);
+      await gated.p.waitForFunction(sel => !document.querySelector(sel), `[data-testid="${back}"]`);
+      await gated.waitSettled();
+    }
+    expect(gated.errors).toEqual([]);
+  } finally {
+    await gated.close();
+  }
 }, 60_000);
 
 engineTest.chromium('reduced motion starts zero view transitions on mounted-stack sharedElement push and pop', async () => {
-  const { p, errors, reset, log, close } = await openPage({ reducedMotion: 'reduce' });
+  const { p, errors, reset, log, waitSettled, close } = await openPage(mainFx, { reducedMotion: 'reduce' });
   try {
     await reset();
     await p.click('[data-testid="go-detail"]');
     await p.waitForSelector('[data-testid="back-detail"]');
-    await p.waitForTimeout(50);
+    await waitSettled();
     await p.click('[data-testid="back-detail"]');
-    await p.waitForTimeout(50);
+    await p.waitForFunction(() => !document.querySelector('[data-testid="back-detail"]'));
+    await waitSettled();
     expect((await log()).length).toBe(0);
     expect(errors).toEqual([]);
   } finally {
