@@ -479,12 +479,16 @@ const COUNTERS = ['instances', 'created', 'retired', 'evaluated', 'unchanged', '
 
 /** A `perf` read lists the `PERF_SITES` lowest-numbered sites and walks at most `PERF_VIEWS` views (LLP 1079 D2;
  * runner/src/perf.rs, host/web-js/perf.js). What a truncated read reached: `sites`, the highest site it listed past
- * the site bound, or exactly 500 when the walk stopped too; `views`, a walk that stopped, which leaves only `instances`
- * low (other counters are site-wide); `unknown`, neither shown: a difference keeps only the sites that read listed. */
+ * the site bound, or exactly 500 when the walk stopped too; `views`, a walk that stopped; `unknown`, neither shown;
+ * and `gaps`, whether it may have left out a site below `sites`, which a difference then counts only where the first
+ * read listed it. A whole page's read (no `target`) whose walk stops leaves only `instances` low, since both hosts
+ * list every site with work after it; a view's leaves a site placed under it past the walk (a portal, a moved view)
+ * out, as an unknown bound may. */
 export const PERF_SITES = 500, PERF_VIEWS = 20000;
 export function perfBounds(r) {
   const sites = r.truncated && r.sites?.length >= PERF_SITES ? Math.max(...r.sites.map(x => x.site)) : null, views = !!r.truncated && r.walked >= PERF_VIEWS;
-  return { sites, views, unknown: !!r.truncated && sites == null && !views };
+  const unknown = !!r.truncated && sites == null && !views;
+  return { sites, views, unknown, gaps: unknown || (views && r.target != null) };
 }
 /** What a read reached, in words, for a refusal: the bound `b` names, else the walk. */
 export const perfBoundsText = (b, walked) => [...(b.sites != null ? [`listed ${PERF_SITES} sites, a read's most`] : []),
@@ -685,7 +689,7 @@ export function perfDelta(a, b, { partial = false } = {}) {
   if (a.incarnation !== b.incarnation) throw Error(`perf: incarnation ${a.incarnation} → ${b.incarnation} between the reads; no difference is defined`);
   if (b.seq < a.seq) throw Error(`perf: seq went back (${a.seq} → ${b.seq}): the runner restarted between the reads`);
   const [first, second] = [perfBounds(a), perfBounds(b)], cut = Math.min(first.sites ?? Infinity, second.sites ?? Infinity);
-  const before = new Map(a.sites.map(x => [x.site, x])), covered = x => x.site <= cut && (!first.unknown || before.has(x.site));
+  const before = new Map(a.sites.map(x => [x.site, x])), covered = x => x.site <= cut && (!first.gaps || before.has(x.site));
   const sites = b.sites.filter(covered).map(x => {
     const was = before.get(x.site), d = { ...x };
     for (const k of COUNTERS.slice(1)) if (typeof x[k] === 'number') {
@@ -752,7 +756,7 @@ export function perfDelta(a, b, { partial = false } = {}) {
   const walked = a.truncated && b.truncated
     ? (a.walked != null && b.walked != null ? Math.max(a.walked, b.walked) : (a.walked ?? b.walked))
     : a.truncated ? a.walked : b.walked;
-  const bounds = { sites: Number.isFinite(cut) ? cut : null, views: first.views || second.views, unknown: first.unknown || second.unknown };
+  const bounds = { sites: Number.isFinite(cut) ? cut : null, views: first.views || second.views, unknown: first.unknown || second.unknown, gaps: first.gaps || second.gaps };
   return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), bounds, walked, from: { seq: a.seq, clock: a.clock } };
 }
 
@@ -882,7 +886,7 @@ export function renderPerf(r) {
   // What a bounded read leaves out (`perfBounds`): the sites past the last it lists, in plan order, and whole `instances`.
   const bounds = r.truncated ? r.bounds ?? perfBounds(r) : null, last = bounds?.sites != null && r.sites.find(x => x.site === bounds.sites);
   const partial = bounds ? ` · partial: ${[bounds.sites != null && `a read lists ${PERF_SITES} sites, so sites after ${last ? where(last) : `site ${bounds.sites}`} in plan order ${bounds.views ? 'may be' : 'are'} left out`,
-    bounds.views && `a read walks ${PERF_VIEWS} views, so \`instances\` counts only those`, bounds.unknown && `${r.walked} walked`].filter(Boolean).join('; ')}` : '';
+    bounds.views && `a read walks ${PERF_VIEWS} views, so \`instances\` counts only those${bounds.gaps && !bounds.unknown ? ', and a site reached past them may be left out' : ''}`, bounds.unknown && `${r.walked} walked`].filter(Boolean).join('; ')}` : '';
   return [`${r.target ?? 'every root'} — seq ${span(r.from?.seq, r.seq)} · clock ${span(r.from?.clock, r.clock)} ms · incarnation ${r.incarnation}${partial}${unmapped ? ` · source unavailable: ${unmapped.source?.reason ?? 'no development source map'}` : ''}`,
     pad(head), ...rows.map(pad), ...(handlers.length ? ['handlers', ...handlers] : []), ...(r.resources?.length ? ['resources asked', ...r.resources.map(x => `  ${x.name}: ${x.asked}`)] : []), ...['work', 'hostWork'].filter(k => r[k]).map(k => r[k].unmeasured ? `${k}: ${r[k].unmeasured}` : r[k].measured === false && r[k].since == null ? `${k}: no host work measured` : `${k}${r[k].measured === false ? ' (counting stopped; totals until then)' : ''} (${r[k].scope}, since ${r[k].since ?? 'unmeasured'} ${r[k].timebase}): ${Object.entries(r[k].counts ?? {}).map(([n,v]) => `${n}=${v}`).join(' ')}`)].join('\n');
 }
@@ -905,7 +909,8 @@ export async function readTrace(file, locate = () => [], plan = null) {
   const maps = sourceMapReaders([...(plan ? planLocators(plan) : []), ...(t.map ? [] : locate(t.identity?.app))]);
   if (t.map) maps.add(t.map);
   await maps.refresh();
-  const perf = t.perf && !t.perf.error ? { target: 'every root', ...t.perf } : null;
+  // A trace's read is the whole page's: no target (`renderPerf` prints `every root`).
+  const perf = t.perf && !t.perf.error ? { target: null, ...t.perf } : null;
   const digest = perf?.plan ?? t.plan;
   for (const site of [...(perf?.sites ?? []), ...(perf?.handlers ?? [])]) { const n = { planDigest: digest, site: site.site }; maps.attach(n); site.source = n.sourceMap; }
   const out = { ...t, perf };
@@ -1395,15 +1400,6 @@ export function worldView(session, name) {
     },
     hold: (code, ms) => session.type(name, {key:code, for:ms}),
   };
-}
-
-// @ref LLP 1123 D10 — the layout regions, `env(-exact-<region>-inset-<edge>)`: the Apple hosts report UIKit's and
-// AppKit's; a host that reports none resolves each to its safe area, which is what its facts then say too.
-const REGIONS = ['safe-area-corners', 'layout-margins', 'layout-margins-corners', 'readable-content', 'readable-content-corners'];
-export function withRegions(env) {
-  if (!env || typeof env !== 'object') return env;
-  for (const region of REGIONS) for (const edge of ['top', 'right', 'bottom', 'left']) env[`-exact-${region}-inset-${edge}`] ??= env[`safe-area-inset-${edge}`] ?? 0;
-  return env;
 }
 
 /** A world's look frame as text (LLP 1127.000): its tells, its draws, or why an entity is or is not drawn. */

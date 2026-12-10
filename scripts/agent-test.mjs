@@ -323,9 +323,9 @@ export function perfExpectation(measured, st, resources = []) {
     let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
     if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
-    // A read that only stopped its walk lists every site with work (`perfBounds`): its counts are whole.
+    // A whole page's read that only stopped its walk lists every site with work (`perfBounds`): its counts are whole.
     const bounds = read.bounds ?? perfBounds(read);
-    if (bounds.sites != null || bounds.unknown) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'}, which ${perfBoundsText(bounds, read.walked)}, so sites ${bounds.views ? 'may be' : 'are'} left out; name the \`testId\` of a view that holds fewer`;
+    if (bounds.sites != null || bounds.gaps) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'}, which ${perfBoundsText(bounds, read.walked)}, so sites ${bounds.views ? 'may be' : 'are'} left out; name the \`testId\` of a view that holds fewer`;
     if (read.removed) return `\`expect perf ${said}\` cannot be counted: "${st.target}" left the screen during the \`perf\` block at line ${measured.line}`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)

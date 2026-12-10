@@ -899,12 +899,20 @@ test('a whole page past a read\'s bounds is differenced up to its cut, and its o
   expect(() => perfDelta(before, after)).toThrow('perf: the first read listed 500 sites, a read\'s most; name a narrower target');
   const delta = perfDelta(before, after, { partial: true });
   expect([delta.sites.length, delta.sites.find(x => x.site === 7).created, delta.sites.some(x => x.site === 500)]).toEqual([500, 3, false]);
-  expect(delta.bounds).toEqual({ sites: 499, views: false, unknown: false });
+  expect(delta.bounds).toEqual({ sites: 499, views: false, unknown: false, gaps: false });
   expect(render('perf', delta).split('\n')[0]).toContain('incarnation 1 · partial: a read lists 500 sites, so sites after site 499 in plan order are left out ·');
   // A walk that stopped lists every site with work: only `instances` is low.
   const walk = { ...read(1, [1, 2]), walked: 20000 };
   expect(() => perfDelta(walk, walk)).toThrow('perf: the first read walked 20000 views, a read\'s most; name a narrower target');
   expect(render('perf', walk).split('\n')[0]).toContain('partial: a read walks 20000 views, so `instances` counts only those');
+  // A view's walk that stopped can miss a portaled or moved site past it, at any number: a site its first read did
+  // not list is not counted, and the output says sites may be left out.
+  const view = (seq, ids) => ({ ...read(seq, ids), target: 'panel', walked: 20000 });
+  const panel = perfDelta(view(1, [1]), view(3, [1, 2]), { partial: true });
+  expect([panel.sites.map(x => x.site), panel.bounds.gaps]).toEqual([[1], true]);
+  // A view whose testId reads like the whole page's label is still a view.
+  expect(perfDelta({ ...view(1, [1]), target: 'every root' }, { ...view(3, [1, 2]), target: 'every root' }, { partial: true }).bounds.gaps).toBe(true);
+  expect(render('perf', panel).split('\n')[0]).toContain('so `instances` counts only those, and a site reached past them may be left out');
   // 500 sites from a walk that stopped may be every site with work: the reply cannot tell.
   expect(render('perf', { ...read(1, ids(500)), walked: 20000 }).split('\n')[0]).toContain('sites after site 499 in plan order may be left out');
 });
