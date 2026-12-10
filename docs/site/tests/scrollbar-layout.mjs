@@ -39,6 +39,42 @@ export function registerScrollbarLayoutTests({ visit }) {
     }
   });
 
+  test('the setup tabs draw no scrollbar, keep the underline on the header hairline, and scroll sideways when narrow', async () => {
+    const chrome = await suiteBrowser('chromium', classicScrollbars);
+    try {
+      const page = await chrome.newPage();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, '/');
+        const strip = await page.evaluate(() => {
+          const tablist = document.querySelector('[data-testid="setup"] [role="tablist"]');
+          const bottom = element => element.getBoundingClientRect().bottom;
+          const active = tablist.querySelector('[aria-selected="true"]');
+          const hidden = tablist.scrollWidth - tablist.clientWidth;
+          tablist.scrollLeft = hidden;
+          const reached = tablist.scrollLeft;
+          tablist.scrollLeft = 0;
+          return {
+            bars: [tablist.offsetWidth - tablist.clientWidth, tablist.offsetHeight - tablist.clientHeight],
+            overflowsVertically: tablist.scrollHeight > tablist.clientHeight,
+            underlineClipped: bottom(active) - bottom(tablist) >= 0.5,
+            underlineOffHairline: Math.abs(bottom(active) - bottom(tablist.parentElement)) >= 0.5,
+            scrollsSideways: hidden > 0 && Math.abs(reached - hidden) < 1,
+          };
+        });
+        expect([width, strip]).toEqual([width, {
+          bars: [0, 0],
+          overflowsVertically: false,
+          underlineClipped: false,
+          underlineOffHairline: false,
+          scrollsSideways: width < 600,
+        }]);
+      }
+    } finally {
+      await chrome.close();
+    }
+  });
+
   test('a page keeps its frame and text in place whether it scrolls and while a dialog locks its scroll', async () => {
     const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {

@@ -86,13 +86,13 @@ style AgentPillBody
   min-width=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.35 color="var(--color-text-secondary)"
 
 style SetupTab
-  padding="11px 0" margin-bottom=-1 border-bottom="2px solid transparent"
+  padding="11px 0" border-bottom="2px solid transparent"
   color="var(--color-text-secondary)" transition="color 120ms ease"
   :hover
     color="var(--color-text-default)"
 
 style SetupTabActive
-  padding="11px 0" margin-bottom=-1 border-bottom="2px solid var(--color-text-default)"
+  padding="11px 0" border-bottom="2px solid var(--color-text-default)"
   color="var(--color-text-default)"
   :hover
     color="var(--color-text-default)"
@@ -241,7 +241,7 @@ component Setup
     column align-items="center" testId="setup"
       column align-self="stretch" border="0.5px solid var(--color-border-default)" border-radius=12 background-color="var(--color-background-code)" overflow="hidden"
         row align-items="center" justify-content="space-between" gap=12 padding="0 6px 0 16px" border-bottom="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-subtle)"
-          row role="tablist" aria-label="Set up Exact" gap=18 overflow-x="auto"
+          row role="tablist" aria-label="Set up Exact" gap=18 min-width=0 margin-bottom=-1 overflow-x="auto" overflow-y="hidden" scrollbar-width="none"
             button id="setup-tab-prompt" press=pickPrompt key=tabKey appearance="none" role="tab" aria-selected=(tab == "prompt") class=(tab == "prompt" ? SetupTabActive : SetupTab) testId="setup-tab-prompt"
               text "Agent prompt" font-size="var(--text-sm)" font-weight=500 white-space="nowrap"
             button id="setup-tab-cli" press=pickCli key=tabKey appearance="none" role="tab" aria-selected=(tab == "cli") class=(tab == "cli" ? SetupTabActive : SetupTab) data-markdown-ignore="true" testId="setup-tab-cli"
