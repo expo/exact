@@ -1217,7 +1217,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // properties (`BoxLayerMac.swift`) gets them now, not at the next
         // display, so a new filtered box is not pictured empty.
         if layerBoxEligible, !Capture.capturing { applyLayerPaint() }
-        f.render(target, clip: resolvedClipMask(), scale: pixelScale ?? 2, dark: drawsDark,
+        // A box the batch restyled displays before its picture is compared with its last drawing
+        target.displayIfNeeded()
+        let (input, clip) = filterMasks(pictured: f.pictures(target))
+        f.render(target, input: input, clip: clip, scale: pixelScale ?? 2, dark: drawsDark,
                  node: id, fresh: fresh, shown: window == nil || !visibleRect.isEmpty) { [weak self] in
             if let self { overflowClipGeometryChanged(); presenter?.boxFilters?.landed(self) }
         }
