@@ -521,6 +521,7 @@ component App
         .expect("dot item_badge projected on disabled tab");
     assert_eq!(archive_dot.fill, [0x22, 0xc5, 0x5e, 0xff]);
     let inbox_node = bottom.tabs[1].node;
+    let alerts_node = bottom.tabs[2].node;
     // Text badge takes Tab.badge precedence over Tab.item_badge.
     assert_eq!(bottom.tabs[4].badge.as_deref(), Some("3"));
     assert!(bottom.tabs[4].item_badge.is_none());
@@ -534,11 +535,51 @@ component App
         assert!(
             layout.items.iter().any(|item| matches!(
                 item,
-                Item::Fill(shape, color) if *color == expected && (shape.rect.2 - 6.0).abs() < 0.01
+                Item::BadgeDot(shape, color) if *color == expected && (shape.rect.2 - 6.0).abs() < 0.01
             )),
-            "bottom NavigationBar paints 6 dp dot badge for {expected:?}"
+            "bottom NavigationBar paints 6 dp dot badge above content for {expected:?}"
         );
     }
+    // Label-only dot sits past the trailing edge of the "Alerts" label instead of covering its text.
+    let alerts_text = layout
+        .texts()
+        .into_iter()
+        .find(|(n, _)| *n == alerts_node)
+        .expect("alerts label rect")
+        .1;
+    let alerts_dot_rect = layout
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::BadgeDot(shape, color) if *color == [0x10, 0x10, 0x10, 0xff] => Some(shape.rect),
+            _ => None,
+        })
+        .expect("alerts dot rect");
+    assert!(
+        alerts_dot_rect.0 >= alerts_text.0 + alerts_text.2,
+        "label-only dot clears label text: dot={alerts_dot_rect:?}, text={alerts_text:?}"
+    );
+    // Rasterize the bottom bar and verify the icon tab's dot paints on top of symbol/ripple layers.
+    let mut raster = crate::raster::Raster::new();
+    raster.begin(layout.size.0, layout.size.1, 1.0);
+    layout.paint(&mut raster, &mut p.text.borrow_mut(), None);
+    let pixmap = raster.finish().expect("rasterized bottom bar");
+    let inbox_dot_rect = layout
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::BadgeDot(shape, color) if *color == [0xe1, 0x1d, 0x48, 0xff] => Some(shape.rect),
+            _ => None,
+        })
+        .expect("inbox dot rect");
+    let px_x = (inbox_dot_rect.0 + inbox_dot_rect.2 / 2.0).floor() as u32;
+    let px_y = (inbox_dot_rect.1 + inbox_dot_rect.3 / 2.0).floor() as u32;
+    let dot_px = pixmap.pixel(px_x, px_y).expect("dot center pixel");
+    assert_eq!(
+        [dot_px.red(), dot_px.green(), dot_px.blue(), dot_px.alpha()],
+        [0xe1, 0x1d, 0x48, 0xff],
+        "dot badge paints on top of icon"
+    );
 
     // Accessibility tree surfaces the dot badge's aria-label on the tab.
     let (nodes, _, _) = p.access_tree();
@@ -585,7 +626,7 @@ component App
         .items
         .iter()
         .find_map(|item| match item {
-            Item::Fill(shape, color)
+            Item::BadgeDot(shape, color)
                 if *color == [0xe1, 0x1d, 0x48, 0xff] && (shape.rect.2 - 6.0).abs() < 0.01 =>
             {
                 Some(shape.rect)

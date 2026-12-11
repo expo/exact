@@ -334,6 +334,8 @@ pub(super) enum Item {
     Fill(Shape, [u8; 4]),
     Symbol(String, Rect4, [u8; 4], Direction),
     Badge(DrawnBadge),
+    /// Small dot badge painted above symbols, labels, and state layers.
+    BadgeDot(Shape, [u8; 4]),
 }
 
 fn clip_rect(r: Rect4, clip: Option<Rect4>) -> Rect4 {
@@ -359,7 +361,7 @@ fn mirror(items: &mut [Item], targets: &mut [Target], width: f32) {
                     rect(c);
                 }
             }
-            Item::Fill(shape, _) => rect(&mut shape.rect),
+            Item::Fill(shape, _) | Item::BadgeDot(shape, _) => rect(&mut shape.rect),
             Item::Symbol(_, r, _, _) => rect(r),
             Item::Badge(badge) => badge.mirror(width),
         }
@@ -621,7 +623,7 @@ impl Layout {
                     }
                     draw_text(backend, engine, paragraph, *at, *color, *source, *clip);
                 }
-                Item::Fill(..) | Item::Badge(..) => {}
+                Item::Fill(..) | Item::Badge(..) | Item::BadgeDot(..) => {}
                 // Material's shapes (D14): the Up arrow is its `back`.
                 Item::Symbol(role, rect, color, direction) => paint_symbol(
                     backend,
@@ -664,6 +666,12 @@ impl Layout {
             }
             if group_layer {
                 backend.pop_opacity();
+            }
+        }
+        // Small dot badges sit above symbols, labels, and state layers (Material BadgedBox).
+        for item in &self.items {
+            if let Item::BadgeDot(shape, color) = item {
+                backend.fill(shape, *color, ts);
             }
         }
     }
@@ -947,7 +955,7 @@ impl Layout {
         let Some(text) = badge.text.as_deref() else {
             let dot = 6.0;
             let rect = (anchor.0 + anchor.2 - dot, anchor.1, dot, dot);
-            items.push(Item::Fill(Shape::new(rect, [dot / 2.0; 4]), badge.fill));
+            items.push(Item::BadgeDot(Shape::new(rect, [dot / 2.0; 4]), badge.fill));
             return;
         };
         let dark = inputs.dark;
@@ -1100,13 +1108,22 @@ impl Layout {
                         items.push(Item::Fill(layer, indicator));
                     }
                     items.push(Item::Text(p.clone(), at, text, tab.node, None));
-                    // A destination of a label alone: the label is the badge's anchor, as the icon is.
+                    // A destination of a label alone: place a dot beside the trailing edge of
+                    // the text (clamped to the cell) so it does not cover the last glyphs.
                     if let Some(badge) = &tab.badge {
                         let anchor = text_rect(p, at);
                         Self::badge(engine, badge, anchor, tab.node, inputs, &mut items);
                     } else if let Some(ib) = &tab.item_badge {
                         let anchor = text_rect(p, at);
-                        Self::item_badge(engine, ib, anchor, tab.node, inputs, &mut items);
+                        if ib.text.is_none() {
+                            let dot = 6.0;
+                            let right = (anchor.0 + anchor.2 + 2.0 + dot).min(x + cell);
+                            let dot_anchor =
+                                (anchor.0, anchor.1, (right - anchor.0).max(dot), anchor.3);
+                            Self::item_badge(engine, ib, dot_anchor, tab.node, inputs, &mut items);
+                        } else {
+                            Self::item_badge(engine, ib, anchor, tab.node, inputs, &mut items);
+                        }
                     }
                 }
                 (None, None) => {}

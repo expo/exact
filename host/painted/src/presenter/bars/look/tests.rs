@@ -346,7 +346,10 @@ fn bars_without_authored_colours_keep_every_device_paint_role() {
             .items
             .iter()
             .map(|item| match item {
-                Item::Fill(_, c) | Item::Symbol(_, _, c, _) | Item::Text(_, _, c, _, _) => *c,
+                Item::Fill(_, c)
+                | Item::BadgeDot(_, c)
+                | Item::Symbol(_, _, c, _)
+                | Item::Text(_, _, c, _, _) => *c,
                 Item::Badge(_) => panic!("unexpected badge item"),
             })
             .collect::<Vec<_>>()
@@ -563,7 +566,7 @@ fn the_navigation_bar_has_materials_indicator_and_colours() {
             Item::Text(_, _, color, node, _) => texts.push((*node, *color)),
             Item::Symbol(_, rect, color, _) => symbols.push((*rect, *color)),
             Item::Fill(shape, _) => fills.push(shape.rect),
-            Item::Badge(_) => panic!("unexpected badge item"),
+            Item::Badge(_) | Item::BadgeDot(..) => panic!("unexpected badge item"),
         }
     }
     // Where no palette was told, Material's baseline: the selected
