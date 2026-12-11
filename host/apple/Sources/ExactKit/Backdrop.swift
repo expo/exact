@@ -262,6 +262,8 @@ extension NodeView {
         // A layout transition's surface masks the scroll view itself until it ends (`Surface.swift`).
         if surface == nil { scroll.clip(toPaddingEdge: edge, inset: border) }
         else { scroll.paddingInset = border }
+        // Its bars' holder clips as the scroll view does
+        if let holder = scrollportHolder { ScrollportBars.place(holder, in: self) }
     }
     #endif
 

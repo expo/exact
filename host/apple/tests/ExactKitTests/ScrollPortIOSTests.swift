@@ -309,6 +309,28 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(scroll.adjustedContentInset.bottom, 0, accuracy: 0.1, "a keyboard over the border alone covers none of the port")
     }
 
+    /// A scroller's bars lie on its scrollport and keep out of its rounded padding edge, as its content does: their
+    /// holder clips with its own bounds and radius. A scroller without bars keeps its scroll view as its one clip.
+    func testAScrollersBarKeepsOutOfItsRoundedCorners() throws {
+        let (p, node, _, scroll) = scroller(["border_width": 8.0, "border_radius": 40.0, "overflow_x": "hidden"])
+        XCTAssertNil(node.scrollportHolder)
+        XCTAssertFalse(node.layer.masksToBounds, "no bars: the scroll view is the one clip")
+        XCTAssertEqual(scroll.layer.cornerRadius, 32)
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
+            ["op": "frame", "id": 4, "x": 8, "y": 8, "w": 104, "h": 40],
+        ]))
+        ScrollportBars.set([4], in: p)
+        let bar = try XCTUnwrap(p.views[4])
+        XCTAssertTrue(bar.superview === node.scrollportHolder)
+        let at = try shot(node, bar)
+        XCTAssertEqual(at(9, 9), [0, 0, 0, 0], "the bar keeps out of the rounded corner")
+        XCTAssertEqual(at(60, 16), [255, 0, 0, 255], "and shows inside it")
+        XCTAssertFalse(node.layer.masksToBounds, "the node still clips nothing")
+        XCTAssertNil(node.layer.mask)
+    }
+
     /// A frame alone that shrinks a heavily rounded scroller settles its port and its clip with the batch: a touch reads
     /// the new radius before anything displays.
     func testAFrameAloneSettlesThePortAndItsRadius() throws {

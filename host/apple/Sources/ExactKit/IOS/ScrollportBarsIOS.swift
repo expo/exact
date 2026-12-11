@@ -24,6 +24,44 @@ package final class ScrollportHolder: UIView {
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// The padding edge's path where only a path says it, and the scroll view it last clipped as (`clip(like:)`).
+    private var edge: CAShapeLayer?
+    private weak var clippedLike: UIScrollView?
+    /// A region bar coming or going turns its clip off or on (`NodeView.syncRegionBar`)
+    package override var clipsToBounds: Bool { didSet { if clipsToBounds != oldValue { clip(like: clippedLike) } } }
+
+    /// Clips as `scroll` does where that lies at the same padding box: its bounds and the padding edge's radius, or the
+    /// edge's path, so a bar keeps out of the rounded corners as the content under it does. It clips with its own layer,
+    /// which lies only under a scroller with bars, so one without keeps its scroll view's one clip (expo/exact#1947).
+    /// Elsewhere (a scroll view drawn past the box, a list's at the border box) it clips square, at its bounds, and with
+    /// a `region` bar, which reaches past it, not at all.
+    func clip(like scroll: UIScrollView?) {
+        clippedLike = scroll
+        let source = clipsToBounds ? scroll.flatMap { $0.frame == frame ? $0.layer : nil } : nil
+        let radius = source?.cornerRadius ?? 0
+        if layer.cornerRadius != radius { layer.cornerRadius = radius }
+        if let source, radius > 0 {
+            if layer.maskedCorners != source.maskedCorners { layer.maskedCorners = source.maskedCorners }
+            if layer.cornerCurve != source.cornerCurve { layer.cornerCurve = source.cornerCurve }
+        }
+        guard let path = (source?.mask as? CAShapeLayer)?.path else {
+            if let edge, layer.mask === edge { layer.mask = nil }
+            return
+        }
+        let edge = self.edge ?? CAShapeLayer()
+        if self.edge == nil {
+            edge.anchorPoint = .zero
+            edge.fillColor = CGColor(gray: 1, alpha: 1)
+            edge.actions = ["position": NSNull(), "path": NSNull()]
+            self.edge = edge
+        }
+        // The path is in the node's coordinates, as the scroll view's is
+        let origin = CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY)
+        if edge.path != path { edge.path = path }
+        if edge.position != origin { edge.position = origin }
+        if layer.mask !== edge { layer.mask = edge }
+    }
+
     #if os(tvOS)
     @available(tvOS 18.0, *)
     package override var isTransparentFocusItem: Bool { true }
@@ -77,12 +115,18 @@ package enum ScrollportBars {
     /// scroll view or collection, which a backend may just have mounted or a restyle moved.
     package static func raise(in parent: NodeView) {
         guard let holder = parent.scrollportHolder else { return }
+        place(holder, in: parent)
+        parent.bringSubviewToFront(holder)
+    }
+
+    /// Puts `parent`'s holder at its padding box and clips it as its scroll view (`ScrollportHolder.clip(like:)`).
+    static func place(_ holder: ScrollportHolder, in parent: NodeView) {
         let border = parent.scrollBorderWidths
         let frame = parent.laidOutBox.inset(by: border)
         let borderOrigin = CGPoint(x: border.left, y: border.top)
         if holder.frame != frame { holder.frame = frame }
         if holder.bounds.origin != borderOrigin { holder.bounds.origin = borderOrigin }
-        parent.bringSubviewToFront(holder)
+        holder.clip(like: parent.scroll)
     }
 
     private static func mount(_ bars: [NodeView], keeping ids: Set<UInt32>, in parent: NodeView, _ presenter: Presenter) {
@@ -116,6 +160,7 @@ package enum ScrollportBars {
             parent.scrollportHolder = nil
         } else {
             raise(in: parent)
+            parent.scrollPortChanged()
         }
     }
 }
