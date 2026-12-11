@@ -800,7 +800,18 @@ impl<D: DataSource> Presenter<D> {
             };
             let name = (self.host.kernel().node(tab.node))
                 .and_then(|n| self.access_label(&n))
-                .unwrap_or_else(|| tab.label.clone());
+                .unwrap_or_else(|| {
+                    let badge = tab
+                        .item_badge
+                        .as_ref()
+                        .and_then(|b| b.label.as_deref())
+                        .filter(|s| !s.is_empty());
+                    match (tab.label.is_empty(), badge) {
+                        (false, Some(badge)) => format!("{}, {badge}", tab.label),
+                        (true, Some(badge)) => badge.to_owned(),
+                        _ => tab.label.clone(),
+                    }
+                });
             let mut flags = if tab.enabled {
                 flag::CLICK
             } else {

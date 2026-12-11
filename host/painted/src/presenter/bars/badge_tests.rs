@@ -455,6 +455,9 @@ fn bottom_navigation_tabs_project_and_paint_dot_item_badges() {
     let source = r##"routes nav
   tab home "/"
   tab inbox "/inbox"
+  tab alerts "/alerts"
+  tab archive "/archive"
+  tab updates "/updates"
 
 component App
   view
@@ -463,7 +466,101 @@ component App
         text "Home"
       column role="tabpanel" id="panel-inbox"
         text "Inbox"
+      column role="tabpanel" id="panel-alerts"
+        text "Alerts"
+      column role="tabpanel" id="panel-archive"
+        text "Archive"
+      column role="tabpanel" id="panel-updates"
+        text "Updates"
       row role="tablist"
+        button role="tab" aria-controls="panel-home" aria-selected=true
+          image "symbol:home"
+          text "Home"
+          view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)"
+        button role="tab" aria-controls="panel-inbox" aria-selected=false accent-color="#0088ff"
+          image "symbol:person"
+          text "Inbox"
+          view width=8 height=8 border-radius=4 accent-color="#e11d48" background-color="AccentColor" aria-label="Unread"
+        button role="tab" aria-controls="panel-alerts" aria-selected=false
+          text "Alerts"
+          view width=8 height=8 border-radius=4 color-scheme="dark" background-color="light-dark(#f0f0f0, #101010)"
+        button role="tab" aria-controls="panel-archive" aria-selected=false disabled=true
+          image "symbol:person"
+          text "Archive"
+          view width=8 height=8 border-radius=4 background-color="#22c55e"
+        button role="tab" aria-controls="panel-updates" aria-selected=false
+          image "symbol:person"
+          text "Updates"
+          view background-color="#e11d48"
+            text "3"
+"##;
+    let (mut p, _) = barred(source);
+    p.sync_bars();
+    let bottom = p.bar_plans().1.expect("bottom bar plan");
+    assert_eq!(bottom.tabs.len(), 5);
+    // Transparent in light scheme is filtered out instead of emitting an invisible dot.
+    assert!(bottom.tabs[0].item_badge.is_none());
+    // Badge-local accent-color resolves on b.view, not the tab button's #0088ff.
+    let inbox_dot = bottom.tabs[1]
+        .item_badge
+        .as_ref()
+        .expect("dot item_badge projected on inbox tab");
+    assert!(inbox_dot.text.is_none());
+    assert_eq!(inbox_dot.label.as_deref(), Some("Unread"));
+    assert_eq!(inbox_dot.fill, [0xe1, 0x1d, 0x48, 0xff]);
+    // Label-only tab with badge-local color-scheme="dark" picks the dark branch.
+    let alerts_dot = bottom.tabs[2]
+        .item_badge
+        .as_ref()
+        .expect("dot item_badge projected on label-only alerts tab");
+    assert_eq!(alerts_dot.fill, [0x10, 0x10, 0x10, 0xff]);
+    // Disabled tab keeps its authored dot fill.
+    let archive_dot = bottom.tabs[3]
+        .item_badge
+        .as_ref()
+        .expect("dot item_badge projected on disabled tab");
+    assert_eq!(archive_dot.fill, [0x22, 0xc5, 0x5e, 0xff]);
+    let inbox_node = bottom.tabs[1].node;
+    // Text badge takes Tab.badge precedence over Tab.item_badge.
+    assert_eq!(bottom.tabs[4].badge.as_deref(), Some("3"));
+    assert!(bottom.tabs[4].item_badge.is_none());
+
+    let layout = &p.bars.bottom.as_ref().expect("bottom layout").layout;
+    for expected in [
+        [0xe1, 0x1d, 0x48, 0xff],
+        [0x10, 0x10, 0x10, 0xff],
+        [0x22, 0xc5, 0x5e, 0xff],
+    ] {
+        assert!(
+            layout.items.iter().any(|item| matches!(
+                item,
+                Item::Fill(shape, color) if *color == expected && (shape.rect.2 - 6.0).abs() < 0.01
+            )),
+            "bottom NavigationBar paints 6 dp dot badge for {expected:?}"
+        );
+    }
+
+    // Accessibility tree surfaces the dot badge's aria-label on the tab.
+    let (nodes, _, _) = p.access_tree();
+    let inbox_ax = nodes
+        .iter()
+        .find(|n| n.role == crate::presenter::access::role::TAB && n.view == inbox_node)
+        .expect("inbox tab accessibility node");
+    assert_eq!(inbox_ax.name, "Inbox, Unread");
+
+    // RTL mirrors the 6 dp dot across the tab's horizontal center.
+    let rtl_source = r##"routes nav
+  tab home "/"
+  tab inbox "/inbox"
+
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      column role="tabpanel" id="panel-home"
+        text "Home"
+      column role="tabpanel" id="panel-inbox"
+        text "Inbox"
+      row role="tablist" direction="rtl"
         button role="tab" aria-controls="panel-home" aria-selected=true
           image "symbol:home"
           text "Home"
@@ -472,23 +569,33 @@ component App
           text "Inbox"
           view width=8 height=8 border-radius=4 background-color="#e11d48"
 "##;
-    let (mut p, _) = barred(source);
-    p.sync_bars();
-    let bottom = p.bar_plans().1.expect("bottom bar plan");
-    assert_eq!(bottom.tabs.len(), 2);
-    assert!(bottom.tabs[0].item_badge.is_none());
-    let dot = bottom.tabs[1]
-        .item_badge
-        .as_ref()
-        .expect("dot item_badge projected on bottom tab");
-    assert!(dot.text.is_none(), "dot badge has no text");
-    assert_eq!(dot.fill, [0xe1, 0x1d, 0x48, 0xff]);
-    let layout = &p.bars.bottom.as_ref().expect("bottom layout").layout;
+    let (mut p_rtl, _) = barred(rtl_source);
+    p_rtl.sync_bars();
+    let rtl_tab_id = p_rtl.bar_plans().1.unwrap().tabs[1].node;
+    let rtl_bar = p_rtl.bars.bottom.as_ref().expect("rtl bottom bar");
+    let tab_rect = rtl_bar
+        .layout
+        .targets
+        .iter()
+        .find(|t| t.what == crate::presenter::bars::What::Tab(rtl_tab_id))
+        .expect("rtl inbox tab target")
+        .rect;
+    let dot_rect = rtl_bar
+        .layout
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Fill(shape, color)
+                if *color == [0xe1, 0x1d, 0x48, 0xff] && (shape.rect.2 - 6.0).abs() < 0.01 =>
+            {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+        .expect("rtl dot rect");
+    let tab_mid = tab_rect.0 + tab_rect.2 / 2.0;
     assert!(
-        layout.items.iter().any(|item| matches!(
-            item,
-            Item::Fill(shape, color) if *color == [0xe1, 0x1d, 0x48, 0xff] && (shape.rect.2 - 6.0).abs() < 0.01
-        )),
-        "bottom NavigationBar paints Material's 6 dp dot badge"
+        dot_rect.0 + dot_rect.2 / 2.0 < tab_mid,
+        "RTL mirrors the dot to the left half of the tab: dot={dot_rect:?}, tab={tab_rect:?}"
     );
 }

@@ -468,8 +468,26 @@ impl<D: DataSource> Presenter<D> {
             .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r))
     }
 
+    /// Resolve a bar button or tab's badge box in its own color-scheme and accent scope.
+    fn read_item_badge(&self, b: exact_kernel::ButtonBadge) -> Option<look::ItemBadge> {
+        let kernel = self.host.kernel();
+        let badge_node = kernel.node(b.view)?;
+        let dark = self.dark_at(b.view);
+        let _accent = crate::paint::tree_accent_scope(kernel, &badge_node);
+        let fill = crate::paint::rgba(b.background.resolve(dark));
+        if fill[3] == 0 {
+            return None;
+        }
+        Some(look::ItemBadge {
+            text: b.text,
+            label: b.accessibility_text,
+            fill,
+            ink: b.foreground.map(|c| crate::paint::rgba(c.resolve(dark))),
+        })
+    }
+
     /// A header's button as the top bar shows it.
-    fn bar_button(&self, id: ViewId, dark: bool) -> Option<Button> {
+    fn bar_button(&self, id: ViewId) -> Option<Button> {
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
         let badge = Badge::read(kernel, id, |n| self.dark_at(n), &self.images.bitmaps);
@@ -481,11 +499,7 @@ impl<D: DataSource> Presenter<D> {
             kernel
                 .press_face(id)
                 .and_then(|f| f.item_badge)
-                .map(|b| look::ItemBadge {
-                    text: b.text,
-                    fill: crate::paint::rgba(b.background.resolve(dark)),
-                    ink: b.foreground.map(|c| crate::paint::rgba(c.resolve(dark))),
-                })
+                .and_then(|b| self.read_item_badge(b))
         } else {
             None
         };
@@ -583,7 +597,7 @@ impl<D: DataSource> Presenter<D> {
         let buttons = |ids: &[ViewId]| -> Vec<Button> {
             (ids.iter())
                 .filter(|id| r.shape.items.contains(id))
-                .filter_map(|id| self.bar_button(*id, self.dark_at(*id)))
+                .filter_map(|id| self.bar_button(*id))
                 .collect()
         };
         let title = (r.shape.heading)
@@ -644,17 +658,10 @@ impl<D: DataSource> Presenter<D> {
                     let node = kernel.node(*id)?;
                     let row = shape::row(kernel, &node, false);
                     let face = kernel.press_face(*id);
-                    let dark = self.dark_at(*id);
                     let badge = face.as_ref().and_then(|f| f.badge.clone());
                     let item_badge = if badge.is_none() {
-                        face.and_then(|f| f.item_badge).map(|b| {
-                            let _accent = crate::paint::tree_accent_scope(kernel, &node);
-                            look::ItemBadge {
-                                text: b.text,
-                                fill: crate::paint::rgba(b.background.resolve(dark)),
-                                ink: b.foreground.map(|c| crate::paint::rgba(c.resolve(dark))),
-                            }
-                        })
+                        face.and_then(|f| f.item_badge)
+                            .and_then(|b| self.read_item_badge(b))
                     } else {
                         None
                     };

@@ -130,10 +130,12 @@ fn disabled(mut ink: [u8; 4]) -> [u8; 4] {
     ink
 }
 
-/// A dot or string badge beside a bar button's face (#2489).
+/// A dot or string badge beside a bar button or tab's face (#2489).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemBadge {
     pub text: Option<String>,
+    /// Accessibility label authored on the badge box (`ButtonBadge.accessibility_text`).
+    pub label: Option<String>,
     pub fill: [u8; 4],
     pub ink: Option<[u8; 4]>,
 }
@@ -215,7 +217,7 @@ pub struct Tab {
     pub enabled: bool,
     /// Its badge (LLP 1075.003 §9.9, `PressFace.badge`).
     pub badge: Option<String>,
-    /// A dot or styled pill badge (`PressFace.item_badge`).
+    /// A dot badge (`PressFace.item_badge`); text badges take `badge`.
     pub item_badge: Option<ItemBadge>,
 }
 
@@ -932,8 +934,8 @@ impl Layout {
         items.push(Item::Text(p, at, ink, node, None));
     }
 
-    /// A bar button's dot or text badge (#2489): Material's 6 dp small dot or
-    /// large badge pill, using authored fill/ink when provided.
+    /// A bar button or tab's dot or text badge (#2489): Material's 6 dp small dot
+    /// or large badge pill, using authored fill/ink when provided.
     fn item_badge(
         engine: &mut TextEngine,
         badge: &ItemBadge,
