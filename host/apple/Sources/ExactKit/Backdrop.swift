@@ -210,9 +210,9 @@ extension NodeView {
     /// (corners that differ, elliptical ones, another `corner-shape`), or a scroll view still at the border box, masks
     /// the layer with the padding edge (`ScrollView.clip(toPaddingEdge:inset:)`), so a translucent border shows the
     /// box's ground and not the children; at the border box its scroll indicators keep inside the border.
-    package func syncScrollCorner() {
+    package func syncScrollCorner(settling: Bool = false) {
         guard let scroll else { return }
-        syncScrollPort(scroll)
+        syncScrollPort(scroll, settling: settling)
         let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
         var radius: CGFloat = 0, corners = CACornerMask(each), curve = CALayerCornerCurve.circular, edge: CGPath?, border = UIEdgeInsets.zero
         let box = laidOutBox

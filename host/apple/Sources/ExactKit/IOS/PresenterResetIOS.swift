@@ -191,7 +191,7 @@ extension Presenter {
         if !scrollPortOwed.isEmpty {
             let ids = scrollPortOwed
             scrollPortOwed.removeAll(keepingCapacity: true)
-            for id in ids { views[id]?.syncScrollCorner() }
+            for id in ids { views[id]?.syncScrollCorner(settling: true) }
         }
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed

@@ -62,17 +62,19 @@ extension NodeView {
     /// and the padding edge's radius follows the box's size.
     package func scrollPortChanged() {
         guard scroll != nil, let presenter else { return }
-        if presenter.applying { presenter.scrollPortOwed.insert(id) } else { syncScrollCorner() }
+        if presenter.applying { presenter.scrollPortOwed.insert(id) } else { syncScrollCorner(settling: true) }
     }
 
     /// Puts its scroll view at the padding box or back at the border box as the mode or the borders change, with CSS's
     /// offsets kept at rest and the content's place on screen kept during a drag, a fling or an animation. The range
     /// stays valid between the writes, so UIKit clamps no offset on the way: a frame that grows takes its content's
-    /// growth first. While the batch owes it a placement (`scrollFrameDeferred`), the port waits for the batch's end.
-    func syncScrollPort(_ sv: ScrollView) {
+    /// growth first. While the batch owes it a placement (`scrollFrameDeferred`), the port waits for the batch's end,
+    /// where it settles (`settling`) on the frames the batch's writers left, as outside a batch, even where the owner
+    /// loop stopped at its cap with writes still owed.
+    func syncScrollPort(_ sv: ScrollView, settling: Bool = false) {
         let port = paddingBoxInset(reach: scrollOutset)
         guard sv.portInset != port else { return }
-        guard !scrollFrameDeferred else { presenter?.scrollPortOwed.insert(id); return }
+        guard !scrollFrameDeferred || settling || presenter?.applying != true else { presenter?.scrollPortOwed.insert(id); return }
         let before = sv.contentOffset, origin = Self.scrollScreenOrigin(sv)
         let top = before.y + scrollTopInset(sv), left = before.x + scrollLeftInset(sv)
         let free = sv.activeScrollAxes(under: sv.adjustedContentInset)

@@ -722,5 +722,21 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(scroll.adjustedContentInset.bottom, 26, accuracy: 0.1)
         XCTAssertEqual(node.extras?.keyboardInset, 26, "the floor follows the port")
     }
+
+    /// A port owed while no batch is left to drain it, as the owner loop leaves one at its cap, settles at once on the
+    /// frame its writer placed: a reach that moves the scroll view off its padding box takes its port with it.
+    func testAPortOwedOutsideABatchSettles() throws {
+        let (p, node, _, scroll) = scroller(["border_width": 8.0])
+        XCTAssertEqual(scroll.portInset.top, 8)
+        p.owners.noteCoverDirty(node.id)
+        XCTAssertTrue(node.scrollFrameDeferred, "a write still owed")
+        node.setReach(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(scroll.portInset, .zero, "the reached scroll view is at no padding box")
+        XCTAssertEqual(scroll.frame, node.laidOutBox.inset(by: UIEdgeInsets(top: -20, left: 0, bottom: 0, right: 0)))
+        node.setReach(.zero)
+        XCTAssertEqual(scroll.portInset.top, 8)
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104))
+        XCTAssertFalse(p.scrollPortOwed.contains(node.id), "nothing is left owed")
+    }
 }
 #endif
