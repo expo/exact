@@ -138,6 +138,20 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                     CarrierRoute.ScrollDragProbe ->
                         say(Exact.agent(request!!.put("longPressMs", android.view.ViewConfiguration.getLongPressTimeout()).toString()))
                     CarrierRoute.Feel -> say(feel(request!!))
+                    CarrierRoute.HostedBack -> {
+                        val handled = main {
+                            val activity = Exact.reader?.get() ?: return@main false
+                            val owners = activity.moduleOwners ?: return@main false
+                            val ran = owners.dispatchHostedBackForAgent()
+                            if (ran) activity.view.refresh()
+                            ran
+                        }
+                        if (handled) {
+                            say(tagged(JSONObject().put("back", "module").put("delivery", "platform")))
+                        } else {
+                            say(Exact.agent(line))
+                        }
+                    }
                     CarrierRoute.Agent -> {
                         val answer = Exact.agent(line)
                         val aim = if (request?.optString("op") == "tap") JSONObject(answer) else null
@@ -263,7 +277,7 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
 }
 
 internal enum class CarrierRoute {
-    SourceHold, CleanStore, ModuleMotion, FingerTap, Ax, KeyboardAwait, ScrollDragProbe, Feel, Agent
+    SourceHold, CleanStore, ModuleMotion, FingerTap, Ax, KeyboardAwait, ScrollDragProbe, Feel, HostedBack, Agent
 }
 
 /** A request for the platform's accessibility tree: `{"op":"tree","ax":true,…}`. */
@@ -280,6 +294,8 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
         request?.optString("op") == "keyboard" && request.has("await") -> CarrierRoute.KeyboardAwait
         request?.has("scrollDrag") == true && request.has("probe") -> CarrierRoute.ScrollDragProbe
         request?.optString("op") == "feel" -> CarrierRoute.Feel
+        request?.optString("op") == "tap" && request.has("back") &&
+            !request.keys().asSequence().any { it != "op" && it != "back" } -> CarrierRoute.HostedBack
         else -> CarrierRoute.Agent
     }
     return route to request

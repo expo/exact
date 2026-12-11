@@ -235,6 +235,40 @@ class ComposeModuleTest {
         assertFalse(activity.module.view.findViewTreeOnBackPressedDispatcherOwner()!!.onBackPressedDispatcher.hasEnabledCallbacks())
     }
 
+    @Test fun agentHostedBackRunsComposeBackHandlerAndDefersToExactLayersAndRoute() {
+        val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
+        requests.perform(intArrayOf(5, 0, 1, 1))
+        activity.mount()
+        val level = mutableStateOf(2)
+        activity.module.view.setContent {
+            BackHandler(enabled = level.value > 0) { level.value-- }
+            BasicText("level ${level.value}")
+        }
+        settle()
+        val owners = activity.moduleOwners!!
+        val turns = HeadlessLaunchTest.Host.turns
+        turns.clear()
+
+        // Exact sheet on top: agent probe yields false without committing Exact's callback.
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 2, 42, 2, 42)
+        assertFalse(owners.dispatchHostedBackForAgent())
+        assertTrue(turns.none { it.startsWith("back ") })
+        assertEquals(2, level.value)
+
+        // Sheet gone, Compose BackHandler on top: runs Compose levels before yielding to Exact's route.
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 1, 1)
+        assertTrue(owners.dispatchHostedBackForAgent())
+        settle()
+        assertEquals(1, level.value)
+        assertTrue(owners.dispatchHostedBackForAgent())
+        settle()
+        assertEquals(0, level.value)
+
+        // Compose BackHandler disabled: yields false without popping Exact's route directly.
+        assertFalse(owners.dispatchHostedBackForAgent())
+        assertTrue(turns.none { it.startsWith("back ") })
+    }
+
     @Suppress("DEPRECATION")
     @Test fun aSheetAndADirectHandlerFollowAndroidXRegistrationOrderAcrossStop() {
         activity.mount()

@@ -47,4 +47,19 @@ class AgentDriveTest {
             assertFalse("malformed input: $malformed", isSourceHoldOp(malformed))
         }
     }
+
+    @Test fun backRequestRoutesToHostedBackUnlessMalformedOrFingerHeld() {
+        assertEquals(
+            CarrierRoute.HostedBack,
+            carrierRoute("""{"op":"tap","back":true}""", hasFinger = false).first,
+        )
+        assertEquals(
+            CarrierRoute.Agent,
+            carrierRoute("""{"op":"tap","back":true,"id":7}""", hasFinger = false).first,
+        )
+        assertEquals(
+            CarrierRoute.FingerTap,
+            carrierRoute("""{"op":"tap","back":true}""", hasFinger = true).first,
+        )
+    }
 }

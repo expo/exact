@@ -27,9 +27,15 @@ internal class ModuleOwners(
     private val commit: (Int, Int) -> Int, private val progress: (Int, Int, Int, Float, Int) -> Unit,
 ) : SavedStateRegistryOwner, ViewModelStoreOwner, OnBackPressedDispatcherOwner {
     override val onBackPressedDispatcher = OnBackPressedDispatcher(leave)
+    private var agentProbe = false
+    private var agentHitExact = false
     private inner class Back(val kind: Int, val id: Int, enabled: Boolean) : OnBackPressedCallback(enabled) {
         var retired = false
         override fun handleOnBackPressed() {
+            if (agentProbe) {
+                agentHitExact = true
+                return
+            }
             if (commit(kind, id) < 0) retryPress()
         }
         override fun handleOnBackStarted(backEvent: BackEventCompat) {
@@ -126,6 +132,24 @@ internal class ModuleOwners(
     fun receiveBack() {
         handoff.flush()
         onBackPressedDispatcher.onBackPressed()
+    }
+
+    /**
+     * Dispatch an agent `back` through [onBackPressedDispatcher] when a hosted Compose
+     * `BackHandler` is the active top callback. Returns false without committing when an
+     * Exact route or surface callback sits on top so the agent thread handles it directly.
+     */
+    fun dispatchHostedBackForAgent(): Boolean {
+        handoff.flush()
+        if (!onBackPressedDispatcher.hasEnabledCallbacks()) return false
+        agentProbe = true
+        agentHitExact = false
+        try {
+            onBackPressedDispatcher.onBackPressed()
+        } finally {
+            agentProbe = false
+        }
+        return !agentHitExact
     }
 
     fun move(phase: Int) {
