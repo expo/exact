@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
-import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
@@ -402,11 +401,12 @@ internal fun dispatchHostedBack(
  *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
  * - A Compose `Dialog` or AndroidX `ComponentDialog` handles Back on its own
  *   `OnBackPressedDispatcher` (including `ComponentDialog`'s `super.onBackPressed()` fallback).
- * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly. On API 33+ with
- *   predictive back enabled (`enableOnBackInvokedCallback`), framework `Dialog` ignores
- *   `KEYCODE_BACK` in `onKeyUp` and expects `ViewRootImpl`'s `OnBackInvokedDispatcher` (which
- *   exposes no public programmatic trigger on a foreign window), so a window that stays open
- *   reports [HostedBackKind.Failed] rather than falsely claiming [HostedBackKind.Handled].
+ * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly. Compose's
+ *   `PopupLayout` invokes `onDismissRequest` on `ACTION_UP` and returns true (closing on the
+ *   next recomposition frame), whereas on API 33+ with predictive back enabled
+ *   (`enableOnBackInvokedCallback`), framework `Dialog.onKeyUp` ignores `KEYCODE_BACK` and
+ *   returns false while staying open, so unclosed windows that do not consume `ACTION_UP`
+ *   report [HostedBackKind.Failed] rather than falsely claiming [HostedBackKind.Handled].
  */
 private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
@@ -414,9 +414,20 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
     // WindowInspector returns windows in addition order (approximate z-order without private API).
     val windows = WindowInspector.getGlobalWindowViews()
     val ownedTokens = if (token != null) {
-        windows.filter { (it.layoutParams as? WindowManager.LayoutParams)?.token == token }
-            .mapNotNull { it.windowToken }
-            .toSet()
+        val tokens = mutableSetOf(token)
+        var grew = true
+        while (grew) {
+            grew = false
+            for (view in windows) {
+                val lpToken = (view.layoutParams as? WindowManager.LayoutParams)?.token
+                val appToken = view.applicationWindowToken
+                val winToken = view.windowToken
+                if (lpToken in tokens || appToken in tokens) {
+                    if (winToken != null && tokens.add(winToken)) grew = true
+                }
+            }
+        }
+        tokens
     } else emptySet()
     val top = windows.asReversed().firstOrNull { view ->
         if (view.visibility != View.VISIBLE) return@firstOrNull false
@@ -425,7 +436,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
             return@firstOrNull false
         }
         if (view === decor) true
-        else if (token != null) view.applicationWindowToken in ownedTokens || lp?.token == token
+        else if (token != null) view.applicationWindowToken in ownedTokens || lp?.token in ownedTokens
         else belongsToActivity(view.context, activity)
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
@@ -448,7 +459,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
         val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
         val closed = !top.isAttachedToWindow || !top.isShown
-        return if (closed || (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && up)) {
+        return if (closed || up) {
             HostedBackResult(HostedBackKind.Handled)
         } else {
             HostedBackResult(

@@ -237,9 +237,48 @@ class HostedBackTest {
             org.junit.Assert.assertTrue("dialog stays open when predictive back blocks KEYCODE_BACK", alert.isShowing)
             alert.dismiss()
             mainLooper.idle()
+
+            // Under predictive back on API 35, a focusable Compose Popup handles KEYCODE_BACK
+            // on ACTION_UP and dismisses on the next recomposition frame.
+            // Pause Choreographer with a 16 ms frame interval so Popup's LaunchedEffect frame loop
+            // advances once per step instead of firing synchronous vsyncs in Robolectric.
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+            val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
+            requests.perform(intArrayOf(5, 0, 1, 1))
+            activity.mount()
+            val showPopup = mutableStateOf(true)
+            var popupDismissed = false
+            activity.module.view.setContent {
+                BasicText("host")
+                if (showPopup.value) {
+                    androidx.compose.ui.window.Popup(
+                        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+                        onDismissRequest = {
+                            popupDismissed = true
+                            showPopup.value = false
+                        },
+                    ) {
+                        BasicText("popup")
+                    }
+                }
+            }
+            repeat(5) {
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val popupRes = dispatchHostedBack({ it() }, {
+                repeat(3) {
+                    mainLooper.idleFor(Duration.ofMillis(16))
+                }
+                true
+            }, carried = true, hasOwner = true)
+            assertEquals(HostedBackResult(HostedBackKind.Handled), popupRes)
+            org.junit.Assert.assertTrue("Compose Popup must dismiss on API 35 agent Back", popupDismissed)
+            assertFalse("Compose Popup state clears after dismiss", showPopup.value)
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
+            org.robolectric.shadows.ShadowChoreographer.reset()
             Exact.live = false
             Exact.reader = null
             Exact.owner = null
