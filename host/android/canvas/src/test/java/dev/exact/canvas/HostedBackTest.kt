@@ -36,48 +36,62 @@ class HostedBackTest {
             ComposeModuleTest.Reader::class.java,
             Intent().putExtra("owner", "0").putExtra("asyncboot", "0").putExtra("splashfade", "1").putExtra("warmlaunch", "0"),
         )
-        controller.create().start().resume().visible()
-        val activity = controller.get()
-        val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
-        requests.perform(intArrayOf(5, 0, 1, 1))
-        activity.mount()
+        try {
+            controller.create().start().resume().visible()
+            val activity = controller.get()
+            val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
+            requests.perform(intArrayOf(5, 0, 1, 1))
+            activity.mount()
 
-        val level = mutableStateOf(1)
-        activity.module.view.setContent {
-            BackHandler(enabled = level.value > 0) { level.value-- }
-            BasicText("level ${level.value}")
-        }
-        // Let the initial composition mount and register its BackHandler.
-        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
-        repeat(3) {
-            mainLooper.idle()
-            mainLooper.idleFor(Duration.ofMillis(16))
-        }
+            val level = mutableStateOf(1)
+            activity.module.view.setContent {
+                BackHandler(enabled = level.value > 0) { level.value-- }
+                BasicText("level ${level.value}")
+            }
+            val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+            repeat(3) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
 
-        val mainHandler = Handler(Looper.getMainLooper())
-        val runOnMain: (() -> Boolean) -> Boolean = { work ->
-            val task = FutureTask(work)
-            mainHandler.post(task)
-            task.get()
-        }
-        val outcomes = arrayOfNulls<HostedBackResult>(2)
-        val worker = Thread {
-            outcomes[0] = dispatchHostedBack(runOnMain) { awaitHostedBackFrame(1_000L) }
-            outcomes[1] = dispatchHostedBack(runOnMain) { awaitHostedBackFrame(1_000L) }
-        }
-        worker.start()
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while (worker.isAlive && System.nanoTime() < deadline) {
-            mainLooper.idle()
-            mainLooper.idleFor(Duration.ofMillis(16))
-            Thread.sleep(5)
-        }
-        worker.join(1_000L)
-        assertFalse("worker timed out", worker.isAlive)
-        assertEquals(HostedBackResult(HostedBackKind.Handled), outcomes[0])
-        assertEquals(HostedBackResult(HostedBackKind.PassThrough), outcomes[1])
-        assertEquals(0, level.value)
+            val mainHandler = Handler(Looper.getMainLooper())
+            val runOnMain: (() -> Boolean) -> Boolean = { work ->
+                val task = FutureTask(work)
+                mainHandler.post(task)
+                task.get()
+            }
+            val outcomes = arrayOfNulls<HostedBackResult>(2)
+            val worker = Thread {
+                outcomes[0] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true)
+                outcomes[1] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true)
+            }
+            worker.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            // Pump Robolectric's paused main looper and 16 ms Choreographer frames while the worker waits.
+            while (worker.isAlive && System.nanoTime() < deadline) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+                Thread.sleep(5)
+            }
+            worker.join(1_000L)
+            assertFalse("worker timed out", worker.isAlive)
+            assertEquals(HostedBackResult(HostedBackKind.Handled), outcomes[0])
+            assertEquals(HostedBackResult(HostedBackKind.PassThrough), outcomes[1])
+            assertEquals(0, level.value)
 
-        controller.pause().stop().destroy()
+            // When no Choreographer frame arrives before timeout, report Failed rather than claiming Handled.
+            level.value = 1
+            repeat(3) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val timedOut = dispatchHostedBack({ it() }, { awaitHostedBackFrame(20L) }, carried = true)
+            assertEquals(HostedBackKind.Failed, timedOut.kind)
+        } finally {
+            controller.pause().stop().destroy()
+            Exact.live = false
+            Exact.reader = null
+            Exact.owner = null
+        }
     }
 }

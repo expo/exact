@@ -351,8 +351,10 @@ internal data class HostedBackResult(val kind: HostedBackKind, val error: String
 
 internal fun dispatchHostedBack(
     runOnMain: (() -> Boolean) -> Boolean,
-    awaitFrame: () -> Unit,
+    awaitFrame: () -> Boolean,
+    carried: Boolean = agentCarried(),
 ): HostedBackResult {
+    if (!carried) return HostedBackResult(HostedBackKind.PassThrough)
     val result = runCatching {
         runOnMain {
             val activity = Exact.reader?.get()
@@ -369,16 +371,18 @@ internal fun dispatchHostedBack(
         return HostedBackResult(HostedBackKind.Failed, cause.message ?: cause.javaClass.simpleName)
     }
     if (!result.getOrDefault(false)) return HostedBackResult(HostedBackKind.PassThrough)
-    awaitFrame()
+    if (!awaitFrame()) {
+        return HostedBackResult(HostedBackKind.Failed, "back handler frame did not settle within timeout")
+    }
     return HostedBackResult(HostedBackKind.Handled)
 }
 
 /**
  * Let one Choreographer frame and its trailing main-looper turn finish so a Compose
  * `BackHandler` that mutated state to disable itself applies its `SideEffect` before
- * the next agent command arrives.
+ * the next agent command arrives. Returns false when no frame settles within [timeoutMs].
  */
-internal fun awaitHostedBackFrame(timeoutMs: Long = 250L) {
+internal fun awaitHostedBackFrame(timeoutMs: Long = 2_000L): Boolean {
     val settled = CountDownLatch(1)
     val handler = android.os.Handler(android.os.Looper.getMainLooper())
     handler.post {
@@ -390,14 +394,14 @@ internal fun awaitHostedBackFrame(timeoutMs: Long = 250L) {
             }
         }
     }
-    settled.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    return settled.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 /**
  * Strict RFC 8259 check for `{"op":"tap","back":true}` with no extra or duplicate keys,
- * comments, trailing commas, or trailing characters. Anything else falls through to
- * `Exact.agent` so Rust's strict JSON parser rejects malformed requests without invoking
- * hosted callbacks.
+ * comments, trailing commas, or trailing characters. Any other request falls through to
+ * `Exact.agent`, where `agent.rs` rejects malformed JSON, non-`true` `back`, extra keys,
+ * and repeated top-level keys without invoking hosted callbacks.
  */
 internal fun isStrictHostedBack(line: String): Boolean {
     fun skipWs(start: Int): Int {

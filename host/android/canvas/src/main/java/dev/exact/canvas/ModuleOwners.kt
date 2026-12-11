@@ -141,7 +141,13 @@ internal class ModuleOwners(
 
     fun receiveBack() {
         handoff.flush()
-        onBackPressedDispatcher.onBackPressed()
+        val saved = agentProbe
+        agentProbe = false
+        try {
+            onBackPressedDispatcher.onBackPressed()
+        } finally {
+            agentProbe = saved
+        }
     }
 
     /**
@@ -164,18 +170,20 @@ internal class ModuleOwners(
         return !agentHitExact
     }
 
-    /** Whether [Back.handleOnBackPressed] was invoked directly from [dispatchHostedBackForAgent] without an intervening hosted callback. */
+    /** Whether [Back.handleOnBackPressed] was invoked directly from [dispatchHostedBackForAgent] without an intervening hosted callback or re-entrant dispatch. */
     private fun directFromProbe(): Boolean {
         val frames = Throwable().stackTrace
-        var i = frames.indexOfFirst { it.className == Back::class.java.name }
-        if (i < 0) return false
-        while (i < frames.size && frames[i].className == Back::class.java.name) i++
-        var sawDispatcher = false
-        while (i < frames.size && frames[i].className == OnBackPressedDispatcher::class.java.name) {
-            sawDispatcher = true
-            i++
+        val start = frames.indexOfFirst { it.className == Back::class.java.name }
+        if (start < 0) return false
+        val end = (start + 1 until frames.size).firstOrNull {
+            frames[it].className == ModuleOwners::class.java.name &&
+                frames[it].methodName == "dispatchHostedBackForAgent"
+        } ?: return false
+        val dispatches = (start + 1 until end).count {
+            frames[it].className == OnBackPressedDispatcher::class.java.name &&
+                frames[it].methodName == "onBackPressed"
         }
-        return sawDispatcher && i < frames.size && frames[i].className == ModuleOwners::class.java.name
+        return dispatches == 1
     }
 
     fun move(phase: Int) {
