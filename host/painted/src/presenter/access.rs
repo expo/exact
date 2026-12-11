@@ -662,31 +662,46 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         let button = |this: &Self, b: &mut Build, item: &bars::Button| {
-            if let Some(t) = target(bars::What::Item(item.node)) {
-                let authored = this
-                    .host
-                    .kernel()
-                    .node(item.node)
-                    .and_then(|n| this.access_label(&n));
-                let badge = item
-                    .item_badge
-                    .as_ref()
-                    .and_then(|ib| ib.label.as_deref())
-                    .filter(|s| !s.is_empty());
-                let name = (this.host.kernel().node(item.node))
-                    .map(|n| this.access_name(&n))
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| item.title.clone());
-                let place = (t.rect, frame);
-                let flags = enabled(item.enabled);
-                let id = this.access_bar_node(b, item.node, 0, role::BUTTON, flags, name, place);
-                if authored.is_some() {
-                    if let Some(status) = badge {
-                        if let Some(emitted) = b.out.iter_mut().rev().find(|n| n.id == id) {
-                            emitted.value = status.to_owned();
-                        }
-                    }
-                }
+            let Some(t) = target(bars::What::Item(item.node)) else {
+                return;
+            };
+            let kernel = this.host.kernel();
+            let node = kernel.node(item.node);
+            let authored = node.as_ref().and_then(|n| this.access_label(n));
+            let badge = item
+                .item_badge
+                .as_ref()
+                .and_then(|ib| ib.label.as_deref())
+                .filter(|s| !s.is_empty());
+            let has_badge = kernel
+                .press_face(item.node)
+                .is_some_and(|f| f.item_badge.is_some());
+            let (name, state) = if authored.is_some() || has_badge {
+                let base = if !item.title.is_empty() {
+                    item.title.as_str()
+                } else {
+                    node.as_ref()
+                        .and_then(|n| n.props.str(PropId::Title))
+                        .unwrap_or_default()
+                };
+                walk::bar_badged_name(authored, base, badge)
+            } else {
+                let name = node.map(|n| this.access_name(&n)).filter(|s| !s.is_empty());
+                (name.unwrap_or_else(|| item.title.clone()), None)
+            };
+            let id = this.access_bar_node(
+                b,
+                item.node,
+                0,
+                role::BUTTON,
+                enabled(item.enabled),
+                name,
+                (t.rect, frame),
+            );
+            if let Some(status) = state {
+                let emitted = b.out.last_mut().unwrap();
+                debug_assert_eq!(emitted.id, id);
+                emitted.value = status.to_owned();
             }
         };
         for item in &plan.leading {
@@ -818,24 +833,14 @@ impl<D: DataSource> Presenter<D> {
             let badge = tab
                 .item_badge
                 .as_ref()
-                .and_then(|b| b.label.as_deref())
+                .and_then(|ib| ib.label.as_deref())
                 .filter(|s| !s.is_empty());
             let authored = self
                 .host
                 .kernel()
                 .node(tab.node)
                 .and_then(|n| self.access_label(&n));
-            let (name, state) = match authored {
-                Some(label) => (label, badge),
-                None => (
-                    match (tab.label.is_empty(), badge) {
-                        (false, Some(badge)) => format!("{}, {badge}", tab.label),
-                        (true, Some(badge)) => badge.to_owned(),
-                        _ => tab.label.clone(),
-                    },
-                    None,
-                ),
-            };
+            let (name, state) = walk::bar_badged_name(authored, &tab.label, badge);
             let mut flags = if tab.enabled {
                 flag::CLICK
             } else {
@@ -847,9 +852,9 @@ impl<D: DataSource> Presenter<D> {
             let id =
                 self.access_bar_node(b, tab.node, list, role::TAB, flags, name, (t.rect, frame));
             if let Some(status) = state {
-                if let Some(emitted) = b.out.iter_mut().rev().find(|n| n.id == id) {
-                    emitted.value = status.to_owned();
-                }
+                let emitted = b.out.last_mut().unwrap();
+                debug_assert_eq!(emitted.id, id);
+                emitted.value = status.to_owned();
             }
         }
     }

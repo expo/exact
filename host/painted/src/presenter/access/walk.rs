@@ -1069,3 +1069,21 @@ fn own_access_label(node: &NodeRef<'_>) -> Option<String> {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
 }
+
+pub(super) fn bar_badged_name<'a>(
+    authored: Option<String>,
+    base: &str,
+    badge: Option<&'a str>,
+) -> (String, Option<&'a str>) {
+    match authored {
+        Some(label) => (label, badge),
+        None => (
+            match (base.is_empty(), badge) {
+                (false, Some(badge)) => format!("{base}, {badge}"),
+                (true, Some(badge)) => badge.to_owned(),
+                _ => base.to_owned(),
+            },
+            None,
+        ),
+    }
+}

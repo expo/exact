@@ -782,4 +782,53 @@ component App
         .expect("dark alerts ax");
     assert_eq!(dark_alerts_ax.name, "Alerts, 7");
     assert_eq!(dark_alerts_ax.value, "");
+
+    // Unnamed top-bar buttons (text + scheme-transparent badge, and icon-only with `title`)
+    // suppress transparent badges in light mode and announce them in dark mode.
+    let top_edge_source = APP.replace(
+        r#"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title""#,
+        r##"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title"
+                    button press=share
+                      text "Notifications"
+                      view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
+                    button press=share title="Mail"
+                      image "symbol:bell"
+                      view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread""##,
+    );
+    let (mut p_top_edge, _) = barred(&top_edge_source);
+    p_top_edge.sync_bars();
+    let (notif_node, mail_node) = {
+        let top = p_top_edge.bar_plans().0.expect("top edge plan");
+        assert!(top.trailing[0].item_badge.is_none());
+        assert!(top.trailing[1].item_badge.is_none());
+        (top.trailing[0].node, top.trailing[1].node)
+    };
+    let (top_ax, _, _) = p_top_edge.access_tree();
+    assert_eq!(
+        top_ax.iter().find(|n| n.view == notif_node).unwrap().name,
+        "Notifications"
+    );
+    assert_eq!(
+        top_ax.iter().find(|n| n.view == mail_node).unwrap().name,
+        "Mail"
+    );
+    p_top_edge.set_system_scheme(true);
+    p_top_edge.sync_bars();
+    let (dark_top_ax, _, _) = p_top_edge.access_tree();
+    assert_eq!(
+        dark_top_ax
+            .iter()
+            .find(|n| n.view == notif_node)
+            .unwrap()
+            .name,
+        "Notifications, Unread"
+    );
+    assert_eq!(
+        dark_top_ax
+            .iter()
+            .find(|n| n.view == mail_node)
+            .unwrap()
+            .name,
+        "Mail, Unread"
+    );
 }
