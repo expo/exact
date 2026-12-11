@@ -162,6 +162,7 @@ extension Presenter {
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
         if owners.needsScrollerWrite { owners.writeScrollers() }
+        settleScrollPorts()
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
@@ -181,18 +182,23 @@ extension Presenter {
         return true
     }
 
-    /// Settles each scroller's port and clip the batch moved (`NodeView.scrollPortChanged`), then fits each plain
-    /// scroll view whose frame or content changed in the batch once all frames, content extents, and reaches stand, so
-    /// `fitScroll` never sees torn geometry mid-batch.
+    /// Settles each scroller's port and clip a pass moved (`NodeView.scrollPortChanged`), a batch's or a present-only
+    /// one's, on the frames its writers left.
+    func settleScrollPorts() {
+        guard !scrollPortOwed.isEmpty else { return }
+        let ids = scrollPortOwed
+        scrollPortOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.syncScrollCorner(settling: true) }
+    }
+
+    /// Settles the batch's ports (`settleScrollPorts`), then fits each plain scroll view whose frame or content changed
+    /// in the batch once all frames, content extents, and reaches stand, so `fitScroll` never sees torn geometry
+    /// mid-batch.
     func flushScrollFits() {
         // Drops the places still kept, so each lasts until its scroller's next fit or the end of the next pass. One
         // whose fit has not come leaves UIKit's clamp
         defer { leftBeforeFrame.removeAll(keepingCapacity: true) }
-        if !scrollPortOwed.isEmpty {
-            let ids = scrollPortOwed
-            scrollPortOwed.removeAll(keepingCapacity: true)
-            for id in ids { views[id]?.syncScrollCorner(settling: true) }
-        }
+        settleScrollPorts()
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)

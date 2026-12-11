@@ -760,5 +760,17 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertFalse(reported.contains { $0 < 359.9 }, "reported \(reported)")
         XCTAssertFalse(offsets.contains { $0 < 359.9 }, "no offset between the writes is clamped: \(offsets)")
     }
+
+    /// A port still owed as a present-only pass ends settles with that pass, not with the next full batch.
+    func testAPresentOnlyPassSettlesAnOwedPort() throws {
+        let (p, node, _, scroll) = scroller(["border_width": 8.0])
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104))
+        node.style["border_width"] = .number(4)
+        p.scrollPortOwed.insert(node.id)
+        p.apply(wireBatch([["op": "present", "id": 3, "property": "opacity", "x": 0.5]]))
+        XCTAssertEqual(scroll.frame, CGRect(x: 4, y: 4, width: 112, height: 112), "the pass settled the port")
+        XCTAssertEqual(scroll.portInset.top, 4)
+        XCTAssertFalse(p.scrollPortOwed.contains(node.id))
+    }
 }
 #endif
