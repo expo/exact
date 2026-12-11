@@ -30,8 +30,7 @@ final class ScrollPortIOSTests: XCTestCase {
             ["op": "frame", "id": 1, "x": 0, "y": 0, "w": w.bounds.width, "h": w.bounds.height],
             ["op": "frame", "id": 2, "x": frame.minX, "y": frame.minY, "w": frame.width, "h": frame.height],
         ] + laid(rows)))
-        // The scroller's corner and clip are written as its layer displays (`applyBoxLayer`)
-        w.layoutIfNeeded(); p.views[2]!.layer.displayIfNeeded()
+        // Its frame, port and clip settle with the batch, before any display
         return (p, p.views[2]!, p.views[3]!, p.views[2]!.scroll!)
     }
 
@@ -225,13 +224,11 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertNotNil(node.materialView, "a default glass surface")
         XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 120, height: 120), "keeps the border box")
         p.apply(wireBatch([["op": "props", "id": 2, "set": ["defaultSurface": "false"]], look(rows)]))
-        window?.layoutIfNeeded(); node.layer.displayIfNeeded()
         XCTAssertNil(node.materialView)
         XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104))
 
         // Uneven corners keep the padding edge's mask, at the padding box.
         p.apply(wireBatch([look(["border_radius_top_left": 28.0, "border_radius_top_right": 8.0, "border_width": 6.0])]))
-        node.layer.displayIfNeeded()
         XCTAssertEqual(scroll.frame, CGRect(x: 6, y: 6, width: 108, height: 108))
         XCTAssertNotNil(scroll.layer.mask, "corners that differ need a path")
         XCTAssertEqual(scroll.layer.cornerRadius, 0)
@@ -293,6 +290,80 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
         waitFor("the drag from the border scrolled", cap: 5) { scroll.contentOffset.y > 50 && !scroll.isTracking && !scroll.isDecelerating }
         XCTAssertGreaterThan(scroll.contentOffset.y, 50, "the scroll view tracked the finger from the border")
+    }
+
+    /// A frame alone that shrinks a heavily rounded scroller settles its port and its clip with the batch: a touch reads
+    /// the new radius before anything displays.
+    func testAFrameAloneSettlesThePortAndItsRadius() throws {
+        let (p, node, child, scroll) = scroller(["border_width": 8.0, "border_radius": 100.0])
+        let point = CGPoint(x: 18, y: 18)
+        XCTAssertFalse(node.hitTest(point, with: nil) === child, "outside the 52 point inner radius")
+        p.apply(wireBatch([["op": "frame", "id": 2, "x": 0, "y": 0, "w": 60, "h": 60]]))
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 44, height: 44))
+        XCTAssertEqual(scroll.layer.cornerRadius, 22, "the reduced padding edge's radius")
+        XCTAssertTrue(node.hitTest(point, with: nil) === child, "inside the new 22 point inner radius as the frame lands")
+    }
+
+    /// A layout transition's mask stays over the box as a border change moves the scroll view's padding origin.
+    func testALayoutTransitionsMaskFollowsAMovedPaddingOrigin() throws {
+        let (p, node, _, scroll) = scroller(["border_width": 8.0, "border_radius": 24.0])
+        node.layoutResize = CGSize(width: 0, height: 20); node.applyTransform(); node.applySurface()
+        let mask = try XCTUnwrap(scroll.layer.mask)
+        let moved: [String: Any] = ["border_width": 8.0, "border_width_top": 16.0, "border_radius": 24.0]
+        p.apply(wireBatch([look(moved)] + laid(moved)))
+        XCTAssertEqual(scroll.frame.minY, 16)
+        XCTAssertTrue(scroll.layer.mask === mask)
+        XCTAssertEqual(mask.frame.origin, CGPoint(x: scroll.bounds.minX - scroll.frame.minX, y: scroll.bounds.minY - scroll.frame.minY),
+                       "the mask is over the box")
+        node.layoutResize = .zero; node.applyTransform(); node.applySurface()
+    }
+
+    /// A scroller with D14's terms, its border box at (0, 60) and 300 by 240, 600 points of content, in a controller's
+    /// view whose band is `band` on top.
+    private func termsScroller(band: CGFloat = 0, border: Double) -> (Presenter, NodeView, NodeView, ScrollView, UIView) {
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400)), host = UIViewController()
+        w.rootViewController = host; w.makeKeyAndVisible(); window = w
+        if band > 0 { host.view.ordinaryBand = UIEdgeInsets(top: band, left: 0, bottom: 0, right: 0) }
+        let p = Presenter()
+        host.view.addSubview(p.viewport); p.viewport.frame = host.view.bounds
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "border_width": border]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 60.0, "w": 300.0, "h": 240.0],
+            ["op": "frame", "id": 2, "x": border, "y": border, "w": 300 - 2 * border, "h": 600.0],
+            ["op": "content", "id": 1, "w": 300.0, "h": 600 + 2 * border],
+            terms(),
+        ]))
+        w.layoutIfNeeded()
+        return (p, p.views[1]!, p.views[2]!, p.views[1]!.scroll!, host.view)
+    }
+
+    private func terms() -> [String: Any] {
+        ["op": "scrollTerms", "id": 1, "scrollTerms": ["reach": [0.0, 0.0, 0.0, 0.0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                                                       "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [true, true, true, true],
+                                                       "container": [true, true, true, true]]]
+    }
+
+    /// A scroller moving under an animated scroll loses its border in a batch whose frame and terms come before its
+    /// style: the writers place its frame with the port it has, and the port moves with the frame once, so the content
+    /// keeps its place on screen. Either order.
+    func testAMovingScrollerKeepsItsContentAcrossABorderChange() throws {
+        for styleFirst in [false, true] {
+            let (p, _, child, scroll, view) = termsScroller(border: 8)
+            scroll.contentOffset.y = 100
+            view.layoutIfNeeded()
+            let place = child.convert(child.bounds, to: view).minY
+            scroll.setContentOffset(CGPoint(x: 0, y: 300), animated: true)
+            let frame: [String: Any] = ["op": "frame", "id": 1, "x": 0.0, "y": 60.0, "w": 300.0, "h": 240.0]
+            let style: [String: Any] = ["op": "style", "id": 1, "style": ["overflow_y": "scroll", "border_width": 0.0]]
+            p.apply(wireBatch(styleFirst ? [style, frame, terms()] : [frame, terms(), style]))
+            XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 300, height: 240), "style first: \(styleFirst)")
+            XCTAssertEqual(scroll.contentOffset.y, 100, accuracy: 0.5, "the offset is where it was, style first: \(styleFirst)")
+            XCTAssertEqual(child.convert(child.bounds, to: view).minY, place, accuracy: 0.5, "and the child, style first: \(styleFirst)")
+            scroll.setContentOffset(scroll.contentOffset, animated: false)
+            p.reset()
+        }
     }
 }
 #endif

@@ -237,7 +237,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         holdPaddingClip()
         paddingInset = inset
     }
-    private func holdPaddingClip() {
+    func holdPaddingClip() {
         guard paddingClip != nil || layer.mask != nil else { return }
         let origin = CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY)
         if let clip = paddingClip, layer.mask === clip {

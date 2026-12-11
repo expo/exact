@@ -77,7 +77,7 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); scrollPortOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
@@ -181,12 +181,18 @@ extension Presenter {
         return true
     }
 
-    /// Fits each plain scroll view whose frame or content changed in the batch once all frames,
-    /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
+    /// Settles each scroller's port and clip the batch moved (`NodeView.scrollPortChanged`), then fits each plain
+    /// scroll view whose frame or content changed in the batch once all frames, content extents, and reaches stand, so
+    /// `fitScroll` never sees torn geometry mid-batch.
     func flushScrollFits() {
         // Drops the places still kept, so each lasts until its scroller's next fit or the end of the next pass. One
         // whose fit has not come leaves UIKit's clamp
         defer { leftBeforeFrame.removeAll(keepingCapacity: true) }
+        if !scrollPortOwed.isEmpty {
+            let ids = scrollPortOwed
+            scrollPortOwed.removeAll(keepingCapacity: true)
+            for id in ids { views[id]?.syncScrollCorner() }
+        }
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)

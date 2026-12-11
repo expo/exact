@@ -34,8 +34,8 @@ extension NodeView {
     /// otherwise. The mode holds whole, on every side or none.
     func paddingBoxInset(reach: UIEdgeInsets) -> UIEdgeInsets {
         #if os(iOS)
-        guard scroll != nil, extras?.nativeScrollView == nil, reach == .zero, !(materialView != nil && defaultSurfaceRadius != nil),
-              presenter?.collections.owns(id) != true else { return .zero }
+        guard scroll != nil, extras?.nativeScrollView == nil, reach == .zero,
+              !(materialView != nil && defaultSurfaceRadius != nil), presenter?.collections.owns(id) != true else { return .zero }
         return scrollBorderWidths
         #else
         return .zero
@@ -44,14 +44,27 @@ extension NodeView {
 
     /// The borders inside its scroll view's frame, in whole device pixels: all of them on a scroll view at the border
     /// box, none at the padding box. A reader that measures the port from the scroll view's bounds takes these off.
-    var portBorder: UIEdgeInsets { scrollBorderWidths.less((scrollView as? ScrollView)?.portInset ?? .zero) }
+    var portBorder: UIEdgeInsets {
+        let inside = scrollBorderWidths.less((scrollView as? ScrollView)?.portInset ?? .zero)
+        return UIEdgeInsets(top: max(0, inside.top), left: max(0, inside.left), bottom: max(0, inside.bottom), right: max(0, inside.right))
+    }
+
+    /// Its scroll view's port and clip are settled now, or, inside a batch, once the batch's frames and reaches stand
+    /// (`Presenter.flushScrollFits`), before reveal, hit testing or the metrics read them: a frame, a border, a
+    /// reach, a material or a list's snapshot can move the scroll view between its border box and its padding box,
+    /// and the padding edge's radius follows the box's size.
+    package func scrollPortChanged() {
+        guard scroll != nil, let presenter else { return }
+        if presenter.applying { presenter.scrollPortOwed.insert(id) } else { syncScrollCorner() }
+    }
 
     /// Puts its scroll view at the padding box or back at the border box as the mode or the borders change, with CSS's
     /// offsets kept at rest and the content's place on screen kept during a drag, a fling or an animation. While the
-    /// batch owes it a placement (`scrollFrameDeferred`), the writer places it and calls this again.
+    /// batch owes it a placement (`scrollFrameDeferred`), the port waits for the batch's end.
     func syncScrollPort(_ sv: ScrollView) {
         let port = paddingBoxInset(reach: scrollOutset)
-        guard sv.portInset != port, !scrollFrameDeferred else { return }
+        guard sv.portInset != port else { return }
+        guard !scrollFrameDeferred else { presenter?.scrollPortOwed.insert(id); return }
         let before = sv.contentOffset, origin = Self.scrollScreenOrigin(sv)
         let top = before.y + scrollTopInset(sv), left = before.x + scrollLeftInset(sv)
         let free = sv.activeScrollAxes(under: sv.adjustedContentInset)
@@ -60,6 +73,7 @@ extension NodeView {
                 sv.portInset = port
                 placeScrollFrame(sv, scrollFrame)
                 fitScroll()
+                sv.holdPaddingClip()
             }
             restoreScrollOffset(sv, top: top, left: left, beforeOffset: before, beforeScreenOrigin: origin, free: free)
         }

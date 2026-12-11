@@ -814,12 +814,13 @@ extension NodeView {
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
     /// Its scroll view's frame: its laid-out box outset by `scrollOutset` on the pixel grid, so a
-    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift; with no reach and a border, its
-    /// padding box (`paddingBoxInset`).
+    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift; with no reach, the box less the borders
+    /// its scroll view leaves out (`ScrollView.portInset`). That inset changes only with the frame, in `syncScrollPort`,
+    /// so a writer that places the frame never moves it between its border box and its padding box.
     package var scrollFrame: CGRect {
         let o = scrollOutset
         guard o != .zero, let place = grid, let presenter else {
-            let box = laidOutBox, port = paddingBoxInset(reach: o)
+            let box = laidOutBox, port = o == .zero ? scroll?.portInset ?? .zero : .zero
             guard port == .zero else {
                 return CGRect(x: box.minX + port.left, y: box.minY + port.top, width: max(0, box.width - port.left - port.right),
                               height: max(0, box.height - port.top - port.bottom))
