@@ -31,10 +31,11 @@ extension NodeView {
     }
 
     /// The borders its own scroll view's frame leaves out with `reach`: its border's widths in padding-box mode, none
-    /// otherwise. The mode holds whole, on every side or none.
+    /// otherwise. The mode holds whole, on every side or none, and only for a box whose scroll view holds all it clips
+    /// (`scrollHoldsContent`), so the node itself clips nothing (`clipsItself`).
     func paddingBoxInset(reach: UIEdgeInsets) -> UIEdgeInsets {
         #if os(iOS)
-        guard scroll != nil, extras?.nativeScrollView == nil, reach == .zero,
+        guard scroll != nil, scrollHoldsContent, extras?.nativeScrollView == nil, reach == .zero,
               !(materialView != nil && defaultSurfaceRadius != nil), presenter?.collections.owns(id) != true else { return .zero }
         return scrollBorderWidths
         #else

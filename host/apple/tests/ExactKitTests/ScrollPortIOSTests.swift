@@ -331,6 +331,24 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertNil(node.layer.mask)
     }
 
+    /// A scroller whose node draws its own content, a button's, keeps its scroll view at the border box, where its
+    /// node's clip still applies: the padding box is only for a scroll view that holds all its node clips.
+    func testAnOwnPaintScrollerKeepsTheBorderBox() throws {
+        let p = Presenter(), w = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        window = w
+        p.viewport.frame = w.bounds; w.addSubview(p.viewport); w.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "button", "style": ["overflow_x": "auto", "overflow_y": "auto", "border_width": 8.0, "border_radius": 24.0]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 200, "h": 200], ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 120, "h": 120],
+            ["op": "content", "id": 2, "w": 120, "h": 316],
+        ]))
+        let node = try XCTUnwrap(p.views[2]), scroll = try XCTUnwrap(node.scroll)
+        XCTAssertEqual(scroll.portInset, .zero)
+        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 120, height: 120))
+    }
+
     /// A frame alone that shrinks a heavily rounded scroller settles its port and its clip with the batch: a touch reads
     /// the new radius before anything displays.
     func testAFrameAloneSettlesThePortAndItsRadius() throws {
