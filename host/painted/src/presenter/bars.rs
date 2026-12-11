@@ -643,6 +643,21 @@ impl<D: DataSource> Presenter<D> {
                 .filter_map(|id| {
                     let node = kernel.node(*id)?;
                     let row = shape::row(kernel, &node, false);
+                    let face = kernel.press_face(*id);
+                    let dark = self.dark_at(*id);
+                    let badge = face.as_ref().and_then(|f| f.badge.clone());
+                    let item_badge = if badge.is_none() {
+                        face.and_then(|f| f.item_badge).map(|b| {
+                            let _accent = crate::paint::tree_accent_scope(kernel, &node);
+                            look::ItemBadge {
+                                text: b.text,
+                                fill: crate::paint::rgba(b.background.resolve(dark)),
+                                ink: b.foreground.map(|c| crate::paint::rgba(c.resolve(dark))),
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     Some(Tab {
                         node: *id,
                         label: row.title,
@@ -653,7 +668,8 @@ impl<D: DataSource> Presenter<D> {
                         enabled: row.enabled
                             && !self.host.authored_visibility(*id).1
                             && !disabled_above(kernel, &node),
-                        badge: kernel.press_face(*id).and_then(|face| face.badge),
+                        badge,
+                        item_badge,
                     })
                 })
                 .collect(),

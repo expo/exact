@@ -215,6 +215,8 @@ pub struct Tab {
     pub enabled: bool,
     /// Its badge (LLP 1075.003 §9.9, `PressFace.badge`).
     pub badge: Option<String>,
+    /// A dot or styled pill badge (`PressFace.item_badge`).
+    pub item_badge: Option<ItemBadge>,
 }
 
 /// The navigation bar, as said.
@@ -1067,6 +1069,8 @@ impl Layout {
                     items.push(Item::Symbol(role.clone(), icon, ink, tab.symbol_direction));
                     if let Some(badge) = &tab.badge {
                         Self::badge(engine, badge, icon, tab.node, inputs, &mut items);
+                    } else if let Some(ib) = &tab.item_badge {
+                        Self::item_badge(engine, ib, icon, tab.node, inputs, &mut items);
                     }
                     if let Some(p) = &label {
                         let y = padding + nav.icon + nav.indicator_padding + nav.label_gap;
@@ -1098,6 +1102,9 @@ impl Layout {
                     if let Some(badge) = &tab.badge {
                         let anchor = text_rect(p, at);
                         Self::badge(engine, badge, anchor, tab.node, inputs, &mut items);
+                    } else if let Some(ib) = &tab.item_badge {
+                        let anchor = text_rect(p, at);
+                        Self::item_badge(engine, ib, anchor, tab.node, inputs, &mut items);
                     }
                 }
                 (None, None) => {}

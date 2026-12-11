@@ -29,6 +29,7 @@ fn labelled(badge: Option<&str>, symbols: bool) -> Layout {
         selected,
         enabled,
         badge: badge.filter(|_| node == 3).map(Into::into),
+        item_badge: None,
     };
     let bottom = Bottom {
         tablist: 1,
@@ -111,6 +112,7 @@ fn truncated_rtl_bar_labels_fit_and_center_in_their_targets() {
                     selected: true,
                     enabled: true,
                     badge: None,
+                    item_badge: None,
                 }],
             };
             let layout = Layout::bottom(&mut engine, &bottom, &inputs);

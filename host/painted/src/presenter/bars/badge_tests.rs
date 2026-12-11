@@ -449,3 +449,46 @@ fn disabled_large_font_and_rtl_badges_behave_cleanly() {
         "ordinary header buttons must stay unchanged"
     );
 }
+
+#[test]
+fn bottom_navigation_tabs_project_and_paint_dot_item_badges() {
+    let source = r##"routes nav
+  tab home "/"
+  tab inbox "/inbox"
+
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      column role="tabpanel" id="panel-home"
+        text "Home"
+      column role="tabpanel" id="panel-inbox"
+        text "Inbox"
+      row role="tablist"
+        button role="tab" aria-controls="panel-home" aria-selected=true
+          image "symbol:home"
+          text "Home"
+        button role="tab" aria-controls="panel-inbox" aria-selected=false
+          image "symbol:person"
+          text "Inbox"
+          view width=8 height=8 border-radius=4 background-color="#e11d48"
+"##;
+    let (mut p, _) = barred(source);
+    p.sync_bars();
+    let bottom = p.bar_plans().1.expect("bottom bar plan");
+    assert_eq!(bottom.tabs.len(), 2);
+    assert!(bottom.tabs[0].item_badge.is_none());
+    let dot = bottom.tabs[1]
+        .item_badge
+        .as_ref()
+        .expect("dot item_badge projected on bottom tab");
+    assert!(dot.text.is_none(), "dot badge has no text");
+    assert_eq!(dot.fill, [0xe1, 0x1d, 0x48, 0xff]);
+    let layout = &p.bars.bottom.as_ref().expect("bottom layout").layout;
+    assert!(
+        layout.items.iter().any(|item| matches!(
+            item,
+            Item::Fill(shape, color) if *color == [0xe1, 0x1d, 0x48, 0xff] && (shape.rect.2 - 6.0).abs() < 0.01
+        )),
+        "bottom NavigationBar paints Material's 6 dp dot badge"
+    );
+}
