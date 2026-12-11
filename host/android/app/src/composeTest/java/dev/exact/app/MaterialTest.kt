@@ -85,7 +85,7 @@ class MaterialTest {
                         DynamicTypedArray.dropAll = false
                     }
 
-                    // Only onSurface returns 0 while primary and surface remain opaque.
+                    // Roles matching onSurface's ARGB return 0 while primary and surface remain visible.
                     DynamicTypedArray.dropArgb = available.onSurface.toArgb()
                     try {
                         assertEquals(expected.toString(), pickerColorScheme(context, dark, null).toString())
@@ -96,6 +96,12 @@ class MaterialTest {
                     // The probe resource resolves to a transparent placeholder without throwing.
                     val transparent = TransparentProbe(context)
                     assertEquals(expected.toString(), pickerColorScheme(transparent, dark, null).toString())
+
+                    // On API 31-33, a missing neutral-variant seed must not slip through setLuminance.
+                    if (api < 34) {
+                        val noNeutralVariant = TransparentProbe(context, onlyId = android.R.color.system_neutral2_600)
+                        assertEquals(expected.toString(), pickerColorScheme(noNeutralVariant, dark, null).toString())
+                    }
                 }
             }
         }
@@ -162,10 +168,11 @@ class MaterialTest {
     }
 
     /** Returns a transparent placeholder from Resources.getColor without throwing NotFoundException. */
-    private class TransparentProbe(context: Context) : ContextWrapper(context) {
+    private class TransparentProbe(context: Context, private val onlyId: Int? = null) : ContextWrapper(context) {
         @Suppress("DEPRECATION")
         private val transparent = object : Resources(context.assets, context.resources.displayMetrics, context.resources.configuration) {
-            override fun getColor(id: Int, theme: Theme?): Int = 0x00FFFFFF
+            override fun getColor(id: Int, theme: Theme?): Int =
+                if (onlyId == null || id == onlyId) 0x00FFFFFF else context.resources.getColor(id, theme)
         }
         override fun getResources() = transparent
     }

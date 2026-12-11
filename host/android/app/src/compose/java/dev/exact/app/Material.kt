@@ -123,15 +123,19 @@ internal fun pickerColorScheme(context: Context, dark: Boolean, accent: Int?): C
     val dynamic = if (Build.VERSION.SDK_INT < 31) null else try {
         // Material 3 1.5 reads dynamic palettes through TypedArray.getColor(index, 0) instead of
         // Resources.getColor, so verify both the platform role resource and every resolved scheme role.
-        val probe = when {
-            Build.VERSION.SDK_INT >= 34 && dark -> android.R.color.system_primary_dark
-            Build.VERSION.SDK_INT >= 34 -> android.R.color.system_primary_light
-            else -> android.R.color.system_accent1_600
+        val probes = when {
+            Build.VERSION.SDK_INT >= 34 && dark -> intArrayOf(android.R.color.system_primary_dark)
+            Build.VERSION.SDK_INT >= 34 -> intArrayOf(android.R.color.system_primary_light)
+            else -> intArrayOf(
+                android.R.color.system_accent1_600,
+                android.R.color.system_neutral1_600,
+                android.R.color.system_neutral2_600,
+            )
         }
-        val probed = context.resources.getColor(probe, context.theme)
-        if (probed.ushr(24) == 0) null
+        val probesVisible = probes.all { context.resources.getColor(it, context.theme).ushr(24) != 0 }
+        if (!probesVisible) null
         else (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
-            .takeIf(ColorScheme::hasOpaqueRoles)
+            .takeIf(ColorScheme::hasVisibleRoles)
     } catch (_: Resources.NotFoundException) {
         null
     }
@@ -145,8 +149,8 @@ internal fun pickerColorScheme(context: Context, dark: Boolean, accent: Int?): C
     }
 }
 
-/** Whether every role of a dynamic ColorScheme resolved to an opaque colour instead of TypedArray's 0 default. */
-private fun ColorScheme.hasOpaqueRoles(): Boolean =
+/** Whether every role of a dynamic ColorScheme resolved to a non-transparent colour instead of TypedArray's 0 default. */
+private fun ColorScheme.hasVisibleRoles(): Boolean =
     primary.alpha > 0f &&
         onPrimary.alpha > 0f &&
         primaryContainer.alpha > 0f &&

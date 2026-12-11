@@ -183,7 +183,7 @@ export function check({ files, objects }) {
  */
 function constant(text, name, depth = 0) {
   const m = text.match(new RegExp(
-    `^(?:@\\w+ )?(?:internal |private )?(?:const |inline )?val ${name}\\s*(?::\\s*[\\w.]+\\s*)?(?:=\\s*|\\r?\\n[ \\t]*get\\(\\)\\s*=\\s*)(.+?)\\s*$`,
+    `^(?:@\\w+ )?(?:internal |private )?(?:const |inline )?val ${name}\\s*(?::\\s*[\\w.]+\\s*)?(?:=\\s*|\\r?\\n[ \\t]*(?:inline )?get\\(\\)\\s*=\\s*)(.+?)\\s*$`,
     'm',
   ));
   return m && depth <= 8 ? evaluate(text, m[1], depth) : undefined;
