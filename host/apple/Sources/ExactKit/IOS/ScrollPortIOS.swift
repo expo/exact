@@ -86,7 +86,14 @@ extension NodeView {
                 if grows != .zero {
                     sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height)
                 }
+                // The frame can take the scroll view into a safe-area band or out of one, and UIKit moves the offset by
+                // the band it adds to the insets before D14's writer cancels it: the offset holds through the frame,
+                // and the band is cancelled at once, as the writer will, so the offset and CSS's position agree throughout
+                let adjusted = sv.adjustedContentInset
+                sv.holdsOffset = true
                 placeScrollFrame(sv, next)
+                sv.holdsOffset = false
+                if sv.writtenWhole, sv.adjustedContentInset != adjusted { sv.contentInset = sv.contentInset.less(sv.adjustedContentInset.less(adjusted)) }
                 syncKeyboardFloor()
                 fitScroll()
                 sv.holdPaddingClip()
@@ -116,13 +123,14 @@ extension NodeView {
         return true
     }
 
-    /// Before a writer gives `sv` the frame `next`, where that also takes it off its padding box and grows it: its
-    /// content grows as much first, so the range never shrinks under the offset and UIKit clamps none on the way. The
-    /// port's move (`syncScrollPort`) fits the content right after.
-    func keepRange(_ sv: UIScrollView, toward next: CGRect) {
-        guard let view = sv as? ScrollView, view === scroll, view.portInset != .zero, view.portInset != paddingBoxInset(reach: scrollOutset) else { return }
-        let grows = CGSize(width: max(0, next.width - sv.frame.width), height: max(0, next.height - sv.frame.height))
-        if grows != .zero { sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height) }
+    /// Before a writer places `sv`: where the move also takes it onto or off its padding box, the port moves first and
+    /// places the frame itself (`syncScrollPort`), keeping the range and the offset through its writes. Whether it
+    /// moved, so a frame read before is read again.
+    @discardableResult
+    func movePortFirst(_ sv: UIScrollView) -> Bool {
+        guard let view = sv as? ScrollView, view === scroll, view.portInset != paddingBoxInset(reach: scrollOutset) else { return false }
+        syncScrollPort(view, settling: true)
+        return true
     }
 
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a

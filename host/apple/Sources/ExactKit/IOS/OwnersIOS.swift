@@ -712,7 +712,7 @@ package final class OwnerBlocks {
                 guard passes < 8 else {
                     presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
                     syncCovers()
-                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { v.keepRange(sv, toward: v.scrollFrame); sv.frame = v.scrollFrame; v.scrollPortChanged() } }
+                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { v.movePortFirst(sv); sv.frame = v.scrollFrame; v.scrollPortChanged() } }
                     return true
                 }
                 passes += 1

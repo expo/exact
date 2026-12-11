@@ -168,6 +168,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// The borders its frame leaves out at its node's padding box (`NodeView.syncScrollPort`), none at the border box:
     /// `content`'s bounds origin takes the start ones, so the children stay in the node's border-box coordinates.
     package internal(set) var portInset = UIEdgeInsets.zero { didSet { if portInset != oldValue { fitContent() } } }
+    /// Whether its offset stays where it is through UIKit's writes, while the port moves (`NodeView.syncScrollPort`).
+    var holdsOffset = false
     private var lastFittedContent: (CGSize, CGSize, CGPoint, Bool, Bool)?
     /// `content` at the content's extent, the port's where the content is smaller or the style hides the axis: a
     /// child's UIKit safe area is its place against these edges, and the kernel, carrying a side band to the content,
@@ -381,7 +383,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         set {
             let old = super.bounds
             var newValue = newValue
-            if Self.suppressesFocusScroll { newValue.origin = old.origin }
+            if Self.suppressesFocusScroll || holdsOffset { newValue.origin = old.origin }
             // A person's scroll leaves an axis the style hides where it is (CSS `overflow: hidden` scrolls from a
             // script alone): UIKit's writes through a drag and its coast, a bounce off that axis's end among them,
             // keep the offset there, and the host's own land (`writingOffset`). Only inside the axis's range: UIKit's
@@ -1193,11 +1195,11 @@ extension NodeView {
     /// `scrollLeft` kept here back once the content stands. A list `collections` owns is left out and keeps what
     /// UIKit leaves.
     func placeScrollFrame(_ sv: UIScrollView, _ frame: CGRect) {
+        let frame = movePortFirst(sv) ? scrollFrame : frame
         guard sv.frame != frame else { return }
         if sv.frame.size != frame.size, sv === scroll, presenter?.collections.owns(id) != true, presenter?.leftBeforeFrame[id] == nil {
             presenter?.leftBeforeFrame[id] = sv.contentOffset.x + scrollLeftInset(sv)
         }
-        keepRange(sv, toward: frame)
         sv.frame = frame
     }
 

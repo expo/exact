@@ -764,6 +764,29 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertFalse(offsets.contains { $0 < 359.9 }, "no offset between the writes is clamped: \(offsets)")
     }
 
+    /// A reach that brings its scroll view back to the padding box at the end of its range, where the frame leaves the
+    /// window's top band, keeps the offset through every write.
+    func testAReachWithdrawnAtTheEndKeepsTheOffset() throws {
+        let (p, node, child, scroll, _) = termsScroller(border: 8)
+        let reached: [String: Any] = ["reach": [0.0, 0.0, 10.0, 0.0], "reserved": [NSNull(), NSNull(), 10.0, NSNull()],
+                                      "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [false, false, false, false], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": reached]]))
+        scroll.contentOffset.y = 360
+        window?.layoutIfNeeded()
+        let place = child.convert(child.bounds, to: node).minY
+        var offsets: [CGFloat] = [], reported: [Double] = []
+        p.onScrolled = { id, _, y in if id == 1 { reported.append(y) } }
+        let watch = scroll.observe(\.contentOffset, options: [.new]) { _, change in change.newValue.map { offsets.append($0.y) } }
+        defer { p.onScrolled = nil; watch.invalidate() }
+        p.apply(wireBatch([terms()]))
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 284, height: 224))
+        XCTAssertEqual(scroll.contentOffset.y, 360, accuracy: 0.1)
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 0, accuracy: 0.1)
+        XCTAssertEqual(child.convert(child.bounds, to: node).minY, place, accuracy: 0.1)
+        XCTAssertFalse(offsets.contains { abs($0 - 360) > 0.1 }, "offsets between the writes: \(offsets)")
+        XCTAssertFalse(reported.contains { abs($0 - 360) > 0.1 }, "reported \(reported)")
+    }
+
     /// A port still owed as a present-only pass ends settles with that pass, not with the next full batch.
     func testAPresentOnlyPassSettlesAnOwedPort() throws {
         let (p, node, _, scroll) = scroller(["border_width": 8.0])

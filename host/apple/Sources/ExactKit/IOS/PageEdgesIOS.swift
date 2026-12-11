@@ -85,8 +85,9 @@ extension NodeView {
             if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
             let chain = collectCoverChain(from: self)
             let highest = applyCoverChainTopDown(chain)
+            movePortFirst(sv)
             let nextFrame = scrollFrame
-            if sv.frame != nextFrame { keepRange(sv, toward: nextFrame); sv.frame = nextFrame }
+            if sv.frame != nextFrame { sv.frame = nextFrame }
             syncScrollCorner()
             fitScroll()
             if let highest, window != nil {
