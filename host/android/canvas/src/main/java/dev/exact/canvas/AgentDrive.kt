@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
@@ -290,7 +291,7 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
     val firstOp = afterJsonMember(line, "op")?.let { decodeJsonString(it, 0) }
     val request = runCatching { JSONObject(line) }.getOrNull()
     val route = when {
-        firstOp == "tap" && afterJsonMember(line, "back") != null -> when {
+        firstOp == "tap" && (afterJsonMember(line, "back") != null || request?.has("back") == true) -> when {
             !isStrictHostedBack(line) -> CarrierRoute.Agent
             hasFinger -> CarrierRoute.FingerTap
             else -> CarrierRoute.HostedBack
@@ -441,7 +442,11 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
         val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner()
-        if (dialogOwner != null && dialogOwner !== owners) {
+        // On API 33+ with predictive back enabled, framework Dialog.onKeyUp skips onBackPressed(),
+        // so ComponentDialog and Compose Dialog must dispatch through OnBackPressedDispatcher
+        // directly. On API < 33, dispatchKeyEvent runs any Dialog OnKeyListener before invoking
+        // onBackPressed() -> OnBackPressedDispatcher.
+        if (dialogOwner != null && dialogOwner !== owners && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val hadCallbacks = dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()
             // Dispatch unconditionally so `ComponentDialog`'s `super.onBackPressed()` fallback runs
             // even when no explicit `OnBackPressedCallback` is registered.

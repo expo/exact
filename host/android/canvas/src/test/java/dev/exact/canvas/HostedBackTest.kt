@@ -183,6 +183,27 @@ class HostedBackTest {
             assertEquals(HostedBackResult(HostedBackKind.Handled), compRes)
             assertFalse("cancelable ComponentDialog must dismiss via fallback", componentDialog.isShowing)
             assertEquals("background BackHandler must not run behind ComponentDialog", 0, bgHits)
+
+            // On API < 33, a ComponentDialog's OnKeyListener intercepts KEYCODE_BACK before dismissal.
+            var keyBlocked = false
+            val keyedDialog = androidx.activity.ComponentDialog(activity)
+            keyedDialog.setContentView(android.view.View(activity))
+            keyedDialog.setCancelable(true)
+            keyedDialog.setOnKeyListener { _, keyCode, _ ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    keyBlocked = true
+                    true
+                } else false
+            }
+            keyedDialog.show()
+            mainLooper.idle()
+            val keyedRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), keyedRes)
+            org.junit.Assert.assertTrue("OnKeyListener must run on API 31 ComponentDialog", keyBlocked)
+            org.junit.Assert.assertTrue("OnKeyListener consuming Back keeps ComponentDialog open", keyedDialog.isShowing)
+            keyedDialog.dismiss()
+            mainLooper.idle()
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()

@@ -211,10 +211,15 @@ impl<D: DataSource + Default> CanvasHost<D> {
         } else {
             serde_json::from_str::<serde_json::Value>(line).unwrap_or_default()
         };
-        if let Some(aim) = self.p.reader_agent_tap(&request, self.scale) {
-            return aim.map_or_else(|e| error(&e), |contact| contact.to_string());
+        if request.get("back").is_none() {
+            if let Some(aim) = self.p.reader_agent_tap(&request, self.scale) {
+                return aim.map_or_else(|e| error(&e), |contact| contact.to_string());
+            }
         }
-        let reply = if request["op"] == "tap" && request.get("scrollDrag").is_some() {
+        let reply = if request["op"] == "tap"
+            && request.get("scrollDrag").is_some()
+            && request.get("back").is_none()
+        {
             if live && request["probe"] != true {
                 self.p.tick(self.now());
             }
