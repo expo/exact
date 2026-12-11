@@ -63,6 +63,8 @@ extension NodeView {
             }
             restoreScrollOffset(sv, top: top, left: left, beforeOffset: before, beforeScreenOrigin: origin, free: free)
         }
+        // The node's own clip follows (`clipsItself`); a layout transition's surface that took it over keeps it.
+        if surface?.clippedSelf != true, clipsToBounds != clipsItself { syncShadowClip() }
     }
 
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a

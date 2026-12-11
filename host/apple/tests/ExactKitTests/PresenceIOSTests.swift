@@ -766,7 +766,8 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertNil(scroll.layer.mask)
         XCTAssertEqual(scroll.frame, CGRect(x: 6, y: 6, width: 388, height: 38))
         XCTAssertGreaterThan(scroll.layer.cornerRadius, 0)
-        XCTAssertTrue(card.clipsToBounds, "the laid-out clip returns when the surface ends")
+        XCTAssertFalse(card.clipsToBounds, "its scroll view at the padding box is its one clip when the surface ends")
+        XCTAssertFalse(card.layer.masksToBounds)
     }
 
     func testRemovingScrollingDuringAResizeRestoresVisibleOverflow() throws {

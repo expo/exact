@@ -89,6 +89,20 @@ final class ScrollPortIOSTests: XCTestCase {
             XCTAssertEqual(at(3, 3), clear)
         }
         scroll.contentOffset.y = 0
+        /// The scroll view's layer is the one rounded clip: the node that paints the border clips nothing.
+        func oneClip(_ message: String, line: UInt = #line) {
+            XCTAssertFalse(node.layer.masksToBounds, message, line: line)
+            XCTAssertNil(node.layer.mask, message, line: line)
+            XCTAssertNil(node.clipBox, message, line: line)
+        }
+        oneClip("both axes scroll")
+        // One axis hidden, which clips the node's own layer at the border box.
+        p.apply(wireBatch([look(border.merging(["overflow_x": "hidden"]) { _, b in b })]))
+        _ = try shot(node, child)
+        oneClip("one axis hidden")
+        XCTAssertEqual(scroll.layer.cornerRadius, 16)
+        XCTAssertNil(scroll.layer.mask)
+        p.apply(wireBatch([look(border)]))
 
         p.apply(wireBatch([look(["border_width": 8.0, "border_color_top": [0, 255, 0, 128]])]))
         let at = try shot(node, child)

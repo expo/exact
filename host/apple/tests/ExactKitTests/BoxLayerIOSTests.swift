@@ -1043,7 +1043,7 @@ final class BoxLayerIOSTests: XCTestCase {
         // One hidden axis (`clipsItself`) with a border still clips scrolled content to its padding edge.
         p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 8.0, "border_color_top": [0, 255, 0, 128]], x: "hidden")]))
         at = try shot()
-        XCTAssertTrue(node.clipsToBounds)
+        XCTAssertFalse(node.clipsToBounds, "its scroll view at the padding box is its one clip")
         XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104), "self-clipping border box still clips scrolled content to its padding edge")
         XCTAssertNil(scroll.layer.mask)
         borderOverGround(at(4, 60), "hidden/auto border keeps child out from under border")
