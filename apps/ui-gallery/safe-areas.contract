@@ -105,7 +105,6 @@ component ArrangedPanes
             text "Orange marks each pane’s safe-area insets. Purple marks the hinge when the inner display is partially folded." class=SafeNote
             for hinge in hinges key=`${hinge.x},${hinge.y}`
               text `Hinge: ${round(min(hinge.width, hinge.height))} pt` class=SafeNumbers testId="hinge-width"
-            text (host == "ios" ? "On iPhone Duo’s cover display, UIKit shows the primary pane by itself." : "This host lays the panes out side by side.") class=SafeNote
       column height="100%" flex=1 position="relative" -exact-safe-area-ignore="container" testId="safe-pane-secondary"
         InsetMarks(name="-secondary")
         scroll id="safe-pane-secondary-scroll" flex=1 min-height=0 overflow-x="hidden"
