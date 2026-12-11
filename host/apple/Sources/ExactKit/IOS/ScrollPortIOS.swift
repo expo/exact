@@ -85,6 +85,7 @@ extension NodeView {
                     sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height)
                 }
                 placeScrollFrame(sv, next)
+                syncKeyboardFloor()
                 fitScroll()
                 sv.holdPaddingClip()
             }
@@ -99,6 +100,18 @@ extension NodeView {
     /// `terms` against its scroll view's frame with `reach` (`ScrollTerms.atPaddingBox`).
     func portTerms(_ terms: ScrollTerms, reach: UIEdgeInsets) -> ScrollTerms {
         terms.atPaddingBox(paddingBoxInset(reach: reach))
+    }
+
+    /// Takes the keyboard toolbar's term out of its content's least height (`scrollFloor`) against its scroll view's
+    /// frame, as the writer insets it (LLP 1123 D7, `overlays-content`): so short content rises only by what the toolbar
+    /// covers of it. Whether it changed, for the caller to fit the content.
+    @discardableResult
+    func syncKeyboardFloor() -> Bool {
+        let terms = presenter?.keyboardPolicy == "overlays-content" ? extras?.scrollTerms : nil
+        let keyboard = terms.map { portTerms($0, reach: scrollOutset).keyboard[2] } ?? 0
+        guard (extras?.keyboardInset ?? 0) != keyboard else { return false }
+        more.keyboardInset = keyboard
+        return true
     }
 
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a

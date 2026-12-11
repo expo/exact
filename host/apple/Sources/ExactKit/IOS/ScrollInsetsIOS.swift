@@ -748,11 +748,7 @@ extension NodeView {
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
-        let keyboard = presenter?.keyboardPolicy == "overlays-content" ? portTerms(terms, reach: scrollOutset).keyboard[2] : 0
-        if (extras?.keyboardInset ?? 0) != keyboard {
-            more.keyboardInset = keyboard
-            fitScroll()
-        }
+        if syncKeyboardFloor() { fitScroll() }
         let wrote = ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
                                           held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
                                           title: { [weak self] in self?.inlineTitleDepth }, ownerNow: { [weak self] in self?.termsOwner })

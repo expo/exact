@@ -706,5 +706,21 @@ final class ScrollPortIOSTests: XCTestCase {
         _ = scroll.rewriteApplied?()
         XCTAssertEqual(port().minY, 7, accuracy: 0.1, "the band down to 3 points, with no new terms")
     }
+
+    /// A style-only border change on a scroller over a keyboard toolbar (`overlays-content`) takes the keyboard's term
+    /// out of its content's least height against the new port, as the insets take it.
+    func testAPortChangeKeepsTheKeyboardFloorWithItsInsets() throws {
+        let (p, node, _, scroll, _) = termsScroller(border: 8)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["interactiveWidget": "overlays-content"]]]))
+        XCTAssertEqual(p.keyboardPolicy, "overlays-content")
+        let terms: [String: Any] = ["reach": [0.0, 0.0, 0.0, 0.0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                                    "keyboard": [0.0, 0.0, 30.0, 0.0], "bandReaches": [false, false, false, false], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms]]))
+        XCTAssertEqual(node.extras?.keyboardInset, 22)
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 22, accuracy: 0.1)
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "border_width": 4.0]]]))
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 26, accuracy: 0.1)
+        XCTAssertEqual(node.extras?.keyboardInset, 26, "the floor follows the port")
+    }
 }
 #endif
