@@ -230,6 +230,17 @@ package struct ScrollInsetsIOS: Equatable {
         return visible
     }
 
+    /// Keeps what UIKit adds to the insets of a scroll view the writer holds, as a move of its frame takes it into a
+    /// safe-area band or out of one (`NodeView.syncScrollPort`), from moving its content: the content inset takes the
+    /// change back from `adjusted`, the insets as they were, until the writer's next write measures the band anew.
+    /// Where the terms take the band, that write gives it back.
+    static func holdAdjusted(_ scroll: UIScrollView, at adjusted: UIEdgeInsets) {
+        guard let own = scroll as? any SafeIndicators, own.writtenWhole, scroll.adjustedContentInset != adjusted else { return }
+        writing += 1; defer { writing -= 1 }
+        scroll.contentInset = scroll.contentInset.less(scroll.adjustedContentInset.less(adjusted))
+        own.written?.content = scroll.contentInset
+    }
+
     /// Gives a scroll view the writer holds back as its first write found it, once the kernel withdraws its terms (LLP
     /// 1123 D14): its content and indicator insets and both adjustment policies (`Baseline`), CSS `scrollTop` and
     /// `scrollLeft` kept, on the pixel grid and clamped unless it is moving itself. The host's other writers may write

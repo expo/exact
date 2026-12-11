@@ -87,13 +87,13 @@ extension NodeView {
                     sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height)
                 }
                 // The frame can take the scroll view into a safe-area band or out of one, and UIKit moves the offset by
-                // the band it adds to the insets before D14's writer cancels it: the offset holds through the frame,
-                // and the band is cancelled at once, as the writer will, so the offset and CSS's position agree throughout
+                // the band it adds to the insets: the offset holds through the frame, and D14's writer takes the band back
+                // at once until it writes again, so the offset and CSS's position agree throughout
                 let adjusted = sv.adjustedContentInset
                 sv.holdsOffset = true
                 placeScrollFrame(sv, next)
                 sv.holdsOffset = false
-                if sv.writtenWhole, sv.adjustedContentInset != adjusted { sv.contentInset = sv.contentInset.less(sv.adjustedContentInset.less(adjusted)) }
+                ScrollInsetsIOS.holdAdjusted(sv, at: adjusted)
                 syncKeyboardFloor()
                 fitScroll()
                 sv.holdPaddingClip()

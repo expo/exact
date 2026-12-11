@@ -806,5 +806,33 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(scroll.portInset.top, 4)
         XCTAssertFalse(p.scrollPortOwed.contains(node.id))
     }
+
+    /// The port's move takes back the band UIKit adds as a reach moves the frame into the window's top band, and back
+    /// out of it, through D14's writer, which holds the scroller's content inset: no other setter writes it.
+    func testAReachsBandIsTakenBackByD14sWriter() throws {
+        #if EXACT_INSPECT
+        let (p, _, _, scroll, _) = termsScroller(border: 8)
+        XCTAssertTrue(scroll.writtenWhole)
+        scroll.contentOffset.y = 360
+        window?.layoutIfNeeded()
+        let previous = ScrollInsetsIOS.foreignWrites
+        ScrollInsetsIOS.foreignWrites = []
+        defer { ScrollInsetsIOS.foreignWrites = previous }
+        let reached: [String: Any] = ["reach": [0.0, 0.0, 10.0, 0.0], "reserved": [NSNull(), NSNull(), 10.0, NSNull()],
+                                      "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [false, true, true, true], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": reached]]))
+        XCTAssertEqual(scroll.contentOffset.y, 360, accuracy: 0.1)
+        XCTAssertEqual(scroll.safeAreaInsets.top, 8, accuracy: 0.1, "the reached frame lies 8 points into the window's band")
+        XCTAssertEqual(scroll.contentInset.top, -8, accuracy: 0.1)
+        XCTAssertEqual(scroll.adjustedContentInset.top, 0, accuracy: 0.1, "the band the terms ignore stays out")
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "D14's writer holds the content inset")
+        p.apply(wireBatch([terms()]))
+        XCTAssertEqual(scroll.contentInset.top, 0, accuracy: 0.1)
+        XCTAssertEqual(scroll.contentOffset.y, 360, accuracy: 0.1)
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "and on the way back")
+        #else
+        throw XCTSkip("n/a: D14's ownership check is a development build's")
+        #endif
+    }
 }
 #endif
