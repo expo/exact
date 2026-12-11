@@ -162,11 +162,12 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         }
     }
     // @ref LLP 1116.006 D4
-    // Validate `tap` `back` before `surface_request` and `answer_hold` so a mixed or
-    // malformed request carrying `back` cannot target a canvas entity or consume a hold.
-    if op.as_deref() == Some("tap")
-        && (q.get("back").is_some() || (q.is_null() && line.contains("\"back\"")))
-    {
+    // Validate `tap` JSON and `back` before `surface_request` and `answer_hold` so a mixed or
+    // malformed request cannot target a canvas entity or consume a hold.
+    if op.as_deref() == Some("tap") && q.is_null() {
+        return malformed("unreadable tap request");
+    }
+    if op.as_deref() == Some("tap") && q.get("back").is_some() {
         let Some(object) = q.as_object() else {
             return malformed("unreadable tap request");
         };
@@ -1419,6 +1420,7 @@ mod native_view_tests {
             r#"{"op":"tap","back":true,"op":"tree","ax":true}"#,
             r#"{"op":"tap","back":false,"ticket":1,"choice":"ok"}"#,
             r#"{"op":"tap","back":false,"ticket":1,"choice":"ok",}"#,
+            r#"{"op":"tap","\u0062ack":false,"ticket":1,"choice":"ok",}"#,
             hold_combo.as_str(),
             entity_combo.as_str(),
         ] {

@@ -221,6 +221,13 @@ fn closes(kernel: &Kernel, row: &NodeRef<'_>, pop: &NodeRef<'_>, modal: bool) ->
 /// or not (accname 1.2 step 2B:
 /// https://www.w3.org/TR/accname-1.2/#computation-steps).
 fn text_of(node: &NodeRef<'_>, unshown: bool) -> String {
+    text_of_excluding(node, unshown, None)
+}
+
+fn text_of_excluding(node: &NodeRef<'_>, unshown: bool, skip: Option<ViewId>) -> String {
+    if skip == Some(node.id) {
+        return String::new();
+    }
     if node.node_type == NodeType::Text {
         if !unshown && !node.shows_in_face() {
             return String::new();
@@ -230,10 +237,11 @@ fn text_of(node: &NodeRef<'_>, unshown: bool) -> String {
     }
     node.child_nodes()
         .filter(|n| {
-            (unshown || n.style.display != Display::None)
+            skip != Some(n.id)
+                && (unshown || n.style.display != Display::None)
                 && n.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
         })
-        .map(|n| text_of(&n, unshown))
+        .map(|n| text_of_excluding(&n, unshown, skip))
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -272,8 +280,11 @@ pub(in crate::presenter) fn direction(node: &NodeRef<'_>) -> Direction {
 /// A button's row: its face's title, else its label, else its text.
 pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: bool) -> Row {
     let face = kernel.press_face(node.id).unwrap_or_default();
+    let badge = face.item_badge.as_ref().map(|b| b.view);
     let has_nested = node.child_nodes().any(|child| {
-        child.shows_in_face() && !matches!(child.node_type, NodeType::Text | NodeType::Image)
+        child.shows_in_face()
+            && !matches!(child.node_type, NodeType::Text | NodeType::Image)
+            && badge != Some(child.id)
     });
     let title_node = (!has_nested && face.title.is_some())
         .then(|| {
@@ -289,7 +300,7 @@ pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: boo
         .title
         .filter(|_| !has_nested)
         .or(face.label)
-        .unwrap_or_else(|| text_of(node, false));
+        .unwrap_or_else(|| text_of_excluding(node, false, badge));
     Row {
         node: node.id,
         title,

@@ -708,4 +708,78 @@ component App
         dot_rect.0 + dot_rect.2 / 2.0 < tab_mid,
         "RTL mirrors the dot to the left half of the tab: dot={dot_rect:?}, tab={tab_rect:?}"
     );
+
+    // An unnamed tab with a text badge derives its title without repeating the badge count,
+    // and a scheme-transparent text badge (`light-dark(transparent, #e11d48)`) suppresses
+    // both painting and accessibility in the transparent scheme.
+    let badge_edge_source = r##"routes nav
+  tab updates "/"
+  tab alerts "/alerts"
+
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      column role="tabpanel" id="panel-updates"
+        text "Updates"
+      column role="tabpanel" id="panel-alerts"
+        text "Alerts"
+      row role="tablist"
+        button role="tab" aria-controls="panel-updates" aria-selected=true
+          image "symbol:bell"
+          text "Updates"
+          view background-color="#e11d48" border-radius=8 padding="0 4"
+            text "3"
+        button role="tab" aria-controls="panel-alerts" aria-selected=false
+          image "symbol:bell"
+          text "Alerts"
+          view background-color="light-dark(transparent, #e11d48)" border-radius=8 padding="0 4"
+            text "7"
+"##;
+    let (mut p_edge, _) = barred(badge_edge_source);
+    p_edge.sync_bars();
+    let (updates_node, alerts_node) = {
+        let edge_bottom = p_edge.bar_plans().1.expect("edge bottom plan");
+        assert_eq!(edge_bottom.tabs[0].label, "Updates");
+        assert_eq!(edge_bottom.tabs[0].badge.as_deref(), Some("3"));
+        assert_eq!(edge_bottom.tabs[1].label, "Alerts");
+        assert_eq!(
+            edge_bottom.tabs[1].badge, None,
+            "transparent light-mode text badge does not paint a fallback error pill"
+        );
+        assert!(
+            edge_bottom.tabs[1].item_badge.is_none(),
+            "transparent light-mode text badge drops item_badge"
+        );
+        (edge_bottom.tabs[0].node, edge_bottom.tabs[1].node)
+    };
+    let (edge_ax, _, _) = p_edge.access_tree();
+    let updates_ax = edge_ax
+        .iter()
+        .find(|n| n.view == updates_node)
+        .expect("updates ax");
+    assert_eq!(updates_ax.name, "Updates, 3");
+    assert_eq!(updates_ax.value, "");
+    let alerts_ax = edge_ax
+        .iter()
+        .find(|n| n.view == alerts_node)
+        .expect("alerts ax");
+    assert_eq!(alerts_ax.name, "Alerts");
+    assert_eq!(alerts_ax.value, "");
+
+    // Switching to dark mode activates the light-dark badge for both painting and accessibility.
+    p_edge.set_system_scheme(true);
+    p_edge.sync_bars();
+    let dark_alerts_node = {
+        let dark_bottom = p_edge.bar_plans().1.expect("dark bottom plan");
+        assert_eq!(dark_bottom.tabs[1].badge.as_deref(), Some("7"));
+        assert!(dark_bottom.tabs[1].item_badge.is_some());
+        dark_bottom.tabs[1].node
+    };
+    let (dark_ax, _, _) = p_edge.access_tree();
+    let dark_alerts_ax = dark_ax
+        .iter()
+        .find(|n| n.view == dark_alerts_node)
+        .expect("dark alerts ax");
+    assert_eq!(dark_alerts_ax.name, "Alerts, 7");
+    assert_eq!(dark_alerts_ax.value, "");
 }
