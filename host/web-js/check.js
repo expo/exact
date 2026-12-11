@@ -22,12 +22,13 @@ const isHangingOrBreak = (ch) => ch === ' ' || ch === '\t' || ch === '\u3000' ||
 const hasPreWrap = (node, cs) => cs.whiteSpace === 'pre-wrap'
   || (node.childElementCount > 0 && [...node.querySelectorAll('*')].some((d) => getComputedStyle(d).whiteSpace === 'pre-wrap'));
 
-function textInk(el, cs = getComputedStyle(el)) {
+function textInk(el, cs = getComputedStyle(el), bounds = null) {
   const range = document.createRange();
   range.selectNodeContents(el);
   const full = range.getBoundingClientRect();
   if (!full.width || !full.height || cs.writingMode !== 'horizontal-tb'
       || !HANGING_WS.test(el.textContent ?? '') || !hasPreWrap(el, cs)) return full;
+  if (bounds && full.left >= bounds.left - 0.5 && full.right <= bounds.right + 0.5) return full;
   let minL = Infinity, maxR = -Infinity;
   const include = (r) => {
     if (r.width > 0 && r.height > 0) {
@@ -35,8 +36,10 @@ function textInk(el, cs = getComputedStyle(el)) {
       if (r.right > maxR) maxR = r.right;
     }
   };
-  const measurePreWrap = (node, style) => {
+  const measurePreWrap = (node, style, padL, padR) => {
     const s = node.data;
+    // Skip the single-line `getClientRects()` shortcut when line-height < 2 px, where stacked
+    // lines share nearly the same `top`/`bottom` and could be mistaken for one line.
     const allowSingle = style.writingMode === 'horizontal-tb'
       && (style.lineHeight === 'normal' || parseFloat(style.lineHeight) >= 2);
     const visit = (a, b) => {
@@ -47,6 +50,10 @@ function textInk(el, cs = getComputedStyle(el)) {
       range.setEnd(node, b);
       const bound = range.getBoundingClientRect();
       if (bound.width <= 0 || bound.height <= 0 || (bound.left >= minL && bound.right <= maxR)) return;
+      if (bounds && bound.left - padL >= bounds.left - 0.5 && bound.right + padR <= bounds.right + 0.5) {
+        include(bound);
+        return;
+      }
       // A single-line range whose ends are non-whitespace cannot contain line-end hanging whitespace.
       if (allowSingle && !/[\r\n]/.test(s.slice(a, b))) {
         let minT = Infinity, maxT = -Infinity, minB = Infinity, maxB = -Infinity;
@@ -71,10 +78,10 @@ function textInk(el, cs = getComputedStyle(el)) {
     };
     visit(0, s.length);
   };
-  const walk = (node, style) => {
+  const walk = (node, style, padL = 0, padR = 0) => {
     for (const child of node.childNodes) {
       if (child.nodeType === 3) {
-        if (style.whiteSpace === 'pre-wrap') measurePreWrap(child, style);
+        if (style.whiteSpace === 'pre-wrap') measurePreWrap(child, style, padL, padR);
         else { range.selectNodeContents(child); include(range.getBoundingClientRect()); }
       } else if (child.nodeType === 1) {
         const ccs = getComputedStyle(child);
@@ -83,22 +90,22 @@ function textInk(el, cs = getComputedStyle(el)) {
           include(child.getBoundingClientRect());
           continue;
         }
-        const padL = ccs.display === 'inline' ? (parseFloat(ccs.paddingLeft) || 0) + (parseFloat(ccs.borderLeftWidth) || 0) : 0;
-        const padR = ccs.display === 'inline' ? (parseFloat(ccs.paddingRight) || 0) + (parseFloat(ccs.borderRightWidth) || 0) : 0;
-        if (padL || padR) {
+        const cPadL = ccs.display === 'inline' ? (parseFloat(ccs.paddingLeft) || 0) + (parseFloat(ccs.borderLeftWidth) || 0) : 0;
+        const cPadR = ccs.display === 'inline' ? (parseFloat(ccs.paddingRight) || 0) + (parseFloat(ccs.borderRightWidth) || 0) : 0;
+        if (cPadL || cPadR) {
           const sr = child.getBoundingClientRect();
           if (!HANGING_WS.test(child.textContent ?? '') || !hasPreWrap(child, ccs)) { include(sr); continue; }
           const prevL = minL, prevR = maxR;
           minL = Infinity; maxR = -Infinity;
-          walk(child, ccs);
+          walk(child, ccs, padL + cPadL, padR + cPadR);
           if (minL < maxR) {
-            minL = Math.min(prevL, Math.max(sr.left, minL - padL));
-            maxR = Math.max(prevR, Math.min(sr.right, maxR + padR));
+            minL = Math.min(prevL, Math.max(sr.left, minL - cPadL));
+            maxR = Math.max(prevR, Math.min(sr.right, maxR + cPadR));
           } else {
             minL = prevL; maxR = prevR;
           }
         } else {
-          walk(child, ccs);
+          walk(child, ccs, padL, padR);
         }
       }
     }
@@ -524,7 +531,7 @@ export function observe(views, inactive = () => false) {
         const dx = el.scrollWidth - el.clientWidth, dy = el.scrollHeight - el.clientHeight;
         if (dx > 1 || dy > 1) { item.over = [Math.max(0, dx), Math.max(0, dy)]; item.clips = true; }
       } else {
-        const rr = cs.display === 'contents' ? b : textInk(el, cs);
+        const rr = cs.display === 'contents' ? b : textInk(el, cs, b);
         if (rr.width && rr.height) {
           ink = rr;
           const dx = Math.max(rr.right - b.right, b.left - rr.left), dy = Math.max(rr.bottom - b.bottom, b.top - rr.top);
