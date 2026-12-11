@@ -34,6 +34,67 @@ test('Material token declarations discard line comments before resolving referen
   });
 });
 
+test('Material 3 1.5 inline getter tokens and value-class key objects parse and resolve', () => {
+  const objects = parseObjects(`internal object FilledTextFieldTokens {
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerExtraSmallTop
+
+    const val DisabledActiveIndicatorOpacity = 0.38f
+
+    inline val ActiveIndicatorHeight: androidx.compose.ui.unit.Dp
+        get() = 1.0.dp
+}
+internal object ShapeKeyTokens {
+    val CornerExtraSmallTop = ShapeToken(5)
+}
+internal object ShapeTokens {
+    val CornerExtraSmallTop =
+        RoundedCornerShape(
+            topStart = 4.0.dp,
+            topEnd = 4.0.dp,
+            bottomEnd = 0.0.dp,
+            bottomStart = 0.0.dp,
+        )
+}
+`);
+  expect(objects.FilledTextFieldTokens).toEqual({
+    ContainerShape: 'ShapeKeyTokens.CornerExtraSmallTop',
+    DisabledActiveIndicatorOpacity: '0.38f',
+    ActiveIndicatorHeight: '1.0.dp',
+  });
+  const logs = [];
+  const log = console.log;
+  console.log = (line) => { if (line.includes('field-corner:')) logs.push(line); };
+  try {
+    check({ files: {}, objects });
+  } finally {
+    console.log = log;
+  }
+  expect(logs).toEqual(['  ok field-corner: schema 4, source 4   FilledTextFieldTokens.ContainerShape']);
+});
+
+test('Material 3 1.5 getter-backed source constants resolve directly and in expressions', () => {
+  const files = {
+    'AppBar.kt': `private val TopAppBarHorizontalPadding\n    get() = 4.dp\n\nprivate val TopAppBarTitleInset = 16.dp - TopAppBarHorizontalPadding\n`,
+    'NavigationBar.kt': `internal val NavigationBarItemHorizontalPadding: Dp\n    get() = 8.dp\n`,
+  };
+  const logs = [];
+  const log = console.log;
+  console.log = (line) => {
+    if (line.includes('top-edge:') || line.includes('top-title-inset:') || line.includes('nav-item-gap:')) logs.push(line);
+  };
+  try {
+    check({ files, objects: {} });
+  } finally {
+    console.log = log;
+  }
+  expect(logs).toEqual([
+    '  ok nav-item-gap: schema 8, source 8   NavigationBar.kt NavigationBarItemHorizontalPadding',
+    '  ok top-edge: schema 4, source 4   AppBar.kt TopAppBarHorizontalPadding',
+    '  ok top-title-inset: schema 12, source 12   AppBar.kt TopAppBarTitleInset',
+  ]);
+});
+
 test.each([
   ['16.sp', '{"sp":16}'],
   ['TypefaceTokens.MissingWeight', '{"ref":"TypefaceTokens.MissingWeight"}'],

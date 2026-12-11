@@ -70,7 +70,7 @@ export function parseObjects(text) {
   for (const m of text.matchAll(/^internal (?:object|enum class) (\w+)\s*\{([\s\S]*?)^\}/gm)) {
     const members = {};
     const body = m[2].replace(/\/\/[^\r\n]*/g, '');
-    const decls = [...body.matchAll(/^ {4}(?:const )?val (\w+)\s*=\s*/gm)];
+    const decls = [...body.matchAll(/^ {4}(?:(?:const|inline) )?val (\w+)(?:\s*:\s*[^\n=]+?\s+get\(\)\s*=\s*|\s*(?::\s*[^\n=]+?)?\s*=\s*)/gm)];
     decls.forEach((d, i) => {
       const end = i + 1 < decls.length ? decls[i + 1].index : body.length;
       members[d[1]] = body.slice(d.index + d[0].length, end).replace(/\s+/g, ' ').trim().replace(/,\s*\)$/, ')');
@@ -83,12 +83,10 @@ export function parseObjects(text) {
 /** A token's value: dp, sp, a number, a shape's four corners (start, end, bottom end, bottom start), or what it names. */
 function resolveToken(objects, ref, depth = 0) {
   const [object, name] = ref.split('.');
+  // A key token (`ShapeKeyTokens.CornerSmall`) stands for the scale's member of its name.
+  if (object === 'ShapeKeyTokens' && objects.ShapeTokens?.[name]) return resolveToken(objects, `ShapeTokens.${name}`, depth + 1);
   const text = objects[object]?.[name];
-  if (text == null) {
-    // A key token (`ShapeKeyTokens.CornerSmall`) stands for the scale's member of its name.
-    if (object === 'ShapeKeyTokens' && objects.ShapeTokens?.[name]) return resolveToken(objects, `ShapeTokens.${name}`, depth + 1);
-    return { ref };
-  }
+  if (text == null) return { ref };
   return value(objects, text, depth);
 }
 
@@ -184,7 +182,10 @@ export function check({ files, objects }) {
  * constants (`TopAppBarTitleInset = 16.dp - TopAppBarHorizontalPadding`).
  */
 function constant(text, name, depth = 0) {
-  const m = text.match(new RegExp(`^(?:@\\w+ )?(?:internal |private )?(?:const )?val ${name}\\s*(?::\\s*\\w+\\s*)?=\\s*(.+?)\\s*$`, 'm'));
+  const m = text.match(new RegExp(
+    `^(?:@\\w+ )?(?:internal |private )?(?:const |inline )?val ${name}\\s*(?::\\s*[\\w.]+\\s*)?(?:=\\s*|\\r?\\n[ \\t]*get\\(\\)\\s*=\\s*)(.+?)\\s*$`,
+    'm',
+  ));
   return m && depth <= 8 ? evaluate(text, m[1], depth) : undefined;
 }
 
