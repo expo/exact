@@ -680,12 +680,20 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(child.convert(child.bounds, to: node).minY, 28, accuracy: 0.1, "the content starts below the bar")
         XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(reserved: [40, nil, nil, nil], bandReaches: [false, false, false, false]), rows: rows))
         XCTAssertEqual(port().minY, 40, accuracy: 0.1, "an outer reservation past the bar counts from the box's edge")
-        // The bar leaves with an exit and no new terms: its holder goes as the exit ends, and the insets are written
-        // against the padding box, where the outer 30 at the bottom loses the border
+        // The bar leaves with an exit and no new terms: while it still paints, the border box and its corner clip stay;
+        // its holder goes as the exit ends, and the insets are written against the padding box, where the outer 30 at
+        // the bottom loses the border
         XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(reserved: [nil, nil, 30, nil], bandReaches: [false, false, false, false]), rows: rows))
+        scroll.contentOffset.y = -scroll.adjustedContentInset.top
+        let before = try shot(node, bar)(9, 9)
         p.beginExit(4)
         p.apply(wireBatch([["op": "children", "id": 2, "ids": [3]]]))
         ScrollportBars.set([], in: p)
+        XCTAssertTrue(bar.superview === node.scrollportHolder, "the bar still paints in its holder")
+        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 120, height: 120), "the border box while it does")
+        let during = try shot(node, bar)
+        XCTAssertEqual(during(9, 9), before, "its corner stays clipped through the exit")
+        XCTAssertEqual(during(60, 16), [255, 0, 0, 255], "and it paints")
         XCTAssertTrue(p.endExit(4))
         XCTAssertNil(node.scrollportHolder, "no holder outlives its last bar")
         XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104), "and the scroll view is at the padding box")

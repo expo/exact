@@ -41,7 +41,7 @@ extension NodeView {
         #if os(iOS)
         guard scroll != nil, scrollHoldsContent, extras?.nativeScrollView == nil, reach == .zero,
               !(materialView != nil && defaultSurfaceRadius != nil), presenter?.collections.owns(id) != true,
-              scrollportHolder?.bars.contains(where: { $0.view != nil }) != true,
+              scrollportHolder?.subviews.isEmpty != false,
               extras?.scrollTerms?.bandExtra.contains(where: { $0 != nil }) != true else { return .zero }
         return scrollBorderWidths
         #else
