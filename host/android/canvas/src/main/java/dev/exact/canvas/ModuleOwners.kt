@@ -179,11 +179,13 @@ internal class ModuleOwners(
             frames[it].className == ModuleOwners::class.java.name &&
                 frames[it].methodName == "dispatchHostedBackForAgent"
         } ?: return false
-        val dispatches = (start + 1 until end).count {
-            frames[it].className == OnBackPressedDispatcher::class.java.name &&
-                frames[it].methodName == "onBackPressed"
+        // Checking class identity rather than literal method names survives R8 method renaming and inlining.
+        val dispatcher = OnBackPressedDispatcher::class.java.name
+        return (start + 1 until end).all { index ->
+            val name = frames[index].className
+            name == dispatcher || name.startsWith("$dispatcher$") ||
+                name.startsWith("androidx.navigationevent.")
         }
-        return dispatches == 1
     }
 
     fun move(phase: Int) {

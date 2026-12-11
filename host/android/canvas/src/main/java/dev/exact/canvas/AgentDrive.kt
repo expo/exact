@@ -1,5 +1,7 @@
 package dev.exact.canvas
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Process
@@ -7,6 +9,9 @@ import android.os.SystemClock
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.FutureTask
@@ -282,10 +287,13 @@ private val AGENT_AX = Regex("""^\s*\{(?=.*"op"\s*:\s*"tree")(?=.*"ax"\s*:\s*tru
 internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, JSONObject?> {
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
     val request = runCatching { JSONObject(line) }.getOrNull()
+    val firstOp = afterJsonMember(line, "op")?.let { decodeJsonString(it, 0) }
     val route = when {
         request?.optString("op") == "clean_store" -> CarrierRoute.CleanStore
         request?.optString("op") == "moduleMotion" -> CarrierRoute.ModuleMotion
         request?.optString("op") == "tap" && hasFinger -> CarrierRoute.FingerTap
+        firstOp == "tap" && afterJsonMember(line, "back") != null ->
+            if (isStrictHostedBack(line)) CarrierRoute.HostedBack else CarrierRoute.Agent
         AGENT_AX.containsMatchIn(line) -> CarrierRoute.Ax
         request?.optString("op") == "keyboard" && request.has("await") -> CarrierRoute.KeyboardAwait
         request?.has("scrollDrag") == true && request.has("probe") -> CarrierRoute.ScrollDragProbe
@@ -353,14 +361,15 @@ internal fun dispatchHostedBack(
     runOnMain: (() -> Boolean) -> Boolean,
     awaitFrame: () -> Boolean,
     carried: Boolean = agentCarried(),
+    hasOwner: Boolean = Exact.owner != null,
 ): HostedBackResult {
-    if (!carried) return HostedBackResult(HostedBackKind.PassThrough)
+    if (!carried || !hasOwner) return HostedBackResult(HostedBackKind.PassThrough)
     val result = runCatching {
         runOnMain {
             val activity = Exact.reader?.get()
             if (activity == null || activity.isFinishing || activity.isDestroyed) return@runOnMain false
             val owners = activity.moduleOwners ?: return@runOnMain false
-            val ran = owners.dispatchHostedBackForAgent()
+            val ran = dispatchTopHostedWindowBack(activity, owners)
             if (ran) activity.view.refresh()
             ran
         }
@@ -372,9 +381,56 @@ internal fun dispatchHostedBack(
     }
     if (!result.getOrDefault(false)) return HostedBackResult(HostedBackKind.PassThrough)
     if (!awaitFrame()) {
-        return HostedBackResult(HostedBackKind.Failed, "back handler frame did not settle within timeout")
+        return HostedBackResult(
+            HostedBackKind.Failed,
+            "hosted back handler ran, but its frame did not settle within timeout",
+        )
     }
     return HostedBackResult(HostedBackKind.Handled)
+}
+
+/**
+ * Route agent Back to the topmost focusable window owned by [activity] so an open Compose
+ * dialog handles Back on its own dispatcher rather than activating a handler behind it.
+ * Exact surface windows and non-Compose modal windows fall through without reaching behind.
+ */
+private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners): Boolean {
+    val decor = activity.window.decorView
+    val token = activity.window.attributes.token
+    val windows = WindowInspector.getGlobalWindowViews()
+    val ownedTokens = if (token != null) {
+        windows.filter { (it.layoutParams as? WindowManager.LayoutParams)?.token == token }
+            .mapNotNull { it.windowToken }
+            .toSet()
+    } else emptySet()
+    val top = windows.asReversed().firstOrNull { view ->
+        if (view.visibility != View.VISIBLE) return@firstOrNull false
+        val lp = view.layoutParams as? WindowManager.LayoutParams
+        if (lp != null && (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
+            return@firstOrNull false
+        }
+        if (view === decor) true
+        else if (token != null) view.applicationWindowToken in ownedTokens || lp?.token == token
+        else belongsToActivity(view.context, activity)
+    }
+    if (top != null && top !== decor) {
+        if (activity.ownsSurfaceWindow(top)) return false
+        val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner() ?: return false
+        if (dialogOwner === owners) return false
+        if (!dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()) return false
+        dialogOwner.onBackPressedDispatcher.onBackPressed()
+        return true
+    }
+    return owners.dispatchHostedBackForAgent()
+}
+
+private fun belongsToActivity(context: Context?, activity: ExactActivity): Boolean {
+    var current = context
+    while (current is ContextWrapper) {
+        if (current === activity) return true
+        current = current.baseContext
+    }
+    return current === activity
 }
 
 /**
@@ -415,7 +471,10 @@ internal fun isStrictHostedBack(line: String): Boolean {
     var sawOp = false
     var sawBack = false
     while (i < line.length) {
+        val keyStart = i
         val (key, afterKey) = decodeJsonStringWithEnd(line, i) ?: return false
+        // Match agent.rs's raw `"op"` key lookup so escaped `"\u006fp"` falls through identically.
+        if (key == "op" && line.substring(keyStart, afterKey) != "\"op\"") return false
         i = skipWs(afterKey)
         if (i >= line.length || line[i] != ':') return false
         i = skipWs(i + 1)

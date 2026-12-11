@@ -330,7 +330,11 @@ class ComposeModuleTest {
         owners.onBackPressedDispatcher.addCallback(uncarriedGuard)
         assertEquals(
             HostedBackResult(HostedBackKind.PassThrough),
-            dispatchHostedBack({ it() }, { true }, carried = false),
+            dispatchHostedBack({ it() }, { true }, carried = false, hasOwner = true),
+        )
+        assertEquals(
+            HostedBackResult(HostedBackKind.PassThrough),
+            dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = false),
         )
         assertFalse(uncarriedRan)
         uncarriedGuard.remove()
@@ -339,7 +343,7 @@ class ComposeModuleTest {
             override fun handleOnBackPressed() { throw IllegalStateException("handler boom") }
         }
         owners.onBackPressedDispatcher.addCallback(boom)
-        val failed = dispatchHostedBack({ it() }, { true }, carried = true)
+        val failed = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
         assertEquals(HostedBackKind.Failed, failed.kind)
         assertEquals("handler boom", failed.error)
         boom.remove()

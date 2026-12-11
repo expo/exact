@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.window.Dialog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -20,9 +21,10 @@ import java.time.Duration
 import java.util.concurrent.FutureTask
 
 /**
- * Verifies consecutive hosted `BackHandler` presses through `dispatchHostedBack` + `awaitHostedBackFrame`
- * under Compose's production `WindowRecomposer` (`AndroidUiFrameClock` backed by `Choreographer`), without
- * `createEmptyComposeRule()` replacing the frame clock.
+ * Verifies consecutive hosted `BackHandler` presses and top-window Compose `Dialog`
+ * routing through `dispatchHostedBack` + `awaitHostedBackFrame` under Compose's
+ * production `WindowRecomposer` (`AndroidUiFrameClock` backed by `Choreographer`),
+ * without `createEmptyComposeRule()` replacing the frame clock.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, shadows = [HeadlessLaunchTest.Host::class, AuthTest.Environment::class])
@@ -62,8 +64,8 @@ class HostedBackTest {
             }
             val outcomes = arrayOfNulls<HostedBackResult>(2)
             val worker = Thread {
-                outcomes[0] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true)
-                outcomes[1] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true)
+                outcomes[0] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true, hasOwner = true)
+                outcomes[1] = dispatchHostedBack(runOnMain, { awaitHostedBackFrame(1_000L) }, carried = true, hasOwner = true)
             }
             worker.start()
             val deadline = System.nanoTime() + 5_000_000_000L
@@ -85,10 +87,58 @@ class HostedBackTest {
                 mainLooper.idle()
                 mainLooper.idleFor(Duration.ofMillis(16))
             }
-            val timedOut = dispatchHostedBack({ it() }, { awaitHostedBackFrame(20L) }, carried = true)
+            val timedOut = dispatchHostedBack({ it() }, { awaitHostedBackFrame(20L) }, carried = true, hasOwner = true)
             assertEquals(HostedBackKind.Failed, timedOut.kind)
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Exact.live = false
+            Exact.reader = null
+            Exact.owner = null
+        }
+    }
+
+    @Test fun agentBackTargetsOpenComposeDialogInsteadOfBackgroundActivityHandler() {
+        Exact.owner = null; Exact.reader = null; Exact.live = true; Exact.unshown = false
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 1, 1)
+        AuthTest.Environment.values.clear()
+        val controller = Robolectric.buildActivity(
+            ComposeModuleTest.Reader::class.java,
+            Intent().putExtra("owner", "0").putExtra("asyncboot", "0").putExtra("splashfade", "1").putExtra("warmlaunch", "0"),
+        )
+        try {
+            controller.create().start().resume().visible()
+            val activity = controller.get()
+            val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
+            requests.perform(intArrayOf(5, 0, 1, 1))
+            activity.mount()
+
+            var bgHits = 0
+            var dialogHits = 0
+            val showDialog = mutableStateOf(true)
+            activity.module.view.setContent {
+                BackHandler(enabled = true) { bgHits++ }
+                BasicText("background")
+                if (showDialog.value) {
+                    Dialog(onDismissRequest = { showDialog.value = false }) {
+                        BackHandler(enabled = true) { dialogHits++ }
+                        BasicText("dialog")
+                    }
+                }
+            }
+            val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+            repeat(5) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+
+            val res = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            assertEquals(HostedBackResult(HostedBackKind.Handled), res)
+            assertEquals("dialog BackHandler must run once", 1, dialogHits)
+            assertEquals("background activity BackHandler must not run behind dialog", 0, bgHits)
+        } finally {
+            controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             Exact.live = false
             Exact.reader = null
             Exact.owner = null

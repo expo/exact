@@ -377,6 +377,7 @@ open class ExactActivity : Activity() {
         }
     }
     internal fun back() { commitBack(0, 0) }
+    internal fun ownsSurfaceWindow(window: View): Boolean = requests.surfaces?.ownsWindow(window) == true
     @Suppress("DEPRECATION")
     private fun leave() { if (Build.VERSION.SDK_INT < 33) super.onBackPressed() else finish() }
     /** Predictive Back's gesture as it goes ([Native.backProgress]): exact2 previews the pop or the sheet's close. */

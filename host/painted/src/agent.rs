@@ -218,6 +218,25 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 Ok(request) => request,
                 Err(_) => return malformed("unreadable tap request"),
             };
+            // @ref LLP 1116.006 D4 — validate Back before other tap variants so malformed
+            // payloads carrying `back` alongside `holdState`, `mouse`, etc. are rejected.
+            if let Some(back) = request.get("back") {
+                if request
+                    .as_object()
+                    .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
+                {
+                    return malformed("tap back takes no other input fields");
+                }
+                if back.as_bool() != Some(true) || has_duplicate_top_keys(line) {
+                    return malformed("tap back must be true with no duplicate keys");
+                }
+                return match p.agent_back(p.host().now()) {
+                    None => {
+                        error("back: nothing to go back from: no dismissible surface or route can take Back")
+                    }
+                    Some(answer) => answer.to_string(),
+                };
+            }
             // A held state (LLP 1122 D8): the state, not a press.
             if let Some(state) = request.get("holdState") {
                 return p.hold_tap(id(), state).to_string();
@@ -243,24 +262,6 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 .any(|k| request.get(*k).is_some())
             {
                 return p.agent_drag(id(), &request).unwrap_or_else(|e| error(&e));
-            }
-            // @ref LLP 1116.006 D4 — the platform's Back, as Alt+Left or a Back key takes it.
-            if let Some(back) = request.get("back") {
-                if request
-                    .as_object()
-                    .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
-                {
-                    return malformed("tap back takes no other input fields");
-                }
-                if back.as_bool() != Some(true) || has_duplicate_top_keys(line) {
-                    return malformed("tap back must be true with no duplicate keys");
-                }
-                return match p.agent_back(p.host().now()) {
-                    None => {
-                        error("back: nothing to go back from: no dismissible surface or route can take Back")
-                    }
-                    Some(answer) => answer.to_string(),
-                };
             }
             // An `into` is the runner's request, never a press: a bad alignment is refused before any delivery.
             if let Some(into) = request.get("into") {
@@ -1386,7 +1387,7 @@ mod native_view_tests {
 
     #[test]
     fn tap_back_rejects_non_true_and_duplicate_keys() {
-        let plan = crate::test_plan("component App\n  view\n    text \"hi\"\n");
+        let plan = crate::test_plan("component App\n  view\n    button \"Go\" testId=\"go\"\n");
         let (mut p, _) = Presenter::boot_with(
             &plan,
             (),
@@ -1396,6 +1397,11 @@ mod native_view_tests {
             PainterChoice::Cpu,
         )
         .unwrap();
+        p.frame();
+        let go_id = p.host.kernel().find_by_test_id("go")[0];
+        let go_view = p.host.kernel().node_by_key(go_id).unwrap().id;
+        let hold_combo =
+            format!(r#"{{"op":"tap","back":false,"id":{go_view},"holdState":"active"}}"#);
         for bad in [
             r#"{"op":"tap","back":false}"#,
             r#"{"op":"tap","back":null}"#,
@@ -1404,6 +1410,8 @@ mod native_view_tests {
             r#"{"op":"tap","back":false,"back":true}"#,
             r#"{"op":"tap","back":true,"back":true}"#,
             r#"{"op":"tap","\u0062ack":true,"back":true}"#,
+            r#"{"op":"tap","back":true,"op":"tree","ax":true}"#,
+            hold_combo.as_str(),
         ] {
             let reply = handle(&mut p, bad);
             assert!(reply.contains(r#""malformed":true"#), "{bad} -> {reply}");

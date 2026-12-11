@@ -52,11 +52,12 @@ class AgentDriveTest {
         for (valid in listOf(
             """{"op":"tap","back":true}""",
             """ { "back" : true , "op" : "tap" } """,
-            """{"\u006fp":"tap","back":true}""",
         )) {
             assertEquals("expected HostedBack: $valid", CarrierRoute.HostedBack, carrierRoute(valid, hasFinger = false).first)
         }
         for (malformed in listOf(
+            """{"\u006fp":"tap","back":true}""",
+            """{"op":"tap","back":true,"op":"tree","ax":true}""",
             """{"op":"tap","back":false}""",
             """{"op":"tap","back":null}""",
             """{"op":"tap","back":"true"}""",

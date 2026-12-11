@@ -228,6 +228,11 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
     var covering: (Boolean) -> Unit = {}
     /** Whether a surface's window is over the page now. */
     val open: Boolean get() = shown != null
+    /** Whether [window] is the root view of Exact's active surface dialog or menu popup. */
+    fun ownsWindow(window: View): Boolean {
+        val s = shown ?: return false
+        return s.dialog?.window?.decorView === window || s.popup?.contentView?.rootView === window
+    }
 
     /** One surface as it shows: its window, and whether exact2 already knows it is going. */
     private class Shown(
