@@ -56,11 +56,18 @@ internal object ShapeTokens {
             bottomStart = 0.0.dp,
         )
 }
+internal class TypographyTokens(val fontFamily: FontFamily? = null) {
+    val BodyLarge: TextStyle
+        inline get() = DefaultTextStyle.copy(fontSize = TypeScaleTokens.BodyLargeSize)
+}
 `);
   expect(objects.FilledTextFieldTokens).toEqual({
     ContainerShape: 'ShapeKeyTokens.CornerExtraSmallTop',
     DisabledActiveIndicatorOpacity: '0.38f',
     ActiveIndicatorHeight: '1.0.dp',
+  });
+  expect(objects.TypographyTokens).toEqual({
+    BodyLarge: 'DefaultTextStyle.copy(fontSize = TypeScaleTokens.BodyLargeSize)',
   });
   const logs = [];
   const log = console.log;

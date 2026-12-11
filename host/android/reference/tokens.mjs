@@ -64,13 +64,13 @@ async function fetchJar(version) {
   return file;
 }
 
-/** Each `object` (and `enum class`) of a generated tokens file: its members' value text, joined across lines. */
+/** Each `object`, `enum class`, or `class` of a generated tokens file: its members' value text, joined across lines. */
 export function parseObjects(text) {
   const out = {};
-  for (const m of text.matchAll(/^internal (?:object|enum class) (\w+)\s*\{([\s\S]*?)^\}/gm)) {
+  for (const m of text.matchAll(/^internal (?:object|enum class|class) (\w+)(?:\([^)]*\))?\s*\{([\s\S]*?)^\}/gm)) {
     const members = {};
     const body = m[2].replace(/\/\/[^\r\n]*/g, '');
-    const decls = [...body.matchAll(/^ {4}(?:(?:const|inline) )?val (\w+)(?:\s*:\s*[^\n=]+?\s+get\(\)\s*=\s*|\s*(?::\s*[^\n=]+?)?\s*=\s*)/gm)];
+    const decls = [...body.matchAll(/^ {4}(?:(?:const|inline) )?val (\w+)(?:\s*:[^\n=]+?)?\s*(?:(?:inline )?get\(\)\s*)?=\s*/gm)];
     decls.forEach((d, i) => {
       const end = i + 1 < decls.length ? decls[i + 1].index : body.length;
       members[d[1]] = body.slice(d.index + d[0].length, end).replace(/\s+/g, ' ').trim().replace(/,\s*\)$/, ')');

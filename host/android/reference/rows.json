@@ -81,7 +81,7 @@
     "grouped-card-fill": { "token": "ListTokens.ItemContainerColor" },
     "grouped-edge-width": {
       "computed": "0",
-      "in": "ListItem.kt: a baseline list item draws no edge (RectangleShape, unoutlined); a divider is a HorizontalDivider the app adds"
+      "in": "ListItem.kt: a list item draws no edge (ListTokens.ItemContainerShape is CornerNone, unoutlined); a divider is a HorizontalDivider the app adds"
     },
     "grouped-row-min-height": { "token": "ListTokens.ItemOneLineContainerHeight" },
     "grouped-button-min-height": { "token": "ListTokens.ItemOneLineContainerHeight" },
