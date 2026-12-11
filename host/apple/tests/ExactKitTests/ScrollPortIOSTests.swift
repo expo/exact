@@ -463,6 +463,103 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertGreaterThan(scroll.contentOffset.y, offset)
     }
 
+    /// UIKit gives each bordered scroller the band its own frame lies in, on every side: a 40 point band less the border
+    /// it lies under, its children their place against the content's edges.
+    func testTheBandOnEverySideLosesTheBorder() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the screen's band reaches a scene's window") }
+        let w = UIWindow(windowScene: scene), root = UIViewController()
+        w.frame = scene.coordinateSpace.bounds; w.rootViewController = root
+        w.makeKeyAndVisible()
+        let device = w.safeAreaInsets
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, 40 - device.top), left: max(0, 40 - device.left),
+                                                     bottom: max(0, 40 - device.bottom), right: max(0, 40 - device.right))
+        w.layoutIfNeeded()
+        let band = root.view.safeAreaInsets, size = root.view.bounds.size
+        for depth: CGFloat in [0, 3, 6, 10] {
+            let boxes: [(String, CGRect)] = [
+                ("top", CGRect(x: 100, y: band.top - depth, width: 120, height: 120)),
+                ("left", CGRect(x: band.left - depth, y: 300, width: 120, height: 120)),
+                ("bottom", CGRect(x: 100, y: size.height - band.bottom + depth - 120, width: 120, height: 120)),
+                ("right", CGRect(x: size.width - band.right + depth - 120, y: 300, width: 120, height: 120)),
+            ]
+            for (side, box) in boxes {
+                let (p, node, child, scroll) = scroller(["border_width": 6.0], frame: box, in: w)
+                p.viewport.contentInsetAdjustmentBehavior = .never
+                w.layoutIfNeeded()
+                XCTAssertEqual(scroll.frame, CGRect(x: 6, y: 6, width: 108, height: 108))
+                let expected = max(0, depth - 6), safe = scroll.safeAreaInsets
+                let got = side == "top" ? safe.top : side == "left" ? safe.left : side == "bottom" ? safe.bottom : safe.right
+                XCTAssertEqual(got, expected, accuracy: 0.01, "\(side), \(depth) points into its 40 point band: \(safe)")
+                if side == "top" {
+                    XCTAssertEqual(child.safeAreaInsets.top, expected, accuracy: 0.01, "the child at the content's top")
+                    XCTAssertEqual(child.safeAreaInsets.bottom, 0, accuracy: 0.01, "and its bottom, far below the port, in no band")
+                }
+                _ = node
+                p.viewport.removeFromSuperview()
+            }
+        }
+    }
+
+    /// A tap on the border strip is the scroll view's, as with the scroll view under the border, and a fling that
+    /// starts there moves the scroller on (touch runner).
+    func testATapAndAFlingOnTheBorderAreTheScrollViews() throws {
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "a real tap and fling must land on a bordered scroller's border")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let w = UIWindow(windowScene: scene), root = UIViewController()
+        w.frame = scene.coordinateSpace.bounds; w.rootViewController = root
+        w.makeKeyAndVisible()
+        let (_, node, _, scroll) = scroller(["border_width": 8.0], frame: CGRect(x: 40, y: 200, width: 120, height: 120), in: w)
+        w.layoutIfNeeded()
+        final class Taps: NSObject { var count = 0; @objc func tapped() { count += 1 } }
+        let taps = Taps(), tap = UITapGestureRecognizer(target: taps, action: #selector(Taps.tapped))
+        scroll.addGestureRecognizer(tap)
+        defer { scroll.removeGestureRecognizer(tap) }
+        let touch = try TouchRunner(self)
+        touch.waitForWindow(w)
+        let strip = node.convert(CGPoint(x: 60, y: 4), to: w)
+        _ = try touch.ask(try TouchRunner.aim(strip, in: w).merging(["op": "tap"]) { _, new in new })
+        waitFor("the tap on the border reaches the scroll view", cap: 3) { taps.count == 1 }
+        var request = try TouchRunner.aim(node.convert(CGPoint(x: 60, y: 116), to: w), in: w)
+        let to = try TouchRunner.aim(node.convert(CGPoint(x: 60, y: 40), to: w), in: w)
+        request.merge(["op": "drag", "to": to["point"]!, "screenTo": to["screen"]!, "press": 0.0, "hold": 0.0, "velocity": 1200]) { _, new in new }
+        XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
+        waitFor("the fling from the border decelerates", cap: 3) { scroll.isDecelerating || scroll.contentOffset.y > 80 }
+        waitFor("and ends", cap: 5) { !scroll.isDecelerating && !scroll.isDragging }
+        XCTAssertGreaterThan(scroll.contentOffset.y, 80, "the fling carried past the finger's travel")
+    }
+
+    /// A pull on a bordered scroller refreshes, its spinner showing inside the padding box below the border (touch
+    /// runner). With no app to hold it, the control's refresh ends at once: its place is read as the refresh fires.
+    func testAPullOnABorderedScrollerShowsItsSpinnerInsideTheBorder() throws {
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "a real pull must refresh a bordered scroller")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let w = UIWindow(windowScene: scene), root = UIViewController()
+        w.frame = scene.coordinateSpace.bounds; w.rootViewController = root
+        w.makeKeyAndVisible()
+        let (p, node, _, scroll) = scroller(["border_width": 8.0], frame: CGRect(x: 40, y: 200, width: 240, height: 300), in: w)
+        node.handlers.insert("refresh"); node.updateRefresh()
+        let control = try XCTUnwrap(scroll.refreshControl)
+        var spinner: CGRect?
+        p.onRefresh = { if $0 == 2 { spinner = scroll.convert(control.frame, to: node).intersection(scroll.frame) } }
+        defer { p.onRefresh = nil; control.endRefreshing() }
+        w.layoutIfNeeded()
+        let touch = try TouchRunner(self)
+        touch.waitForWindow(w)
+        var request = try TouchRunner.aim(node.convert(CGPoint(x: 120, y: 40), to: w), in: w)
+        let to = try TouchRunner.aim(node.convert(CGPoint(x: 120, y: 290), to: w), in: w)
+        request.merge(["op": "drag", "to": to["point"]!, "screenTo": to["screen"]!, "press": 0.0, "hold": 0.3, "velocity": 300]) { _, new in new }
+        XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
+        waitFor("the pull refreshes", cap: 5) { spinner != nil }
+        let shown = try XCTUnwrap(spinner)
+        XCTAssertFalse(shown.isEmpty, "the spinner shows in the scroll view")
+        XCTAssertGreaterThanOrEqual(shown.minY, 8, "below the border: \(shown)")
+        XCTAssertGreaterThanOrEqual(shown.minX, 8); XCTAssertLessThanOrEqual(shown.maxX, 232, "and inside the side borders")
+    }
+
     /// A scroller with D14's terms, its border box at (0, 60) and 300 by 240, 600 points of content, in a controller's
     /// view whose band is `band` on top.
     private func termsScroller(band: CGFloat = 0, border: Double) -> (Presenter, NodeView, NodeView, ScrollView, UIView) {
@@ -526,6 +623,52 @@ final class ScrollPortIOSTests: XCTestCase {
         view.layoutIfNeeded()
         XCTAssertEqual(node.scrollMetricsValues()[1], 376, accuracy: 0.01, "scrollTop at the end")
         XCTAssertEqual(child.convert(child.bounds, to: view).maxY, 60 + 240 - 6, accuracy: 0.01, "the child's bottom at the padding edge")
+    }
+
+    /// A bordered scroller in a bordered scroller: each scroll view at its padding box, each strip its own scroll
+    /// view's, neither node clipping, and the leaf where both offsets put it.
+    func testNestedBorderedScrollers() throws {
+        let (p, outer, _, outerScroll) = scroller(["border_width": 8.0])
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "view", "style": ["overflow_x": "auto", "overflow_y": "auto", "border_width": 6.0]],
+            ["op": "create", "id": 5, "kind": "view", "style": ["background_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 6, "kind": "view"],
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 2, "ids": [4, 6]],
+            ["op": "frame", "id": 4, "x": 8, "y": 8, "w": 104, "h": 80], ["op": "frame", "id": 5, "x": 6, "y": 6, "w": 92, "h": 400],
+            ["op": "content", "id": 4, "w": 104, "h": 412],
+            ["op": "frame", "id": 6, "x": 8, "y": 88, "w": 104, "h": 220], ["op": "content", "id": 2, "w": 120, "h": 316],
+        ]))
+        let inner = try XCTUnwrap(p.views[4]), innerScroll = try XCTUnwrap(inner.scroll), leaf = try XCTUnwrap(p.views[5])
+        let w = try XCTUnwrap(window)
+        w.layoutIfNeeded()
+        XCTAssertEqual(innerScroll.frame, CGRect(x: 6, y: 6, width: 92, height: 68))
+        XCTAssertTrue(outer.hitTest(CGPoint(x: 11, y: 48), with: nil) === innerScroll, "the inner strip is the inner scroll view's")
+        XCTAssertTrue(outer.hitTest(CGPoint(x: 4, y: 48), with: nil) === outerScroll, "the outer strip the outer's")
+        XCTAssertFalse(outer.layer.masksToBounds); XCTAssertFalse(inner.layer.masksToBounds)
+        outerScroll.contentOffset.y = 20; innerScroll.contentOffset.y = 50
+        w.layoutIfNeeded()
+        XCTAssertEqual(leaf.convert(leaf.bounds, to: w).minY, 14 - 70, accuracy: 0.01)
+        let metrics = inner.scrollMetricsValues()
+        XCTAssertEqual(metrics[1], 50, accuracy: 0.01); XCTAssertEqual(metrics[5], 68, accuracy: 0.01); XCTAssertEqual(metrics[3], 400, accuracy: 0.01)
+    }
+
+    /// A bordered reversed column (`column-reverse`, its content from -196): it opens at its end, the child's bottom at
+    /// the padding edge, and scrolls to its start, the child's top there.
+    func testABorderedReversedColumn() throws {
+        let (p, node, child, scroll) = scroller(["border_width": 8.0])
+        p.apply(wireBatch([["op": "frame", "id": 3, "x": 8, "y": -188, "w": 104, "h": 300],
+                           ["op": "content", "id": 2, "x": 0, "y": -196, "w": 120, "h": 316]]))
+        let w = try XCTUnwrap(window)
+        w.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentShift.y, 196, accuracy: 0.01)
+        XCTAssertEqual(scroll.contentSize.height, 300, accuracy: 0.01)
+        XCTAssertEqual(scroll.contentOffset.y, 196, accuracy: 0.01)
+        XCTAssertEqual(node.scrollMetricsValues()[1], 0, accuracy: 0.01)
+        XCTAssertEqual(child.convert(child.bounds, to: w).maxY, 112, accuracy: 0.01, "the child's bottom at the padding edge")
+        scroll.contentOffset.y = 0
+        w.layoutIfNeeded()
+        XCTAssertEqual(node.scrollMetricsValues()[1], -196, accuracy: 0.01)
+        XCTAssertEqual(child.convert(child.bounds, to: w).minY, 8, accuracy: 0.01, "its top at the padding edge")
     }
 }
 #endif
