@@ -16,6 +16,7 @@ impl Parser {
                 "a field's default is a literal: a number, a string, `true`, `false`, `none` or `[]`"
                     .into(),
             span,
+            related: Vec::new(),
         }
         };
         let token = self.next();
