@@ -834,5 +834,51 @@ final class ScrollPortIOSTests: XCTestCase {
         throw XCTSkip("n/a: D14's ownership check is a development build's")
         #endif
     }
+
+    /// A reach that moves the port's bottom into the window's band while the scroller refreshes keeps the refresh room
+    /// UIKit holds in `contentInset.top`: the port's move takes back only the band, and D14's next write still finds
+    /// that room above what it wrote.
+    func testAReachDuringARefreshKeepsTheRefreshRoom() throws {
+        let (p, node, _, scroll, owner) = termsScroller(border: 8)
+        let w = try XCTUnwrap(window), root = try XCTUnwrap(w.rootViewController)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 80.0, "w": 300.0, "h": 240.0]]))
+        root.additionalSafeAreaInsets.bottom = owner.bounds.maxY - owner.safeAreaInsets.bottom - 322
+        w.layoutIfNeeded()
+        p.apply(wireBatch([terms()]))
+        XCTAssertTrue(scroll.writtenWhole)
+        XCTAssertEqual(scroll.safeAreaInsets.top, 0, accuracy: 0.1)
+        XCTAssertEqual(scroll.safeAreaInsets.bottom, 0, accuracy: 0.1)
+        let writtenTop = try XCTUnwrap(scroll.written?.content.top)
+        node.handlers.insert("refresh")
+        node.props["refreshing"] = "true"
+        node.updateRefresh()
+        let control = try XCTUnwrap(scroll.refreshControl)
+        control.beginRefreshing()
+        defer { control.endRefreshing() }
+        w.layoutIfNeeded()
+        // UIKit's refresh room in its `contentInset.top` form, as the D14 refresh test models it
+        scroll.contentInset.top = writtenTop + 60
+        let room = scroll.adjustedContentInset.top
+        #if EXACT_INSPECT
+        let previous = ScrollInsetsIOS.foreignWrites
+        ScrollInsetsIOS.foreignWrites = []
+        defer { ScrollInsetsIOS.foreignWrites = previous }
+        #endif
+        let reached: [String: Any] = ["reach": [0.0, 0.0, 10.0, 0.0], "reserved": [NSNull(), NSNull(), 10.0, NSNull()],
+                                      "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": reached]]))
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertEqual(scroll.frame.maxY, 250, accuracy: 0.1)
+        XCTAssertEqual(scroll.safeAreaInsets.top, 0, accuracy: 0.1, "the top band stays empty")
+        XCTAssertEqual(scroll.safeAreaInsets.bottom, 8, accuracy: 0.1, "the reached frame lies 8 points into the bottom band")
+        XCTAssertEqual(scroll.written?.content.top ?? .nan, writtenTop, accuracy: 0.1, "D14's record leaves out the refresh room")
+        scroll.rewrite?()
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertEqual(scroll.contentInset.top, writtenTop + 60, accuracy: 0.1, "the refresh room stays in the content inset")
+        XCTAssertEqual(scroll.adjustedContentInset.top, room, accuracy: 0.1, "and in the adjusted inset")
+        #if EXACT_INSPECT
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "D14's writer holds the content inset")
+        #endif
+    }
 }
 #endif
