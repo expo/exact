@@ -1197,6 +1197,7 @@ extension NodeView {
         if sv.frame.size != frame.size, sv === scroll, presenter?.collections.owns(id) != true, presenter?.leftBeforeFrame[id] == nil {
             presenter?.leftBeforeFrame[id] = sv.contentOffset.x + scrollLeftInset(sv)
         }
+        keepRange(sv, toward: frame)
         sv.frame = frame
     }
 

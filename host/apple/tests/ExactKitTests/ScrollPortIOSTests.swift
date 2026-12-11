@@ -738,5 +738,27 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104))
         XCTAssertFalse(p.scrollPortOwed.contains(node.id), "nothing is left owed")
     }
+
+    /// A reach that takes the scroll view off its padding box at the end of its range keeps the range valid between
+    /// the frame's and the content's writes: no scroll event reports a clamp.
+    func testAReachAtTheEndReportsNoClamp() throws {
+        let (p, node, _, scroll, _) = termsScroller(border: 8)
+        scroll.contentOffset.y = 360
+        window?.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, 360, accuracy: 0.1)
+        var reported: [Double] = [], offsets: [CGFloat] = []
+        p.onScrolled = { id, _, y in if id == 1 { reported.append(y) } }
+        let watch = scroll.observe(\.contentOffset, options: [.new]) { _, change in change.newValue.map { offsets.append($0.y) } }
+        defer { p.onScrolled = nil; watch.invalidate() }
+        let terms: [String: Any] = ["reach": [0.0, 0.0, 10.0, 0.0], "reserved": [NSNull(), NSNull(), 10.0, NSNull()],
+                                    "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [false, false, false, false], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms]]))
+        XCTAssertEqual(node.reach.bottom, 10)
+        XCTAssertEqual(scroll.frame.height, 250, accuracy: 0.1)
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 10, accuracy: 0.1)
+        XCTAssertEqual(scroll.contentOffset.y, 360, accuracy: 0.1)
+        XCTAssertFalse(reported.contains { $0 < 359.9 }, "reported \(reported)")
+        XCTAssertFalse(offsets.contains { $0 < 359.9 }, "no offset between the writes is clamped: \(offsets)")
+    }
 }
 #endif

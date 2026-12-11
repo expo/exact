@@ -86,7 +86,7 @@ extension NodeView {
             let chain = collectCoverChain(from: self)
             let highest = applyCoverChainTopDown(chain)
             let nextFrame = scrollFrame
-            if sv.frame != nextFrame { sv.frame = nextFrame }
+            if sv.frame != nextFrame { keepRange(sv, toward: nextFrame); sv.frame = nextFrame }
             syncScrollCorner()
             fitScroll()
             if let highest, window != nil {

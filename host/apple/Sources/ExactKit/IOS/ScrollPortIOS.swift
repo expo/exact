@@ -116,6 +116,15 @@ extension NodeView {
         return true
     }
 
+    /// Before a writer gives `sv` the frame `next`, where that also takes it off its padding box and grows it: its
+    /// content grows as much first, so the range never shrinks under the offset and UIKit clamps none on the way. The
+    /// port's move (`syncScrollPort`) fits the content right after.
+    func keepRange(_ sv: UIScrollView, toward next: CGRect) {
+        guard let view = sv as? ScrollView, view === scroll, view.portInset != .zero, view.portInset != paddingBoxInset(reach: scrollOutset) else { return }
+        let grows = CGSize(width: max(0, next.width - sv.frame.width), height: max(0, next.height - sv.frame.height))
+        if grows != .zero { sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height) }
+    }
+
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a
     /// scroll view at the padding box leaves out. Zoom places and measures the child with it (`ScrollZoomIOS.swift`).
     func scrollContentFrame(_ child: NodeView) -> CGRect {
