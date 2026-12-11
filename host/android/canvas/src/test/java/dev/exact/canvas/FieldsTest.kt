@@ -480,6 +480,37 @@ class FieldsTest {
         assertEquals(-20f, port.getChildAt(0).translationY, 0f)
     }
 
+    @Config(shadows = [ComposingHost::class])
+    @Test fun aFocusedFieldCoveredWholeKeepsItsFocus() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        val root = FrameLayout(activity).apply { addView(fields, FrameLayout.LayoutParams(400, 800)) }
+        activity.setContentView(root)
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 400, 800)
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, flags = 0, value = "hello"))))
+        val port = fields.getChildAt(0) as FrameLayout
+        val text = port.getChildAt(0) as EditText
+        assertTrue(text.requestFocus())
+        assertTrue(text.isFocused)
+
+        // The clip no longer reaches the field, as when the keyboard lifts a bar over it: the port is not left empty,
+        // because the platform takes the focus from a view of no size.
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, flags = 0, value = "hello", clip = floatArrayOf(0f, 500f, 400f, 100f)))))
+        ShadowLooper.idleMainLooper()
+        assertEquals("covered whole, a focused field's port keeps a pixel", 1, port.width)
+        assertEquals(1, port.height)
+        assertTrue("and keeps the focus", text.isFocused)
+
+        // Once the focus goes, the port is empty again, as for any field covered whole.
+        text.clearFocus()
+        ShadowLooper.idleMainLooper()
+        assertFalse(text.isFocused)
+        assertEquals(0, port.width)
+        assertEquals(0, port.height)
+    }
+
     @Test fun focusingAnOffscreenHostedFieldDoesNotAskAncestorsToScroll() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val fields = Fields(activity)
