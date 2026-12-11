@@ -122,7 +122,16 @@ private fun Theme(activity: Activity, accent: Int?, scheme: Boolean?, content: @
  * An authored accent supplies the primary roles' hue and chroma at Material's tones, including before API 31. */
 internal fun pickerColorScheme(context: Context, dark: Boolean, accent: Int?): ColorScheme {
     val dynamic = if (Build.VERSION.SDK_INT < 31) null else try {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // Material 3 1.5 reads dynamic palettes through TypedArray.getColor(index, 0) instead of
+        // Resources.getColor, so probe the platform role resource before building the scheme.
+        val probe = when {
+            Build.VERSION.SDK_INT >= 34 && dark -> android.R.color.system_primary_dark
+            Build.VERSION.SDK_INT >= 34 -> android.R.color.system_primary_light
+            else -> android.R.color.system_accent1_600
+        }
+        context.resources.getColor(probe, context.theme)
+        (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
+            .takeIf { it.surface.alpha > 0f }
     } catch (_: Resources.NotFoundException) {
         null
     }
@@ -253,7 +262,7 @@ private fun Dismiss(picker: ExactPicker, clear: () -> Unit, cancel: () -> Unit) 
     }
 }
 
-/** Where Material's own date picker places its title (`DatePickerDefaults`' padding, 1.4.0). */
+/** Where Material's own date picker places its title (`DatePickerDefaults`' padding, 1.5.0). */
 private val TitlePadding = PaddingValues(start = 24.dp, end = 12.dp, top = 16.dp)
 
 private fun utc(day: LocalDate): Long = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

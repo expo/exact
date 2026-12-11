@@ -2,8 +2,8 @@
 # the Android SDK level of the reference (the Pixels'), and the reference's renderer. The BOM resolves `material3`;
 # `material3` here is what it resolves to, and the reference module's `checkPins` fails when the two disagree.
 [versions]
-composeBom = "2026.09.00"
-material3 = "1.4.0"
+composeBom = "2026.12.00"
+material3 = "1.5.0"
 referenceSdk = "36"
 robolectric = "4.17"
 roborazzi = "1.76.0"

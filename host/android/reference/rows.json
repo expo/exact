@@ -75,17 +75,17 @@
     "switch-disabled-thumb": { "token": "SwitchTokens.DisabledUnselectedHandleOpacity" },
     "touch-target": { "defaults": "LocalMinimumInteractiveComponentSize" },
     "list-row-inset": { "source": "ListItem.kt", "name": "ListItemStartPadding" },
-    "grouped-ground": { "token": "ListTokens.ListItemContainerColor" },
-    "grouped-ground-plain": { "token": "ListTokens.ListItemContainerColor" },
-    "grouped-page-ground": { "token": "ListTokens.ListItemContainerColor" },
-    "grouped-card-fill": { "token": "ListTokens.ListItemContainerColor" },
+    "grouped-ground": { "token": "ListTokens.ItemContainerColor" },
+    "grouped-ground-plain": { "token": "ListTokens.ItemContainerColor" },
+    "grouped-page-ground": { "token": "ListTokens.ItemContainerColor" },
+    "grouped-card-fill": { "token": "ListTokens.ItemContainerColor" },
     "grouped-edge-width": {
       "computed": "0",
-      "in": "ListItem.kt: a list item draws no edge (ListTokens.ListItemContainerShape is CornerNone, unoutlined); a divider is a HorizontalDivider the app adds"
+      "in": "ListItem.kt: a baseline list item draws no edge (RectangleShape, unoutlined); a divider is a HorizontalDivider the app adds"
     },
-    "grouped-row-min-height": { "token": "ListTokens.ListItemOneLineContainerHeight" },
-    "grouped-button-min-height": { "token": "ListTokens.ListItemOneLineContainerHeight" },
-    "grouped-button-stack-min-height": { "token": "ListTokens.ListItemTwoLineContainerHeight" },
+    "grouped-row-min-height": { "token": "ListTokens.ItemOneLineContainerHeight" },
+    "grouped-button-min-height": { "token": "ListTokens.ItemOneLineContainerHeight" },
+    "grouped-button-stack-min-height": { "token": "ListTokens.ItemTwoLineContainerHeight" },
     "grouped-row-inset": { "source": "ListItem.kt", "name": "ListItemStartPadding" },
     "grouped-row-padding-end": { "source": "ListItem.kt", "name": "ListItemEndPadding" },
     "grouped-row-padding-block": { "source": "ListItem.kt", "name": "ListItemVerticalPadding" },
@@ -94,7 +94,7 @@
       "computed": "0",
       "in": "ListItem.kt: LeadingContentEndPadding supplies the entire gap"
     },
-    "grouped-stack-min-height": { "token": "ListTokens.ListItemTwoLineContainerHeight" },
+    "grouped-stack-min-height": { "token": "ListTokens.ItemTwoLineContainerHeight" },
     "grouped-stack-padding-block": { "source": "ListItem.kt", "name": "ListItemVerticalPadding" },
     "grouped-lines-padding-block": {
       "computed": "0",

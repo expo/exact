@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31], shadows = [MaterialTest.AvailableColorStateList::class])
+@Config(sdk = [35], shadows = [MaterialTest.AvailableColorStateList::class])
 class MaterialTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val accent = 0xFFD97706.toInt()
