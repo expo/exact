@@ -338,6 +338,74 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(node.scrollFrame, scroll.frame)
     }
 
+    /// Removing a border at the end of the range keeps the range valid between the frame's and the content's writes:
+    /// no scroll event reports UIKit clamping the offset on the way.
+    func testRemovingABorderAtTheEndReportsNoClamp() throws {
+        let (p, _, _, scroll) = scroller(["border_width": 8.0])
+        scroll.contentOffset.y = 196
+        window?.layoutIfNeeded()
+        var reported: [Double] = []
+        p.onScrolled = { id, _, y in if id == 2 { reported.append(y) } }
+        defer { p.onScrolled = nil }
+        p.apply(wireBatch([look([:])]))
+        XCTAssertEqual(scroll.contentOffset.y, 196, accuracy: 0.1)
+        XCTAssertFalse(reported.contains { $0 < 195.9 }, "reported \(reported)")
+    }
+
+    /// A border change while the refresh control holds its room keeps the room and the content where they are.
+    func testABorderChangeDuringARefreshKeepsItsRoom() throws {
+        let (p, node, child, scroll) = scroller(["border_width": 8.0])
+        let w = try XCTUnwrap(window)
+        node.handlers.insert("refresh"); node.updateRefresh()
+        let control = try XCTUnwrap(scroll.refreshControl)
+        control.beginRefreshing()
+        w.layoutIfNeeded()
+        let room = scroll.adjustedContentInset.top, place = child.convert(child.bounds, to: w).minY
+        XCTAssertGreaterThan(room, 0)
+        p.apply(wireBatch([look([:])] + laid([:])))
+        w.layoutIfNeeded()
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertEqual(scroll.adjustedContentInset.top, room, accuracy: 0.5, "the room is kept")
+        XCTAssertEqual(child.convert(child.bounds, to: w).minY, place, accuracy: 0.5, "the child stays where it showed")
+        control.endRefreshing()
+    }
+
+    /// A fling goes on through a border change that keeps the range, the content keeping its place on screen across
+    /// it and no scroll event reporting a clamp (touch runner).
+    func testAFlingGoesOnThroughABorderChange() throws {
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "a real fling must run while the border changes")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let w = UIWindow(windowScene: scene), root = UIViewController()
+        w.frame = scene.coordinateSpace.bounds; w.rootViewController = root
+        w.makeKeyAndVisible()
+        let (p, node, child, scroll) = scroller(["border_width": 8.0], frame: CGRect(x: 40, y: 200, width: 120, height: 120), in: w)
+        // 900 points of content, a range of 796; without its border the child is 16 points taller, and the range the same
+        p.apply(wireBatch([["op": "frame", "id": 3, "x": 8, "y": 8, "w": 104, "h": 900], ["op": "content", "id": 2, "w": 120, "h": 916]]))
+        w.layoutIfNeeded()
+        let touch = try TouchRunner(self)
+        touch.waitForWindow(w)
+        var request = try TouchRunner.aim(node.convert(CGPoint(x: 60, y: 110), to: w), in: w)
+        let to = try TouchRunner.aim(node.convert(CGPoint(x: 60, y: 40), to: w), in: w)
+        request.merge(["op": "drag", "to": to["point"]!, "screenTo": to["screen"]!, "press": 0.0, "hold": 0.0, "velocity": 700]) { _, new in new }
+        XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
+        waitFor("the fling decelerates", cap: 3) { scroll.isDecelerating }
+        let before = child.convert(child.bounds, to: w).minY, offset = scroll.contentOffset.y
+        XCTAssertLessThan(offset, 700, "mid-range")
+        var reported: [Double] = []
+        p.onScrolled = { id, _, y in if id == 2 { reported.append(y) } }
+        defer { p.onScrolled = nil }
+        p.apply(wireBatch([look(["border_width": 0.0]), ["op": "frame", "id": 3, "x": 0, "y": 0, "w": 120, "h": 916],
+                           ["op": "content", "id": 2, "w": 120, "h": 916]]))
+        XCTAssertEqual(child.convert(child.bounds, to: w).minY, before, accuracy: 0.5, "the content keeps its place across the change")
+        // The top border gone, keeping the content's place moves scrollTop up by its 8 points, and by nothing else
+        XCTAssertFalse(reported.contains { abs($0 - Double(offset - 8)) > 1 }, "no clamp is reported: \(reported) from \(offset)")
+        XCTAssertTrue(scroll.isDecelerating, "and the fling goes on")
+        waitFor("the fling ends", cap: 5) { !scroll.isDecelerating && !scroll.isDragging }
+        XCTAssertGreaterThan(scroll.contentOffset.y, offset)
+    }
+
     /// A scroller with D14's terms, its border box at (0, 60) and 300 by 240, 600 points of content, in a controller's
     /// view whose band is `band` on top.
     private func termsScroller(band: CGFloat = 0, border: Double) -> (Presenter, NodeView, NodeView, ScrollView, UIView) {

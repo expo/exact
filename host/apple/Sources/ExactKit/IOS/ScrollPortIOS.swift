@@ -59,8 +59,9 @@ extension NodeView {
     }
 
     /// Puts its scroll view at the padding box or back at the border box as the mode or the borders change, with CSS's
-    /// offsets kept at rest and the content's place on screen kept during a drag, a fling or an animation. While the
-    /// batch owes it a placement (`scrollFrameDeferred`), the port waits for the batch's end.
+    /// offsets kept at rest and the content's place on screen kept during a drag, a fling or an animation. The range
+    /// stays valid between the writes, so UIKit clamps no offset on the way: a frame that grows takes its content's
+    /// growth first. While the batch owes it a placement (`scrollFrameDeferred`), the port waits for the batch's end.
     func syncScrollPort(_ sv: ScrollView) {
         let port = paddingBoxInset(reach: scrollOutset)
         guard sv.portInset != port else { return }
@@ -71,7 +72,12 @@ extension NodeView {
         moveOrPlace {
             sv.suppressingRewrite {
                 sv.portInset = port
-                placeScrollFrame(sv, scrollFrame)
+                let next = scrollFrame
+                let grows = CGSize(width: max(0, next.width - sv.frame.width), height: max(0, next.height - sv.frame.height))
+                if grows != .zero {
+                    sv.contentSize = CGSize(width: sv.contentSize.width + grows.width, height: sv.contentSize.height + grows.height)
+                }
+                placeScrollFrame(sv, next)
                 fitScroll()
                 sv.holdPaddingClip()
             }
