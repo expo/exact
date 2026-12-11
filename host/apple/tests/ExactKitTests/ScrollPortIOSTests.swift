@@ -292,6 +292,23 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertGreaterThan(scroll.contentOffset.y, 50, "the scroll view tracked the finger from the border")
     }
 
+    /// D14's keyboard and reservation depths count from the box's border edge: against a scroll view at the padding
+    /// box they lose the border, so its port ends at the keyboard's top and starts at the reservation's edge, as at the
+    /// border box.
+    func testD14DepthsLoseTheBorderAtThePaddingBox() throws {
+        let (_, node, _, scroll) = scroller(["border_width": 8.0])
+        let w = try XCTUnwrap(window)
+        var rows = ScrollInsetsIOS.Rows()
+        rows.adjustment = .never
+        func port() -> CGRect { scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: node) }
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(keyboard: [0, 0, 30, 0], bandReaches: [false, false, false, false]), rows: rows))
+        XCTAssertEqual(port().maxY, 90, accuracy: 0.1, "the port ends at the keyboard's top, 30 points above the box's bottom")
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(reserved: [40, nil, nil, nil], bandReaches: [false, false, false, false]), rows: rows))
+        XCTAssertEqual(port().minY, 40, accuracy: 0.1, "and starts where a 40 point reservation from the box's top ends")
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(keyboard: [0, 0, 5, 0], bandReaches: [false, false, false, false]), rows: rows))
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 0, accuracy: 0.1, "a keyboard over the border alone covers none of the port")
+    }
+
     /// A frame alone that shrinks a heavily rounded scroller settles its port and its clip with the batch: a touch reads
     /// the new radius before anything displays.
     func testAFrameAloneSettlesThePortAndItsRadius() throws {
@@ -452,6 +469,23 @@ final class ScrollPortIOSTests: XCTestCase {
             scroll.setContentOffset(scroll.contentOffset, animated: false)
             p.reset()
         }
+    }
+
+    /// D14's writer under a 10 point band over a 6 point border: the scroll view's band is the 4 points past the border,
+    /// so the child starts at the band's edge, the port is 104 tall, and the range still ends with the child's bottom at
+    /// the padding edge.
+    func testD14UnderABandTakesWhatTheBorderLeaves() throws {
+        let (_, node, child, scroll, view) = termsScroller(band: 70, border: 6)
+        XCTAssertEqual(scroll.frame, CGRect(x: 6, y: 6, width: 288, height: 228))
+        XCTAssertEqual(scroll.adjustedContentInset.top, 4, accuracy: 0.01, "the band past the border")
+        XCTAssertEqual(node.scrollMetricsValues()[1], 0, accuracy: 0.01)
+        XCTAssertEqual(node.scrollMetricsValues()[5], 224, accuracy: 0.01, "clientHeight")
+        XCTAssertEqual(child.convert(child.bounds, to: view).minY, 70, accuracy: 0.01, "the child at the band's edge")
+        let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        scroll.contentOffset.y = end
+        view.layoutIfNeeded()
+        XCTAssertEqual(node.scrollMetricsValues()[1], 376, accuracy: 0.01, "scrollTop at the end")
+        XCTAssertEqual(child.convert(child.bounds, to: view).maxY, 60 + 240 - 6, accuracy: 0.01, "the child's bottom at the padding edge")
     }
 }
 #endif

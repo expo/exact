@@ -61,6 +61,8 @@ package struct ScrollInsetsIOS: Equatable {
         (scroll as? any SafeIndicators)?.rewrite = { _ = apply(true) }
         (scroll as? any SafeIndicators)?.clearPendingRewrite()
         view?.rewriteApplied = { apply(false) }
+        // Against the scroll view's own frame, which may lie at its node's padding box; `apply` projects again as it writes
+        let terms = view.map { view in terms.atPaddingBox(view.portInset, ownBars: view.parentNode?.scrollportHolder?.bars.isEmpty == false) } ?? terms
         // Workaround (`SmoothScrollRetargetIOS.swift`): mark layout-pass rewrites so shifts defer to the next run-loop turn.
         SmoothScrollRetarget.withLayoutRewrite(fromLayout) {
         SafeAreaSteps.stepping {
@@ -672,7 +674,7 @@ extension NodeView {
                 .inset(by: UIEdgeInsets(top: port.top - nextReach.top, left: port.left - nextReach.left,
                                         bottom: port.bottom - nextReach.bottom, right: port.right - nextReach.right)))
         } ?? ScrollInsetsIOS.band(of: sv, in: owner, insets: owner.ordinaryBand)
-        let containers = terms.container(band: projected)
+        let containers = portTerms(terms, reach: nextReach).container(band: projected)
         view.setCrossAxis(true, left: containers[3], right: containers[1], batched: batched)
     }
 
@@ -746,7 +748,7 @@ extension NodeView {
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
-        let keyboard = presenter?.keyboardPolicy == "overlays-content" ? terms.keyboard[2] : 0
+        let keyboard = presenter?.keyboardPolicy == "overlays-content" ? portTerms(terms, reach: scrollOutset).keyboard[2] : 0
         if (extras?.keyboardInset ?? 0) != keyboard {
             more.keyboardInset = keyboard
             fitScroll()

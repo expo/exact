@@ -83,8 +83,15 @@ extension NodeView {
             }
             restoreScrollOffset(sv, top: top, left: left, beforeOffset: before, beforeScreenOrigin: origin, free: free)
         }
+        // D14's insets are written against the new frame (`ScrollTerms.atPaddingBox`)
+        if sv.writtenWhole, sv.rewriteSuppressionDepth == 0 { sv.rewrite?() }
         // The node's own clip follows (`clipsItself`); a layout transition's surface that took it over keeps it.
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { syncShadowClip() }
+    }
+
+    /// `terms` against its scroll view's frame with `reach` (`ScrollTerms.atPaddingBox`).
+    func portTerms(_ terms: ScrollTerms, reach: UIEdgeInsets) -> ScrollTerms {
+        terms.atPaddingBox(paddingBoxInset(reach: reach), ownBars: scrollportHolder?.bars.isEmpty == false)
     }
 
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a
@@ -92,6 +99,30 @@ extension NodeView {
     func scrollContentFrame(_ child: NodeView) -> CGRect {
         let inset = scroll?.portInset ?? .zero
         return child.laidOutFrame.offsetBy(dx: -inset.left, dy: -inset.top)
+    }
+}
+
+extension ScrollTerms {
+    /// These terms against a scroll view whose frame leaves `border` out, at its node's padding box. The kernel measures
+    /// a keyboard's overlap, a carried depth and a reservation from the box's border edge; the scroll view's insets
+    /// count from its own edge, a border further in, so each loses that border, down to none. A reservation for the
+    /// scroller's own bars (`ownBars`) is measured past the border already. An additive one (`bandExtra`) stacks onto the
+    /// live band, which UIKit measures from the scroll view's edge: it loses what of the border that band does not cover.
+    func atPaddingBox(_ border: UIEdgeInsets, ownBars: Bool) -> ScrollTerms {
+        guard border != .zero else { return self }
+        let b = ScrollInsetsIOS.edges(border)
+        var terms = self
+        for e in 0..<4 where b[e] > 0 {
+            terms.keyboard[e] = max(0, keyboard[e] - b[e])
+            terms.carried[e] = carried[e].map { max(0, $0 - b[e]) }
+            if let extra = bandExtra[e], let reserved = reserved[e] {
+                terms.bandExtra[e] = extra - max(0, b[e] - (reserved - extra))
+                terms.reserved[e] = max(0, reserved - b[e])
+            } else if !ownBars {
+                terms.reserved[e] = reserved[e].map { max(0, $0 - b[e]) }
+            }
+        }
+        return terms
     }
 }
 
