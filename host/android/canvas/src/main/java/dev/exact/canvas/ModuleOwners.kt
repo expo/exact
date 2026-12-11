@@ -33,7 +33,17 @@ internal class ModuleOwners(
         var retired = false
         override fun handleOnBackPressed() {
             if (agentProbe) {
-                agentHitExact = true
+                if (directFromProbe()) {
+                    agentHitExact = true
+                    return
+                }
+                val saved = agentProbe
+                agentProbe = false
+                try {
+                    if (commit(kind, id) < 0) retryPress()
+                } finally {
+                    agentProbe = saved
+                }
                 return
             }
             if (commit(kind, id) < 0) retryPress()
@@ -137,7 +147,9 @@ internal class ModuleOwners(
     /**
      * Dispatch an agent `back` through [onBackPressedDispatcher] when a hosted Compose
      * `BackHandler` is the active top callback. Returns false without committing when an
-     * Exact route or surface callback sits on top so the agent thread handles it directly.
+     * Exact route or surface callback sits directly on top so the agent thread handles it.
+     * When a hosted callback forwards Back synchronously to the dispatcher, Exact's
+     * callback commits immediately on that press rather than re-resolving later.
      */
     fun dispatchHostedBackForAgent(): Boolean {
         handoff.flush()
@@ -150,6 +162,20 @@ internal class ModuleOwners(
             agentProbe = false
         }
         return !agentHitExact
+    }
+
+    /** Whether [Back.handleOnBackPressed] was invoked directly from [dispatchHostedBackForAgent] without an intervening hosted callback. */
+    private fun directFromProbe(): Boolean {
+        val frames = Throwable().stackTrace
+        var i = frames.indexOfFirst { it.className == Back::class.java.name }
+        if (i < 0) return false
+        while (i < frames.size && frames[i].className == Back::class.java.name) i++
+        var sawDispatcher = false
+        while (i < frames.size && frames[i].className == OnBackPressedDispatcher::class.java.name) {
+            sawDispatcher = true
+            i++
+        }
+        return sawDispatcher && i < frames.size && frames[i].className == ModuleOwners::class.java.name
     }
 
     fun move(phase: Int) {

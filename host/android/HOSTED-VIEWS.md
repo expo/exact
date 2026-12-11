@@ -128,6 +128,7 @@ the most recently registered enabled callback. A sheet opened over a hosted hand
 handler is disabled, the route takes Back. From Android 14 the selected callback also receives gesture
 progress and cancellation. Exact registers each layer when it requests presentation and keeps that
 registration until dismissal. A hosted handler added inside the layer takes Back before the layer closes.
+Agent `back` dispatches through the same `OnBackPressedDispatcher` and replies with `back: "module"` when a hosted handler handles it.
 
 ### Hosted input and lifecycle
 

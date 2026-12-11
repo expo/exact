@@ -245,10 +245,11 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 return p.agent_drag(id(), &request).unwrap_or_else(|e| error(&e));
             }
             // @ref LLP 1116.006 D4 — the platform's Back, as Alt+Left or a Back key takes it.
-            if request.get("back").is_some() {
-                if request
-                    .as_object()
-                    .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
+            if let Some(back) = request.get("back") {
+                if back.as_bool() != Some(true)
+                    || request
+                        .as_object()
+                        .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
                 {
                     return malformed("tap back takes no other input fields");
                 }

@@ -49,14 +49,28 @@ class AgentDriveTest {
     }
 
     @Test fun backRequestRoutesToHostedBackUnlessMalformedOrFingerHeld() {
-        assertEquals(
-            CarrierRoute.HostedBack,
-            carrierRoute("""{"op":"tap","back":true}""", hasFinger = false).first,
-        )
-        assertEquals(
-            CarrierRoute.Agent,
-            carrierRoute("""{"op":"tap","back":true,"id":7}""", hasFinger = false).first,
-        )
+        for (valid in listOf(
+            """{"op":"tap","back":true}""",
+            """ { "back" : true , "op" : "tap" } """,
+            """{"\u006fp":"tap","back":true}""",
+        )) {
+            assertEquals("expected HostedBack: $valid", CarrierRoute.HostedBack, carrierRoute(valid, hasFinger = false).first)
+        }
+        for (malformed in listOf(
+            """{"op":"tap","back":false}""",
+            """{"op":"tap","back":null}""",
+            """{"op":"tap","back":"true"}""",
+            """{"op":"tap","back":1}""",
+            """{"op":"tap","back":true,"id":7}""",
+            """{"op":"tap","back":true,"back":false}""",
+            """{"op":"tap","back":true}garbage""",
+            """{"op":"tap","back":true}//comment""",
+            """{"op":"tap","back":true,}""",
+            """{op:"tap",back:true}""",
+            """{"op":"tap"}""",
+        )) {
+            assertEquals("must fall through to Agent: $malformed", CarrierRoute.Agent, carrierRoute(malformed, hasFinger = false).first)
+        }
         assertEquals(
             CarrierRoute.FingerTap,
             carrierRoute("""{"op":"tap","back":true}""", hasFinger = true).first,

@@ -139,17 +139,13 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                         say(Exact.agent(request!!.put("longPressMs", android.view.ViewConfiguration.getLongPressTimeout()).toString()))
                     CarrierRoute.Feel -> say(feel(request!!))
                     CarrierRoute.HostedBack -> {
-                        val handled = main {
-                            val activity = Exact.reader?.get() ?: return@main false
-                            val owners = activity.moduleOwners ?: return@main false
-                            val ran = owners.dispatchHostedBackForAgent()
-                            if (ran) activity.view.refresh()
-                            ran
-                        }
-                        if (handled) {
-                            say(tagged(JSONObject().put("back", "module").put("delivery", "platform")))
-                        } else {
-                            say(Exact.agent(line))
+                        val outcome = dispatchHostedBack(::main, ::awaitHostedBackFrame)
+                        when (outcome.kind) {
+                            HostedBackKind.Handled ->
+                                say(tagged(JSONObject().put("back", "module").put("delivery", "platform")))
+                            HostedBackKind.Failed ->
+                                say(tagged(problem("back handler failed: ${outcome.error}")))
+                            HostedBackKind.PassThrough -> say(Exact.agent(line))
                         }
                     }
                     CarrierRoute.Agent -> {
@@ -294,8 +290,7 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
         request?.optString("op") == "keyboard" && request.has("await") -> CarrierRoute.KeyboardAwait
         request?.has("scrollDrag") == true && request.has("probe") -> CarrierRoute.ScrollDragProbe
         request?.optString("op") == "feel" -> CarrierRoute.Feel
-        request?.optString("op") == "tap" && request.has("back") &&
-            !request.keys().asSequence().any { it != "op" && it != "back" } -> CarrierRoute.HostedBack
+        isStrictHostedBack(line) -> CarrierRoute.HostedBack
         else -> CarrierRoute.Agent
     }
     return route to request
@@ -350,13 +345,117 @@ private fun afterJsonMember(json: String, key: String): String? {
     return null
 }
 
-private fun decodeJsonString(s: String, start: Int): String? {
+internal enum class HostedBackKind { Handled, PassThrough, Failed }
+
+internal data class HostedBackResult(val kind: HostedBackKind, val error: String? = null)
+
+internal fun dispatchHostedBack(
+    runOnMain: (() -> Boolean) -> Boolean,
+    awaitFrame: () -> Unit,
+): HostedBackResult {
+    val result = runCatching {
+        runOnMain {
+            val activity = Exact.reader?.get()
+            if (activity == null || activity.isFinishing || activity.isDestroyed) return@runOnMain false
+            val owners = activity.moduleOwners ?: return@runOnMain false
+            val ran = owners.dispatchHostedBackForAgent()
+            if (ran) activity.view.refresh()
+            ran
+        }
+    }
+    val err = result.exceptionOrNull()
+    if (err != null) {
+        val cause = (err as? java.util.concurrent.ExecutionException)?.cause ?: err
+        return HostedBackResult(HostedBackKind.Failed, cause.message ?: cause.javaClass.simpleName)
+    }
+    if (!result.getOrDefault(false)) return HostedBackResult(HostedBackKind.PassThrough)
+    awaitFrame()
+    return HostedBackResult(HostedBackKind.Handled)
+}
+
+/**
+ * Let one Choreographer frame and its trailing main-looper turn finish so a Compose
+ * `BackHandler` that mutated state to disable itself applies its `SideEffect` before
+ * the next agent command arrives.
+ */
+internal fun awaitHostedBackFrame(timeoutMs: Long = 250L) {
+    val settled = CountDownLatch(1)
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    handler.post {
+        // Two handler turns drain GlobalSnapshotManager and Recomposer's wakeup before we
+        // register on Choreographer; the trailing post runs after that frame's SideEffects.
+        handler.post {
+            android.view.Choreographer.getInstance().postFrameCallback {
+                handler.post { settled.countDown() }
+            }
+        }
+    }
+    settled.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+}
+
+/**
+ * Strict RFC 8259 check for `{"op":"tap","back":true}` with no extra or duplicate keys,
+ * comments, trailing commas, or trailing characters. Anything else falls through to
+ * `Exact.agent` so Rust's strict JSON parser rejects malformed requests without invoking
+ * hosted callbacks.
+ */
+internal fun isStrictHostedBack(line: String): Boolean {
+    fun skipWs(start: Int): Int {
+        var i = start
+        while (i < line.length && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n')) i++
+        return i
+    }
+    var i = skipWs(0)
+    if (i >= line.length || line[i] != '{') return false
+    i = skipWs(i + 1)
+    var sawOp = false
+    var sawBack = false
+    while (i < line.length) {
+        val (key, afterKey) = decodeJsonStringWithEnd(line, i) ?: return false
+        i = skipWs(afterKey)
+        if (i >= line.length || line[i] != ':') return false
+        i = skipWs(i + 1)
+        when (key) {
+            "op" -> {
+                if (sawOp) return false
+                val (value, afterVal) = decodeJsonStringWithEnd(line, i) ?: return false
+                if (value != "tap") return false
+                sawOp = true
+                i = afterVal
+            }
+            "back" -> {
+                if (sawBack || !line.startsWith("true", i)) return false
+                sawBack = true
+                i += 4
+            }
+            else -> return false
+        }
+        i = skipWs(i)
+        if (i >= line.length) return false
+        when (line[i]) {
+            ',' -> {
+                i = skipWs(i + 1)
+                if (i >= line.length || line[i] == '}') return false
+            }
+            '}' -> {
+                i = skipWs(i + 1)
+                return i == line.length && sawOp && sawBack
+            }
+            else -> return false
+        }
+    }
+    return false
+}
+
+private fun decodeJsonString(s: String, start: Int): String? = decodeJsonStringWithEnd(s, start)?.first
+
+private fun decodeJsonStringWithEnd(s: String, start: Int): Pair<String, Int>? {
     if (start >= s.length || s[start] != '"') return null
     val out = StringBuilder()
     var i = start + 1
     while (i < s.length) {
         when (val c = s[i++]) {
-            '"' -> return out.toString()
+            '"' -> return out.toString() to i
             '\\' -> {
                 if (i >= s.length) return null
                 when (s[i++]) {

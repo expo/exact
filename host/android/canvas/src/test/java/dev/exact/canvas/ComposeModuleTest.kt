@@ -267,6 +267,70 @@ class ComposeModuleTest {
         // Compose BackHandler disabled: yields false without popping Exact's route directly.
         assertFalse(owners.dispatchHostedBackForAgent())
         assertTrue(turns.none { it.startsWith("back ") })
+
+        // Zero enabled callbacks (route disabled too): yields false without finishing the activity.
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(0, 0, 0)
+        assertFalse(owners.dispatchHostedBackForAgent())
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test fun agentHostedBackHonorsSheetMountedHandlerForwardingFinishAndErrors() {
+        val requests = ReflectionHelpers.getField<Requests>(activity, "requests")
+        requests.perform(intArrayOf(5, 0, 1, 1))
+        activity.mount()
+        val owners = activity.moduleOwners!!
+        val turns = HeadlessLaunchTest.Host.turns
+        turns.clear()
+
+        // 1. Hosted handler registered after an Exact sheet takes Back before the sheet closes.
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 2, 42, 2, 42)
+        var sheetHandlerHits = 0
+        val sheetHandler = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { sheetHandlerHits++ }
+        }
+        owners.onBackPressedDispatcher.addCallback(sheetHandler)
+        assertTrue(owners.dispatchHostedBackForAgent())
+        assertEquals(1, sheetHandlerHits)
+        assertTrue(turns.none { it.startsWith("back ") })
+        sheetHandler.remove()
+
+        // 2. Hosted handler that forwards Back synchronously commits the original route target
+        //    before opening a new sheet, and returns true so AgentDrive does not re-dispatch.
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 1, 1)
+        val forwarder = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                isEnabled = false
+                owners.onBackPressedDispatcher.onBackPressed()
+                // Open a sheet after forwarding: the original route must already be committed.
+                HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 2, 99, 2, 99)
+            }
+        }
+        owners.onBackPressedDispatcher.addCallback(forwarder)
+        assertTrue(owners.dispatchHostedBackForAgent())
+        assertEquals(listOf("back 1 1"), turns.filter { it.startsWith("back ") })
+        forwarder.remove()
+        turns.clear()
+
+        // 3. Throwing BackHandler is contained into HostedBackKind.Failed rather than crashing the agent loop.
+        val boom = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { throw IllegalStateException("handler boom") }
+        }
+        owners.onBackPressedDispatcher.addCallback(boom)
+        val failed = dispatchHostedBack({ it() }, {})
+        assertEquals(HostedBackKind.Failed, failed.kind)
+        assertEquals("handler boom", failed.error)
+        boom.remove()
+
+        // 4. Finishing activity skips hosted callbacks and passes through.
+        var calledWhileFinishing = false
+        val guard = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { calledWhileFinishing = true }
+        }
+        owners.onBackPressedDispatcher.addCallback(guard)
+        activity.finish()
+        assertEquals(HostedBackResult(HostedBackKind.PassThrough), dispatchHostedBack({ it() }, {}))
+        assertFalse(calledWhileFinishing)
+        guard.remove()
     }
 
     @Suppress("DEPRECATION")
