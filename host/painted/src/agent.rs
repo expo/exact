@@ -161,6 +161,30 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
             return err;
         }
     }
+    // @ref LLP 1116.006 D4
+    // Validate `tap` `back` before `surface_request` and `answer_hold` so a mixed or
+    // malformed request carrying `back` cannot target a canvas entity or consume a hold.
+    if op.as_deref() == Some("tap")
+        && (q.get("back").is_some() || (q.is_null() && line.contains("\"back\"")))
+    {
+        let Some(object) = q.as_object() else {
+            return malformed("unreadable tap request");
+        };
+        if object.keys().any(|k| k != "op" && k != "back") {
+            return malformed("tap back takes no other input fields");
+        }
+        if object.get("back").and_then(|v| v.as_bool()) != Some(true)
+            || has_duplicate_top_keys(line)
+        {
+            return malformed("tap back must be true with no duplicate keys");
+        }
+        return match p.agent_back(p.host().now()) {
+            None => error(
+                "back: nothing to go back from: no dismissible surface or route can take Back",
+            ),
+            Some(answer) => answer.to_string(),
+        };
+    }
     if let Some(view) = id() {
         if q["entity"].is_string()
             || field_bool(line, "world")
@@ -180,31 +204,6 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 .as_str()
                 .map_or_else(|| reply.to_string(), |e| refusal(subsystem, e).to_string());
         }
-    }
-    // Validate malformed `tap` `back` payloads before `answer_hold` so a mixed
-    // request carrying `back` alongside a ticket/choice cannot consume a pending hold.
-    if op.as_deref() == Some("tap") && q.get("back").is_some() {
-        let request: serde_json::Value = match serde_json::from_str(line) {
-            Ok(request) => request,
-            Err(_) => return malformed("unreadable tap request"),
-        };
-        if request
-            .as_object()
-            .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
-        {
-            return malformed("tap back takes no other input fields");
-        }
-        if request.get("back").and_then(|v| v.as_bool()) != Some(true)
-            || has_duplicate_top_keys(line)
-        {
-            return malformed("tap back must be true with no duplicate keys");
-        }
-        return match p.agent_back(p.host().now()) {
-            None => error(
-                "back: nothing to go back from: no dismissible surface or route can take Back",
-            ),
-            Some(answer) => answer.to_string(),
-        };
     }
     // `tap @t` / `type @t` answer a held device request before any view is
     // looked up (LLP 1069.007 D4).
@@ -1408,6 +1407,7 @@ mod native_view_tests {
         let go_view = p.host.kernel().node_by_key(go_id).unwrap().id;
         let hold_combo =
             format!(r#"{{"op":"tap","back":false,"id":{go_view},"holdState":"active"}}"#);
+        let entity_combo = format!(r#"{{"op":"tap","back":true,"id":{go_view},"entity":"hero"}}"#);
         for bad in [
             r#"{"op":"tap","back":false}"#,
             r#"{"op":"tap","back":null}"#,
@@ -1418,7 +1418,9 @@ mod native_view_tests {
             r#"{"op":"tap","\u0062ack":true,"back":true}"#,
             r#"{"op":"tap","back":true,"op":"tree","ax":true}"#,
             r#"{"op":"tap","back":false,"ticket":1,"choice":"ok"}"#,
+            r#"{"op":"tap","back":false,"ticket":1,"choice":"ok",}"#,
             hold_combo.as_str(),
+            entity_combo.as_str(),
         ] {
             let reply = handle(&mut p, bad);
             assert!(reply.contains(r#""malformed":true"#), "{bad} -> {reply}");
