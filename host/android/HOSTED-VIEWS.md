@@ -44,7 +44,7 @@ titles, no weekends and a 24-hour clock, and hosts a dial at `spin` that turns o
 a tap. `bun scripts/exact.mjs hatch <word> <app>` writes the class for an app with an `android/` crate.
 
 An app's optional native module views (LLP 1024) live in the same `modules/android` source directory. Their
-Maven libraries are named in `app.json` under `host.android.maven` ("Maven libraries" below). For package
+Maven libraries are named in `app.json` under `host.android.maven` ([Maven libraries](PACKAGING.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)). For package
 visibility, `host.android.queries` takes the same entries as a package's `manifest.queries`. An entry outside
 the allow-list fails the Android build. For example, `[{"action":"android.intent.action.TTS_SERVICE"}]` lets
 the app's Kotlin discover installed speech engines on Android 11 and later. Define `class exact.app.Modules :
@@ -110,7 +110,7 @@ match comments or strings. A fully qualified use without an import or the annota
 `ORG_GRADLE_PROJECT_compose=1`. The environment property accepts `1` or `0` to override Kotlin detection. A
 date or time control always selects Material 3. With neither use, the default APK links no Compose. Further
 libraries go under `host.android.maven`; the [Maven
-instructions](#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5) cover the lock and
+instructions](PACKAGING.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5) cover the lock and
 verification files. Give each ComposeView a stable, unique Android view ID when using `rememberSaveable`
 across activity recreation. A module should dispose its composition in `destroy`, since its lifetime can end
 before the activity's.

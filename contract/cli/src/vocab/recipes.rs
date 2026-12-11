@@ -75,6 +75,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("long-lists"),
     recipe!("long-text"),
     recipe!("mac-binary-updates"),
+    recipe!("material-android"),
     recipe!("mini-player"),
     recipe!("mobile-build"),
     recipe!("model-viewer"),

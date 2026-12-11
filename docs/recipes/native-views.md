@@ -57,7 +57,7 @@ final class Video: ExactNativeInstance {
 - **Time:** use `context.frames` / `context.after(ms)`, never `CADisplayLink` or timers, so `clock +N` advances it.
 - **Touches:** add recognizers to the view; points `point(inside:)` declines fall through unless `press=` is set. Drive with `agent ios --touch platform`.
 - **Delegates:** `ExactNativeInstance` is not an `NSObject`; hold an `NSObject` delegate.
-- **Size:** CSS reads `events.intrinsicSize` on auto axes; Android calls [wrapContent()](../../host/android/README.md#compose-module-views).
+- **Size:** CSS reads `events.intrinsicSize` on auto axes; Android calls [wrapContent()](../../host/android/HOSTED-VIEWS.md#compose-module-views) ([Material 3](material-android.md)).
 - **Accessibility:** [native views](../contract-for-agents.md#native-views-accessibility).
 - **Data:** `app.ts` calls `native!.watch('state'); return native!.call({op: 'state'});`; the `else` row shows until launch.
 - **Crashes:** `agent ios logs`.

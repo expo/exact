@@ -49,7 +49,7 @@ The importer maps `:root` and `.dark` variables (`oklch()` or v3 HSL channels) i
 
 ## Reusable components
 
-- **Platform controls:** Write HTML tags directly (`button`, `input`, `select`, `dialog`, `popover`), styled through Forma roles and tokens.
+- **Platform controls:** Write HTML tags directly (`button`, `input`, `select`, `dialog`, and `popover="auto" role="menu"` menus), styled through Forma roles and tokens. On Android, these render in Material 3 automatically; for Compose Material 3 components without an HTML equivalent, see [Android Material 3 and Expressive](recipes/material-android.md).
 - **Built-in content helpers:** Import `SummaryCard`, `StatBar`, `RingProgress`, `DoneMark`, `EmptyState`, `RowText`, `Badge`, `RoundButton`, or `AnswerTile` from `"exact:content"` ([content design recipe](recipes/content-design.md)).
 - **Themeable packages:** Library components declare `parts` and `params` bound to Forma tokens so apps restyle them without editing component source, while the compiler enforces native-first controls (`control` parts) and slot visibility.
 - **Bespoke composites:** Start from a tested recipe such as the [combobox recipe](recipes/combobox.md) when you need custom interaction logic.

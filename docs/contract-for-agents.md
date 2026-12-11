@@ -41,6 +41,7 @@ capabilities.
 - [Completion criteria](#completion-criteria)
 - [CSS layout and painting](#css-layout-and-painting)
   - [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
+- [Material 3 and Expressive on Android](#material-3-and-expressive-on-android)
 
 ## Orient and choose the right layer
 
@@ -5269,7 +5270,7 @@ dependency dylibs. CocoaPods is not supported.
 
 Android implementations declare pinned `group:artifact:version` coordinates
 in `android/exact.json`'s `maven` array; an app's own Kotlin uses
-`host.android.maven`. See [Maven libraries](../host/android/README.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)
+`host.android.maven`. See [Maven libraries](../host/android/PACKAGING.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)
 for the shared Gradle graph, lock and verification files.
 
 A coordinate that is not on Google's Maven or Maven Central needs a repository declared in
@@ -11464,3 +11465,75 @@ web as written, literal or from state or data, and a browser that does not know
 it tries the next family: `-apple-system, Arial, sans-serif` draws Arial in
 Chrome on Windows. On a native host it is the system face, as `system-ui` is.
 Quoted, it is a family's name, and no `font` declaration may take it.
+
+## Material 3 and Expressive on Android
+
+Exact follows *Write the web, ship the platform* on Android (LLP 1115.001). Write standard Contract tags, ARIA roles, and Forma roles first; Exact renders the Material 3 look automatically and aligns its geometry, spacing, colour roles, and type scale against the pinned Compose Material 3 release (currently `1.4.0` in [libs.versions.toml](../host/android/gradle/libs.versions.toml), audited by `host/android/reference/tokens.mjs`). Use hosted Compose Material 3 views (`modules/android/*.kt`) for Material 3 `1.4.0` components that have no HTML or ARIA equivalent; Material 3 Expressive (`1.5+`) awaits a shell pin bump and per-app opt-in RFC (LLP 1115.001.001).
+
+### Component coverage
+
+#### Built-in Exact controls on Android
+
+| Material 3 component | How to write it in Contract |
+|---|---|
+| Top app bar | `header` as the keyed route's first content child, with heading (`role="heading" aria-level=1`) and bar `button`s ([Android presentation](../host/android/PRESENTATION.md)) |
+| Bottom navigation bar | Root `role="tablist"` with `button role="tab"` (each with `aria-controls` naming a matching `role="tabpanel"` id), symbols, labels, and badges |
+| Filled, tonal, outlined, text buttons | `button` with `buttonStyle="filled"` (filled), `"tinted"` (tonal), `"bordered"` / `"gray"` / default (outlined), or `"plain"` / `"borderless"` (text); `-exact-control-size` scales |
+| Icon buttons & icon toggle buttons | Icon-only `button` (`"plain"` / default standard, `"filled"`, `"tinted"`, `"bordered"`, plus `aria-pressed` for toggles) |
+| Segmented buttons | Horizontal `role="radiogroup"` with 2+ `button role="radio"` (`aria-checked`), or content/header `role="tablist"` with 2+ `button role="tab"` (`aria-selected`); each member carries a single text label or image |
+| Checkbox, radio, switch | `input type="checkbox"`, `input type="radio"`, `input type="checkbox" switch` |
+| Indeterminate circular progress | `progress` (no `value`) |
+| Slider & determinate linear progress | `input type="range"` and `progress value=... max=...` render accent-tinted painted controls; host Compose `Slider` or `LinearProgressIndicator` when exact Material 3 geometry is needed |
+| Filled text field & multiline field | `input` (with `placeholder` floating label) and `textarea`; Material error styling on `aria-invalid` is not painted automatically |
+| Exposed dropdown / select & menus | `select` + `option`, `column popover="auto" role="menu"`, `contextPopover` |
+| Date picker & time picker | `input type="date"`, `input type="time"`, `input type="datetime-local"` (Compose Material 3 dialogs; customise via `ExactHatches.picker` with a declared hatch) |
+| Basic alert & modal dialogs | `dialog role="alertdialog"` and plain `dialog` opened with `showModal("<id>")` |
+| Modal bottom sheet | Modal sheet route (`navigationPresentation="modal"`, `navigationDetent`, `navigationInitialDetent`, `navigationGrabber`) |
+| Pull-to-refresh | Scrollable `list` / `scroll` with `refresh=` |
+| Lists & grouped sections | `list appearance="auto"` (defaults to `listStyle="inset-grouped"`) with `section` rows (`56 dp` minimum one-line, `72 dp` minimum static two-line; conditional supporting text starts at `56 dp` and grows) |
+| Predictive back & transitions | Standard routes (`routes`, `push`, `back`) |
+
+#### Hosted Compose Material 3 (`1.4.0`, auto-linked)
+
+Several 1.4.0 composables (`SearchBar`, `ExpandedFullScreenSearchBar`, `HorizontalMultiBrowseCarousel`, `TooltipBox`) require `@OptIn(ExperimentalMaterial3Api::class)`.
+
+| Material 3 component | Compose API in `modules/android/*.kt` |
+|---|---|
+| Chips | `AssistChip`, `FilterChip`, `InputChip`, `SuggestionChip` |
+| Cards | `ElevatedCard`, `Card`, `OutlinedCard` (or Contract surfaces with `-exact-secondary-background` / Forma tokens) |
+| Outlined text field & search bar | `OutlinedTextField`, `SearchBar`, `ExpandedFullScreenSearchBar` |
+| FAB & extended FAB | `FloatingActionButton`, `ExtendedFloatingActionButton` |
+| Navigation rail, short bar, drawer & tabs | `NavigationRail`, `WideNavigationRail`, `ShortNavigationBar`, `ModalNavigationDrawer`, `PrimaryTabRow`, `SecondaryTabRow` |
+| Carousels, range slider, date range, tooltips, snackbar, swipe-to-dismiss | `HorizontalMultiBrowseCarousel`, `RangeSlider`, `DateRangePicker`, `TooltipBox`, `SnackbarHost`, `SwipeToDismissBox` |
+
+#### Material 3 Expressive (`1.5+`, not yet in the shell)
+
+These APIs are absent or internal in the shell's pinned `1.4.0` release. Expressive support awaits upgrading the shell pin to `1.5.0+` and the per-app opt-in RFC tracked in LLP 1115.001.001; do not override `material3` in `host.android.maven`, because the app shares one Gradle graph with the shell's pickers and painted-control pin. Once `1.5.0` ships in the shell, `LoadingIndicator`, `ContainedLoadingIndicator`, and `MaterialShapes` require `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
+
+| Material 3 Expressive component | Compose API (`1.5.0+`) |
+|---|---|
+| Expressive theme & motion | `MaterialExpressiveTheme`, `MotionScheme.expressive()` |
+| Loading indicator & wavy progress | `LoadingIndicator`, `ContainedLoadingIndicator`, `LinearWavyProgressIndicator`, `CircularWavyProgressIndicator` |
+| Button groups, split buttons & shape-morphing toggles | `ButtonGroup`, `SplitButtonLayout`, `ToggleButton` |
+| FAB menu | `FloatingActionButtonMenu` |
+| Floating toolbars & flexible bottom app bar | `HorizontalFloatingToolbar`, `VerticalFloatingToolbar`, `FlexibleBottomAppBar` |
+| Segmented list items | `SegmentedListItem` |
+| Expressive shapes & morphing | `MaterialShapes` (and `Morph` via `androidx.graphics:graphics-shapes`) |
+
+### Dynamic colour, contrast, and typography
+
+- **Dynamic colour (Material You):** Leave page and control colours unsaid to follow the device's dynamic palette on Android 12+ (or Material's baseline on Android 10–11 and Android TV), including night mode and Android 14+ `UiModeManager.contrast`.
+- **Brand seeding:** Set `AccentColor` in `app.forma` to a concrete colour (mapped system roles such as `-exact-system-red` are excluded as seeds and keep the device palette) to derive a full 36-role Material 3 tonal-spot scheme for Exact views (surfaces, containers, and accented roles). Set root `accent-color` instead to tint bars and accented controls while keeping device surfaces. Hosted Compose views choose their own `ColorScheme` (via `dynamic*ColorScheme` or `ExactForma`).
+- **Role mapping:** Exact roles map directly to Material roles (`-exact-background` → `surface`, `-exact-label` → `onSurface`, `-exact-secondary-label` → `onSurfaceVariant`, `AccentColor` → `primary`, `ButtonFace` → `secondaryContainer`, `Field` → `surfaceContainerHighest`, `-exact-separator` → `outlineVariant`, `-exact-system-red` → `error`).
+- **Type scale:** Exact's `-exact-*` text styles map directly to Material's type scale (`-exact-large-title` → Display Small 36/44, `-exact-title1` → Headline Medium 28/36, `-exact-title2` → Headline Small 24/32, `-exact-title3` → Title Large 22/28, `-exact-headline` → Title Medium 16/24 Medium, `-exact-body` → Body Large 16/24, `-exact-callout` → Body Large 16/24, `-exact-subheadline` → Body Medium 14/20, `-exact-footnote` → Body Small 12/16, `-exact-caption1` → Label Medium 12/16 Medium, `-exact-caption2` → Label Small 11/16 Medium).
+
+### Authoring Compose Material 3 islands
+
+1. Declare Android-only custom tags in `app.json` under `modules`: `{"tag": "m3-card-deck", "hosts": ["android"]}`, and guard them in Contract with `if page.platform == "android"` where `page` is bound to `exactPage()`.
+2. Implement `dev.exact.canvas.NativeModule` (`create(context, props)`, `update(view, props)`, `events(view, emit)`, `destroy(view)`) in `modules/android/*.kt`, returning a `ComposeView` whose composition is disposed in `destroy(view)`. Register each tag via `override val modules: Map<String, NativeModule>` in `class exact.app.Modules : dev.exact.canvas.NativeModules`.
+3. Compose linking is automatic when any Kotlin file in `modules/android/` imports `androidx.compose` or uses `@Composable` (or when the app uses date/time controls). Auto-linking uses the shell's pinned Compose BOM and Material 3 `1.4.0` ([libs.versions.toml](../host/android/gradle/libs.versions.toml)); catch `Resources.NotFoundException` around `dynamicLightColorScheme` / `dynamicDarkColorScheme` so Android TV images without dynamic values fall back to the baseline scheme, and wrap content in `Surface` or `Card` inside `MaterialTheme` so `Text` inherits `onSurface` in dark mode.
+4. Read `app.forma` tokens inside Kotlin via `ExactForma(view).color(...)`, `.length(...)`, and `.number(...)` (`FormaTokens.kt` generated on Android builds).
+5. For auto-sized Compose islands, override `sizing(view, events)` and call `events.wrapContent()` ([hosted views sizing](../host/android/HOSTED-VIEWS.md#pickers-and-hatches-llp-1115001000)). For horizontal gestures (carousels, sliders, swipe-to-dismiss) inside scrollable Exact pages, return `NativeModule.DRAG_HORIZONTAL` from `dragAxes(view)`.
+6. Compose `BackHandler` and `PredictiveBackHandler` share the reader `Root`'s `OnBackPressedDispatcher` with Exact routes and top-layer surfaces; add `androidx.activity:activity-compose:1.8.2` to `host.android.maven` to compile against them in app Kotlin.
+7. When adding extra Android libraries (such as `androidx.activity:activity-compose:1.8.2` or a pinned `androidx.compose.material:material-icons-extended:<version>`), declare exact `group:artifact:version` coordinates in `app.json` under `host.android.maven`, generate locks with `--write-locks`, and verify ([Maven libraries](../host/android/PACKAGING.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)).
+8. Customise built-in Compose date and time pickers without re-implementing them by declaring an Android hatch in `app.json`, setting `hatch="..."` on the date/time `input`, and overriding `picker(element, picker)` in `class exact.app.Hatches : ExactHatches()` ([pickers and hatches](../host/android/HOSTED-VIEWS.md#pickers-and-hatches-llp-1115001000)).

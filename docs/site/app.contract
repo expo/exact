@@ -60,6 +60,7 @@ routes nav
   docsLearnContractForAgentsRepairCommonMistakes "/docs/learn/contract-for-agents/repair-common-mistakes" render=build activate=idle
   docsLearnContractForAgentsCompletionCriteria "/docs/learn/contract-for-agents/completion-criteria" render=build activate=idle
   docsLearnContractForAgentsCssLayoutAndPainting "/docs/learn/contract-for-agents/css-layout-and-painting" render=build activate=idle
+  docsLearnContractForAgentsMaterial3AndExpressiveOnAndroid "/docs/learn/contract-for-agents/material-3-and-expressive-on-android" render=build activate=idle
   modules "/docs/modules" render=build activate=idle
   recipeAfterAWrite "/docs/recipes/after-a-write" render=build activate=idle
   recipeAlternateAppIcons "/docs/recipes/alternate-app-icons" render=build activate=idle
@@ -110,6 +111,7 @@ routes nav
   recipeLongLists "/docs/recipes/long-lists" render=build activate=idle
   recipeLongText "/docs/recipes/long-text" render=build activate=idle
   recipeMacBinaryUpdates "/docs/recipes/mac-binary-updates" render=build activate=idle
+  recipeMaterialAndroid "/docs/recipes/material-android" render=build activate=idle
   recipeMiniPlayer "/docs/recipes/mini-player" render=build activate=idle
   recipeMobileBuild "/docs/recipes/mobile-build" render=build activate=idle
   recipeModelViewer "/docs/recipes/model-viewer" render=build activate=idle

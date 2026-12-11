@@ -258,6 +258,7 @@ For Expo Build, use [iOS](recipes/expo-build-ios.md) or [Android](recipes/expo-b
 |a video that keeps playing from a card into its detail and back (`portal`)|`keep-a-playing-video`|
 |a video, a looping hero clip, a song (the `video` and `audio` elements, with a `poster`)|["Sound, MIDI and media"](contract-for-agents.md#sound-midi-and-media)|
 |a map, the camera (drawing is boxes and SVG, not Swift)|`native-views`|
+|Material 3 and Expressive on Android (built-in controls, dynamic colour, Compose islands)|`material-android`|
 |calibration for an open camera track, from a package|[`camera-calibration`](recipes/camera-calibration.md)|
 |opening a web page over the app (a checkout, a help page)|`in-app-browser`|
 |a shared server (Snapback): wiring, tests, sign-in|`snapback`, `snapback-tests`, `snapback-auth`|
