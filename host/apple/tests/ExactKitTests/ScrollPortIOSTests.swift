@@ -318,6 +318,26 @@ final class ScrollPortIOSTests: XCTestCase {
         node.layoutResize = .zero; node.applyTransform(); node.applySurface()
     }
 
+    /// A windowed list keeps its scroll view at the border box while it has a snapshot, and goes to the padding box once
+    /// the snapshot is withdrawn, with its clip, in the same batch each way.
+    func testASnapshotMovesTheScrollViewBothWays() throws {
+        let (p, node, _, scroll) = scroller(["border_width": 8.0, "border_radius": 24.0])
+        XCTAssertEqual(scroll.frame.minX, 8)
+        p.apply(wireBatch([["op": "collections", "items": [["view": 2, "revision": 1, "scrollSequence": 0, "count": 20,
+            "totalExtent": 300, "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]]]))
+        XCTAssertTrue(p.collections.owns(2))
+        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 120, height: 120), "a snapshot: the border box")
+        XCTAssertNotNil(scroll.layer.mask, "with the padding edge's mask")
+        XCTAssertEqual(scroll.portInset, .zero)
+        p.apply(wireBatch([["op": "collections", "items": [Any]()]]))
+        XCTAssertFalse(p.collections.owns(2))
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104), "withdrawn: the padding box")
+        XCTAssertNil(scroll.layer.mask)
+        XCTAssertEqual(scroll.layer.cornerRadius, 16)
+        XCTAssertEqual(scroll.paddingInset, .zero, "and no indicator floor")
+        XCTAssertEqual(node.scrollFrame, scroll.frame)
+    }
+
     /// A scroller with D14's terms, its border box at (0, 60) and 300 by 240, 600 points of content, in a controller's
     /// view whose band is `band` on top.
     private func termsScroller(band: CGFloat = 0, border: Double) -> (Presenter, NodeView, NodeView, ScrollView, UIView) {
