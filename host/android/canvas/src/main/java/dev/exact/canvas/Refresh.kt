@@ -61,6 +61,7 @@ internal class Refresh(context: Context) : FrameLayout(context) {
 
     /** The finger has pulled [distance] px past the scroller's start. */
     fun pull(distance: Float) {
+        if (fraction == 0f) disc.refreshTheme()
         settle?.cancel(); settle = null
         val adjusted = max(0f, distance) * DRAG
         val offset = if (adjusted <= threshold) adjusted else {
@@ -74,6 +75,7 @@ internal class Refresh(context: Context) : FrameLayout(context) {
 
     /** The scroller's `refresh` was sent: the disc settles at the threshold and its arc turns. */
     fun refreshing() {
+        if (fraction == 0f) disc.refreshTheme()
         spinning = true
         to(1f) {}
         disc.spin()
@@ -132,16 +134,33 @@ internal class Refresh(context: Context) : FrameLayout(context) {
 
     /** The disc and what is drawn on it. */
     private inner class Disc : View(context) {
-        private val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        private val roles = Palette.read(context)
-        private val ink = roles[(if (night) Palette.ROLES else 0) + ON_SURFACE_VARIANT]
-        private val ground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = roles[(if (night) Palette.ROLES else 0) + SURFACE_CONTAINER_HIGH] }
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = STROKE * dp; color = ink }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink }
+        private val ground = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = STROKE * dp }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val arrow = Path()
         private val arc = RectF()
         private var turning: ValueAnimator? = null
         private var turned = 0L
+
+        init {
+            refreshTheme()
+        }
+
+        fun refreshTheme(config: Configuration = resources.configuration) {
+            val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            val roles = Palette.read(context)
+            val base = if (night) Palette.ROLES else 0
+            val ink = roles[base + ON_SURFACE_VARIANT]
+            ground.color = roles[base + SURFACE_CONTAINER_HIGH]
+            stroke.color = ink
+            fill.color = ink
+            invalidate()
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            super.onConfigurationChanged(newConfig)
+            refreshTheme(newConfig)
+        }
 
         fun spin() {
             if (turning != null) return
