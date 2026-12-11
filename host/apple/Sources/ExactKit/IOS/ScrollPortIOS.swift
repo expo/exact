@@ -1,0 +1,107 @@
+#if os(iOS) || os(tvOS)
+import UIKit
+
+extension UIEdgeInsets {
+    /// Each side with `other`'s added.
+    func adding(_ other: UIEdgeInsets) -> UIEdgeInsets {
+        UIEdgeInsets(top: top + other.top, left: left + other.left, bottom: bottom + other.bottom, right: right + other.right)
+    }
+    /// Each side less `other`'s.
+    func less(_ other: UIEdgeInsets) -> UIEdgeInsets {
+        UIEdgeInsets(top: top - other.top, left: left - other.left, bottom: bottom - other.bottom, right: right - other.right)
+    }
+}
+
+/// A bordered scroller's scroll view at its padding box (expo/exact#1947).
+///
+/// CSS's scrollport is the padding box ([CSS Overflow 3 §2](https://drafts.csswg.org/css-overflow-3/#scrollport)).
+/// A node's own scroll view with a border, no reach and no default-surface glass sits there: its bounds clip a square
+/// inner edge and its layer's one radius a circular one, so no mask moves with its layer as it scrolls, which costs a
+/// frame on a 120 Hz iPad at a bounce. The node paints the border outside it. Its content view's bounds origin takes
+/// the start borders (`ScrollView.portInset`), so a child stays where layout put it in the node's border box and a CSS
+/// offset shows the same content; the content size loses both borders on each axis, so the range is unchanged.
+/// Anything else (reach, glass, a lent backend, a grouped or windowed list) keeps the scroll view at the border box
+/// with the padding edge as a mask (`ScrollView.clip(toPaddingEdge:inset:)`).
+extension NodeView {
+    /// Its border's widths in whole device pixels, as it paints them (`devicePixels`).
+    var scrollBorderWidths: UIEdgeInsets {
+        let uniform = number("border_width")
+        return UIEdgeInsets(top: devicePixels(number("border_width_top", uniform)), left: devicePixels(number("border_width_left", uniform)),
+                            bottom: devicePixels(number("border_width_bottom", uniform)), right: devicePixels(number("border_width_right", uniform)))
+    }
+
+    /// The borders its own scroll view's frame leaves out with `reach`: its border's widths in padding-box mode, none
+    /// otherwise. The mode holds whole, on every side or none.
+    func paddingBoxInset(reach: UIEdgeInsets) -> UIEdgeInsets {
+        #if os(iOS)
+        guard scroll != nil, extras?.nativeScrollView == nil, reach == .zero, !(materialView != nil && defaultSurfaceRadius != nil),
+              presenter?.collections.owns(id) != true else { return .zero }
+        return scrollBorderWidths
+        #else
+        return .zero
+        #endif
+    }
+
+    /// The borders inside its scroll view's frame, in whole device pixels: all of them on a scroll view at the border
+    /// box, none at the padding box. A reader that measures the port from the scroll view's bounds takes these off.
+    var portBorder: UIEdgeInsets { scrollBorderWidths.less((scrollView as? ScrollView)?.portInset ?? .zero) }
+
+    /// Puts its scroll view at the padding box or back at the border box as the mode or the borders change, with CSS's
+    /// offsets kept at rest and the content's place on screen kept during a drag, a fling or an animation. While the
+    /// batch owes it a placement (`scrollFrameDeferred`), the writer places it and calls this again.
+    func syncScrollPort(_ sv: ScrollView) {
+        let port = paddingBoxInset(reach: scrollOutset)
+        guard sv.portInset != port, !scrollFrameDeferred else { return }
+        let before = sv.contentOffset, origin = Self.scrollScreenOrigin(sv)
+        let top = before.y + scrollTopInset(sv), left = before.x + scrollLeftInset(sv)
+        let free = sv.activeScrollAxes(under: sv.adjustedContentInset)
+        moveOrPlace {
+            sv.suppressingRewrite {
+                sv.portInset = port
+                placeScrollFrame(sv, scrollFrame)
+                fitScroll()
+            }
+            restoreScrollOffset(sv, top: top, left: left, beforeOffset: before, beforeScreenOrigin: origin, free: free)
+        }
+    }
+
+    /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a
+    /// scroll view at the padding box leaves out. Zoom places and measures the child with it (`ScrollZoomIOS.swift`).
+    func scrollContentFrame(_ child: NodeView) -> CGRect {
+        let inset = scroll?.portInset ?? .zero
+        return child.laidOutFrame.offsetBy(dx: -inset.left, dy: -inset.top)
+    }
+}
+
+extension ScrollView {
+    /// Where its border strip, outside its frame at the padding box, takes a touch: it is the scroll view's, as it is
+    /// when the scroll view lies under the border, so a pan that starts on it moves the scroller. The node's walk asks
+    /// it at the scroll view's place among its subviews, so a sibling over it still wins.
+    func portContains(_ point: CGPoint) -> Bool {
+        bounds.inset(by: UIEdgeInsets(top: -portInset.top, left: -portInset.left, bottom: -portInset.bottom, right: -portInset.right)).contains(point)
+    }
+
+    /// Whether a touch at `point` (in its own coordinates) may reach its children: inside its padding edge, which is a
+    /// layout transition's or the edge's mask where one cuts it, else its bounds and its layer's corner.
+    func reachesContent(at point: CGPoint) -> Bool {
+        if let mask = layer.mask as? CAShapeLayer, let path = mask.path {
+            return path.contains(CGPoint(x: point.x - mask.frame.minX, y: point.y - mask.frame.minY))
+        }
+        guard portInset != .zero else { return true }
+        guard bounds.contains(point) else { return false }
+        let r = layer.cornerRadius
+        guard r > 0 else { return true }
+        let b = bounds, corners = layer.maskedCorners
+        let centres: [(CACornerMask, CGPoint)] = [
+            (.layerMinXMinYCorner, CGPoint(x: b.minX + r, y: b.minY + r)), (.layerMaxXMinYCorner, CGPoint(x: b.maxX - r, y: b.minY + r)),
+            (.layerMaxXMaxYCorner, CGPoint(x: b.maxX - r, y: b.maxY - r)), (.layerMinXMaxYCorner, CGPoint(x: b.minX + r, y: b.maxY - r)),
+        ]
+        for (corner, c) in centres where corners.contains(corner) {
+            let outX = corner == .layerMinXMinYCorner || corner == .layerMinXMaxYCorner ? point.x < c.x : point.x > c.x
+            let outY = corner == .layerMinXMinYCorner || corner == .layerMaxXMinYCorner ? point.y < c.y : point.y > c.y
+            if outX, outY, hypot(point.x - c.x, point.y - c.y) > r { return false }
+        }
+        return true
+    }
+}
+#endif

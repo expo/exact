@@ -581,11 +581,13 @@ extension NodeView {
         let portMark: ListPortMark?
     }
 
-    /// Screen-space origin of `sv`'s scrollport in its window, used to compensate `contentOffset`
-    /// only by an actual scrollport screen shift during an active drag/deceleration.
+    /// Screen-space origin of `sv`'s content in its window at its offset, used to compensate `contentOffset`
+    /// only by an actual screen shift of the content during an active drag/deceleration. A scroll view moved to its
+    /// node's padding box moves its content back by as much (`ScrollView.portInset`), so that move is none.
     static func scrollScreenOrigin(_ sv: UIScrollView) -> CGPoint? {
         guard let window = sv.window, let superview = sv.superview else { return nil }
-        return superview.convert(sv.frame.origin, to: window)
+        let port = (sv as? ScrollView)?.portInset ?? .zero
+        return superview.convert(CGPoint(x: sv.frame.minX - port.left, y: sv.frame.minY - port.top), to: window)
     }
 
     /// Places `sv` at `scrollFrame` and fits its corners/content without writing `contentOffset` yet.
@@ -663,9 +665,12 @@ extension NodeView {
         guard let owner = termsOwner, sv.window != nil, sv.isDescendant(of: owner) else {
             return view.setCrossAxis(true, left: view.crossClearance.left, right: view.crossClearance.right, batched: batched)
         }
+        // The frame the scroll view will have: the box outset by the reach, or at its padding box (`paddingBoxInset`)
+        let port = paddingBoxInset(reach: nextReach)
         let projected = (grid.flatMap { place in superview.map { (place, $0) } }).map { place, parent in
             ScrollInsetsIOS.band(of: parent, in: owner, insets: owner.ordinaryBand, rect: unreachedFrameInParent(at: place)
-                .inset(by: UIEdgeInsets(top: -nextReach.top, left: -nextReach.left, bottom: -nextReach.bottom, right: -nextReach.right)))
+                .inset(by: UIEdgeInsets(top: port.top - nextReach.top, left: port.left - nextReach.left,
+                                        bottom: port.bottom - nextReach.bottom, right: port.right - nextReach.right)))
         } ?? ScrollInsetsIOS.band(of: sv, in: owner, insets: owner.ordinaryBand)
         let containers = terms.container(band: projected)
         view.setCrossAxis(true, left: containers[3], right: containers[1], batched: batched)

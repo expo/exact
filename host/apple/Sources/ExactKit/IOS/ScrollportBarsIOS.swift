@@ -77,9 +77,7 @@ package enum ScrollportBars {
     /// scroll view or collection, which a backend may just have mounted or a restyle moved.
     package static func raise(in parent: NodeView) {
         guard let holder = parent.scrollportHolder else { return }
-        let uniform = parent.number("border_width")
-        let border = UIEdgeInsets(top: parent.number("border_width_top", uniform), left: parent.number("border_width_left", uniform),
-                                  bottom: parent.number("border_width_bottom", uniform), right: parent.number("border_width_right", uniform))
+        let border = parent.scrollBorderWidths
         let frame = parent.laidOutBox.inset(by: border)
         let borderOrigin = CGPoint(x: border.left, y: border.top)
         if holder.frame != frame { holder.frame = frame }

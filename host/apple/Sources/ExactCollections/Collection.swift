@@ -578,6 +578,8 @@ final class CollectionHost: ListHosting {
                     entries[snapshot.view] = entry
                     #if os(iOS) || os(tvOS)
                     entry.records.update(snapshot, entry: entry)
+                    // A windowed list keeps its scroll view at the border box (`NodeView.paddingBoxInset`)
+                    presenter?.views[snapshot.view]?.syncScrollCorner()
                     #else
                     updateMacWindow(entry, snapshot)
                     #endif
