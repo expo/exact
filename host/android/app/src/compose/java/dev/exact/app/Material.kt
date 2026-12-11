@@ -20,7 +20,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
@@ -123,15 +122,16 @@ private fun Theme(activity: Activity, accent: Int?, scheme: Boolean?, content: @
 internal fun pickerColorScheme(context: Context, dark: Boolean, accent: Int?): ColorScheme {
     val dynamic = if (Build.VERSION.SDK_INT < 31) null else try {
         // Material 3 1.5 reads dynamic palettes through TypedArray.getColor(index, 0) instead of
-        // Resources.getColor, so probe the platform role resource before building the scheme.
+        // Resources.getColor, so verify both the platform role resource and every resolved scheme role.
         val probe = when {
             Build.VERSION.SDK_INT >= 34 && dark -> android.R.color.system_primary_dark
             Build.VERSION.SDK_INT >= 34 -> android.R.color.system_primary_light
             else -> android.R.color.system_accent1_600
         }
-        context.resources.getColor(probe, context.theme)
-        (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
-            .takeIf { it.surface.alpha > 0f }
+        val probed = context.resources.getColor(probe, context.theme)
+        if (probed.ushr(24) == 0) null
+        else (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
+            .takeIf(ColorScheme::hasOpaqueRoles)
     } catch (_: Resources.NotFoundException) {
         null
     }
@@ -144,6 +144,57 @@ internal fun pickerColorScheme(context: Context, dark: Boolean, accent: Int?): C
         else device.copy(primary = tone(40f), onPrimary = tone(100f), primaryContainer = tone(90f), onPrimaryContainer = tone(10f), inversePrimary = tone(80f), surfaceTint = tone(40f))
     }
 }
+
+/** Whether every role of a dynamic ColorScheme resolved to an opaque colour instead of TypedArray's 0 default. */
+private fun ColorScheme.hasOpaqueRoles(): Boolean =
+    primary.alpha > 0f &&
+        onPrimary.alpha > 0f &&
+        primaryContainer.alpha > 0f &&
+        onPrimaryContainer.alpha > 0f &&
+        inversePrimary.alpha > 0f &&
+        secondary.alpha > 0f &&
+        onSecondary.alpha > 0f &&
+        secondaryContainer.alpha > 0f &&
+        onSecondaryContainer.alpha > 0f &&
+        tertiary.alpha > 0f &&
+        onTertiary.alpha > 0f &&
+        tertiaryContainer.alpha > 0f &&
+        onTertiaryContainer.alpha > 0f &&
+        background.alpha > 0f &&
+        onBackground.alpha > 0f &&
+        surface.alpha > 0f &&
+        onSurface.alpha > 0f &&
+        surfaceVariant.alpha > 0f &&
+        onSurfaceVariant.alpha > 0f &&
+        surfaceTint.alpha > 0f &&
+        inverseSurface.alpha > 0f &&
+        inverseOnSurface.alpha > 0f &&
+        error.alpha > 0f &&
+        onError.alpha > 0f &&
+        errorContainer.alpha > 0f &&
+        onErrorContainer.alpha > 0f &&
+        outline.alpha > 0f &&
+        outlineVariant.alpha > 0f &&
+        scrim.alpha > 0f &&
+        surfaceBright.alpha > 0f &&
+        surfaceDim.alpha > 0f &&
+        surfaceContainer.alpha > 0f &&
+        surfaceContainerHigh.alpha > 0f &&
+        surfaceContainerHighest.alpha > 0f &&
+        surfaceContainerLow.alpha > 0f &&
+        surfaceContainerLowest.alpha > 0f &&
+        primaryFixed.alpha > 0f &&
+        primaryFixedDim.alpha > 0f &&
+        onPrimaryFixed.alpha > 0f &&
+        onPrimaryFixedVariant.alpha > 0f &&
+        secondaryFixed.alpha > 0f &&
+        secondaryFixedDim.alpha > 0f &&
+        onSecondaryFixed.alpha > 0f &&
+        onSecondaryFixedVariant.alpha > 0f &&
+        tertiaryFixed.alpha > 0f &&
+        tertiaryFixedDim.alpha > 0f &&
+        onTertiaryFixed.alpha > 0f &&
+        onTertiaryFixedVariant.alpha > 0f
 
 @Composable
 private fun Picker(picker: ExactPicker, drawn: () -> Unit, done: (String?) -> Unit) {
@@ -161,7 +212,6 @@ private fun Picker(picker: ExactPicker, drawn: () -> Unit, done: (String?) -> Un
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateDialog(picker: ExactPicker, drawn: () -> Unit, clear: () -> Unit, done: (LocalDate?) -> Unit) {
     // Material's state refuses a month or a selection outside its years: they run from the first allowed year to
@@ -201,7 +251,6 @@ private fun DateDialog(picker: ExactPicker, drawn: () -> Unit, clear: () -> Unit
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeDialog(picker: ExactPicker, day: LocalDate?, drawn: () -> Unit, clear: () -> Unit, done: (LocalTime?) -> Unit) {
     val t = picker.time()

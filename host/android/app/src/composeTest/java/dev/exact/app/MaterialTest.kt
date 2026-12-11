@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.content.res.Resources
+import android.content.res.TypedArray
 import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -11,6 +12,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,45 +27,86 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [MaterialTest.AvailableColorStateList::class])
+@Config(
+    minSdk = 35,
+    maxSdk = 36,
+    shadows = [MaterialTest.AvailableColorStateList::class, MaterialTest.DynamicTypedArray::class],
+)
 class MaterialTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val accent = 0xFFD97706.toInt()
 
     @Test fun missingDynamicColoursUseTheBaseline() {
-        val missing = MissingColours(context)
-        for (dark in listOf(false, true)) {
-            val expected = baseline(dark)
-            assertEquals(expected.toString(), pickerColorScheme(missing, dark, null).toString())
-            val accented = pickerColorScheme(missing, dark, accent)
-            assertEquals(expected.surface, accented.surface)
-            assertEquals(expected.secondary, accented.secondary)
-            assertEquals(expected.error, accented.error)
-            assertEquals(accentRoles(dark), primaryRoles(accented))
+        for (api in listOf(31, 33, Build.VERSION.SDK_INT)) {
+            withSdk(api) {
+                val missing = MissingColours(context)
+                for (dark in listOf(false, true)) {
+                    val expected = baseline(dark)
+                    assertEquals(expected.toString(), pickerColorScheme(missing, dark, null).toString())
+                    val accented = pickerColorScheme(missing, dark, accent)
+                    assertEquals(expected.surface, accented.surface)
+                    assertEquals(expected.secondary, accented.secondary)
+                    assertEquals(expected.error, accented.error)
+                    assertEquals(accentRoles(dark), primaryRoles(accented))
+                }
+                assertTrue("dynamic colours were attempted on API $api", missing.reads > 0)
+            }
         }
-        assertTrue("dynamic colours were attempted", missing.reads > 0)
     }
 
     @Test fun availableDynamicColoursAreKept() {
-        for (dark in listOf(false, true)) {
-            val expected = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            assertEquals(expected.toString(), pickerColorScheme(context, dark, null).toString())
-            val accented = pickerColorScheme(context, dark, accent)
-            assertEquals(expected.surface, accented.surface)
-            assertEquals(expected.secondary, accented.secondary)
-            assertEquals(expected.error, accented.error)
-            assertEquals(accentRoles(dark), primaryRoles(accented))
+        for (api in listOf(31, 33, Build.VERSION.SDK_INT)) {
+            withSdk(api) {
+                for (dark in listOf(false, true)) {
+                    val expected = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                    assertEquals(expected.toString(), pickerColorScheme(context, dark, null).toString())
+                    val accented = pickerColorScheme(context, dark, accent)
+                    assertEquals(expected.surface, accented.surface)
+                    assertEquals(expected.secondary, accented.secondary)
+                    assertEquals(expected.error, accented.error)
+                    assertEquals(accentRoles(dark), primaryRoles(accented))
+                }
+            }
+        }
+    }
+
+    @Test fun zeroedOrPartialDynamicTypedArrayUsesTheBaseline() {
+        for (api in listOf(31, Build.VERSION.SDK_INT)) {
+            withSdk(api) {
+                for (dark in listOf(false, true)) {
+                    val expected = baseline(dark)
+                    val available = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+
+                    // Every TypedArray lookup returns 0 while Resources.getColor still succeeds.
+                    DynamicTypedArray.dropAll = true
+                    try {
+                        assertEquals(expected.toString(), pickerColorScheme(context, dark, null).toString())
+                    } finally {
+                        DynamicTypedArray.dropAll = false
+                    }
+
+                    // Only onSurface returns 0 while primary and surface remain opaque.
+                    DynamicTypedArray.dropArgb = available.onSurface.toArgb()
+                    try {
+                        assertEquals(expected.toString(), pickerColorScheme(context, dark, null).toString())
+                    } finally {
+                        DynamicTypedArray.dropArgb = null
+                    }
+
+                    // The probe resource resolves to a transparent placeholder without throwing.
+                    val transparent = TransparentProbe(context)
+                    assertEquals(expected.toString(), pickerColorScheme(transparent, dark, null).toString())
+                }
+            }
         }
     }
 
     // Simulate the older API surface on the same runtime as the dynamic-colour oracle. Refuse its colour reads
     // and API 31's tone method; this does not establish that the dialogs render on Android 10/11.
     @Test fun android10And11UseTheBaselineAndKeepTheAuthoredAccent() {
-        val sdk = Build.VERSION.SDK_INT
         val missing = MissingColours(context)
-        try {
-            for (oldSdk in listOf(29, 30)) {
-                ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", oldSdk)
+        for (oldSdk in listOf(29, 30)) {
+            withSdk(oldSdk) {
                 for (dark in listOf(false, true)) {
                     val expected = baseline(dark)
                     assertEquals(expected.toString(), pickerColorScheme(missing, dark, null).toString())
@@ -74,9 +117,17 @@ class MaterialTest {
                     assertEquals(accentRoles(dark), primaryRoles(accented))
                 }
             }
-            assertEquals("older releases never read dynamic colours", 0, missing.reads)
+        }
+        assertEquals("older releases never read dynamic colours", 0, missing.reads)
+    }
+
+    private inline fun withSdk(api: Int, block: () -> Unit) {
+        val prev = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", api)
+        try {
+            block()
         } finally {
-            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", prev)
         }
     }
 
@@ -97,6 +148,7 @@ class MaterialTest {
         return colors.map { Color(it) }
     }
 
+    /** Fails the Resources.getColor probe; Material 1.5's TypedArray read is exercised by [DynamicTypedArray]. */
     private class MissingColours(context: Context) : ContextWrapper(context) {
         var reads = 0
         @Suppress("DEPRECATION")
@@ -107,6 +159,37 @@ class MaterialTest {
             }
         }
         override fun getResources() = missing
+    }
+
+    /** Returns a transparent placeholder from Resources.getColor without throwing NotFoundException. */
+    private class TransparentProbe(context: Context) : ContextWrapper(context) {
+        @Suppress("DEPRECATION")
+        private val transparent = object : Resources(context.assets, context.resources.displayMetrics, context.resources.configuration) {
+            override fun getColor(id: Int, theme: Theme?): Int = 0x00FFFFFF
+        }
+        override fun getResources() = transparent
+    }
+
+    @Implements(TypedArray::class)
+    class DynamicTypedArray {
+        @RealObject private lateinit var array: TypedArray
+
+        @Implementation fun getColor(index: Int, defValue: Int): Int {
+            if (dropAll) return defValue
+            val value: Int = Shadow.directlyOn(
+                array,
+                TypedArray::class.java,
+                "getColor",
+                ClassParameter.from(Int::class.javaPrimitiveType, index),
+                ClassParameter.from(Int::class.javaPrimitiveType, defValue),
+            )
+            return if (dropArgb != null && value == dropArgb) defValue else value
+        }
+
+        companion object {
+            var dropAll = false
+            var dropArgb: Int? = null
+        }
     }
 
     @Implements(ColorStateList::class)
