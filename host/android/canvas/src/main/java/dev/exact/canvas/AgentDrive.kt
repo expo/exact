@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
@@ -374,9 +375,7 @@ internal fun dispatchHostedBack(
             if (activity == null || activity.isFinishing || activity.isDestroyed) {
                 return@runOnMain HostedBackResult(HostedBackKind.PassThrough)
             }
-            val owners = activity.moduleOwners
-                ?: return@runOnMain HostedBackResult(HostedBackKind.PassThrough)
-            val outcome = dispatchTopHostedWindowBack(activity, owners)
+            val outcome = dispatchTopHostedWindowBack(activity, activity.moduleOwners)
             if (outcome.kind == HostedBackKind.Handled) activity.view.refresh()
             outcome
         }
@@ -401,13 +400,18 @@ internal fun dispatchHostedBack(
  * Route agent Back to the topmost focusable window owned by [activity]:
  * - An Exact surface window shares [owners.onBackPressedDispatcher] (`Surfaces.kt`), so probing
  *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
- * - A Compose `Dialog` handles Back on its own `OnBackPressedDispatcher`.
- * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly; if it refuses
- *   to consume Back, report [HostedBackKind.Failed] instead of falling through behind the modal.
+ * - A Compose `Dialog` or AndroidX `ComponentDialog` handles Back on its own
+ *   `OnBackPressedDispatcher` (including `ComponentDialog`'s `super.onBackPressed()` fallback).
+ * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly. On API 33+ with
+ *   predictive back enabled (`enableOnBackInvokedCallback`), framework `Dialog` ignores
+ *   `KEYCODE_BACK` in `onKeyUp` and expects `ViewRootImpl`'s `OnBackInvokedDispatcher` (which
+ *   exposes no public programmatic trigger on a foreign window), so a window that stays open
+ *   reports [HostedBackKind.Failed] rather than falsely claiming [HostedBackKind.Handled].
  */
-private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners): HostedBackResult {
+private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
     val token = activity.window.attributes.token
+    // WindowInspector returns windows in addition order (approximate z-order without private API).
     val windows = WindowInspector.getGlobalWindowViews()
     val ownedTokens = if (token != null) {
         windows.filter { (it.layoutParams as? WindowManager.LayoutParams)?.token == token }
@@ -427,27 +431,33 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
         val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner()
         if (dialogOwner != null && dialogOwner !== owners) {
-            if (!dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()) {
-                return HostedBackResult(
+            val hadCallbacks = dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()
+            // Dispatch unconditionally so `ComponentDialog`'s `super.onBackPressed()` fallback runs
+            // even when no explicit `OnBackPressedCallback` is registered.
+            dialogOwner.onBackPressedDispatcher.onBackPressed()
+            val closed = !top.isAttachedToWindow || !top.isShown
+            return if (hadCallbacks || closed) {
+                HostedBackResult(HostedBackKind.Handled)
+            } else {
+                HostedBackResult(
                     HostedBackKind.Failed,
-                    "back: blocked by a modal window above the page",
+                    "blocked by a modal window above the page",
                 )
             }
-            dialogOwner.onBackPressedDispatcher.onBackPressed()
-            return HostedBackResult(HostedBackKind.Handled)
         }
-        val down = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
         val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
-        return if (down || up) {
+        val closed = !top.isAttachedToWindow || !top.isShown
+        return if (closed || (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && up)) {
             HostedBackResult(HostedBackKind.Handled)
         } else {
             HostedBackResult(
                 HostedBackKind.Failed,
-                "back: blocked by a modal window above the page",
+                "blocked by a modal window above the page",
             )
         }
     }
-    return if (owners.dispatchHostedBackForAgent()) {
+    return if (owners != null && owners.dispatchHostedBackForAgent()) {
         HostedBackResult(HostedBackKind.Handled)
     } else {
         HostedBackResult(HostedBackKind.PassThrough)

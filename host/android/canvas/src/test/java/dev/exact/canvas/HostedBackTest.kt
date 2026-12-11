@@ -170,6 +170,73 @@ class HostedBackTest {
             assertEquals("background BackHandler must not run behind native modal", 0, bgHits)
             blocked.dismiss()
             mainLooper.idle()
+
+            // A cancelable AndroidX ComponentDialog without custom callbacks still dismisses via
+            // its OnBackPressedDispatcher fallback (`setContentView` installs ViewTree owner).
+            val componentDialog = androidx.activity.ComponentDialog(activity)
+            componentDialog.setContentView(android.view.View(activity))
+            componentDialog.setCancelable(true)
+            componentDialog.show()
+            mainLooper.idle()
+            val compRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), compRes)
+            assertFalse("cancelable ComponentDialog must dismiss via fallback", componentDialog.isShowing)
+            assertEquals("background BackHandler must not run behind ComponentDialog", 0, bgHits)
+        } finally {
+            controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Exact.live = false
+            Exact.reader = null
+            Exact.owner = null
+        }
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun api35PredictiveBackRefusesUnclosedFrameworkAlertDialogAndHandlesNoModuleOwners() {
+        Exact.owner = null; Exact.reader = null; Exact.live = true; Exact.unshown = false
+        HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 1, 1)
+        AuthTest.Environment.values.clear()
+        val controller = Robolectric.buildActivity(
+            ComposeModuleTest.Reader::class.java,
+            Intent().putExtra("owner", "0").putExtra("asyncboot", "0").putExtra("splashfade", "1").putExtra("warmlaunch", "0"),
+        )
+        try {
+            controller.create().start().resume().visible()
+            val activity = controller.get()
+            val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+            // Enable API 33+ predictive back on the test app info, matching app/AndroidManifest.xml.
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                activity.applicationInfo,
+                "setEnableOnBackInvokedCallback",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            )
+            // Even with activity.moduleOwners == null, a top ComponentDialog dismisses on agent Back.
+            val comp = androidx.activity.ComponentDialog(activity)
+            comp.setContentView(android.view.View(activity))
+            comp.setCancelable(true)
+            comp.show()
+            mainLooper.idle()
+            val compRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), compRes)
+            assertFalse("ComponentDialog dismisses even when moduleOwners is null", comp.isShowing)
+
+            // Under predictive back on API 35, a framework AlertDialog ignores KEYCODE_BACK in
+            // onKeyUp; agent Back must refuse explicitly instead of reporting Handled while open.
+            val alert = android.app.AlertDialog.Builder(activity)
+                .setMessage("Framework dialog")
+                .setCancelable(true)
+                .create()
+            alert.show()
+            mainLooper.idle()
+            val alertRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackKind.Failed, alertRes.kind)
+            org.junit.Assert.assertTrue("dialog stays open when predictive back blocks KEYCODE_BACK", alert.isShowing)
+            alert.dismiss()
+            mainLooper.idle()
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
