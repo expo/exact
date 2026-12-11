@@ -217,7 +217,8 @@ pub struct Tab {
     pub enabled: bool,
     /// Its badge (LLP 1075.003 §9.9, `PressFace.badge`).
     pub badge: Option<String>,
-    /// A dot badge (`PressFace.item_badge`); text badges take `badge`.
+    /// Badge metadata (`PressFace.item_badge`); text badges paint via `badge`
+    /// while preserving `item_badge.label` for accessibility.
     pub item_badge: Option<ItemBadge>,
 }
 

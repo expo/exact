@@ -663,13 +663,30 @@ impl<D: DataSource> Presenter<D> {
         }
         let button = |this: &Self, b: &mut Build, item: &bars::Button| {
             if let Some(t) = target(bars::What::Item(item.node)) {
+                let authored = this
+                    .host
+                    .kernel()
+                    .node(item.node)
+                    .and_then(|n| this.access_label(&n));
+                let badge = item
+                    .item_badge
+                    .as_ref()
+                    .and_then(|ib| ib.label.as_deref())
+                    .filter(|s| !s.is_empty());
                 let name = (this.host.kernel().node(item.node))
                     .map(|n| this.access_name(&n))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| item.title.clone());
                 let place = (t.rect, frame);
                 let flags = enabled(item.enabled);
-                this.access_bar_node(b, item.node, 0, role::BUTTON, flags, name, place);
+                let id = this.access_bar_node(b, item.node, 0, role::BUTTON, flags, name, place);
+                if authored.is_some() {
+                    if let Some(status) = badge {
+                        if let Some(emitted) = b.out.iter_mut().rev().find(|n| n.id == id) {
+                            emitted.value = status.to_owned();
+                        }
+                    }
+                }
             }
         };
         for item in &plan.leading {
@@ -827,10 +844,11 @@ impl<D: DataSource> Presenter<D> {
             if tab.selected {
                 flags |= flag::SELECTED;
             }
-            self.access_bar_node(b, tab.node, list, role::TAB, flags, name, (t.rect, frame));
+            let id =
+                self.access_bar_node(b, tab.node, list, role::TAB, flags, name, (t.rect, frame));
             if let Some(status) = state {
-                if let Some(last) = b.out.last_mut() {
-                    last.value = status.to_owned();
+                if let Some(emitted) = b.out.iter_mut().rev().find(|n| n.id == id) {
+                    emitted.value = status.to_owned();
                 }
             }
         }

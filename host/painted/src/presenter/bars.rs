@@ -659,12 +659,9 @@ impl<D: DataSource> Presenter<D> {
                     let row = shape::row(kernel, &node, false);
                     let face = kernel.press_face(*id);
                     let badge = face.as_ref().and_then(|f| f.badge.clone());
-                    let item_badge = if badge.is_none() {
-                        face.and_then(|f| f.item_badge)
-                            .and_then(|b| self.read_item_badge(b))
-                    } else {
-                        None
-                    };
+                    let item_badge = face
+                        .and_then(|f| f.item_badge)
+                        .and_then(|b| self.read_item_badge(b));
                     Some(Tab {
                         node: *id,
                         label: row.title,

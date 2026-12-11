@@ -522,9 +522,15 @@ component App
     assert_eq!(archive_dot.fill, [0x22, 0xc5, 0x5e, 0xff]);
     let inbox_node = bottom.tabs[1].node;
     let alerts_node = bottom.tabs[2].node;
-    // Text badge takes Tab.badge precedence over Tab.item_badge.
+    // Text badge paints via Tab.badge while keeping Tab.item_badge metadata for accessibility.
     assert_eq!(bottom.tabs[4].badge.as_deref(), Some("3"));
-    assert!(bottom.tabs[4].item_badge.is_none());
+    assert_eq!(
+        bottom.tabs[4]
+            .item_badge
+            .as_ref()
+            .and_then(|ib| ib.text.as_deref()),
+        Some("3")
+    );
 
     let layout = &p.bars.bottom.as_ref().expect("bottom layout").layout;
     for expected in [
@@ -590,9 +596,28 @@ component App
         .expect("inbox tab accessibility node");
     assert_eq!(inbox_ax.name, "Inbox, Unread");
 
+    let top_badge_src = APP.replace(
+        r#"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title""#,
+        r##"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title"
+                    button press=share aria-label="Notifications"
+                      image "symbol:bell"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
+    );
+    let (mut p_top, _) = barred(&top_badge_src);
+    p_top.sync_bars();
+    let bell_btn_id = p_top.bar_plans().0.unwrap().trailing[0].node;
+    let (top_nodes, _, _) = p_top.access_tree();
+    let bell_ax = top_nodes
+        .iter()
+        .find(|n| n.role == crate::presenter::access::role::BUTTON && n.view == bell_btn_id)
+        .expect("explicitly named top-bar button accessibility node");
+    assert_eq!(bell_ax.name, "Notifications");
+    assert_eq!(bell_ax.value, "Unread");
+
     let named_tab_src = r##"routes nav
   tab home "/"
   tab inbox "/inbox"
+  tab mail "/mail"
 
 component App
   view
@@ -601,6 +626,8 @@ component App
         text "Home"
       column role="tabpanel" id="panel-inbox"
         text "Inbox"
+      column role="tabpanel" id="panel-mail"
+        text "Mail"
       row role="tablist"
         button role="tab" aria-controls="panel-home" aria-selected=true
           image "symbol:home"
@@ -608,10 +635,15 @@ component App
         button role="tab" aria-controls="panel-inbox" aria-selected=false aria-label="Inbox"
           image "symbol:person"
           view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+        button role="tab" aria-controls="panel-mail" aria-selected=false aria-label="Mail"
+          image "symbol:mail"
+          box background-color="#e11d48" border-radius=8 aria-label="3 unread"
+            text "3"
 "##;
     let (mut p_named, _) = barred(named_tab_src);
     p_named.sync_bars();
     let named_tab_id = p_named.bar_plans().1.unwrap().tabs[1].node;
+    let mail_tab_id = p_named.bar_plans().1.unwrap().tabs[2].node;
     let (named_nodes, _, _) = p_named.access_tree();
     let named_ax = named_nodes
         .iter()
@@ -619,6 +651,12 @@ component App
         .expect("explicitly named tab accessibility node");
     assert_eq!(named_ax.name, "Inbox");
     assert_eq!(named_ax.value, "Unread");
+    let mail_ax = named_nodes
+        .iter()
+        .find(|n| n.role == crate::presenter::access::role::TAB && n.view == mail_tab_id)
+        .expect("explicitly named text-badged tab accessibility node");
+    assert_eq!(mail_ax.name, "Mail");
+    assert_eq!(mail_ax.value, "3 unread");
 
     // RTL mirrors the 6 dp dot across the tab's horizontal center.
     let rtl_source = r##"routes nav
