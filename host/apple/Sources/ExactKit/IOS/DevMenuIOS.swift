@@ -186,14 +186,26 @@ public enum DevMenu {
         press.cancelsTouchesInView = true
         menu.require(toFail: press)
         reload.require(toFail: press)
-        for recognizer in [reload, menu, press] {
+        let recognizers: [UIGestureRecognizer] = [reload, menu, press]
+        for recognizer in recognizers {
             recognizer.delegate = target
             recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             recognizer.allowedPressTypes = []
+            window.addGestureRecognizer(recognizer)
         }
-        window.addGestureRecognizer(reload)
-        window.addGestureRecognizer(menu)
-        window.addGestureRecognizer(press)
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            // On a captured scene, these window-wide gestures can stall UIKit pans (#4218).
+            MainActor.assumeIsolated {
+                let update = { (window: UIWindow, _: UITraitCollection) in
+                    let enabled = window.traitCollection.sceneCaptureState != .active
+                    for recognizer in recognizers { recognizer.isEnabled = enabled }
+                }
+                window.registerForTraitChanges([UITraitSceneCaptureState.self], handler: update)
+                update(window, window.traitCollection)
+            }
+        }
+        #endif
     }
 
     /// One presentation waiting for a transition to finish: replaced by a

@@ -117,6 +117,30 @@ final class DevMenuIOSTests: XCTestCase {
         XCTAssertTrue(ours.allSatisfy { !$0.delaysTouchesBegan })
     }
 
+    @available(iOS 17.0, *)
+    @MainActor
+    func testSceneCaptureSuspendsOnlyDevMenuGestures() throws {
+        let session = try install()
+        defer { session.destroy() }
+        let ours = (window.gestureRecognizers ?? []).filter { $0.delegate === DevMenu.target }
+        let appPan = UIPanGestureRecognizer()
+        window.addGestureRecognizer(appPan)
+        window.traitOverrides.sceneCaptureState = .inactive
+        window.updateTraitsIfNeeded()
+        XCTAssertEqual(ours.count, 3)
+        XCTAssertTrue(ours.allSatisfy(\.isEnabled))
+
+        window.traitOverrides.sceneCaptureState = .active
+        window.updateTraitsIfNeeded()
+        XCTAssertTrue(ours.allSatisfy { !$0.isEnabled })
+        XCTAssertTrue(appPan.isEnabled)
+
+        window.traitOverrides.sceneCaptureState = .inactive
+        window.updateTraitsIfNeeded()
+        XCTAssertTrue(ours.allSatisfy(\.isEnabled))
+        XCTAssertTrue(appPan.isEnabled)
+    }
+
     func testEachTriggerJournalsAndAHoldTogglesOnce() throws {
         let session = try install()
         defer { session.destroy() }
