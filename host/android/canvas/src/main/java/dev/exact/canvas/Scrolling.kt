@@ -879,6 +879,11 @@ internal class Scrolling(private val view: ExactView) {
         r.hide { if (s.pull === r) s.clearPull() }
     }
 
+    /** Push palette or night-mode changes to active overlay refresh indicators, which do not receive view configuration dispatch. */
+    fun refreshThemes(roles: IntArray, night: Boolean) {
+        for (s in scrollers.values) s.pull?.applyPalette(roles, night)
+    }
+
     /**
      * Move the drag's scrollers by [d] px along its axis: the innermost as far as it goes, the rest to the next one
      * out (the hand-off). Each one's rows move now, where it has a node, and exact2 is told. What none could take.

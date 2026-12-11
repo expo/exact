@@ -61,7 +61,6 @@ internal class Refresh(context: Context) : FrameLayout(context) {
 
     /** The finger has pulled [distance] px past the scroller's start. */
     fun pull(distance: Float) {
-        if (fraction == 0f) disc.refreshTheme()
         settle?.cancel(); settle = null
         val adjusted = max(0f, distance) * DRAG
         val offset = if (adjusted <= threshold) adjusted else {
@@ -75,11 +74,13 @@ internal class Refresh(context: Context) : FrameLayout(context) {
 
     /** The scroller's `refresh` was sent: the disc settles at the threshold and its arc turns. */
     fun refreshing() {
-        if (fraction == 0f) disc.refreshTheme()
         spinning = true
         to(1f) {}
         disc.spin()
     }
+
+    /** Re-apply Material's surface and ink roles when the activity's palette or night mode changes. */
+    fun applyPalette(roles: IntArray, night: Boolean) = disc.applyPalette(roles, night)
 
     /** The pull let go short of the threshold, or the refresh is over: the disc goes back up, and then [done]. */
     fun hide(done: () -> Unit) {
@@ -143,23 +144,17 @@ internal class Refresh(context: Context) : FrameLayout(context) {
         private var turned = 0L
 
         init {
-            refreshTheme()
+            val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            applyPalette(Palette.read(context), night)
         }
 
-        fun refreshTheme(config: Configuration = resources.configuration) {
-            val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            val roles = Palette.read(context)
+        fun applyPalette(roles: IntArray, night: Boolean) {
             val base = if (night) Palette.ROLES else 0
             val ink = roles[base + ON_SURFACE_VARIANT]
             ground.color = roles[base + SURFACE_CONTAINER_HIGH]
             stroke.color = ink
             fill.color = ink
             invalidate()
-        }
-
-        override fun onConfigurationChanged(newConfig: Configuration) {
-            super.onConfigurationChanged(newConfig)
-            refreshTheme(newConfig)
         }
 
         fun spin() {
@@ -225,20 +220,20 @@ internal class Refresh(context: Context) : FrameLayout(context) {
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Material's: the disc moves at half the finger's way. */
-        const val DRAG = 0.5f
-        const val STROKE = 2.5f
-        const val ARC = 5.5f
-        const val ARROW_W = 10f
-        const val ARROW_H = 5f
-        const val SETTLE_MS = 300L
+        private const val DRAG = 0.5f
+        private const val STROKE = 2.5f
+        private const val ARC = 5.5f
+        private const val ARROW_W = 10f
+        private const val ARROW_H = 5f
+        private const val SETTLE_MS = 300L
         /** The spring's natural frequency, rad/s: the square root of its stiffness. */
-        const val OMEGA = 38.73f
-        const val CYCLE_MS = 1332L
-        const val HEAD = 290f
-        const val TURN = 286f
-        val EASE = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        private const val OMEGA = 38.73f
+        private const val CYCLE_MS = 1332L
+        private const val HEAD = 290f
+        private const val TURN = 286f
+        private val EASE = PathInterpolator(0.4f, 0f, 0.2f, 1f)
         /** Their places in [Palette.read]'s scheme. */
         const val ON_SURFACE_VARIANT = 5
         const val SURFACE_CONTAINER_HIGH = 8

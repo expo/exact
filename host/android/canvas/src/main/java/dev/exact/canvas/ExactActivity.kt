@@ -540,7 +540,7 @@ open class ExactActivity : Activity() {
         PointerWatch.start(this)
         val device = Device.read(this)
         val finePointer = Device.reportsFinePointer(this, device.tv)
-        val colors = Palette.read(this).also { toldColors = it }
+        val colors = Palette.read(this).also { toldColors = it; toldNight = device.night }
         // The window as it is now, with the system's raw insets (D3.3): told before the host boots too, so the page is
         // laid out where it will be shown. The view's own size is never told: the presenter places the page.
         val placement = foldWindow()
@@ -876,8 +876,9 @@ open class ExactActivity : Activity() {
     private var stopDurationScaleUpdates: (() -> Unit)? = null
     private val screenReaderChanged = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { configure() }
 
-    /** The device's colours as the host was last told them ([Palette]). */
+    /** The device's colours and night mode as the host was last told them ([Palette]). */
     private var toldColors: IntArray? = null
+    private var toldNight: Boolean? = null
 
     /** Read the device's settings and its colours and tell the host each, whole, when any of it is not what it was
      * last told (LLP 1115.001 D3.1, D4). */
@@ -891,9 +892,14 @@ open class ExactActivity : Activity() {
             else { now.tell(pointer); if (stopped) Exact.mainThreadTurned() else view.refresh() }
         }
         val colors = Palette.read(this)
-        if (!colors.contentEquals(toldColors)) {
+        val colorsChanged = !colors.contentEquals(toldColors)
+        if (colorsChanged) {
             toldColors = colors
             if (owner != null) owner.colors(colors) else { Native.colors(colors); view.refresh() }
+        }
+        if (colorsChanged || toldNight != now.night) {
+            toldNight = now.night
+            view.scrolling.refreshThemes(colors, now.night)
         }
     }
 
