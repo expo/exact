@@ -800,14 +800,16 @@ impl Layout {
                     let text = (label_x(p, at + w / 2.0, 0.5), middle(p.height));
                     items.push(Item::Text(p.clone(), text, ink, b.node, None));
                     if let Some(ib) = &b.item_badge {
-                        Self::item_badge(
-                            engine,
-                            ib,
-                            text_rect(p, text),
-                            b.node,
-                            inputs,
-                            &mut items,
-                        );
+                        let anchor = text_rect(p, text);
+                        if ib.text.is_none() {
+                            let dot = 6.0;
+                            let right = (anchor.0 + anchor.2 + 2.0 + dot).min(at + w);
+                            let dot_anchor =
+                                (anchor.0, anchor.1, (right - anchor.0).max(dot), anchor.3);
+                            Self::item_badge(engine, ib, dot_anchor, b.node, inputs, &mut items);
+                        } else {
+                            Self::item_badge(engine, ib, anchor, b.node, inputs, &mut items);
+                        }
                     }
                     (
                         Shape::new((at, middle(tall), w, tall), [tall / 2.0; 4]),
@@ -1061,8 +1063,26 @@ impl Layout {
                 };
                 (ink, ink)
             };
-            let label = (!tab.label.is_empty())
-                .then(|| line(engine, &tab.label, LABEL_MEDIUM, scale, cell, tab.direction));
+            let label_dot = tab.symbol.is_none()
+                && tab.badge.is_none()
+                && tab.item_badge.as_ref().is_some_and(|ib| ib.text.is_none());
+            // Reserve 2 dp gap + 6 dp dot width before ellipsizing label-only badged tabs so
+            // long labels never collide with the dot in LTR or RTL.
+            let label_max = if label_dot {
+                (cell - 8.0).max(1.0)
+            } else {
+                cell
+            };
+            let label = (!tab.label.is_empty()).then(|| {
+                line(
+                    engine,
+                    &tab.label,
+                    LABEL_MEDIUM,
+                    scale,
+                    label_max,
+                    tab.direction,
+                )
+            });
             let pill = (
                 middle - nav.indicator.0 / 2.0,
                 padding - nav.indicator_padding,
@@ -1095,12 +1115,13 @@ impl Layout {
                 }
                 // A destination with no symbol is its label, in the middle.
                 (None, Some(p)) => {
-                    let at = (label_x(p, middle, 0.5), (h - p.height) / 2.0);
+                    let shift = if label_dot { 4.0 } else { 0.0 };
+                    let at = (label_x(p, middle - shift, 0.5), (h - p.height) / 2.0);
                     let bounds = text_rect(p, at);
                     let around = (
                         bounds.0 - 12.0,
                         at.1 - 8.0,
-                        bounds.2 + 24.0,
+                        bounds.2 + if label_dot { 32.0 } else { 24.0 },
                         p.height + 16.0,
                     );
                     layer = Shape::new(around, [around.3 / 2.0; 4]);
@@ -1109,7 +1130,7 @@ impl Layout {
                     }
                     items.push(Item::Text(p.clone(), at, text, tab.node, None));
                     // A destination of a label alone: place a dot beside the trailing edge of
-                    // the text (clamped to the cell) so it does not cover the last glyphs.
+                    // the text (with 8 dp already reserved in `label_max`) so it never covers glyphs.
                     if let Some(badge) = &tab.badge {
                         let anchor = text_rect(p, at);
                         Self::badge(engine, badge, anchor, tab.node, inputs, &mut items);

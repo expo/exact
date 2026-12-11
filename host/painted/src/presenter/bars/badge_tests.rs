@@ -581,13 +581,44 @@ component App
         "dot badge paints on top of icon"
     );
 
-    // Accessibility tree surfaces the dot badge's aria-label on the tab.
+    // Accessibility tree surfaces the dot badge's aria-label on unnamed tabs,
+    // and preserves authored tab aria-label while exposing the badge as state (`value`).
     let (nodes, _, _) = p.access_tree();
     let inbox_ax = nodes
         .iter()
         .find(|n| n.role == crate::presenter::access::role::TAB && n.view == inbox_node)
         .expect("inbox tab accessibility node");
     assert_eq!(inbox_ax.name, "Inbox, Unread");
+
+    let named_tab_src = r##"routes nav
+  tab home "/"
+  tab inbox "/inbox"
+
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      column role="tabpanel" id="panel-home"
+        text "Home"
+      column role="tabpanel" id="panel-inbox"
+        text "Inbox"
+      row role="tablist"
+        button role="tab" aria-controls="panel-home" aria-selected=true
+          image "symbol:home"
+          text "Home"
+        button role="tab" aria-controls="panel-inbox" aria-selected=false aria-label="Inbox"
+          image "symbol:person"
+          view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+"##;
+    let (mut p_named, _) = barred(named_tab_src);
+    p_named.sync_bars();
+    let named_tab_id = p_named.bar_plans().1.unwrap().tabs[1].node;
+    let (named_nodes, _, _) = p_named.access_tree();
+    let named_ax = named_nodes
+        .iter()
+        .find(|n| n.role == crate::presenter::access::role::TAB && n.view == named_tab_id)
+        .expect("explicitly named tab accessibility node");
+    assert_eq!(named_ax.name, "Inbox");
+    assert_eq!(named_ax.value, "Unread");
 
     // RTL mirrors the 6 dp dot across the tab's horizontal center.
     let rtl_source = r##"routes nav
