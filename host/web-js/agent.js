@@ -112,7 +112,7 @@ const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole']
   ['data-datatransfertype', 'dataTransferType'], ['data-datatransferdata', 'dataTransferData'],
   ['data-dropaccept', 'dropAccept'], ['data-dropreject', 'dropReject'], ['data-springload', 'springload'],
   ['navigationKey', 'navigationKey'], ['navigationBack', 'navigationBack'], ['data-navigationbar', 'navigationBar'],
-  ['toolbarPlacement', 'toolbarPlacement'],
+  ['data-toolbarplacement', 'toolbarPlacement'],
   ['navigationPresentation', 'navigationPresentation'], ['type', 'type'], ['popover', 'popover'],
   ['popovertarget', 'popovertarget'], ['popovertargetaction', 'popovertargetaction'], ['commandfor', 'commandfor'], ['command', 'command'],
 ];

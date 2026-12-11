@@ -1096,7 +1096,7 @@ engineTest.chromium('the agent tree reports bottom toolbar placement and compute
     rt.mount(root => {
       const wrapper = rt.h(root, 'div', 0, {}, 0);
       wrapper.style.visibility = 'hidden';
-      const row = { role: 'toolbar', toolbarPlacement: 'bottom' };
+      const row = { role: 'toolbar', 'data-toolbarplacement': 'bottom' };
       rt.h(wrapper, 'div', 0, { ...row, 'data-testid': 'hidden' }, 0);
       const shown = rt.h(wrapper, 'div', 0, { ...row, 'data-testid': 'shown' }, 0);
       shown.style.visibility = 'visible';

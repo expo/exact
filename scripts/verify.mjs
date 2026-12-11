@@ -1271,7 +1271,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
         }
         if (running) {
           const { runTests } = await import('./agent-test.mjs');
-          const atEnd = testEnd(host, shots, persistedStates(app.dir), false);
+          const atEnd = testEnd(host, shots, persistedStates(app.dir), false, { manifest: app.manifest });
           const replay = await runTests({ host, app: app.selector, file: resolve(app.dir, chosen.file), testIndex: chosen.index, running,
             atEnd, ...hostOpen(host, app, touch), replayLaunch: launchOf(chosen.end.launch), replayShots: resolve(shots, 'replay') });
           replayStore = replay.results.find(r => r.store)?.store ?? null;
