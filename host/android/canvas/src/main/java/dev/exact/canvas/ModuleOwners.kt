@@ -179,7 +179,8 @@ internal class ModuleOwners(
             frames[it].className == ModuleOwners::class.java.name &&
                 frames[it].methodName == "dispatchHostedBackForAgent"
         } ?: return false
-        // Checking class identity rather than literal method names survives R8 method renaming and inlining.
+        // `canvas/proguard-rules.pro` keeps `dev.exact.canvas.**`, `OnBackPressedDispatcher`,
+        // and `androidx.navigationevent.**` so R8 never obfuscates or inlines frames in this check.
         val dispatcher = OnBackPressedDispatcher::class.java.name
         return (start + 1 until end).all { index ->
             val name = frames[index].className

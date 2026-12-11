@@ -356,7 +356,7 @@ class ComposeModuleTest {
         activity.finish()
         assertEquals(
             HostedBackResult(HostedBackKind.PassThrough),
-            dispatchHostedBack({ it() }, { true }, carried = true),
+            dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true),
         )
         assertFalse(calledWhileFinishing)
         guard.remove()

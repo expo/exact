@@ -57,7 +57,7 @@ class HostedBackTest {
             }
 
             val mainHandler = Handler(Looper.getMainLooper())
-            val runOnMain: (() -> Boolean) -> Boolean = { work ->
+            val runOnMain: (() -> HostedBackResult) -> HostedBackResult = { work ->
                 val task = FutureTask(work)
                 mainHandler.post(task)
                 task.get()
@@ -136,6 +136,40 @@ class HostedBackTest {
             assertEquals(HostedBackResult(HostedBackKind.Handled), res)
             assertEquals("dialog BackHandler must run once", 1, dialogHits)
             assertEquals("background activity BackHandler must not run behind dialog", 0, bgHits)
+
+            // Dismiss the Compose dialog and verify native AlertDialogs receive KEYCODE_BACK
+            // directly (dismissing when cancelable, absorbing when non-cancelable) without
+            // falling through to the background handler or underlying Exact route.
+            showDialog.value = false
+            repeat(3) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val cancelable = android.app.AlertDialog.Builder(activity)
+                .setMessage("Close me")
+                .setCancelable(true)
+                .create()
+            cancelable.show()
+            mainLooper.idle()
+            val cancelRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), cancelRes)
+            assertFalse("cancelable AlertDialog must dismiss on agent Back", cancelable.isShowing)
+            assertEquals("background BackHandler must not run behind cancelable dialog", 0, bgHits)
+
+            val blocked = android.app.AlertDialog.Builder(activity)
+                .setMessage("Locked")
+                .setCancelable(false)
+                .create()
+            blocked.show()
+            mainLooper.idle()
+            val blockedRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), blockedRes)
+            org.junit.Assert.assertTrue("non-cancelable AlertDialog stays showing", blocked.isShowing)
+            assertEquals("background BackHandler must not run behind native modal", 0, bgHits)
+            blocked.dismiss()
+            mainLooper.idle()
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()

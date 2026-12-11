@@ -76,5 +76,13 @@ class AgentDriveTest {
             CarrierRoute.FingerTap,
             carrierRoute("""{"op":"tap","back":true}""", hasFinger = true).first,
         )
+        assertEquals(
+            CarrierRoute.Agent,
+            carrierRoute("""{"op":"tap","back":false,"phase":"up"}""", hasFinger = true).first,
+        )
+        assertEquals(
+            CarrierRoute.Agent,
+            carrierRoute("""{"op":"tap","back":true,"op":"clean_store"}""", hasFinger = false).first,
+        )
     }
 }

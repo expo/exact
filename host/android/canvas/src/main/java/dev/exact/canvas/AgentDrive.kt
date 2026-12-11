@@ -7,6 +7,7 @@ import android.net.LocalSocket
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -286,19 +287,21 @@ private val AGENT_AX = Regex("""^\s*\{(?=.*"op"\s*:\s*"tree")(?=.*"ax"\s*:\s*tru
 
 internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, JSONObject?> {
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
-    val request = runCatching { JSONObject(line) }.getOrNull()
     val firstOp = afterJsonMember(line, "op")?.let { decodeJsonString(it, 0) }
+    val request = runCatching { JSONObject(line) }.getOrNull()
     val route = when {
+        firstOp == "tap" && afterJsonMember(line, "back") != null -> when {
+            !isStrictHostedBack(line) -> CarrierRoute.Agent
+            hasFinger -> CarrierRoute.FingerTap
+            else -> CarrierRoute.HostedBack
+        }
         request?.optString("op") == "clean_store" -> CarrierRoute.CleanStore
         request?.optString("op") == "moduleMotion" -> CarrierRoute.ModuleMotion
         request?.optString("op") == "tap" && hasFinger -> CarrierRoute.FingerTap
-        firstOp == "tap" && afterJsonMember(line, "back") != null ->
-            if (isStrictHostedBack(line)) CarrierRoute.HostedBack else CarrierRoute.Agent
         AGENT_AX.containsMatchIn(line) -> CarrierRoute.Ax
         request?.optString("op") == "keyboard" && request.has("await") -> CarrierRoute.KeyboardAwait
         request?.has("scrollDrag") == true && request.has("probe") -> CarrierRoute.ScrollDragProbe
         request?.optString("op") == "feel" -> CarrierRoute.Feel
-        isStrictHostedBack(line) -> CarrierRoute.HostedBack
         else -> CarrierRoute.Agent
     }
     return route to request
@@ -358,20 +361,24 @@ internal enum class HostedBackKind { Handled, PassThrough, Failed }
 internal data class HostedBackResult(val kind: HostedBackKind, val error: String? = null)
 
 internal fun dispatchHostedBack(
-    runOnMain: (() -> Boolean) -> Boolean,
+    runOnMain: (() -> HostedBackResult) -> HostedBackResult,
     awaitFrame: () -> Boolean,
     carried: Boolean = agentCarried(),
+    // When `owner=0` (`Exact.owner == null`), pass through so `Exact.agent` returns its own refusal.
     hasOwner: Boolean = Exact.owner != null,
 ): HostedBackResult {
     if (!carried || !hasOwner) return HostedBackResult(HostedBackKind.PassThrough)
     val result = runCatching {
         runOnMain {
             val activity = Exact.reader?.get()
-            if (activity == null || activity.isFinishing || activity.isDestroyed) return@runOnMain false
-            val owners = activity.moduleOwners ?: return@runOnMain false
-            val ran = dispatchTopHostedWindowBack(activity, owners)
-            if (ran) activity.view.refresh()
-            ran
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                return@runOnMain HostedBackResult(HostedBackKind.PassThrough)
+            }
+            val owners = activity.moduleOwners
+                ?: return@runOnMain HostedBackResult(HostedBackKind.PassThrough)
+            val outcome = dispatchTopHostedWindowBack(activity, owners)
+            if (outcome.kind == HostedBackKind.Handled) activity.view.refresh()
+            outcome
         }
     }
     val err = result.exceptionOrNull()
@@ -379,7 +386,8 @@ internal fun dispatchHostedBack(
         val cause = (err as? java.util.concurrent.ExecutionException)?.cause ?: err
         return HostedBackResult(HostedBackKind.Failed, cause.message ?: cause.javaClass.simpleName)
     }
-    if (!result.getOrDefault(false)) return HostedBackResult(HostedBackKind.PassThrough)
+    val outcome = result.getOrThrow()
+    if (outcome.kind != HostedBackKind.Handled) return outcome
     if (!awaitFrame()) {
         return HostedBackResult(
             HostedBackKind.Failed,
@@ -390,11 +398,14 @@ internal fun dispatchHostedBack(
 }
 
 /**
- * Route agent Back to the topmost focusable window owned by [activity] so an open Compose
- * dialog handles Back on its own dispatcher rather than activating a handler behind it.
- * Exact surface windows and non-Compose modal windows fall through without reaching behind.
+ * Route agent Back to the topmost focusable window owned by [activity]:
+ * - An Exact surface window shares [owners.onBackPressedDispatcher] (`Surfaces.kt`), so probing
+ *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
+ * - A Compose `Dialog` handles Back on its own `OnBackPressedDispatcher`.
+ * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly; if it refuses
+ *   to consume Back, report [HostedBackKind.Failed] instead of falling through behind the modal.
  */
-private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners): Boolean {
+private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners): HostedBackResult {
     val decor = activity.window.decorView
     val token = activity.window.attributes.token
     val windows = WindowInspector.getGlobalWindowViews()
@@ -413,15 +424,34 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         else if (token != null) view.applicationWindowToken in ownedTokens || lp?.token == token
         else belongsToActivity(view.context, activity)
     }
-    if (top != null && top !== decor) {
-        if (activity.ownsSurfaceWindow(top)) return false
-        val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner() ?: return false
-        if (dialogOwner === owners) return false
-        if (!dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()) return false
-        dialogOwner.onBackPressedDispatcher.onBackPressed()
-        return true
+    if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
+        val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner()
+        if (dialogOwner != null && dialogOwner !== owners) {
+            if (!dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()) {
+                return HostedBackResult(
+                    HostedBackKind.Failed,
+                    "back: blocked by a modal window above the page",
+                )
+            }
+            dialogOwner.onBackPressedDispatcher.onBackPressed()
+            return HostedBackResult(HostedBackKind.Handled)
+        }
+        val down = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        return if (down || up) {
+            HostedBackResult(HostedBackKind.Handled)
+        } else {
+            HostedBackResult(
+                HostedBackKind.Failed,
+                "back: blocked by a modal window above the page",
+            )
+        }
     }
-    return owners.dispatchHostedBackForAgent()
+    return if (owners.dispatchHostedBackForAgent()) {
+        HostedBackResult(HostedBackKind.Handled)
+    } else {
+        HostedBackResult(HostedBackKind.PassThrough)
+    }
 }
 
 private fun belongsToActivity(context: Context?, activity: ExactActivity): Boolean {
