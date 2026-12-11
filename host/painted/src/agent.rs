@@ -246,12 +246,14 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
             }
             // @ref LLP 1116.006 D4 — the platform's Back, as Alt+Left or a Back key takes it.
             if let Some(back) = request.get("back") {
-                if back.as_bool() != Some(true)
-                    || request
-                        .as_object()
-                        .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
+                if request
+                    .as_object()
+                    .is_some_and(|o| o.keys().any(|k| k != "op" && k != "back"))
                 {
                     return malformed("tap back takes no other input fields");
+                }
+                if back.as_bool() != Some(true) || has_duplicate_top_keys(line) {
+                    return malformed("tap back must be true with no duplicate keys");
                 }
                 return match p.agent_back(p.host().now()) {
                     None => {
@@ -1307,6 +1309,30 @@ fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&
     s
 }
 
+/// Whether JSON object `raw` repeats any top-level member name after decoding escapes.
+fn has_duplicate_top_keys(raw: &str) -> bool {
+    struct UniqueKeys;
+    impl<'de> serde::de::Visitor<'de> for UniqueKeys {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            let mut seen = std::collections::HashSet::new();
+            let mut dup = false;
+            while let Some(key) = map.next_key::<String>()? {
+                if !seen.insert(key) {
+                    dup = true;
+                }
+                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(dup)
+        }
+    }
+    serde::Deserializer::deserialize_map(&mut serde_json::Deserializer::from_str(raw), UniqueKeys)
+        .unwrap_or(true)
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1356,5 +1382,31 @@ mod native_view_tests {
             widget["module"]["error"],
             native_module_unavailable(HOST_NAME)
         );
+    }
+
+    #[test]
+    fn tap_back_rejects_non_true_and_duplicate_keys() {
+        let plan = crate::test_plan("component App\n  view\n    text \"hi\"\n");
+        let (mut p, _) = Presenter::boot_with(
+            &plan,
+            (),
+            (200., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        for bad in [
+            r#"{"op":"tap","back":false}"#,
+            r#"{"op":"tap","back":null}"#,
+            r#"{"op":"tap","back":"true"}"#,
+            r#"{"op":"tap","back":1}"#,
+            r#"{"op":"tap","back":false,"back":true}"#,
+            r#"{"op":"tap","back":true,"back":true}"#,
+            r#"{"op":"tap","\u0062ack":true,"back":true}"#,
+        ] {
+            let reply = handle(&mut p, bad);
+            assert!(reply.contains(r#""malformed":true"#), "{bad} -> {reply}");
+        }
     }
 }
