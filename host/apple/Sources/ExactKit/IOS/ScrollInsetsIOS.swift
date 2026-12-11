@@ -62,7 +62,7 @@ package struct ScrollInsetsIOS: Equatable {
         (scroll as? any SafeIndicators)?.clearPendingRewrite()
         view?.rewriteApplied = { apply(false) }
         // Against the scroll view's own frame, which may lie at its node's padding box; `apply` projects again as it writes
-        let terms = view.map { view in terms.atPaddingBox(view.portInset, ownBars: view.parentNode?.scrollportHolder?.bars.isEmpty == false) } ?? terms
+        let terms = view.map { terms.atPaddingBox($0.portInset) } ?? terms
         // Workaround (`SmoothScrollRetargetIOS.swift`): mark layout-pass rewrites so shifts defer to the next run-loop turn.
         SmoothScrollRetarget.withLayoutRewrite(fromLayout) {
         SafeAreaSteps.stepping {

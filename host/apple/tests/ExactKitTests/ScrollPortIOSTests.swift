@@ -309,28 +309,6 @@ final class ScrollPortIOSTests: XCTestCase {
         XCTAssertEqual(scroll.adjustedContentInset.bottom, 0, accuracy: 0.1, "a keyboard over the border alone covers none of the port")
     }
 
-    /// A scroller's bars lie on its scrollport and keep out of its rounded padding edge, as its content does: their
-    /// holder clips with its own bounds and radius. A scroller without bars keeps its scroll view as its one clip.
-    func testAScrollersBarKeepsOutOfItsRoundedCorners() throws {
-        let (p, node, _, scroll) = scroller(["border_width": 8.0, "border_radius": 40.0, "overflow_x": "hidden"])
-        XCTAssertNil(node.scrollportHolder)
-        XCTAssertFalse(node.layer.masksToBounds, "no bars: the scroll view is the one clip")
-        XCTAssertEqual(scroll.layer.cornerRadius, 32)
-        p.apply(wireBatch([
-            ["op": "create", "id": 4, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
-            ["op": "children", "id": 2, "ids": [3, 4]],
-            ["op": "frame", "id": 4, "x": 8, "y": 8, "w": 104, "h": 40],
-        ]))
-        ScrollportBars.set([4], in: p)
-        let bar = try XCTUnwrap(p.views[4])
-        XCTAssertTrue(bar.superview === node.scrollportHolder)
-        let at = try shot(node, bar)
-        XCTAssertEqual(at(9, 9), [0, 0, 0, 0], "the bar keeps out of the rounded corner")
-        XCTAssertEqual(at(60, 16), [255, 0, 0, 255], "and shows inside it")
-        XCTAssertFalse(node.layer.masksToBounds, "the node still clips nothing")
-        XCTAssertNil(node.layer.mask)
-    }
-
     /// A scroller whose node draws its own content, a button's, keeps its scroll view at the border box, where its
     /// node's clip still applies: the padding box is only for a scroll view that holds all its node clips.
     func testAnOwnPaintScrollerKeepsTheBorderBox() throws {
@@ -669,6 +647,64 @@ final class ScrollPortIOSTests: XCTestCase {
         w.layoutIfNeeded()
         XCTAssertEqual(node.scrollMetricsValues()[1], -196, accuracy: 0.01)
         XCTAssertEqual(child.convert(child.bounds, to: w).minY, 8, accuracy: 0.01, "its top at the padding edge")
+    }
+
+    /// A scroller with its own bars keeps its scroll view at the border box, as before: the kernel merges its bars'
+    /// depth with an outer reservation on an edge, which the host cannot place against the padding box. Its bars'
+    /// paint and touches agree in its corner, and once its last bar leaves with an exit, its holder goes and the scroll
+    /// view moves to the padding box.
+    func testAScrollerWithItsOwnBarsKeepsTheBorderBox() throws {
+        let (p, node, child, scroll) = scroller(["border_width": 8.0, "border_radius": 40.0, "overflow_x": "hidden"])
+        let w = try XCTUnwrap(window)
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104), "no bars: the padding box")
+        XCTAssertFalse(node.layer.masksToBounds, "with one rounded clip")
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "view", "style": ["background_color": [255, 0, 0, 255], "safe_area_bar": "top"]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
+            ["op": "frame", "id": 4, "x": 8, "y": 8, "w": 104, "h": 20],
+        ]))
+        ScrollportBars.set([4], in: p)
+        let bar = try XCTUnwrap(p.views[4])
+        XCTAssertTrue(bar.superview === node.scrollportHolder)
+        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 120, height: 120), "a bar: the border box")
+        XCTAssertEqual(scroll.portInset, .zero)
+        let red = try shot(node, bar)(13, 13) == [255, 0, 0, 255]
+        XCTAssertEqual(node.hitTest(CGPoint(x: 13, y: 13), with: nil) === bar, red, "the bar takes a touch where it shows")
+        var rows = ScrollInsetsIOS.Rows(); rows.adjustment = .never
+        func port() -> CGRect { scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: node) }
+        // Its own top bar's 20 points and an outer 30 at the bottom; then an outer 40 at the top past the bar
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(reserved: [20, nil, 30, nil], bandReaches: [false, false, false, false]), rows: rows))
+        XCTAssertEqual(port().maxY, 90, accuracy: 0.1, "the outer reservation ends 30 points above the box's bottom")
+        scroll.contentOffset.y = -scroll.adjustedContentInset.top
+        w.layoutIfNeeded()
+        XCTAssertEqual(child.convert(child.bounds, to: node).minY, 28, accuracy: 0.1, "the content starts below the bar")
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: w, terms: ScrollTerms(reserved: [40, nil, nil, nil], bandReaches: [false, false, false, false]), rows: rows))
+        XCTAssertEqual(port().minY, 40, accuracy: 0.1, "an outer reservation past the bar counts from the box's edge")
+        // The bar leaves with an exit; its holder goes as the exit ends
+        p.beginExit(4)
+        p.apply(wireBatch([["op": "children", "id": 2, "ids": [3]]]))
+        ScrollportBars.set([], in: p)
+        XCTAssertTrue(p.endExit(4))
+        XCTAssertNil(node.scrollportHolder, "no holder outlives its last bar")
+        XCTAssertEqual(scroll.frame, CGRect(x: 8, y: 8, width: 104, height: 104), "and the scroll view is at the padding box")
+        XCTAssertFalse(node.layer.masksToBounds)
+    }
+
+    /// A scroller with an additive reservation over a live band keeps its scroll view at the border box, as before,
+    /// where UIKit measures the band at the border edge: the port starts at the band's depth plus the reservation's,
+    /// and follows the band as it shrinks with the same terms.
+    func testAnAdditiveReservationKeepsTheBorderBox() throws {
+        let (p, node, _, scroll, view) = termsScroller(band: 66, border: 8)
+        XCTAssertEqual(scroll.frame.minY, 8, "no additive term: the padding box")
+        let terms: [String: Any] = ["reach": [0.0, 0.0, 0.0, 0.0], "reserved": [14.0, NSNull(), NSNull(), NSNull()], "bandExtra": [4.0, NSNull(), NSNull(), NSNull()],
+                                    "keyboard": [0.0, 0.0, 0.0, 0.0], "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms]]))
+        func port() -> CGRect { scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: node) }
+        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 0, width: 300, height: 240), "an additive term: the border box")
+        XCTAssertEqual(port().minY, 10, accuracy: 0.1, "a 6 point band and the 4 point reservation")
+        view.ordinaryBand = UIEdgeInsets(top: 63, left: 0, bottom: 0, right: 0)
+        _ = scroll.rewriteApplied?()
+        XCTAssertEqual(port().minY, 7, accuracy: 0.1, "the band down to 3 points, with no new terms")
     }
 }
 #endif

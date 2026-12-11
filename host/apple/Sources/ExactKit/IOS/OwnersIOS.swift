@@ -831,6 +831,9 @@ package final class OwnerBlocks {
         let oldTerms = v.extras?.scrollTerms
         let nextTerms = ScrollTerms(reply: op.payload)
         v.more.scrollTerms = nextTerms
+        // An additive reservation keeps the scroll view at the border box (`NodeView.paddingBoxInset`)
+        let additive = { (terms: ScrollTerms?) in terms?.bandExtra.contains { $0 != nil } == true }
+        if additive(oldTerms) != additive(nextTerms) { v.scrollPortChanged() }
         if v.scrollView != nil { write(op.id) }
         if oldTerms?.pinnedDepth != nextTerms?.pinnedDepth { termsChanged.insert(op.id) }
     }

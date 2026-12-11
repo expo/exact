@@ -20,8 +20,11 @@ extension UIEdgeInsets {
 /// frame on a 120 Hz iPad at a bounce. The node paints the border outside it. Its content view's bounds origin takes
 /// the start borders (`ScrollView.portInset`), so a child stays where layout put it in the node's border box and a CSS
 /// offset shows the same content; the content size loses both borders on each axis, so the range is unchanged.
-/// Anything else (reach, glass, a lent backend, a grouped or windowed list) keeps the scroll view at the border box
-/// with the padding edge as a mask (`ScrollView.clip(toPaddingEdge:inset:)`).
+/// Anything else keeps the scroll view at the border box with the padding edge as a mask
+/// (`ScrollView.clip(toPaddingEdge:inset:)`), as before: reach, glass, a lent backend, a grouped or windowed list, a node
+/// that draws its own content, and two configurations whose D14 terms the host cannot place against the padding box,
+/// a scroller with its own bars, whose reservations merge its bars' depth with an outer one, and one with an additive
+/// reservation over a live band.
 extension NodeView {
     /// Its border's widths in whole device pixels, as it paints them (`devicePixels`).
     var scrollBorderWidths: UIEdgeInsets {
@@ -32,11 +35,14 @@ extension NodeView {
 
     /// The borders its own scroll view's frame leaves out with `reach`: its border's widths in padding-box mode, none
     /// otherwise. The mode holds whole, on every side or none, and only for a box whose scroll view holds all it clips
-    /// (`scrollHoldsContent`), so the node itself clips nothing (`clipsItself`).
+    /// (`scrollHoldsContent`), so the node itself clips nothing (`clipsItself`). It follows the box's configuration, not
+    /// a keyboard or a scroll, so an interaction never moves the scroll view between the two.
     func paddingBoxInset(reach: UIEdgeInsets) -> UIEdgeInsets {
         #if os(iOS)
         guard scroll != nil, scrollHoldsContent, extras?.nativeScrollView == nil, reach == .zero,
-              !(materialView != nil && defaultSurfaceRadius != nil), presenter?.collections.owns(id) != true else { return .zero }
+              !(materialView != nil && defaultSurfaceRadius != nil), presenter?.collections.owns(id) != true,
+              scrollportHolder?.bars.contains(where: { $0.view != nil }) != true,
+              extras?.scrollTerms?.bandExtra.contains(where: { $0 != nil }) != true else { return .zero }
         return scrollBorderWidths
         #else
         return .zero
@@ -92,7 +98,7 @@ extension NodeView {
 
     /// `terms` against its scroll view's frame with `reach` (`ScrollTerms.atPaddingBox`).
     func portTerms(_ terms: ScrollTerms, reach: UIEdgeInsets) -> ScrollTerms {
-        terms.atPaddingBox(paddingBoxInset(reach: reach), ownBars: scrollportHolder?.bars.isEmpty == false)
+        terms.atPaddingBox(paddingBoxInset(reach: reach))
     }
 
     /// The child's laid-out frame in its scroll view's content coordinates: the node's, less the start borders a
@@ -106,22 +112,17 @@ extension NodeView {
 extension ScrollTerms {
     /// These terms against a scroll view whose frame leaves `border` out, at its node's padding box. The kernel measures
     /// a keyboard's overlap, a carried depth and a reservation from the box's border edge; the scroll view's insets
-    /// count from its own edge, a border further in, so each loses that border, down to none. A reservation for the
-    /// scroller's own bars (`ownBars`) is measured past the border already. An additive one (`bandExtra`) stacks onto the
-    /// live band, which UIKit measures from the scroll view's edge: it loses what of the border that band does not cover.
-    func atPaddingBox(_ border: UIEdgeInsets, ownBars: Bool) -> ScrollTerms {
+    /// count from its own edge, a border further in, so each loses that border, down to none. A scroller whose
+    /// reservations the host cannot place this way, one with its own bars or an additive reservation, stays at the
+    /// border box (`NodeView.paddingBoxInset`).
+    func atPaddingBox(_ border: UIEdgeInsets) -> ScrollTerms {
         guard border != .zero else { return self }
         let b = ScrollInsetsIOS.edges(border)
         var terms = self
         for e in 0..<4 where b[e] > 0 {
             terms.keyboard[e] = max(0, keyboard[e] - b[e])
             terms.carried[e] = carried[e].map { max(0, $0 - b[e]) }
-            if let extra = bandExtra[e], let reserved = reserved[e] {
-                terms.bandExtra[e] = extra - max(0, b[e] - (reserved - extra))
-                terms.reserved[e] = max(0, reserved - b[e])
-            } else if !ownBars {
-                terms.reserved[e] = reserved[e].map { max(0, $0 - b[e]) }
-            }
+            terms.reserved[e] = reserved[e].map { max(0, $0 - b[e]) }
         }
         return terms
     }
