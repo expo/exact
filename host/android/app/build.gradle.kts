@@ -618,6 +618,7 @@ dependencies {
     if (compose) {
         implementation(platform(libs.compose.bom))
         implementation(libs.compose.material3)
+        implementation(libs.compose.activity)
         implementation("androidx.core:core:1.16.0")
     }
 }
