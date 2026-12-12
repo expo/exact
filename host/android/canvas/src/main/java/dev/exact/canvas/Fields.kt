@@ -384,6 +384,8 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 return@setOnFocusChangeListener
             }
             if (!away) finish(f)
+            // The port a covered field kept for its focus ([position]) is emptied once the platform is done moving it.
+            post { if (fields[f.id] === f && !f.text.isFocused) position(f) }
             if (focused === f) {
                 focused = null
                 // Told once the turn is over, and only when no other field took the focus: a tap from one field to
@@ -848,8 +850,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val py = top.roundToInt()
         // A field clipped away whole has an empty port, which no drag finds
         val whole = right > left && bottom > top
-        val pw = if (whole) (right - left).roundToInt() else 0
-        val ph = if (whole) (bottom - top).roundToInt() else 0
+        // The platform takes the focus from a view resized to nothing, and from the field inside it. A focused field can
+        // be covered whole for a moment (the keyboard lifts a bar over it), so its port keeps one pixel until the
+        // focus goes ([listen] empties it then). At most that pixel of the field can show.
+        val least = if (f.text.isFocused) 1 else 0
+        val pw = max(least, if (whole) (right - left).roundToInt() else 0)
+        val ph = max(least, if (whole) (bottom - top).roundToInt() else 0)
         val lp = f.port.layoutParams
         if (lp.width != pw || lp.height != ph || f.port.right != pw || f.port.bottom != ph) {
             // Update the clip port's bounds directly so scroll-edge clipping does not trigger ViewRootImpl layout.
