@@ -149,6 +149,8 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                         when (outcome.kind) {
                             HostedBackKind.Handled ->
                                 say(tagged(JSONObject().put("back", "module").put("delivery", "platform")))
+                            HostedBackKind.Unavailable ->
+                                say(tagged(problem("back unavailable: ${outcome.error}")))
                             HostedBackKind.Failed ->
                                 say(tagged(problem("back handler failed: ${outcome.error}")))
                             HostedBackKind.PassThrough -> say(Exact.agent(line))
@@ -478,7 +480,7 @@ private fun afterJsonMember(json: String, key: String): String? {
     return null
 }
 
-internal enum class HostedBackKind { Handled, PassThrough, Failed }
+internal enum class HostedBackKind { Handled, PassThrough, Unavailable, Failed }
 
 internal data class HostedBackResult(val kind: HostedBackKind, val error: String? = null)
 
@@ -521,18 +523,19 @@ internal fun dispatchHostedBack(
  * Route agent Back to the topmost focusable window owned by [activity]:
  * - An Exact surface window shares [owners.onBackPressedDispatcher] (`Surfaces.kt`), so probing
  *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
- * - A hosted `Dialog` or `Popup` window above the page owns Back ahead of the page's handlers.
- *   On API < 33, synthetic `KEYCODE_BACK` runs the window's `OnKeyListener`, `OnBackPressedDispatcher`,
- *   or cancelable dismiss path. On API 33+, dialog windows (`android.R.id.content` or non-sub-window
- *   type) handle Back through Android's `WindowOnBackInvokedDispatcher` (which exposes no public
- *   dispatch API and may hold `PRIORITY_OVERLAY` callbacks), so agent Back refuses them before
- *   sending synthetic keys; sub-windows such as Compose's `PopupLayout` (`TYPE_APPLICATION_PANEL`)
- *   still receive `KEYCODE_BACK`.
+ * - Any other focusable window above the page (a hosted `Dialog` or `Popup`, or a platform picker
+ *   dialog) owns Back ahead of the page's handlers. On API < 33, synthetic `KEYCODE_BACK` runs the
+ *   window's `OnKeyListener`, `OnBackPressedDispatcher`, or cancelable dismiss path. On API 33+,
+ *   every such focusable window handles Back through `OnBackInvokedDispatcher` (which exposes no
+ *   public dispatch API and may hold `PRIORITY_OVERLAY` callbacks), so agent Back refuses with
+ *   [HostedBackKind.Unavailable] before sending synthetic keys.
  */
 private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
     val token = activity.window.attributes.token ?: decor.applicationWindowToken
-    // WindowInspector returns windows in addition order (approximate z-order without private API).
+    // WindowInspector returns windows in addition order; prefer the focused overlay window when
+    // WindowManager focus is set so higher z-order window types (such as TYPE_APPLICATION_SUB_PANEL
+    // above TYPE_APPLICATION_PANEL) win over insertion order.
     val windows = WindowInspector.getGlobalWindowViews()
     val ownedTokens = if (token != null) {
         val tokens = mutableSetOf(token)
@@ -550,24 +553,28 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         }
         tokens
     } else emptySet()
-    val top = windows.asReversed().firstOrNull { view ->
-        if (!view.isAttachedToWindow || view.visibility != View.VISIBLE) return@firstOrNull false
+    val owned = windows.filter { view ->
+        if (!view.isAttachedToWindow || view.visibility != View.VISIBLE) return@filter false
         val lp = view.layoutParams as? WindowManager.LayoutParams
         if (lp != null && (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
-            return@firstOrNull false
+            return@filter false
         }
         if (view === decor) true
         else if (token != null) view.applicationWindowToken in ownedTokens || lp?.token in ownedTokens
         else belongsToActivity(view.context, activity)
     }
+    val overlays = owned.filter { it !== decor }
+    val top = overlays.asReversed().firstOrNull { it.hasWindowFocus() }
+        ?: overlays.lastOrNull()
+        ?: decor.takeIf { it in owned }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
         // On API 33+, any focusable window above the page (Dialog or Popup) owns predictive Back
-        // via WindowOnBackInvokedDispatcher; public API cannot inspect or dispatch its callbacks,
-        // and sending synthetic KEYCODE_BACK first can bypass PRIORITY_OVERLAY handlers.
+        // via OnBackInvokedDispatcher; public API cannot inspect or dispatch its callbacks, and
+        // sending synthetic KEYCODE_BACK first can bypass PRIORITY_OVERLAY handlers.
         if (Build.VERSION.SDK_INT >= 33) {
             return HostedBackResult(
-                HostedBackKind.Failed,
-                "modal window above the page uses predictive Back; cannot dispatch through public API",
+                HostedBackKind.Unavailable,
+                "hosted window above the page uses predictive Back; cannot dispatch through public API",
             )
         }
         val downEvent = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
@@ -581,7 +588,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         return if (closed || up || downHandled) {
             HostedBackResult(HostedBackKind.Handled)
         } else {
-            HostedBackResult(HostedBackKind.Failed, "modal window above the page did not handle KEYCODE_BACK")
+            HostedBackResult(HostedBackKind.Failed, "hosted window above the page did not handle KEYCODE_BACK")
         }
     }
     return if (owners != null && owners.dispatchHostedBackForAgent()) {

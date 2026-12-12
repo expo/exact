@@ -128,11 +128,13 @@ the most recently registered enabled callback. A sheet opened over a hosted hand
 handler is disabled, the route takes Back. From Android 14 the selected callback also receives gesture
 progress and cancellation. Exact registers each layer when it requests presentation and keeps that
 registration until dismissal. A hosted handler added inside the layer takes Back before the layer closes.
-Agent `back` checks focusable hosted windows above the page before dispatching through the activity's
-`OnBackPressedDispatcher`. When a hosted window or handler consumes Back, it replies with `back: "module"`.
-On API < 33, agent `back` delivers `KEYCODE_BACK` to the top focusable hosted dialog or popup window.
-On API 33+, it refuses non-Exact focusable windows without sending synthetic keys because public API cannot
-inspect or invoke their `OnBackInvokedDispatcher` callbacks.
+Agent `back` checks focusable overlay windows above the page (preferring the window with window focus
+when present) before dispatching through the activity's `OnBackPressedDispatcher`. Exact surface windows
+(`Surfaces.kt`) share that dispatcher; separate focusable dialog or popup windows (including hosted
+`Dialog`/`Popup` windows and platform picker dialogs) do not. When a hosted handler or API < 33 overlay
+window consumes Back, agent `back` replies with `back: "module"`. On API 33+, it returns a
+`back unavailable` error for those separate overlay windows without sending synthetic keys because public
+API cannot inspect or invoke their `OnBackInvokedDispatcher` callbacks (unlike an in-app refusal note).
 
 ### Hosted input and lifecycle
 

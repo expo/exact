@@ -230,6 +230,10 @@ class HostedBackTest {
             mainLooper.idle()
 
             // On API < 33, a focusable Compose Popup handles KEYCODE_BACK and dismisses.
+            // Pause Choreographer with a 16 ms frame interval so Popup's LaunchedEffect frame loop
+            // advances once per step instead of firing synchronous vsyncs in Robolectric.
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
             val showPopup = mutableStateOf(true)
             var popupDismissed = false
             activity.module.view.setContent {
@@ -247,12 +251,10 @@ class HostedBackTest {
                 }
             }
             repeat(5) {
-                mainLooper.idle()
                 mainLooper.idleFor(Duration.ofMillis(16))
             }
             val popupRes = dispatchHostedBack({ it() }, {
                 repeat(3) {
-                    mainLooper.idle()
                     mainLooper.idleFor(Duration.ofMillis(16))
                 }
                 true
@@ -260,9 +262,54 @@ class HostedBackTest {
             assertEquals(HostedBackResult(HostedBackKind.Handled), popupRes)
             org.junit.Assert.assertTrue("Compose Popup must dismiss on API 31 agent Back", popupDismissed)
             assertFalse("Compose Popup state clears after dismiss", showPopup.value)
+
+            // When an earlier TYPE_APPLICATION_SUB_PANEL has window focus while a later
+            // TYPE_APPLICATION_PANEL does not, agent Back targets the focused window rather than
+            // blindly trusting WindowInspector insertion order.
+            var subPanelHits = 0
+            var panelHits = 0
+            val subPanel = object : android.view.View(activity) {
+                override fun hasWindowFocus(): Boolean = true
+                override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                    if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                        if (event.action == android.view.KeyEvent.ACTION_UP) subPanelHits++
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }
+            val panel = object : android.view.View(activity) {
+                override fun hasWindowFocus(): Boolean = false
+                override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                    if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                        if (event.action == android.view.KeyEvent.ACTION_UP) panelHits++
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }
+            val subLp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
+            ).apply { token = activity.window.decorView.windowToken }
+            val panelLp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            ).apply { token = activity.window.decorView.windowToken }
+            activity.windowManager.addView(subPanel, subLp)
+            activity.windowManager.addView(panel, panelLp)
+            mainLooper.idleFor(Duration.ofMillis(16))
+            try {
+                val focusRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+                assertEquals(HostedBackResult(HostedBackKind.Handled), focusRes)
+                assertEquals("focused TYPE_APPLICATION_SUB_PANEL must receive Back", 1, subPanelHits)
+                assertEquals("unfocused later TYPE_APPLICATION_PANEL must not steal Back", 0, panelHits)
+            } finally {
+                activity.windowManager.removeViewImmediate(panel)
+                activity.windowManager.removeViewImmediate(subPanel)
+            }
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
+            org.robolectric.shadows.ShadowChoreographer.reset()
             Exact.live = false
             Exact.reader = null
             Exact.owner = null
@@ -289,9 +336,11 @@ class HostedBackTest {
                 "setEnableOnBackInvokedCallback",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
             )
-            // Under predictive back on API 35, a ComponentDialog with a PRIORITY_OVERLAY callback
-            // on WindowOnBackInvokedDispatcher must not have that callback bypassed by directly
-            // invoking OnBackPressedDispatcher; agent Back refuses explicitly without dismissing.
+            // Under predictive back on API 35 (even before any module view creates moduleOwners),
+            // a ComponentDialog with a PRIORITY_OVERLAY callback on OnBackInvokedDispatcher must
+            // not have that callback bypassed by directly invoking OnBackPressedDispatcher; agent
+            // Back refuses explicitly with Unavailable without dismissing.
+            org.junit.Assert.assertNull("no moduleOwners before mounting a hosted view", activity.moduleOwners)
             val comp = androidx.activity.ComponentDialog(activity)
             comp.setContentView(android.view.View(activity))
             comp.setCancelable(true)
@@ -311,7 +360,7 @@ class HostedBackTest {
             ) { overlayRan = true }
             val compRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
             mainLooper.idle()
-            assertEquals(HostedBackKind.Failed, compRes.kind)
+            assertEquals(HostedBackKind.Unavailable, compRes.kind)
             org.junit.Assert.assertTrue("ComponentDialog stays open instead of bypassing PRIORITY_OVERLAY", comp.isShowing)
             assertFalse("PRIORITY_OVERLAY callback was not fabricated", overlayRan)
             assertFalse("synthetic KEYCODE_BACK must not reach OnKeyListener on API 35 dialog", keyListenerRan)
@@ -339,7 +388,7 @@ class HostedBackTest {
             ) {}
             val panelRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
             mainLooper.idle()
-            assertEquals(HostedBackKind.Failed, panelRes.kind)
+            assertEquals(HostedBackKind.Unavailable, panelRes.kind)
             org.junit.Assert.assertTrue("TYPE_APPLICATION_PANEL ComponentDialog stays open", panelDialog.isShowing)
             assertFalse("TYPE_APPLICATION_PANEL ComponentDialog must not receive synthetic KEYCODE_BACK", panelKeyRan)
             panelDialog.dismiss()
@@ -355,7 +404,7 @@ class HostedBackTest {
             mainLooper.idle()
             val alertRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
             mainLooper.idle()
-            assertEquals(HostedBackKind.Failed, alertRes.kind)
+            assertEquals(HostedBackKind.Unavailable, alertRes.kind)
             org.junit.Assert.assertTrue("dialog stays open when predictive back blocks KEYCODE_BACK", alert.isShowing)
             alert.dismiss()
             mainLooper.idle()
@@ -402,10 +451,34 @@ class HostedBackTest {
                 mainLooper.idleFor(Duration.ofMillis(16))
             }
             val popupRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
-            assertEquals(HostedBackKind.Failed, popupRes.kind)
+            assertEquals(HostedBackKind.Unavailable, popupRes.kind)
             assertFalse("API 35 Popup with PRIORITY_OVERLAY must not be dismissed by synthetic key", popupDismissed)
             assertFalse("PRIORITY_OVERLAY callback was not fabricated", popupOverlayRan)
             org.junit.Assert.assertTrue("Compose Popup stays open on API 35", showPopup.value)
+
+            // Close the Compose Popup, then open an earlier focused hosted TYPE_APPLICATION_SUB_PANEL
+            // followed by a later unfocused Exact MENU surface window. Agent Back must still target
+            // the focused hosted window and return Unavailable on API 35 instead of falling through
+            // to the later Exact surface in WindowInspector insertion order.
+            showPopup.value = false
+            repeat(3) { mainLooper.idleFor(Duration.ofMillis(16)) }
+            val focusedPopup = object : android.view.View(activity) {
+                override fun hasWindowFocus(): Boolean = true
+            }
+            val subLp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
+            ).apply { token = activity.window.decorView.windowToken }
+            activity.windowManager.addView(focusedPopup, subLp)
+            val surfaces = requests.surfaces
+            surfaces?.told(intArrayOf(1, Surfaces.MENU, Surfaces.BACK_DISMISSES, 0, 0, 120, 120, 0, 0, 0), 0)
+            mainLooper.idleFor(Duration.ofMillis(16))
+            try {
+                val competeRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+                assertEquals(HostedBackKind.Unavailable, competeRes.kind)
+            } finally {
+                surfaces?.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0, 0), 0)
+                activity.windowManager.removeViewImmediate(focusedPopup)
+            }
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
