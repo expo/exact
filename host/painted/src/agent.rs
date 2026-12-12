@@ -167,7 +167,9 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     if op.as_deref() == Some("tap") && q.is_null() {
         return malformed("unreadable tap request");
     }
-    if op.as_deref() == Some("tap") && q.get("back").is_some() {
+    if (op.as_deref() == Some("tap") || q.get("op").and_then(|v| v.as_str()) == Some("tap"))
+        && q.get("back").is_some()
+    {
         let Some(object) = q.as_object() else {
             return malformed("unreadable tap request");
         };

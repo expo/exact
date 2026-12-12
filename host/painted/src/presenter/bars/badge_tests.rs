@@ -822,19 +822,32 @@ component App
                       view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
                     button press=share
                       image "symbol:bell" aria-label="Alerts"
-                      view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread""##,
+                      view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
+                    button press=share
+                      text "New"
+                      text "Notifications"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
     );
     let (mut p_top_edge, _) = barred(&top_edge_source);
     p_top_edge.sync_bars();
-    let (notif_node, mail_node, img_node) = {
+    let (notif_node, mail_node, img_node, multi_node) = {
         let top = p_top_edge.bar_plans().0.expect("top edge plan");
         assert!(top.trailing[0].item_badge.is_none());
+        assert_eq!(
+            top.trailing[0].title, "Notifications",
+            "aria-hidden sibling text does not replace the visible button title"
+        );
         assert!(top.trailing[1].item_badge.is_none());
         assert!(top.trailing[2].item_badge.is_none());
+        assert_eq!(
+            top.trailing[3].title, "New Notifications",
+            "multiple visible texts stay concatenated when a badge is present"
+        );
         (
             top.trailing[0].node,
             top.trailing[1].node,
             top.trailing[2].node,
+            top.trailing[3].node,
         )
     };
     let (top_ax, _, _) = p_top_edge.access_tree();
@@ -846,6 +859,10 @@ component App
         "title-named button does not duplicate title into hint"
     );
     assert_eq!(find_ax(&top_ax, img_node).name, "Alerts");
+    assert_eq!(
+        find_ax(&top_ax, multi_node).name,
+        "New Notifications, Unread"
+    );
 
     p_top_edge.set_system_scheme(true);
     p_top_edge.sync_bars();
@@ -858,4 +875,101 @@ component App
     assert_eq!(dark_mail_ax.name, "Mail, Unread");
     assert_eq!(dark_mail_ax.hint, "");
     assert_eq!(find_ax(&dark_top_ax, img_node).name, "Alerts, Unread");
+
+    // Invisible badge boxes (transparent fill or opacity 0), aria-labelledby referencing the
+    // badge, aria-hidden tabs, and in-page unprojected badged tabs all keep exact a11y semantics.
+    let extra_source = APP
+        .replace(
+            r#"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title""#,
+            r##"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title"
+                    button press=share aria-labelledby="lbl-both badge-both" title="Home Unread"
+                      text "Home" id="lbl-both"
+                      view id="badge-both" width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share aria-labelledby="badge-only" title="Mail"
+                      image "symbol:bell"
+                      view id="badge-only" width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
+        )
+        .replace(
+            r#"                    button press=open("/detail") testId="open" height=40"#,
+            r##"                    button role="tab" aria-controls="panel-home" title="Inbox" height=40
+                      image "symbol:bell"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=open("/detail") testId="open" height=40"##,
+        )
+        .replace(
+            r##"        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home" flex=1
+          image "symbol:home"
+          text "Home""##,
+            r##"        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home" flex=1
+          image "symbol:home"
+          text "Home"
+          view width=8 height=8 border-radius=4 background-color="transparent" aria-label="Unread""##,
+        )
+        .replace(
+            r##"        button role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other" flex=1
+          image "symbol:star"
+          text "Other""##,
+            r##"        button role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other" flex=1
+          image "symbol:star"
+          text "Other"
+          view width=8 height=8 border-radius=4 background-color="#e11d48" opacity=0 aria-label="Unread"
+        button role="tab" aria-controls="panel-other" aria-selected=false aria-hidden=true press=pick("other") flex=1
+          image "symbol:bell"
+          text "Hidden"
+          view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
+        );
+    let (mut p_extra, _) = barred(&extra_source);
+    p_extra.sync_bars();
+    let (both_node, only_node, trans_tab, zero_tab, hidden_tab) = {
+        let (top, bottom) = p_extra.bar_plans();
+        let top = top.expect("extra top plan");
+        let bottom = bottom.expect("extra bottom plan");
+        (
+            top.trailing[0].node,
+            top.trailing[1].node,
+            bottom.tabs[0].node,
+            bottom.tabs[1].node,
+            bottom.tabs[2].node,
+        )
+    };
+    let (extra_ax, _, _) = p_extra.access_tree();
+    let both_ax = find_ax(&extra_ax, both_node);
+    assert_eq!(both_ax.name, "Home Unread");
+    assert_eq!(
+        both_ax.value, "",
+        "aria-labelledby referencing badge does not duplicate badge into value"
+    );
+    assert_eq!(
+        both_ax.hint, "",
+        "title matching aria-labelledby name does not duplicate into hint"
+    );
+    let only_ax = find_ax(&extra_ax, only_node);
+    assert_eq!(only_ax.name, "Unread");
+    assert_eq!(only_ax.value, "");
+    assert_eq!(
+        only_ax.hint, "Mail",
+        "title differing from aria-labelledby badge stays in hint"
+    );
+    assert_eq!(
+        find_ax(&extra_ax, trans_tab).name,
+        "Home",
+        "transparent dot badge does not leak aria-label into tab name"
+    );
+    assert_eq!(
+        find_ax(&extra_ax, zero_tab).name,
+        "Other",
+        "opacity-0 dot badge does not leak aria-label into tab name"
+    );
+    assert!(
+        extra_ax.iter().all(|n| n.view != hidden_tab),
+        "aria-hidden bar tab is omitted from accessibility tree"
+    );
+    let in_page_tab = extra_ax
+        .iter()
+        .find(|n| n.name == "Unread" && n.view != only_node)
+        .expect("unprojected in-page tab emitted");
+    assert_eq!(
+        in_page_tab.hint, "Inbox",
+        "unprojected in-page badged tab keeps its title hint"
+    );
 }

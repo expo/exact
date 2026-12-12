@@ -277,15 +277,93 @@ pub(in crate::presenter) fn direction(node: &NodeRef<'_>) -> Direction {
     node.computed_row(StyleId::Direction, |s| s.direction)
 }
 
+/// Whether `node` is a panel tab or sits inside a navigation bar or toolbar
+/// (before any nested popover, dialog, or menu), matching `NodeArena::is_badge_box`.
+fn in_bar_or_tab(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
+    let panel_tab = node.props.str(PropId::AccessibilityRole) == Some("tab")
+        && node
+            .props
+            .str(PropId::AccessibilityControls)
+            .is_some_and(|s| !s.is_empty());
+    if panel_tab {
+        return true;
+    }
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        let Some(p) = kernel.node(id) else {
+            break;
+        };
+        if matches!(p.props.str(PropId::SemanticTag), Some("header"))
+            || matches!(
+                p.props.str(PropId::ToolbarPlacement),
+                Some("bottom" | "window" | "navigation")
+            )
+        {
+            return true;
+        }
+        if matches!(p.props.str(PropId::SemanticTag), Some("popover" | "dialog"))
+            || p.props.get(PropId::Popover).is_some()
+            || p.props.str(PropId::AccessibilityRole) == Some("menu")
+        {
+            return false;
+        }
+        parent = p.parent;
+    }
+    false
+}
+
+/// The badge `<view>` child of a bar button or tab, independent of whether its
+/// fill or opacity currently makes it paint.
+pub(in crate::presenter) fn bar_badge_view(kernel: &Kernel, node: &NodeRef<'_>) -> Option<ViewId> {
+    let face = kernel.press_face(node.id)?;
+    if let Some(badge) = face.item_badge {
+        return Some(badge.view);
+    }
+    let has_face = face.title.is_some() || face.symbol.is_some() || face.raster;
+    if !has_face || !in_bar_or_tab(kernel, node) {
+        return None;
+    }
+    let mut found = None;
+    for child in node.child_nodes() {
+        if !child.shows_in_face()
+            || child.node_type != NodeType::View
+            || child.style.background_color.is_none()
+        {
+            continue;
+        }
+        let mut grandchildren = child.child_nodes();
+        let is_badge_shape = match (grandchildren.next(), grandchildren.next()) {
+            (None, None) => true,
+            (Some(only), None) => only.node_type == NodeType::Text,
+            _ => false,
+        };
+        if !is_badge_shape {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(child.id);
+    }
+    found
+}
+
 /// A button's row: its face's title, else its label, else its text.
 pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: bool) -> Row {
     let face = kernel.press_face(node.id).unwrap_or_default();
-    let badge = face.item_badge.as_ref().map(|b| b.view);
-    let has_nested = node.child_nodes().any(|child| {
-        child.shows_in_face()
-            && !matches!(child.node_type, NodeType::Text | NodeType::Image)
-            && badge != Some(child.id)
-    });
+    let badge = bar_badge_view(kernel, node);
+    let multiple_texts = node
+        .child_nodes()
+        .filter(|child| child.node_type == NodeType::Text && child.shows_in_face())
+        .take(2)
+        .count()
+        > 1;
+    let has_nested = multiple_texts
+        || node.child_nodes().any(|child| {
+            child.shows_in_face()
+                && !matches!(child.node_type, NodeType::Text | NodeType::Image)
+                && badge != Some(child.id)
+        });
     let title_node = (!has_nested && face.title.is_some())
         .then(|| {
             node.child_nodes()

@@ -179,9 +179,10 @@ internal class ModuleOwners(
             frames[it].className == ModuleOwners::class.java.name &&
                 frames[it].methodName == "dispatchHostedBackForAgent"
         } ?: return false
-        // `canvas/proguard-rules.pro` keeps `dev.exact.canvas.**`, `OnBackPressedDispatcher`,
-        // `OnBackPressedCallback` (and Activity 1.12+ `OnBackPressedCallback$OnBackPressedEventHandler`),
-        // and `androidx.navigationevent.**` so R8 never obfuscates or inlines frames in this check.
+        // `canvas/proguard-rules.pro` keeps `dev.exact.canvas.**` (`Back` and
+        // `dispatchHostedBackForAgent`) and applies `-keepnames` to `OnBackPressedDispatcher`,
+        // `OnBackPressedCallback`, and `androidx.navigationevent.**` so frame class names stay
+        // unobfuscated (inlined dispatcher frames simply vanish from the stack).
         val dispatcher = OnBackPressedDispatcher::class.java.name
         val callback = OnBackPressedCallback::class.java.name
         return (start + 1 until end).all { index ->

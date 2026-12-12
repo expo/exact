@@ -586,6 +586,21 @@ impl<D: DataSource> Presenter<D> {
         name: String,
         (rect, frame): (Rect4, [f32; 4]),
     ) -> i32 {
+        self.access_bar_node_with_hint(b, view, parent, role, flags, name, None, (rect, frame))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn access_bar_node_with_hint(
+        &self,
+        b: &mut Build,
+        view: ViewId,
+        parent: i32,
+        role: i32,
+        flags: i32,
+        name: String,
+        hint_name: Option<&str>,
+        (rect, frame): (Rect4, [f32; 4]),
+    ) -> i32 {
         b.bar_node(
             view,
             parent,
@@ -593,11 +608,15 @@ impl<D: DataSource> Presenter<D> {
             flags,
             name,
             [frame[0] + rect.0, frame[1] + rect.1, rect.2, rect.3],
-            self.access_bar_info(view),
+            self.access_bar_info_with_hint(view, hint_name),
         )
     }
 
     fn access_bar_info(&self, view: ViewId) -> BarNodeInfo {
+        self.access_bar_info_with_hint(view, None)
+    }
+
+    fn access_bar_info_with_hint(&self, view: ViewId, hint_name: Option<&str>) -> BarNodeInfo {
         let kernel = self.host.kernel();
         let node = kernel.node(view);
         let disabled = node.as_ref().is_some_and(|n| {
@@ -632,34 +651,13 @@ impl<D: DataSource> Presenter<D> {
                 .as_ref()
                 .map(|n| self.access_actions(n))
                 .unwrap_or_default(),
-            hint: node.map(|n| self.access_hint(&n)).unwrap_or_default(),
+            hint: node
+                .map(|n| match hint_name {
+                    Some(name) => self.access_hint_for(&n, name),
+                    None => self.access_hint(&n),
+                })
+                .unwrap_or_default(),
         }
-    }
-
-    fn access_bar_item_name<'a>(
-        &self,
-        view: ViewId,
-        fallback: &str,
-        item_badge: Option<&'a bars::look::ItemBadge>,
-    ) -> (String, Option<&'a str>) {
-        let kernel = self.host.kernel();
-        let node = kernel.node(view);
-        let authored = node.as_ref().and_then(|n| self.access_label(n));
-        let badge = item_badge
-            .and_then(|ib| ib.label.as_deref())
-            .filter(|s| !s.is_empty());
-        let badge_view = kernel
-            .press_face(view)
-            .and_then(|f| f.item_badge)
-            .map(|b| b.view);
-        let base = if authored.is_some() {
-            String::new()
-        } else {
-            node.as_ref()
-                .map(|n| self.access_name_excluding(n, badge_view))
-                .unwrap_or_else(|| fallback.to_owned())
-        };
-        walk::bar_badged_name(authored, &base, badge)
     }
 
     fn access_top_bar(
@@ -691,15 +689,19 @@ impl<D: DataSource> Presenter<D> {
             let Some(t) = target(bars::What::Item(item.node)) else {
                 return;
             };
-            let (name, state) =
+            if this.bar_node_aria_hidden(item.node, None) {
+                return;
+            }
+            let (name, hint_name, state) =
                 this.access_bar_item_name(item.node, &item.title, item.item_badge.as_ref());
-            let id = this.access_bar_node(
+            let id = this.access_bar_node_with_hint(
                 b,
                 item.node,
                 0,
                 role::BUTTON,
                 enabled(item.enabled),
                 name,
+                Some(&hint_name),
                 (t.rect, frame),
             );
             if let Some(status) = state {
@@ -783,38 +785,6 @@ impl<D: DataSource> Presenter<D> {
         (identity(self.host.kernel(), plan.route), plan.title)
     }
 
-    fn bar_node_aria_hidden(&self, view: ViewId, heading: Option<ViewId>) -> bool {
-        let kernel = self.host.kernel();
-        let holds_heading = |ancestor: ViewId| {
-            let Some(mut cur) = heading else {
-                return false;
-            };
-            loop {
-                if cur == ancestor {
-                    return true;
-                }
-                let Some(parent) = kernel.node(cur).and_then(|n| n.parent) else {
-                    return false;
-                };
-                cur = parent;
-            }
-        };
-        let mut at = Some(view);
-        while let Some(id) = at {
-            if holds_heading(id) {
-                break;
-            }
-            let Some(node) = kernel.node(id) else {
-                break;
-            };
-            if node.props.bool(PropId::AccessibilityElementsHidden) == Some(true) {
-                return true;
-            }
-            at = node.parent;
-        }
-        false
-    }
-
     /// The navigation bar's nodes: the bar, and its destinations in it.
     fn access_bottom(&mut self, b: &mut Build) {
         if self.sheet_open() {
@@ -822,6 +792,9 @@ impl<D: DataSource> Presenter<D> {
         }
         let (_, bottom) = self.bar_plans();
         let Some(plan) = bottom.cloned() else { return };
+        if self.bar_node_aria_hidden(plan.tablist, None) {
+            return;
+        }
         let (_, bar) = self.bars();
         let Some(bar) = bar else { return };
         let (frame, targets) = (bar.frame, bar.targets.to_vec());
@@ -834,7 +807,10 @@ impl<D: DataSource> Presenter<D> {
             let Some(t) = targets.iter().find(|t| t.what == bars::What::Tab(tab.node)) else {
                 continue;
             };
-            let (name, state) =
+            if self.bar_node_aria_hidden(tab.node, None) {
+                continue;
+            }
+            let (name, hint_name, state) =
                 self.access_bar_item_name(tab.node, &tab.label, tab.item_badge.as_ref());
             let mut flags = if tab.enabled {
                 flag::CLICK
@@ -844,8 +820,16 @@ impl<D: DataSource> Presenter<D> {
             if tab.selected {
                 flags |= flag::SELECTED;
             }
-            let id =
-                self.access_bar_node(b, tab.node, list, role::TAB, flags, name, (t.rect, frame));
+            let id = self.access_bar_node_with_hint(
+                b,
+                tab.node,
+                list,
+                role::TAB,
+                flags,
+                name,
+                Some(&hint_name),
+                (t.rect, frame),
+            );
             if let Some(status) = state {
                 let emitted = b.out.last_mut().unwrap();
                 debug_assert_eq!(emitted.id, id);

@@ -204,6 +204,30 @@ class HostedBackTest {
             org.junit.Assert.assertTrue("OnKeyListener consuming Back keeps ComponentDialog open", keyedDialog.isShowing)
             keyedDialog.dismiss()
             mainLooper.idle()
+
+            // An OnKeyListener that handles KEYCODE_BACK on ACTION_DOWN only (returning false on
+            // ACTION_UP without closing synchronously) still reports Handled rather than Failed.
+            var downOnlyHits = 0
+            val downOnlyDialog = androidx.activity.ComponentDialog(activity)
+            downOnlyDialog.setContentView(android.view.View(activity))
+            downOnlyDialog.setCancelable(true)
+            downOnlyDialog.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                    event.action == android.view.KeyEvent.ACTION_DOWN
+                ) {
+                    downOnlyHits++
+                    true
+                } else false
+            }
+            downOnlyDialog.show()
+            mainLooper.idle()
+            val downOnlyRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackResult(HostedBackKind.Handled), downOnlyRes)
+            assertEquals("ACTION_DOWN-only OnKeyListener must run once", 1, downOnlyHits)
+            org.junit.Assert.assertTrue("ACTION_DOWN-only listener kept dialog open", downOnlyDialog.isShowing)
+            downOnlyDialog.dismiss()
+            mainLooper.idle()
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -242,6 +266,14 @@ class HostedBackTest {
             comp.show()
             mainLooper.idle()
             var overlayRan = false
+            var keyListenerRan = false
+            comp.setOnKeyListener { _, keyCode, _ ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    keyListenerRan = true
+                    comp.dismiss()
+                    true
+                } else false
+            }
             comp.onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,
             ) { overlayRan = true }
@@ -250,6 +282,7 @@ class HostedBackTest {
             assertEquals(HostedBackKind.Failed, compRes.kind)
             org.junit.Assert.assertTrue("ComponentDialog stays open instead of bypassing PRIORITY_OVERLAY", comp.isShowing)
             assertFalse("PRIORITY_OVERLAY callback was not fabricated", overlayRan)
+            assertFalse("synthetic KEYCODE_BACK must not reach OnKeyListener on API 35 dialog", keyListenerRan)
             comp.dismiss()
             mainLooper.idle()
 

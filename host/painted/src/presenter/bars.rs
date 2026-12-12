@@ -657,16 +657,11 @@ impl<D: DataSource> Presenter<D> {
                 .filter_map(|id| {
                     let node = kernel.node(*id)?;
                     let row = shape::row(kernel, &node, false);
-                    let face = kernel.press_face(*id);
-                    let had_item_badge = face.as_ref().is_some_and(|f| f.item_badge.is_some());
-                    let fallback_badge = face.as_ref().and_then(|f| f.badge.clone());
-                    let item_badge = face
+                    let item_badge = kernel
+                        .press_face(*id)
                         .and_then(|f| f.item_badge)
                         .and_then(|b| self.read_item_badge(b));
-                    let badge = item_badge
-                        .as_ref()
-                        .and_then(|ib| ib.text.clone())
-                        .or_else(|| (!had_item_badge).then_some(fallback_badge).flatten());
+                    let badge = item_badge.as_ref().and_then(|ib| ib.text.clone());
                     Some(Tab {
                         node: *id,
                         label: row.title,

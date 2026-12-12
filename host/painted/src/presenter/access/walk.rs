@@ -690,10 +690,36 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| own_access_label(node))
     }
 
+    /// Whether `node`'s `aria-labelledby` explicitly references `target` or a
+    /// descendant of `target`.
+    pub(super) fn labelled_by_includes(&self, node: &NodeRef<'_>, target: ViewId) -> bool {
+        let Some(refs) = node.props.str(PropId::AccessibilityLabelledBy) else {
+            return false;
+        };
+        let kernel = self.host.kernel();
+        refs.split_ascii_whitespace()
+            .filter_map(|name| kernel.find_by_id(name).into_iter().next())
+            .filter_map(|key| kernel.node_by_key(key))
+            .any(|n| {
+                let mut at = Some(n.id);
+                while let Some(id) = at {
+                    if id == target {
+                        return true;
+                    }
+                    at = kernel.node(id).and_then(|cur| cur.parent);
+                }
+                false
+            })
+    }
+
     /// A node's description: the words of what `aria-describedby` names,
     /// else its `aria-description`, else its `title` where that is not its
     /// name (HTML-AAM's accessible description).
     pub(super) fn access_hint(&self, node: &NodeRef<'_>) -> String {
+        self.access_hint_for(node, &self.access_name(node))
+    }
+
+    pub(super) fn access_hint_for(&self, node: &NodeRef<'_>, name: &str) -> String {
         let kernel = self.host.kernel();
         let described = node
             .props
@@ -714,11 +740,7 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| (node.props.str(PropId::AccessibilityHint)).map(str::to_string))
             .or_else(|| {
                 let title = node.props.str(PropId::Title).filter(|t| !t.is_empty())?;
-                let badge = kernel
-                    .press_face(node.id)
-                    .and_then(|f| f.item_badge)
-                    .map(|b| b.view);
-                (self.access_name_excluding(node, badge) != title).then(|| title.to_string())
+                (name != title).then(|| title.to_string())
             })
             .unwrap_or_default()
     }
@@ -898,6 +920,73 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    pub(super) fn access_bar_item_name<'a>(
+        &self,
+        view: ViewId,
+        fallback: &str,
+        item_badge: Option<&'a bars::look::ItemBadge>,
+    ) -> (String, String, Option<&'a str>) {
+        let kernel = self.host.kernel();
+        let node = kernel.node(view);
+        let authored = node.as_ref().and_then(|n| self.access_label(n));
+        let badge_view = node
+            .as_ref()
+            .and_then(|n| super::super::top::shape::bar_badge_view(kernel, n));
+        let labelled_badge = authored.is_some()
+            && badge_view.is_some_and(|b| {
+                node.as_ref()
+                    .is_some_and(|n| self.labelled_by_includes(n, b))
+            });
+        let badge = (!labelled_badge)
+            .then(|| {
+                item_badge
+                    .and_then(|ib| ib.label.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .flatten();
+        let base = if let Some(label) = authored.as_deref() {
+            label.to_owned()
+        } else {
+            node.as_ref()
+                .map(|n| self.access_name_excluding(n, badge_view))
+                .unwrap_or_else(|| fallback.to_owned())
+        };
+        let (name, state) = bar_badged_name(authored, &base, badge);
+        (name, base, state)
+    }
+
+    pub(super) fn bar_node_aria_hidden(&self, view: ViewId, heading: Option<ViewId>) -> bool {
+        let kernel = self.host.kernel();
+        let holds_heading = |ancestor: ViewId| {
+            let Some(mut cur) = heading else {
+                return false;
+            };
+            loop {
+                if cur == ancestor {
+                    return true;
+                }
+                let Some(parent) = kernel.node(cur).and_then(|n| n.parent) else {
+                    return false;
+                };
+                cur = parent;
+            }
+        };
+        let mut at = Some(view);
+        while let Some(id) = at {
+            if holds_heading(id) {
+                break;
+            }
+            let Some(node) = kernel.node(id) else {
+                break;
+            };
+            if node.props.bool(PropId::AccessibilityElementsHidden) == Some(true) {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
     /// A node's accessible name: its label, else a button's face, else its
     /// words, else its `title` (accname's tooltip attribute, step 2I).
     pub(super) fn access_name(&self, node: &NodeRef<'_>) -> String {
@@ -922,7 +1011,7 @@ impl<D: DataSource> Presenter<D> {
         include_hidden: bool,
         seen: &mut BTreeSet<ViewId>,
     ) -> String {
-        if let Some(label) = self.access_label_in(node, seen) {
+        if let Some(label) = self.access_label(node) {
             return label;
         }
         if node.node_type == NodeType::Text {

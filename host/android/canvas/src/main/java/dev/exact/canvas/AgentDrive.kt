@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
@@ -429,7 +430,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         tokens
     } else emptySet()
     val top = windows.asReversed().firstOrNull { view ->
-        if (view.visibility != View.VISIBLE) return@firstOrNull false
+        if (!view.isAttachedToWindow || view.visibility != View.VISIBLE) return@firstOrNull false
         val lp = view.layoutParams as? WindowManager.LayoutParams
         if (lp != null && (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
             return@firstOrNull false
@@ -439,19 +440,36 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         else belongsToActivity(view.context, activity)
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
-        top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
-        if (!top.isAttachedToWindow || !top.isShown) {
-            return HostedBackResult(HostedBackKind.Handled)
-        }
-        val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
-        val closed = !top.isAttachedToWindow || !top.isShown
-        return if (closed || up) {
-            HostedBackResult(HostedBackKind.Handled)
-        } else {
-            HostedBackResult(
+        val topType = (top.layoutParams as? WindowManager.LayoutParams)?.type
+        // On API 33+, dialogs own predictive Back via WindowOnBackInvokedDispatcher; sending
+        // synthetic KEYCODE_BACK first would invoke OnKeyListener and bypass PRIORITY_OVERLAY.
+        // Sub-windows such as Compose Popup (TYPE_APPLICATION_PANEL) still handle KEYCODE_BACK.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            (topType == null || topType < WindowManager.LayoutParams.FIRST_SUB_WINDOW ||
+                topType == WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+        ) {
+            return HostedBackResult(
                 HostedBackKind.Failed,
                 "modal window above the page uses predictive Back; cannot dispatch through public API",
             )
+        }
+        val downEvent = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        val down = top.dispatchKeyEvent(downEvent)
+        if (!top.isAttachedToWindow || !top.isShown) {
+            return HostedBackResult(HostedBackKind.Handled)
+        }
+        val downHandled = down && top.keyDispatcherState?.isTracking(downEvent) != true
+        val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        val closed = !top.isAttachedToWindow || !top.isShown
+        return if (closed || up || downHandled) {
+            HostedBackResult(HostedBackKind.Handled)
+        } else {
+            val detail = if (Build.VERSION.SDK_INT >= 33) {
+                "modal window above the page declined KEYCODE_BACK or uses predictive Back; cannot dispatch through public API"
+            } else {
+                "modal window above the page did not handle KEYCODE_BACK"
+            }
+            HostedBackResult(HostedBackKind.Failed, detail)
         }
     }
     return if (owners != null && owners.dispatchHostedBackForAgent()) {
