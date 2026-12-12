@@ -13,7 +13,9 @@
 //! panics, is a 500 and the server keeps serving. Each render prints one
 //! line: location, status, time, answers, pending and bytes.
 //! Successful `cached` pages are also kept at the origin for their public
-//! lifetime, bounded to 64 locations and 32 MiB. Other routes render fresh.
+//! lifetime, bounded to 64 locations and 32 MiB, and for their
+//! `stale-while-revalidate` window after it: a page past its lifetime is
+//! sent at once while one render replaces it. Other routes render fresh.
 
 use crate::encode::{self, Accepts, Variants};
 use crate::files::{asset_shaped, percent_decode};
@@ -122,6 +124,14 @@ struct Shared {
     /// What of the viewport the plan reads (LLP 1048.006).
     reads: crate::viewport::Reads,
     pages: Mutex<VecDeque<CachedPage>>,
+    /// The kept pages (target and class) a render is replacing in the
+    /// background: one at a time each, at most `renders` in all. A drain
+    /// waits for them.
+    refreshing: Mutex<std::collections::HashSet<(String, String)>>,
+    /// The server's drain flag ([`Stopper`]): no refresh starts once it is set.
+    stop: Arc<AtomicBool>,
+    /// The renders' shared HTTP cache, a background refresh's too.
+    http_cache: exact_executor::SharedHttpCache,
     checkpoints: Checkpoints,
     best: Arc<crate::best::Compressor>,
     variants: Variants,
@@ -264,10 +274,12 @@ impl Server {
             .map(|to| format!("/{to}"))
             .collect();
         let auth_callback = crate::files::auth_callback(&serve.dist);
+        let stop = Arc::new(AtomicBool::new(false));
         Ok(Server {
             listener,
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: stop.clone(),
             shared: Shared {
+                stop,
                 serve,
                 plan: plan.into(),
                 delivery,
@@ -276,6 +288,8 @@ impl Server {
                 page_headers,
                 reads,
                 pages: Mutex::new(VecDeque::new()),
+                refreshing: Mutex::default(),
+                http_cache: exact_executor::SharedHttpCache::new(),
                 checkpoints: Checkpoints::default(),
                 best: Arc::default(),
                 variants,
@@ -312,13 +326,11 @@ impl Server {
         // Closing a connection waits on its peer: one thread does that for
         // every connection, and no worker or accept loop does (crate::linger).
         let closing = crate::linger::Linger::start()?;
-        let http_cache = exact_executor::SharedHttpCache::new();
         for _ in 0..shared.serve.renders.max(1) {
             let (shared, waiting, stop) = (shared.clone(), waiting.clone(), self.stop.clone());
             let closer = closing.closer();
-            let http_cache = http_cache.clone();
             std::thread::spawn(move || {
-                crate::executor::set_http_cache(http_cache);
+                crate::executor::set_http_cache(shared.http_cache.clone());
                 let (state, ready) = &*waiting;
                 let mut answered = None;
                 // Its first render's realm, before any request.
@@ -428,7 +440,10 @@ impl Server {
         let until = Instant::now() + shared.serve.deadline * 2 + Duration::from_secs(10);
         while Instant::now() < until {
             let state = waiting.0.lock().unwrap();
-            if state.0.is_empty() && state.1 == renders {
+            if state.0.is_empty()
+                && state.1 == renders
+                && shared.refreshing.lock().unwrap().is_empty()
+            {
                 break;
             }
             drop(state);
@@ -601,7 +616,7 @@ const HEAD: Duration = Duration::from_secs(5);
 /// open for the client's next request ([`idle`]); the worker closes it.
 fn handle<D: DataSource + 'static>(
     mut stream: TcpStream,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     data: fn() -> D,
 ) -> (TcpStream, bool) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -690,7 +705,7 @@ fn encoded(response: &mut Response, encoding: &'static str, body: Vec<u8>) {
 /// left out. A page at its deadline stays: it exists, and asks to be read
 /// again. Renders run `--renders` at a time.
 fn indexed<D: DataSource + 'static>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     data: fn() -> D,
     locations: Vec<String>,
 ) -> Vec<String> {
@@ -849,7 +864,7 @@ fn read_request(stream: &mut TcpStream, within: Duration) -> Result<Request, ()>
 
 fn respond<D: DataSource + 'static>(
     request: &Request,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     data: fn() -> D,
     early: Option<&mut TcpStream>,
 ) -> Response {
@@ -939,10 +954,13 @@ fn respond<D: DataSource + 'static>(
         .as_deref()
         .filter(|_| !request.cdn && request.accepts.dcb());
     let class = shared.reads.class(&request.hints, shared.serve.viewport);
+    let lifetime = shared.serve.lifetime;
     let against;
     {
         let mut pages = shared.pages.lock().unwrap();
-        pages.retain(|page| page.created.elapsed() < shared.serve.lifetime);
+        // Kept for its lifetime and the `stale-while-revalidate` window its
+        // header gives after it, which is as long.
+        pages.retain(|page| page.created.elapsed() < lifetime.saturating_mul(2));
         let page = if request.revalidate {
             None
         } else {
@@ -954,10 +972,19 @@ fn respond<D: DataSource + 'static>(
             drop(pages);
             return render_kept(request, policy, notfound, wanted, shared, data, early);
         };
-        let response = page
-            .response
-            .clone()
-            .header("Age", page.created.elapsed().as_secs().to_string());
+        // Read once: an age read after retain's is later, and could pass the window it checked.
+        let age = page.created.elapsed().min(lifetime.saturating_mul(2));
+        let response = if age < lifetime {
+            page.response
+                .clone()
+                .header("Age", age.as_secs().to_string())
+        } else {
+            refresh(request, policy, notfound, class.clone(), shared, data);
+            stale(
+                page.response.clone(),
+                lifetime.saturating_mul(2).saturating_sub(age),
+            )
+        };
         let dictionary = wanted.and_then(|hash| match page.pairs.get(hash) {
             Some(made) => Some(Err(made.clone())),
             None => pages
@@ -975,6 +1002,93 @@ fn respond<D: DataSource + 'static>(
     pair(response, &hash, &dictionary, request, shared)
 }
 
+/// How long a shared cache may keep a stale page it was sent: about as long
+/// as its refresh takes, so the next request after that gets the new page.
+const STALE_SHARE: Duration = Duration::from_secs(5);
+
+/// A kept page sent past its lifetime: a shared cache may keep it for
+/// [`STALE_SHARE`] at most, and never past its window (`left`). It carries
+/// no `Age`, which would be past that `s-maxage`: a cache that read the
+/// stored lifetime and ignored `Age` would keep it for a whole lifetime more.
+fn stale(mut response: Response, left: Duration) -> Response {
+    let share = left.min(STALE_SHARE).as_secs().max(1);
+    response
+        .headers
+        .retain(|(name, _)| *name != "Cache-Control");
+    response.header(
+        "Cache-Control",
+        format!("public, max-age=0, s-maxage={share}"),
+    )
+}
+
+/// Takes a kept page off `Shared::refreshing` when its refresh ends, a
+/// panicking one too, as `shared_cache::Refresh` does for a refetch.
+struct Refreshing {
+    shared: Arc<Shared>,
+    key: (String, String),
+}
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        self.shared.refreshing.lock().unwrap().remove(&self.key);
+    }
+}
+
+/// Replace a kept page past its lifetime with a render on a thread of its
+/// own, as the HTTP cache refetches a stale reply (`shared_cache::refresh`):
+/// one per page at a time, at most `renders` at once (a page asked while
+/// they run is sent stale and asks again). A render that fails or is not
+/// kept leaves the old page, which ends with its window.
+fn refresh<D: DataSource + 'static>(
+    request: &Request,
+    policy: Option<RenderPolicy>,
+    notfound: bool,
+    class: String,
+    shared: &Arc<Shared>,
+    data: fn() -> D,
+) {
+    let key = (request.target.clone(), class);
+    {
+        // Under the lock a drain reads: a refresh it doesn't see never starts.
+        let mut refreshing = shared.refreshing.lock().unwrap();
+        if shared.stop.load(Ordering::SeqCst)
+            || refreshing.contains(&key)
+            || refreshing.len() >= shared.serve.renders.max(1)
+        {
+            return;
+        }
+        refreshing.insert(key.clone());
+    }
+    let guard = Refreshing {
+        shared: shared.clone(),
+        key,
+    };
+    let request = Request {
+        method: "GET".into(),
+        target: request.target.clone(),
+        if_none_match: None,
+        revalidate: true,
+        no_store: false,
+        accepts: Accepts::default(),
+        cdn: false,
+        dictionary: None,
+        navigate: false,
+        keep: false,
+        hints: request.hints,
+        faults: None,
+    };
+    // A thread that cannot start drops the guard with its closure.
+    let _ = std::thread::Builder::new()
+        .name("render-page-refresh".into())
+        .spawn(move || {
+            let shared = guard.shared.clone();
+            crate::executor::set_http_cache(shared.http_cache.clone());
+            render_kept(&request, policy, notfound, None, &shared, data, None);
+            crate::shutdown_render_thread();
+            drop(guard);
+        });
+}
+
 /// A miss on a kept route: render, keep the page, and send it as the other
 /// kept pages go.
 fn render_kept<D: DataSource + 'static>(
@@ -982,7 +1096,7 @@ fn render_kept<D: DataSource + 'static>(
     policy: Option<RenderPolicy>,
     notfound: bool,
     wanted: Option<&str>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     data: fn() -> D,
     early: Option<&mut TcpStream>,
 ) -> Response {
