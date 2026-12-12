@@ -898,8 +898,18 @@ impl Parser {
             let (name, span) = p.field_name()?;
             p.expect_punct(":")?;
             let ty = p.type_expr()?;
+            let default = if p.eat_punct("=") {
+                Some(p.field_default()?)
+            } else {
+                None
+            };
             p.newline()?;
-            Ok(Field { name, ty, span })
+            Ok(Field {
+                name,
+                ty,
+                default,
+                span,
+            })
         })?;
         for (index, field) in fields.iter().enumerate() {
             if let Some(first) = fields[..index]

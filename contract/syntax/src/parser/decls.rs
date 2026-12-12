@@ -6,6 +6,47 @@
 use super::*;
 
 impl Parser {
+    /// A shape field's default: a literal, so a shape's declaration reads
+    /// nothing a literal could not (`NUMBER | "-" NUMBER | STRING | "true" | "false" | "none" | "[" "]"`).
+    pub(super) fn field_default(&mut self) -> R<Expr> {
+        let reject = |span: Span| {
+            SyntaxError {
+            id: "syntax-field-default",
+            message:
+                "a field's default is a literal: a number, a string, `true`, `false`, `none` or `[]`"
+                    .into(),
+            span,
+            related: Vec::new(),
+        }
+        };
+        let token = self.next();
+        let e = match token.kind {
+            TokenKind::Number(n) => Expr::Number(n, token.span),
+            TokenKind::Str(s) => Expr::Str(s, token.span),
+            TokenKind::Ident(ref w) if w == "true" => Expr::Bool(true, token.span),
+            TokenKind::Ident(ref w) if w == "false" => Expr::Bool(false, token.span),
+            TokenKind::Ident(ref w) if w == "none" => Expr::None(token.span),
+            TokenKind::Punct("-") => {
+                let next = self.next();
+                let TokenKind::Number(n) = next.kind else {
+                    return Err(reject(token.span));
+                };
+                Expr::Unary(UnOp::Neg, Box::new(Expr::Number(n, next.span)), token.span)
+            }
+            TokenKind::Punct("[") => {
+                if !self.eat_punct("]") {
+                    return Err(reject(token.span));
+                }
+                Expr::List(Vec::new(), token.span)
+            }
+            _ => return Err(reject(token.span)),
+        };
+        if !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            return Err(reject(self.peek().span));
+        }
+        Ok(e)
+    }
+
     /// `mutation NAME as shape T [queue | parallel] [refreshes a, b] [then action]`.
     /// The clauses after the shape may continue on deeper-indented lines, in
     /// the same order (the codeedit diary: `then` on the next line was

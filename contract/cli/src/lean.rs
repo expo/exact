@@ -946,10 +946,8 @@ impl Emitter<'_> {
                     None => ".none".into(),
                 };
                 let mut fields = Vec::new();
-                for a in args {
-                    if let Expr::NamedArg(n, v, _) = a {
-                        fields.push(format!("({}, {})", string(n), self.expr(v)?));
-                    }
+                for (n, v) in contract_types::records::record_fields(shapes, name, args) {
+                    fields.push(format!("({}, {})", string(n), self.expr(v)?));
                 }
                 format!("(.record {} {base} [{}])", string(name), fields.join(", "))
             }
@@ -1114,7 +1112,11 @@ impl Emitter<'_> {
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.
-                let parts = match contract_lower::expr::observe_args(name, args) {
+                let parts = match contract_lower::expr::observe_args(
+                    name,
+                    args,
+                    &self.checked.types.shapes,
+                ) {
                     Some(flat) => flat
                         .iter()
                         .map(|e| self.expr(e))

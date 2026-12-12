@@ -26,7 +26,7 @@ pub(super) fn args(
         let record = name == "observeAttributes" || (name == "observe" && i == 1);
         // The attributes must be constructed here: a record value carries no
         // field names for the host.
-        if record && !arg.constructs_shape() {
+        if record && !crate::records::constructs_shape(arg, shapes) {
             return err(
                 "type-observe",
                 format!("{usage}: the attributes are a shape constructed here, every field named"),
@@ -55,7 +55,10 @@ const FEEDBACK: &str = "`observeFeedback(id, message)`, `observeFeedback(id, mes
 /// The id and message are strings, then a rating with an optional scale, all
 /// numbers. A last argument that constructs a shape is the attributes.
 fn feedback(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
-    let shape = args.len() > 2 && args.last().is_some_and(Expr::constructs_shape);
+    let shape = args.len() > 2
+        && args
+            .last()
+            .is_some_and(|e| crate::records::constructs_shape(e, shapes));
     let numbers = args.len().saturating_sub(2 + usize::from(shape));
     if args.len() < 2 || !matches!(numbers, 0 | 1 | 3) {
         return err("type-observe", FEEDBACK.to_string(), span);

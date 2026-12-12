@@ -564,3 +564,20 @@ fn dotted_platform_attributes_keep_tight_equals_and_full_spans() {
         "apple.mapType".len() as u32
     );
 }
+
+#[test]
+fn shape_field_defaults_keep_their_spacing() {
+    let src = "\
+shape Item
+  title: string
+  done: bool = false
+  count: number = -1
+  tags: string[] = []
+  note: option<string> = none
+
+component A
+  view
+    text \"\"
+";
+    assert_eq!(preserved(src), src);
+}

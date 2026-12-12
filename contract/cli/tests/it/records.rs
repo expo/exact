@@ -135,7 +135,7 @@ fn a_record_names_every_field_once_and_nothing_else() {
     let e = refused("F(a=\"x\")");
     assert_eq!(e.id, "type-record-missing", "{e}");
     assert!(e.message.contains("`b`, `c` are missing"), "{e}");
-    assert!(e.message.contains("never defaulted"), "{e}");
+    assert!(e.message.contains("`field: type = literal`"), "{e}");
     assert_eq!((e.span.line, e.span.col), (8, 14));
     let e = refused("F(a=\"x\", b=1, c=true, d=2)");
     assert_eq!(e.id, "type-record-unknown-field", "{e}");
@@ -186,6 +186,103 @@ fn only_a_declared_shape_is_built_and_a_fn_may_not_take_its_name() {
     )
     .unwrap_err();
     assert_eq!(e.id, "type-fn-shape-name", "{e}");
+}
+
+const DEFAULTED: &str = "shape D\n  title: string\n  done: bool = false\n  count: number = -1\n  tags: string[] = []\n  note: option<string> = none\n  kind: enum<\"a\", \"b\"> = \"a\"\n";
+
+/// A literal that omits a defaulted field takes its declared default; a copy
+/// keeps its base's value, and a field without a default is still required.
+#[test]
+fn a_literal_takes_an_omitted_fields_default_and_a_copy_its_base() {
+    let src = format!(
+        "{DEFAULTED}component App\n  state d = D(title=\"a\")\n  derive given = D(title=\"b\", done=true, kind=\"b\")\n  derive copied = D(given, title=\"c\")\n  view\n    text d.title\n"
+    );
+    let r = boot(&src);
+    let defaults = [
+        Value::Bool(false),
+        Value::Number(-1.0),
+        Value::list(vec![]),
+        Value::Option(None),
+        Value::str("a"),
+    ];
+    let record = |title: &str, done: bool, kind: &str| {
+        let mut fields = vec![Value::str(title)];
+        fields.extend(defaults.iter().cloned());
+        fields[1] = Value::Bool(done);
+        fields[5] = Value::str(kind);
+        Value::record(fields)
+    };
+    assert_eq!(r.slot("d"), Some(&record("a", false, "a")));
+    assert_eq!(r.derive("given"), Some(&record("b", true, "b")));
+    assert_eq!(r.derive("copied"), Some(&record("c", true, "b")));
+    let e = contract::compile(&format!(
+        "{DEFAULTED}component App\n  derive d = D(done=true)\n  view\n    text d.title\n"
+    ))
+    .unwrap_err();
+    assert_eq!(e.id, "type-record-missing", "{e}");
+    assert!(e.message.contains("`title` is missing"), "{e}");
+}
+
+#[test]
+fn a_fields_default_is_a_literal_of_its_type() {
+    for default in [
+        "other",
+        "\"a\" + \"b\"",
+        "[1]",
+        "some(1)",
+        "now()",
+        "(1)",
+        "-(1)",
+    ] {
+        let src =
+            format!("shape D\n  n: number = {default}\ncomponent App\n  view\n    text \"a\"\n");
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "syntax-field-default", "{default}: {e}");
+    }
+    let e =
+        contract::compile("shape D\n  n: number = \"1\"\ncomponent App\n  view\n    text \"a\"\n")
+            .unwrap_err();
+    assert_eq!(e.id, "type-argument", "{e}");
+    assert!(
+        e.message
+            .contains("field `n` of `D` is `number`, and its default is `string`"),
+        "{e}"
+    );
+}
+
+/// Defaults are the literal's alone: an answer still names every field.
+#[test]
+fn an_answer_still_names_a_defaulted_field() {
+    let src = format!(
+        "{DEFAULTED}component App\n  resource d = echo(D(title=\"a\")) as shape D\n  view\n    text d.title\n"
+    );
+    let r = boot(&src);
+    let answer = |value: &str| {
+        exact_runner::agent::handle(
+            &r,
+            &format!(r#"{{"op":"prefer","faults":{{"answerSource":"echo","value":{value}}}}}"#),
+        )
+    };
+    let missing = answer(r#"{"title":"x","count":1,"tags":[],"note":null,"kind":"a"}"#);
+    assert!(missing.contains("field `done` is missing"), "{missing}");
+    let whole = answer(r#"{"title":"x","done":true,"count":1,"tags":[],"note":null,"kind":"a"}"#);
+    assert!(!whole.contains("\"error\""), "{whole}");
+    // So the declarations TypeScript answers with still require it.
+    let types = |src: &str| contract::typescript(&contract::compile(src).unwrap()).unwrap();
+    let undefaulted = src
+        .replace(" = false", "")
+        .replace(" = -1", "")
+        .replace(" = []", "")
+        .replace(" = none", "")
+        .replace(" = \"a\"\n", "\n")
+        .replace(
+            "D(title=\"a\")",
+            "D(title=\"a\", done=false, count=-1, tags=[], note=none, kind=\"a\")",
+        );
+    assert!(!undefaulted.contains(" = false"), "{undefaulted}");
+    let declared = types(&src);
+    assert!(declared.contains("\"done\": T"), "{declared}");
+    assert_eq!(declared, types(&undefaulted));
 }
 
 fn boot(src: &str) -> Runner<Source> {
