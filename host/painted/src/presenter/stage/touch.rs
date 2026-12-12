@@ -436,6 +436,29 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// A sample between a batch's points while a sheet's drag is past its
+    /// slop: its velocity and contact only, since the batch's last point, or
+    /// the lift after it, places the sheet from the finger. Whether it was taken (any other
+    /// stage contact takes every point as a move).
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::presenter) fn stage_sample(&mut self, x: f32, y: f32, event: f64) -> bool {
+        let Some(Gesture::Drag {
+            moving: true,
+            sampled_ms,
+            velocity,
+            contact,
+            ..
+        }) = &mut self.stage.gesture
+        else {
+            return false;
+        };
+        velocity.push(event / 1000., Value::scalar(y.into()));
+        *sampled_ms = event;
+        contact.at = (x, y);
+        contact.event_ms = event;
+        true
+    }
+
     pub(in crate::presenter) fn clear_pending_sheet_drag(&mut self) {
         self.stage
             .gesture
@@ -490,12 +513,9 @@ impl<D: DataSource> Presenter<D> {
                 delivered_ms: now,
             };
         }
-        let h = self.viewport.1;
-        let Some(highest) =
-            (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
-        else {
+        if self.front_sheets().next().is_none() {
             return Ok(false);
-        };
+        }
         match self.stage.gesture {
             Some(Gesture::Scrim { .. }) => return Ok(true),
             Some(Gesture::Bar {
@@ -561,14 +581,30 @@ impl<D: DataSource> Presenter<D> {
             Some(Gesture::Drag { .. }) => {}
             None => return Ok(false),
         }
+        self.follow_finger(y);
+        Ok(true)
+    }
+
+    /// Place a sheet's drag past its slop from the finger at `y`, no higher
+    /// than the front sheet's tallest detent.
+    fn follow_finger(&mut self, y: f32) {
+        let h = self.viewport.1;
+        let Some(highest) =
+            (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
+        else {
+            return;
+        };
         if let Some(Gesture::Drag {
-            finger, start, top, ..
+            moving: true,
+            finger,
+            start,
+            top,
+            ..
         }) = &mut self.stage.gesture
         {
             *top = (*start + y - finger.1).clamp(highest, h);
             self.dirty = true;
         }
-        Ok(true)
     }
 
     /// A contact up: a press on the scrim dismisses; a drag settles on the
@@ -606,6 +642,12 @@ impl<D: DataSource> Presenter<D> {
                     velocity.reset();
                 }
                 let _ = self.stage_move(x, y, now, event, Slop::Local)?;
+            } else {
+                // A lift where the batch's last sample was: that sample
+                // (`stage_sample`) took its velocity but did not place the
+                // sheet, so the sheet settles from the finger, not from the
+                // batch before it.
+                self.follow_finger(y);
             }
         }
         let Some(gesture) = self.stage.gesture.take() else {

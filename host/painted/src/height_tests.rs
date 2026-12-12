@@ -1053,3 +1053,46 @@ fn receipt_free_resize_creating_slack_spacer_preserves_viewport_translate_restat
         "viewport-relative PressTranslate on list must bump presented_generation"
     );
 }
+
+#[test]
+fn each_accepted_held_height_moves_the_presented_generation() {
+    // A held value lays out without a commit (the kernel's epoch stays), so
+    // the presented generation is what marks the last paint stale: a host
+    // that moves its last paint while it is unchanged would show the old
+    // height (Android's reader did, one drag move in two or three).
+    let mut h = boot(Box::new(MonospaceMeasurer::default()));
+    let panel = panel(&h);
+    h.set_height_owner(Some(panel)).unwrap();
+    let held = h.hold_begin(panel, Property::Height, 0.).unwrap().unwrap();
+    let epoch = h.kernel().epoch();
+    let mut was = h.presented_generation;
+    for (at, px) in [(16., 200.), (33., 220.), (50., 240.)] {
+        assert!(h.hold_update(held.token, Value::scalar(px), at).unwrap());
+        assert_ne!(
+            h.presented_generation, was,
+            "held height {px} left the generation"
+        );
+        was = h.presented_generation;
+    }
+    assert_eq!(h.kernel().epoch(), epoch, "a held height commits nothing");
+}
+
+#[test]
+fn a_held_height_that_snaps_back_on_its_end_moves_the_presented_generation() {
+    // With no transition the end lays the authored height out at once, with
+    // no commit: only the presented generation marks the held paint stale.
+    let mut h = boot(Box::new(MonospaceMeasurer::default()));
+    let panel = panel(&h);
+    let mut patch = StyleProps::default();
+    patch.mask.set(StyleId::Transition);
+    assert!(style(&mut h, patch).is_none());
+    h.set_height_owner(Some(panel)).unwrap();
+    let held = h.hold_begin(panel, Property::Height, 0.).unwrap().unwrap();
+    assert!(h.hold_update(held.token, Value::scalar(240.), 16.).unwrap());
+    assert_eq!(h.kernel().node(panel).unwrap().frame.height, 240.);
+    let (was, epoch) = (h.presented_generation, h.kernel().epoch());
+    assert!(h.hold_end(held.token, HoldEnd::Cancel, 33.).unwrap());
+    assert_eq!(h.kernel().node(panel).unwrap().frame.height, 180.);
+    assert_eq!(h.kernel().epoch(), epoch, "the snap commits nothing");
+    assert_ne!(h.presented_generation, was, "the snap left the generation");
+}

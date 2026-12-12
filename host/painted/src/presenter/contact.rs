@@ -114,6 +114,7 @@ impl Contact {
     }
     #[cfg(any(target_os = "android", test))]
     pub(super) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
+        // A recognized hold's samples are `Presenter::hold_sample`'s.
         if !self.panning
             || self.canvas.is_some()
             || self.pinch.is_some()
@@ -1176,7 +1177,10 @@ impl<D: DataSource> Presenter<D> {
             ),
             HeldKind::Height { .. } => self.move_height_drag(
                 held,
-                Value::new((contact.origin.0 - x) as f64, (contact.origin.1 - y) as f64),
+                Value::new(
+                    contact.origin.0 as f64 - x as f64,
+                    contact.origin.1 as f64 - y as f64,
+                ),
                 now_ms,
                 event_ms,
             ),
