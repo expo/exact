@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.text.InputType
 import android.view.ContentInfo
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -503,7 +504,20 @@ class FieldsTest {
         assertEquals(1, port.height)
         assertTrue("and keeps the focus", text.isFocused)
 
+        assertTrue("no retained pixel can receive a drag", port.x + port.width <= 0f && port.y + port.height <= 0f)
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 21f, 101f, 0)
+        try { assertFalse("the covered field does not take a tap", fields.touch(down)) } finally { down.recycle() }
+        assertEquals(20f, port.x + text.x, 0f)
+        assertEquals(100f, port.y + text.y, 0f)
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, value = "hello"))))
+        assertEquals(200, port.width)
+        assertEquals(48, port.height)
+        assertEquals(20f, port.x, 0f)
+        assertEquals(100f, port.y, 0f)
+        assertTrue(text.isFocused)
+
         // Once the focus goes, the port is empty again, as for any field covered whole.
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, value = "hello", clip = floatArrayOf(0f, 500f, 400f, 100f)))))
         text.clearFocus()
         ShadowLooper.idleMainLooper()
         assertFalse(text.isFocused)

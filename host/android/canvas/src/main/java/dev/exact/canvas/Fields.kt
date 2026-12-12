@@ -846,16 +846,17 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
             }
         }
-        val px = left.roundToInt()
-        val py = top.roundToInt()
-        // A field clipped away whole has an empty port, which no drag finds
-        val whole = right > left && bottom > top
-        // The platform takes the focus from a view resized to nothing, and from the field inside it. A focused field can
-        // be covered whole for a moment (the keyboard lifts a bar over it), so its port keeps one pixel until the
-        // focus goes ([listen] empties it then). At most that pixel of the field can show.
-        val least = if (f.text.isFocused) 1 else 0
-        val pw = max(least, if (whole) (right - left).roundToInt() else 0)
-        val ph = max(least, if (whole) (bottom - top).roundToInt() else 0)
+        val width = (right - left).roundToInt()
+        val height = (bottom - top).roundToInt()
+        val visible = width > 0 && height > 0
+        // Android takes focus away when the port has no size. While the field is completely covered, keep
+        // a focused port one pixel wide and high outside the reader, where it cannot draw or receive a drag.
+        // The text's translation below still places its cursor at the field. Clear the port on blur.
+        val retained = if (f.text.isFocused) 1 else 0
+        val px = if (visible) left.roundToInt() else -retained
+        val py = if (visible) top.roundToInt() else -retained
+        val pw = if (visible) width else retained
+        val ph = if (visible) height else retained
         val lp = f.port.layoutParams
         if (lp.width != pw || lp.height != ph || f.port.right != pw || f.port.bottom != ph) {
             // Update the clip port's bounds directly so scroll-edge clipping does not trigger ViewRootImpl layout.
