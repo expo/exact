@@ -58,67 +58,35 @@ fn it_is_information_like_forma_unreachable() {
 }
 
 #[test]
-fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
+fn popover_anchor_insets_draw_on_every_graphical_host() {
     let view = "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(center)\"\n      column popover=\"auto\" left=14 right=14 bottom=\"anchor(top)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\" inset=10\n      box position=\"fixed\" top=20 bottom=10\n";
-    // Web and painted targets (Linux, Windows, Android) ship no undrawn host for literal block anchor() insets.
+    let all_targets = "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}";
     assert_eq!(
-        undrawn(&app("anchor-web", "\"web\": {}", view)),
+        undrawn(&app("anchor-all", all_targets, view)),
         Vec::<String>::new()
     );
+    let prop_view = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
+    assert_eq!(
+        undrawn(&app("anchor-prop-all", all_targets, prop_view)),
+        Vec::<String>::new()
+    );
+    let tpl_view = "fn edge(): string = \"bottom\"\ncomponent App\n  view\n    column\n      Card(side=\"bottom\")\n      column popover=\"auto\" left=14 right=14 top=`anchor(bottom)`\n      column popover=\"auto\" left=14 right=14 top=`anchor(${edge()})`\n      column popover=\"auto\" left=14 right=14 top=`anchor(bottom)` inset=10\ncomponent Card\n  props\n    side: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=`anchor(${side})` position-try-fallbacks=\"flip-block\"\n";
+    assert_eq!(
+        undrawn(&app("anchor-tpl-all", all_targets, tpl_view)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn style_undrawn_folds_constant_templates_like_lowering() {
+    let svg_tpl = "component App\n  view\n    svg width=20 height=20\n      Shade(mode=\"normal\")\n      Shade(mode=\"multiply\")\ncomponent Shade\n  props\n    mode: string\n  view\n    rect width=10 height=10 mix-blend-mode=`${mode}`\n";
     assert_eq!(
         undrawn(&app(
-            "anchor-painted",
-            "\"linux\": {}, \"windows\": {}, \"android\": {}",
-            view
+            "blend-tpl-svg",
+            "\"ios\": {}, \"macos\": {}, \"android\": {}, \"web\": {}",
+            svg_tpl
         )),
         Vec::<String>::new()
-    );
-    // Unsupported Apple targets (iOS, tvOS, macOS) read `anchor_top` /
-    // `anchor_bottom`'s `hosts` entries, counting distinct non-overridden declarations.
-    let messages = undrawn(&app(
-        "anchor-native",
-        "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
-        view,
-    ));
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert!(
-        messages[0].starts_with("`top` is not drawn on ")
-            && messages[0].contains("set 2 times, the first at line 4")
-            && messages[0].contains("`contract vocab top`"),
-        "{}",
-        messages[0]
-    );
-    assert!(
-        messages[1].starts_with("`bottom` is not drawn on ")
-            && messages[1].contains("set at line 6")
-            && messages[1].contains("`contract vocab bottom`"),
-        "{}",
-        messages[1]
-    );
-    for msg in &messages {
-        for host in ["ios", "tvos", "macos"] {
-            assert!(msg.contains(host), "missing {host} in {msg}");
-        }
-        for placed in ["host.web", "linux", "windows", "android"] {
-            assert!(!msg.contains(placed), "unexpected {placed} in {msg}");
-        }
-    }
-
-    // Literal anchor() arriving via a component prop reports style-undrawn on Apple targets too.
-    let prop_view = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
-    let apple = undrawn(&app(
-        "anchor-apple-prop",
-        "\"ios\": {}, \"macos\": {}, \"web\": {}",
-        prop_view,
-    ));
-    assert_eq!(apple.len(), 1, "{apple:?}");
-    assert!(
-        apple[0].starts_with("`top` is not drawn on ")
-            && apple[0].contains("ios")
-            && apple[0].contains("macos")
-            && !apple[0].contains("host.web"),
-        "{}",
-        apple[0]
     );
 }
 
@@ -156,17 +124,15 @@ component App
 }
 
 #[test]
-fn box_transform_reports_style_undrawn_for_android_only() {
+fn box_transform_draws_on_every_graphical_host() {
     let view = r#"component App
   view
     column
       box transform="skewX(-3deg) scaleY(1.06)" width=100 height=40
       box scale=2 transform="translate(0px, 25px)" width=100 height=40
-      box transform="skewX(-3deg) scaleY(106%)" width=100 height=40
       box transform="skewX(10deg)" width=100 height=40
         @media (min-width: 600px)
           transform="skewX(-3deg)"
-      box transform="translate(0px, 25px) scale(0.8)" width=100 height=40
       box transform="none" width=100 height=40
       svg width=20 height=20
         rect width=10 height=10 transform="skewX(-3deg)"
@@ -174,38 +140,8 @@ fn box_transform_reports_style_undrawn_for_android_only() {
     assert_eq!(
         undrawn(&app(
             "transform-drawn",
-            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}",
+            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}",
             view
-        )),
-        Vec::<String>::new()
-    );
-    let messages = undrawn(&app(
-        "transform-native",
-        "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
-        view,
-    ));
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    let msg = &messages[0];
-    assert!(
-        msg.starts_with("`transform` is not drawn on ")
-            && msg.contains("expo/exact#3322")
-            && msg.contains("set 5 times, the first at line 4")
-            && msg.contains("`contract vocab transform`"),
-        "{msg}"
-    );
-    assert!(msg.contains("android"), "missing android in {msg}");
-    // Apple, desktop painted and web hosts draw it (macOS best-effort, not refused).
-    for host in ["ios", "tvos", "macos", "linux", "windows", "host.web"] {
-        assert!(!msg.contains(host), "unexpected {host} in {msg}");
-    }
-    // Rewritten-only box transforms (including beside `@media scale` or `@media transform="none"`)
-    // lower to individual rows and emit no warning.
-    let rewritten = "component App\n  view\n    column\n      box transform=\"translate(0px, 25px) scale(0.8)\" width=100 height=40\n      box transform=\"translate(0px, 25px)\" width=100 height=40\n        @media (min-width: 600px)\n          scale=2\n      box transform=\"translateY(50%)\" width=100 height=40\n        @media (min-width: 600px)\n          transform=\"none\"\n";
-    assert_eq!(
-        undrawn(&app(
-            "transform-rewritten",
-            "\"ios\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}",
-            rewritten,
         )),
         Vec::<String>::new()
     );

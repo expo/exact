@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.text.InputType
 import android.view.ContentInfo
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -478,6 +479,50 @@ class FieldsTest {
         assertEquals(28, port.height)
         assertEquals(80f, port.translationY, 0f)
         assertEquals(-20f, port.getChildAt(0).translationY, 0f)
+    }
+
+    @Config(shadows = [ComposingHost::class])
+    @Test fun aFocusedFieldCoveredWholeKeepsItsFocus() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        val root = FrameLayout(activity).apply { addView(fields, FrameLayout.LayoutParams(400, 800)) }
+        activity.setContentView(root)
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 400, 800)
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, flags = 0, value = "hello"))))
+        val port = fields.getChildAt(0) as FrameLayout
+        val text = port.getChildAt(0) as EditText
+        assertTrue(text.requestFocus())
+        assertTrue(text.isFocused)
+
+        // The clip no longer reaches the field, as when the keyboard lifts a bar over it: the port is not left empty,
+        // because the platform takes the focus from a view of no size.
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, flags = 0, value = "hello", clip = floatArrayOf(0f, 500f, 400f, 100f)))))
+        ShadowLooper.idleMainLooper()
+        assertEquals("covered whole, a focused field's port keeps a pixel", 1, port.width)
+        assertEquals(1, port.height)
+        assertTrue("and keeps the focus", text.isFocused)
+
+        assertTrue("no retained pixel can receive a drag", port.x + port.width <= 0f && port.y + port.height <= 0f)
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 21f, 101f, 0)
+        try { assertFalse("the covered field does not take a tap", fields.touch(down)) } finally { down.recycle() }
+        assertEquals(20f, port.x + text.x, 0f)
+        assertEquals(100f, port.y + text.y, 0f)
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, value = "hello"))))
+        assertEquals(200, port.width)
+        assertEquals(48, port.height)
+        assertEquals(20f, port.x, 0f)
+        assertEquals(100f, port.y, 0f)
+        assertTrue(text.isFocused)
+
+        // Once the focus goes, the port is empty again, as for any field covered whole.
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, value = "hello", clip = floatArrayOf(0f, 500f, 400f, 100f)))))
+        text.clearFocus()
+        ShadowLooper.idleMainLooper()
+        assertFalse(text.isFocused)
+        assertEquals(0, port.width)
+        assertEquals(0, port.height)
     }
 
     @Test fun focusingAnOffscreenHostedFieldDoesNotAskAncestorsToScroll() {
@@ -1209,6 +1254,73 @@ class FieldsTest {
         fields.onWindowFocusChanged(true)
         assertTrue("window focus opens pending keyboard", shadowImm.isSoftInputVisible)
         assertEquals(3, DeferredImm.shows)
+    }
+
+    @Config(shadows = [ScrollTouchTest.Host::class])
+    @Test fun hostedFieldViewTakesRotationAndScaleFromDrawnMatrixAndLeavesShearUpright() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.intent.putExtra("warm", "0")
+        val view = ExactView(activity, false) {}
+        val fields = Fields(activity).also { it.adopted(view) }
+        val root = FrameLayout(activity)
+        root.addView(view, FrameLayout.LayoutParams(400, 400))
+        root.addView(fields, FrameLayout.LayoutParams(400, 400))
+        activity.setContentView(root)
+        fields.told(statement(listOf(Told(1, 50f, 30f, 100f, 40f, 1, value = "hi"))))
+        val text = fields.text(1)!!
+        val port = text.parent as Fields.Port
+        val node = fields.node(1)!!
+
+        // 1. Scale (2, 1) at (50, 30): 100×40 field drawn 200×40 wide scales the view and port.
+        val scaleM = android.graphics.Matrix().apply { setScale(2f, 1f); postTranslate(50f, 30f) }
+        view.nativeOrigins.record(null, listOf(PaintedOrigins.Placement(node, 0f, 0f, matrix = scaleM)))
+        fields.place()
+        assertEquals(0f, text.pivotX, 1e-4f)
+        assertEquals(0f, text.pivotY, 1e-4f)
+        assertEquals(0f, text.rotation, 1e-4f)
+        assertEquals(2f, text.scaleX, 1e-4f)
+        assertEquals(1f, text.scaleY, 1e-4f)
+        assertEquals(200, port.width)
+        assertEquals(40, port.height)
+        assertEquals(50f, port.translationX + text.translationX, 1e-3f)
+        assertEquals(30f, port.translationY + text.translationY, 1e-3f)
+
+        // 2. Rotate 90deg CW about (0, 0) placed at (60, 20): local (100, 40) lands in [20..60] × [20..120].
+        val rotM = android.graphics.Matrix().apply { setRotate(90f); postTranslate(60f, 20f) }
+        view.nativeOrigins.record(null, listOf(PaintedOrigins.Placement(node, 0f, 0f, matrix = rotM)))
+        fields.place()
+        assertEquals(90f, text.rotation, 1e-3f)
+        assertEquals(1f, text.scaleX, 1e-4f)
+        assertEquals(1f, text.scaleY, 1e-4f)
+        assertEquals(40, port.width)
+        assertEquals(100, port.height)
+        assertEquals(20f, port.translationX, 1e-3f)
+        assertEquals(20f, port.translationY, 1e-3f)
+        assertEquals(40f, text.translationX, 1e-3f)
+        assertEquals(0f, text.translationY, 1e-3f)
+
+        // 3. Horizontal reflection scale(-1, 1) keeps rotation=0 and scaleX=-1.
+        val flipM = android.graphics.Matrix().apply { setScale(-1f, 1f); postTranslate(150f, 30f) }
+        view.nativeOrigins.record(null, listOf(PaintedOrigins.Placement(node, 0f, 0f, matrix = flipM)))
+        fields.place()
+        assertEquals(0f, text.rotation, 1e-4f)
+        assertEquals(-1f, text.scaleX, 1e-4f)
+        assertEquals(1f, text.scaleY, 1e-4f)
+        assertEquals(100, port.width)
+        assertEquals(50f, port.translationX, 1e-3f)
+        assertEquals(100f, text.translationX, 1e-3f)
+
+        // 4. Shear skewX(20deg) leaves the EditText upright and unscaled at its box corner.
+        val shearM = android.graphics.Matrix().apply { setSkew(0.36397f, 0f); postTranslate(50f, 30f) }
+        view.nativeOrigins.record(null, listOf(PaintedOrigins.Placement(node, 0f, 0f, matrix = shearM)))
+        fields.place()
+        assertEquals(0f, text.rotation, 1e-4f)
+        assertEquals(1f, text.scaleX, 1e-4f)
+        assertEquals(1f, text.scaleY, 1e-4f)
+        assertEquals(100, port.width)
+        assertEquals(40, port.height)
+        assertEquals(50f, port.translationX, 1e-3f)
+        assertEquals(30f, port.translationY, 1e-3f)
     }
 }
 

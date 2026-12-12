@@ -216,6 +216,43 @@ class LayersTest {
         assertEquals(0, recorded)
     }
 
+    @Test fun aRowDrawingALayerRefillsDiscardedLayerNestedLayerAndSlots() {
+        val recorded = ArrayList<Int>()
+        val refilledSlots = ArrayList<Int>()
+        var child: RenderNode? = null
+        val layers = Layers({ node, _, _, _, _, _ ->
+            recorded.add(if (node === child) 2 else 1)
+            node.beginRecording(); node.endRecording()
+        })
+        val parent = layers.node(1); child = layers.node(2)
+        // Outer layer draws child layer 2 via op 29.
+        val parentWords = identityLayer() + intArrayOf(29, 2)
+        layers.set(1, IntBuffer.wrap(parentWords), 0, parentWords.size)
+        layers.set(2, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        parent.beginRecording(); parent.endRecording()
+        child!!.beginRecording(); child!!.endRecording()
+        layers.inRow(1, 10)
+        layers.inRow(1, 20)
+        // Row 10 frees and HWUI discards both layers before row 20 (already recorded) is drawn.
+        layers.rowGone(10)
+        parent.discardDisplayList(); child!!.discardDisplayList()
+        assertFalse(parent.hasDisplayList()); assertFalse(child!!.hasDisplayList())
+        layers.refill(20) { refilledSlots.add(it) }
+        assertTrue(parent.hasDisplayList()); assertTrue(child!!.hasDisplayList())
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // A second draw when display lists are live does not re-record layers, while still checking layer slots.
+        refilledSlots.clear()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // Once row 20 is also freed, refilling it does nothing.
+        layers.rowGone(20)
+        parent.discardDisplayList()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertFalse(parent.hasDisplayList())
+    }
+
     private fun identityLayer(
         dashWord: Int = -1,
         tx: Float = 0f,
@@ -1335,5 +1372,66 @@ class LayersTest {
         assertTrue(layers.scroll(12, 0f, 75f, 1_500_000_000L))
         assertEquals(afterCompositeBind + 1, layers.scrollSamples)
         assertEquals(0.5f, layers.node(9).alpha, 1e-3f)
+    }
+
+    @Test fun scrollBoundTransformTracksMoveScaleAndRotateWithoutRepaintingOrSpinning() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val scale = 2.5f
+        // Layer 10: progress bar scaling X 0 -> 1 at 2.5x device density with transform-origin (0, 4).
+        val barWords = intArrayOf(
+            scale.toRawBits(), 0, 0, scale.toRawBits(), 0, 0, 0f.toRawBits(), 4f.toRawBits(),
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), -1,
+        ) + background
+        // Layer 11: parallax hero translating Y 0 -> 80 points at 2.5x density (0 -> 200 px).
+        val heroWords = intArrayOf(
+            scale.toRawBits(), 0, 0, scale.toRawBits(), 0, 0, 50f.toRawBits(), 50f.toRawBits(),
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), -1,
+        ) + background
+        // Layer 12: view() entry card fading 0 -> 1, translating Y 40 -> 0 points, rotating 0 -> 90 deg.
+        val cardWords = heroWords.copyOf()
+        layers.set(10, IntBuffer.wrap(barWords), 0, barWords.size)
+        layers.place(10, android.graphics.Rect(0, 0, 400, 20))
+        layers.set(11, IntBuffer.wrap(heroWords), 0, heroWords.size)
+        layers.set(12, IntBuffer.wrap(cardWords), 0, cardWords.size)
+        layers.clock(0, 0)
+
+        val barTracks = scrollTrack(3, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f) +
+            scrollTrack(17, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 1f, to = 1f)
+        val heroTracks = scrollTrack(2, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 80f)
+        val cardTracks = scrollTrack(0, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f) +
+            scrollTrack(2, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 40f, to = 0f) +
+            scrollTrack(4, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 90f)
+        layers.tracks(10, IntBuffer.wrap(barTracks), 0, barTracks.size)
+        layers.tracks(11, IntBuffer.wrap(heroTracks), 0, heroTracks.size)
+        layers.tracks(12, IntBuffer.wrap(cardTracks), 0, cardTracks.size)
+
+        assertFalse(layers.sample(0L))
+        assertFalse(layers.playing())
+        assertEquals(0f, layers.node(10).scaleX, 0f)
+        assertEquals(1f, layers.node(10).scaleY, 0f)
+        assertEquals(0f, layers.node(10).pivotX, 1e-3f)
+        assertEquals(10f, layers.node(10).pivotY, 1e-3f)
+        assertFalse("scroll-bound scale never pins a blurry compositing layer", layers.node(10).useCompositingLayer)
+        assertEquals(0f, layers.node(11).translationY, 1e-3f)
+        assertEquals(0f, layers.node(12).alpha, 1e-4f)
+        assertEquals(100f, layers.node(12).translationY, 1e-3f)
+        assertEquals(0f, layers.node(12).rotationZ, 1e-3f)
+
+        assertTrue(layers.scroll(42, 0f, 150f, 16_000_000L))
+        assertFalse(layers.playing())
+        assertEquals(0.75f, layers.node(10).scaleX, 1e-4f)
+        assertEquals(1f, layers.node(10).scaleY, 1e-4f)
+        assertFalse(layers.node(10).useCompositingLayer)
+        assertEquals(150f, layers.node(11).translationY, 1e-3f)
+        assertEquals(0.5f, layers.node(12).alpha, 1e-4f)
+        assertEquals(50f, layers.node(12).translationY, 1e-3f)
+        assertEquals(45f, layers.node(12).rotationZ, 1e-3f)
+
+        assertTrue(layers.scroll(42, 0f, 200f, 32_000_000L))
+        assertEquals(1f, layers.node(10).scaleX, 1e-4f)
+        assertEquals(200f, layers.node(11).translationY, 1e-3f)
+        assertEquals(1f, layers.node(12).alpha, 1e-4f)
+        assertEquals(0f, layers.node(12).translationY, 1e-3f)
+        assertEquals(90f, layers.node(12).rotationZ, 1e-3f)
     }
 }

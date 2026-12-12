@@ -123,6 +123,12 @@ impl WindowFullscreen {
         self.confirmed
     }
 
+    /// Whether the window is confirmed full screen or entering full screen.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) const fn is_active(&self) -> bool {
+        self.confirmed || matches!(self.pending, Some(true))
+    }
+
     /// Handle a bare `requestFullscreen()` (`enter = true`) or `exitFullscreen()` (`enter = false`).
     /// Never flips `exactViewport().fullscreen` optimistically before the window confirms it.
     pub(crate) fn command<D: DataSource>(
@@ -455,6 +461,36 @@ mod tests {
             exact_painted::app::boot_presenter::<()>(&mut config, (800., 600.)).expect("boot");
         assert!(warning.is_none(), "unexpected boot warning: {warning:?}");
         presenter
+    }
+
+    #[test]
+    fn a_resize_between_layout_and_submission_finishes_both_frames() {
+        #[cfg(target_os = "linux")]
+        use super::super::spec;
+        #[cfg(not(target_os = "linux"))]
+        use crate::window_spec as spec;
+
+        let mut p = boot("component App\n  view\n    text \"Size\"\n");
+        let window = FakeWindow::new(false);
+        let mut fs = WindowFullscreen::new((800, 600, 1.0), false);
+        let mut native = window.frame();
+        native.pixel_size = (163, 1512);
+        native.scale = 2.0;
+        window.frame.set(native);
+        assert_eq!(fs.publish_draw(&window, &mut p, 1.), DrawFit::Ready);
+
+        // The X11 window advances before the first frame reaches the surface.
+        native.pixel_size = (170, 1511);
+        window.frame.set(native);
+        let (first, w, h) = spec::next_visible_frame(&mut p).unwrap();
+        assert_eq!((w.get(), h.get()), (163, 1512));
+        assert!(spec::complete_visible_frame(&mut p, &first, 2., || ()).0);
+
+        fs.sync(&window, &mut p, 3., UpdateSource::External);
+        assert_eq!(fs.publish_draw(&window, &mut p, 4.), DrawFit::Ready);
+        let (second, w, h) = spec::next_visible_frame(&mut p).unwrap();
+        assert_eq!((w.get(), h.get()), native.pixel_size);
+        assert!(spec::complete_visible_frame(&mut p, &second, 5., || ()).0);
     }
 
     fn text(p: &Presenter<()>, test_id: &str) -> String {

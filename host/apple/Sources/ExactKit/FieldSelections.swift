@@ -169,8 +169,8 @@ package final class FieldSelections {
     static func tracks(_ node: NodeView) -> Bool {
         (node.field != nil || node.textArea != nil) && node.props["emojiPicker"] != "true"
     }
-    /// The Markdown editor, whose `select` carries its formats, not HTML's.
-    static func markdown(_ node: NodeView) -> Bool { node.props["markup"] == "markdown" }
+    /// A Markdown or plain-atom textarea, whose `select` carries `MarkdownSelection`.
+    static func markdown(_ node: NodeView) -> Bool { node.usesAtomMarkup }
     /// The Markdown editor applying an edit of its own (a format, a range
     /// edit, its undo): asked about already, or a script's.
     static func applying(_ node: NodeView) -> Bool { (node.textArea as? TextArea)?.markup?.applying == true }
@@ -229,7 +229,7 @@ package final class FieldSelections {
         #endif
         quietly {
             if let s = pending.removeValue(forKey: node.id) {
-                _ = node.showSelection(s.range)
+                _ = node.showSelection(s.range, direction: s.direction)
                 last[node.id] = s
             } else if let live = node.liveSelection.map(FieldSelection.init), !live.same(last[node.id]) {
                 last[node.id] = live
@@ -295,7 +295,7 @@ package final class FieldSelections {
         let refuse = { (why: String) in self.presenter.session?.log("setRangeText \"\(name)\" refused: \(why)") }
         let named = presenter.views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name })
         if let named { Self.makeField(named) }
-        guard let node = named, Self.tracks(node), node.textArea != nil || ["text", "search", "url", "tel", "password"].contains(node.props["type"] ?? "text") else {
+        guard let node = named, Self.tracks(node), node.textArea != nil || TextInputLimit.hasSelectionAPI(node.props) else {
             refuse("not a plain text field"); return
         }
         if Self.markdown(node), node.composingText { refuse("text is being composed"); return }
@@ -379,7 +379,7 @@ package final class FieldSelections {
     /// An editor replacement keeps the selection's direction and whether
     /// a script last set it. Restoring the range is no script command.
     func restore(_ node: NodeView, _ selection: FieldSelection) {
-        quietly { _ = node.showSelection(selection.range) }
+        quietly { _ = node.showSelection(selection.range, direction: selection.direction) }
         last[node.id] = selection
     }
 
@@ -418,7 +418,7 @@ package final class FieldSelections {
         track()
         guard let focus = pressFocus.removeValue(forKey: node.id), focus.press == event.timestamp, let s = focus.selection,
               presenter.views[node.id] === node, let live = node.liveSelection, live.length == 0, !s.same(FieldSelection(live)) else { return }
-        quietly { _ = node.showSelection(s.range, scripted: true) }
+        quietly { _ = node.showSelection(s.range, scripted: true, direction: s.direction) }
         last[node.id] = s
         scripted[node.id] = s
     }
@@ -527,7 +527,7 @@ extension NodeView {
     func replaceFieldValue(_ value: String) {
         pendingValue = nil
         #if os(iOS)
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         #endif
         guard !fieldText.utf16.elementsEqual(value.utf16) else { return }
         toldText = nil
@@ -626,7 +626,7 @@ extension NodeView {
                                       editor: editor, manager: manager, fields: fields)
         }
         pendingValue = nil
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         toldText = value
         fields.replacing.insert(id)
         manager.disableUndoRegistration()
@@ -731,7 +731,18 @@ extension NodeView {
     /// a press under way then keeps.
     func showSelection(_ range: NSRange, scripted: Bool = false, direction: String = "none") -> Bool {
         guard let editor = selectionEditor, NSMaxRange(range) <= (editor.string as NSString).length else { return false }
-        let area = editor as? TextArea, was = area?.settingScriptSelection ?? false
+        let area = editor as? TextArea
+        // setSelectedRange anchors at the start even with upstream affinity.
+        // Begin a single extension at the end. The delegate supplies the full
+        // range, so AppKit keeps that anchor for the next Shift-arrow.
+        if direction == "backward", range.length > 0, let area, area.markup == nil, area.focused, !area.hasMarkedText() {
+            area.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0), affinity: .upstream, stillSelecting: true)
+            area.backwardRange = range
+            area.moveBackwardAndModifySelection(nil)
+            area.backwardRange = nil
+            return true
+        }
+        let was = area?.settingScriptSelection ?? false
         area?.settingScriptSelection = true
         defer { area?.settingScriptSelection = was }
         if scripted, area?.markup?.pressing == true { area?.scriptedDuringPress = true }

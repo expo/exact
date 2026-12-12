@@ -20,6 +20,8 @@ use vello::kurbo::{self, Affine, BezPath, PathEl, Stroke, StrokeOpts};
 mod filter_tests;
 #[path = "island.rs"]
 mod island;
+#[path = "svg_focus.rs"]
+pub(crate) mod svg_focus;
 #[cfg(test)]
 #[path = "symbol_tests.rs"]
 mod symbol_tests;
@@ -643,7 +645,8 @@ impl Painter {
                 stack.extend(children);
             }
         }
-        self.paint_svg(&scene, clips, content, ts);
+        let focus = self.svg_focus_target(walk);
+        self.paint_svg(&scene, clips, content, ts, focus);
         self.svg_layers.clear();
     }
 
@@ -665,7 +668,13 @@ impl Painter {
         painter.viewport = css;
         painter.backend.begin(css.0, css.1, scale);
         let rect: Rect4 = (0.0, 0.0, css.0, css.1);
-        painter.paint_svg(scene, scene.clip, Shape::rect(rect), Transform::identity());
+        painter.paint_svg(
+            scene,
+            scene.clip,
+            Shape::rect(rect),
+            Transform::identity(),
+            None,
+        );
         painter.backend.finish()
     }
 
@@ -697,9 +706,31 @@ impl Painter {
         clips: bool,
         content: Shape,
         ts: Transform,
+        focus: Option<(exact_kernel::ViewId, [u8; 4])>,
     ) {
         if scene.view.is_none() {
             return;
+        }
+        // An unclipped SVG's shapes can paint past its box into the port.
+        let mut unclipped_bounds = None;
+        if !clips && self.rows.recording() {
+            let origin = ts.pre_translate(content.rect.0, content.rect.1);
+            let space = origin.pre_concat(affine(scene.view.unwrap()));
+            let computed = island::blend_bounds(self, &scene.items, space, origin);
+            match computed {
+                Some(area)
+                    if area.2 > 0.0
+                        && area.3 > 0.0
+                        && [area.0, area.1, area.2, area.3]
+                            .iter()
+                            .all(|v| v.is_finite()) =>
+                {
+                    self.row_reach(area);
+                }
+                Some(_) => {}
+                None => self.row_refuse(),
+            }
+            unclipped_bounds = Some(computed);
         }
         // Android's stream places pictures without a blend operator. Keep
         // the backdrop and every blended element in one CPU-rendered SVG.
@@ -717,7 +748,8 @@ impl Painter {
             let area = if clips {
                 Some(island::bounds(ts, content.rect))
             } else {
-                island::blend_bounds(self, &scene.items, space, origin)
+                unclipped_bounds
+                    .unwrap_or_else(|| island::blend_bounds(self, &scene.items, space, origin))
             };
             // Snap outward without clipping to the window: retained row pictures
             // also hold content that a later scroll can reveal.
@@ -745,7 +777,7 @@ impl Painter {
                     return None;
                 }
                 self.island(rect, |p, shift| {
-                    p.paint_svg(scene, clips, content, shift.pre_concat(ts));
+                    p.paint_svg(scene, clips, content, shift.pre_concat(ts), focus);
                 })
                 .map(|pixels| (rect, pixels))
             }) {
@@ -766,6 +798,9 @@ impl Painter {
         ));
         for item in &scene.items {
             self.svg_item(item, space, origin);
+        }
+        if let Some(target) = focus {
+            self.paint_svg_focus(scene, target, origin);
         }
         self.svg_clip = prev_clip;
         if clips {
@@ -806,6 +841,7 @@ pub fn resolve_with(
     /// The host's values by node, as the scene asks for them.
     struct ByNode<'a, V> {
         kernel: &'a exact_kernel::Kernel,
+        presented: &'a dyn Fn(exact_kernel::ViewId) -> super::Presented,
         value: V,
         paths: &'a dyn Fn(exact_kernel::ViewId) -> Option<exact_motion::PathValue>,
         filters: &'a dyn Fn(exact_kernel::ViewId) -> Option<exact_motion::FilterValue>,
@@ -819,6 +855,9 @@ pub fn resolve_with(
         }
         fn filter(&self, key: NodeKey) -> Option<exact_motion::FilterValue> {
             (self.filters)(self.kernel.node_by_key(key)?.id)
+        }
+        fn transform(&self, key: NodeKey) -> Option<[f32; 6]> {
+            (self.presented)(self.kernel.node_by_key(key)?.id).svg_transform
         }
     }
     {
@@ -847,6 +886,7 @@ pub fn resolve_with(
                 Property::Rx => Value::scalar(v.svg[6]? as f64),
                 Property::Ry => Value::scalar(v.svg[7]? as f64),
                 p if Property::PAINT.contains(&p) => v.colors.value(p)?,
+                Property::Visibility => exact_kernel::motion::visibility_value(v.visibility?),
                 _ => return None,
             })
         };
@@ -856,6 +896,7 @@ pub fn resolve_with(
             content,
             &ByNode {
                 kernel,
+                presented,
                 value,
                 paths,
                 filters,

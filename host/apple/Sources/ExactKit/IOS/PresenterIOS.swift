@@ -52,6 +52,7 @@ package final class Presenter {
     /// and controls without waiting for another kernel batch (LLP 1079).
     package func requestProjectionSync() {
         menus.kept.syncOwed = true
+        segments.markDirty()
         guard !projectionSyncOwed else { return }
         projectionSyncOwed = true
         DispatchQueue.main.async { [weak self] in
@@ -94,7 +95,10 @@ package final class Presenter {
     package var listRowDependencies: ListRowDependencies?
     #if DEBUG
     var listRowDependencyBuilds = 0
+    package var zoomSettleCount = 0
     #endif
+    /// A native menu button was created, adopted, or dropped outside menu sync (#3189).
+    var nativeControlMenusOwed = false
     /// A scroller the page passes read, or one an edge registration names, changed its scroll backend since the last
     /// batch's page pass (`scrollBackendChanged`).
     package var pageGeometryOwed = false
@@ -112,10 +116,14 @@ package final class Presenter {
     package func carrying(_ key: String) -> [NodeView] { chrome.ids(key).sorted().compactMap { views[$0] } }
     package func takeChangedNames() -> Set<String> { chrome.takeChangedNames() }
     var scrollers: Set<UInt32> = [], webNodes: Set<UInt32> = []
+    var decoratedNodeCount = 0, highlightAccentCount = 0, extensionsRefreshPending = false, pendingFlowDecorationRoots: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
-    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = [], scrollPortOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
+    /// The CSS `scrollLeft` of each scroller whose frame took a new size (`placeScrollFrame`), until the scroller's next fit
+    /// or the end of the next `flushScrollFits`, whichever comes first
+    var leftBeforeFrame: [UInt32: CGFloat] = [:]
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []
@@ -123,7 +131,7 @@ package final class Presenter {
     var contextNodes: Set<UInt32> = []
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]
     var dragsLoaded = false, transformGeometryLoaded = false, menusLoaded = false, collectionsLoaded = false, controlsLoaded = false, hasHeldElementScrolls = false
-    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []
+    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []; let svgFocus = SvgFocusRegistry()
     /// Transform and height drag handles, which the Drag module keeps.
     lazy package var drags: DragHandles = { dragsLoaded = true; return DragLink.installed?.handles(self) ?? NoDragHandles() }()
     /// Reordering a list's rows: the lists family's (`ReorderLink`).
@@ -226,6 +234,9 @@ package final class Presenter {
     /// what a canvas painted through its surface captures every frame for
     /// (LLP 1014 D4 d), and what the keyboard reveals.
     weak package var editing: NodeView?
+    /// A hardware key drove the last input (Tab, arrows, or a non-chord key), not a touch:
+    /// an action's `focus()` rings its target as `:focus-visible` and macOS do.
+    package var focusByKeyboard = false
     #if os(iOS)
     /// The focus carried across a batch's move or UIKit's move of a tab (CarriedFocusIOS.swift).
     var carriedFocus: CarriedFocus?
@@ -248,7 +259,10 @@ package final class Presenter {
     package var keyboardPolicy: String { interactiveWidget ?? "resizes-content" }
     /// The keyboard guide's top in window coordinates for this session's current layout.
     package var keyboardTop: CGFloat?
-    /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
+    /// UIKit's keyboard end frame in screen coordinates. It supplies the position before the guide
+    /// populates (#2308). When the guide is stale, `KeyboardSampleIOS.sample` uses this frame
+    /// to check whether the keys span the window.
+    /// A will-hide notification clears it. A later frame can still lie beside the window.
     package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
@@ -430,7 +444,8 @@ package final class Presenter {
             session?.log("pending focus cancelled: its target or route was replaced")
             return
         }
-        guard (pending.node.headerField ?? pending.node).window != nil, Self.sized(pending.node) else { return }
+        guard (pending.node.headerField ?? pending.node).window != nil, Self.sized(pending.node),
+              !navigation.defersHeaderSearchFocus(pending.node) else { return }
         pendingFocus = nil
         deliveringFocus = true
         focus(pending.node, selectText: pending.selectText, preventScroll: pending.preventScroll)
@@ -448,43 +463,31 @@ package final class Presenter {
     /// `fields`: the next text field only, never wrapping (the keyboard's
     /// Next); false when there is none.
     @discardableResult func moveFocus(backward: Bool, fields: Bool = false) -> Bool {
+        focusByKeyboard = true
         navigation.finishBootOwner()
         guard let window = root.window else { return false }
         var top = window.rootViewController
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         let scope: UIView? = top === window.rootViewController ? window : top?.presentationController?.containerView ?? top?.view
         guard let scope else { return false }
-        var listed: [NodeView] = [], start: Int? // where a focused member of a painted group that is no stop stands among them
+        var listed: [FocusStop] = [], start: Int? // where a focused member of a painted group that is no stop stands among them
         func walk(_ view: UIView) {
             let node = view as? NodeView
             if view.isHidden {
                 if !fields, let grip = node, grip.tabOrder >= 0,
-                   grip.projectedReorderResponder()?.canBecomeFirstResponder == true { listed.append(grip) }
+                   grip.projectedReorderResponder()?.canBecomeFirstResponder == true { listed.append(.node(grip)) }
                 return
             }
             if node?.props["inert"] == "true" { return }
-            if let node, views[node.id] === node, Self.tabbable(node),
-               !fields || node.field != nil || node.textArea != nil { listed.append(node) } else if view.isFirstResponder, node?.paintedGroup != nil { start = listed.count }
+            if let node, views[node.id] === node {
+                if Self.tabbable(node), !fields || node.field != nil || node.textArea != nil { listed.append(.node(node)) }
+                else if view.isFirstResponder, node.paintedGroup != nil { start = listed.count }
+                if !fields { appendSvgFocusStops(of: node, into: &listed, start: &start) }
+            }
             (navigation.lifted?.focusChildren(of: view) ?? view.subviews).forEach(walk)
         }
         walk(scope)
-        let order = listed.enumerated().sorted { a, b in
-            let ia = a.element.tabOrder, ib = b.element.tabOrder
-            let pa = ia > 0 ? ia : Int.max, pb = ib > 0 ? ib : Int.max
-            return pa != pb ? pa < pb : a.offset < b.offset
-        }.map(\.element)
-        guard !order.isEmpty else { return false }
-        let focused = order.firstIndex { $0.isFirstResponder || $0.projectedReorderResponder()?.isFirstResponder == true || $0.field?.isFirstResponder == true || $0.textArea?.isFirstResponder == true }
-        if fields, focused.map({ backward ? $0 == 0 : $0 == order.count - 1 }) ?? true { return false }
-        let next = focused.map { (backward ? $0 - 1 + order.count : $0 + 1) % order.count } ?? (backward ? order.count - 1 : 0)
-        // From a focused member of a painted group that is no stop (`tabindex=-1`, LLP 1166.000 D1), the stop after or before its place.
-        let target = focused == nil ? start.map { backward ? ($0 > 0 ? listed[$0 - 1] : order[order.count - 1]) : ($0 < listed.count ? listed[$0] : order[0]) } ?? order[next] : order[next]
-        let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target.projectedReorderResponder() ?? target
-        chooseFocus(target)
-        let became = responder.becomeFirstResponder()
-        if became, responder === target { target.keyboardFocused() }
-        if became { reveal(target) }
-        return became
+        return applyFocusStop(listed: listed, start: start, backward: backward, fields: fields)
     }
     /// A Tab stop (LLP 1088 D7.3): an explicit `tabindex` ≥ 0 or what is one
     /// by kind; an explicit negative never, though a tap still focuses it.
@@ -511,6 +514,7 @@ package final class Presenter {
         if args.count == 2 { session?.log("focus \"\(name)\" refused: preventScroll is not supported on tvOS"); return }
         #endif
         guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else {
+            if focusSvgElement(named: name, selectText: selectText, preventScroll: args.count == 2 && (args[1] as? Bool) == true) { return }
             session?.log("focus \"\(name)\" refused: no live node with that id")
             return
         }
@@ -539,8 +543,10 @@ package final class Presenter {
         // UIKit may not announce its next transition until after the outgoing
         // sheet starts dismissing. The selected route's editor already exists,
         // but cannot receive focus until its controller mounts it in a window.
-        if !deliveringFocus, (navigation.defersFocus && !navigation.isArriving(target)) || modals.defersFocus || shown.window == nil {
-            pendingFocus = (target, target.props["id"], selectText, preventScroll, navigation.defersFocus
+        let headerDefer = navigation.defersHeaderSearchFocus(target)
+        if !deliveringFocus, (navigation.defersFocus && !navigation.isArriving(target)) || modals.defersFocus || shown.window == nil || headerDefer {
+            pendingFocus = (target, target.props["id"], selectText, preventScroll, headerDefer
+                ? "the header search route has not appeared" : navigation.defersFocus
                 ? "navigation is still transitioning" : modals.defersFocus
                 ? "the sheet is still presenting" : "the target is not mounted")
             flushPendingFocus()
@@ -591,6 +597,7 @@ package final class Presenter {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
         }
+        if focusByKeyboard, responder === target { target.keyboardFocused() }
         if selectText, responder.isFirstResponder { fieldSelections.selectAll(target) }
     }
 
@@ -601,7 +608,6 @@ package final class Presenter {
     var onKey: ((UInt32, KeyPress) -> Void)?
     var onClipboard: ((UInt32, UInt32, String) -> Void)?
     var onDrop: ((UInt32, String) -> Bool)? // a `drop` (kind 38) and its line: whether the runner took it (`drop(_:_:settled:)`)
-    var onContextmenu: ((UInt32) -> Void)?
     var onDblclick: ((UInt32) -> Void)?
     var onSelectionChange: ((UInt32, String, Int, Int, [CGRect]) -> Void)? // a `text`'s part of the selection (`ExactTextSelection`)
     /// A touch went down on a node (`true`) or came up (LLP 1005 §3).
@@ -697,7 +703,7 @@ package final class Presenter {
     package func controlValue(_ id: UInt32, _ value: String, input: Bool, change: Bool) { send(id) { [self] in onControlValue?(id, value, input, change) } }
     /// A select's options and the one it shows, read from the kernel.
     package var selectOptions: ((UInt32) -> SelectMenu)?
-    var buttonFace: ((UInt32) -> ButtonFace)?
+    var buttonFace: ((UInt32) -> ButtonFace)? { didSet { controls.facesChanged() } }
 
     /// An event a view reports: sent only while the presenter still has the
     /// view (the platform fires editing-ended as a destroyed field leaves the
@@ -731,8 +737,7 @@ package final class Presenter {
         send(id) { [self] in onClipboard?(id, kind, text) }
         return true
     }
-    package func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
-    /// A `contextmenu` with its point (studio diary R22): kind 10 and its line.
+    /// A `contextmenu` with its point (studio diary R22): kind 10 and its pointer sample's line.
     func contextmenu(_ id: UInt32, line: String) { send(id) { [self] in onClipboard?(id, 10, line) } }
     func dblclick(_ id: UInt32) { send(id) { [self] in onDblclick?(id) } }
     package func selectionChange(_ id: UInt32, _ text: String, _ start: Int, _ end: Int, rects: [CGRect] = []) { send(id) { [self] in onSelectionChange?(id, text, start, end, rects) } }
@@ -795,8 +800,9 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll, a
     /// new text namespace's redraw: `reconcileTextNamespace`).
-    private func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
+    private func applySnapshots(_ batch: Batch, languageChanged: Bool) -> Bool {
+        guard !applying, !pageGeometryOwed, !languageChanged, !nativeControlMenusOwed, !projectionSyncOwed,
+              batch.error == nil, !batch.controls, batch.controlReads?.isEmpty != false, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil, textNamespace == session?.text.namespace else { return false }
         collections.beginBatch(batch)
         collections.endBatch(); settleOwedSnaps()
@@ -825,8 +831,10 @@ package final class Presenter {
         defer { inputStarted = outerInput }
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
+        if applySnapshots(batch, languageChanged: languageChanged) { return }
         let emptyForMenus = menus.prepareBatch(batch, languageChanged: languageChanged)
-        if applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
+        navigation.settleNativeMove()
+        if applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
@@ -842,7 +850,7 @@ package final class Presenter {
         let fillScrollers = rowFill ? listRowDependencies?.scrollers : nil
         let skipRowsPasses = rowsOnly && batch.changesNodes
         // An empty batch skips only when no sync is owed (LLP 1075.003 §3.5, LLP 1021 D3).
-        var menusNeedSync = !emptyForMenus && (!skipsMenus || menus.needsBatchSync)
+        var menusNeedSync = (!emptyForMenus && (!skipsMenus || menus.needsBatchSync)) || nativeControlMenusOwed
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
@@ -876,6 +884,7 @@ package final class Presenter {
         #if os(iOS)
         if outermost { carryFocus(batch) }
         #endif
+        let textWorkBefore = languageChanged || textNamespace != session?.text.namespace || !changedText.isEmpty || !presentedText.isEmpty || !movingText.isEmpty
         applying = true; if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         reconcileTextNamespace()
         // Hatched nodes this batch destroys end first, so a reusable hatch has
@@ -890,7 +899,7 @@ package final class Presenter {
             if pageGeometryOwed { rowFill = false }
             // Restore and author offsets after collection inset compensation,
             // before deferred callbacks can replace the captured positions.
-            finishScrollPositions(restoring: capturedScrolls)
+            finishScrollPositions(restoring: capturedScrolls, emptyBatch: emptyForMenus && !moved)
             noteSnapTypeChanges(snapKinds)
             // A fill's ops reach only its lists and the swipe rows in their rows
             if moved { for id in scrollers where !rowFill || collections.owns(id) || views[id]?.sidewaysSwipeRow == true { views[id]?.resnap() } }
@@ -908,6 +917,7 @@ package final class Presenter {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
                 reaimFixedGradients()
+                let textChanged = textWorkBefore || !changedText.isEmpty || !presentedText.isEmpty || !movingText.isEmpty
                 ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
                 pool.finishDeferredClears()
                 landShownCanvases()
@@ -917,7 +927,7 @@ package final class Presenter {
                 let q = waiting
                 waiting = []
                 for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
-                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved) }
+                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved, empty: emptyForMenus, textChanged: textChanged) }
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)
                 if !rowFill || statusBarOwed || !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty { resolveStatusBar() }
@@ -940,12 +950,10 @@ package final class Presenter {
         if outermost { placedAnew.removeAll(keepingCapacity: true) } // a flat leaf promoted between batches
         let anewFrom = placedAnew.count
         if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
-        #if os(iOS)
         var contextReferencesChanged = false
-        #endif
         var ariaProps: [UInt32] = []
         var ariaVisibilityChanged = false
-        var createdIDs = Set<UInt32>()
+        var createdIDs = Set<UInt32>(), deferredDetaches = DeferredDetaches()
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
         func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
             switch kind {
@@ -1072,27 +1080,7 @@ package final class Presenter {
                 views[id]?.applyColumns(op.payload)
             case .table: tableGrid.apply(id, op.payload)
             case .destroy:
-                #if os(iOS)
-                if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
-                #endif
-                owners.applied(op)
-                chrome.unplace(id)
-                if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
-                listRowDependencies?.forget(id)
-                views[id]?.holdGone()
-                elements.destroyed(id)
-                stickies.forget(id); fixedOverlay.forget(id)
-                tableGrid.forget(id)
-                flightHost.forget(id)
-                if flats.isFlat(id) { flats.destroy(id); return }
-                if endExit(id) { return }
-                if let view = views[id] { glassGroups.depart(view) }
-                // A collection's retired row parks for the next of its shape.
-                if let view = views[id], pool.retire(view) { return }
-                // Out of the map before out of the window: the editing-ended
-                // notification removal fires finds no view to send for.
-                let gone = release(id) { $0.forget() }
-                if let gone, !modals.retainsRemovedView(gone), !navigation.retainsRemovedView(gone) { gone.removeFromSuperview() }
+                destroyOne(id, contextReferencesChanged: &contextReferencesChanged, deferredDetaches: &deferredDetaches)
             case .roots:
                 chrome.place(roots: op.ids)
                 root.subviews.forEach { $0.removeFromSuperview() }
@@ -1143,7 +1131,7 @@ package final class Presenter {
                 if kind == .create || kind == .frame || kind == .content { moved = true }
                 if !beganGeometry && (kind == .frame || kind == .content) {
                     beganGeometry = true
-                    if let first = root.subviews.first as? NodeView {
+                    if let first = root.subviews.first as? NodeView, !deferredDetaches.contains(first) {
                         for j in batch.ops.indices where batch.ops[j].op == .frame && batch.ops[j].id == first.id {
                             ApplyProfile.time("geom.first") { applyGeometry(batch.ops[j]) }
                         }
@@ -1156,6 +1144,7 @@ package final class Presenter {
                 }
                 if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(batch.ops[i], kind, id) } } else { applyOp(batch.ops[i], kind, id) }
             }
+            if !deferredDetaches.isEmpty { ApplyProfile.time("op.destroy") { deferredDetaches.flush() } }
         }
         if rowsOnly && !animating { Presenter.withoutAnimation(runOps) } else { runOps() }
         pool.hideNewlyParked(); for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
@@ -1208,7 +1197,11 @@ package final class Presenter {
         menuKey.sync()
         playPauseKey.sync()
         #endif
-        if !skipRowsPasses { ApplyProfile.time("pass.segments") { segments.sync() } }
+        if !skipRowsPasses {
+            let touchedSet = Set(touchedIDs)
+            let reads = batch.controlReads.map { Set($0.keys) }
+            ApplyProfile.time("pass.segments") { segments.syncBatch(empty: emptyForMenus, changed: changed, touched: touchedSet, controlReads: reads, controls: batch.controls, rootTabs: batch.rootTabs != nil, splitChanged: batch.splitChanged) }
+        }
         // A batch that changes a control's contents (a select's options, a
         // button's face) reads every control again. At or above a control,
         // only props and style reach it (a disabled box, a closing one), and
@@ -1224,16 +1217,19 @@ package final class Presenter {
         focusGuides.sync()
         #endif
         attachRegionPopovers()
-        menusNeedSync = menus.runBatchPass(needed: menusNeedSync, empty: emptyForMenus, outermost: outermost)
+        menusNeedSync = menus.runBatchPass(needed: menusNeedSync || nativeControlMenusOwed, empty: emptyForMenus, outermost: outermost)
+        if menusNeedSync { nativeControlMenusOwed = false }
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
         #endif
         glassGroups.reconcile()
         positionContexts()
         // A view a `children` op moved within its parent keeps its ancestors.
+        var unavailableMemo: [ObjectIdentifier: Bool] = [:]
         let ariaMoved = Set(placedAnew[anewFrom...].filter { id in
             guard let node = views[id] else { return false }
-            return node.heldAccessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
+            let unavailable = node.disabled || (AriaCarriers.any && node.ariaUnavailable(memo: &unavailableMemo))
+            return node.heldAccessibilityTraits.contains(.notEnabled) != unavailable
         })
         let disabledRoots = Set(ariaProps).union(ariaMoved)
         let reparentedExisting = placedAnew[anewFrom...].contains { !createdIDs.contains($0) }
@@ -1243,8 +1239,8 @@ package final class Presenter {
         let controlNamed = batch.controlReads.map { touchedAndAbove(Array($0.keys)) } ?? []
         let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed)
         // Finish controls and frames before UIKit synchronously lays out the destination.
-        if navigation.syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
-        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
+        let syncOwed = navigation.syncOwed; if syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
+        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly, syncOwed: syncOwed) }
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         if #available(iOS 27.1, *), !rowFill { arrangements.sync() }
@@ -1282,6 +1278,7 @@ package final class Presenter {
         }
         if hoverTrack.point != nil { scheduleHoverReconcile() }
         if !exiting, view?.kind == "svg" {
+            view?.clearSvgFocus()
             if recycling, let view { view.paintMore.parkedSvgScene = svg?.park(id) } else { svg?.forget(id) }
         }
         boxAnimations.forget(id)
@@ -1341,12 +1338,7 @@ package final class Presenter {
         }
         let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
         parent.hasChildNodes = !contained.isEmpty || (groupedLists?.carriesRows == true) || navigation.lifted != nil
-        // Keep paragraph coverage below authored children when UIKit owns its view
-        let text = parent.textView
-        if let text, text.superview === container, container.subviews.first !== text {
-            container.sendSubviewToBack(text)
-            if container === parent { parent.insertBoxSublayer(text.layer) }
-        }
+        let text = parent.textViewBelowChildren(in: container)
         current = container.subviews
         let offset = current.firstIndex(where: { $0 === text }).map { $0 + 1 } ?? 0
         for (rank, child) in contained.enumerated() {
@@ -1356,13 +1348,14 @@ package final class Presenter {
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
             if wasHere {
-                container.insertSubview(child, at: i)
+                container.placeChildView(child, at: i, current: current)
                 if let was { current.remove(at: was); current.insert(child, at: i) } else { current = container.subviews }
             } else {
-                child.movingRoute(into: container) { container.insertSubview(child, at: i) }
+                child.movingRoute(into: container) { container.placeChildView(child, at: i, current: current) }
                 current.insert(child, at: i); regrid(child)
             }
         }
+        parent.orderBareTextBelowChildren(in: container)
         flats.mounted(parent.id)
         if parent === navigation.container { navigation.placeOwner() }
     }
@@ -1410,6 +1403,7 @@ package final class Presenter {
         case .svg:
             v.hasSvgScene = true
             svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+            v.syncSvgFocusAfterScene()
             v.syncHoverRecognizer()
             if hoverTrack.point != nil { scheduleHoverReconcile() }
         default: break
@@ -1455,8 +1449,9 @@ package final class Presenter {
     /// through captures again at the end of the batch — the canvas above it, and itself for its own `children` op.
     func touched(_ id: UInt32, children: Bool = false, textChanged: Bool = false, boxChanged: Bool = true) {
         // A filtered box draws again when it or anything in it changes, a flat leaf (a layer in a view above it) included.
-        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? flats.host(of: id) { boxFilters.touched(v) }
-        guard let start = views[id] else { return }
+        let exiting = leaving[id]?.view
+        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? exiting ?? flats.host(of: id) { boxFilters.touched(v) }
+        guard let start = views[id] ?? exiting else { return }
         var paragraph: NodeView? = start
         while let node = paragraph, node.kind == "text" {
             if textChanged || children { node.invalidateText() }

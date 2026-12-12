@@ -512,6 +512,7 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
         Step::ExpectDrag { .. } => Item::Observe(step.span()),
         // Lean has no model of the host's controls, accessibility tree, layout or pixels.
         Step::ExpectDisabled { .. }
+        | Step::ExpectOpen { .. }
         | Step::ExpectFocused { .. }
         | Step::ExpectName { .. }
         | Step::ExpectLayout { .. }
@@ -569,6 +570,7 @@ fn delivered_kind(kind: &str) -> bool {
             | "ExpectWakelock"
             | "ExpectDrag"
             | "ExpectDisabled"
+            | "ExpectOpen"
             | "ExpectFocused"
             | "ExpectLayout"
             | "ExpectSample"
@@ -672,9 +674,21 @@ mod tests {
         use crate::observe::number;
         use contract_syntax::StateComparison as C;
         let (zero, negative) = (number(0.0), number(-0.0));
-        assert!(state_holds(Some(&negative), C::Equal, &[zero.clone()]));
-        assert!(state_holds(Some(&zero), C::In, &[negative.clone()]));
-        assert!(!state_holds(Some(&negative), C::NotEqual, &[zero]));
+        assert!(state_holds(
+            Some(&negative),
+            C::Equal,
+            std::slice::from_ref(&zero)
+        ));
+        assert!(state_holds(
+            Some(&zero),
+            C::In,
+            std::slice::from_ref(&negative)
+        ));
+        assert!(!state_holds(
+            Some(&negative),
+            C::NotEqual,
+            std::slice::from_ref(&zero)
+        ));
         assert!(!state_holds(
             Some(&number(f64::NAN)),
             C::Equal,

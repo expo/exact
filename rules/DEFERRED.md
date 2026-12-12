@@ -720,6 +720,16 @@ clone's Carbon registration. Still refused: helper daemons, jump lists
 can fade its window on a chord and restore it on `globalshortcutup`.
 The ruling admits release from Carbon and the desktop Linux GlobalShortcuts portal.
 Windows registers presses only.
+**Expanded (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel";
+panel 4–0 on the second pass; LLP 1133.025 D3a; built 2026-12-09, #1583).** The separate
+`device.global-pointer` grant admits listen-only outside pointer button presses and
+releases (`globalPointer`, `globalpointerdown`, `globalpointerup`) on macOS (AppKit
+global mouse monitor) and Windows (`WH_MOUSE_LL` on a dedicated thread, never swallowing).
+A press in the app's shown window or a registered `globalShortcut` press opens the
+registration (`origin: { input: ["window", "shortcut"] }`); each delivered edge carries
+`"pointer"` input evidence for 5,000 ms; leaving the last reader or resetting the runtime
+stops observation and drops unheard edges. Moves, wheel events and system-wide key
+observation remain out.
 **Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP 1133.025 D4, D6, D7, D14; #2660).**
 The *"Linux cells until a desktop host"* condition is met by the Wayland host (`host/linux/src/window.rs`).
 Admits Wayland status items (`-exact-menu="status"` via `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`
@@ -1104,23 +1114,25 @@ longhands.
 
 **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3150; LLP 1021 D2):**
 a popover's literal `anchor()` inset may reach it through a component's
-parameter: a literal after component expansion is a literal. Consumer: the
+parameter or a constant template: a literal after component expansion and
+constant-template folding is a literal. Consumer: the
 reporter's card under a tapped word, wrapped in a component. Take: waived
 (Charlie, 2026-12-05). Still out: `anchor()` in `left` or `right`, inside
-`calc()`, on a box inside the popover, a constant template, an inline `enum<...>`
+`calc()`, on a box inside the popover, an inline `enum<...>`
 parameter, a terminal entry, and any value chosen at run time.
 
 **Admitted (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#2788;
 LLP 1001 §1):** CSS's logical inline sides, `margin-inline-start`,
-`margin-inline-end`, `padding-inline-start`, `padding-inline-end` and the
-shorthands `margin-inline` and `padding-inline`, resolved by the node's own
-`direction`. Consumer: the component-library port of expo/exact#2788, whose
-menus and rows start on the wrong side right to left. This amends LLP 1116.017
-§R, which refused logical properties whole, and LLP 1001 §9, which kept
+`margin-inline-end`, `padding-inline-start`, `padding-inline-end`,
+`inset-inline-start` and `inset-inline-end`, and the shorthands `margin-inline`,
+`padding-inline` and `inset-inline`, resolved by the node's own `direction`.
+Consumer: the component-library port of expo/exact#2788, whose menus, rows and
+positioned elements start on the wrong side right to left. This amends LLP
+1116.017 §R, which refused logical properties whole, and LLP 1001 §9, which kept
 right-to-left box layout out of v1. Take: waived (Charlie, 2026-12-05). Still
-out: `inset-inline-*`, the block forms, `writing-mode`, logical borders and
-corner radii, `inline-size` and `block-size`, logical scroll margins and
-padding, and a logical side in a transition or a keyframe.
+out: the block forms, `writing-mode`, logical borders and corner radii,
+`inline-size` and `block-size`, logical scroll margins and padding, and a
+logical side in a transition or a keyframe.
 
 **Runtime**
 
@@ -1198,6 +1210,13 @@ an ancestor without adding a Tab stop. The clipped content and row action
 wrappers in `issues/20261009-bubbling-focus-events.md` are the consumers.
 Moves between descendants and removal also dispatch. The approved ruling
 names no take; `:focus-within` remains out.
+
+**Expanded (Charlie, 2026-12-05, #2782):** `FocusEvent.within` is DOM's
+`currentTarget.contains(relatedTarget)`, answered for each handler: true when
+the element gaining focus (`focusout`) or losing it (`focusin`) is the
+listening node or inside it on the declaration path (LLP 1013.002 D1), false
+when there is none. It answers for elements with no `id`. `:focus-within`
+remains out.
 
 - GPU / WebGPU substrate. The old repo carries ~139,000 lines of Rust adapter code
   across two files, neither marked generated. The door stays open the way React's
@@ -2282,10 +2301,13 @@ reading. Nothing that isn't HTML is added by it.
   (LLP 1133.006 D6 and the Android entry in D7).
   **Android image reads and writes (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).**
   Pocket Lab’s Paste image reads an `image/*` content URI as a sanitized temporary PNG under D2 and D6’s bounds.
-  Android writes of plain text, HTML with a plain alternative and PNG through the host’s file provider are
-  admitted and await implementation. A text write over the Binder bound is refused.
+  Android writes of plain text, HTML with a plain alternative, PNG through the host’s file provider, and promised
+  `ClipboardItem` data with per-call write ordering across native Copy/Cut and `copyText` are built
+  (expo/exact#1588): a 256 KiB bound over the item’s strings, a strict HTML tokenizer, a bounded cache (8 files,
+  128 MiB) of sanitized PNGs served read-only by `Files`, and synchronous admitted write-sequence reservation across
+  package writes, `copyText`, hosted `EditText` Copy/Cut, and painted `TextSelection` Copy.
   **Formatted clipboard writes (Charlie, 2026-11-24, "recs ok").** Pocket Lab
-  can write sanitized `text/html` on macOS, iOS and the web (LLP 1133.006 D1).
+  can write sanitized `text/html` on macOS, iOS, Android and the web (LLP 1133.006 D1).
   **Device-local and expiring copies (Charlie, 2026-11-24, "recs ok").**
   Pocket Lab can pass `apple.localOnly` and `apple.expirationDate` to an iOS
   write (LLP 1133.006 D4). Still out: `apple.currentHostOnly`,
@@ -3024,6 +3046,16 @@ can capture one window, one display or a display-local region and include
 the cursor. The capture package identifies the frontmost window and the
 window at a screen point under the existing recording grant (LLP 1178 D3).
 
+**Name the control at a screen point (W3, LLP 1133.025 D1a, #1584).** A guide
+recorder can read one control's ARIA role, accessible name, desktop frame and
+owning app under its own `device.accessibility` grant. macOS has an
+Accessibility trust status and foreground request pair; Windows uses UI
+Automation without prompting. The control's value, parent ancestry, actions
+and tree traversal remain deferred. W1 supplies the window handle through
+`@exact/screen-capture`. Take: none proposed; Charlie directed the team on
+2026-11-24 to "ask panel about questions then follow recs of panel," and the
+panel admitted this read 3–1.
+
 **Expanded (Charlie, 2026-11-24, "recs ok").** Float may read its own window's
 `screenX`, `screenY`, `outerWidth` and `outerHeight` on macOS and the web,
 and dock, expand and constrain it on macOS with `setBounds(bounds, animate)`
@@ -3049,8 +3081,13 @@ target gives the same bits, and `Math.cbrt`/`Math.atan2` on the web JS target,
 where ordinary results may differ in the last bits while ECMA-262 special cases
 match). Unblocks OKLCH colour conversion in the view without a data module (the
 component-library port's colour area). Take: none offered; waived by Charlie,
-2026-12-05. Still out: `sqrt`, `exp` and other maths without a view-only use shown
-in source.
+2026-12-05. **Expanded (2026-12-09, expo/exact#2786):** `sqrt(x)` and `exp(x)`
+join the roster under the same evidence rule after concrete component-library
+call sites (`colorHypot`, `cmToPolar`, `springOf`, `springDecay`, `viewportWheelBy`,
+`imageCropperWheelZoom`) showed Newton–Raphson and Cody–Waite/Taylor workarounds
+in source (`exact_motion::math::sqrt` / `libm::exp` natively, `Math.sqrt` / `Math.exp`
+on the web JS target). Still out: other maths (`pow`, `log`, `tan`, etc.) without
+a view-only use shown in source.
 
 **A `then` that takes its reply (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1016.001 D2; take waived, none offered).** A mutation's `then` action may take one parameter of the mutation's answer type: the reply captured when the answer was admitted, the last one when several are admitted before the action runs. A parameterless `then` is unchanged. Unblocks one handler shared by every mutation of a shape (#3336's app has 73 one-per-mutation handlers). Still out: `then` on a `parallel` mutation, a `then` per superseded reply, and a `then` that sends its own mutation.
 

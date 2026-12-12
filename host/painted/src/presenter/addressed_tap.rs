@@ -54,6 +54,10 @@ impl<D: DataSource> Presenter<D> {
         // geometry, then verify the option is still live and enabled.
         let live_menu = self.live_painted_menu();
         let shown_menu = live_menu.and_then(|_| self.shown_painted_menu());
+        let stale_menu = live_menu
+            .is_none()
+            .then(|| self.stale_painted_menu())
+            .flatten();
         if let Some(menu) = &shown_menu {
             if at.is_none() {
                 if let Some((row, &(opt_view, opt_key))) = menu
@@ -122,6 +126,9 @@ impl<D: DataSource> Presenter<D> {
                     rect,
                     row.is_none() && svg_overflow,
                 )?),
+                (Some(_), None) if self.top.open.is_some() => {
+                    return Err(format!("no view {id} on screen"));
+                }
                 _ => None,
             };
             if let Some(result) = self.surface_tap(id, aim, ptr) {
@@ -160,6 +167,12 @@ impl<D: DataSource> Presenter<D> {
             .filter(|menu| {
                 !self.hint_holds_above(id, self.top.menu_serial)
                     && (at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+            })
+            .or_else(|| {
+                stale_menu.as_ref().filter(|menu| {
+                    !self.hint_holds_above(id, menu.serial)
+                        && (at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+                })
             })
             .map(|menu| menu.rect);
         let inline_frags = if at.is_none() {
@@ -264,11 +277,19 @@ impl<D: DataSource> Presenter<D> {
                     num(r2(y))
                 ));
             }
+        } else if let Some(stale) = &stale_menu {
+            if inside(stale.rect, x, y) && self.box_above(stale.serial, x, y).is_none() {
+                return Ok(format!(
+                    "{{\"tapped\":{id},\"at\":[{},{}]}}",
+                    num(r2(x)),
+                    num(r2(y))
+                ));
+            }
         }
         // Landing outside an open popover dismisses it first, as a person's
-        // press there does (HTML's light dismiss); the press goes on.
+        // completed tap there does (HTML's light dismiss); the press goes on.
         if self.dismissible_alert().is_some_and(|a| !a.modal) {
-            self.alert_pointer(x, y, now);
+            self.alert_light_dismiss_at(x, y, now);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
         // The pointer's `pointerdown` and `pointerup` there before the press,
@@ -374,6 +395,25 @@ impl<D: DataSource> Presenter<D> {
             }
             return inline_frags[0].1;
         }
+        if self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| n.node_type.is_svg_element())
+        {
+            let (vw, vh) = self.viewport;
+            let in_vp = |x: f32, y: f32| x >= 0. && y >= 0. && x < vw && y < vh;
+            let (cx, cy) = b.center();
+            if in_vp(cx, cy) && self.lands_in(id, cx, cy, mode, cover) {
+                return (cx, cy);
+            }
+            for (px, py) in aim_points(b.rect, (cx, cy)) {
+                if in_vp(px, py) && b.contains(px, py) && self.lands_in(id, px, py, mode, cover) {
+                    return (px, py);
+                }
+            }
+            return (cx, cy);
+        }
         crate::paint::tap_point(self.host.kernel(), b).unwrap_or_else(|| b.center())
     }
 
@@ -470,7 +510,7 @@ impl<D: DataSource> Presenter<D> {
         self.input_live(key)
             && self.host.kernel().node_by_key(key).is_some_and(|node| {
                 self.focus_refusal(node.id).is_none()
-                    && crate::paint::paints(self.host.kernel(), node.id, None)
+                    && self.host.paints(node.id)
                     && node.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                         != exact_kernel::PointerEvents::None
                     // While a frame is submitted, `boxes` are the acknowledged

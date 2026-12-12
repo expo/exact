@@ -51,13 +51,13 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { authoredTests } from './app.mjs';
-import { compilerWarnings, information, oneScheme, shippedHost, windowsWindow } from './app-cli.mjs';
+import { compilerWarnings, information, manifestTargets, oneScheme, shippedHost, windowsWindow } from './app-cli.mjs';
 import { guardFlags } from './help.mjs';
 import { holderOf } from './port-lock.mjs';
 import { selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { contractVerify, semanticsSummary } from './verify-semantics.mjs';
 import { rustVerify } from './verify-rust.mjs';
-import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, readsAx, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
+import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, readsAx, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar, iosBottomToolbar } from './verify-findings.mjs';
 import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import { duoLeg, resolveDuoChoice, startParallelDuo } from './verify-duo.mjs';
 export { byRule, groups, ruleOf, largeRemedy };
@@ -118,7 +118,10 @@ async function iosBuild(app) {
   let code;
   try {
     code = await buildFirst('ios', app, { say: (line) => { said.push(line); if (buildProgress(line)) console.error(line); } });
-    if (!code && existsSync(checkOut)) process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+    if (!code && existsSync(checkOut)) {
+      process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+      process.once('exit', () => rmSync(`${checkOut}.plan`, { recursive: true, force: true }));
+    } else rmSync(`${checkOut}.plan`, { recursive: true, force: true });
   } finally {
     if (prevOut === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = prevOut;
     rmSync(checkOut, { force: true });
@@ -149,11 +152,10 @@ async function desktopShot(app, shots) {
  * prints it as; whatever this run built (a fresh build said them when it was made): this checkout's compiler as
  * built, or through Cargo when its sources are newer. */
 async function compilerWarningsOf(app) {
-  const [{ fresh }, { cargoEnvironment }] = await Promise.all([import('../host/web-js/module.mjs'), import('./app.mjs')]);
-  const env = cargoEnvironment(process.env), binary = resolve(ROOT, 'target/debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
-  delete env.RUSTUP_TOOLCHAIN; delete env.CARGO_TARGET_DIR; // as `exact contract` runs it: exact2's toolchain and target
-  const [command, ...pre] = fresh(binary, resolve(ROOT, 'target/debug/contract.d')) ? [binary] : ['cargo', 'run', '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract', '--'];
-  const child = spawn(command, [...pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: toolEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+  const { contractTool } = await import('./tools.mjs');
+  const tool = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: () => {} });
+  if (!tool) return [];
+  const child = spawn(tool.cmd, [...tool.pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: toolEnv(tool.env), stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { said += d; });
   await new Promise((done) => { child.on('close', done); child.on('error', done); });
@@ -467,7 +469,7 @@ export function systemAlert(state) {
     || state?.dialog?.kind === 'alert' || state?.surface?.kind === 'alert';
 }
 
-export async function largestText(s, screen, { baseline = null, recordPath = null, io = contentSize, pollMs = 3000 } = {}) {
+export async function largestText(s, screen, { baseline = null, manifest, recordPath = null, io = contentSize, pollMs = 3000 } = {}) {
   if (systemAlert(await s.state())) return null;
   const web = s.host === 'web', android = s.host === 'android', udid = s.carrier?.udid;
   const rec = !web && !android && udid ? (recordPath ?? contentSizeRecord(udid)) : null;
@@ -508,6 +510,7 @@ export async function largestText(s, screen, { baseline = null, recordPath = nul
     const [{ judge, line, accepts }, tree] = await Promise.all([import('./agent-check.mjs'), s.op({ op: 'tree' })]);
     const nodes = new Map((tree.nodes ?? []).map((n) => [n.id, n])), looked = new Set(), found = new Map();
     const projected = web ? new Set([...await iosNavigationContent(nodes, async id => (await s.op({ op: 'layout', id })).node?.style), ...iosTabBar(nodes)]) : new Set();
+    if (web && manifestTargets(manifest).has('ios')) for (const id of iosBottomToolbar(nodes)) projected.add(id);
     let obs; const shots = [];
     // A screen at a time, as check reads one: the page is scrolled to the first node with a testId that no reading has
     // held yet, at most PAGES times (a list's rows off the screen have no cells to read). Never to projected content:
@@ -536,7 +539,7 @@ export async function largestText(s, screen, { baseline = null, recordPath = nul
     }
     const parents = new Map((tree.nodes ?? []).flatMap((n) => (n.children ?? []).map((c) => [c, n.id])));
     const inRow = (id) => { for (let at = parents.get(id); at != null; at = parents.get(at)) if (nodes.get(at)?.type === 'List') return true; return false; };
-    return { screen, ...(shots.length ? { shots } : {}), size: [obs.viewport.w, obs.viewport.h], rootFontSize: web ? LARGEST_PX : android ? (await body() ?? ANDROID_LARGEST_PX) : await body(), lines: [...found.values()].map((f) => line({ ...f, hint: largeRemedy(f, { inRow: inRow(f.id) || (f.of != null && inRow(f.of)) }) }, nodes)), ms: Date.now() - started };
+    return { screen, ...(shots.length ? { shots } : {}), size: [obs.viewport.w, obs.viewport.h], rootFontSize: web ? LARGEST_PX : android ? (await body() ?? ANDROID_LARGEST_PX) : await body(), lines: [...found.values()].map((f) => line({ ...f, hint: largeRemedy(f, { viewportWidth: obs.viewport.w, inRow: inRow(f.id) || (f.of != null && inRow(f.of)) }) }, nodes)), ms: Date.now() - started };
   } catch (e) { return { screen, error: e.message }; }
   finally { if (android && before != null && before !== ANDROID_LARGEST_PX) await s.prefer({ 'root-font-size': before }).then(() => s.clock('settle')).catch(() => {}); restore(); forget(); }
 }
@@ -559,7 +562,7 @@ export function scaledEnd(runs, size) {
 
 /** runTests' `atEnd`: a test's last screen once its transitions end, checked in both schemes (the web: at both widths,
  * one capture kept at the width nearer the test's own; iOS: the simulator's), and what the relaunch chooses by. */
-export const testEnd = (host, shots, persisted, capture = true, { baseline = null } = {}) => async (s, t) => {
+export const testEnd = (host, shots, persisted, capture = true, { baseline = null, manifest } = {}) => async (s, t) => {
   await s.clock('settle');
   const state = await s.state().catch(() => ({}));
   const facts = await seen(s, state);
@@ -586,7 +589,7 @@ export const testEnd = (host, shots, persisted, capture = true, { baseline = nul
   // On Android, largestText restores root-font-size in place while reloadEnd replaces the session process.
   const large = host === 'android' ? await largestText(s, t.name, { baseline }) : null;
   const reloaded = await reloadEnd(s, t, persisted);
-  const finalLarge = host === 'android' ? large : await largestText(s, t.name, { baseline });
+  const finalLarge = host === 'android' ? large : await largestText(s, t.name, { baseline, manifest });
   return { ...kept, runs, shot: path, refusals, reloaded, large: finalLarge };
 };
 
@@ -624,7 +627,7 @@ async function tests(host, app, shots, running, selectedFiles = null, { baseline
   const { runTests } = await import('./agent-test.mjs');
   const persisted = persistedStates(app.dir), files = selectedFiles ?? authoredTests(app.dir);
   if (!files.length) return { none: true };
-  const atEnd = testEnd(host, shots, persisted, true, { baseline }), out = { passed: 0, failed: 0, results: [] }, errors = [];
+  const atEnd = testEnd(host, shots, persisted, true, { baseline, manifest: app.manifest }), out = { passed: 0, failed: 0, results: [] }, errors = [];
   for (const [i, file] of files.entries()) {
     const first = out.results.length, label = testLabel(app.dir, file);
     const started = new Map();
@@ -672,7 +675,7 @@ async function largeTour(app, running, selectedFiles = null) {
     const ids = (tree?.nodes ?? []).filter((n) => !n.inactive && n.props?.testId != null).map((n) => kindOf(n.props.testId));
     if (ids.every((id) => shown.has(id))) return;
     for (const id of ids) shown.add(id);
-    const r = await largestText(s, `line ${line} of ${quoted(name, 24)}`);
+    const r = await largestText(s, `line ${line} of ${quoted(name, 24)}`, { manifest: app.manifest });
     if (r && !r.error) read.push(r);
   };
   for (const file of selectedFiles ?? authoredTests(app.dir)) {
@@ -723,7 +726,7 @@ async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = n
  * asked, shot, findings, lines, hidden }` (`lines`: check's own text for it, with a line for a resource that
  * failed), and at the phone's width what it shows (`seen`), for the relaunch, and its accessibility tree (`ax`). */
 async function checkAt(host, app, size, store, shots, { baseline = null, appServerUrl } = {}) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const fresh = { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1' };
   const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: fresh, ax: readsAx(host), ...(size ? { size } : hostOpen(host, app)) });
   try {
@@ -736,13 +739,13 @@ async function checkAt(host, app, size, store, shots, { baseline = null, appServ
     Object.defineProperty(runs, 'refusals', { value: await refusalsIn(s) });
     // Read tallContent before largestText so the height check sees normal text size, not LARGEST.
     const tall = host === 'ios' || host === 'android' ? await tallContent(s) : undefined;
-    if (host === 'ios' || host === 'android' || size === WEB_SIZES[0]) Object.defineProperty(runs, 'large', { value: await largestText(s, FIRST, { baseline }) });
+    if (host === 'ios' || host === 'android' || size === WEB_SIZES[0]) Object.defineProperty(runs, 'large', { value: await largestText(s, FIRST, { baseline, manifest: app.manifest }) });
     if (host === 'ios') Object.defineProperties(runs, { tall: { value: tall }, udid: { value: s.carrier?.udid ?? null } });
     else if (host === 'android') Object.defineProperties(runs, { tall: { value: tall }, serial: { value: s.carrier?.serial ?? null } });
     return runs;
   } finally {
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, store), store).catch(() => {});
   }
 }
 
@@ -820,7 +823,7 @@ export function pinnedLaunch(test, defaults) {
 
 /** What a fresh launch shows under `launch`'s facts on an empty scratch store, for `seen`'s comparison. */
 async function freshUnder(host, app, launch, store, appServerUrl) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1', EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(launch), substitutes: launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0] } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(launch))) await s.prefer({ [name]: value });
@@ -829,7 +832,7 @@ async function freshUnder(host, app, launch, store, appServerUrl) {
     return await seen(s, await s.state().catch(() => ({})));
   } finally {
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, store), store).catch(() => {});
   }
 }
 
@@ -838,7 +841,7 @@ async function freshUnder(host, app, launch, store, appServerUrl) {
  * its first loads on real time, in REAL_STEP steps until nothing is in flight or REAL_MS pass, then its transitions
  * end; then `check both` (the web: at both widths, one capture kept). */
 async function relaunch(host, app, test, fresh, shots, { baseline = null, appServerUrl } = {}) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const s = await open({ host, app: app.selector, storage: test.store, appServerUrl, env: { EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(relaunchFacts(test)), substitutes: test.end.launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0], ...(test.end.port ? { port: test.end.port } : {}) } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(test.end?.launch))) await s.prefer({ [name]: value });
@@ -851,12 +854,12 @@ async function relaunch(host, app, test, fresh, shots, { baseline = null, appSer
     const after = await seen(s, state);
     const path = resolve(shots, `${host}-relaunch.png`);
     const runs = await checkHere(s, { screen: RELAUNCH, sizes: host === 'web' ? [null, WEB_SIZES[1]] : [null], shot: (vp, scheme) => (scheme === 'light' && (host !== 'web' || vp.w === WEB_SIZES[0][0]) ? path : undefined) });
-    const refusals = await refusalsIn(s), large = await largestText(s, RELAUNCH, { baseline });
+    const refusals = await refusalsIn(s), large = await largestText(s, RELAUNCH, { baseline, manifest: app.manifest });
     return { test: test.name, ms, shot: path, runs, refusals, large, ...judgeRelaunch(test, fresh, after, { busy, failed: state.failed, heldBy: (state.pending ?? []).filter((p) => p.held).map((p) => p.name) }) };
   } finally {
     if (host === 'android' && s.carrier?.apk) await s.op({ op: 'clean_store', appId: app.id, store: test.store }).catch(() => {});
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, test.store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, test.store), test.store).catch(() => {});
     else (await import('./agent-secrets.mjs')).cleanRemoteStore({ host, appId: app.id, store: test.store, udid: s.carrier?.udid, serial: s.carrier?.serial, apk: !!s.carrier?.apk });
   }
 }
@@ -1268,7 +1271,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
         }
         if (running) {
           const { runTests } = await import('./agent-test.mjs');
-          const atEnd = testEnd(host, shots, persistedStates(app.dir), false);
+          const atEnd = testEnd(host, shots, persistedStates(app.dir), false, { manifest: app.manifest });
           const replay = await runTests({ host, app: app.selector, file: resolve(app.dir, chosen.file), testIndex: chosen.index, running,
             atEnd, ...hostOpen(host, app, touch), replayLaunch: launchOf(chosen.end.launch), replayShots: resolve(shots, 'replay') });
           replayStore = replay.results.find(r => r.store)?.store ?? null;
@@ -1321,8 +1324,8 @@ async function deviceMain(argv, emitJSON, declined, ended) {
     parallelDuo?.stop();
     await releasePhoneLeg();
     if (host === 'web') {
-      const { driveStore, removeBrowserProfile } = await import('./agent-launch.mjs');
-      for (const store of [...results.map(r => r.store), replayStore].filter(Boolean)) await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+      const { driveStore, removeDriveStore } = await import('./agent-launch.mjs');
+      for (const store of [...results.map(r => r.store), replayStore].filter(Boolean)) await removeDriveStore(driveStore(app, store), store).catch(() => {});
     }
     if (running) {
       serverHealth();

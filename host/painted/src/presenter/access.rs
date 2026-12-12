@@ -49,6 +49,7 @@ mod menu;
 mod scroll;
 pub use scroll::NodeRange;
 mod surface;
+mod svg;
 mod walk;
 
 pub use surface::PopupAccess;
@@ -299,6 +300,7 @@ pub(super) struct State {
 struct Key {
     epoch: u64,
     boxes: u64,
+    visibility: u64,
     scroll: Vec<(ViewId, i32, i32)>,
     page: (i32, i32),
     surface: Option<(u32, u32)>,
@@ -440,7 +442,7 @@ impl<D: DataSource> Presenter<D> {
         words: impl FnOnce() -> Option<(String, String)>,
     ) -> Option<i32> {
         let kernel = self.host.kernel();
-        if !self.display.allows(kernel, node.id) || !crate::paint::paints(kernel, node.id, None) {
+        if !self.display.allows(kernel, node.id) || !self.host.paints(node.id) {
             return None;
         }
         let painted = b
@@ -818,7 +820,8 @@ impl<D: DataSource> Presenter<D> {
         let bars = self.bars_revision();
         Key {
             epoch: self.host.kernel().epoch(),
-            boxes: self.boxes_serial,
+            boxes: self.access_boxes_serial,
+            visibility: self.host.visibility_generation,
             scroll: (self.scroll.iter())
                 .map(|(id, at)| (*id, ten(at.0), ten(at.1)))
                 .collect(),
@@ -841,7 +844,11 @@ impl<D: DataSource> Presenter<D> {
         let mut b = Build {
             out: Vec::new(),
             used: BTreeSet::new(),
-            boxes: self.boxes.iter().map(|b| (b.id, b.clone())).collect(),
+            boxes: self
+                .resolved_boxes()
+                .into_iter()
+                .map(|b| (b.id, b))
+                .collect(),
             origin: (frame[0], frame[1]),
             item: (0, 0),
             limits: self.collection_scroll_limits(),
@@ -1197,6 +1204,34 @@ impl<D: DataSource> Presenter<D> {
         Some(out)
     }
 
+    /// Update the cached accessibility tree for in-process desktop adapters
+    /// (AccessKit) without serializing the wire `Vec<i32>`. Returns whether
+    /// the published node list, host surface, or pane changed.
+    pub(crate) fn sync_access(&mut self, scale: f32, again: bool) -> bool {
+        let scale_bits = scale.to_bits();
+        let key = self.access_key(scale_bits);
+        if !again && self.access.told && self.access.key.as_ref() == Some(&key) {
+            return false;
+        }
+        let (nodes, host, pane) = self.access_tree();
+        self.access.key = Some(key);
+        let same = self.access.told && host == self.access.host;
+        let same_scale = self.access.scale == scale_bits;
+        if !again && same && same_scale && nodes == self.access.nodes && pane == self.access.pane {
+            return false;
+        }
+        let state = &mut self.access;
+        if again || host == 0 {
+            state.page = None;
+        } else if state.told && state.host == 0 {
+            state.page = Some((std::mem::take(&mut state.nodes), state.pane.0));
+        }
+        state.serial += 1;
+        (state.nodes, state.host, state.pane, state.scale, state.told) =
+            (nodes, host, pane, scale_bits, true);
+        true
+    }
+
     /// Forget the last statement when the shell stops asking.
     pub fn access_reset(&mut self) {
         self.access = State::default();
@@ -1300,7 +1335,7 @@ impl<D: DataSource> Presenter<D> {
                             n.node_type == NodeType::Control
                                 && n.props.bool(PropId::Disabled) != Some(true)
                                 && !p.host.route_visibility(view).1
-                                && !events::css_hidden(kernel, view, &p.alert_roots())
+                                && !p.host.css_hidden(view, &p.alert_roots())
                         })
                         .map(|n| exact_kernel::Range::of(n.props))
                 };
@@ -1343,9 +1378,7 @@ impl<D: DataSource> Presenter<D> {
     /// Whether it was such a node.
     pub(crate) fn access_step_range(&mut self, view: ViewId, up: bool, now_ms: f64) -> bool {
         let kernel = self.host.kernel();
-        if self.host.route_visibility(view).1
-            || events::css_hidden(kernel, view, &self.alert_roots())
-        {
+        if self.host.route_visibility(view).1 || self.host.css_hidden(view, &self.alert_roots()) {
             return false;
         }
         let Some(node) = kernel.node(view) else {

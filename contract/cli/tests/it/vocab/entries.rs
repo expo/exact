@@ -210,8 +210,8 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
         assert_eq!(
             hosts,
             [
-                ("ios", "none"),
-                ("macos", "none"),
+                ("ios", "best-effort"),
+                ("macos", "best-effort"),
                 ("android", "best-effort"),
                 ("linux", "best-effort"),
                 ("windows", "best-effort"),
@@ -221,7 +221,7 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
         let text = stdout(&vocab(&[attr]));
         assert!(
             text.contains(anchor_row)
-                && text.contains("ios, macos: not drawn:")
+                && text.contains("ios, macos: differs:")
                 && text.contains("android: differs:")
                 && text.contains("linux, windows: differs:")
                 && text.contains("no gap is recorded for the other hosts"),
@@ -238,7 +238,7 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
 
 #[test]
 fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
-    let text = stdout(&vocab(&["cbrt", "atan2"]));
+    let text = stdout(&vocab(&["cbrt", "atan2", "sqrt", "exp"]));
     for needle in [
         "cbrt: standard function",
         "signature: cbrt(number) -> number",
@@ -248,11 +248,19 @@ fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
         "signature: atan2(number, number) -> number",
         "`atan2(0, 1)` is `0`",
         "write `atan2(y, x)`",
+        "sqrt: standard function",
+        "signature: sqrt(number) -> number",
+        "`sqrt(9)` is `3`",
+        "write `sqrt(n)`",
+        "exp: standard function",
+        "signature: exp(number) -> number",
+        "`exp(0)` is `1`",
+        "write `exp(n)`",
     ] {
         assert!(text.contains(needle), "missing {needle}:\n{text}");
     }
     let card = stdout(&vocab(&[]));
-    assert!(card.contains("cbrt(x) -> number"), "{card}");
+    assert!(card.contains("cbrt|exp|sqrt(x) -> number"), "{card}");
     assert!(card.contains("atan2(y, x) -> number"), "{card}");
 }
 
@@ -282,9 +290,13 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         .as_str()
         .unwrap()
         .contains("SVG elements"));
-    for host in ["macos, on a box: differs", "android", "expo/exact#3322"] {
-        assert!(text.contains(host), "{host}: {text}");
+    for host in ["macos", "android"] {
+        assert!(
+            text.contains(&format!("{host}, on a box: differs")),
+            "{host}: {text}"
+        );
     }
+    assert!(text.contains("selection handles"), "{text}");
     for host in ["ios", "linux", "windows"] {
         assert!(!text.contains(host), "unexpected {host}: {text}");
     }
@@ -292,13 +304,12 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         json["attribute"]["rows"][0]["hosts"]
             .as_array()
             .is_some_and(|hosts| {
-                hosts.iter().any(|h| {
-                    h["host"] == "macos" && h["on"] == "box" && h["fidelity"] == "best-effort"
-                }) && hosts
-                    .iter()
-                    .any(|h| h["host"] == "android" && h["on"] == "box" && h["fidelity"] == "none")
+                hosts.len() == 2
+                    && ["macos", "android"].iter().zip(hosts).all(|(host, h)| {
+                        h["host"] == *host && h["on"] == "box" && h["fidelity"] == "best-effort"
+                    })
             }),
-        "expected macos best-effort and android none box entries in {json}"
+        "expected the macos and android best-effort box entries in {json}"
     );
     for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
         for expected in [
@@ -320,10 +331,9 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
 fn backdrop_and_motion_vocab_state_their_working_forms_and_host_limits() {
     let backdrop = stdout(&vocab(&["::backdrop"]));
     for needle in [
-        "backdrop-filter=\"blur(8px)\"",
-        "tabindex=-1",
-        "macOS",
-        "`::backdrop`'s `background-color`",
+        "backdrop-filter=\"blur(10px)\"",
+        "dark in the dark appearance",
+        "`opacity` in `::backdrop` is refused",
     ] {
         assert!(backdrop.contains(needle), "missing {needle}:\n{backdrop}");
     }

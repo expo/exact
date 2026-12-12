@@ -16,6 +16,7 @@ impl<D: DataSource> Presenter<D> {
     /// A carrier's memory-pressure notification releases idle painter targets.
     pub fn memory_warning(&mut self) {
         self.brush.trim(self.host.runner().page().hidden);
+        self.images.trim_app_files(true);
     }
 
     /// A desktop window's activation preserves the focused allocation for
@@ -26,7 +27,9 @@ impl<D: DataSource> Presenter<D> {
         }
         if !active {
             self.dirty |= self.host.cancel_presses();
-            self.brush.trim(self.host.runner().page().hidden);
+            let hidden = self.host.runner().page().hidden;
+            self.brush.trim(hidden);
+            self.images.trim_app_files(hidden);
             self.window_focus = self
                 .focus
                 .and_then(|id| self.host.kernel().node(id).map(|n| n.key));
@@ -108,14 +111,23 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         // A control can be hidden or disabled after the reader bound its callback.
-        if matches!(
+        let interactive = matches!(
             kind,
-            EventKind::Press | EventKind::Change | EventKind::Input | EventKind::Focus
-        ) && (!self.host.retained_action_eligible(key)
-            || !crate::paint::paints(self.host.kernel(), id, None))
+            EventKind::Press
+                | EventKind::Change
+                | EventKind::Input
+                | EventKind::Focus
+                | EventKind::Submit
+                | EventKind::Key
+        );
+        let eligible = self.host.retained_action_eligible(key) && self.host.paints(id);
+        if (interactive || (kind == EventKind::Hover && payload == "true")) && !eligible
+            || (kind == EventKind::Hover && payload == "true" && self.top_inert(id))
         {
             return false;
         }
+        let dismissed =
+            interactive && !self.top_inert(id) && self.dismiss_popovers_for(Some(id), now_ms);
         if matches!(kind, EventKind::Focus | EventKind::Blur) {
             let next = match kind {
                 EventKind::Focus if self.focus_refusal(id).is_none() => Some(id),
@@ -130,7 +142,7 @@ impl<D: DataSource> Presenter<D> {
                     }
                     None
                 }
-                _ => return false,
+                _ => return dismissed,
             };
             if let Some(error) = self.set_focus(next, now_ms) {
                 eprintln!("exact: native module: {error}");
@@ -139,12 +151,20 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         if !self.host.runner().handlers_of(id).contains(&kind) {
-            return false;
+            return dismissed;
         }
         let event = match kind {
             EventKind::Press => Event::Press,
             EventKind::Change => Event::Change(payload.into()),
             EventKind::Input => Event::Input(payload.into()),
+            EventKind::Hover => Event::Hover(payload == "true"),
+            EventKind::Key => {
+                let Some(key) = exact_runner::KeyboardEvent::parse(&payload) else {
+                    return dismissed;
+                };
+                Event::Key(key)
+            }
+            EventKind::Submit => Event::Submit,
             EventKind::Load => Event::Load(None),
             EventKind::Message => Event::Message(payload),
             _ => return false,
@@ -377,9 +397,7 @@ impl<D: DataSource> Presenter<D> {
     /// select; not a link, box, or progress — and kept on a TV remote until an
     /// arrow leaves it).
     pub(crate) fn focus_fixup(&self, id: ViewId) -> bool {
-        self.host
-            .kernel()
-            .focus_lost(id, self.remote(), &self.alert_roots())
+        self.host.focus_lost(id, self.remote(), &self.alert_roots())
     }
 
     /// Between one press's events (a checkbox's click, input and change), a
@@ -499,8 +517,16 @@ impl<D: DataSource> Presenter<D> {
         let skipped_pending = region
             .filter(|r| matches!(self.brush.published_region(r), Ok(Some(_))))
             .map(|r| r.binding().pending);
-        if !crate::paint::paints(kernel, id, None) {
+        if !self.host.paints(id) {
             return Some("not rendered");
+        }
+        if kernel
+            .node(id)
+            .is_some_and(|n| n.node_type.is_svg_element())
+        {
+            if let Some(reason) = self.svg_focus_refusal(id) {
+                return Some(reason);
+            }
         }
         // Paint starts at an open alert's root, independently of its page
         // ancestors. Every inherited eligibility check ends there too.
@@ -837,6 +863,8 @@ impl<D: DataSource> Presenter<D> {
                     live
                 };
                 if eligible {
+                    let related = if stage == 1 { next } else { previous };
+                    let event = p.host.runner().focus_heard(id, event, related);
                     error = error.or(p.host.dispatch_at(id, event, now_ms));
                     if stage == 0 && previous.is_some_and(|id| p.host.kernel().node(id).is_none()) {
                         detached = Some(
@@ -1057,9 +1085,20 @@ impl<D: DataSource> Presenter<D> {
         self.advance_overdue(now_ms);
         self.hover_point = at;
         self.lowered_svg_hover_at = at.map(|_| self.svg_hit_time_s());
-        let mut under = Vec::new();
         let hit = at.and_then(|(x, y)| self.hit(x, y));
         self.refresh_scrollbar_hover();
+        self.hover_node_within(hit, None, now_ms)
+    }
+
+    /// Update hovered nodes, `:hover` looks, and `hover` handlers for `hit`
+    /// (stopping after `stop` when hovering inside a separate surface or bar).
+    pub(super) fn hover_node_within(
+        &mut self,
+        hit: Option<ViewId>,
+        stop: Option<ViewId>,
+        now_ms: f64,
+    ) -> Option<String> {
+        let mut under = Vec::new();
         // Its `:hover` looks follow the same point, a resting one's too (LLP 1121 D8).
         self.refresh_looks(Some(hit));
         let mut node = hit;
@@ -1071,6 +1110,9 @@ impl<D: DataSource> Presenter<D> {
                 .contains(&EventKind::Hover)
             {
                 under.push(id);
+            }
+            if stop == Some(id) {
+                break;
             }
             node = self.host.kernel().node(id).and_then(|n| n.parent);
         }
@@ -1397,9 +1439,6 @@ impl<D: DataSource> Presenter<D> {
 
 /// Whether `id` is hidden by CSS `visibility` (inherited) or by
 /// `display: none` on itself or an ancestor, stopping at an open alert's root.
-pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: &[ViewId]) -> bool {
-    kernel.css_hidden(id, shown)
-}
 
 #[cfg(test)]
 #[path = "focus_disabled_tests.rs"]

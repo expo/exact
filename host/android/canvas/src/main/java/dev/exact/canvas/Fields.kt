@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -37,8 +38,11 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -59,9 +63,10 @@ import kotlin.math.roundToInt
  * 4), so the field stacks in tree order with what exact2 paints and is clipped as its box is. A field that
  * invalidates (a caret that blinks, a character typed) has only its node recorded again.
  *
- * **Whose a touch is.** The reader's view takes every touch ([ExactView.onTouchEvent]). One that lands in a field's
- * box is held until exact2 says what is under the point ([Native.under]): if it is the field, the touch is the
- * field's from its down on ([touch], [under]) and exact2 hears none of it, only the focus the field then takes. A
+ * **Whose a touch is.** The reader's view takes every touch ([ExactView.onTouchEvent]). One that lands where a field
+ * is drawn is held until exact2 says what is under the point ([Native.under]): if it is a field, the touch is that
+ * field's from its down on ([touch], [under]), in the coordinates of the field as it is drawn, turned or sheared
+ * with its box ([intoField]), and exact2 hears none of it, only the focus the field then takes. A
  * drag that begins on a field still scrolls the list around it ([Scrolling] cancels the touch in the field), unless
  * the field asked to keep it ([keeps]: a selection or a caret being dragged), as in a ScrollView.
  *
@@ -134,6 +139,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
     private val fields = HashMap<Int, Field>()
     private val byView = HashMap<View, Field>()
+    private val ranges = ConcurrentHashMap<Int, FieldRange.Snapshot>()
     private val fieldVis = android.graphics.RectF()
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     /** The reader is changing a field itself (a value exact2 told, a focus it asked for): nothing to tell back. */
@@ -187,6 +193,20 @@ internal class Fields(context: Context) : FrameLayout(context) {
         c.translate(-f.text.scrollX.toFloat(), -f.text.scrollY.toFloat())
         f.text.draw(c)
         f.node.endRecording()
+        snapshotRange(f)
+    }
+
+    /** Publish an immutable geometry snapshot of [f] for exact2's `rangeFrame` queries. */
+    private fun snapshotRange(f: Field) {
+        val snap = FieldRange.capture(f, ranges[f.id])
+        if (snap != null) ranges[f.id] = snap else ranges.remove(f.id)
+    }
+
+    /** Measure UTF-16 range `[start, end]` for hosted field [id] at [generation] into [out] (px). */
+    internal fun rangeFrame(id: Int, generation: Int, start: Int, end: Int, out: FloatArray): Boolean {
+        val snap = ranges[id] ?: return false
+        if (snap.generation != generation) return false
+        return snap.measure(start, end, out)
     }
 
     /** The node op 28 draws for field [id] (main thread). */
@@ -210,7 +230,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** The fields leave the window: their reader is being made again (the activity starts after a stop), or their
      * activity goes. A field that loses the focus that way has not lost it in the app: exact2 is told nothing, and
      * asks the reader that comes for the focus and the keyboard again ([focus]). */
-    fun leaving() { away = true; wanted = 0; pendingIme = 0; showSeq++ }
+    fun leaving() { away = true; wanted = 0; pendingIme = 0; showSeq++; if (active === this) active = null }
     private var away = false
 
     override fun onAttachedToWindow() {
@@ -233,8 +253,9 @@ internal class Fields(context: Context) : FrameLayout(context) {
     fun adopted(by: ExactView) {
         view = by
         away = false
+        active = this
         by.nativeOrigins.tracksFields = fields.isNotEmpty()
-        for (f in fields.values) f.dirty = true
+        for (f in fields.values) { f.dirty = true; snapshotRange(f) }
     }
 
     // What exact2 says.
@@ -297,7 +318,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 f.select = rev
                 if (current) select(f, w[look + 16], w[look + 17])
             }
-            if (f.dirty) record(f)
+            if (f.dirty) record(f) else snapshotRange(f)
             i = end
         }
         if (fields.size > seen.size) for (f in fields.values.filter { !seen.contains(it.id) }) release(f)
@@ -309,6 +330,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     private fun make(id: Int, generation: Int): Field {
         val text = bare(FieldText(context))
         text.node = id
+        text.pivotX = 0f; text.pivotY = 0f
         if (log) text.heard = { Log.i(TAG, "field $id keyboard: $it") }
         val port = Port(context)
         port.addView(text, LayoutParams(1, 1, Gravity.TOP or Gravity.LEFT))
@@ -325,7 +347,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** What the field tells: its edits and its selection (as they settle, [flush]), the focus it takes or loses, its
      * action key and a hardware keyboard's Enter and Tab. */
     private fun listen(f: Field) {
-        f.text.scrolled = { x, y -> if (f.multiline && fields[f.id] === f) Exact.fieldScrolled(f.id, f.generation, x, y) }
+        f.text.scrolled = { x, y ->
+            if (fields[f.id] === f) {
+                snapshotRange(f)
+                if (f.multiline) Exact.fieldScrolled(f.id, f.generation, x, y)
+            }
+        }
         val text = f.text
         text.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -357,6 +384,8 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 return@setOnFocusChangeListener
             }
             if (!away) finish(f)
+            // The port a covered field kept for its focus ([position]) is emptied once the platform is done moving it.
+            post { if (fields[f.id] === f && !f.text.isFocused) position(f) }
             if (focused === f) {
                 focused = null
                 // Told once the turn is over, and only when no other field took the focus: a tap from one field to
@@ -441,6 +470,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 Exact.fieldComposing(f.id, f.generation, true, e.toString())
             }
             if (f.edited || f.moved) {
+                snapshotRange(f)
                 val (start, end) = ordered(f.text.selectionStart, f.text.selectionEnd)
                 if (f.edited) {
                     if (log) Log.i(TAG, "field ${f.id} edit ${f.edits}: ${e.length} units, selection $start..$end, composing " +
@@ -451,7 +481,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
             }
             if (!composing && f.composing) {
                 f.composing = false
+                snapshotRange(f)
                 Exact.fieldComposing(f.id, f.generation, false, e.toString())
+            } else if (composing) {
+                ranges.remove(f.id)
             }
         }
     }
@@ -528,6 +561,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     private fun release(f: Field) {
         fields.remove(f.id)
         byView.remove(f.text)
+        ranges.remove(f.id)
         nodes = null
         // A field that goes while it holds the focus (its page closed) hands the focus to the reader's own view
         // first. Removed with it, the platform gives the focus to the first field left in the window, which told
@@ -727,9 +761,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     /** Each field where the stream draws it now: where it was painted, moved as its scroller's rows are (the reader
-     * moves them itself between exact2's paints, [Scrolling]). Called after every stream and every such move. */
+     * moves them itself between exact2's paints, [Scrolling]) and turned or scaled with its box's matrix. Called after
+     * every stream and every such move. */
     fun place() {
-        for (f in fields.values) if (f.group != 0) position(f)
+        for (f in fields.values) if (f.group != 0 || f.flags and PLACED != 0) position(f)
     }
 
     private fun position(f: Field) {
@@ -753,12 +788,45 @@ internal class Fields(context: Context) : FrameLayout(context) {
             if (f.port.translationY != f.atY) f.port.translationY = f.atY
             if (f.text.translationX != 0f) f.text.translationX = 0f
             if (f.text.translationY != 0f) f.text.translationY = 0f
+            if (f.text.rotation != 0f) f.text.rotation = 0f
+            if (f.text.scaleX != 1f) f.text.scaleX = 1f
+            if (f.text.scaleY != 1f) f.text.scaleY = 1f
+            ranges.remove(f.id)
             return
         }
         val gx = if (f.group != 0) view?.groupOffsetX(f.group) ?: 0f else 0f
         val gy = if (f.group != 0) view?.groupOffsetY(f.group) ?: 0f else 0f
         f.atX = (f.x + gx).roundToInt().toFloat()
         f.atY = (f.y + gy).roundToInt().toFloat()
+        // Decompose the drawn matrix into turn and scale about the view's corner (0, 0), leaving only a shear
+        // upright (LLP 1055.000 D5: Android views rotate and scale, never shear).
+        var canTransform = false
+        var rot = 0f; var sx = 1f; var sy = 1f; var mx = f.atX; var my = f.atY
+        if (view?.nativeOrigins?.transform(f.node, fieldToReader) == true) {
+            fieldToReader.getValues(fieldMatrixValues)
+            val a = fieldMatrixValues[Matrix.MSCALE_X]; val c = fieldMatrixValues[Matrix.MSKEW_X]
+            val b = fieldMatrixValues[Matrix.MSKEW_Y]; val d = fieldMatrixValues[Matrix.MSCALE_Y]
+            val p0 = fieldMatrixValues[Matrix.MPERSP_0]; val p1 = fieldMatrixValues[Matrix.MPERSP_1]
+            val lx = hypot(a, b); val ly = hypot(c, d)
+            val det = a * d - b * c
+            if (abs(p0) <= 1e-6f && abs(p1) <= 1e-6f &&
+                lx > 1e-4f && ly > 1e-4f &&
+                abs(det) > 1e-6f * lx * ly &&
+                abs(a * c + b * d) <= 1e-3f * lx * ly) {
+                canTransform = true
+                mx = fieldMatrixValues[Matrix.MTRANS_X]
+                my = fieldMatrixValues[Matrix.MTRANS_Y]
+                if (det < 0f && abs(b) <= 1e-4f * lx && a < 0f) {
+                    rot = 0f; sx = -lx; sy = ly
+                } else {
+                    rot = Math.toDegrees(atan2(b.toDouble(), a.toDouble())).toFloat()
+                    sx = lx; sy = if (det < 0f) -ly else ly
+                }
+                if (abs(rot) < 1e-4f) rot = 0f
+                if (abs(sx - 1f) < 1e-4f) sx = 1f
+                if (abs(sy - 1f) < 1e-4f) sy = 1f
+            }
+        }
         // The port is the field's box within its clip: Android gives a drag to the frontmost view under it that takes
         // drags, and looks no further than that view's children, so a port larger than its field would keep a drag
         // from the fields under it (LLP 1094.001 D5)
@@ -767,16 +835,28 @@ internal class Fields(context: Context) : FrameLayout(context) {
             view?.fieldVisible(f.node, f.w.toFloat(), f.h.toFloat(), fieldVis) == true) {
             if (fieldVis.isEmpty) { left = 0f; top = 0f; right = 0f; bottom = 0f }
             else { left = fieldVis.left; top = fieldVis.top; right = fieldVis.right; bottom = fieldVis.bottom }
-        } else if (f.clipW >= 0f) {
-            left = max(left, f.clipX); top = max(top, f.clipY)
-            right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
+        } else {
+            if (canTransform) {
+                fieldVis.set(0f, 0f, f.w.toFloat(), f.h.toFloat())
+                fieldToReader.mapRect(fieldVis)
+                left = fieldVis.left; top = fieldVis.top; right = fieldVis.right; bottom = fieldVis.bottom
+            }
+            if (f.clipW >= 0f) {
+                left = max(left, f.clipX); top = max(top, f.clipY)
+                right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
+            }
         }
-        val px = left.roundToInt()
-        val py = top.roundToInt()
-        // A field clipped away whole has an empty port, which no drag finds
-        val whole = right > left && bottom > top
-        val pw = if (whole) (right - left).roundToInt() else 0
-        val ph = if (whole) (bottom - top).roundToInt() else 0
+        val width = (right - left).roundToInt()
+        val height = (bottom - top).roundToInt()
+        val visible = width > 0 && height > 0
+        // Android takes focus away when the port has no size. While the field is completely covered, keep
+        // a focused port one pixel wide and high outside the reader, where it cannot draw or receive a drag.
+        // The text's translation below still places its cursor at the field. Clear the port on blur.
+        val retained = if (f.text.isFocused) 1 else 0
+        val px = if (visible) left.roundToInt() else -retained
+        val py = if (visible) top.roundToInt() else -retained
+        val pw = if (visible) width else retained
+        val ph = if (visible) height else retained
         val lp = f.port.layoutParams
         if (lp.width != pw || lp.height != ph || f.port.right != pw || f.port.bottom != ph) {
             // Update the clip port's bounds directly so scroll-edge clipping does not trigger ViewRootImpl layout.
@@ -786,9 +866,15 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val pxf = px.toFloat(); val pyf = py.toFloat()
         if (f.port.translationX != pxf) f.port.translationX = pxf
         if (f.port.translationY != pyf) f.port.translationY = pyf
-        val txf = f.atX - px; val tyf = f.atY - py
+        if (f.text.pivotX != 0f) f.text.pivotX = 0f
+        if (f.text.pivotY != 0f) f.text.pivotY = 0f
+        if (f.text.rotation != rot) f.text.rotation = rot
+        if (f.text.scaleX != sx) f.text.scaleX = sx
+        if (f.text.scaleY != sy) f.text.scaleY = sy
+        val txf = mx - pxf; val tyf = my - pyf
         if (f.text.translationX != txf) f.text.translationX = txf
         if (f.text.translationY != tyf) f.text.translationY = tyf
+        snapshotRange(f)
     }
 
     // The focus and the keyboard.
@@ -911,23 +997,39 @@ internal class Fields(context: Context) : FrameLayout(context) {
         super.requestDisallowInterceptTouchEvent(disallow)
     }
 
-    /** The field whose box (within its clip) holds a point of the reader's view. */
-    private fun at(x: Float, y: Float): Field? = fields.values.firstOrNull { f ->
-        f.flags and (PLACED or INERT) == PLACED && x >= f.atX && y >= f.atY && x < f.atX + f.w && y < f.atY + f.h &&
-            (f.clipW < 0f || (x >= f.clipX && y >= f.clipY && x < f.clipX + f.clipW && y < f.clipY + f.clipH))
+    private val fieldToReader = Matrix()
+    private val readerToField = Matrix()
+    private val fieldMatrixValues = FloatArray(9)
+    private val point = FloatArray(2)
+
+    /** Field [f]'s own coordinates from the reader's view, into [readerToField]: through the matrix the stream drew the
+     * field's node under, so that in a box a `rotate`, `scale` or `transform` turns or shears, a touch is where the
+     * field is drawn; by its corner where no stream placed the node. */
+    private fun intoField(f: Field) {
+        val drawn = view?.nativeOrigins?.transform(f.node, fieldToReader) == true && fieldToReader.invert(readerToField)
+        if (!drawn) readerToField.setTranslate(-f.atX, -f.atY)
+    }
+
+    /** Whether field [f]'s drawing (within its clip) holds a point of the reader's view. */
+    private fun holds(f: Field, x: Float, y: Float): Boolean {
+        if (f.flags and (PLACED or INERT) != PLACED) return false
+        if (f.clipW >= 0f && !(x >= f.clipX && y >= f.clipY && x < f.clipX + f.clipW && y < f.clipY + f.clipH)) return false
+        intoField(f)
+        point[0] = x; point[1] = y
+        readerToField.mapPoints(point)
+        return point[0] >= 0f && point[1] >= 0f && point[0] < f.w && point[1] < f.h
     }
 
     /**
-     * A touch event of the reader's view: whether it is a field's to have, so that exact2 does not hear it. A down in
-     * a field's box is held, with what follows it, until exact2 says what is under it ([under]).
+     * A touch event of the reader's view: whether it is a field's to have, so that exact2 does not hear it. A down
+     * where a field is drawn is held, with what follows it, until exact2 says what is under it ([under]).
      */
     fun touch(e: MotionEvent, primary: Boolean? = null): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             drop()
-            val f = at(e.x, e.y) ?: return false
+            if (fields.values.none { holds(it, e.x, e.y) }) return false
             serial++
             keeps = false
-            target = f
             state = HOLDING
             held.add(MotionEvent.obtain(e) to primary)
             return true
@@ -944,19 +1046,21 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * exact2's answer for touch [serial]: the hosted field under it, or 0. The field's, the touch goes to the field
-     * from its down; anything else's (the field is under a bar, a sheet), it goes to exact2 as any touch does.
+     * exact2's answer for touch [serial]: the hosted field under it, or 0. A field's, the touch goes to that field
+     * from its down, which is the one drawn on top where fields' drawings overlap (a box turned or sheared over
+     * another); anything else's (the field is under a bar, a sheet), it goes to exact2 as any touch does.
      * [scrolls] takes each held event after the down before the field or exact2 has it, as a live event is taken
      * ([Scrolling.next]): once it says the scroll has the touch, what is left is not theirs, and the scroll has
      * cancelled the touch where it was ([cancel]).
      */
     fun under(serial: Int, field: Int, scrolls: () -> Boolean = { false }): Boolean {
         if (serial != this.serial || state != HOLDING) return false
-        val f = target
+        val f = fields[field]?.takeIf { it.flags and (PLACED or INERT) == PLACED }
         val events = ArrayList(held)
         held.clear()
-        val own = f != null && f.id == field && fields[field] === f
-        if (own) {
+        val own = f != null
+        if (f != null) {
+            target = f
             state = OWNED
             Exact.fieldInput(f.id, f.generation, 1)
         } else { state = NONE; target = null }
@@ -996,11 +1100,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         state = NONE; target = null
     }
 
-    /** [e] to the touch's field, in the field's own coordinates. */
+    /** [e] to the touch's field, in the field's own coordinates ([intoField]). */
     private fun send(e: MotionEvent) {
         val f = target ?: return
         val own = MotionEvent.obtain(e)
-        own.offsetLocation(-f.atX, -f.atY)
+        intoField(f)
+        own.transform(readerToField)
         f.text.dispatchTouchEvent(own)
         own.recycle()
     }
@@ -1062,6 +1167,8 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
         /** The activity that reads the host, whose theme a measuring field is made in ([detached]). */
         @Volatile internal var context: Context? = null
+        /** The live hosted fields container for synchronous `rangeFrame` snapshots. */
+        @Volatile internal var active: Fields? = null
         private val measurer = ThreadLocal<EditText>()
 
         /** [context]'s theme over the application context. The measuring field is kept as long as exact2's thread,
@@ -1188,6 +1295,14 @@ internal class Fields(context: Context) : FrameLayout(context) {
             return min(v.measuredWidth, most).toLong() or (min(v.measuredHeight, most).toLong() shl 21) or
                 (v.baseline.coerceIn(0, most).toLong() shl 42)
         }
+
+        /**
+         * `rangeFrame(id, start, end)` (LLP 1114.007 D7) for Android-hosted fields, called
+         * synchronously from exact2's thread via JNI (`host/painted/src/canvas/field.rs`).
+         * Writes `[x, y, width, height]` in physical pixels into [out].
+         */
+        @JvmStatic fun rangeFrame(id: Int, generation: Int, start: Int, end: Int, out: FloatArray): Boolean =
+            active?.rangeFrame(id, generation, start, end, out) == true
     }
 }
 

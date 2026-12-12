@@ -56,6 +56,11 @@ pub trait Present {
     fn filter(&self, _key: NodeKey) -> Option<exact_motion::FilterValue> {
         None
     }
+    /// The presented 2D `transform` matrix of `key` while a transition or
+    /// `@keyframes` move it (LLP 1055.000 D5); `[0.0; 6]` when singular.
+    fn transform(&self, _key: NodeKey) -> Option<[f32; 6]> {
+        None
+    }
 }
 
 impl<F: Fn(NodeKey, Property) -> Option<Value>> Present for F {
@@ -312,6 +317,11 @@ pub fn resolve(
         node.style.overflow_x != Overflow::Visible || node.style.overflow_y != Overflow::Visible;
     // As CSS computes it: Bold Text steps each text run, after its cascade.
     let mut inherited = node.arena.computed_rows(node.slot, StyleMask::INHERITED);
+    inherited.visibility = kernel.effective_visibility(node.id, |key| {
+        presented
+            .value(key, Property::Visibility)
+            .map(crate::motion::visibility_from_value)
+    });
     let mut r = Resolver {
         kernel,
         presented,
@@ -481,6 +491,9 @@ impl<'k> Resolver<'k, '_> {
         if let Some(f) = self.presented.filter(key) {
             style.filter = crate::motion::filter_list(&f, style.text_color);
         }
+        if let Some(v) = self.value(key, Property::Visibility) {
+            style.visibility = crate::motion::visibility_from_value(v);
+        }
     }
 
     fn children(
@@ -492,6 +505,9 @@ impl<'k> Resolver<'k, '_> {
     ) -> Vec<Item> {
         let mut out = Vec::new();
         for child in parent.children() {
+            if self.budget.over().is_some() {
+                break;
+            }
             if let Some(node) = self.kernel.node(child) {
                 if node.node_type == NodeType::SvgForeignObject {
                     self.refused = Some(FOREIGN_OBJECT);
@@ -511,6 +527,12 @@ impl<'k> Resolver<'k, '_> {
         vp: Viewport,
         parent_ctm: Affine,
     ) -> Option<Item> {
+        // Charge every visited child before skipping non-rendering nodes
+        // (`defs`, bypassed `switch` wrappers, metadata) so `use` cannot
+        // multiply an unbudgeted walk past the scene's expansion limit.
+        if !self.budget.cost(budget::ITEM) {
+            return None;
+        }
         // Definitions render only where they are referenced.
         if !node.node_type.is_svg_element() || !node.node_type.renders() {
             return None;
@@ -518,9 +540,6 @@ impl<'k> Resolver<'k, '_> {
         // Each element's lengths may read the safe area where it is (LLP 1123 D9)
         let env = self.kernel.arena().env_of(node.slot);
         let vp = Viewport { env: &env, ..vp };
-        if !self.budget.cost(budget::ITEM) {
-            return None;
-        }
         let mut style = cascade(node, inherited);
         if style.display == Display::None {
             return None;
@@ -543,9 +562,9 @@ impl<'k> Resolver<'k, '_> {
             NodeType::SvgText => {
                 let text = self.text(node, &style, vp)?;
                 let runs = text.chunks.iter().flat_map(|c| &c.runs);
-                let chars: usize = runs.clone().map(|r| r.text.chars().count()).sum();
-                let parts = (text.chunks.len() + runs.count()) as u64;
-                let cost = parts * budget::ITEM + chars as u64 * budget::CHARACTER;
+                let chars: usize = runs.map(|r| r.text.chars().count()).sum();
+                let cost =
+                    text.chunks.len() as u64 * budget::ITEM + chars as u64 * budget::CHARACTER;
                 if !self.budget.cost(cost) {
                     return None;
                 }
@@ -557,6 +576,9 @@ impl<'k> Resolver<'k, '_> {
                 Kind::Shape(Box::new(shape))
             }
         };
+        if self.budget.over().is_some() {
+            return None;
+        }
         let bbox = if style.rare.clip_path.url().is_some() || style.rare.clip_path.has_path() {
             match &kind {
                 Kind::Shape(s) => s.path.bounds(),
@@ -656,7 +678,10 @@ impl<'k> Resolver<'k, '_> {
         let scale = self
             .value(key, Property::Scale)
             .map_or((style.scale.x, style.scale.y), |v| (v.x as f32, v.y as f32));
-        let matrix = style.transform.matrix();
+        let matrix = self
+            .presented
+            .transform(key)
+            .unwrap_or_else(|| style.transform.matrix());
         // An animated element keeps its transform (its origin) even at the
         // identity: a host that plays the animation itself needs somewhere
         // to play it (Apple's transform pair, LLP 1055.001).
@@ -715,6 +740,12 @@ impl<'k> Resolver<'k, '_> {
         style: &StyleProps,
         vp: Viewport,
     ) -> Option<(f32, f32, f32, f32)> {
+        if self.budget.over().is_some()
+            || !node.node_type.is_svg_element()
+            || !node.node_type.renders()
+        {
+            return None;
+        }
         // The instance's key: another `use` above may pass another
         // `stroke-width` or font size down.
         let key = (self.uid(node.id), vp.width.to_bits(), vp.height.to_bits());
@@ -722,7 +753,9 @@ impl<'k> Resolver<'k, '_> {
             return *found;
         }
         let found = self.bbox_of(node, style, vp);
-        self.bboxes.insert(key, found);
+        if self.budget.over().is_none() {
+            self.bboxes.insert(key, found);
+        }
         found
     }
 
@@ -738,9 +771,15 @@ impl<'k> Resolver<'k, '_> {
             NodeType::SvgGroup => {
                 let mut acc: Option<(f32, f32, f32, f32)> = None;
                 for child in node.children() {
+                    if !self.budget.cost(budget::ITEM) {
+                        return None;
+                    }
                     let Some(c) = self.kernel.node(child) else {
                         continue;
                     };
+                    if !c.node_type.is_svg_element() || !c.node_type.renders() {
+                        continue;
+                    }
                     let cs = cascade(&c, style);
                     if cs.display == Display::None {
                         continue;

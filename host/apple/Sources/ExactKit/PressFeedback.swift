@@ -412,7 +412,7 @@ extension NodeView {
     package func applyTransform() {
         if flightLook == nil, translatePx == .zero, translatePercent == .zero, rotate == 0,
            scale == CGPoint(x: 1, y: 1), pressModelFactor == 1, press.easedAbout == nil,
-           layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0,
+           layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0, controlBarPull == 0,
            contextTransform.isIdentity, zoomFactor == 1, zoomShift == .zero, style["transform"] == nil,
            !standsInSpace, !isNativeButton, pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
            presenter?.boxAnimations.tracks(id) != true,
@@ -486,10 +486,10 @@ extension NodeView {
     }
     /// Where the host moves the box beyond its layout and its own CSS
     /// transform: a layout transition's offset, a sticky box's scroll offset
-    /// (LLP 1083), a keyboard toolbar's lift and a context preview's projection.
+    /// (LLP 1083), a keyboard toolbar's lift, a top control bar's pull and a context preview's projection.
     var hostPlacement: CGAffineTransform {
         let tx = layoutOffset.x + stickyOffset.x
-        let ty = layoutOffset.y - keyboardLift + stickyOffset.y
+        let ty = layoutOffset.y - keyboardLift + stickyOffset.y + controlBarPull
         let placed = (tx == 0 && ty == 0) ? contextTransform
             : (contextTransform.isIdentity ? CGAffineTransform(translationX: tx, y: ty) : CGAffineTransform(translationX: tx, y: ty).concatenating(contextTransform))
         // A zoomable scroller's child, scaled about its box's top left and
@@ -570,6 +570,24 @@ extension NodeView {
         // `draw(_:)` calls this in the display the read's write asks for.
         guard layer?.showsHeldMotion != true else { return }
         #endif
+        // Plain untransformed views need no layer transform, anchor, or glass work on every draw or layout.
+        if !hasAppliedTransform,
+           flightLook?.scale == nil, glassGeometry == nil, glassFollower == nil,
+           materialView == nil, backdropOperations.isEmpty, web == nil,
+           translatePx == .zero, translatePercent == .zero,
+           layoutOffset == .zero, layoutResize == .zero,
+           scale == CGPoint(x: 1, y: 1), rotate == 0,
+           pressFactor == 1, !isNativeButton,
+           pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
+           stickyOffset == .zero, arrangeShift == .zero,
+           listMatrix == nil, frameGeometryTransform == nil, !layerOwnsTransform,
+           !standsInSpace,
+           presenter?.glassGroups.groups.count ?? 0 == 0,
+           presenter?.subsystemTracked.contains(id) != true,
+           presenter?.reorders.lifts(id) != true {
+            return
+        }
+        hasAppliedTransform = true
         let flying = flightLook?.scale != nil && presenter?.views[id] === self
         routeGlassTransform()
         let ownsTransform = presenter?.boxAnimations.playsTransform(id, flying: flying, clock: presenter?.session?.clock) == true
@@ -592,6 +610,7 @@ extension NodeView {
                 ImageLink.pixelated?.refresh(under: self)
                 if CATransform3DIsIdentity(before) != CATransform3DIsIdentity(after) { coverTransformChanged() }
                 presenter?.ownerTerms.transformChanged(self)
+                presenter?.titleBarRegions.geometryChanged()
                 if let groups = presenter?.glassGroups, groups.groups.count > 0 {
                     for node in groups.glass.allObjects where node !== self && node.isDescendant(of: self) {
                         node.applyTransform()
@@ -622,6 +641,7 @@ extension NodeView {
             let was = arrangeShift
             arrangeShift = shift
             setFrameOrigin(NSPoint(x: frame.minX - was.x + shift.x, y: frame.minY - was.y + shift.y))
+            presenter?.titleBarRegions.geometryChanged()
         }
         // The layer turns about its own origin: move `transform-origin`
         // there, turn, move it back. A press folds into the scale.

@@ -650,10 +650,10 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// Compare a painted pixel at an offset from a node's top-left corner.
+    /// Compare a painted pixel relative to a node or the viewport.
     ExpectSample {
-        /// The node's testId.
-        target: String,
+        /// The node's testId, or None for the screen's top-left origin.
+        target: Option<String>,
         /// Viewport points from the left.
         x: f64,
         /// Viewport points from the top.
@@ -697,6 +697,16 @@ pub enum Step {
         target: String,
         /// `disabled`, or `enabled`.
         disabled: bool,
+        /// Where.
+        span: Span,
+    },
+    /// `expect open "testId"` / `expect closed "testId"`: whether the `popover`
+    /// or `dialog` the node names is open (as each host's tree reports `open`).
+    ExpectOpen {
+        /// The node, by `testId`.
+        target: String,
+        /// `open`, or `closed`.
+        open: bool,
         /// Where.
         span: Span,
     },

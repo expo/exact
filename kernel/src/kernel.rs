@@ -226,6 +226,18 @@ impl<'a> NodeRef<'a> {
                 .any(|start| start.mask.has(id))
     }
 
+    /// The row `id` supplied by the highest-priority platform start at this
+    /// node, or `None` when no start applies or `id` was explicitly written.
+    pub fn start_row<T>(&self, id: StyleId, read: impl FnOnce(&StyleProps) -> T) -> Option<T> {
+        if self.style.written.has(id) {
+            return None;
+        }
+        self.arena
+            .style_starts(self.slot)
+            .find(|start| start.mask.has(id))
+            .map(read)
+    }
+
     /// Whether an author declaration chooses this row, including an explicit
     /// CSS clear that inherits or uses the initial value (LLP 1115.000 D2).
     /// `style.written` is this node's declarations alone; an inherited row
@@ -396,6 +408,7 @@ pub struct Kernel {
     measurer: Box<dyn TextMeasurer>,
     pub(crate) selectors: SelectorIndex,
     epoch: u64,
+    shared_element_epoch: u64,
     incarnation: u64,
     provisional_layouts: u64,
     /// The layouts made whose frames and observations stand.
@@ -407,6 +420,9 @@ pub struct Kernel {
     restyled: crate::id::IdSet<NodeKey>,
     receipts: VecDeque<RetainedReceipt>,
     document_commit: Option<Box<txn::DocumentCommit>>,
+    document_commit_shared_elements: bool,
+    document_commit_values: Vec<(NodeKey, String)>,
+    value_revisions: crate::id::IdMap<NodeKey, u64>,
     region: Option<crate::region::RegionState>,
     region_leases: crate::region::RegionLeases,
     /// A kernel with layout on demand builds the engine only when a layout
@@ -443,11 +459,6 @@ impl Kernel {
     /// Whether any live node has a non-identity scale row or tracked box transform.
     pub fn has_scale(&self) -> bool {
         !self.arena.scaled.is_empty()
-    }
-
-    /// Whether a descendant has a non-identity scale row.
-    pub fn has_scaled_descendant(&self, key: NodeKey) -> bool {
-        self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
     }
 
     /// Whether any live node has a non-identity `scale`, `translate_z` or box `transform` list.
@@ -493,7 +504,6 @@ impl Kernel {
     }
 
     /// The engine tree, mutably.
-    #[cfg(test)]
     pub(crate) fn tree_mut(&mut self) -> &mut LayoutTree {
         engine(&mut self.layout)
     }
@@ -528,6 +538,7 @@ impl Kernel {
             measurer,
             selectors: SelectorIndex::new(),
             epoch: 0,
+            shared_element_epoch: 0,
             incarnation: 1,
             provisional_layouts: 0,
             layouts: 0,
@@ -535,6 +546,9 @@ impl Kernel {
             restyled: Default::default(),
             receipts: VecDeque::new(),
             document_commit: None,
+            document_commit_shared_elements: false,
+            document_commit_values: Vec::new(),
+            value_revisions: Default::default(),
             region: None,
             region_leases: Default::default(),
             on_demand: true,
@@ -792,9 +806,11 @@ impl Kernel {
             self.mirror();
             engine(&mut self.layout).reset_size_cache_counts();
             let slot = self.layout_root_slot(root, offer)?;
-            for (i, sample) in presented.iter().enumerate() {
+            self.tree_mut().height_slots.clear();
+            for sample in presented {
                 self.validate_presented_height(slot, *sample)?;
-                if presented[..i].iter().any(|p| p.node == sample.node) {
+                let slots = &mut self.tree_mut().height_slots;
+                if slots.insert(sample.node, None).is_some() {
                     return Err(LayoutError::DuplicatePresentedHeight(sample.node).into());
                 }
             }
@@ -939,12 +955,16 @@ impl Kernel {
                 actual: p.epoch,
             });
         }
+        self.validate_height_owner(root, p.node)
+    }
+
+    fn validate_height_owner(&self, root: u32, node: NodeKey) -> Result<(), LayoutError> {
         let slot = self
             .arena
-            .resolve(p.node)
-            .ok_or(LayoutError::UnknownPresentedNode(p.node))?;
+            .resolve(node)
+            .ok_or(LayoutError::UnknownPresentedNode(node))?;
         if slot != root && !self.arena.is_ancestor(root, slot) {
-            return Err(LayoutError::PresentedHeightOutsideRoot(p.node));
+            return Err(LayoutError::PresentedHeightOutsideRoot(node));
         }
         let style = self.arena.style(slot);
         let supported = match style.height {
@@ -952,15 +972,10 @@ impl Kernel {
             Dimension::Auto => style.box_sizing == BoxSizing::BorderBox,
             _ => false,
         };
-        if self.arena.in_paragraph(slot) || !supported {
-            return Err(LayoutError::UnsupportedPresentedHeight(p.node));
-        }
-        let mut ancestor = Some(slot);
-        while let Some(s) = ancestor {
-            if self.arena.style(s).display == Display::None {
-                return Err(LayoutError::UnsupportedPresentedHeight(p.node));
-            }
-            ancestor = self.arena.parent(s);
+        let mut ancestors = std::iter::successors(Some(slot), |&s| self.arena.parent(s));
+        let hidden = |s| self.arena.style(s).display == Display::None;
+        if !supported || self.arena.in_paragraph(slot) || ancestors.any(hidden) {
+            return Err(LayoutError::UnsupportedPresentedHeight(node));
         }
         Ok(())
     }
@@ -1244,6 +1259,9 @@ impl Kernel {
     /// Destroy every node and bump the incarnation. Keys minted before never resolve again.
     pub fn reset(&mut self) {
         self.document_commit = None;
+        self.document_commit_shared_elements = false;
+        self.document_commit_values.clear();
+        self.value_revisions.clear();
         self.region = None;
         self.arena.reset();
         self.layout =
@@ -1256,6 +1274,7 @@ impl Kernel {
         self.focus_watch = Default::default();
         self.incarnation += 1;
         self.epoch += 1;
+        self.shared_element_epoch += 1;
         self.wide_changed();
     }
 
@@ -1279,6 +1298,7 @@ impl Kernel {
             measurer,
             selectors,
             epoch: self.epoch,
+            shared_element_epoch: self.shared_element_epoch,
             incarnation: self.incarnation,
             provisional_layouts: self.provisional_layouts,
             layouts: self.layouts,
@@ -1286,6 +1306,9 @@ impl Kernel {
             restyled: self.restyled.clone(),
             receipts: VecDeque::new(),
             document_commit: None,
+            document_commit_shared_elements: false,
+            document_commit_values: Vec::new(),
+            value_revisions: self.value_revisions.clone(),
             region: None,
             region_leases: Default::default(),
             on_demand: self.on_demand,

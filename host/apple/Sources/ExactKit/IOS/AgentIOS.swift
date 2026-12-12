@@ -137,8 +137,8 @@ extension Agent {
         if presenter.carriedFocus?.tabMove == true { return true }
         #endif
         let navigation = presenter.navigation
-        // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
-        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
+        // UIKit's move of a bar's search ends by itself, unlike a swipe a finger holds
+        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || navigation.searchTransitioning || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
     }
 
     /// Under platform timing UIKit animates an alert's dismissal, and a
@@ -160,7 +160,7 @@ extension Agent {
     /// in the viewport's space, the resize policy, whether a drag is
     /// dismissing it; the route the root names, UIKit's stack by key, the
     /// presentation and its close policy, and the transition's phase.
-    func stateSections() -> [String: Any] {
+    func stateSections(runnerState: String? = nil) -> [String: Any] {
         let vp = presenter.viewport
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(),
                                     "native": NSNull(), "events": ResignTrace.events]
@@ -184,7 +184,12 @@ extension Agent {
             let native = editor(of: node)
             if native != nil { focus["editor"] = Int(node.id) }
             focus["responder"] = String(describing: Swift.type(of: native ?? node))
+        } else if let svg = presenter.focusedSvgElement() {
+            focus["logical"] = Int(svg.keyView.id); focus["responder"] = "SvgKeyView"
         }
+        #if os(tvOS)
+        if focus["logical"] is NSNull, let remote = presenter.remoteFocusedItem { focus["logical"] = Int(remote.node.id); focus["responder"] = String(describing: Swift.type(of: remote.view)) }
+        #endif
         // The native editor UIKit holds as first responder, by its token (`ResignTrace`)
         if let node = responding, let editor = editor(of: node), editor.isFirstResponder {
             focus["native"] = ResignTrace.token(editor)
@@ -219,8 +224,7 @@ extension Agent {
         // The list pool and the leaves it holds mid-fling (LLP 1068 §6, §5.1).
         var pool = presenter.pool.observation.merging(presenter.leaves?.observation ?? [:]) { a, _ in a }.merging(presenter.flats.observation) { a, _ in a }
         pool["native"] = session.natives.observation
-        let kernelState = (try? JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8))) as? [String: Any]
-        let kernelLayout = kernelState?["kernelLayout"] as? [String: Any] ?? [:]
+        let kernelLayout = Agent.topLevelJSONObjectField("kernelLayout", in: runnerState ?? session.agent("{\"op\":\"state\"}")) ?? [:]
         let layout = kernelLayout.merging(["provisional": session.fieldChrome.presentedProvisional]) { _, host in host }
         return ["layout": layout, "focus": focus, "keyboard": keyboard, "navigation": navigation, "window": window, "pool": pool, "hatches": presenter.elements.observation(presenter.session?.hatchDiagnostics)]
     }
@@ -305,7 +309,7 @@ extension Agent {
         if let flat = flatLayout(node, scrolls: scrolls) { return flat }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
-            let holder = parent.container, b = box(parent, region: parent.convert(frame, from: holder))
+            let holder = parent.container, shift = scrolls.shift(of: holder), b = box(parent, region: parent.convert(frame, from: holder)).offsetBy(dx: shift.x, dy: shift.y)
             node["radii"] = BorderPaint.reduced(BorderPaint.radii(leaf.style, in: CGRect(origin: .zero, size: leaf.frame.size)),
                                                   in: CGRect(origin: .zero, size: leaf.frame.size)).map { [Double($0.width), Double($0.height)] }
             node["space"] = ["viewport": ["x": Agent.r2(b.minX), "y": Agent.r2(b.minY), "w": Agent.r2(b.width), "h": Agent.r2(b.height)],
@@ -410,11 +414,11 @@ extension Agent {
         if let vc = ViewPresentation.controller(for: host) { native["controller"] = String(describing: Swift.type(of: vc)) }
         if let key = presenter.navigation.routeKey(containing: host) { native["route"] = key }
         if let sheet = presenter.modals.coordinateView, host.isDescendant(of: sheet) { native["presentation"] = presenter.modals.presentation == "fullscreen" ? "fullscreen" : "sheet" }
-        if let leaf = host.symbolView {
-            let source = host.imageSource ?? "", name = host.props["symbolName"] ?? ""
-            let points = max(0, host.number("font_size", PageFacts.defaultRootFontSize))
-            let size = leaf.image?.size ?? CGSize(width: points, height: points)
-            var symbol: [String: Any] = ["renderer": String(describing: Swift.type(of: leaf)), "source": source, "name": name, "found": host.symbolFound, "intrinsic": [Agent.r2(size.width), Agent.r2(size.height)], "frame": rect(box(leaf))]
+        if host.hasSymbol {
+            let source = host.imageSource ?? "", name = host.props["symbolName"] ?? "", points = max(0, host.number("font_size", PageFacts.defaultRootFontSize))
+            let size = host.symbolView?.image?.size ?? host.image?.size ?? CGSize(width: points, height: points)
+            let renderer = host.symbolView.map { String(describing: Swift.type(of: $0)) } ?? "SymbolLayer", frame = host.symbolView.map { box($0) } ?? box(host.clipBox ?? host, region: host.symbolLayer?.frame ?? host.bounds)
+            var symbol: [String: Any] = ["renderer": renderer, "source": source, "name": name, "found": host.symbolFound, "intrinsic": [Agent.r2(size.width), Agent.r2(size.height)], "frame": rect(frame)]
             if !host.symbolFound { symbol["reason"] = source == "symbol:sf/" || source == "symbol:" ? "empty" : name.isEmpty ? "role" : "os" }
             native["symbol"] = symbol
         }
@@ -438,7 +442,7 @@ extension Agent {
             native["view"] = drawn.name
             native["accessibilityLabel"] = drawn.view.accessibilityLabel
             if let editor = drawn.view as? UITextField { native["firstResponder"] = editor.isFirstResponder }
-        }
+        } else { applyUnavailableGroupedGrip(to: &node, native: &native, for: v) }
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
         return node
@@ -679,20 +683,18 @@ extension Agent {
             }
             return (b, svgOverflow, nil)
         }
+        let vRef = NodeRef(wrappedValue: v), targetID = v.id
         var aim = aimed()
         if let refusal = aim.refusal { return refusal }
-        var b = aim.box
-        var p = window(CGPoint(x: b.midX, y: b.midY))
-        var at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+        var b = aim.box, p = window(CGPoint(x: b.midX, y: b.midY)), at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         // The wait runs the run loop, and what was pending there may move the
         // target (a bar settling in a container the app took): it is aimed at
         // again where it is after the wait, not where it was before it.
         if req["wheel"] == nil, req["hover"] == nil, awaitAppOverlay(at: p, in: win) {
+            guard vRef.wrappedValue === v, presenter.views[targetID] === v else { return ["error": "tap #\(targetID): target left the tree while waiting"] }
             aim = aimed()
             if let refusal = aim.refusal { return refusal }
-            b = aim.box
-            p = window(CGPoint(x: b.midX, y: b.midY))
-            at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+            b = aim.box; p = window(CGPoint(x: b.midX, y: b.midY)); at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         }
         let seen = win.hitTest(p, with: nil)
         // A finger lands only where the target is seen (LLP 1035.003: action
@@ -764,7 +766,7 @@ extension Agent {
                     let targetID = target.id
                     if event == "contextmenu" {
                         let targetRef = NodeRef(wrappedValue: target), handled = target.handlers.contains(event)
-                        if handled { presenter.contextmenu(targetID) }
+                        if handled { target.deliverContext(at: target.convert(p, from: nil)) }
                         // A node with only a popover that cannot open it is not the target.
                         // One behind a modal hears it, but its popover would open inert.
                         let opened = targetRef.wrappedValue.map { !$0.inert && presenter.menus.agentContext($0) } ?? false
@@ -825,8 +827,9 @@ extension Agent {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(text.id), "at": at, "selection": "cleared"], hit)
         }
-        if plain, let surface = hit as? any SharedSelectionSurface, let owner = surface.owner,
-           presenter.textSelection.owns(surface) {
+        if plain, let surface = hit as? any SharedSelectionSurface,
+           let owner = MainActor.assumeIsolated({ surface.owner }),
+           presenter.textSelection.owns(hit) {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(owner.id), "at": at, "selection": "cleared"], hit)
         }
@@ -998,7 +1001,7 @@ extension Agent {
         if barItem { return Self.barItemReceives(hit, in: v) ? nil : Agent.covers(hit, at: location) }
         // A child lifted over the tab container is still the target's (LLP 1083.000 D4)
         let inside = sequence(first: hit, next: { self.presenter.layoutParent(of: $0) }).contains { $0 === v }
-        if hit === v || inside || (hit is NodeView && v.isDescendant(of: hit)) { return nil }
+        if hit === v || inside || (!(v is UISegmentedControl) && hit is NodeView && v.isDescendant(of: hit)) { return nil }
         if presenter.flightHost.hasFlyingAncestor(v) {
             return "it is in an active sharedElement flight (flight views take no touches until they land; run `clock settle` first)"
         }
@@ -1251,9 +1254,10 @@ extension Agent {
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
             if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: hadFocus ? focusRef.wrappedValue : presenter.focusedNode) {
+                let shortcutID = node.id
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
-                return ["typed": Int(typedID), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
+                return ["typed": Int(typedID), "key": key, "shortcut": Int(shortcutID), "delivery": "recognized"]
             }
             #endif
             let unprevented = phase != "up" && !presenter.keyDown(at: focusRef.wrappedValue, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
@@ -1283,6 +1287,8 @@ extension Agent {
                     (f as? TextField)?.heard = nil
                     (f.delegate as? PromptField)?.heard = nil
                 } else if presenter.controls.roleKey(focus, name, held: held) || presenter.controls.radioKey(focus, name, held: held) { // LLP 1166.000; x2apps survey #2
+                } else if let svgKey = focus.focusedSvgKeyView, svgKey.item?.pressable == true, name == "Enter" || name == " " {
+                    presenter.press(svgKey.id)
                 } else {
                     #if os(iOS)
                     _ = focus.activateKey(name)

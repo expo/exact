@@ -12,9 +12,9 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { resolve, relative, dirname, basename, join, sep, isAbsolute, toNamespacedPath } from 'node:path';
 // The bake writes the binding's generator beside this file in its stage (js/bake/src/resident.rs `BINDING`).
-import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools } from './__exact_binding.mjs';
+import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools, declaredSourceNames, sourceSpreadCandidates, overlappingSourceSpreads } from './__exact_binding.mjs';
 // And the settings' reader beside it (resident.rs `ENV`).
-import { canonicalPath, checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, normalizePath, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, redactSettings, relativeWithin, resolutionCandidates, settingSources, stagedSourceFiles, withinPath } from './__exact_env.mjs';
+import { appScriptPaths, canonicalPath, checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, normalizePath, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, redactSettings, relativeWithin, resolutionCandidates, settingSources, stagedSourceFiles, withinPath } from './__exact_env.mjs';
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
 export { launchModule, launchSource };
 // And the check of what package code may use (resident.rs `PORTABLE`).
@@ -629,7 +629,7 @@ export const asyncContextHelper=`export default function _asyncToGenerator(fn) {
  * plugin's `resolveId`, but passes them through `transform`: this replaces
  * `asyncToGenerator` there. */
 export function asyncContext() {
-  return { name:'exact-async-context', transform(code,id) { return ASYNC_HELPER.test(id) ? { code:asyncContextHelper, map:null } : null; } };
+  return { name:'exact-async-context', transform:{ filter:{ id:ASYNC_HELPER }, handler() { return { code:asyncContextHelper, map:null }; } } };
 }
 /** The native bundle of a data module, the same for the one-shot producer
  * and the resident compiler. */
@@ -646,7 +646,7 @@ export function capturedSources(stage, refusals=null, discovery=false) {
   // Each site that runs code from a string or surviving package DOM/Node global: written beside the stage.
   const warned=new Set();
   let total=0;
-  const resolution=new Map();
+  const resolution=new Set();
   const config=resolve(stage,'__exact_tsconfig.json');
   const aliases={base:stage,paths:existsSync(config) ? JSON.parse(readFileSync(config,'utf8')).compilerOptions.paths : {}};
   // Staged declarations and captured package code sit under a `node_modules` in the stage.
@@ -715,8 +715,7 @@ export function capturedSources(stage, refusals=null, discovery=false) {
       const from=files.get(importer), name=packageName(source), kind=kindOf(options);
       const resolving=async (place)=>{
         const result=await this.resolve(source, place, { ...options, skipSelf: true });
-        const cache=new Map();
-        for (const name of resolutionCandidates(source,place,result?.id,result?.packageJsonPath,aliases)) { const at=canonicalPath(name,{cache}); resolution.set(at,packageOrigin(stage,at,{cache})); }
+        for (const name of resolutionCandidates(source,place,result?.id,result?.packageJsonPath,aliases)) resolution.add(name);
         return result;
       };
       const record=(id)=>edges.set([slash(relative(stage,importer)),source,kind].join('\0'),[slash(relative(stage,importer)),source,kind,id ? slash(relative(stage,id)) : '']);
@@ -1007,8 +1006,7 @@ export async function configure(stage, incremental=false, parse, web=false, buil
       const bundle=await build({...bundleOptions,cwd:stage,input:resolve(stage,discoveryEntry),tsconfig:path,logLevel:'silent',plugins:[capturedSources(stage,null,true)]});
       try {
         await bundle.generate({format:'esm'});
-        const cache=new Map();
-        recordSourceInputs(stage,'resolution',[...await bundle.watchFiles,...configs].map(file=>[file,packageOrigin(stage,file,{cache})]),undefined,{cache});
+        recordSourceInputs(stage,'resolution',[...await bundle.watchFiles,...configs]);
       } finally { await bundle.close(); }
     } catch { /* The normal bundle and checker report resolution and syntax errors. */ }
     const inputs=JSON.parse(readFileSync(resolve(stage,'__exact_inputs.json'),'utf8'));
@@ -1215,31 +1213,28 @@ function appText(app) {
  * package's name. `text` is those files' text, where a literal option a
  * build reads (an Info.plist key) is found. */
 export function usedPackages(app) {
-  const names=new Set(), seen=new Set(), texts=[];
-  const packageName=(spec)=>{ const parts=spec.split('/'); return spec.startsWith('@') ? parts.slice(0,2).join('/') : parts[0]; };
-  // A TypeScript import may name the emitted file (`./x.js` for `./x.ts`).
-  const tsFile=(base)=>[...['', '.ts', '.tsx', '.mts', '.js', '.mjs', '/index.ts', '/index.js'].map(e=>base+e), base.replace(/\.m?js$/,'.ts'), base.replace(/\.m?js$/,'.tsx')].find(f=>{ try { return statSync(f).isFile(); } catch { return false; } });
+  const names=new Set(), seen=new Set(), texts=[], paths=appScriptPaths(app);
+  const pkg=s=>{ const p=s.split('/'); return s.startsWith('@') ? p.slice(0,2).join('/') : p[0]; };
+  const external=s=>s && !s.startsWith('.') && !s.startsWith('exact:') && !s.startsWith('node:');
   const visit=(file, contract)=>{
     if (!file || seen.has(file) || file.split(sep).includes('node_modules')) return;
     seen.add(file);
-    let text='';
-    try { text=readFileSync(file,'utf8'); } catch { return; }
+    let text=''; try { text=readFileSync(contract ? file : (paths.source(file) ?? file),'utf8'); } catch { return; }
     texts.push(text);
-    // A Contract file's `use` lines, its comments left out.
     const specs=contract
       ? [...text.replace(/\/\*[\s\S]*?\*\//g,'').replace(/(^|[^:'"\\])\/\/.*$/gm,'$1').matchAll(/^\s*use\b[^\n]*?\bfrom\s+"([^"]+)"/gm)].map(m=>m[1])
       : moduleSpecifiers(file, text, createRequire(import.meta.url)('rolldown/utils').parseSync);
-    for (const spec of specs) {
-      if (spec.startsWith('.')) visit(contract ? resolve(dirname(file),spec) : tsFile(resolve(dirname(file),spec)), contract);
-      else if (!spec.startsWith('exact:') && !spec.startsWith('node:')) names.add(packageName(spec));
+    for (const entry of specs) {
+      const [s, kind] = Array.isArray(entry) ? entry : [entry, 'import'];
+      const next = contract ? (s.startsWith('.') ? resolve(dirname(file), s) : null) : paths.resolve(file, s, kind);
+      if (next?.package) names.add(pkg(next.package)); else if (next) visit(next, contract); else if (!s.startsWith('#') && external(s)) names.add(pkg(s));
     }
   };
   visit(join(app,'app.contract'), true);
-  visit(tsFile(join(app,'app')), false);
+  visit(paths.tsFile(join(paths.app,'app')), false);
   try {
-    const resolved = join(app, '.shells/app.json'), file = statSync(resolved, { throwIfNoEntry: false })?.isFile() ? resolved : join(app, 'app.json');
-    const pkgs = JSON.parse(readFileSync(file, 'utf8'))?.rust?.data?.packages;
-    if (Array.isArray(pkgs)) for (const spec of pkgs) if (typeof spec === 'string' && spec && !spec.startsWith('.') && !spec.startsWith('exact:') && !spec.startsWith('node:')) names.add(packageName(spec));
+    const r=join(app,'.shells/app.json'), f=statSync(r,{throwIfNoEntry:false})?.isFile() ? r : join(app,'app.json');
+    for (const s of JSON.parse(readFileSync(f,'utf8'))?.rust?.data?.packages ?? []) if (typeof s==='string' && external(s)) names.add(pkg(s));
   } catch {}
   return { names, text: texts.join('\n') };
 }
@@ -1359,10 +1354,7 @@ function domDeclarations(app, names) {
  * say which there are (sb4 farm wave 7, E3: 061 and 066, 15 minutes). */
 function sourceNames(stage,diagnostics) {
   if(!/constraint 'keyof SourceMap'/.test(diagnostics))return '';
-  let text='';
-  try { text=readFileSync(resolve(stage,'app.contract.d.ts'),'utf8'); } catch { return ''; }
-  const map=text.match(/export interface SourceMap \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
-  const names=[...map.matchAll(/^\s+("[^"]+"|[A-Za-z_$][\w$]*):/gm)].map(m=>m[1].replace(/^"|"$/g,''));
+  const names=[...declaredSourceNames(stage)];
   return names.length ? `\nnote: Result<…> and Args<…> take a source's name, what the contract calls (\`resource x = name(…)\`, \`send slot = name(…)\`), never a resource's or mutation's own: ${names.map(n=>`'${n}'`).join(', ')}\n` : '';
 }
 
@@ -1450,7 +1442,7 @@ export async function check(stage, tsc, libraries) {
   const script=head.startsWith('#!') && head.split(/\s+/).some(word=>['node','bun'].includes(word.split('/').at(-1)));
   const args=['--project',resolve(stage,'__exact_tsconfig.json'),'--pretty','false','--listFiles','--traceResolution'];
   return new Promise((done, fail) => execFile(script ? process.execPath : tsc,script ? [tsc,...args] : args,
-    {cwd:stage,env:checkEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout:checkBound(),killSignal:'SIGKILL'}, (error, stdout, stderr) => {
+    {cwd:stage,env:checkEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout:checkBound(),killSignal:'SIGKILL'}, async (error, stdout, stderr) => {
       // (A tsc that never returns is stopped at the bound: checkBound above.)
       if (error?.killed && error.signal === 'SIGKILL') return fail(new Error(`the TypeScript check did not finish in ${boundWords(checkBound())} (tsc stopped)`));
       const {files,resolution,diagnostics}=checkerOutput(stdout);
@@ -1464,9 +1456,14 @@ export async function check(stage, tsc, libraries) {
       }
       try {
         checkFiles(stage, libraries, files);
+        const spreadNames=sourceSpreadCandidates(stage,(...a)=>createRequire(import.meta.url)('rolldown/utils').parseSync(...a));
+        if (spreadNames) {
+          const overlaps=await valueExports(stage,libraries,(checker,_type,api,program)=>overlappingSourceSpreads(stage,checker,api,program,spreadNames));
+          if (overlaps.length) return fail(new Error(overlaps.join('\n')));
+        }
         const cache=new Map();
-        recordSourceInputs(stage,'types',files.map(file=>[file,packageOrigin(stage,file,{cache})]),undefined,{cache});
-        recordSourceInputs(stage,'resolution',resolution.map(file=>[file,packageOrigin(stage,file,{cache})]),undefined,{cache});
+        recordSourceInputs(stage,'types',files,undefined,{cache});
+        recordSourceInputs(stage,'resolution',resolution,undefined,{cache});
       }
       catch (error) { return fail(error); }
       done();

@@ -114,7 +114,7 @@ final class HostedItemView: UIView {
     /// Returns whether the size and hidden state changed.
     func refit() -> (sized: Bool, hiddenChanged: Bool) {
         let hiddenChanged = syncHidden()
-        let laid = CGSize(width: max(0, node.frame.maxX), height: max(0, node.frame.maxY))
+        let laid = CGSize(width: max(0, node.placedFrame.maxX), height: max(0, node.placedFrame.maxY))
         guard laid != size else { return (false, hiddenChanged) }
         size = laid
         // An element that loses its size leaves the bar at the size it had.
@@ -367,6 +367,7 @@ final class BarHosted: LiftedNodes {
             guard current() else { return false }
             if #available(iOS 26.0, *) {
                 entry.item.hidesSharedBackground = false
+                entry.item.sharesBackground = true
                 guard current() else { return false }
             }
             let press = entry.press ?? BarPress(i.id, navigation)
@@ -383,8 +384,8 @@ final class BarHosted: LiftedNodes {
             } else {
                 let title = label ?? i.title
                 let attrs: UIMenuElement.Attributes = i.disabled ? .disabled : []
-                entry.item.menuRepresentation = title.isEmpty ? nil : UIAction(title: title, attributes: attrs) { _ in
-                    press.press()
+                entry.item.menuRepresentation = title.isEmpty ? nil : UIAction(title: title, attributes: attrs) { [weak self] _ in
+                    self?.activateHosted(id: i.id)
                 }
                 guard current() else { return false }
             }
@@ -393,9 +394,13 @@ final class BarHosted: LiftedNodes {
         }
         detachHostedSpringLoad(i.id)
         // A readout presses nothing: it is content on the bar, with no glass
-        // (D4); a material it writes is its own.
+        // (D4); a material it writes is its own. It also takes no part in the
+        // bar's shared background: an item that shares one still draws it
+        // while the item enters or leaves the bar, the square flash behind a
+        // readout with none.
         if #available(iOS 26.0, *) {
             entry.item.hidesSharedBackground = true
+            entry.item.sharesBackground = false
             guard current() else { return false }
         }
         name(i.id)
@@ -428,12 +433,26 @@ final class BarHosted: LiftedNodes {
         hosted[id]?.springInteraction = nil
     }
 
-    /// Whether spring loading can open what the hosted button opens. A button whose one command is a pull-down menu
-    /// does not spring: UIKit opens a bar item's pull-down only from a touch on an item carrying the menu, which a hosted
-    /// button's item does not, and Exact paints no copy in its place (LLP 1094.002 D5)
+    /// Whether spring loading can open what the hosted button opens. A button whose menu-owning control
+    /// owns a native `UIMenu` does not spring: UIKit opens it only from a touch on the control, and Exact
+    /// paints no copy in its place (LLP 1094.002 D5).
     private func springsOpen(_ node: NodeView) -> Bool {
-        guard !node.handlers.contains("press"), node.defaultLink == nil, let invocation = presenter.invocation(of: node) else { return true }
-        return !(invocation.opensPopover && presenter.menus.opensMenu(invocation.target))
+        guard !node.handlers.contains("press"), node.defaultLink == nil else { return true }
+        return presenter.menus.hostedBarPresentation(of: node) != .menu
+    }
+
+    private func activateHosted(id: UInt32) {
+        guard let entry = hosted[id], let node = presenter.views[id], !node.hiddenWhole else { return }
+        if !node.handlers.contains("press"), node.defaultLink == nil {
+            switch presenter.menus.hostedBarPresentation(of: node) {
+            case .menu: return
+            case .confirmation, .popover:
+                _ = presenter.menus.openHostedBarMenu(node)
+                return
+            case .none: break
+            }
+        }
+        if let press = entry.press { press.press() } else { presenter.press(id) }
     }
 
     func shouldAllowHostedSpringLoad(id: UInt32, context: UISpringLoadedInteractionContext? = nil, interaction: UISpringLoadedInteraction? = nil) -> Bool {
@@ -457,15 +476,9 @@ final class BarHosted: LiftedNodes {
 
     func activateHostedSpringLoad(id: UInt32, context: UISpringLoadedInteractionContext? = nil, interaction: UISpringLoadedInteraction? = nil) {
         guard shouldAllowHostedSpringLoad(id: id, context: context, interaction: interaction),
-              let entry = hosted[id],
-              let node = presenter.views[id] else { return }
+              let entry = hosted[id] else { return }
         ExactSession.personAct(at: entry.view) {
-            if !node.handlers.contains("press"), node.defaultLink == nil,
-               presenter.invocation(of: node)?.opensPopover == true {
-                _ = presenter.menus.openHostedBarMenu(node)
-                return
-            }
-            if let press = entry.press { press.press() } else { presenter.press(id) }
+            self.activateHosted(id: id)
         }
     }
 
@@ -556,6 +569,9 @@ final class BarHosted: LiftedNodes {
     var blocks: [UInt32: HostBlock] {
         hosted.mapValues { HostBlock(width: .fit($0.room.width), height: .fit($0.room.height)) }
     }
+
+    /// Whether `view` is a hosted element or lies inside one.
+    func hosts(_ view: UIView) -> Bool { hosted.values.contains { view.isDescendant(of: $0.view.stand) } }
 
     /// The element of `id` back in its parent, at its place, and its item gone.
     private func release(_ id: UInt32) {

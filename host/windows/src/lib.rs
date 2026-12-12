@@ -18,6 +18,7 @@ mod clicks;
 pub mod clipboard;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod desktop;
+pub mod desktop_accessibility;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod displays;
 #[cfg(windows)]
@@ -73,6 +74,9 @@ mod window;
 #[cfg(all(test, not(windows)))]
 #[path = "window/agent.rs"]
 mod window_agent;
+#[cfg(all(test, not(windows)))]
+#[path = "window/bounds.rs"]
+mod window_bounds;
 #[cfg(all(test, not(windows)))]
 #[path = "window/wake.rs"]
 mod window_wake;

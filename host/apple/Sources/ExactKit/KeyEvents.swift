@@ -101,6 +101,10 @@ extension Presenter {
         if !composing, let target { fieldSelections.flushEndedCompositionIfUnmarked(target) }
         #if canImport(UIKit)
         supersedePress()
+        if !held.contains("Meta+"), !held.contains("Control+"), !held.contains("Alt+"),
+           !["Meta", "Control", "Alt"].contains(name) {
+            focusByKeyboard = true
+        }
         #endif
         let prevented = keyEvent("key", at: target, KeyPress(held + name, code: code, repeats: repeats, composing: composing))
         #if os(iOS)
@@ -358,6 +362,7 @@ extension Presenter {
     /// never reach the page.
     package func keyTarget(_ responder: NSResponder?) -> NodeView? {
         if let run = responder as? InlineKeyView { return run.owner }
+        if let shape = responder as? SvgKeyView { return shape.owner }
         guard let view = responder as? NSView else { return nil }
         var next: NSView? = view
         #if os(macOS)

@@ -728,6 +728,11 @@ fn step_json(step: &Step, s: &mut String) {
             q(target, s);
             s.push_str(&format!(",\"disabled\":{disabled}"));
         }
+        Step::ExpectOpen { target, open, .. } => {
+            s.push_str("{\"op\":\"expect-open\",\"target\":");
+            q(target, s);
+            s.push_str(&format!(",\"open\":{open}"));
+        }
         Step::ExpectSample {
             target,
             x,
@@ -737,7 +742,10 @@ fn step_json(step: &Step, s: &mut String) {
             ..
         } => {
             s.push_str("{\"op\":\"expect-sample\",\"target\":");
-            q(target, s);
+            match target {
+                Some(id) => q(id, s),
+                None => s.push_str("null"),
+            }
             s.push_str(&format!(
                 ",\"x\":{x},\"y\":{y},\"tolerance\":{tolerance},\"color\":"
             ));

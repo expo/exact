@@ -81,6 +81,8 @@ package final class AlertHost {
         /// request, which fires `cancel` before `close`. A click of the
         /// cancel is its authored `command="close"`, which fires `close` alone.
         var closeRequest = false
+        /// `cancel` already ran synchronously ahead of dismissal.
+        var cancelDispatched = false
         /// Which row Return presses, when one does.
         let defaultRow: Int?
         /// Ended by this host (a batch changed what it shows, `close(id)`, a
@@ -284,7 +286,7 @@ package final class AlertHost {
         guard owner.rows.indices.contains(index), valid(owner) else { return }
         let row = owner.rows[index]
         if row.cancel {
-            if owner.closeRequest, !owner.popover { owner.node?.queueDialogCancel() }
+            if owner.closeRequest, !owner.popover, !owner.cancelDispatched { owner.node?.queueDialogCancel() }
             return
         }
         DispatchQueue.main.async { [weak self, owner] in
@@ -335,6 +337,8 @@ package final class AlertHost {
     private func withdrawNow(_ owner: Presented) {
         guard presented === owner else { return }
         let sheet = owner.alert.window
+        presenter?.dialogs.clear(above: sheet)
+        guard presented === owner else { return }
         let wasKey = sheet.isKeyWindow
         if let window = owner.window, window.attachedSheet === sheet {
             SheetTransitions.animate { window.endSheet(sheet, returnCode: .abort) }
@@ -360,6 +364,7 @@ package final class AlertHost {
         endPrompt(owner)
         let sheet = owner.alert.window
         SheetTransitions.perform { [weak self, weak window = owner.window, weak keyPopover] in
+            self?.presenter?.dialogs.clear(above: sheet)
             let sheetWasKey = wasKey || sheet.isKeyWindow
             if let window, window.attachedSheet === sheet { SheetTransitions.animate { window.endSheet(sheet, returnCode: .abort) } }
             sheet.orderOut(nil)
@@ -528,7 +533,12 @@ package final class AlertHost {
     /// makes does not replace: only a key at this alert's own window counts.
     @objc private func cancelPressed(_ sender: NSButton) {
         guard let owner = presented, let action = owner.cancelPress.action else { return }
-        if let event = NSApp.currentEvent, event.type == .keyDown, event.window === sender.window, DialogHost.isCloseRequest(event) {
+        if !owner.cancelDispatched, let event = NSApp.currentEvent, event.type == .keyDown, event.window === sender.window, DialogHost.isCloseRequest(event) {
+            if !owner.popover, let pop = owner.node {
+                if presenter?.cancelDialog(pop) == true { return }
+                guard presented === owner, !owner.withdrawn, valid(owner) else { return }
+                owner.cancelDispatched = true
+            }
             owner.closeRequest = true
         }
         NSApp.sendAction(action, to: owner.cancelPress.target, from: sender)
@@ -581,7 +591,13 @@ package final class AlertHost {
     func reset() {
         if let owner = presented {
             owner.keyPopover = nil
-            withdraw(owner)
+            if owner.withdrawn {
+                SheetTransitions.perform { [weak self, weak owner] in
+                    if let owner { self?.withdrawNow(owner) }
+                }
+            } else {
+                withdraw(owner)
+            }
         }
         answering = nil
     }
@@ -611,7 +627,14 @@ package final class AlertHost {
         if name == "Enter", let node = owner.fields.first { return fieldReturned(node) }
         let index = name == "Enter" ? owner.defaultRow : name == "Escape" && escapes(owner) ? Self.cancelRow(owner) : nil
         guard let index, owner.alert.buttons.indices.contains(index), owner.alert.buttons[index].isEnabled else { return false }
-        if name == "Escape" { owner.closeRequest = true }
+        if name == "Escape" {
+            if !owner.popover, let pop = owner.node {
+                if presenter?.cancelDialog(pop) == true { return true }
+                guard presented === owner, !owner.withdrawn, valid(owner) else { return true }
+                owner.cancelDispatched = true
+            }
+            owner.closeRequest = true
+        }
         owner.alert.buttons[index].performClick(nil)
         return true
     }

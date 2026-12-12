@@ -19,9 +19,10 @@
 //
 // iOS has no public arbitrary-radius backdrop blur (`backgroundFilters` is
 // macOS-only and `CABackdropLayer` is private), so a blur maps to the
-// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27), drawn as the node's
-// material view under its children: a declared deviation with its measured
-// bound (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
+// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27),
+// or `.dark` in the dark appearance, drawn as the node's material view
+// under its children: a declared deviation with its measured bound
+// (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
 // spelling and wins on a node that has both, on every host.
 import CExact
 import CoreGraphics
@@ -143,10 +144,15 @@ enum BackdropOperation: Equatable {
 extension NodeView {
     /// Its `-exact-glass-tint` in its colour scheme, nil where unset: the
     /// tint of its glass material (`UIGlassEffect`, `NSGlassEffectView`).
-    var glassTint: CGColor? { cgColor("glass_tint") }
+    package var glassTint: CGColor? { cgColor("glass_tint") }
 
     var backdropOperations: [BackdropOperation] {
         style["backdrop_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
+    }
+
+    /// A dialog's `::backdrop` `backdrop-filter` (LLP 1035.001 D11).
+    var backdropPartOperations: [BackdropOperation] {
+        style["backdrop_part_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
     }
 
     /// The material this node asks for: the host-policy prop, else a
@@ -199,36 +205,49 @@ extension NodeView {
     ///
     /// CSS clips at the padding edge, whose corners are the box's less the borders beside them. With no border and
     /// one circular or Apple-continuous radius over any subset of corners, that edge is the scroll view's bounds and
-    /// its layer's radius says it. With a border, differing or elliptical corners, or another `corner-shape`, the
-    /// scroll view masks its layer with the padding edge (`ScrollView.clip(toPaddingEdge:inset:)`), so a translucent
-    /// border shows the box's ground and not the children, and keeps its scroll indicators inside the border.
-    func syncScrollCorner() {
+    /// its layer's radius says it. With a border the scroll view sits at the padding box (`syncScrollPort`), where its
+    /// bounds are a square edge and its layer's radius one circle over the corners that have it. Any other edge
+    /// (corners that differ, elliptical ones, another `corner-shape`), or a scroll view still at the border box, masks
+    /// the layer with the padding edge (`ScrollView.clip(toPaddingEdge:inset:)`), so a translucent border shows the
+    /// box's ground and not the children; at the border box its scroll indicators keep inside the border.
+    package func syncScrollCorner(settling: Bool = false) {
         guard let scroll else { return }
+        syncScrollPort(scroll, settling: settling)
         let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
         var radius: CGFloat = 0, corners = CACornerMask(each), curve = CALayerCornerCurve.circular, edge: CGPath?, border = UIEdgeInsets.zero
         let box = laidOutBox
+        /// One circle within Core Animation's own limit, half the shorter side, as `applyBoxLayer` asks of the box's.
+        func oneCircle(_ sizes: [CGSize], in rect: CGRect) -> CGFloat? {
+            let widest = sizes.map(\.width).max() ?? 0
+            let one = widest <= min(rect.width, rect.height) / 2 + 0.01
+                && sizes.allSatisfy { abs($0.width - $0.height) < 0.01 && ($0.width == 0 || abs($0.width - widest) < 0.01) }
+            return one ? widest : nil
+        }
         if materialView != nil, defaultSurfaceRadius != nil {
             // The corner the glass has: the author's (one circle) or the default's.
             radius = effectiveCornerSizes(in: box).first?.width ?? 0
             curve = .continuous
         } else if scrollOutset == .zero {
             let sizes = cornerSizes(in: box), shape = CornerShape(style["corner_shape"])
-            let uniform = number("border_width")
-            let widths = ["top", "right", "bottom", "left"].map { devicePixels(number("border_width_" + $0, uniform)) }
-            let hasBorder = widths.contains { $0 > 0 }
+            let widths = scrollBorderWidths
             let hasRadius = sizes.contains { $0.width > 0 && $0.height > 0 }
-            if hasBorder {
-                let inner = CGRect(x: widths[3], y: widths[0], width: max(0, box.width - widths[1] - widths[3]),
-                                   height: max(0, box.height - widths[0] - widths[2]))
-                edge = BorderPaint.roundedRect(inner, BorderPaint.contentRadii(sizes, outer: box, inner: inner), shape: shape)
-                border = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
+            if widths != .zero {
+                let inner = CGRect(x: box.minX + widths.left, y: box.minY + widths.top, width: max(0, box.width - widths.left - widths.right),
+                                   height: max(0, box.height - widths.top - widths.bottom))
+                let radii = BorderPaint.contentRadii(sizes, outer: box, inner: inner)
+                let atPaddingBox = scroll.portInset != .zero
+                if atPaddingBox, radii.allSatisfy({ $0.width <= 0 || $0.height <= 0 }) {
+                    // The bounds clip the square padding edge.
+                } else if atPaddingBox, shape == nil, let circle = oneCircle(radii, in: inner) {
+                    radius = circle
+                    corners = CACornerMask(zip(radii, each).filter { $0.0.width > 0 }.map(\.1))
+                } else {
+                    edge = BorderPaint.roundedRect(inner, radii, shape: shape)
+                    if !atPaddingBox { border = widths }
+                }
             } else if !clipsItself, hasRadius {
-                let widest = sizes.map(\.width).max() ?? 0
-                // One circle within Core Animation's own limit, half the shorter side, as `applyBoxLayer` asks of the box's.
-                let oneCircle = widest <= min(box.width, box.height) / 2 + 0.01 && (shape?.isAppleContinuous ?? true)
-                    && sizes.allSatisfy { abs($0.width - $0.height) < 0.01 && ($0.width == 0 || abs($0.width - widest) < 0.01) }
-                if oneCircle {
-                    radius = widest
+                if (shape?.isAppleContinuous ?? true), let circle = oneCircle(sizes, in: box) {
+                    radius = circle
                     corners = CACornerMask(zip(sizes, each).filter { $0.0.width > 0 }.map(\.1))
                     if shape != nil { curve = .continuous }
                 } else {
@@ -277,6 +296,20 @@ extension NodeView {
 /// The system material approximation, remembering its authored functions.
 final class BackdropEffectView: UIVisualEffectView {
     var operations: [BackdropOperation] = []
+    /// The style it draws, its appearance's (`Backdrop.style`)
+    private(set) var style: UIBlurEffect.Style = .light
+    private var appearance: (any UITraitChangeRegistration)?
+
+    /// The blur for its appearance, which it draws again while it shows one
+    /// as the appearance changes, as a `::backdrop`'s does
+    func blur() -> UIBlurEffect {
+        style = Backdrop.style(traitCollection)
+        appearance = appearance ?? registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: BackdropEffectView, _: UITraitCollection) in
+            guard view.effect != nil, Backdrop.style(view.traitCollection) != view.style else { return }
+            view.effect = view.blur()
+        }
+        return UIBlurEffect(style: style)
+    }
 }
 
 extension NodeView {
@@ -286,9 +319,10 @@ extension NodeView {
     }
 
     /// Whether its glass reacts to a touch (`UIGlassEffect.isInteractive`):
-    /// its `glassInteractive`, else whether it can be pressed now.
-    var glassInteracts: Bool {
-        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled)
+    /// its `glassInteractive`, else whether it can be pressed now. `aria-disabled`
+    /// leaves the press to run, so only `disabled` and `inert` stop the glass.
+    package var glassInteracts: Bool {
+        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled && !inert)
     }
 
     /// The effect for material `kind` (LLP 1053.000 D4): a glass effect on
@@ -316,22 +350,32 @@ extension NodeView {
         #endif
     }
 
+    /// Its `::backdrop`'s `backdrop-filter` (LLP 1035.001 D11): the system's
+    /// blur a box's draws (`Backdrop.style`). Nil where none is written or
+    /// where every function is the identity (`blur(0)`, `saturate(1)`).
+    package var backdropPartBlur: UIBlurEffect.Style? {
+        guard backdropPartOperations.contains(where: { $0 != .blur(0) && $0 != .saturate(1) }) else { return nil }
+        return Backdrop.style(traitCollection)
+    }
+
     /// The backdrop blur's effect, nil when this is not a backdrop.
     func backdropEffect() -> UIVisualEffect? {
         guard let view = materialView as? BackdropEffectView else { return nil }
         view.operations = backdropOperations
-        return UIBlurEffect(style: Backdrop.material)
+        return view.blur()
     }
 }
 
 enum Backdrop {
-    /// The style for a blur of σ points. The system styles blur with their
-    /// own Gaussian (σ ≈ 19–33 pt on the iOS simulator, whatever σ was
-    /// asked) and tint, so none is nearer another σ. Measured against
-    /// Chrome over the parity page, `.light` is nearest in every case, the
-    /// tinted glass included (LLP 1053.000 §3; Charlie, 2026-09-27: "yes
-    /// switch to regular or light"). It does not follow the appearance.
-    static var material: UIBlurEffect.Style { .light }
+    /// The style for a blur of any σ in `traits`' appearance. The system
+    /// styles blur with their own Gaussian (σ ≈ 19–33 pt on the iOS
+    /// simulator, whatever σ was asked) and tint, so none is nearer another
+    /// σ. Measured against Chrome over the parity page, `.light` is nearest
+    /// in every case, the tinted glass included (LLP 1053.000 §3; Charlie,
+    /// 2026-09-27: "yes switch to regular or light"). The dark appearance
+    /// takes `.dark`, whose tint darkens what it blurs as `.light`'s
+    /// lightens it.
+    static func style(_ traits: UITraitCollection) -> UIBlurEffect.Style { traits.userInterfaceStyle == .dark ? .dark : .light }
 }
 #else
 import CoreImage
@@ -414,6 +458,29 @@ extension NodeView {
         // The mask would clip the outer shadows: they cast beside the layer,
         // which they follow as it moves (`BackdropShadowMac.swift`).
         syncShadowStand()
+    }
+}
+
+/// What lies beneath a modal dialog on macOS, over the page or the window a
+/// sheet is attached to: its `::backdrop` filter beneath its colour (LLP
+/// 1035.001 D11).
+class DialogDim: NSView {
+    private var drawn: BackdropDrawn?
+
+    /// `operations` over what lies beneath this view in its superview, as a
+    /// box's `backdrop-filter` is drawn. It covers what it filters, so its
+    /// frame is the box.
+    func filterBackdrop(_ operations: [BackdropOperation]) {
+        let drawn = operations.isEmpty ? nil : BackdropDrawn(operations: operations, box: frame)
+        guard drawn != self.drawn else { return }
+        if drawn != nil { wantsLayer = true }
+        guard let layer else { return }
+        self.drawn = drawn
+        guard let drawn else { return layer.backgroundFilters = nil }
+        if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+        // AppKit filters the backdrop only inside a masking layer.
+        if !layer.masksToBounds { layer.masksToBounds = true }
+        layer.backgroundFilters = Backdrop.filters(drawn)
     }
 }
 

@@ -166,6 +166,70 @@ fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them()
     );
 }
 
+#[test]
+fn dialog_cancel_prevent_default_separates_apple_cohorts() {
+    let dir = app("dialog_cancel_prevent_default");
+    let source = dir.join("app.contract");
+    let passive_src = r#"component App
+  state count = 0
+  action onCancel
+    count = count + 1
+  view
+    dialog id="d" cancel=onCancel
+      text "a"
+"#;
+    let blocking_src = r#"component App
+  state dirty = true
+  action onCancel
+    if dirty
+      preventDefault()
+  view
+    dialog id="d" cancel=onCancel
+      text "a"
+"#;
+    std::fs::write(&source, passive_src).unwrap();
+    let passive_bytes = contract::compile_path(&source).unwrap().encode();
+    std::fs::write(&source, blocking_src).unwrap();
+    let blocking_bytes = contract::compile_path(&source).unwrap().encode();
+
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+
+    for (p, t) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("ios", "aarch64-apple-tvos"),
+    ] {
+        std::fs::write(&source, passive_src).unwrap();
+        let installed = id(p, t).unwrap();
+        assert!(installed.inputs.get("dialogCancelPreventDefault").is_none());
+        let passive_graph =
+            crate::receipt::plan_graph(&passive_bytes, &installed.inputs, t, &dir).unwrap();
+        assert!(passive_graph["artifacts"][0]["requires"]["dialogCancelPreventDefault"].is_null());
+
+        std::fs::write(&source, blocking_src).unwrap();
+        let expanded = id(p, t).unwrap();
+        assert_eq!(
+            expanded.inputs["dialogCancelPreventDefault"],
+            serde_json::json!(true)
+        );
+        assert_ne!(expanded.id, installed.id, "{p}/{t}");
+        let blocking_graph =
+            crate::receipt::plan_graph(&blocking_bytes, &installed.inputs, t, &dir).unwrap();
+        assert_eq!(
+            blocking_graph["artifacts"][0]["requires"]["dialogCancelPreventDefault"],
+            serde_json::json!(true),
+            "{p}/{t}"
+        );
+    }
+
+    // Non-Apple cohorts stay unchanged.
+    std::fs::write(&source, blocking_src).unwrap();
+    let linux = id("linux", "x86_64-unknown-linux-gnu").unwrap();
+    assert!(linux.inputs.get("dialogCancelPreventDefault").is_none());
+}
+
 /// Real tables and set positions are admitted on graphical native hosts (and
 /// stamped into the native cohort), refused on watchOS, while a grid built
 /// from boxes stays refused by name on every non-web build.
@@ -1138,5 +1202,91 @@ fn linux_receipt_embeds_host_linux_window() {
     assert_eq!(compat.embedded["window"]["minWidth"], 600);
     assert_eq!(compat.embedded["window"]["minHeight"], 400);
     assert_eq!(compat.embedded["window"]["keepRunning"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plain_atoms_admitted_on_web_and_apple_and_guarded_by_cohort() {
+    let dir = app("plain-atoms");
+    let source = dir.join("app.contract");
+    let plain =
+        "atom mention prefix=\"@\"\ncomponent App\n  view\n    text \"@ada \" atoms=\"mention\"\n";
+    let markdown = plain.replace("atoms=", "markup=\"markdown\" atoms=");
+    let manifest = Manifest::read(&dir).unwrap();
+    let id = |platform, target| {
+        super::compatibility_id(&dir, platform, target, &manifest, Some(""), false)
+    };
+    std::fs::write(&source, &markdown).unwrap();
+    let installed_apple = id("macos", "aarch64-apple-darwin").unwrap();
+    assert!(installed_apple.inputs.get("plainAtoms").is_none());
+    let web = id("web", "wasm32-unknown-unknown").unwrap();
+    assert!(web.inputs.get("plainAtoms").is_none());
+    let markdown_bytes = contract::compile_path(&source).unwrap().encode();
+    let markdown_graph = crate::receipt::plan_graph(
+        &markdown_bytes,
+        &installed_apple.inputs,
+        "aarch64-apple-darwin",
+        &dir,
+    )
+    .unwrap();
+    assert!(markdown_graph["artifacts"][0]["requires"]["plainAtoms"].is_null());
+
+    std::fs::write(&source, plain).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let bytes = plan.encode();
+    // Apple GUI platforms (macOS, iOS, tvOS) admit plain atoms and stamp `plainAtoms: true`
+    // on their cohort and update requirements so older Apple binaries cannot take the update.
+    crate::web_only::check(&dir, Some("tvos"), "aarch64-apple-tvos", [&plan]).unwrap();
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("ios", "aarch64-apple-tvos"),
+    ] {
+        crate::web_only::check(&dir, Some(platform), target, [&plan]).unwrap();
+        let compat = id(platform, target).unwrap();
+        assert_eq!(compat.inputs["plainAtoms"], serde_json::json!(true));
+        let graph = crate::receipt::plan_graph(&bytes, &compat.inputs, target, &dir).unwrap();
+        assert_eq!(
+            graph["artifacts"][0]["requires"]["plainAtoms"],
+            serde_json::json!(true)
+        );
+    }
+    // An update to a plain-atoms plan against an installed Apple cohort without `plainAtoms`
+    // carries `requires.plainAtoms: true`, which the publisher refuses for that cohort.
+    let update_graph = crate::receipt::plan_graph(
+        &bytes,
+        &installed_apple.inputs,
+        "aarch64-apple-darwin",
+        &dir,
+    )
+    .unwrap();
+    assert_eq!(
+        update_graph["artifacts"][0]["requires"]["plainAtoms"],
+        serde_json::json!(true)
+    );
+    // watchOS, Linux, Windows, and Android still refuse plain atoms at bake.
+    for (platform, target) in [
+        ("watchos", "aarch64-apple-watchos"),
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-msvc"),
+        ("android", "aarch64-linux-android"),
+    ] {
+        let error = crate::web_only::check(&dir, Some(platform), target, [&plan]).unwrap_err();
+        assert!(
+            error.contains("`atoms`") && error.contains(platform),
+            "{error}"
+        );
+    }
+    // Web targets admit plain atoms without adding the Apple cohort bit.
+    for target in [
+        "wasm32-unknown-unknown",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ] {
+        let compat = id("web", target).unwrap();
+        assert!(compat.inputs.get("plainAtoms").is_none());
+        let graph = crate::receipt::plan_graph(&bytes, &web.inputs, target, &dir).unwrap();
+        assert!(graph["artifacts"][0]["requires"]["plainAtoms"].is_null());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

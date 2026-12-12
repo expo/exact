@@ -42,10 +42,10 @@ pub mod document;
 mod element;
 #[path = "roles.rs"]
 mod roles;
-pub use roles::implicit_role;
+pub use roles::{implicit_role, implied_link_role, is_authored_link_node, strip_implied_link_role};
 #[path = "template.rs"]
 pub mod template;
-use element::{css_style, host_css, in_button, props_for, svg_props, tag_for};
+use element::{css_style, host_css, in_button, props_for, svg_authored_id, svg_props, tag_for};
 #[path = "height_drag.rs"]
 mod height_drag;
 pub use height_drag::HeightDragBinding;
@@ -978,7 +978,7 @@ impl<D: DataSource> Host<D> {
                 .reconcile_field
                 .and_then(|k| self.runner.kernel().node_by_key(k))
             {
-                let value = exact_kernel::control::bound_field_value(node.props);
+                let value = exact_kernel::control::bound_value(node.node_type, node.props);
                 batch.props(node.id, &[("value", value.into_owned())], &[]);
             }
             self.reveal_animations(r, batch);
@@ -1329,6 +1329,11 @@ impl<D: DataSource> Host<D> {
                 let kernel = self.runner.kernel();
                 let (css, _skipped) = css::css_text(&css_style(kernel, &node), &self.font_names);
                 let mut props = props_for(&node, self.page_protocol);
+                strip_implied_link_role(
+                    self.runner.plan(),
+                    self.runner.plan_site_of(id),
+                    &mut props,
+                );
                 // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
                 for name in ["data-decoration-styles", "data-atom-styles"] {
                     if let Some(raw) = props.get(name) {
@@ -1345,11 +1350,17 @@ impl<D: DataSource> Host<D> {
                 (props, self.paint_css(&node, css))
             }
         };
+        svg_authored_id(&node, &mut props);
         self.image_hints(id, node.node_type, &mut props);
         element::router_press(&mut props, self.runner.press_writes_router(id));
         let handlers: Vec<&str> = kinds
             .iter()
-            .filter(|e| !matches!(e, EventKind::Reachstart | EventKind::Reachend))
+            .filter(|e| {
+                !matches!(
+                    e,
+                    EventKind::Reachstart | EventKind::Reachend | EventKind::Visiblerangechange
+                )
+            })
             .map(|e| e.name())
             .collect();
         let pairs: Vec<(&str, String)> =
@@ -1399,6 +1410,8 @@ impl<D: DataSource> Host<D> {
             .zip(crate::link::linked().materials)
             .and_then(|(name, material)| (material.1)(name));
         let mut props = props_for(&node, self.page_protocol);
+        strip_implied_link_role(self.runner.plan(), self.runner.plan_site_of(id), &mut props);
+        svg_authored_id(&node, &mut props);
         self.image_hints(id, node.node_type, &mut props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {

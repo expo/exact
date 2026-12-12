@@ -55,6 +55,10 @@ package protocol ImageLoader: AnyObject {
     func invalidate(_ source: String)
     /// The plan restarted.
     func reset()
+    /// A boot's tree is in (`applied`), or the boot failed. The first call ends the
+    /// window's first show and, for a tree, waits for the decodes the first show
+    /// counted (LLP 1011 §4).
+    func endFirstShow(applied: Bool)
     /// The first batch was applied.
     func bootPass()
     var hasRefusedPictures: Bool { get }
@@ -89,28 +93,22 @@ package protocol ImageLoader: AnyObject {
     /// UIKit delivers `didMoveToWindow` to every descendant in a moved subtree,
     /// so the loader handles `view` alone without walking descendants.
     func viewMovedToWindow(_ view: NodeView)
-    /// Outermost post-`Presenter.apply` ready-pixel placement and optional
-    /// bounded `decoding="sync"` reveal wait (LLP 1145 D6).
-    func finishBatchReveal(in session: ExactSession, cause: RevealSource?)
-    /// Expanded split search projection laid out on its own turn, before the
-    /// commit that first shows it (LLP 1145 D6).
-    func presentProjection(_ root: NodeView, in session: ExactSession)
+    /// After the outermost `Presenter.apply`: the pictures the batch affected
+    /// that are laid out take the results ready for them (LLP 1145 D6).
+    func finishBatchReveal()
     /// Put ready pixels on laid-out views under `root` without forcing layout
     /// (for projections and transition destination snapshots, LLP 1145 D6).
     func takeReadyPixels(under root: NodeView?)
-    /// End any unpresented reveal wait (scroll start, pause, teardown).
-    func cancelReveal(reason: String)
 }
 
 package extension ImageLoader {
     func destinationsChanged() { destinationsChanged(under: nil) }
     func rasterCleared(_ view: UInt32) {}
+    func endFirstShow(applied: Bool) {}
     func affected(under root: NodeView) {}
     func viewMovedToWindow(_ view: NodeView) {}
-    func finishBatchReveal(in session: ExactSession, cause: RevealSource?) {}
-    func presentProjection(_ root: NodeView, in session: ExactSession) {}
+    func finishBatchReveal() {}
     func takeReadyPixels(under root: NodeView?) {}
-    func cancelReveal(reason: String) {}
 }
 
 /// What the core asks of animated images' players.

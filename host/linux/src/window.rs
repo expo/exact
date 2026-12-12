@@ -10,6 +10,7 @@
 
 mod accessibility;
 mod activate;
+mod bounds;
 mod caret;
 mod drop;
 mod fullscreen;
@@ -33,7 +34,6 @@ use exact_runner::DataSource;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
 use std::cell::Cell;
 use std::io::Write;
-use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -56,7 +56,7 @@ pub(super) fn run<D: DataSource + Default>(
     debug_assert!(!config.headless());
     // Consume and clear XDG_ACTIVATION_TOKEN before booting data crates or child processes.
     let startup_token = spec::take_startup_activation_token();
-    let receipt: serde_json::Value = serde_json::from_str(&config.compat).unwrap_or_default();
+    let receipt: serde_json::Value = exact_painted::compat_json(&config.compat).unwrap_or_default();
     let app_id = receipt["inputs"]["app"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -113,6 +113,9 @@ pub(super) fn run<D: DataSource + Default>(
         }
     };
 
+    let displays = bounds::DesktopDisplays::new(backend);
+    exact_painted::desktop::install_displays(displays.clone());
+
     let mut app = App::<D> {
         backend,
         x11_refused: (backend == WindowBackend::X11).then(X11Refused::default),
@@ -126,6 +129,8 @@ pub(super) fn run<D: DataSource + Default>(
         spec: window_spec,
         startup_token,
         lifecycle: spec::LifecycleState::new(window_spec.keep_running, initial_size),
+        displays,
+        bounds: bounds::WindowBoundsController::default(),
         session: None,
         view: None,
         tray: None,
@@ -160,6 +165,8 @@ enum Event {
     Hide,
     Focus,
     Fullscreen(bool),
+    SetBounds([f64; 4], bool),
+    SetAspectRatio(f64),
     Settings(WindowSettings),
     Access(accesskit_winit::Event),
     Drag(drop::Heard),
@@ -191,6 +198,8 @@ struct App<'a, D: DataSource> {
     spec: spec::WindowSpec,
     startup_token: Option<String>,
     lifecycle: spec::LifecycleState<WindowId>,
+    displays: Rc<bounds::DesktopDisplays>,
+    bounds: bounds::WindowBoundsController,
     session: Option<Session<D>>,
     view: Option<SurfaceView>,
     tray: Option<tray::TrayHost>,
@@ -342,8 +351,13 @@ impl<D: DataSource + Default> App<'_, D> {
     }
 
     fn boot(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
-        let token = self.startup_token.take();
-        let had_startup_token = token.is_some();
+        let startup = self.startup_token.take();
+        let had_startup_token = startup.is_some();
+        let token = self
+            .lifecycle
+            .pending_token
+            .take(Instant::now())
+            .or(startup);
         let view = self.create_surface(events, self.config.size, &self.app_name, token)?;
         let phys = view.window.inner_size();
         let scale = view.window.scale_factor() as f32;
@@ -401,6 +415,18 @@ impl<D: DataSource + Default> App<'_, D> {
                 .send_event(Event::Fullscreen(enter))
                 .map_err(|_| "the window loop has ended".into())
         });
+        let bounds_proxy = self.proxy.clone();
+        presenter.set_window_bounds(move |rect, animate| {
+            bounds_proxy
+                .send_event(Event::SetBounds(rect, animate))
+                .map_err(|_| "the window loop has ended".into())
+        });
+        let aspect_proxy = self.proxy.clone();
+        presenter.set_window_aspect_ratio(move |ratio| {
+            aspect_proxy
+                .send_event(Event::SetAspectRatio(ratio))
+                .map_err(|_| "the window loop has ended".into())
+        });
         warn(spec::apply_initial_desktop_page(&mut presenter));
 
         let closed = self.closed.clone();
@@ -454,6 +480,8 @@ impl<D: DataSource + Default> App<'_, D> {
             ),
             presented: false,
         });
+        self.displays
+            .update(bounds::snapshot_window(&view.window, self.backend));
         self.view = Some(view);
         Ok(())
     }
@@ -475,9 +503,11 @@ impl<D: DataSource + Default> App<'_, D> {
 
     /// Destroy the window surface under `keepRunning` while keeping the session alive.
     fn hide_window(&mut self) {
+        self.bounds.cancel();
         let Some(mut view) = self.view.take() else {
             return;
         };
+        self.displays.clear_window();
         // End the startup presentation deadline when the window is intentionally withdrawn.
         self.x11_watchdog = None;
         let window_id = view.window.id();
@@ -510,6 +540,9 @@ impl<D: DataSource + Default> App<'_, D> {
     /// Recreate a hidden window or raise an already-mapped window using any pending
     /// Wayland activation token.
     fn bring_forward(&mut self, events: &ActiveEventLoop) {
+        if self.view.is_none() && self.session.is_none() {
+            return;
+        }
         let token = self.lifecycle.pending_token.take(Instant::now());
         debug_assert!(self.backend != WindowBackend::X11 || token.is_none());
         if let Some(view) = self.view.as_ref() {
@@ -551,6 +584,8 @@ impl<D: DataSource + Default> App<'_, D> {
             .on_shown(view.window.as_ref(), &mut session.presenter, now);
         self.lifecycle.mark_shown();
         warn(spec::apply_show_page(&mut session.presenter, false));
+        self.displays
+            .update(bounds::snapshot_window(&view.window, self.backend));
         self.view = Some(view);
     }
 
@@ -602,20 +637,14 @@ impl<D: DataSource + Default> App<'_, D> {
             return;
         }
         let Some(session) = self.session.as_mut() else {
+            self.lifecycle.queue_handoffs(arguments);
             return;
         };
-        warn(session.presenter.advance(now));
-        let host_now = session.presenter.host().now();
-        for argument in arguments {
-            match argument {
-                LaunchArgument::Document(path) => session.presenter.open_document_when_active(path),
-                LaunchArgument::Location(href) => {
-                    if let Some(refused) = session.presenter.open_location(&href, host_now) {
-                        session.presenter.host_mut().log(refused);
-                    }
-                }
-            }
-        }
+        warn(spec::deliver_instance_arguments(
+            &mut session.presenter,
+            arguments,
+            now,
+        ));
     }
 }
 
@@ -640,6 +669,11 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
         let now = at.duration_since(self.started).as_secs_f64() * 1000.0;
 
         if let Some(view) = self.view.as_mut() {
+            if self.bounds.tick(view.window.as_ref(), at) {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
+                view.window.request_redraw();
+            }
             let orientation = crate::rotation::screen(&view.window, view.output_surface.as_deref());
             let mut prefs = session.presenter.host().runner().viewport().preferences;
             if prefs.orientation != orientation {
@@ -750,8 +784,11 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
         if self.local_plan.is_some() {
             wait = Some(wait.unwrap_or(100.0).min(100.0));
         }
-        let deadline =
+        let mut deadline =
             wait.and_then(|ms| at.checked_add(Duration::try_from_secs_f64(ms / 1000.0).ok()?));
+        if let Some(next_step) = self.bounds.next_step() {
+            deadline = Some(deadline.map_or(next_step, |d| d.min(next_step)));
+        }
         events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -784,6 +821,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 return;
             }
             Event::Fullscreen(enter) => {
+                self.bounds.cancel();
                 if let Some(session) = self.session.as_mut() {
                     let window = self.view.as_ref().map(|view| view.window.as_ref());
                     if session
@@ -795,6 +833,46 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         }
                     }
                 }
+                return;
+            }
+            Event::SetBounds(rect, animate) => {
+                if let Some(session) = self.session.as_mut() {
+                    let window = self.view.as_ref().map(|view| view.window.as_ref());
+                    match self.bounds.apply_bounds(
+                        window,
+                        self.backend,
+                        rect,
+                        animate,
+                        self.spec.min_size(),
+                        session.fullscreen.is_active(),
+                        self.settings.reduced_motion,
+                        self.config.agent,
+                        Instant::now(),
+                    ) {
+                        Ok(Some(note)) => {
+                            session
+                                .presenter
+                                .host_mut()
+                                .log(format!("setBounds refused: {note}"));
+                        }
+                        Ok(None) => {}
+                        Err(reason) => {
+                            session
+                                .presenter
+                                .host_mut()
+                                .log(format!("setBounds refused: {reason}"));
+                        }
+                    }
+                    if let Some(view) = self.view.as_ref() {
+                        self.displays
+                            .update(bounds::snapshot_window(&view.window, self.backend));
+                        view.window.request_redraw();
+                    }
+                }
+                return;
+            }
+            Event::SetAspectRatio(ratio) => {
+                self.bounds.set_aspect_ratio(ratio);
                 return;
             }
             Event::TrayActivationToken(token) => {
@@ -976,6 +1054,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             if let Err(error) = self.boot(events) {
                 self.error = Some(error);
                 self.end(events);
+                return;
+            }
+            let pending = self.lifecycle.take_handoffs();
+            if !pending.is_empty() {
+                let now = self.started.elapsed().as_secs_f64() * 1000.0;
+                self.deliver_instance_arguments(pending, now);
             }
         }
     }
@@ -1046,7 +1130,15 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     self.end(events);
                 }
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Resized(size) => {
+                self.bounds.on_resized(
+                    view.window.as_ref(),
+                    [size.width, size.height],
+                    self.spec.min_size(),
+                    session.fullscreen.is_active(),
+                );
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
                 session.fullscreen.sync(
                     view.window.as_ref(),
                     &mut session.presenter,
@@ -1054,6 +1146,21 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     fullscreen::UpdateSource::External,
                 );
                 view.window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
+                session.fullscreen.sync(
+                    view.window.as_ref(),
+                    &mut session.presenter,
+                    now,
+                    fullscreen::UpdateSource::External,
+                );
+                view.window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
             }
             event => {
                 session.caret.input(&event, now);
@@ -1126,8 +1233,7 @@ fn draw_frame<D: DataSource + Default>(
         return Ok(());
     }
     let size = view.window.inner_size();
-    let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-    else {
+    if size.width == 0 || size.height == 0 {
         if !session.presented {
             if let Some(watchdog) = x11_watchdog.as_deref() {
                 watchdog.set_armed(true);
@@ -1143,17 +1249,8 @@ fn draw_frame<D: DataSource + Default>(
     if p.needs_animation_frame() {
         p.tick(now);
     }
-    let frame = p.display_frame().ok_or("a frame is already pending")?;
+    let (frame, width, height) = spec::next_visible_frame(p)?;
     let pixels = frame.as_ref();
-    if (pixels.width(), pixels.height()) != (size.width, size.height) {
-        return Err(format!(
-            "painted frame is {}x{} for a {}x{} window",
-            pixels.width(),
-            pixels.height(),
-            width,
-            height,
-        ));
-    }
     if !session.presented {
         if let Some(watchdog) = x11_watchdog.as_deref() {
             watchdog.set_armed(true);
@@ -1176,8 +1273,13 @@ fn draw_frame<D: DataSource + Default>(
             watchdog.disarm();
         }
     }
-    p.display_complete(&frame);
-    warn(p.display_presented(&frame, started.elapsed().as_secs_f64() * 1000.0));
+    let (_, warning) = spec::complete_visible_frame(
+        p,
+        &frame,
+        started.elapsed().as_secs_f64() * 1000.0,
+        D::default,
+    );
+    warn(warning);
     p.follow_pointer();
     view.access
         .sync(p, &view.window, session.title.caption(app_name));
