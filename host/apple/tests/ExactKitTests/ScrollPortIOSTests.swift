@@ -811,7 +811,13 @@ final class ScrollPortIOSTests: XCTestCase {
     /// out of it, through D14's writer, which holds the scroller's content inset: no other setter writes it.
     func testAReachsBandIsTakenBackByD14sWriter() throws {
         #if EXACT_INSPECT
-        let (p, _, _, scroll, _) = termsScroller(border: 8)
+        let (p, _, _, scroll, owner) = termsScroller(border: 8)
+        // The padding edge starts exactly at the safe area on every device.
+        // When reach restores the border box, its top crosses the band by 8.
+        let y = Double(owner.safeAreaInsets.top) - 8
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": y, "w": 300.0, "h": 240.0]]))
+        window?.layoutIfNeeded()
+        XCTAssertEqual(scroll.safeAreaInsets.top, 0, accuracy: 0.1)
         XCTAssertTrue(scroll.writtenWhole)
         scroll.contentOffset.y = 360
         window?.layoutIfNeeded()

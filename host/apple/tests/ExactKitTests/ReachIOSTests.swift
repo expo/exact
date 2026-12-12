@@ -471,7 +471,11 @@ final class ReachIOSTests: XCTestCase {
             "bounds=\(vc.view.bounds) winSafe=\(localWindow.safeAreaInsets) vcSafe=\(vc.view.safeAreaInsets) bar=\(nav.navigationBar.frame)"
         }) {
             localWindow.layoutIfNeeded()
-            return vc.view.bounds.width > 100 && vc.view.safeAreaInsets.top > localWindow.safeAreaInsets.top + 10
+            // The split view may already sit below the window's top band.
+            // Compare the bar and safe area in the controller's coordinates.
+            let bar = nav.navigationBar.convert(nav.navigationBar.bounds, to: vc.view)
+            return vc.view.bounds.width > 100 && bar.height > 10
+                && abs(vc.view.safeAreaInsets.top - bar.maxY) < 1
         }
 
         p.viewport.frame = vc.view.bounds
