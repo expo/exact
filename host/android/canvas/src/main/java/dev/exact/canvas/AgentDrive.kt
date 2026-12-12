@@ -289,15 +289,15 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
     val strict = scanStrictTopObject(line) ?: return CarrierRoute.Agent to null
     val request = runCatching { JSONObject(line) }.getOrNull()
-    val isTap = strict.hasTapOp || request?.optString("op") == "tap"
-    val hasBack = strict.hasBack || request?.has("back") == true
+    val isTap = strict.hasTapOp
+    val hasBack = strict.hasBack
     val route = when {
         isTap && hasBack -> when {
             !isStrictHostedBack(line) -> CarrierRoute.Agent
             hasFinger -> CarrierRoute.FingerTap
             else -> CarrierRoute.HostedBack
         }
-        request?.optString("op") == "clean_store" -> CarrierRoute.CleanStore
+        !strict.hasDuplicateKey && request?.optString("op") == "clean_store" -> CarrierRoute.CleanStore
         request?.optString("op") == "moduleMotion" -> CarrierRoute.ModuleMotion
         request?.optString("op") == "tap" && hasFinger -> CarrierRoute.FingerTap
         AGENT_AX.containsMatchIn(line) -> CarrierRoute.Ax
@@ -321,7 +321,11 @@ internal fun isSourceHoldOp(line: String): Boolean {
     return afterJsonMember(faults, "releaseSource") != null || afterJsonMember(faults, "holdSource") != null
 }
 
-private data class StrictTopObject(val hasTapOp: Boolean, val hasBack: Boolean)
+private data class StrictTopObject(
+    val hasTapOp: Boolean,
+    val hasBack: Boolean,
+    val hasDuplicateKey: Boolean,
+)
 
 /**
  * Validate strict RFC 8259 JSON object syntax (rejecting Android `JSONObject` extensions such as
@@ -407,11 +411,14 @@ private fun scanStrictTopObject(s: String): StrictTopObject? {
     i = skipWs(i + 1)
     var hasTapOp = false
     var hasBack = false
+    var hasDuplicateKey = false
+    val seenKeys = HashSet<String>()
     if (i < s.length && s[i] == '}') {
-        return if (skipWs(i + 1) == s.length) StrictTopObject(false, false) else null
+        return if (skipWs(i + 1) == s.length) StrictTopObject(false, false, false) else null
     }
     while (i < s.length) {
         val (key, afterKey) = decodeJsonStringWithEnd(s, i) ?: return null
+        if (!seenKeys.add(key)) hasDuplicateKey = true
         i = skipWs(afterKey)
         if (i >= s.length || s[i] != ':') return null
         val valStart = skipWs(i + 1)
@@ -425,7 +432,9 @@ private fun scanStrictTopObject(s: String): StrictTopObject? {
                 i = skipWs(i + 1)
                 if (i >= s.length || s[i] == '}') return null
             }
-            '}' -> return if (skipWs(i + 1) == s.length) StrictTopObject(hasTapOp, hasBack) else null
+            '}' -> return if (skipWs(i + 1) == s.length) {
+                StrictTopObject(hasTapOp, hasBack, hasDuplicateKey)
+            } else null
             else -> return null
         }
     }
@@ -552,19 +561,10 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         else belongsToActivity(view.context, activity)
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
-        val topType = (top.layoutParams as? WindowManager.LayoutParams)?.type
-        // A Dialog window wraps android.R.id.content as a descendant of its DecorView (even when
-        // setType changes its window type). Compose PopupLayout assigns android.R.id.content to its
-        // own root view, so requiring a descendant distinguishes dialogs from Popup sub-windows.
-        val content = top.findViewById<View>(android.R.id.content)
-        val isDialogWindow = content != null && content !== top
-        // On API 33+, dialogs own predictive Back via WindowOnBackInvokedDispatcher; sending
-        // synthetic KEYCODE_BACK first would invoke OnKeyListener and bypass PRIORITY_OVERLAY.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            (isDialogWindow || topType == null ||
-                topType !in WindowManager.LayoutParams.FIRST_SUB_WINDOW..WindowManager.LayoutParams.LAST_SUB_WINDOW ||
-                topType == WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
-        ) {
+        // On API 33+, any focusable window above the page (Dialog or Popup) owns predictive Back
+        // via WindowOnBackInvokedDispatcher; public API cannot inspect or dispatch its callbacks,
+        // and sending synthetic KEYCODE_BACK first can bypass PRIORITY_OVERLAY handlers.
+        if (Build.VERSION.SDK_INT >= 33) {
             return HostedBackResult(
                 HostedBackKind.Failed,
                 "modal window above the page uses predictive Back; cannot dispatch through public API",
@@ -581,12 +581,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         return if (closed || up || downHandled) {
             HostedBackResult(HostedBackKind.Handled)
         } else {
-            val detail = if (Build.VERSION.SDK_INT >= 33) {
-                "modal window above the page declined KEYCODE_BACK or uses predictive Back; cannot dispatch through public API"
-            } else {
-                "modal window above the page did not handle KEYCODE_BACK"
-            }
-            HostedBackResult(HostedBackKind.Failed, detail)
+            HostedBackResult(HostedBackKind.Failed, "modal window above the page did not handle KEYCODE_BACK")
         }
     }
     return if (owners != null && owners.dispatchHostedBackForAgent()) {

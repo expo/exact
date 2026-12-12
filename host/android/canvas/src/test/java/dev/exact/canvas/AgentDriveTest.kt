@@ -110,5 +110,26 @@ class AgentDriveTest {
                 hasFinger = false,
             ).first,
         )
+        assertEquals(
+            CarrierRoute.Agent,
+            carrierRoute(
+                """{"op":"tree","back":true,"op":"clean_store","store":"example"}""",
+                hasFinger = false,
+            ).first,
+        )
+        assertEquals(
+            CarrierRoute.Agent,
+            carrierRoute(
+                """{"op":"clean_store","store":"first","\u0073tore":"second"}""",
+                hasFinger = false,
+            ).first,
+        )
+        assertEquals(
+            CarrierRoute.CleanStore,
+            carrierRoute(
+                """{"op":"clean_store","store":"example"}""",
+                hasFinger = false,
+            ).first,
+        )
     }
 }

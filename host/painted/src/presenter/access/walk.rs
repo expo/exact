@@ -713,15 +713,20 @@ impl<D: DataSource> Presenter<D> {
             }
             return Some(words);
         }
-        own_access_label(node)
+        let own = own_access_label(node);
+        if own.is_some() {
+            if let Some((target, flag)) = track.as_mut() {
+                **flag |= in_subtree(kernel, node.id, *target);
+            }
+        }
+        own
     }
 
     /// A node's description: the words of what `aria-describedby` names,
     /// else its `aria-description`, else its `title` where that is not its
     /// name (HTML-AAM's accessible description).
     pub(super) fn access_hint(&self, node: &NodeRef<'_>) -> String {
-        let name = self.access_name(node);
-        self.access_hint_for(node, &name, &name)
+        self.access_hint_with(node, None)
     }
 
     pub(super) fn access_hint_for(
@@ -730,6 +735,10 @@ impl<D: DataSource> Presenter<D> {
         base_name: &str,
         final_name: &str,
     ) -> String {
+        self.access_hint_with(node, Some((base_name, final_name)))
+    }
+
+    fn access_hint_with(&self, node: &NodeRef<'_>, names: Option<(&str, &str)>) -> String {
         let kernel = self.host.kernel();
         let described = node
             .props
@@ -750,7 +759,12 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| (node.props.str(PropId::AccessibilityHint)).map(str::to_string))
             .or_else(|| {
                 let title = node.props.str(PropId::Title).filter(|t| !t.is_empty())?;
-                (base_name != title && final_name != title).then(|| title.to_string())
+                match names {
+                    Some((base, final_name)) => {
+                        (base != title && final_name != title).then(|| title.to_string())
+                    }
+                    None => (self.access_name(node) != title).then(|| title.to_string()),
+                }
             })
             .unwrap_or_default()
     }

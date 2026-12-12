@@ -228,6 +228,38 @@ class HostedBackTest {
             org.junit.Assert.assertTrue("ACTION_DOWN-only listener kept dialog open", downOnlyDialog.isShowing)
             downOnlyDialog.dismiss()
             mainLooper.idle()
+
+            // On API < 33, a focusable Compose Popup handles KEYCODE_BACK and dismisses.
+            val showPopup = mutableStateOf(true)
+            var popupDismissed = false
+            activity.module.view.setContent {
+                BasicText("host")
+                if (showPopup.value) {
+                    androidx.compose.ui.window.Popup(
+                        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+                        onDismissRequest = {
+                            popupDismissed = true
+                            showPopup.value = false
+                        },
+                    ) {
+                        BasicText("popup")
+                    }
+                }
+            }
+            repeat(5) {
+                mainLooper.idle()
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val popupRes = dispatchHostedBack({ it() }, {
+                repeat(3) {
+                    mainLooper.idle()
+                    mainLooper.idleFor(Duration.ofMillis(16))
+                }
+                true
+            }, carried = true, hasOwner = true)
+            assertEquals(HostedBackResult(HostedBackKind.Handled), popupRes)
+            org.junit.Assert.assertTrue("Compose Popup must dismiss on API 31 agent Back", popupDismissed)
+            assertFalse("Compose Popup state clears after dismiss", showPopup.value)
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -328,8 +360,9 @@ class HostedBackTest {
             alert.dismiss()
             mainLooper.idle()
 
-            // Under predictive back on API 35, a focusable Compose Popup handles KEYCODE_BACK
-            // on ACTION_UP and dismisses on the next recomposition frame.
+            // Under predictive back on API 35, a focusable Compose Popup can register its own
+            // PRIORITY_OVERLAY callback via View.findOnBackInvokedDispatcher(); agent Back must
+            // refuse explicitly instead of bypassing that callback with synthetic KEYCODE_BACK.
             // Pause Choreographer with a 16 ms frame interval so Popup's LaunchedEffect frame loop
             // advances once per step instead of firing synchronous vsyncs in Robolectric.
             org.robolectric.shadows.ShadowChoreographer.setPaused(true)
@@ -339,6 +372,7 @@ class HostedBackTest {
             activity.mount()
             val showPopup = mutableStateOf(true)
             var popupDismissed = false
+            var popupOverlayRan = false
             activity.module.view.setContent {
                 BasicText("host")
                 if (showPopup.value) {
@@ -349,6 +383,17 @@ class HostedBackTest {
                             showPopup.value = false
                         },
                     ) {
+                        val popupView = androidx.compose.ui.platform.LocalView.current
+                        androidx.compose.runtime.DisposableEffect(popupView) {
+                            val cb = android.window.OnBackInvokedCallback { popupOverlayRan = true }
+                            popupView.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                                cb,
+                            )
+                            onDispose {
+                                popupView.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+                            }
+                        }
                         BasicText("popup")
                     }
                 }
@@ -356,15 +401,11 @@ class HostedBackTest {
             repeat(5) {
                 mainLooper.idleFor(Duration.ofMillis(16))
             }
-            val popupRes = dispatchHostedBack({ it() }, {
-                repeat(3) {
-                    mainLooper.idleFor(Duration.ofMillis(16))
-                }
-                true
-            }, carried = true, hasOwner = true)
-            assertEquals(HostedBackResult(HostedBackKind.Handled), popupRes)
-            org.junit.Assert.assertTrue("Compose Popup must dismiss on API 35 agent Back", popupDismissed)
-            assertFalse("Compose Popup state clears after dismiss", showPopup.value)
+            val popupRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            assertEquals(HostedBackKind.Failed, popupRes.kind)
+            assertFalse("API 35 Popup with PRIORITY_OVERLAY must not be dismissed by synthetic key", popupDismissed)
+            assertFalse("PRIORITY_OVERLAY callback was not fabricated", popupOverlayRan)
+            org.junit.Assert.assertTrue("Compose Popup stays open on API 35", showPopup.value)
         } finally {
             controller.pause().stop().destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
