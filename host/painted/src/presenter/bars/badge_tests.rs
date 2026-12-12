@@ -715,6 +715,8 @@ component App
     let badge_edge_source = r##"routes nav
   tab updates "/"
   tab alerts "/alerts"
+  tab inbox "/inbox"
+  tab mentions "/mentions"
 
 component App
   view
@@ -723,6 +725,10 @@ component App
         text "Updates"
       column role="tabpanel" id="panel-alerts"
         text "Alerts"
+      column role="tabpanel" id="panel-inbox"
+        text "Inbox"
+      column role="tabpanel" id="panel-mentions"
+        text "Mentions"
       row role="tablist"
         button role="tab" aria-controls="panel-updates" aria-selected=true
           image "symbol:bell"
@@ -734,10 +740,16 @@ component App
           text "Alerts"
           view background-color="light-dark(transparent, #e11d48)" border-radius=8 padding="0 4"
             text "7"
+        button role="tab" aria-controls="panel-inbox" aria-selected=false title="Inbox"
+          image "symbol:bell"
+          view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
+        button role="tab" aria-controls="panel-mentions" aria-selected=false
+          image "symbol:bell" aria-label="Mentions"
+          view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
 "##;
     let (mut p_edge, _) = barred(badge_edge_source);
     p_edge.sync_bars();
-    let (updates_node, alerts_node) = {
+    let (updates_node, alerts_node, inbox_node, mentions_node) = {
         let edge_bottom = p_edge.bar_plans().1.expect("edge bottom plan");
         assert_eq!(edge_bottom.tabs[0].label, "Updates");
         assert_eq!(edge_bottom.tabs[0].badge.as_deref(), Some("3"));
@@ -750,21 +762,33 @@ component App
             edge_bottom.tabs[1].item_badge.is_none(),
             "transparent light-mode text badge drops item_badge"
         );
-        (edge_bottom.tabs[0].node, edge_bottom.tabs[1].node)
+        (
+            edge_bottom.tabs[0].node,
+            edge_bottom.tabs[1].node,
+            edge_bottom.tabs[2].node,
+            edge_bottom.tabs[3].node,
+        )
     };
     let (edge_ax, _, _) = p_edge.access_tree();
-    let updates_ax = edge_ax
-        .iter()
-        .find(|n| n.view == updates_node)
-        .expect("updates ax");
+    fn find_ax(
+        nodes: &[crate::presenter::access::Node],
+        view: ViewId,
+    ) -> &crate::presenter::access::Node {
+        nodes.iter().find(|n| n.view == view).unwrap()
+    }
+    let updates_ax = find_ax(&edge_ax, updates_node);
     assert_eq!(updates_ax.name, "Updates, 3");
     assert_eq!(updates_ax.value, "");
-    let alerts_ax = edge_ax
-        .iter()
-        .find(|n| n.view == alerts_node)
-        .expect("alerts ax");
+    let alerts_ax = find_ax(&edge_ax, alerts_node);
     assert_eq!(alerts_ax.name, "Alerts");
     assert_eq!(alerts_ax.value, "");
+    let inbox_ax = find_ax(&edge_ax, inbox_node);
+    assert_eq!(inbox_ax.name, "Inbox");
+    assert_eq!(
+        inbox_ax.hint, "",
+        "title-named tab does not duplicate title into hint"
+    );
+    assert_eq!(find_ax(&edge_ax, mentions_node).name, "Mentions");
 
     // Switching to dark mode activates the light-dark badge for both painting and accessibility.
     p_edge.set_system_scheme(true);
@@ -776,59 +800,62 @@ component App
         dark_bottom.tabs[1].node
     };
     let (dark_ax, _, _) = p_edge.access_tree();
-    let dark_alerts_ax = dark_ax
-        .iter()
-        .find(|n| n.view == dark_alerts_node)
-        .expect("dark alerts ax");
+    let dark_alerts_ax = find_ax(&dark_ax, dark_alerts_node);
     assert_eq!(dark_alerts_ax.name, "Alerts, 7");
     assert_eq!(dark_alerts_ax.value, "");
+    let dark_inbox_ax = find_ax(&dark_ax, inbox_node);
+    assert_eq!(dark_inbox_ax.name, "Inbox, Unread");
+    assert_eq!(dark_inbox_ax.hint, "");
+    assert_eq!(find_ax(&dark_ax, mentions_node).name, "Mentions, Unread");
 
-    // Unnamed top-bar buttons (text + scheme-transparent badge, and icon-only with `title`)
-    // suppress transparent badges in light mode and announce them in dark mode.
+    // Unnamed top-bar buttons (text + aria-hidden sibling, title-named icon, and image aria-label
+    // icon) keep their base names without badge bleed or duplicate `title` hints in light and dark mode.
     let top_edge_source = APP.replace(
         r#"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title""#,
         r##"                    text "Home" role="heading" aria-level=1 flex=1 testId="home-title"
                     button press=share
+                      text "Decor" aria-hidden=true
                       text "Notifications"
                       view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
                     button press=share title="Mail"
                       image "symbol:bell"
+                      view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread"
+                    button press=share
+                      image "symbol:bell" aria-label="Alerts"
                       view width=8 height=8 border-radius=4 background-color="light-dark(transparent, #e11d48)" aria-label="Unread""##,
     );
     let (mut p_top_edge, _) = barred(&top_edge_source);
     p_top_edge.sync_bars();
-    let (notif_node, mail_node) = {
+    let (notif_node, mail_node, img_node) = {
         let top = p_top_edge.bar_plans().0.expect("top edge plan");
         assert!(top.trailing[0].item_badge.is_none());
         assert!(top.trailing[1].item_badge.is_none());
-        (top.trailing[0].node, top.trailing[1].node)
+        assert!(top.trailing[2].item_badge.is_none());
+        (
+            top.trailing[0].node,
+            top.trailing[1].node,
+            top.trailing[2].node,
+        )
     };
     let (top_ax, _, _) = p_top_edge.access_tree();
+    assert_eq!(find_ax(&top_ax, notif_node).name, "Notifications");
+    let mail_ax = find_ax(&top_ax, mail_node);
+    assert_eq!(mail_ax.name, "Mail");
     assert_eq!(
-        top_ax.iter().find(|n| n.view == notif_node).unwrap().name,
-        "Notifications"
+        mail_ax.hint, "",
+        "title-named button does not duplicate title into hint"
     );
-    assert_eq!(
-        top_ax.iter().find(|n| n.view == mail_node).unwrap().name,
-        "Mail"
-    );
+    assert_eq!(find_ax(&top_ax, img_node).name, "Alerts");
+
     p_top_edge.set_system_scheme(true);
     p_top_edge.sync_bars();
     let (dark_top_ax, _, _) = p_top_edge.access_tree();
     assert_eq!(
-        dark_top_ax
-            .iter()
-            .find(|n| n.view == notif_node)
-            .unwrap()
-            .name,
+        find_ax(&dark_top_ax, notif_node).name,
         "Notifications, Unread"
     );
-    assert_eq!(
-        dark_top_ax
-            .iter()
-            .find(|n| n.view == mail_node)
-            .unwrap()
-            .name,
-        "Mail, Unread"
-    );
+    let dark_mail_ax = find_ax(&dark_top_ax, mail_node);
+    assert_eq!(dark_mail_ax.name, "Mail, Unread");
+    assert_eq!(dark_mail_ax.hint, "");
+    assert_eq!(find_ax(&dark_top_ax, img_node).name, "Alerts, Unread");
 }

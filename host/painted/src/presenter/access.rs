@@ -636,6 +636,32 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    fn access_bar_item_name<'a>(
+        &self,
+        view: ViewId,
+        fallback: &str,
+        item_badge: Option<&'a bars::look::ItemBadge>,
+    ) -> (String, Option<&'a str>) {
+        let kernel = self.host.kernel();
+        let node = kernel.node(view);
+        let authored = node.as_ref().and_then(|n| self.access_label(n));
+        let badge = item_badge
+            .and_then(|ib| ib.label.as_deref())
+            .filter(|s| !s.is_empty());
+        let badge_view = kernel
+            .press_face(view)
+            .and_then(|f| f.item_badge)
+            .map(|b| b.view);
+        let base = if authored.is_some() {
+            String::new()
+        } else {
+            node.as_ref()
+                .map(|n| self.access_name_excluding(n, badge_view))
+                .unwrap_or_else(|| fallback.to_owned())
+        };
+        walk::bar_badged_name(authored, &base, badge)
+    }
+
     fn access_top_bar(
         &self,
         b: &mut Build,
@@ -665,30 +691,8 @@ impl<D: DataSource> Presenter<D> {
             let Some(t) = target(bars::What::Item(item.node)) else {
                 return;
             };
-            let kernel = this.host.kernel();
-            let node = kernel.node(item.node);
-            let authored = node.as_ref().and_then(|n| this.access_label(n));
-            let badge = item
-                .item_badge
-                .as_ref()
-                .and_then(|ib| ib.label.as_deref())
-                .filter(|s| !s.is_empty());
-            let has_badge = kernel
-                .press_face(item.node)
-                .is_some_and(|f| f.item_badge.is_some());
-            let (name, state) = if authored.is_some() || has_badge {
-                let base = if !item.title.is_empty() {
-                    item.title.as_str()
-                } else {
-                    node.as_ref()
-                        .and_then(|n| n.props.str(PropId::Title))
-                        .unwrap_or_default()
-                };
-                walk::bar_badged_name(authored, base, badge)
-            } else {
-                let name = node.map(|n| this.access_name(&n)).filter(|s| !s.is_empty());
-                (name.unwrap_or_else(|| item.title.clone()), None)
-            };
+            let (name, state) =
+                this.access_bar_item_name(item.node, &item.title, item.item_badge.as_ref());
             let id = this.access_bar_node(
                 b,
                 item.node,
@@ -830,17 +834,8 @@ impl<D: DataSource> Presenter<D> {
             let Some(t) = targets.iter().find(|t| t.what == bars::What::Tab(tab.node)) else {
                 continue;
             };
-            let badge = tab
-                .item_badge
-                .as_ref()
-                .and_then(|ib| ib.label.as_deref())
-                .filter(|s| !s.is_empty());
-            let authored = self
-                .host
-                .kernel()
-                .node(tab.node)
-                .and_then(|n| self.access_label(&n));
-            let (name, state) = walk::bar_badged_name(authored, &tab.label, badge);
+            let (name, state) =
+                self.access_bar_item_name(tab.node, &tab.label, tab.item_badge.as_ref());
             let mut flags = if tab.enabled {
                 flag::CLICK
             } else {

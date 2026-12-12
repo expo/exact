@@ -714,7 +714,11 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| (node.props.str(PropId::AccessibilityHint)).map(str::to_string))
             .or_else(|| {
                 let title = node.props.str(PropId::Title).filter(|t| !t.is_empty())?;
-                (self.access_name(node) != title).then(|| title.to_string())
+                let badge = kernel
+                    .press_face(node.id)
+                    .and_then(|f| f.item_badge)
+                    .map(|b| b.view);
+                (self.access_name_excluding(node, badge) != title).then(|| title.to_string())
             })
             .unwrap_or_default()
     }
@@ -805,23 +809,24 @@ impl<D: DataSource> Presenter<D> {
             }
             _ => (node.children().into_iter())
                 .filter_map(|id| kernel.node(id))
-                .filter(|n| {
+                .filter_map(|n| {
                     let child_visible = include_hidden || self.host.paints(n.id);
-                    n.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
-                        && n.style.display != Display::None
-                        && (all || !(child_visible && self.access_pressable(n)))
-                })
-                .map(|n| {
-                    let child_visible = include_hidden || self.host.paints(n.id);
+                    if seen.contains(&n.id)
+                        || n.props.bool(PropId::AccessibilityElementsHidden) == Some(true)
+                        || n.style.display == Display::None
+                        || (!all && child_visible && self.access_pressable(&n))
+                    {
+                        return None;
+                    }
                     let label = child_visible
                         .then(|| match follow_labelledby {
                             true => self.access_label_in(&n, seen),
                             false => own_access_label(&n),
                         })
                         .flatten();
-                    label.unwrap_or_else(|| {
+                    Some(label.unwrap_or_else(|| {
                         self.access_words_in(&n, all, follow_labelledby, include_hidden, seen)
-                    })
+                    }))
                 })
                 .filter(|words| !words.trim().is_empty())
                 .collect::<Vec<_>>()
@@ -899,14 +904,31 @@ impl<D: DataSource> Presenter<D> {
         self.access_name_in(node, false)
     }
 
+    pub(super) fn access_name_excluding(&self, node: &NodeRef<'_>, skip: Option<ViewId>) -> String {
+        let mut seen = BTreeSet::new();
+        if let Some(id) = skip {
+            seen.insert(id);
+        }
+        self.access_name_with(node, false, &mut seen)
+    }
+
     fn access_name_in(&self, node: &NodeRef<'_>, include_hidden: bool) -> String {
-        if let Some(label) = self.access_label(node) {
+        self.access_name_with(node, include_hidden, &mut BTreeSet::new())
+    }
+
+    fn access_name_with(
+        &self,
+        node: &NodeRef<'_>,
+        include_hidden: bool,
+        seen: &mut BTreeSet<ViewId>,
+    ) -> String {
+        if let Some(label) = self.access_label_in(node, seen) {
             return label;
         }
         if node.node_type == NodeType::Text {
             return self.access_inline_words(node, include_hidden);
         }
-        let words = self.access_words_in(node, false, true, include_hidden, &mut BTreeSet::new());
+        let words = self.access_words_in(node, false, true, include_hidden, seen);
         match node.props.str(PropId::Title) {
             Some(title) if words.trim().is_empty() && !title.is_empty() => title.to_string(),
             _ => words,
