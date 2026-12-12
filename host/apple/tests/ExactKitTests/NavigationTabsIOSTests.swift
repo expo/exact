@@ -893,6 +893,9 @@ final class NavigationTabsIOSTests: XCTestCase {
         var reads: [UInt32: Int] = [:]
         let read = try XCTUnwrap(session.presenter.buttonFace)
         session.presenter.buttonFace = { reads[$0, default: 0] += 1; return read($0) }
+        // Installing the reader clears the cache. Read both faces before counting repeat reads.
+        XCTAssertEqual(tabNodes.map { $0.face?.title }, ["Barless", "Titled"])
+        reads.removeAll()
         let stack = try XCTUnwrap(tabs.tabControllers?.first as? UINavigationController)
         session.presenter.press(try node(session, "title").id)
         until("the route title reaches the navigation bar") { stack.topViewController?.navigationItem.title == "barless" }
