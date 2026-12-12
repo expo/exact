@@ -319,7 +319,7 @@ pub(in crate::presenter) fn bar_badge_view(kernel: &Kernel, node: &NodeRef<'_>) 
     if let Some(badge) = face.item_badge {
         return Some(badge.view);
     }
-    let has_face = face.title.is_some()
+    let has_face = face.title.as_deref().is_some_and(|t| !t.trim().is_empty())
         || face.symbol.is_some()
         || face.raster
         || node.child_nodes().any(|c| {

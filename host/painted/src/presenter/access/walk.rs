@@ -660,15 +660,24 @@ impl<D: DataSource> Presenter<D> {
 
     /// `aria-labelledby`'s words, else `aria-label`, unless empty.
     pub(in crate::presenter) fn access_label(&self, node: &NodeRef<'_>) -> Option<String> {
-        self.access_label_in(node, &mut BTreeSet::new())
+        self.access_label_in(node, &mut BTreeSet::new(), None)
     }
 
     /// Resolve `aria-labelledby` without recursing into `aria-labelledby` on
     /// referenced targets or their descendants (W3C AccName 1.2 §4.3.1 step 2B),
-    /// guarding against cycles via `seen`.
-    fn access_label_in(&self, node: &NodeRef<'_>, seen: &mut BTreeSet<ViewId>) -> Option<String> {
+    /// guarding against cycles via `seen`. When `track` is set, marks `*hit` if
+    /// `target` (or a descendant of `target`) actually contributed non-empty words
+    /// to the resolved `aria-labelledby` name.
+    fn access_label_in(
+        &self,
+        node: &NodeRef<'_>,
+        seen: &mut BTreeSet<ViewId>,
+        mut track: Option<(ViewId, &mut bool)>,
+    ) -> Option<String> {
         let kernel = self.host.kernel();
+        let mut hit_target = false;
         let named = node.props.str(PropId::AccessibilityLabelledBy).map(|refs| {
+            let target = track.as_ref().map(|(id, _)| *id);
             (refs.split_ascii_whitespace())
                 .filter_map(|name| kernel.find_by_id(name).into_iter().next())
                 .filter_map(|key| kernel.node_by_key(key))
@@ -676,47 +685,35 @@ impl<D: DataSource> Presenter<D> {
                     if seen.contains(&n.id) {
                         return None;
                     }
-                    Some(own_access_label(&n).unwrap_or_else(|| {
+                    let mut piece_hit = false;
+                    let words = if let Some(own) = own_access_label(&n) {
+                        if let Some(t) = target {
+                            piece_hit = in_subtree(kernel, n.id, t);
+                        }
+                        own
+                    } else {
                         let include_hidden = !self.host.paints(n.id);
-                        self.access_words_in(&n, true, false, include_hidden, seen)
-                    }))
+                        let sub = target.map(|t| (t, &mut piece_hit));
+                        self.access_words_in(&n, true, false, include_hidden, seen, sub)
+                    };
+                    if words.is_empty() {
+                        return None;
+                    }
+                    if piece_hit {
+                        hit_target = true;
+                    }
+                    Some(words)
                 })
-                .filter(|words| !words.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ")
         });
-        named
-            .filter(|words| !words.is_empty())
-            .or_else(|| own_access_label(node))
-    }
-
-    /// Whether `node`'s `aria-labelledby` explicitly includes `target` (via
-    /// `target` itself, a descendant of `target`, or an ancestor containing it).
-    pub(super) fn labelled_by_includes(&self, node: &NodeRef<'_>, target: ViewId) -> bool {
-        let Some(refs) = node.props.str(PropId::AccessibilityLabelledBy) else {
-            return false;
-        };
-        let kernel = self.host.kernel();
-        refs.split_ascii_whitespace()
-            .filter_map(|name| kernel.find_by_id(name).into_iter().next())
-            .filter_map(|key| kernel.node_by_key(key))
-            .any(|n| {
-                let mut at = Some(n.id);
-                while let Some(id) = at {
-                    if id == target {
-                        return true;
-                    }
-                    at = kernel.node(id).and_then(|cur| cur.parent);
-                }
-                let mut at = Some(target);
-                while let Some(id) = at {
-                    if id == n.id {
-                        return true;
-                    }
-                    at = kernel.node(id).and_then(|cur| cur.parent);
-                }
-                false
-            })
+        if let Some(words) = named.filter(|words| !words.is_empty()) {
+            if let Some((_, flag)) = track.as_mut() {
+                **flag |= hit_target;
+            }
+            return Some(words);
+        }
+        own_access_label(node)
     }
 
     /// A node's description: the words of what `aria-describedby` names,
@@ -813,7 +810,7 @@ impl<D: DataSource> Presenter<D> {
     /// assistive technology and, unless `all`, less the controls inside it,
     /// which are named apart.
     pub(in crate::presenter) fn access_words(&self, node: &NodeRef<'_>, all: bool) -> String {
-        self.access_words_in(node, all, true, false, &mut BTreeSet::new())
+        self.access_words_in(node, all, true, false, &mut BTreeSet::new(), None)
     }
 
     fn access_words_in(
@@ -823,6 +820,7 @@ impl<D: DataSource> Presenter<D> {
         follow_labelledby: bool,
         include_hidden: bool,
         seen: &mut BTreeSet<ViewId>,
+        mut track: Option<(ViewId, &mut bool)>,
     ) -> String {
         if !seen.insert(node.id) {
             return String::new();
@@ -842,31 +840,70 @@ impl<D: DataSource> Presenter<D> {
             {
                 String::new()
             }
-            _ => (node.children().into_iter())
-                .filter_map(|id| kernel.node(id))
-                .filter_map(|n| {
-                    let child_visible = include_hidden || self.host.paints(n.id);
-                    if seen.contains(&n.id)
-                        || n.props.bool(PropId::AccessibilityElementsHidden) == Some(true)
-                        || n.style.display == Display::None
-                        || (!all && child_visible && self.access_pressable(&n))
-                    {
-                        return None;
+            _ => {
+                let target = track.as_ref().map(|(id, _)| *id);
+                let mut any_hit = false;
+                let joined = (node.children().into_iter())
+                    .filter_map(|id| kernel.node(id))
+                    .filter_map(|n| {
+                        let child_visible = include_hidden || self.host.paints(n.id);
+                        if seen.contains(&n.id)
+                            || n.props.bool(PropId::AccessibilityElementsHidden) == Some(true)
+                            || n.style.display == Display::None
+                            || (!all && child_visible && self.access_pressable(&n))
+                        {
+                            return None;
+                        }
+                        let mut child_hit = false;
+                        let label = child_visible
+                            .then(|| match follow_labelledby {
+                                true => self.access_label_in(
+                                    &n,
+                                    seen,
+                                    target.map(|t| (t, &mut child_hit)),
+                                ),
+                                false => own_access_label(&n).inspect(|_| {
+                                    if let Some(t) = target {
+                                        child_hit = in_subtree(kernel, n.id, t);
+                                    }
+                                }),
+                            })
+                            .flatten();
+                        let words = label.unwrap_or_else(|| {
+                            self.access_words_in(
+                                &n,
+                                all,
+                                follow_labelledby,
+                                include_hidden,
+                                seen,
+                                target.map(|t| (t, &mut child_hit)),
+                            )
+                        });
+                        if words.trim().is_empty() {
+                            return None;
+                        }
+                        if child_hit {
+                            any_hit = true;
+                        }
+                        Some(words)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if any_hit {
+                    if let Some((_, flag)) = track.as_mut() {
+                        **flag = true;
                     }
-                    let label = child_visible
-                        .then(|| match follow_labelledby {
-                            true => self.access_label_in(&n, seen),
-                            false => own_access_label(&n),
-                        })
-                        .flatten();
-                    Some(label.unwrap_or_else(|| {
-                        self.access_words_in(&n, all, follow_labelledby, include_hidden, seen)
-                    }))
-                })
-                .filter(|words| !words.trim().is_empty())
-                .collect::<Vec<_>>()
-                .join(" "),
+                }
+                joined
+            }
         };
+        if !words.trim().is_empty() {
+            if let Some((target, flag)) = track.as_mut() {
+                if in_subtree(kernel, node.id, *target) {
+                    **flag = true;
+                }
+            }
+        }
         seen.remove(&node.id);
         words
     }
@@ -941,15 +978,17 @@ impl<D: DataSource> Presenter<D> {
     ) -> (String, String, Option<&'a str>) {
         let kernel = self.host.kernel();
         let node = kernel.node(view);
-        let authored = node.as_ref().and_then(|n| self.access_label(n));
         let badge_view = node
             .as_ref()
             .and_then(|n| super::super::top::shape::bar_badge_view(kernel, n));
-        let labelled_badge = authored.is_some()
-            && badge_view.is_some_and(|b| {
-                node.as_ref()
-                    .is_some_and(|n| self.labelled_by_includes(n, b))
-            });
+        let mut labelled_badge = false;
+        let authored = node.as_ref().and_then(|n| {
+            self.access_label_in(
+                n,
+                &mut BTreeSet::new(),
+                badge_view.map(|b| (b, &mut labelled_badge)),
+            )
+        });
         let badge = (!labelled_badge)
             .then(|| {
                 item_badge
@@ -1030,7 +1069,7 @@ impl<D: DataSource> Presenter<D> {
         if node.node_type == NodeType::Text {
             return self.access_inline_words(node, include_hidden);
         }
-        let words = self.access_words_in(node, false, true, include_hidden, seen);
+        let words = self.access_words_in(node, false, true, include_hidden, seen, None);
         match node.props.str(PropId::Title) {
             Some(title) if words.trim().is_empty() && !title.is_empty() => title.to_string(),
             _ => words,
@@ -1185,6 +1224,17 @@ impl<D: DataSource> Presenter<D> {
             }
         }
     }
+}
+
+fn in_subtree(kernel: &exact_kernel::Kernel, node: ViewId, root: ViewId) -> bool {
+    let mut at = Some(node);
+    while let Some(id) = at {
+        if id == root {
+            return true;
+        }
+        at = kernel.node(id).and_then(|cur| cur.parent);
+    }
+    false
 }
 
 fn own_access_label(node: &NodeRef<'_>) -> Option<String> {

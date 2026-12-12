@@ -907,6 +907,9 @@ component App
                         text "3"
                     button press=share id="self-lbl" aria-labelledby="self-lbl"
                       text "Home"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share id="self-own" aria-label="Inbox" aria-labelledby="self-own"
+                      text "Ignored"
                       view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
         )
         .replace(
@@ -950,6 +953,7 @@ component App
         empty_vis_title,
         empty_vis_badge,
         self_lbl_node,
+        self_own_node,
         trans_tab,
         zero_tab,
         hidden_tab,
@@ -970,6 +974,7 @@ component App
                 .as_ref()
                 .and_then(|b| b.text.clone()),
             top.trailing[6].node,
+            top.trailing[7].node,
             bottom.tabs[0].node,
             bottom.tabs[1].node,
             bottom.tabs[2].node,
@@ -1026,6 +1031,12 @@ component App
     assert_eq!(
         self_lbl_ax.value, "",
         "self-referencing aria-labelledby does not duplicate badge into value"
+    );
+    let self_own_ax = find_ax(&extra_ax, self_own_node);
+    assert_eq!(self_own_ax.name, "Inbox");
+    assert_eq!(
+        self_own_ax.value, "Unread",
+        "self-referencing aria-labelledby with aria-label preserves badge state in value"
     );
     assert_eq!(
         find_ax(&extra_ax, trans_tab).name,

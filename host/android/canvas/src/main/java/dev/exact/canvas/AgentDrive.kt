@@ -287,9 +287,10 @@ private val AGENT_AX = Regex("""^\s*\{(?=.*"op"\s*:\s*"tree")(?=.*"ax"\s*:\s*tru
 
 internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, JSONObject?> {
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
+    val strict = scanStrictTopObject(line) ?: return CarrierRoute.Agent to null
     val request = runCatching { JSONObject(line) }.getOrNull()
-    val isTap = hasAnyTopLevelOpTap(line) || request?.optString("op") == "tap"
-    val hasBack = afterJsonMember(line, "back") != null || request?.has("back") == true
+    val isTap = strict.hasTapOp || request?.optString("op") == "tap"
+    val hasBack = strict.hasBack || request?.has("back") == true
     val route = when {
         isTap && hasBack -> when {
             !isStrictHostedBack(line) -> CarrierRoute.Agent
@@ -320,42 +321,115 @@ internal fun isSourceHoldOp(line: String): Boolean {
     return afterJsonMember(faults, "releaseSource") != null || afterJsonMember(faults, "holdSource") != null
 }
 
-private fun hasAnyTopLevelOpTap(json: String): Boolean {
-    val trimmed = json.trimStart()
-    if (!trimmed.startsWith('{')) return false
-    var i = 1
-    var depth = 1
-    while (i < trimmed.length) {
-        when (trimmed[i]) {
-            '"' -> {
-                val start = i + 1
-                var j = start
-                while (true) {
-                    if (j >= trimmed.length) return false
-                    when (trimmed[j]) {
-                        '\\' -> j += 2
-                        '"' -> break
-                        else -> j += 1
+private data class StrictTopObject(val hasTapOp: Boolean, val hasBack: Boolean)
+
+/**
+ * Validate strict RFC 8259 JSON object syntax (rejecting Android `JSONObject` extensions such as
+ * comments, unquoted keys, trailing commas, and trailing characters) and inspect every top-level
+ * member in one pass so malformed requests fall through to `Exact.agent`.
+ */
+private fun scanStrictTopObject(s: String): StrictTopObject? {
+    fun skipWs(pos: Int): Int {
+        var i = pos
+        while (i < s.length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++
+        return i
+    }
+    fun skipNumber(start: Int): Int? {
+        var i = start
+        if (i < s.length && s[i] == '-') i++
+        if (i >= s.length) return null
+        when (s[i]) {
+            '0' -> i++
+            in '1'..'9' -> while (i < s.length && s[i] in '0'..'9') i++
+            else -> return null
+        }
+        if (i < s.length && s[i] == '.') {
+            i++
+            if (i >= s.length || s[i] !in '0'..'9') return null
+            while (i < s.length && s[i] in '0'..'9') i++
+        }
+        if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
+            i++
+            if (i < s.length && (s[i] == '+' || s[i] == '-')) i++
+            if (i >= s.length || s[i] !in '0'..'9') return null
+            while (i < s.length && s[i] in '0'..'9') i++
+        }
+        return i
+    }
+    fun skipValue(start: Int, depth: Int): Int? {
+        if (depth > 64) return null
+        val i = skipWs(start)
+        if (i >= s.length) return null
+        return when (s[i]) {
+            '"' -> decodeJsonStringWithEnd(s, i)?.second
+            '{' -> {
+                var p = skipWs(i + 1)
+                if (p < s.length && s[p] == '}') return p + 1
+                while (p < s.length) {
+                    val (_, afterKey) = decodeJsonStringWithEnd(s, p) ?: return null
+                    p = skipWs(afterKey)
+                    if (p >= s.length || s[p] != ':') return null
+                    p = skipValue(p + 1, depth + 1) ?: return null
+                    p = skipWs(p)
+                    if (p >= s.length) return null
+                    when (s[p]) {
+                        ',' -> p = skipWs(p + 1)
+                        '}' -> return p + 1
+                        else -> return null
                     }
                 }
-                val token = trimmed.substring(start, j)
-                i = j + 1
-                if (depth == 1 && (token == "op" || ('\\' in token && decodeJsonString(trimmed, start - 1) == "op"))) {
-                    val rest = trimmed.substring(i).trimStart()
-                    if (rest.startsWith(':') && decodeJsonString(rest.substring(1).trimStart(), 0) == "tap") {
-                        return true
+                null
+            }
+            '[' -> {
+                var p = skipWs(i + 1)
+                if (p < s.length && s[p] == ']') return p + 1
+                while (p < s.length) {
+                    p = skipValue(p, depth + 1) ?: return null
+                    p = skipWs(p)
+                    if (p >= s.length) return null
+                    when (s[p]) {
+                        ',' -> p = skipWs(p + 1)
+                        ']' -> return p + 1
+                        else -> return null
                     }
                 }
+                null
             }
-            '{', '[' -> { depth += 1; i += 1 }
-            '}', ']' -> {
-                if (depth == 1) return false
-                depth -= 1; i += 1
-            }
-            else -> i += 1
+            't' -> if (s.startsWith("true", i)) i + 4 else null
+            'f' -> if (s.startsWith("false", i)) i + 5 else null
+            'n' -> if (s.startsWith("null", i)) i + 4 else null
+            '-', in '0'..'9' -> skipNumber(i)
+            else -> null
         }
     }
-    return false
+    var i = skipWs(0)
+    if (i >= s.length || s[i] != '{') return null
+    i = skipWs(i + 1)
+    var hasTapOp = false
+    var hasBack = false
+    if (i < s.length && s[i] == '}') {
+        return if (skipWs(i + 1) == s.length) StrictTopObject(false, false) else null
+    }
+    while (i < s.length) {
+        val (key, afterKey) = decodeJsonStringWithEnd(s, i) ?: return null
+        i = skipWs(afterKey)
+        if (i >= s.length || s[i] != ':') return null
+        val valStart = skipWs(i + 1)
+        val afterVal = skipValue(valStart, 1) ?: return null
+        if (key == "op" && decodeJsonString(s, valStart) == "tap") hasTapOp = true
+        if (key == "back") hasBack = true
+        i = skipWs(afterVal)
+        if (i >= s.length) return null
+        when (s[i]) {
+            ',' -> {
+                i = skipWs(i + 1)
+                if (i >= s.length || s[i] == '}') return null
+            }
+            '}' -> return if (skipWs(i + 1) == s.length) StrictTopObject(hasTapOp, hasBack) else null
+            else -> return null
+        }
+    }
+    return null
 }
 
 private fun afterJsonMember(json: String, key: String): String? {
