@@ -48,7 +48,31 @@ fn a_bake_told_only_its_target_answers_supports_for_it() {
         std::env::set_var("TARGET", target);
         let baked = bake(&f.0, &Tools::default());
         std::env::remove_var("TARGET");
-        String::from_utf8(baked.unwrap().script).unwrap()
+        let baked = baked.unwrap();
+        // The publisher must produce the very bytes the binary will embed,
+        // even if the caller's Cargo environment names a different platform.
+        let out = f.0.join(target);
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact-js-bake"))
+            .arg(&f.0)
+            .arg("--out")
+            .arg(&out)
+            .args(["--platform", "ios", "--target", target])
+            .env("CARGO_CFG_TARGET_OS", "linux")
+            .env("TARGET", "x86_64-unknown-linux-gnu")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(out.join("app.js")).unwrap(), baked.script);
+        assert_eq!(std::fs::read(out.join("app.hbc")).unwrap(), baked.bytecode);
+        assert_eq!(
+            std::fs::read_to_string(out.join("app.module.json")).unwrap(),
+            baked.receipt
+        );
+        String::from_utf8(baked.script).unwrap()
     };
     let declared = |s: &str| {
         s.split_whitespace()
