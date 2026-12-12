@@ -5,6 +5,23 @@
 // validity and authored targets; this controller owns actual browser sampling.
 import { reorderPansY } from './touch-action.js';
 
+// Shared document-level MutationObserver (WeakMap-keyed per document, never leaks across controller instances)
+// tracking timeline-relevant DOM mutations so followTimelines() skips full-document scans when nothing changed.
+const timelineWatches = new WeakMap();
+function timelineWatch(doc) {
+  if (!globalThis.MutationObserver?.prototype.takeRecords || !doc) return null;
+  let w = timelineWatches.get(doc);
+  if (!w) {
+    w = { gen: 1, observer: null };
+    w.observer = new MutationObserver((records) => {
+      if (records.length) w.gen++;
+    });
+    w.observer.observe(doc, { subtree: true, childList: true, attributeFilter: ['style', 'data-exiting', 'data-exact-dismissing', 'data-exact-timeline-inactive'] });
+    timelineWatches.set(doc, w);
+  }
+  return w;
+}
+
 export function motionBytes(facts) {
   const {op,view=0,property='translate',token=0,x=0,y=0,now=0}=facts;
   // 21 and 22 are a grouped list's `reorder-preview-into` and `reorder-step` (LLP 1094 D5).
@@ -227,14 +244,15 @@ export function motionController({views,now,generation,request,applyBatch,inert,
   const declarations=`${timelineSources},[style*="--exact-scroll-timeline"],[style*="--exact-view-timeline"]`;
   const exiting=el=>!!el.closest?.('[data-exiting],[data-exact-dismissing]');
   const declared=(el,name)=>exiting(el)?undefined:['--exact-scroll-timeline','--exact-view-timeline'].some(p=>el.style.getPropertyValue(p).trim()===name)?'css':timelineName(el)[0]===name?el:undefined;
-  const timelineSource=(consumer,name)=>{
+  const timelineSource=(consumer,name,allDecl=null)=>{
     if(!name.startsWith('--'))return 'css';
     for(let el=consumer;el?.style;el=el.parentElement) {
       const own=declared(el,name);
       if(own)return own;
       const scope=scopes(el,name);
       if(!scope)continue;
-      const found=[...el.querySelectorAll(declarations)].filter(s=>{if(!declared(s,name))return false;while(!scopes(s,name))s=s.parentElement;return s===el;});
+      const pool=allDecl?allDecl.filter(s=>el.contains(s)):[...el.querySelectorAll(declarations)];
+      const found=pool.filter(s=>{if(!declared(s,name))return false;while(!scopes(s,name))s=s.parentElement;return s===el;});
       if(found.length===1)return declared(found[0],name);
       if(found.length||scope===1)return null;
     }
@@ -256,11 +274,24 @@ export function motionController({views,now,generation,request,applyBatch,inert,
     keyframes:JSON.stringify(animation.effect.getKeyframes())};};
   const sameSnapshot=(animation,snapshot,index)=>{const current=snapshotAnimation(animation,index);return current.index===snapshot.index
     &&current.timing===snapshot.timing&&current.keyframes===snapshot.keyframes;};
+  let lastTimelineGen = -1, lastTimelineMoving = false, lastDragSourceCount = 0;
   // Seek every bound consumer; whether a source is still moving on its own.
   function followTimelines() {
+    const watch = typeof document !== 'undefined' ? timelineWatch(document) : null;
+    if (watch) {
+      if (watch.observer.takeRecords().length) watch.gen++;
+      if (watch.gen === lastTimelineGen && !lastTimelineMoving && !followers.size && !lastDragSourceCount && !held.size) {
+        return false;
+      }
+    }
     for(const el of document.querySelectorAll('[data-exact-timeline-inactive]'))if(!el.style.getPropertyValue('--exact-animation-timeline').trim())el.removeAttribute('data-exact-timeline-inactive');
     for(const [el,wrote] of handedToCss)if(!el.isConnected)handedToCss.delete(el);else if(!el.style.getPropertyValue('--exact-animation-timeline').trim()){el.style.removeProperty('animation-timeline');const authored=el.style.getPropertyValue('--exact-animation-play-state').trim();if(wrote&&el.style.getPropertyValue('animation-play-state').trim()===wrote&&authored!==wrote)el.style.removeProperty('animation-play-state');handedToCss.delete(el);}
-    for(const el of document.querySelectorAll(timelineSources))if(!exiting(el))followTransition(el);
+    const dragSources=[...document.querySelectorAll(timelineSources)];
+    lastDragSourceCount=dragSources.length;
+    for(const el of dragSources)if(!exiting(el))followTransition(el);
+    // Single document query for all timeline declarations, reused across consumers instead of O(consumers) querySelectorAll.
+    let cachedDecl;
+    const getDecl=()=>cachedDecl??=[...document.querySelectorAll(declarations)];
     // A commit may make a consumer resolve its name to another source, an
     // inactive timeline or no timeline while the old source's release still
     // plays. Transfer its displayed sample and stop it before seeking.
@@ -276,7 +307,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         const cssLive=list.filter(a=>a.animationName!==undefined),cssIdx=cssLive.indexOf(basis),states=playStates(consumer,cssLive);
         if(consumer.isConnected&&!exiting(consumer)&&sourceName===record.name&&sourceAxis===record.axis&&name===record.name
           &&currentRange.length===2&&currentRange.every((v,i)=>v===range[i])&&states[cssIdx]!=='paused'
-          &&timelineSource(consumer,name)===record.source&&index>=0&&sameSnapshot(basis,snapshot,index))return true;
+          &&timelineSource(consumer,name,getDecl())===record.source&&index>=0&&sameSnapshot(basis,snapshot,index))return true;
         if(consumer.isConnected&&!exiting(consumer)&&index>=0&&range.length===2&&range[1]!==range[0])
           seekDrag(basis,(sourcePos(record.source,record.axis)-range[0])/(range[1]-range[0]));
         animation.cancel();return false;
@@ -290,7 +321,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
     }
     const covered=new Set([...followers.values()].flatMap(record=>record.animations.map(f=>f.basis)));
     const sources=new Map();
-    for(const el of document.querySelectorAll(timelineSources)) {
+    for(const el of dragSources) {
       if(exiting(el))continue;
       const [name,axis='y']=el.style.getPropertyValue('--exact-drag-timeline').trim().split(/\s+/);
       let v=[...held.values()].find(h=>h.el===el&&h.property==='translate'&&local(h))?.value,moving=false;
@@ -309,7 +340,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       }
       // No timeline in scope: detach any stale handed CSS timeline and keep
       // the animations' time (0 if new), as Chrome's and the engine's do.
-      const source=timelineSource(el,name);
+      const source=timelineSource(el,name,getDecl());
       if(source===undefined) {
         if(handed&&name.startsWith('--')) {
           if(cssTimelines){el.style.setProperty('animation-timeline','none');handedToCss.set(el,null);}
@@ -351,6 +382,12 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         if(states[i]==='paused'&&locked){if(locked.end!==t.endTime)seekDrag(a,locked.p);continue;}
         seekDrag(a,p);
       }
+    }
+    lastTimelineMoving = moving;
+    if (watch) {
+      // Drain mutations our own style/attribute writes caused so the next clean commit can skip.
+      watch.observer.takeRecords();
+      lastTimelineGen = watch.gen;
     }
     return moving;
   }
