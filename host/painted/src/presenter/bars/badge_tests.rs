@@ -826,11 +826,13 @@ component App
                     button press=share
                       text "New"
                       text "Notifications"
-                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share
+                      text "VisualOnly" aria-hidden=true"##,
     );
     let (mut p_top_edge, _) = barred(&top_edge_source);
     p_top_edge.sync_bars();
-    let (notif_node, mail_node, img_node, multi_node) = {
+    let (notif_node, mail_node, img_node, multi_node, hidden_node) = {
         let top = p_top_edge.bar_plans().0.expect("top edge plan");
         assert!(top.trailing[0].item_badge.is_none());
         assert_eq!(
@@ -843,11 +845,16 @@ component App
             top.trailing[3].title, "New Notifications",
             "multiple visible texts stay concatenated when a badge is present"
         );
+        assert_eq!(
+            top.trailing[4].title, "VisualOnly",
+            "bar button with sole aria-hidden text still paints its title"
+        );
         (
             top.trailing[0].node,
             top.trailing[1].node,
             top.trailing[2].node,
             top.trailing[3].node,
+            top.trailing[4].node,
         )
     };
     let (top_ax, _, _) = p_top_edge.access_tree();
@@ -862,6 +869,11 @@ component App
     assert_eq!(
         find_ax(&top_ax, multi_node).name,
         "New Notifications, Unread"
+    );
+    assert_eq!(
+        find_ax(&top_ax, hidden_node).name,
+        "VisualOnly",
+        "empty access_name falls back to projected item title"
     );
 
     p_top_edge.set_system_scheme(true);

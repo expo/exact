@@ -533,9 +533,8 @@ internal fun dispatchHostedBack(
 private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
     val token = activity.window.attributes.token ?: decor.applicationWindowToken
-    // WindowInspector returns windows in addition order; prefer the focused overlay window when
-    // WindowManager focus is set so higher z-order window types (such as TYPE_APPLICATION_SUB_PANEL
-    // above TYPE_APPLICATION_PANEL) win over insertion order.
+    // WindowInspector returns windows in addition order; prefer the focused overlay window as
+    // the active top focusable window when WindowManager focus is set.
     val windows = WindowInspector.getGlobalWindowViews()
     val ownedTokens = if (token != null) {
         val tokens = mutableSetOf(token)

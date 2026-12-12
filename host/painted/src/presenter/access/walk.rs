@@ -667,7 +667,7 @@ impl<D: DataSource> Presenter<D> {
     /// referenced targets or their descendants (W3C AccName 1.2 §4.3.1 step 2B),
     /// guarding against cycles via `seen`. When `track` is set, marks `*hit` if
     /// `target` (or a descendant of `target`) actually contributed non-empty words
-    /// to the resolved `aria-labelledby` name.
+    /// to the resolved label.
     fn access_label_in(
         &self,
         node: &NodeRef<'_>,
@@ -1015,6 +1015,7 @@ impl<D: DataSource> Presenter<D> {
         } else {
             node.as_ref()
                 .map(|n| self.access_name_excluding(n, badge_view))
+                .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| fallback.to_owned())
         };
         let (name, state) = bar_badged_name(authored, &base, badge);

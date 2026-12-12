@@ -469,15 +469,36 @@ class HostedBackTest {
                 android.view.WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
             ).apply { token = activity.window.decorView.windowToken }
             activity.windowManager.addView(focusedPopup, subLp)
-            val surfaces = requests.surfaces
-            surfaces?.told(intArrayOf(1, Surfaces.MENU, Surfaces.BACK_DISMISSES, 0, 0, 120, 120, 0, 0, 0), 0)
+            HeadlessLaunchTest.Host.backTargets = intArrayOf(1, 5, 1, 5, 1)
+            requests.perform(intArrayOf(5, 0, 1, 1))
+            val surfaces = requests.surfaces!!
+            surfaces.told(intArrayOf(1, Surfaces.MENU, Surfaces.BACK_DISMISSES, 0, 0, 120, 120, 0, 0, 0), 0)
             mainLooper.idleFor(Duration.ofMillis(16))
             try {
+                org.junit.Assert.assertTrue("Exact MENU surface must be open", surfaces.open)
+                val windows = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                val popupIndex = windows.indexOf(focusedPopup)
+                val menuIndex = windows.indexOfLast { activity.ownsSurfaceWindow(it) }
+                org.junit.Assert.assertTrue(
+                    "Exact MENU surface must be attached after focusedPopup in WindowInspector",
+                    popupIndex >= 0 && menuIndex > popupIndex,
+                )
+                assertFalse("Exact MENU surface must be unfocused", windows[menuIndex].hasWindowFocus())
+
                 val competeRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
                 assertEquals(HostedBackKind.Unavailable, competeRes.kind)
-            } finally {
-                surfaces?.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0, 0), 0)
+
+                // Removing the focused hosted popup leaves the Exact MENU surface on top, so Back
+                // passes through to Exact's surface layer.
                 activity.windowManager.removeViewImmediate(focusedPopup)
+                mainLooper.idleFor(Duration.ofMillis(16))
+                val surfaceRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+                assertEquals(HostedBackKind.PassThrough, surfaceRes.kind)
+            } finally {
+                surfaces.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0, 0), 0)
+                if (focusedPopup.isAttachedToWindow) {
+                    activity.windowManager.removeViewImmediate(focusedPopup)
+                }
             }
         } finally {
             controller.pause().stop().destroy()
