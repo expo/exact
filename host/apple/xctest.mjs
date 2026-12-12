@@ -164,6 +164,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-edge.contract'), '-o', env[`${prefix}_QUIET_EDGE_PLAN`] = resolve(dir, 'quiet-edge.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-facts.contract'), '-o', env[`${prefix}_SCROLL_FACTS_PLAN`] = resolve(dir, 'scroll-facts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/sheet-scroll.contract'), '-o', env[`${prefix}_SHEET_SCROLL_PLAN`] = resolve(dir, 'sheet-scroll.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/sheet-press.contract'), '-o', env[`${prefix}_SHEET_PRESS_PLAN`] = resolve(dir, 'sheet-press.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-clock.contract'), '-o', env[`${prefix}_SCROLL_CLOCK_PLAN`] = resolve(dir, 'scroll-clock.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-snap.contract'), '-o', env[`${prefix}_SCROLL_SNAP_PLAN`] = resolve(dir, 'scroll-snap.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fixed-page.contract'), '-o', env[`${prefix}_FIXED_PAGE_PLAN`] = resolve(dir, 'fixed-page.plan')]);
@@ -444,6 +445,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/route-allocation.contract'), '-o', env[`${prefix}_ROUTE_ALLOCATION_PLAN`] = resolve(dir, 'route-allocation.plan')]);
   // AspectFitIOSTests': a first root fitted to the window's aspect-fit guide (LLP 1123 D16).
   contract([resolve(root, 'host/apple/tests/fixtures/aspect-fit.contract'), '-o', env[`${prefix}_ASPECT_FIT_PLAN`] = resolve(dir, 'aspect-fit.plan')]);
+  // RasterRevealIOSTests': one picture on screen at the first boot (LLP 1011 §4).
+  contract([resolve(root, 'host/apple/tests/fixtures/first-show.contract'), '-o', env[`${prefix}_FIRST_SHOW_PLAN`] = resolve(dir, 'first-show.plan')]);
   // SegmentedSizeIOSTests' tablists: one drawn as UIKit's segmented control, one kept as authored.
   contract([resolve(root, 'host/apple/tests/fixtures/segmented-first-layout.contract'), '-o', env[`${prefix}_SEGMENTED_FIRST_LAYOUT_PLAN`] = resolve(dir, 'segmented-first-layout.plan')]);
   // PopoverRouteIOSTests': a route presented as a popover anchored to a button (LLP 1123 D7).
