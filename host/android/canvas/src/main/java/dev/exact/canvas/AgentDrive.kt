@@ -287,9 +287,8 @@ private val AGENT_AX = Regex("""^\s*\{(?=.*"op"\s*:\s*"tree")(?=.*"ax"\s*:\s*tru
 
 internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, JSONObject?> {
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
-    val firstOp = afterJsonMember(line, "op")?.let { decodeJsonString(it, 0) }
     val request = runCatching { JSONObject(line) }.getOrNull()
-    val isTap = firstOp == "tap" || request?.optString("op") == "tap"
+    val isTap = hasAnyTopLevelOpTap(line) || request?.optString("op") == "tap"
     val hasBack = afterJsonMember(line, "back") != null || request?.has("back") == true
     val route = when {
         isTap && hasBack -> when {
@@ -319,6 +318,44 @@ internal fun isSourceHoldOp(line: String): Boolean {
     if (op != "prefer") return false
     val faults = afterJsonMember(line, "faults") ?: return false
     return afterJsonMember(faults, "releaseSource") != null || afterJsonMember(faults, "holdSource") != null
+}
+
+private fun hasAnyTopLevelOpTap(json: String): Boolean {
+    val trimmed = json.trimStart()
+    if (!trimmed.startsWith('{')) return false
+    var i = 1
+    var depth = 1
+    while (i < trimmed.length) {
+        when (trimmed[i]) {
+            '"' -> {
+                val start = i + 1
+                var j = start
+                while (true) {
+                    if (j >= trimmed.length) return false
+                    when (trimmed[j]) {
+                        '\\' -> j += 2
+                        '"' -> break
+                        else -> j += 1
+                    }
+                }
+                val token = trimmed.substring(start, j)
+                i = j + 1
+                if (depth == 1 && (token == "op" || ('\\' in token && decodeJsonString(trimmed, start - 1) == "op"))) {
+                    val rest = trimmed.substring(i).trimStart()
+                    if (rest.startsWith(':') && decodeJsonString(rest.substring(1).trimStart(), 0) == "tap") {
+                        return true
+                    }
+                }
+            }
+            '{', '[' -> { depth += 1; i += 1 }
+            '}', ']' -> {
+                if (depth == 1) return false
+                depth -= 1; i += 1
+            }
+            else -> i += 1
+        }
+    }
+    return false
 }
 
 private fun afterJsonMember(json: String, key: String): String? {
@@ -450,7 +487,8 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         // On API 33+, dialogs own predictive Back via WindowOnBackInvokedDispatcher; sending
         // synthetic KEYCODE_BACK first would invoke OnKeyListener and bypass PRIORITY_OVERLAY.
         if (Build.VERSION.SDK_INT >= 33 &&
-            (isDialogWindow || topType == null || topType < WindowManager.LayoutParams.FIRST_SUB_WINDOW ||
+            (isDialogWindow || topType == null ||
+                topType !in WindowManager.LayoutParams.FIRST_SUB_WINDOW..WindowManager.LayoutParams.LAST_SUB_WINDOW ||
                 topType == WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
         ) {
             return HostedBackResult(

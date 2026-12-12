@@ -1326,7 +1326,6 @@ fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&
     s
 }
 
-/// Whether JSON object `raw` repeats any top-level member name after decoding escapes.
 /// Inspect top-level JSON object keys with RFC 8259 decoding: returns
 /// `(duplicate_keys, saw_op_tap, saw_back)` in a single pass.
 fn inspect_top_object(raw: &str) -> (bool, bool, bool) {

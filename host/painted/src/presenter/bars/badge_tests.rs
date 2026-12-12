@@ -899,6 +899,14 @@ component App
                         text "9"
                     button press=share title="Mail, Unread"
                       text "Mail"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share
+                      text ""
+                      text "Updates"
+                      view background-color="#e11d48" border-radius=8 padding="0 4"
+                        text "3"
+                    button press=share id="self-lbl" aria-labelledby="self-lbl"
+                      text "Home"
                       view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
         )
         .replace(
@@ -939,6 +947,9 @@ component App
         empty_first_title,
         empty_first_node,
         mail_full_node,
+        empty_vis_title,
+        empty_vis_badge,
+        self_lbl_node,
         trans_tab,
         zero_tab,
         hidden_tab,
@@ -953,11 +964,26 @@ component App
             top.trailing[3].title.clone(),
             top.trailing[3].node,
             top.trailing[4].node,
+            top.trailing[5].title.clone(),
+            top.trailing[5]
+                .item_badge
+                .as_ref()
+                .and_then(|b| b.text.clone()),
+            top.trailing[6].node,
             bottom.tabs[0].node,
             bottom.tabs[1].node,
             bottom.tabs[2].node,
         )
     };
+    assert_eq!(
+        empty_vis_title, "Updates",
+        "empty first text keeps later visible title beside visible badge"
+    );
+    assert_eq!(
+        empty_vis_badge.as_deref(),
+        Some("3"),
+        "empty first text with later visible text keeps visible item badge"
+    );
     assert_eq!(
         multi_aria_title, "New Notifications",
         "multi-text badged button keeps visible text over aria-label"
@@ -994,6 +1020,12 @@ component App
     assert_eq!(
         only_ax.hint, "Mail",
         "title differing from aria-labelledby badge stays in hint"
+    );
+    let self_lbl_ax = find_ax(&extra_ax, self_lbl_node);
+    assert_eq!(self_lbl_ax.name, "Home Unread");
+    assert_eq!(
+        self_lbl_ax.value, "",
+        "self-referencing aria-labelledby does not duplicate badge into value"
     );
     assert_eq!(
         find_ax(&extra_ax, trans_tab).name,

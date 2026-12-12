@@ -690,8 +690,8 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| own_access_label(node))
     }
 
-    /// Whether `node`'s `aria-labelledby` explicitly references `target` or a
-    /// descendant of `target`.
+    /// Whether `node`'s `aria-labelledby` explicitly includes `target` (via
+    /// `target` itself, a descendant of `target`, or an ancestor containing it).
     pub(super) fn labelled_by_includes(&self, node: &NodeRef<'_>, target: ViewId) -> bool {
         let Some(refs) = node.props.str(PropId::AccessibilityLabelledBy) else {
             return false;
@@ -704,6 +704,13 @@ impl<D: DataSource> Presenter<D> {
                 let mut at = Some(n.id);
                 while let Some(id) = at {
                     if id == target {
+                        return true;
+                    }
+                    at = kernel.node(id).and_then(|cur| cur.parent);
+                }
+                let mut at = Some(target);
+                while let Some(id) = at {
+                    if id == n.id {
                         return true;
                     }
                     at = kernel.node(id).and_then(|cur| cur.parent);

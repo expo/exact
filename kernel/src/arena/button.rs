@@ -255,13 +255,16 @@ impl NodeArena {
             fits: true,
             ..PressFace::default()
         };
-        let (mut texts, mut images, mut badges) = (0, 0, Vec::new());
+        let (mut texts, mut images, mut any_text, mut badges) = (0, 0, false, Vec::new());
         for child in self.face_children(slot) {
             match self.node_type(child) {
                 NodeType::Text => {
                     texts += 1;
+                    let text = self.read_words(child);
+                    if !text.trim().is_empty() {
+                        any_text = true;
+                    }
                     if texts <= 2 {
-                        let text = self.read_words(child);
                         let text = (!text.is_empty()).then_some(text);
                         if texts == 1 {
                             face.spoken_title = text.as_ref().and_then(|drawn| {
@@ -309,7 +312,7 @@ impl NodeArena {
         face.fits &= texts <= 1 && images <= 1;
         // One badge box beside a face, or none: a box alone is a drawn face
         // (avatar/monogram), and two badge boxes make none.
-        let has_face = face.title.is_some() || face.symbol.is_some() || face.raster;
+        let has_face = any_text || face.symbol.is_some() || face.raster;
         if has_face && badges.len() == 1 {
             let only = badges.pop().expect("len checked");
             face.badge = only.text.clone();
