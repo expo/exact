@@ -1059,7 +1059,12 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
   };
   // a Back or Forward is mirrored to the history first, and one the browser animated cuts (router.js `traversal`)
   const deferred = Sh && ok && !Traversal?.();
-  if (!deferred) return tail();
+  if (!deferred) {
+    if (Sh && ok) Sh.beforeTraversal(undo.length > 0 || cmds.length > 0);
+    const result = tail();
+    if (Sh && ok) Sh.cut(true);
+    return result;
+  }
   Output?.hold(cmds);
   const committed = Sh.commit(
     tail,

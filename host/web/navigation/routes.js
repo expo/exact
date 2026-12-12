@@ -107,19 +107,23 @@ function beneathOf(nav) {
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
-export const visitOf = (el) => {
-  const v = el?.getAttribute?.("data-exact-visit");
+export const visitOf = (el, attr) => {
+  const v = typeof attr === "function" ? attr(el, "data-exact-visit") : el?.getAttribute?.("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
-const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, visit: visitOf(el) });
+export const selectorOf = (el, attr) => ({
+  key: typeof attr === "function" ? attr(el, "navigationKey") : el?.getAttribute?.("navigationKey") ?? null,
+  visit: visitOf(el, attr),
+});
 /** Find the stack and route in `stacks` that `sel` selects, or null when none matches.
  * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
  * falling back only to unvisited static routes with that key — never a route carrying a different visit.
  * A local selector (`visit === null`) prefers an unvisited route with that key, falling back to any route with it. */
-function selectIn(stacks, sel) {
+export function selectIn(stacks, sel, attr) {
   const { key, visit } = sel;
   if (key === null) return null;
+  const keyOf = (r) => (attr ? attr(r, "navigationKey") : r.getAttribute("navigationKey"));
   const locate = (pred) => {
     for (let at = 0; at < stacks.length; at++) {
       const index = stacks[at].findIndex(pred);
@@ -128,11 +132,11 @@ function selectIn(stacks, sel) {
     return null;
   };
   if (visit !== null) {
-    return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === visit)
-      ?? locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null);
+    return locate((r) => keyOf(r) === key && visitOf(r, attr) === visit)
+      ?? locate((r) => keyOf(r) === key && visitOf(r, attr) === null);
   }
-  return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null)
-    ?? locate((r) => r.getAttribute("navigationKey") === key);
+  return locate((r) => keyOf(r) === key && visitOf(r, attr) === null)
+    ?? locate((r) => keyOf(r) === key);
 }
 /** The visit `nav`'s selected route shows (`shown`) and the one beneath it (`id`, at `url`), each null where the route
  * is no visit of the router: read from each route's `data-exact-visit` (LLP 1038 D7), with a router-backed route over a
@@ -153,6 +157,11 @@ export function underlayOf(nav) {
   return { shown, id, url: id == null ? undefined : visits.get(String(id)) };
 }
 const routesIn = (node) => viewChildren(node).filter((r) => r.hasAttribute("navigationKey") && !leaving(r));
+/** Sibling routes sharing `route`'s stack container, unwrapping `data-exact-list-item` rows and skipping leaving routes. */
+export const siblingRoutesOf = (route) => {
+  const parent = route ? viewParent(route) : null;
+  return parent ? routesIn(parent) : [];
+};
 /** The navigation roots under `root`, in tree order. */
 export const navigationRoots = (root) => NAV_ROOTS && root ? treeWatch(root).carrying("navigationBack") : [];
 const setInert = (el, on) => {
@@ -210,7 +219,7 @@ export const sheetLeaves = (el) => SHEETS && slideAway(el);
 // Attribute and parent walks also work in the server renderer's DOM, which has no selector engine.
 const tabsOf = (nav) => {
   if (!TABS) {
-    return [null, []];
+    return [null, [], []];
   }
   // The root's own elements, in tree order: each whose nearest route or root above it is this root, with no leaving
   // element on the way. The walk enters no route, so a long route's rows cost a projection nothing. It reads through
@@ -247,17 +256,25 @@ const tabsOf = (nav) => {
     return nav ? find(nav) : undefined;
   };
   for (const list of owned.filter((el) => getAttr(el, "role") === "tablist")) {
-    const panels = viewChildren(list)
-      .filter((tab) => getAttr(tab, "role") === "tab" && getAttr(tab, "aria-controls") && owns.has(tab))
-      .map((tab) => firstWithId(getAttr(tab, "aria-controls")))
-      .filter((panel) => panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel));
+    const tabs = [], panels = [];
+    for (const tab of viewChildren(list)) {
+      if (getAttr(tab, "role") !== "tab" || !owns.has(tab)) continue;
+      const controls = getAttr(tab, "aria-controls");
+      if (!controls) continue;
+      const panel = firstWithId(controls);
+      if (panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel)) {
+        tabs.push(tab);
+        panels.push(panel);
+      }
+    }
     if (panels.length) {
-      return [list, panels];
+      return [list, panels, tabs];
     }
   }
-  return [null, []];
+  return [null, [], []];
 };
 export const panelsOf = (nav) => tabsOf(nav)[1];
+export const navTabsOf = (nav) => tabsOf(nav)[2];
 const stacksOf = (nav) => {
   const panels = panelsOf(nav);
   return panels.length ? panels.map(routesIn) : [nav ? routesIn(nav) : []];
@@ -1316,7 +1333,7 @@ export const navigation = {
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
-          shown.set(nav, showing.map(selectorOf));
+          shown.set(nav, showing.map((r) => selectorOf(r)));
           if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }
