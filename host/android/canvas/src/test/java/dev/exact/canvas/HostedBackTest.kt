@@ -233,16 +233,25 @@ class HostedBackTest {
                 "setEnableOnBackInvokedCallback",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
             )
-            // Even with activity.moduleOwners == null, a top ComponentDialog dismisses on agent Back.
+            // Under predictive back on API 35, a ComponentDialog with a PRIORITY_OVERLAY callback
+            // on WindowOnBackInvokedDispatcher must not have that callback bypassed by directly
+            // invoking OnBackPressedDispatcher; agent Back refuses explicitly without dismissing.
             val comp = androidx.activity.ComponentDialog(activity)
             comp.setContentView(android.view.View(activity))
             comp.setCancelable(true)
             comp.show()
             mainLooper.idle()
+            var overlayRan = false
+            comp.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+            ) { overlayRan = true }
             val compRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
             mainLooper.idle()
-            assertEquals(HostedBackResult(HostedBackKind.Handled), compRes)
-            assertFalse("ComponentDialog dismisses even when moduleOwners is null", comp.isShowing)
+            assertEquals(HostedBackKind.Failed, compRes.kind)
+            org.junit.Assert.assertTrue("ComponentDialog stays open instead of bypassing PRIORITY_OVERLAY", comp.isShowing)
+            assertFalse("PRIORITY_OVERLAY callback was not fabricated", overlayRan)
+            comp.dismiss()
+            mainLooper.idle()
 
             // Under predictive back on API 35, a framework AlertDialog ignores KEYCODE_BACK in
             // onKeyUp; agent Back must refuse explicitly instead of reporting Handled while open.

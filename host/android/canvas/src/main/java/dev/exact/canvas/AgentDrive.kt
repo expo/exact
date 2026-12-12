@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.LocalServerSocket
 import android.net.LocalSocket
-import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.graphics.Rect
@@ -13,7 +12,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
-import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.FutureTask
@@ -290,8 +288,10 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
     if (isSourceHoldOp(line)) return CarrierRoute.SourceHold to null
     val firstOp = afterJsonMember(line, "op")?.let { decodeJsonString(it, 0) }
     val request = runCatching { JSONObject(line) }.getOrNull()
+    val isTap = firstOp == "tap" || request?.optString("op") == "tap"
+    val hasBack = afterJsonMember(line, "back") != null || request?.has("back") == true
     val route = when {
-        firstOp == "tap" && (afterJsonMember(line, "back") != null || request?.has("back") == true) -> when {
+        isTap && hasBack -> when {
             !isStrictHostedBack(line) -> CarrierRoute.Agent
             hasFinger -> CarrierRoute.FingerTap
             else -> CarrierRoute.HostedBack
@@ -400,18 +400,16 @@ internal fun dispatchHostedBack(
  * Route agent Back to the topmost focusable window owned by [activity]:
  * - An Exact surface window shares [owners.onBackPressedDispatcher] (`Surfaces.kt`), so probing
  *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
- * - A Compose `Dialog` or AndroidX `ComponentDialog` handles Back on its own
- *   `OnBackPressedDispatcher` (including `ComponentDialog`'s `super.onBackPressed()` fallback).
- * - A Compose `Popup` or native `AlertDialog` receives `KEYCODE_BACK` directly. Compose's
- *   `PopupLayout` invokes `onDismissRequest` on `ACTION_UP` and returns true (closing on the
- *   next recomposition frame), whereas on API 33+ with predictive back enabled
- *   (`enableOnBackInvokedCallback`), framework `Dialog.onKeyUp` ignores `KEYCODE_BACK` and
- *   returns false while staying open, so unclosed windows that do not consume `ACTION_UP`
- *   report [HostedBackKind.Failed] rather than falsely claiming [HostedBackKind.Handled].
+ * - A hosted `Dialog` or `Popup` window receives `KEYCODE_BACK` directly. On API < 33 this runs
+ *   the window's `OnKeyListener`, `OnBackPressedDispatcher`, or cancelable dismiss path; on API 33+
+ *   Compose's `PopupLayout` handles `KEYCODE_BACK`, whereas dialogs with predictive back enabled
+ *   handle Back through Android's `WindowOnBackInvokedDispatcher` (which exposes no public dispatch
+ *   API and may hold `PRIORITY_OVERLAY` callbacks above `OnBackPressedDispatcher`), so unclosed
+ *   windows that do not consume `ACTION_UP` report [HostedBackKind.Failed] without mutating state.
  */
 private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
-    val token = activity.window.attributes.token
+    val token = activity.window.attributes.token ?: decor.applicationWindowToken
     // WindowInspector returns windows in addition order (approximate z-order without private API).
     val windows = WindowInspector.getGlobalWindowViews()
     val ownedTokens = if (token != null) {
@@ -441,27 +439,10 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         else belongsToActivity(view.context, activity)
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
-        val dialogOwner = top.findViewTreeOnBackPressedDispatcherOwner()
-        // On API 33+ with predictive back enabled, framework Dialog.onKeyUp skips onBackPressed(),
-        // so ComponentDialog and Compose Dialog must dispatch through OnBackPressedDispatcher
-        // directly. On API < 33, dispatchKeyEvent runs any Dialog OnKeyListener before invoking
-        // onBackPressed() -> OnBackPressedDispatcher.
-        if (dialogOwner != null && dialogOwner !== owners && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val hadCallbacks = dialogOwner.onBackPressedDispatcher.hasEnabledCallbacks()
-            // Dispatch unconditionally so `ComponentDialog`'s `super.onBackPressed()` fallback runs
-            // even when no explicit `OnBackPressedCallback` is registered.
-            dialogOwner.onBackPressedDispatcher.onBackPressed()
-            val closed = !top.isAttachedToWindow || !top.isShown
-            return if (hadCallbacks || closed) {
-                HostedBackResult(HostedBackKind.Handled)
-            } else {
-                HostedBackResult(
-                    HostedBackKind.Failed,
-                    "blocked by a modal window above the page",
-                )
-            }
-        }
         top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        if (!top.isAttachedToWindow || !top.isShown) {
+            return HostedBackResult(HostedBackKind.Handled)
+        }
         val up = top.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
         val closed = !top.isAttachedToWindow || !top.isShown
         return if (closed || up) {
@@ -469,7 +450,7 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
         } else {
             HostedBackResult(
                 HostedBackKind.Failed,
-                "blocked by a modal window above the page",
+                "modal window above the page uses predictive Back; cannot dispatch through public API",
             )
         }
     }

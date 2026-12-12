@@ -8,10 +8,10 @@
 # The verifier is called through JNI.
 -keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
 
-# Keep Back dispatcher frames inspected by ModuleOwners.directFromProbe() across Activity 1.9 and 1.12+.
--keep class androidx.activity.OnBackPressedDispatcher { *; }
--keep class androidx.activity.OnBackPressedDispatcher$** { *; }
--keep class androidx.activity.OnBackPressedCallback { *; }
--keep class androidx.activity.OnBackPressedCallback$** { *; }
+# Keep Back dispatcher class names inspected by ModuleOwners.directFromProbe() across Activity 1.9 and 1.12+.
+-keepnames class androidx.activity.OnBackPressedDispatcher
+-keepnames class androidx.activity.OnBackPressedDispatcher$**
+-keepnames class androidx.activity.OnBackPressedCallback
+-keepnames class androidx.activity.OnBackPressedCallback$**
 -dontwarn androidx.navigationevent.**
--keep class androidx.navigationevent.** { *; }
+-keepnames class androidx.navigationevent.**
