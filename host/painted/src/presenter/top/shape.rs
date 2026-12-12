@@ -319,7 +319,14 @@ pub(in crate::presenter) fn bar_badge_view(kernel: &Kernel, node: &NodeRef<'_>) 
     if let Some(badge) = face.item_badge {
         return Some(badge.view);
     }
-    let has_face = face.title.is_some() || face.symbol.is_some() || face.raster;
+    let has_face = face.title.is_some()
+        || face.symbol.is_some()
+        || face.raster
+        || node.child_nodes().any(|c| {
+            c.node_type == NodeType::Text
+                && c.shows_in_face()
+                && !text_of_excluding(&c, false, None).trim().is_empty()
+        });
     if !has_face || !in_bar_or_tab(kernel, node) {
         return None;
     }
@@ -352,19 +359,19 @@ pub(in crate::presenter) fn bar_badge_view(kernel: &Kernel, node: &NodeRef<'_>) 
 pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: bool) -> Row {
     let face = kernel.press_face(node.id).unwrap_or_default();
     let badge = bar_badge_view(kernel, node);
-    let multiple_texts = node
-        .child_nodes()
-        .filter(|child| child.node_type == NodeType::Text && child.shows_in_face())
-        .take(2)
-        .count()
-        > 1;
-    let has_nested = multiple_texts
-        || node.child_nodes().any(|child| {
-            child.shows_in_face()
-                && !matches!(child.node_type, NodeType::Text | NodeType::Image)
-                && badge != Some(child.id)
-        });
-    let title_node = (!has_nested && face.title.is_some())
+    let multiple_texts = badge.is_some()
+        && node
+            .child_nodes()
+            .filter(|child| child.node_type == NodeType::Text && child.shows_in_face())
+            .take(2)
+            .count()
+            > 1;
+    let has_nested = node.child_nodes().any(|child| {
+        child.shows_in_face()
+            && !matches!(child.node_type, NodeType::Text | NodeType::Image)
+            && badge != Some(child.id)
+    });
+    let title_node = (!has_nested && !multiple_texts && face.title.is_some())
         .then(|| {
             node.child_nodes()
                 .find(|child| child.node_type == NodeType::Text && child.shows_in_face())
@@ -374,11 +381,19 @@ pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: boo
         node.child_nodes()
             .find(|child| child.node_type == NodeType::Image && child.shows_in_face())
     });
-    let title = face
-        .title
-        .filter(|_| !has_nested)
-        .or(face.label)
-        .unwrap_or_else(|| text_of_excluding(node, false, badge));
+    let title = if multiple_texts {
+        let text = text_of_excluding(node, false, badge);
+        if text.is_empty() {
+            face.label.unwrap_or_default()
+        } else {
+            text
+        }
+    } else {
+        face.title
+            .filter(|_| !has_nested)
+            .or(face.label)
+            .unwrap_or_else(|| text_of_excluding(node, false, badge))
+    };
     Row {
         node: node.id,
         title,

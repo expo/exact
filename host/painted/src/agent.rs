@@ -167,17 +167,25 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     if op.as_deref() == Some("tap") && q.is_null() {
         return malformed("unreadable tap request");
     }
-    if (op.as_deref() == Some("tap") || q.get("op").and_then(|v| v.as_str()) == Some("tap"))
-        && q.get("back").is_some()
+    let (dup_keys, saw_op_tap, saw_back) = if q.is_object()
+        && (op.as_deref() == Some("tap")
+            || q.get("op").and_then(|v| v.as_str()) == Some("tap")
+            || q.get("back").is_some())
     {
+        inspect_top_object(line)
+    } else {
+        (false, false, false)
+    };
+    if (op.as_deref() == Some("tap") || saw_op_tap) && (q.get("back").is_some() || saw_back) {
         let Some(object) = q.as_object() else {
             return malformed("unreadable tap request");
         };
         if object.keys().any(|k| k != "op" && k != "back") {
             return malformed("tap back takes no other input fields");
         }
-        if object.get("back").and_then(|v| v.as_bool()) != Some(true)
-            || has_duplicate_top_keys(line)
+        if op.as_deref() != Some("tap")
+            || object.get("back").and_then(|v| v.as_bool()) != Some(true)
+            || dup_keys
         {
             return malformed("tap back must be true with no duplicate keys");
         }
@@ -1319,27 +1327,44 @@ fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&
 }
 
 /// Whether JSON object `raw` repeats any top-level member name after decoding escapes.
-fn has_duplicate_top_keys(raw: &str) -> bool {
-    struct UniqueKeys;
-    impl<'de> serde::de::Visitor<'de> for UniqueKeys {
-        type Value = bool;
+/// Inspect top-level JSON object keys with RFC 8259 decoding: returns
+/// `(duplicate_keys, saw_op_tap, saw_back)` in a single pass.
+fn inspect_top_object(raw: &str) -> (bool, bool, bool) {
+    struct TopKeys;
+    impl<'de> serde::de::Visitor<'de> for TopKeys {
+        type Value = (bool, bool, bool);
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("a JSON object")
         }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
             let mut seen = std::collections::HashSet::new();
             let mut dup = false;
+            let mut saw_op_tap = false;
+            let mut saw_back = false;
             while let Some(key) = map.next_key::<String>()? {
-                if !seen.insert(key) {
+                if !seen.insert(key.clone()) {
                     dup = true;
                 }
-                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                if key == "op" {
+                    let val = map.next_value::<serde_json::Value>()?;
+                    if val.as_str() == Some("tap") {
+                        saw_op_tap = true;
+                    }
+                } else {
+                    if key == "back" {
+                        saw_back = true;
+                    }
+                    let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                }
             }
-            Ok(dup)
+            Ok((dup, saw_op_tap, saw_back))
         }
     }
-    serde::Deserializer::deserialize_map(&mut serde_json::Deserializer::from_str(raw), UniqueKeys)
-        .unwrap_or(true)
+    serde::Deserializer::deserialize_map(&mut serde_json::Deserializer::from_str(raw), TopKeys)
+        .unwrap_or((true, false, false))
 }
 
 #[cfg(test)]
@@ -1419,6 +1444,9 @@ mod native_view_tests {
             r#"{"op":"tap","back":false,"back":true}"#,
             r#"{"op":"tap","back":true,"back":true}"#,
             r#"{"op":"tap","\u0062ack":true,"back":true}"#,
+            r#"{"\u006fp":"tap","back":true}"#,
+            r#"{"\u006fp":"tap","back":true,"op":"tree"}"#,
+            r#"{"op":"clock","to":100,"op":"tap","back":true}"#,
             r#"{"op":"tap","back":true,"op":"tree","ax":true}"#,
             r#"{"op":"tap","back":false,"ticket":1,"choice":"ok"}"#,
             r#"{"op":"tap","back":false,"ticket":1,"choice":"ok",}"#,

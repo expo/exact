@@ -716,10 +716,16 @@ impl<D: DataSource> Presenter<D> {
     /// else its `aria-description`, else its `title` where that is not its
     /// name (HTML-AAM's accessible description).
     pub(super) fn access_hint(&self, node: &NodeRef<'_>) -> String {
-        self.access_hint_for(node, &self.access_name(node))
+        let name = self.access_name(node);
+        self.access_hint_for(node, &name, &name)
     }
 
-    pub(super) fn access_hint_for(&self, node: &NodeRef<'_>, name: &str) -> String {
+    pub(super) fn access_hint_for(
+        &self,
+        node: &NodeRef<'_>,
+        base_name: &str,
+        final_name: &str,
+    ) -> String {
         let kernel = self.host.kernel();
         let described = node
             .props
@@ -740,7 +746,7 @@ impl<D: DataSource> Presenter<D> {
             .or_else(|| (node.props.str(PropId::AccessibilityHint)).map(str::to_string))
             .or_else(|| {
                 let title = node.props.str(PropId::Title).filter(|t| !t.is_empty())?;
-                (name != title).then(|| title.to_string())
+                (base_name != title && final_name != title).then(|| title.to_string())
             })
             .unwrap_or_default()
     }

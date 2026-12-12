@@ -598,7 +598,7 @@ impl<D: DataSource> Presenter<D> {
         role: i32,
         flags: i32,
         name: String,
-        hint_name: Option<&str>,
+        hint_names: Option<(&str, &str)>,
         (rect, frame): (Rect4, [f32; 4]),
     ) -> i32 {
         b.bar_node(
@@ -608,7 +608,7 @@ impl<D: DataSource> Presenter<D> {
             flags,
             name,
             [frame[0] + rect.0, frame[1] + rect.1, rect.2, rect.3],
-            self.access_bar_info_with_hint(view, hint_name),
+            self.access_bar_info_with_hint(view, hint_names),
         )
     }
 
@@ -616,7 +616,11 @@ impl<D: DataSource> Presenter<D> {
         self.access_bar_info_with_hint(view, None)
     }
 
-    fn access_bar_info_with_hint(&self, view: ViewId, hint_name: Option<&str>) -> BarNodeInfo {
+    fn access_bar_info_with_hint(
+        &self,
+        view: ViewId,
+        hint_names: Option<(&str, &str)>,
+    ) -> BarNodeInfo {
         let kernel = self.host.kernel();
         let node = kernel.node(view);
         let disabled = node.as_ref().is_some_and(|n| {
@@ -652,8 +656,8 @@ impl<D: DataSource> Presenter<D> {
                 .map(|n| self.access_actions(n))
                 .unwrap_or_default(),
             hint: node
-                .map(|n| match hint_name {
-                    Some(name) => self.access_hint_for(&n, name),
+                .map(|n| match hint_names {
+                    Some((base, final_name)) => self.access_hint_for(&n, base, final_name),
                     None => self.access_hint(&n),
                 })
                 .unwrap_or_default(),
@@ -694,6 +698,7 @@ impl<D: DataSource> Presenter<D> {
             }
             let (name, hint_name, state) =
                 this.access_bar_item_name(item.node, &item.title, item.item_badge.as_ref());
+            let final_name = name.clone();
             let id = this.access_bar_node_with_hint(
                 b,
                 item.node,
@@ -701,7 +706,7 @@ impl<D: DataSource> Presenter<D> {
                 role::BUTTON,
                 enabled(item.enabled),
                 name,
-                Some(&hint_name),
+                Some((&hint_name, &final_name)),
                 (t.rect, frame),
             );
             if let Some(status) = state {
@@ -812,6 +817,7 @@ impl<D: DataSource> Presenter<D> {
             }
             let (name, hint_name, state) =
                 self.access_bar_item_name(tab.node, &tab.label, tab.item_badge.as_ref());
+            let final_name = name.clone();
             let mut flags = if tab.enabled {
                 flag::CLICK
             } else {
@@ -827,7 +833,7 @@ impl<D: DataSource> Presenter<D> {
                 role::TAB,
                 flags,
                 name,
-                Some(&hint_name),
+                Some((&hint_name, &final_name)),
                 (t.rect, frame),
             );
             if let Some(status) = state {

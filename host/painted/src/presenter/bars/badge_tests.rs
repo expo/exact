@@ -887,7 +887,19 @@ component App
                       view id="badge-both" width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
                     button press=share aria-labelledby="badge-only" title="Mail"
                       image "symbol:bell"
-                      view id="badge-only" width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
+                      view id="badge-only" width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share aria-label="Alerts"
+                      text "New"
+                      text "Notifications"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread"
+                    button press=share
+                      text ""
+                      text "Messages"
+                      view background-color="transparent"
+                        text "9"
+                    button press=share title="Mail, Unread"
+                      text "Mail"
+                      view width=8 height=8 border-radius=4 background-color="#e11d48" aria-label="Unread""##,
         )
         .replace(
             r#"                    button press=open("/detail") testId="open" height=40"#,
@@ -920,19 +932,52 @@ component App
         );
     let (mut p_extra, _) = barred(&extra_source);
     p_extra.sync_bars();
-    let (both_node, only_node, trans_tab, zero_tab, hidden_tab) = {
+    let (
+        both_node,
+        only_node,
+        multi_aria_title,
+        empty_first_title,
+        empty_first_node,
+        mail_full_node,
+        trans_tab,
+        zero_tab,
+        hidden_tab,
+    ) = {
         let (top, bottom) = p_extra.bar_plans();
         let top = top.expect("extra top plan");
         let bottom = bottom.expect("extra bottom plan");
         (
             top.trailing[0].node,
             top.trailing[1].node,
+            top.trailing[2].title.clone(),
+            top.trailing[3].title.clone(),
+            top.trailing[3].node,
+            top.trailing[4].node,
             bottom.tabs[0].node,
             bottom.tabs[1].node,
             bottom.tabs[2].node,
         )
     };
+    assert_eq!(
+        multi_aria_title, "New Notifications",
+        "multi-text badged button keeps visible text over aria-label"
+    );
+    assert_eq!(
+        empty_first_title, "Messages",
+        "empty first text does not let transparent text badge leak into title"
+    );
     let (extra_ax, _, _) = p_extra.access_tree();
+    assert_eq!(
+        find_ax(&extra_ax, empty_first_node).name,
+        "Messages",
+        "empty first text does not let transparent text badge leak into accessible name"
+    );
+    let mail_full_ax = find_ax(&extra_ax, mail_full_node);
+    assert_eq!(mail_full_ax.name, "Mail, Unread");
+    assert_eq!(
+        mail_full_ax.hint, "",
+        "title matching final badged accessible name does not duplicate into hint"
+    );
     let both_ax = find_ax(&extra_ax, both_node);
     assert_eq!(both_ax.name, "Home Unread");
     assert_eq!(

@@ -1137,15 +1137,11 @@ impl Layout {
                         Self::badge(engine, badge, anchor, tab.node, inputs, &mut items);
                     } else if let Some(ib) = &tab.item_badge {
                         let anchor = text_rect(p, at);
-                        if ib.text.is_none() {
-                            let dot = 6.0;
-                            let right = (anchor.0 + anchor.2 + 2.0 + dot).min(x + cell);
-                            let dot_anchor =
-                                (anchor.0, anchor.1, (right - anchor.0).max(dot), anchor.3);
-                            Self::item_badge(engine, ib, dot_anchor, tab.node, inputs, &mut items);
-                        } else {
-                            Self::item_badge(engine, ib, anchor, tab.node, inputs, &mut items);
-                        }
+                        let dot = 6.0;
+                        let right = (anchor.0 + anchor.2 + 2.0 + dot).min(x + cell);
+                        let dot_anchor =
+                            (anchor.0, anchor.1, (right - anchor.0).max(dot), anchor.3);
+                        Self::item_badge(engine, ib, dot_anchor, tab.node, inputs, &mut items);
                     }
                 }
                 (None, None) => {}

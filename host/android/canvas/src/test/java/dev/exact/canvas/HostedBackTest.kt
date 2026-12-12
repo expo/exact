@@ -286,6 +286,33 @@ class HostedBackTest {
             comp.dismiss()
             mainLooper.idle()
 
+            // A ComponentDialog whose window type is set to TYPE_APPLICATION_PANEL still hosts
+            // android.R.id.content and predictive Back; agent Back must still refuse before keys.
+            val panelDialog = androidx.activity.ComponentDialog(activity)
+            panelDialog.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_PANEL)
+            panelDialog.setContentView(android.view.View(activity))
+            panelDialog.setCancelable(true)
+            panelDialog.show()
+            mainLooper.idle()
+            var panelKeyRan = false
+            panelDialog.setOnKeyListener { _, keyCode, _ ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    panelKeyRan = true
+                    panelDialog.dismiss()
+                    true
+                } else false
+            }
+            panelDialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+            ) {}
+            val panelRes = dispatchHostedBack({ it() }, { true }, carried = true, hasOwner = true)
+            mainLooper.idle()
+            assertEquals(HostedBackKind.Failed, panelRes.kind)
+            org.junit.Assert.assertTrue("TYPE_APPLICATION_PANEL ComponentDialog stays open", panelDialog.isShowing)
+            assertFalse("TYPE_APPLICATION_PANEL ComponentDialog must not receive synthetic KEYCODE_BACK", panelKeyRan)
+            panelDialog.dismiss()
+            mainLooper.idle()
+
             // Under predictive back on API 35, a framework AlertDialog ignores KEYCODE_BACK in
             // onKeyUp; agent Back must refuse explicitly instead of reporting Handled while open.
             val alert = android.app.AlertDialog.Builder(activity)

@@ -401,12 +401,13 @@ internal fun dispatchHostedBack(
  * Route agent Back to the topmost focusable window owned by [activity]:
  * - An Exact surface window shares [owners.onBackPressedDispatcher] (`Surfaces.kt`), so probing
  *   [owners] runs any hosted `BackHandler` registered above the surface and passes through otherwise.
- * - A hosted `Dialog` or `Popup` window receives `KEYCODE_BACK` directly. On API < 33 this runs
- *   the window's `OnKeyListener`, `OnBackPressedDispatcher`, or cancelable dismiss path; on API 33+
- *   Compose's `PopupLayout` handles `KEYCODE_BACK`, whereas dialogs with predictive back enabled
- *   handle Back through Android's `WindowOnBackInvokedDispatcher` (which exposes no public dispatch
- *   API and may hold `PRIORITY_OVERLAY` callbacks above `OnBackPressedDispatcher`), so unclosed
- *   windows that do not consume `ACTION_UP` report [HostedBackKind.Failed] without mutating state.
+ * - A hosted `Dialog` or `Popup` window above the page owns Back ahead of the page's handlers.
+ *   On API < 33, synthetic `KEYCODE_BACK` runs the window's `OnKeyListener`, `OnBackPressedDispatcher`,
+ *   or cancelable dismiss path. On API 33+, dialog windows (`android.R.id.content` or non-sub-window
+ *   type) handle Back through Android's `WindowOnBackInvokedDispatcher` (which exposes no public
+ *   dispatch API and may hold `PRIORITY_OVERLAY` callbacks), so agent Back refuses them before
+ *   sending synthetic keys; sub-windows such as Compose's `PopupLayout` (`TYPE_APPLICATION_PANEL`)
+ *   still receive `KEYCODE_BACK`.
  */
 private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleOwners?): HostedBackResult {
     val decor = activity.window.decorView
@@ -441,11 +442,15 @@ private fun dispatchTopHostedWindowBack(activity: ExactActivity, owners: ModuleO
     }
     if (top != null && top !== decor && !activity.ownsSurfaceWindow(top)) {
         val topType = (top.layoutParams as? WindowManager.LayoutParams)?.type
+        // A Dialog window wraps android.R.id.content as a descendant of its DecorView (even when
+        // setType changes its window type). Compose PopupLayout assigns android.R.id.content to its
+        // own root view, so requiring a descendant distinguishes dialogs from Popup sub-windows.
+        val content = top.findViewById<View>(android.R.id.content)
+        val isDialogWindow = content != null && content !== top
         // On API 33+, dialogs own predictive Back via WindowOnBackInvokedDispatcher; sending
         // synthetic KEYCODE_BACK first would invoke OnKeyListener and bypass PRIORITY_OVERLAY.
-        // Sub-windows such as Compose Popup (TYPE_APPLICATION_PANEL) still handle KEYCODE_BACK.
         if (Build.VERSION.SDK_INT >= 33 &&
-            (topType == null || topType < WindowManager.LayoutParams.FIRST_SUB_WINDOW ||
+            (isDialogWindow || topType == null || topType < WindowManager.LayoutParams.FIRST_SUB_WINDOW ||
                 topType == WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
         ) {
             return HostedBackResult(
