@@ -24,11 +24,11 @@ test('the agent clip supplies the same timed frame to the viewfinder, reader and
     let time = 500, frame, shown, tick;
     const logs = [], written = new Map();
     const entry = { kind: 'video', startedAt: 500,
-      state: () => ({ readyState: 'live', enabled: true, muted: false, settings: {} }),
+      holdPhoto: () => () => {},
       owner: { picture(id, value) { frame = value; } }, frame: () => frame };
     const impl = implementation({ agent: true, now: () => time, log: s => logs.push(s),
       changed() {}, clocked: fn => { tick = fn; }, tracks: { lookup: () => entry,
-        subscribe(id, consumer) { consumer.live?.(null); return () => {}; } },
+        subscribe(id, consumer) { consumer.live(null); return () => {}; } },
       files: { write: async (path, bytes) => written.set(path, bytes) } });
     const color = async bitmap => {
       const canvas = new OffscreenCanvas(1, 1), ctx = canvas.getContext('2d');
@@ -69,9 +69,9 @@ test.each(['cleared', 'conflicting'])('%s preferences cancel a pending clip', ch
   const result = await page.evaluate(async change => {
     const { implementation } = await import('/packages/camera/web/index.js');
     const logs = [], written = new Map();
-    const entry = { kind: 'video', state: () => ({ readyState: 'live', enabled: true, muted: false }) };
+    const entry = { kind: 'video', holdPhoto: () => () => {} };
     const impl = implementation({ agent: true, changed() {}, log: s => logs.push(s),
-      tracks: { lookup: () => entry, subscribe: () => () => {} }, files: { write: async (path, bytes) => written.set(path, bytes) } });
+      tracks: { lookup: () => entry }, files: { write: async (path, bytes) => written.set(path, bytes) } });
     const fetch = window.fetch;
     let release;
     const held = new Promise(resolve => { release = resolve; });
@@ -200,18 +200,21 @@ test('clip bitmaps and photos follow the MP4 display transform', () => inPage(as
   expect(result.actual).toEqual([result.expected, result.expected]);
 }), 30000);
 
-test('each photo holds the camera through capture and storage when the last viewfinder leaves', () => inPage(async page => {
+test('a pending photo holds its camera without starting another capture', () => inPage(async page => {
   const states = await page.evaluate(async () => {
     const { packageServices } = await import('/host/web-js/package-session.js');
     const { video } = await import('/packages/media-capture/web/video.js');
     const { implementation } = await import('/packages/camera/web/index.js');
     const states = [];
-    for (const hide of [true, false]) {
+    for (const action of ['hide', 'remove', 'background', 'move']) {
       const { tracks } = packageServices();
-      const ctx = { tracks, changed() {}, log() {} };
-      const stream = document.createElement('canvas').captureStream();
-      const source = stream.getVideoTracks()[0];
-      const media = video({ ...ctx, shown: () => true, nextId: () => 1, media: { getUserMedia: () => stream } });
+      const ctx = { tracks, changed() {} };
+      const sources = [];
+      const media = video({ ...ctx, shown: () => true, nextId: () => 1, media: { getUserMedia() {
+        const stream = document.createElement('canvas').captureStream();
+        sources.push(stream.getVideoTracks()[0]);
+        return stream;
+      } } });
       const { id } = await media.open({}, 'stream');
       const writing = Promise.withResolvers(), stored = Promise.withResolvers();
       const camera = implementation({ ...ctx, files: { write() { writing.resolve(); return stored.promise; } } });
@@ -220,28 +223,34 @@ test('each photo holds the camera through capture and storage when the last view
       camera.bound('finder', 'srcObject', 'app');
       camera.displayed('finder', true, 'app');
 
-      const shots = [];
-      window.ImageCapture = class {
-        takePhoto() { const shot = Promise.withResolvers(); shots.push(shot); return shot.promise; }
-      };
-      const first = camera.takePhoto({ track: id }), second = camera.takePhoto({ track: id });
-      if (hide) camera.displayed('finder', false, 'app');
+      const cancelled = Promise.withResolvers(), captured = Promise.withResolvers();
+      const shots = [cancelled.promise, captured.promise];
+      window.ImageCapture = class { takePhoto() { return shots.shift(); } };
+      const shoot = () => camera.takePhoto({ track: id });
+      const first = shoot(), second = shoot();
+      if (action === 'hide') camera.displayed('finder', false, 'app');
       else camera.gone('finder');
-      shots[0].reject(new DOMException('cancelled', 'AbortError'));
-      states.push((await first).error, source.readyState);
-      shots[1].resolve(new Blob(['picture']));
+      cancelled.reject(new DOMException('cancelled', 'AbortError'));
+      const error = (await first).error, capturing = sources[0].readyState;
+      captured.resolve(new Blob(['picture']));
       await writing.promise;
-      states.push(source.readyState);
-      if (hide) stored.resolve();
-      else stored.reject(new Error('write failed'));
+      const saving = sources[0].readyState;
+      if (action === 'background') { media.foreground(false); media.foreground(true); }
+      if (action === 'move') await media.applyConstraints({ track: id, facingMode: 'user' });
+      const extra = await shoot();
+      if (action === 'remove') stored.reject(new Error('write failed'));
+      else stored.resolve();
       const result = await second;
-      states.push(result.error ?? result.path, source.readyState);
+      states.push([action, error, capturing, saving, extra.error, result.error ?? result.path, sources.map(s => s.readyState)]);
       camera.destroy();
     }
     return states;
   });
+  const saved = 'app:/tmp/camera/1.jpg';
   expect(states).toEqual([
-    'AbortError', 'live', 'live', 'app:/tmp/camera/1.jpg', 'ended',
-    'AbortError', 'live', 'live', 'UnknownError', 'ended',
+    ['hide', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended']],
+    ['remove', 'AbortError', 'live', 'live', 'InvalidStateError', 'UnknownError', ['ended']],
+    ['background', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended']],
+    ['move', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended', 'ended']],
   ]);
 }), 30000);

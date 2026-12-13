@@ -4,10 +4,10 @@
 // viewfinder and `takePhoto`) reaches it by id. index.js routes its names
 // here for a video track and for `video=`.
 //
-// - A track holds a lease while it has a consumer (D3). A consumer that shows
-//   the capture takes it whenever its origin is the person's or the app's own
+// - A photo can hold the current camera through storage but cannot open it
+//   (D3). A consumer takes a lease whenever its origin is the person's or the app's own
 //   code and the page is shown; a tool's or a wake's consumer never does
-//   (LLP 1133.008 §14, "a visible consumer"). The last consumer gone, the
+//   (LLP 1133.008 §14, "a visible consumer"). After the last consumer and photo, the
 //   browser's track is stopped (`enabled = false` lets a browser keep the
 //   camera and its indicator on) and the track reads `muted`, `idle`; the next
 //   lease opens the camera again under the same id, by its `deviceId`.
@@ -135,8 +135,12 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
   /** Give the lease back: the camera stops and the track is idle. */
   function deactivate(t) {
     t.active = false; t.lease = (t.lease ?? 0) + 1;
-    if (!agent) stopSource(t);
+    t.photos.clear();
+    stopSource(t);
     mute(t, 'idle');
+  }
+  function leave(t, members, member) {
+    if (members.delete(member) && t.active && !t.consumers.size && !t.photos.size) deactivate(t);
   }
   function end(t, why) {
     if (t.readyState === 'ended') return;
@@ -145,6 +149,7 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
     say(`${t.id}: ended (${why})`);
     each(t, c => c.ended?.());
     t.consumers.clear();
+    t.photos.clear();
     t.observers.clear();
     announce();
   }
@@ -168,10 +173,7 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
         say(`${t.id}: a consumer takes no lease (${origin} origin${shown() ? '' : ', in the background'})`);
         consumer.muted?.(t.muteReason ?? 'idle');
       }
-      return () => {
-        if (!t.consumers.delete(consumer)) return;
-        if (!t.consumers.size && t.active) deactivate(t);
-      };
+      return () => leave(t, t.consumers, consumer);
     },
     /** `observer` hears track `id` as a consumer does, and never leases (LLP 1133.027 D17 item 1). */
     observe(id, observer) {
@@ -221,7 +223,7 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       opened = true;
       const t = {
         id: `track-${nextId()}`, stream, kind: 'video', label: '', enabled: true, muted: true, muteReason: 'idle', readyState: 'live',
-        settings: {}, capabilities: null, constraints, consumers: new Set(), observers: new Set(), active: false, source: null, grace: null, picture: null, pictureObservers: new Set(),
+        settings: {}, capabilities: null, constraints, consumers: new Set(), observers: new Set(), photos: new Set(), active: false, source: null, grace: null, picture: null, pictureObservers: new Set(),
         overlayMuted: overlay?.muted ? overlay.muteReason ?? 'interrupted' : null,
       };
       if (agent) Object.assign(t, agentCamera(constraints.facingMode === 'user' ? 'user' : 'environment'));
@@ -231,6 +233,12 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       }
       own.set(t.id, t);
       tracks.add({ id: t.id, kind: 'video', startedAt: now(), owner, extension: 'media-capture', state: () => shape(t), source: () => t.source, frame: () => t.picture,
+        holdPhoto() {
+          if (!t.active || !t.consumers.size || !t.enabled || t.muted) return null;
+          const done = () => leave(t, t.photos, done);
+          t.photos.add(done);
+          return done;
+        },
         observePicture(changed) { t.pictureObservers.add(changed); return () => t.pictureObservers.delete(changed); } });
       say(`${stream}: opened with ${t.id} (${t.label})`);
       announce();
@@ -246,6 +254,9 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       if (moves) {
         // Another camera under the same id (D1): a capture start, which the page must be shown for (D6).
         if (!shown()) return { error: 'NotAllowedError' };
+        // A pending photo belongs to the old camera.
+        t.photos.clear();
+        if (t.active && !t.consumers.size) deactivate(t);
         const next = { ...t.constraints, ...c };
         if (c.deviceId != null) delete next.facingMode;
         if (c.facingMode != null) delete next.deviceId;
@@ -347,9 +358,9 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
     /** The page was hidden or shown: a hidden page's camera mutes, `background`, and is let go (D6). */
     foreground(visible) {
       for (const t of own.values()) {
-        if (t.readyState !== 'live' || !t.consumers.size) continue;
+        if (t.readyState !== 'live') continue;
         if (!visible && t.active) { deactivate(t); mute(t, 'background'); }
-        else if (visible && !t.active && t.muteReason === 'background') activate(t);
+        else if (visible && t.consumers.size && !t.active && t.muteReason === 'background') activate(t);
       }
     },
   };

@@ -2,7 +2,8 @@
 
 **Status:** Closed
 
-Each photo holds a subscription until capture and storage settle.
+Each accepted photo holds the current lease through storage. Only a live
+consumer can reopen the camera or allow another shot.
 
 **Systems:** packages/camera/web, packages/media-capture/web
 **Author:** Codex

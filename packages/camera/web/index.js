@@ -334,10 +334,8 @@ export function implementation({ changed, agent, log, tracks, files, now = () =>
       const entry = tracks.lookup(args?.track);
       if (!entry) return { error: 'NotFoundError' };
       if (entry.kind !== 'video') return { error: 'NotSupportedError' };
-      const s = entry.state?.() ?? {};
-      // A track that is not shown takes no photo (D1): ended, disabled, or muted (`idle` among them).
-      if (s.readyState !== 'live' || !s.enabled || s.muted) return { error: 'InvalidStateError' };
-      const leave = tracks.subscribe(args.track, {});
+      const leave = entry.holdPhoto();
+      if (!leave) return { error: 'InvalidStateError' };
       try {
         const blob = await capture(args.track, args);
         return await kept(blob, args, args.track);
