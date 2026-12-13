@@ -135,7 +135,7 @@ const Slots = new Map();
 /** The root-slot report; unbuilt tab panels remain carried rather than dropped. */
 export function replacement() {
   if (!Replacement) return null;
-  Replacement.dropped = (dev()?.slots ?? []).filter(([name]) => !name.includes('@')).flatMap(([name, type]) => {
+  Replacement.dropped = (dev()?.slots ?? []).filter(([name]) => typeof name === 'string' && !name.includes('@')).flatMap(([name, type]) => {
     const found = Slots.get(name), why = !found ? 'no place' : !found.router && !shape(type, found.type) ? 'type changed' : null;
     return why ? [{ what: 'state', name, why }] : [];
   });
@@ -172,7 +172,7 @@ export function devLate(name, init, type, declared) {
 }
 /** A tab panel's state, `slot@panel`, made when the panel is built (emit's `owned`; LLP 1075.003 §9.14): the capture
  * (dev.mjs) takes each live one, and what the last reload carried for a panel not built since. */
-const Panels = globalThis.__exactDevPanels = { live: new Set(), used: new Set(), left: () => (dev()?.slots ?? []).filter(s => s[0].includes('@') && !Panels.used.has(s[0])) };
+const Panels = globalThis.__exactDevPanels = { live: new Set(), used: new Set(), left: () => (dev()?.slots ?? []).filter(s => typeof s[0] === 'string' && s[0].includes('@') && !Panels.used.has(s[0])) };
 
 /** A settled resource carried only for the same source, arguments and type. */
 export function devResource(name, source, args, initial, initialArgs, type, placeholder, declared, elseRow = false) {
