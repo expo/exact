@@ -43,6 +43,7 @@ import { assetNames, packageStaticTrees } from '../web/serve.mjs';
 import { servedAssetNames } from './dev-gallery.mjs';
 import { writeStream } from '../../scripts/paths.mjs';
 import { prepareWebOutput, requireWebInputs, requireWebOutput, resolveOutputParent, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
+import { idleModule, idlePreloadChunks } from './content-names.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 let importNonce = 0;
 export class BuildExit extends Error { constructor(code = 0) { super(); this.code = code; } }
@@ -615,6 +616,7 @@ if (documents && Object.hasOwn(sources, 'exactViewport') && !once.includes('envi
 const seamLazy = production && ts && !existsSync(resolve(gen, 'sends.flag')) && !rust && !pageModules && !auth
   && !['tools', 'overlay', 'draw'].some(name => exportedNames.includes(name)) && !args.includes('--inline') && opt('--render') !== 'none'
   && JSON.parse(readFileSync(resolve(gen, 'pages.json'), 'utf8')).length > 0;
+const idlePaths = ts && !args.includes('--inline') ? manifest.host?.web?.idlePreload ?? [] : [];
 vgen.write('main.js', [
   ...(documents ? ["import './page-checkpoint.js';"] : []), ...(ts && !seamLazy ? ["import './held-hooks.js';"] : []),
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
@@ -660,6 +662,8 @@ vgen.write('main.js', [
   ...(launchWeb.length ? ["import { install as launchMarks } from './marks.js';", `const marks = launchMarks(${JSON.stringify(launchWeb.map(m => ({ name: m.name, url: `./${contentFiles[`launch/${m.name}/service.js`]}`, config: { ...(manifest.moduleConfig?.[m.name] ?? {}), 'app.CFBundleIdentifier': manifest.app?.id, 'app.CFBundleName': manifest.app?.name, 'app.CFBundleShortVersionString': manifest.version, 'fact.development': !production } })))});`] : []),
   ...(languages ? [`import {languageTables} from './app.js'; import {prepareLanguages, renderedAnswers} from './language-assets.js'; const inLanguage = prepareLanguages(languageTables, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'});`] : []),
   "const finish = state => {",
+  // Two frames after the first render, then at idle (host.web.idlePreload, prepareIdleChunks below).
+  ...(idlePaths.length ? ["  if (typeof document === 'object' && typeof requestAnimationFrame === 'function' && !clock.agent) requestAnimationFrame(() => requestAnimationFrame(() => (globalThis.requestIdleCallback ?? setTimeout)(() => { for (const name of __EXACT_IDLE_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href })); }, { timeout: 2000 })));"] : []),
   ...(launchWeb.length ? ["  marks.mounted();"] : []), ...(pageModules && !ts ? ["  if (typeof requestAnimationFrame === 'function') painted().then(() => import('./native.js')).then(m => m.pageModule({ changed() {}, agent: clock.agent, now: () => clock.now })).catch(e => journal.push(`t=${clock.now} native: ${e.message}`)); // with no app.ts to connect the page module (ts-data.js)"] : []),
   ...(devReload ? ["  finishDev(); globalThis.__exactDevFirstCommit?.();"] : []),
   `  Object.assign(exact, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
@@ -1179,6 +1183,13 @@ function cutSheet(chunks) {
   }
   return contentFiles['style.css'] = contentName('style.css', sheet);
 }
+// app.json host.web.idlePreload: the chunks of the app modules it names, written where main.js preloads them at idle.
+const prepareIdleChunks = { name: 'exact-idle-preload-chunks', renderChunk(code, chunk, _options, meta) {
+  if (!chunk.isEntry || !idlePaths.length) return null;
+  const edits = new RolldownMagicString(code), at = code.indexOf('__EXACT_IDLE_CHUNKS__');
+  edits.overwrite(at, at + '__EXACT_IDLE_CHUNKS__'.length, JSON.stringify(idlePreloadChunks(chunk.fileName, meta.chunks, idleModule(tsStage, idlePaths))));
+  return sizes ? { code: edits.toString(), map: edits.generateMap({ source: chunk.fileName, hires: 'boundary', includeContent: false }).toString() } : edits.toString();
+} };
 if (how !== 'none' || markdownReaders) {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main-server.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false,
     transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'globalThis.__exactRender': 'true', 'import.meta.exactPageAdmits': 'globalThis.fetch.admitsPageOrigin', 'import.meta.url': JSON.stringify(pathToFileURL(resolve(out, 'app.js')).href) } },
@@ -1220,7 +1231,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 } };
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
-    plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
+    plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, prepareIdleChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
   let sizeReport = null;
   const built = await b.write({ dir: out, format: 'esm', minify: true,
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {

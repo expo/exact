@@ -3,7 +3,7 @@
 // `files` maps each such file from the name it had (a chunk, which had none, from its own) to the name it is written as.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import '../../scripts/installed.mjs';
 import { parseSync, Visitor } from 'rolldown/utils';
@@ -570,4 +570,21 @@ export function emitBakedMarkdown({ out, app, prepared, bytes, inline, contentFi
     writeFileSync(routesPath, JSON.stringify(routesDoc, null, 2) + '\n');
   }
   console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in ${hashed}`);
+}
+
+/** Whether module `id` is one of `paths`, each a path from `stage` (the staged app.ts's directory) without an
+ * extension, or a module under one. */
+export const idleModule = (stage, paths) => id => {
+  const rel = typeof id === 'string' ? relative(stage, id).replaceAll(sep, '/').replace(/\.[cm]?[jt]sx?$/, '') : '..';
+  return !rel.startsWith('..') && paths.some(p => { const path = p.replace(/^\.\//, '').replace(/\.[cm]?[jt]sx?$/, ''); return rel === path || rel.startsWith(path + '/'); });
+};
+
+/** The chunks holding a module `match(moduleId)` accepts, and the chunks they import, less those the entry loads
+ * anyway: what main.js preloads at idle after the first paint (app.json `host.web.idlePreload`). */
+export function idlePreloadChunks(entry, chunks, match) {
+  if (!Object.hasOwn(chunks, entry)) throw new Error(`idlePreloadChunks: missing entry chunk ${entry}`);
+  const imports = name => Object.hasOwn(chunks, name) ? chunks[name]?.imports : null;
+  const eager = new Set(reachableChunks([entry], imports));
+  const seeds = Object.entries(chunks).filter(([name, chunk]) => !eager.has(name) && (chunk.moduleIds ?? []).some(match)).map(([name]) => name);
+  return reachableChunks(seeds, imports).filter(name => !eager.has(name)).sort();
 }

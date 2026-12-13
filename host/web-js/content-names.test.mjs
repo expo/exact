@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompiler } from './module.mjs';
-import { contentNames, deferredChunks, languageHead, reachableChunks, safeInlineScript } from './content-names.mjs';
+import { contentNames, deferredChunks, idlePreloadChunks, languageHead, reachableChunks, safeInlineScript } from './content-names.mjs';
 import { createVirtualGen } from './build-cache.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { chromium } from '../../scripts/agent-launch.mjs';
@@ -427,3 +427,17 @@ test('runtime chunk split preserves runtime hash across a one-word copy edit and
     expect(inline.runtime).toBeUndefined();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 120_000);
+
+test('idlePreloadChunks collects matching authored dynamic chunks and their static imports, never eager ones', () => {
+  const chunks = {
+    'app-1.js': { isEntry: true, facadeModuleId: '/gen/main.js', imports: ['rt-1.js'], moduleIds: ['/gen/main.js', '/gen/typescript/app.ts'] },
+    'rt-1.js': { isEntry: false, facadeModuleId: null, imports: [], moduleIds: ['/gen/rt.js'] },
+    'auth-1.js': { isEntry: false, facadeModuleId: '/gen/typescript/data/auth-actions.ts', imports: ['shared-1.js', 'rt-1.js'], moduleIds: ['/gen/typescript/data/auth-actions.ts'] },
+    'shared-1.js': { isEntry: false, facadeModuleId: null, imports: [], moduleIds: ['/gen/typescript/data/shared.ts'] },
+    'locale-1.js': { isEntry: false, facadeModuleId: '/gen/typescript/generated/strings/ja.ts', imports: [], moduleIds: ['/gen/typescript/generated/strings/ja.ts'] },
+  };
+  const match = id => typeof id === 'string' && id.startsWith('/gen/typescript/data/');
+  expect(idlePreloadChunks('app-1.js', chunks, match)).toEqual(['auth-1.js', 'shared-1.js']);
+  expect(idlePreloadChunks('app-1.js', chunks, () => false)).toEqual([]);
+  expect(() => idlePreloadChunks('missing.js', chunks, match)).toThrow('missing entry chunk');
+});

@@ -1248,6 +1248,11 @@
               "additionalProperties": false,
               "properties": {"color_scheme_dark": {"$ref": "#/$defs/darkLaunchImage"}, "src": {"type": "string", "pattern": "\\.png$", "description": "The PNG, relative to the app's directory."}, "width": {"type": "number", "minimum": 1, "description": "Its width on the launch splash, in CSS px; its height follows its aspect."}}
             },
+            "idlePreload": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "App TypeScript modules, by path from app.ts's directory without an extension (a directory takes every module in it), whose chunks an authored import() splits off and the launch script fetches at low priority once the first page has painted and the browser is idle, so the import usually finds the code already there."
+            },
             "head": {
               "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
               "type": "array",
