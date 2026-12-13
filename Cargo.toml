@@ -201,6 +201,10 @@ incremental = true
 strip = false
 [profile.host-dev.build-override]
 strip = false
+# The Apple bake runs the Contract compiler in exact-js-bake-tool's build
+# script, whose dependencies take this override, and Cargo's default for a
+# build override is opt-level 0: one app's bake took 270 s at 0 and 15 s at 3.
+opt-level = 3
 
 # Fast independent business-logic links in the resident development loop.
 [profile.logic-dev]
