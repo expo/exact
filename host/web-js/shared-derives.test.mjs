@@ -185,7 +185,7 @@ for (const stateful of [false, true]) {
     if (stateful) source = source.replace('  derive label', '  state suffix = "!"\n  derive label').replace('value + "!"', 'value + suffix');
     await pageFor(source, async (page, js) => {
       // The wrapper belongs to the owning arm, before its deeper when arm.
-      expect(js).toMatch(/(?:p|\(p\))=>\{(?:const \$a\d+=\{\};)?const d_L\d+_\d+=childMemo\(\(\)=>/);
+      expect(js).toMatch(/(?:p|\(p\))=>\{(?:const \$a\d+=\{\};)?const d_L\d+=\[childMemo\(\(\)=>/);
       expect(await page.locator('#exact-root').textContent()).toContain('first!');
       expect(await page.locator('#exact-root').textContent()).toContain('a!');
       await page.getByTestId('change').click();

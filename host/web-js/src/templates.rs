@@ -38,6 +38,24 @@ impl Binder {
         }
     }
 
+    /// If this binder reads an element of a frame array (`prefix<depth>[index]`), return
+    /// the frame binder (`prefix<depth>`) and its constant element index.
+    fn frame_index(&self) -> Option<(Self, i64)> {
+        let index = self
+            .suffix
+            .strip_prefix('[')?
+            .strip_suffix(']')?
+            .parse::<i64>()
+            .ok()?;
+        Some((
+            Self {
+                prefix: self.prefix.clone(),
+                suffix: "".into(),
+            },
+            index,
+        ))
+    }
+
     fn render_ref(&self, depth: DepthBase, offset: usize, base_depth: usize) -> String {
         match depth {
             DepthBase::Absolute(base) => {
@@ -64,6 +82,11 @@ enum Value {
     Param(usize),
     /// A name bound within the function being rendered.
     Local(Rc<str>),
+    /// An indexed read of a frame array bound within the function being rendered (`frame[index]`).
+    FrameElement {
+        frame: Rc<str>,
+        index: Rc<str>,
+    },
     /// A depth-indexed binder declared within the function being rendered.
     LocalBinder(usize, Binder),
     /// A getter or state object captured from an enclosing arm.
@@ -336,6 +359,7 @@ impl Templates {
             names: &[],
             enclosing: false,
             relative: &[],
+            frames: &[],
         };
         let mut parts = self.parts(source);
         // A static read compares names. A binder declared outside these
@@ -539,6 +563,272 @@ impl Templates {
         relative
     }
 
+    /// Body `id`'s captured columns that every call passes as an indexed read of the same
+    /// frame binder (e.g. `d_L0[k]`, `d_L0[m]`), grouped so each call passes the frame once
+    /// instead of one getter per column (expo/exact#3935).
+    /// - When a column reads the same index `k` at every call, the body reads `frame[k]`.
+    /// - When a column reads `base_index + d` at every call relative to an earlier column in the
+    ///   same frame group, the body reads `frame[base+d]` (or `frame[base]` for the base itself).
+    /// - Groups that would not reduce the argument count are left ungrouped so single-getter calls
+    ///   keep zero extra array allocation.
+    fn frames_for(
+        &self,
+        id: usize,
+        calls: &[Vec<Value>],
+        relative: &HashMap<usize, (usize, i64)>,
+    ) -> FramePlan {
+        if calls.is_empty() {
+            return FramePlan::default();
+        }
+        #[derive(Hash, Eq, PartialEq)]
+        enum FrameKey {
+            BinderRef(usize, Binder),
+            Local(Rc<str>),
+        }
+        // Extract (col, frame_sig_per_call, indices_per_call) for every captured column whose
+        // emitted calls all pass an indexed read of a frame array.
+        let mut by_sig: HashMap<Vec<FrameKey>, Vec<(usize, Vec<i64>)>> = HashMap::new();
+        let relative_bases: std::collections::HashSet<usize> =
+            relative.values().map(|&(b, _)| b).collect();
+        for c in self.bodies[id]
+            .captures()
+            .filter(|c| !relative.contains_key(c) && !relative_bases.contains(c))
+        {
+            let mut sig = Vec::with_capacity(calls.len());
+            let mut indices = Vec::with_capacity(calls.len());
+            let mut ok = true;
+            for args in calls {
+                match args.get(c) {
+                    Some(Value::BinderRef(d, b)) => {
+                        if let Some((frame_b, idx)) = b.frame_index() {
+                            sig.push(FrameKey::BinderRef(*d, frame_b));
+                            indices.push(idx);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    Some(Value::FrameElement { frame, index }) => {
+                        if let Ok(idx) = index.parse::<i64>() {
+                            sig.push(FrameKey::Local(frame.clone()));
+                            indices.push(idx);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                by_sig.entry(sig).or_default().push((c, indices));
+            }
+        }
+        let mut plan = FramePlan::default();
+        let mut groups: Vec<Vec<(usize, Vec<i64>)>> = by_sig.into_values().collect();
+        groups.sort_by_key(|g| g[0].0);
+        for group in groups {
+            if group.len() < 2 {
+                continue;
+            }
+            let rep = group[0].0;
+            let mut bases: Vec<(usize, &Vec<i64>)> = Vec::new();
+            let mut entries: Vec<(usize, FrameCol)> = Vec::with_capacity(group.len());
+            for (c, indices) in &group {
+                if indices.iter().all(|&x| x == indices[0]) {
+                    entries.push((
+                        *c,
+                        FrameCol::Const {
+                            rep,
+                            index: indices[0],
+                        },
+                    ));
+                } else if let Some((base_col, d)) = bases.iter().find_map(|(b, b_vals)| {
+                    let d = indices[0] - b_vals[0];
+                    indices
+                        .iter()
+                        .zip(*b_vals)
+                        .all(|(v, bv)| v - bv == d)
+                        .then_some((*b, d))
+                }) {
+                    entries.push((
+                        *c,
+                        FrameCol::Relative {
+                            rep,
+                            base: base_col,
+                            delta: d,
+                        },
+                    ));
+                } else {
+                    bases.push((*c, indices));
+                    entries.push((*c, FrameCol::Base { rep }));
+                }
+            }
+            if 1 + bases.len() >= group.len() {
+                continue;
+            }
+            plan.reps.insert(rep);
+            for (c, entry) in entries {
+                plan.cols.insert(c, entry);
+            }
+        }
+        plan
+    }
+
+    fn resolve_local_binder(&self, depth: DepthBase, rel: usize, b: &Binder) -> Value {
+        if let Some((fb, idx)) = b.frame_index() {
+            Value::FrameElement {
+                frame: fb.render_ref(depth, rel, self.declaration_depth).into(),
+                index: idx.to_string().into(),
+            }
+        } else {
+            Value::Local(b.render_ref(depth, rel, self.declaration_depth).into())
+        }
+    }
+
+    fn record_calls(
+        &self,
+        body: &[Part],
+        names: &[Option<String>],
+        args: &[Value],
+        depth: DepthBase,
+        out: &mut [Vec<Vec<Value>>],
+    ) {
+        for part in body {
+            if let Part::Call(call) = part {
+                let resolved: Vec<Value> = call
+                    .args
+                    .iter()
+                    .map(|v| match v.resolve(args) {
+                        Value::LocalBinder(rel, b) => self.resolve_local_binder(depth, *rel, b),
+                        other => other.clone(),
+                    })
+                    .collect();
+                if names[call.id].is_some() {
+                    out[call.id].push(resolved);
+                } else {
+                    let call_depth = depth.plus(call.depth_shift);
+                    self.record_calls(
+                        &self.bodies[call.id].body,
+                        names,
+                        &resolved,
+                        call_depth,
+                        out,
+                    );
+                }
+            }
+        }
+    }
+
+    fn body_values(
+        &self,
+        id: usize,
+        relative: &HashMap<usize, (usize, i64)>,
+        frame: &FramePlan,
+    ) -> (usize, Vec<Value>) {
+        let t = &self.bodies[id];
+        let slot_count = t
+            .captures()
+            .filter(|c| !relative.contains_key(c))
+            .map(|c| match frame.cols.get(&c) {
+                None => 1usize,
+                Some(FrameCol::Const { .. } | FrameCol::Relative { .. }) => {
+                    usize::from(frame.reps.contains(&c))
+                }
+                Some(FrameCol::Base { .. }) => 1 + usize::from(frame.reps.contains(&c)),
+            })
+            .sum::<usize>();
+        let single = slot_count == 1;
+        let env = format!("$c{}", self.declaration_depth);
+        let mut next_slot = 0usize;
+        let mut alloc = || {
+            let index = next_slot;
+            next_slot += 1;
+            let op = if single {
+                env.clone()
+            } else {
+                format!("{env}[{index}]")
+            };
+            (index, op)
+        };
+        let env_rc: Rc<str> = env.clone().into();
+        let mut operands: HashMap<usize, String> = HashMap::new();
+        let mut operand_indices: HashMap<usize, usize> = HashMap::new();
+        let mut frame_operands: HashMap<usize, String> = HashMap::new();
+        let mut base_operands: HashMap<usize, String> = HashMap::new();
+        for c in t.captures().filter(|c| !relative.contains_key(c)) {
+            match frame.cols.get(&c) {
+                None => {
+                    let (slot, op) = alloc();
+                    operands.insert(c, op);
+                    if !single {
+                        operand_indices.insert(c, slot);
+                    }
+                }
+                Some(FrameCol::Const { .. } | FrameCol::Relative { .. }) => {
+                    if frame.reps.contains(&c) {
+                        frame_operands.insert(c, alloc().1);
+                    }
+                }
+                Some(FrameCol::Base { .. }) => {
+                    if frame.reps.contains(&c) {
+                        frame_operands.insert(c, alloc().1);
+                    }
+                    base_operands.insert(c, alloc().1);
+                }
+            }
+        }
+        let values = t
+            .columns
+            .iter()
+            .map(|column| {
+                if let Some(value) = &column.fixed {
+                    return value.clone();
+                }
+                if let Some((base, d)) = relative.get(&column.first) {
+                    debug_assert_ne!(*d, 0);
+                    let sign = if *d < 0 { '-' } else { '+' };
+                    return Value::Local(
+                        format!("({}{sign}{})", operands[base], d.unsigned_abs()).into(),
+                    );
+                }
+                match frame.cols.get(&column.first) {
+                    None => match operand_indices.get(&column.first) {
+                        Some(&slot) => Value::FrameElement {
+                            frame: env_rc.clone(),
+                            index: slot.to_string().into(),
+                        },
+                        None => Value::Local(operands[&column.first].clone().into()),
+                    },
+                    Some(FrameCol::Const { rep, index }) => Value::FrameElement {
+                        frame: frame_operands[rep].clone().into(),
+                        index: index.to_string().into(),
+                    },
+                    Some(FrameCol::Base { rep }) => Value::FrameElement {
+                        frame: frame_operands[rep].clone().into(),
+                        index: base_operands[&column.first].clone().into(),
+                    },
+                    Some(FrameCol::Relative { rep, base, delta }) => {
+                        let idx = if *delta == 0 {
+                            base_operands[base].clone()
+                        } else {
+                            let sign = if *delta < 0 { '-' } else { '+' };
+                            format!("{}{sign}{}", base_operands[base], delta.unsigned_abs())
+                        };
+                        Value::FrameElement {
+                            frame: frame_operands[rep].clone().into(),
+                            index: idx.into(),
+                        }
+                    }
+                }
+            })
+            .collect();
+        (slot_count, values)
+    }
+
     pub fn render(self, view: String, enclosing: bool, prefix: &str) -> (String, String) {
         if self.bodies.is_empty() && !view.contains('\0') {
             return (String::new(), view);
@@ -560,6 +850,7 @@ impl Templates {
             names: &all_names,
             enclosing: false,
             relative: &[],
+            frames: &[],
         };
         let mut names = vec![None; self.bodies.len()];
         for (i, t) in self.bodies.iter().enumerate().rev() {
@@ -610,12 +901,6 @@ impl Templates {
                 }
             })
             .collect();
-        let render = Render {
-            templates: &self,
-            names: &names,
-            enclosing,
-            relative: &relative,
-        };
         let decl_depth = if enclosing {
             DepthBase::Enclosing(self.declaration_depth)
         } else {
@@ -626,6 +911,37 @@ impl Templates {
         } else {
             DepthBase::Absolute(0)
         };
+        // Compute frame plans top-down (parents before children) over the actual emitted
+        // calls so a child collapses a frame group only when every emitted caller has the
+        // frame array in scope.
+        let mut actual_calls: Vec<Vec<Vec<Value>>> = vec![Vec::new(); self.bodies.len()];
+        self.record_calls(&view, &names, &[], view_depth, &mut actual_calls);
+        let mut frames: Vec<FramePlan> = (0..self.bodies.len())
+            .map(|_| FramePlan::default())
+            .collect();
+        let mut body_specs: Vec<Option<(usize, Vec<Value>)>> = vec![None; self.bodies.len()];
+        for i in (0..self.bodies.len()).rev() {
+            if names[i].is_none() {
+                continue;
+            }
+            frames[i] = self.frames_for(i, &actual_calls[i], &relative[i]);
+            let spec = self.body_values(i, &relative[i], &frames[i]);
+            self.record_calls(
+                &self.bodies[i].body,
+                &names,
+                &spec.1,
+                decl_depth,
+                &mut actual_calls,
+            );
+            body_specs[i] = Some(spec);
+        }
+        let render = Render {
+            templates: &self,
+            names: &names,
+            enclosing,
+            relative: &relative,
+            frames: &frames,
+        };
         let mut declarations = String::new();
         for (i, name) in names.iter().enumerate() {
             if let Some(name) = name {
@@ -634,50 +950,9 @@ impl Templates {
                 if t.site {
                     params.push("$site".to_string());
                 }
-                let mut captures = HashMap::new();
-                let relative = &relative[i];
-                let single = t
-                    .captures()
-                    .filter(|c| !relative.contains_key(c))
-                    .take(2)
-                    .count()
-                    == 1;
-                let env = format!("$c{}", self.declaration_depth);
-                let mut capture = |first: usize| {
-                    let next = captures.len();
-                    let index = *captures.entry(first).or_insert(next);
-                    if single {
-                        env.clone()
-                    } else {
-                        format!("{env}[{index}]")
-                    }
-                };
-                let operands: HashMap<usize, String> = t
-                    .captures()
-                    .filter(|c| !relative.contains_key(c))
-                    .map(|c| (c, capture(c)))
-                    .collect();
-                let values: Vec<_> = t
-                    .columns
-                    .iter()
-                    .map(
-                        |column| match (&column.fixed, relative.get(&column.first)) {
-                            (Some(value), _) => value.clone(),
-                            (None, Some((base, d))) => {
-                                // `observe` gives columns equal at every call one capture.
-                                debug_assert_ne!(*d, 0);
-                                let sign = if *d < 0 { '-' } else { '+' };
-                                Value::Local(
-                                    format!("({}{sign}{})", operands[base], d.unsigned_abs())
-                                        .into(),
-                                )
-                            }
-                            (None, None) => Value::Local(operands[&column.first].clone().into()),
-                        },
-                    )
-                    .collect();
-                if !captures.is_empty() {
-                    params.push(env);
+                let (slot_count, values) = body_specs[i].take().unwrap();
+                if slot_count > 0 {
+                    params.push(format!("$c{}", self.declaration_depth));
                 }
                 params.extend(self.argument.map(str::to_owned));
                 if let Some(t_params) = &t.params {
@@ -730,12 +1005,26 @@ struct Slot<'a> {
     args: &'a [Value],
 }
 
+#[derive(Default)]
+struct FramePlan {
+    reps: std::collections::HashSet<usize>,
+    cols: HashMap<usize, FrameCol>,
+}
+
+enum FrameCol {
+    Const { rep: usize, index: i64 },
+    Base { rep: usize },
+    Relative { rep: usize, base: usize, delta: i64 },
+}
+
 struct Render<'a> {
     templates: &'a Templates,
     names: &'a [Option<String>],
     enclosing: bool,
     /// Each shared body's captures its body computes from another (`Templates::relative`).
     relative: &'a [HashMap<usize, (usize, i64)>],
+    /// Each shared body's frame-collapsed captures (`Templates::frames`).
+    frames: &'a [FramePlan],
 }
 
 impl Render<'_> {
@@ -763,6 +1052,7 @@ impl Render<'_> {
                 .render_ref(depth, *rel, self.templates.declaration_depth)
                 .into(),
             Value::Js(js) | Value::Local(js) => js.clone(),
+            Value::FrameElement { frame, index } => format!("{frame}[{index}]").into(),
             Value::NoPc if self.enclosing => "\0no-pc\0".into(),
             Value::NoPc => "null".into(),
             Value::Param(_) => unreachable!("unresolved template parameter"),
@@ -811,9 +1101,14 @@ impl Render<'_> {
                 }
                 Part::Value(value) => out.push_str(&self.operand(value.resolve(args), depth)),
                 Part::GetterArgs { shared, pc } => {
+                    let owned;
                     let (capture, pc) = match pc.resolve(args) {
                         Value::Js(js) => (self.enclosing, Some(js.as_ref())),
                         Value::Local(js) => (false, Some(js.as_ref())),
+                        Value::FrameElement { frame, index } => {
+                            owned = format!("{frame}[{index}]");
+                            (false, Some(owned.as_str()))
+                        }
                         Value::NoPc => (self.enclosing, None),
                         Value::Param(_)
                         | Value::Binding(..)
@@ -866,11 +1161,42 @@ impl Render<'_> {
             out.push_str(name);
             let mut inputs: Vec<_> = call.base.map(|n| base.plus(n).js()).into_iter().collect();
             let relative = self.relative.get(call.id);
-            let captures: Vec<_> = t
+            let frame = self.frames.get(call.id);
+            let mut captures: Vec<Rc<str>> = Vec::new();
+            for i in t
                 .captures()
                 .filter(|i| !relative.is_some_and(|r| r.contains_key(i)))
-                .map(|i| self.operand(call.args[i].resolve(args), depth))
-                .collect();
+            {
+                match frame.and_then(|f| f.cols.get(&i)) {
+                    None => captures.push(self.operand(call.args[i].resolve(args), depth)),
+                    Some(col) => {
+                        let resolved = call.args[i].resolve(args);
+                        let (frame_val, idx_val) = match resolved {
+                            Value::BinderRef(d, b) => {
+                                let (fb, idx) = b.frame_index().expect("frame binder");
+                                (Value::BinderRef(*d, fb), Value::Js(idx.to_string().into()))
+                            }
+                            Value::LocalBinder(rel, b) => {
+                                let (fb, idx) = b.frame_index().expect("frame binder");
+                                (
+                                    Value::LocalBinder(*rel, fb),
+                                    Value::Js(idx.to_string().into()),
+                                )
+                            }
+                            Value::FrameElement { frame, index } => {
+                                (Value::Local(frame.clone()), Value::Js(index.clone()))
+                            }
+                            _ => unreachable!("frame capture must resolve to frame binder"),
+                        };
+                        if frame.is_some_and(|f| f.reps.contains(&i)) {
+                            captures.push(self.operand(&frame_val, depth));
+                        }
+                        if matches!(col, FrameCol::Base { .. }) {
+                            captures.push(self.operand(&idx_val, depth));
+                        }
+                    }
+                }
+            }
             match captures.as_slice() {
                 [] => {}
                 [one] => inputs.push(one.to_string()),
@@ -895,10 +1221,9 @@ impl Render<'_> {
                 .args
                 .iter()
                 .map(|v| match v.resolve(args) {
-                    Value::LocalBinder(rel, b) => Value::Local(
-                        b.render_ref(depth, *rel, self.templates.declaration_depth)
-                            .into(),
-                    ),
+                    Value::LocalBinder(rel, b) => {
+                        self.templates.resolve_local_binder(depth, *rel, b)
+                    }
                     other => other.clone(),
                 })
                 .collect();

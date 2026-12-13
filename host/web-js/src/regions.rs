@@ -70,12 +70,13 @@ impl Em<'_> {
         if rows.is_empty() {
             return Ok(String::new());
         }
+        let arm_frame = owner.is_some() && scope.capture;
+        let arm_depth = self.mount_templates.scope_depth + 1;
         if owner.is_some() {
-            let arm_depth = self.mount_templates.scope_depth + 1;
             let names = std::rc::Rc::make_mut(&mut scope.local_derives);
             for (ordinal, &i) in rows.iter().enumerate() {
-                if scope.capture {
-                    names.insert(i, (format!("_{ordinal}"), arm_depth));
+                if arm_frame {
+                    names.insert(i, (format!("[{ordinal}]"), arm_depth));
                 } else {
                     names.insert(i, (format!("d_{i}"), 0));
                 }
@@ -99,26 +100,20 @@ impl Em<'_> {
             },
             Cached {
                 index: usize,
+                ordinal: usize,
                 name: String,
-                ref_name: String,
                 slot: usize,
             },
         }
         let mut entries = Vec::with_capacity(rows.len());
         let mut read_parts = Vec::new();
         let mut memo_parts = Vec::new();
-        for &i in rows {
+        for (ordinal, &i) in rows.iter().enumerate() {
             let row = &self.plan.derives[i];
-            let (name, ref_name) = match scope.local_derives.get(&i) {
-                Some((suffix, depth)) if *depth > 0 => (
-                    code::binder_decl(*depth, "d_L", suffix),
-                    code::binder_ref(*depth, "d_L", suffix),
-                ),
-                Some((name, _)) => (name.clone(), name.clone()),
-                None => {
-                    let name = format!("d_{i}");
-                    (name.clone(), name)
-                }
+            let name = if arm_frame {
+                String::new()
+            } else {
+                format!("d_{i}")
             };
             if row.cached {
                 let f = code::function(
@@ -136,8 +131,8 @@ impl Em<'_> {
                 memo_parts.push(expr);
                 entries.push(Entry::Cached {
                     index: i,
+                    ordinal,
                     name,
-                    ref_name,
                     slot,
                 });
             } else {
@@ -171,26 +166,64 @@ impl Em<'_> {
         let mut out = String::new();
         out.push_str(&read_decls);
         out.push_str(&memo_decls);
-        for entry in entries {
-            match entry {
-                Entry::AtRead { name, slot } => {
-                    let read = self.uses.budget("$atRead");
-                    let expr = &rendered_reads[slot];
-                    write!(out, "const {name}={read}($budget=>{expr});").unwrap();
+        if arm_frame {
+            // Pack an arm's derives into one frame array so shared mounts and lifted arms
+            // capture one binding (`d_L<depth>`) instead of one per derive (expo/exact#3935).
+            let frame_decl = code::binder_decl(arm_depth, "d_L", "");
+            write!(out, "const {frame_decl}=[").unwrap();
+            let mut action_derives = Vec::new();
+            for (k, entry) in entries.into_iter().enumerate() {
+                if k > 0 {
+                    out.push(',');
                 }
-                Entry::Cached {
-                    index,
-                    name,
-                    ref_name,
-                    slot,
-                } => {
-                    let memo = self.uses.rt("childMemo");
-                    let expr = &rendered_memos[slot];
-                    write!(out, "const {name}={memo}(()=>{expr});").unwrap();
-                    if let Some(rows) = &scope.rows {
+                match entry {
+                    Entry::AtRead { slot, .. } => {
+                        let read = self.uses.budget("$atRead");
+                        let expr = &rendered_reads[slot];
+                        write!(out, "{read}($budget=>{expr})").unwrap();
+                    }
+                    Entry::Cached {
+                        index,
+                        ordinal,
+                        slot,
+                        ..
+                    } => {
+                        let memo = self.uses.rt("childMemo");
+                        let expr = &rendered_memos[slot];
+                        write!(out, "{memo}(()=>{expr})").unwrap();
                         if owner.is_some() && self.action_owned_derives.contains(&index) {
-                            let key = scope.operand(format!("\"d{index}\""));
-                            write!(out, "{rows}[{key}]={ref_name};").unwrap();
+                            action_derives.push((index, ordinal));
+                        }
+                    }
+                }
+            }
+            out.push_str("];");
+            if let Some(rows) = &scope.rows {
+                for (index, ordinal) in action_derives {
+                    let key = scope.operand(format!("\"d{index}\""));
+                    let ref_name = code::binder_ref(arm_depth, "d_L", &format!("[{ordinal}]"));
+                    write!(out, "{rows}[{key}]={ref_name};").unwrap();
+                }
+            }
+        } else {
+            for entry in entries {
+                match entry {
+                    Entry::AtRead { name, slot } => {
+                        let read = self.uses.budget("$atRead");
+                        let expr = &rendered_reads[slot];
+                        write!(out, "const {name}={read}($budget=>{expr});").unwrap();
+                    }
+                    Entry::Cached {
+                        index, name, slot, ..
+                    } => {
+                        let memo = self.uses.rt("childMemo");
+                        let expr = &rendered_memos[slot];
+                        write!(out, "const {name}={memo}(()=>{expr});").unwrap();
+                        if let Some(rows) = &scope.rows {
+                            if owner.is_some() && self.action_owned_derives.contains(&index) {
+                                let key = scope.operand(format!("\"d{index}\""));
+                                write!(out, "{rows}[{key}]={name};").unwrap();
+                            }
                         }
                     }
                 }
