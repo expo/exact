@@ -34,6 +34,35 @@ pub(crate) fn child_owns(root: &str, child: &Component) -> String {
 /// or through a derive (LLP 1035.005.004 D2): an initializer runs once, when
 /// the instance is made, before its requests are asked.
 pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
+    if child.resources.is_empty() {
+        return None;
+    }
+    // A literal initializer needs no index. Build it once on the first free read.
+    let rank = std::cell::LazyCell::new(|| request_ranks(child));
+    child.states.iter().find_map(|st| {
+        let mut best = None;
+        first_free(&st.expr, &|_| false, &mut |name| {
+            if let Some(&key) = rank.get(name) {
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                }
+            }
+            false
+        });
+        let (depth, _, name) = best?;
+        let request = if depth == 0 {
+            format!("its resource `{name}`")
+        } else {
+            format!("`{name}`, which reads a resource")
+        };
+        Some(TypeError::rejected("type-state-reads-request", format!(
+                "`state {}` in `{}` reads {request}: a state's initializer runs once, when the instance is made, before its resources are asked, so it would see only the placeholder. Read it in a `derive` or in the view, or set the state from an action that runs once the answer is there",
+                st.name, declared_name(child)
+            ), st.span))
+    })
+}
+
+fn request_ranks(child: &Component) -> BTreeMap<&str, (usize, usize, &str)> {
     let mut pending: BTreeSet<_> = child
         .resources
         .iter()
@@ -41,8 +70,8 @@ pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
         .filter(|(_, r)| !contract_syntax::inline::reads_device(r))
         .map(|(i, r)| (0, i, r.name.as_str()))
         .collect();
-    if pending.is_empty() || child.states.is_empty() {
-        return None;
+    if pending.is_empty() {
+        return BTreeMap::new();
     }
     let mut readers = BTreeMap::<String, Vec<usize>>::new();
     for (i, d) in child.derives.iter().enumerate() {
@@ -63,23 +92,7 @@ pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
             );
         }
     }
-    child.states.iter().find_map(|st| {
-        let mut hits = Vec::new();
-        first_free(&st.expr, &|_| false, &mut |name| {
-            hits.extend(rank.get(name));
-            false
-        });
-        let &(depth, _, name) = hits.into_iter().min()?;
-        let request = if depth == 0 {
-            format!("its resource `{name}`")
-        } else {
-            format!("`{name}`, which reads a resource")
-        };
-        Some(TypeError::rejected("type-state-reads-request", format!(
-                "`state {}` in `{}` reads {request}: a state's initializer runs once, when the instance is made, before its resources are asked, so it would see only the placeholder. Read it in a `derive` or in the view, or set the state from an action that runs once the answer is there",
-                st.name, declared_name(child)
-            ), st.span))
-    })
+    rank
 }
 
 /// A child's state initializer that reads, through a prop, a resource or a
