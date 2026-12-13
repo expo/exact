@@ -391,14 +391,16 @@ export function pr(e) {
 }
 /** The motion piece (motion.js over `motion.wasm` and the web host's
  * `motion-glue.js`), fetched after the first painted frame by a plan that
- * uses motion; `f(m)` runs at once when it is here, else once it is. */
+ * uses motion; `f(m)` runs at once when it is here, else once it is. Until
+ * then a node's observations are coalesced by `key` to its latest, so a
+ * target that changed before the piece arrived starts from where it is now. */
 let Motion = null,
   Mo = null,
-  pendingMotion = [];
-function motion(f) {
+  pendingMotion = new Map();
+function motion(f, key = f) {
   if (Mo) return f(Mo);
   if (typeof requestAnimationFrame !== 'function' || globalThis.__exactRender) return;
-  pendingMotion?.push(f);
+  if (pendingMotion) { pendingMotion.delete(key); pendingMotion.set(key, f); }
   if (!Motion) {
     Link.every = every;
     inflight.n++;
@@ -410,7 +412,9 @@ function motion(f) {
       .then(m => {
         Mo = m;
         After.push(() => Mo.flush());
-        for (const observe of pendingMotion.splice(0)) observe(m);
+        const pending = [...pendingMotion.values()];
+        pendingMotion = null;
+        for (const observe of pending) observe(m);
         m.flush();
       })
       .catch(err => { pendingMotion = null; say(`motion: ${err.message}`); })
@@ -421,10 +425,10 @@ function motion(f) {
  * its targets, transition and release velocity. A height drag also identifies its possible owner. */
 export function mo(e, f) {
   const id = viewId(e);
-  onEnd(() => motion(m => m.gone(id)));
+  onEnd(() => motion(m => m.gone(id), `observe ${id}`));
   effect(() => {
     const v = f();
-    motion(m => m.observe(id, v));
+    motion(m => m.observe(id, v), `observe ${id}`);
   });
 }
 /** `swiperight` and `swipeleft`: the motion piece's (motion-glue.js `attachSwipe`, one

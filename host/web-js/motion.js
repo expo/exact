@@ -13,7 +13,7 @@ import { arrangeDrags } from './arrange.js';
 import { dragTarget } from './drag-target.js';
 
 export async function engine({ clock, wall, views, viewId, hooks, say, inflight }) {
-  const bytes = globalThis.__files ? globalThis.__files('motion.wasm') : await fetch(new URL('motion.wasm', document.baseURI)).then(r => r.arrayBuffer());
+  const bytes = globalThis.__files ? globalThis.__files('motion.wasm') : await fetch(new URL('motion.wasm', document.baseURI), { priority: 'low' }).then(r => r.arrayBuffer());
   const made = await WebAssembly.instantiate(bytes, {}), w = (made.instance ?? made).exports;
   const enc = new TextEncoder();
   const put = text => { const b = enc.encode(text), p = w.m_in(b.length); new Uint8Array(w.memory.buffer, p, b.length).set(b); return b.length; };
