@@ -45,7 +45,7 @@ function written(c) {
 }
 
 export function video({ changed, agent, log, tracks, nextId, media, shown, now = () => 0 }) {
-  const own = new Map(), origins = new WeakMap();
+  const own = new Map();
   let overlay = null, opened = false, devices = null;
   const say = line => log?.(`media-capture: ${line}`);
   const announce = () => changed('media-capture.mediaStreamTrack');
@@ -55,7 +55,8 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
     muted: t.muted, muteReason: t.muted ? t.muteReason : null, readyState: t.readyState,
     settings: { ...t.settings }, capabilities: t.capabilities, apple: null, android: null,
   });
-  const each = (t, f) => { for (const c of [...t.consumers, ...t.observers]) try { f(c); } catch (e) { say(`a consumer of ${t.id} failed: ${e.message}`); } };
+  const hasAppConsumer = t => [...t.consumers.values()].includes('app');
+  const each = (t, f) => { for (const c of [...t.consumers.keys(), ...t.observers]) try { f(c); } catch (e) { say(`a consumer of ${t.id} failed: ${e.message}`); } };
   const mute = (t, reason) => {
     if (t.muted && t.muteReason === reason) return;
     t.muted = true; t.muteReason = reason;
@@ -132,15 +133,12 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
     each(t, c => c.live?.(t.source));
     muteNow(t);
   }
-  /** Give the lease back: the camera stops and the track is idle. */
-  function deactivate(t) {
+  /** A pending photo can keep the source, but the track stops serving consumers immediately. */
+  function deactivate(t, reason) {
     t.active = false; t.lease = (t.lease ?? 0) + 1;
-    t.photos.clear();
-    stopSource(t);
-    mute(t, 'idle');
-  }
-  function leave(t, members, member) {
-    if (members.delete(member) && t.active && !t.consumers.size && !t.photos.size) deactivate(t);
+    if (reason === 'background') t.photos.clear();
+    if (!t.photos.size) stopSource(t);
+    mute(t, reason);
   }
   function end(t, why) {
     if (t.readyState === 'ended') return;
@@ -160,9 +158,8 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       const t = own.get(id);
       if (!t) throw Object.assign(new Error(`no track ${id}`), { code: 'NotFoundError' });
       if (t.readyState === 'ended') { consumer.ended?.(); return () => {}; }
-      t.consumers.add(consumer);
       const origin = how.origin ?? 'app';
-      origins.set(consumer, origin);
+      t.consumers.set(consumer, origin);
       if (t.active) {
         consumer.live?.(t.source);
         if (t.muted) consumer.muted?.(t.muteReason);
@@ -173,7 +170,9 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
         say(`${t.id}: a consumer takes no lease (${origin} origin${shown() ? '' : ', in the background'})`);
         consumer.muted?.(t.muteReason ?? 'idle');
       }
-      return () => leave(t, t.consumers, consumer);
+      return () => {
+        if (t.consumers.delete(consumer) && t.active && !hasAppConsumer(t)) deactivate(t, 'idle');
+      };
     },
     /** `observer` hears track `id` as a consumer does, and never leases (LLP 1133.027 D17 item 1). */
     observe(id, observer) {
@@ -223,7 +222,7 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       opened = true;
       const t = {
         id: `track-${nextId()}`, stream, kind: 'video', label: '', enabled: true, muted: true, muteReason: 'idle', readyState: 'live',
-        settings: {}, capabilities: null, constraints, consumers: new Set(), observers: new Set(), photos: new Set(), active: false, source: null, grace: null, picture: null, pictureObservers: new Set(),
+        settings: {}, capabilities: null, constraints, consumers: new Map(), observers: new Set(), photos: new Set(), active: false, source: null, grace: null, picture: null, pictureObservers: new Set(),
         overlayMuted: overlay?.muted ? overlay.muteReason ?? 'interrupted' : null,
       };
       if (agent) Object.assign(t, agentCamera(constraints.facingMode === 'user' ? 'user' : 'environment'));
@@ -234,8 +233,10 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       own.set(t.id, t);
       tracks.add({ id: t.id, kind: 'video', startedAt: now(), owner, extension: 'media-capture', state: () => shape(t), source: () => t.source, frame: () => t.picture,
         holdPhoto() {
-          if (!t.active || !t.consumers.size || !t.enabled || t.muted) return null;
-          const done = () => leave(t, t.photos, done);
+          if (!t.active || !t.enabled || t.muted) return null;
+          const done = () => {
+            if (t.photos.delete(done) && !t.photos.size && !t.active) stopSource(t);
+          };
           t.photos.add(done);
           return done;
         },
@@ -256,7 +257,6 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
         if (!shown()) return { error: 'NotAllowedError' };
         // A pending photo belongs to the old camera.
         t.photos.clear();
-        if (t.active && !t.consumers.size) deactivate(t);
         const next = { ...t.constraints, ...c };
         if (c.deviceId != null) delete next.facingMode;
         if (c.facingMode != null) delete next.deviceId;
@@ -310,14 +310,14 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
       t.enabled = enabled;
       if (t.source) t.source.enabled = enabled;
       // Turning a track back on is a start: it reopens an idle one that has consumers (D6).
-      if (enabled && !t.active && t.consumers.size && t.readyState === 'live' && shown()) await activate(t);
+      if (enabled && !t.active && hasAppConsumer(t) && t.readyState === 'live' && shown()) await activate(t);
       announce();
       return shape(t);
     },
     track: id => shape(own.get(id)),
     /** Under the agent, each track for `state.extensions` (LLP 1133.008 §9, Disclosure). */
     disclosed: () => [...own.values()].map(t => ({
-      ...shape(t), consumers: [...t.consumers].map(c => origins.get(c)).sort(), observers: t.observers.size, lease: t.active,
+      ...shape(t), consumers: [...t.consumers.values()].sort(), observers: t.observers.size, lease: t.active || t.photos.size > 0,
     })),
     /** The cameras, as `MediaDeviceInfo`s. */
     async devices() {
@@ -359,8 +359,8 @@ export function video({ changed, agent, log, tracks, nextId, media, shown, now =
     foreground(visible) {
       for (const t of own.values()) {
         if (t.readyState !== 'live') continue;
-        if (!visible && t.active) { deactivate(t); mute(t, 'background'); }
-        else if (visible && t.consumers.size && !t.active && t.muteReason === 'background') activate(t);
+        if (!visible && (t.active || t.photos.size)) deactivate(t, 'background');
+        else if (visible && !t.active && t.enabled && hasAppConsumer(t)) activate(t);
       }
     },
   };

@@ -206,7 +206,7 @@ test('a pending photo holds its camera without starting another capture', () => 
     const { video } = await import('/packages/media-capture/web/video.js');
     const { implementation } = await import('/packages/camera/web/index.js');
     const states = [];
-    for (const action of ['hide', 'remove', 'background', 'move']) {
+    for (const action of ['hide', 'remove', 'background', 'move', 'tool', 'wake']) {
       const { tracks } = packageServices();
       const ctx = { tracks, changed() {} };
       const sources = [];
@@ -228,14 +228,15 @@ test('a pending photo holds its camera without starting another capture', () => 
       window.ImageCapture = class { takePhoto() { return shots.shift(); } };
       const shoot = () => camera.takePhoto({ track: id });
       const first = shoot(), second = shoot();
-      if (action === 'hide') camera.displayed('finder', false, 'app');
-      else camera.gone('finder');
+      if (action === 'remove') camera.gone('finder');
+      else camera.displayed('finder', false, 'app');
       cancelled.reject(new DOMException('cancelled', 'AbortError'));
       const error = (await first).error, capturing = sources[0].readyState;
       captured.resolve(new Blob(['picture']));
       await writing.promise;
       const saving = sources[0].readyState;
-      if (action === 'background') { media.foreground(false); media.foreground(true); }
+      if (action === 'tool' || action === 'wake') camera.displayed('finder', true, action);
+      if (action === 'background' || action === 'wake') { media.foreground(false); media.foreground(true); }
       if (action === 'move') await media.applyConstraints({ track: id, facingMode: 'user' });
       const extra = await shoot();
       if (action === 'remove') stored.reject(new Error('write failed'));
@@ -252,5 +253,7 @@ test('a pending photo holds its camera without starting another capture', () => 
     ['remove', 'AbortError', 'live', 'live', 'InvalidStateError', 'UnknownError', ['ended']],
     ['background', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended']],
     ['move', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended', 'ended']],
+    ['tool', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended']],
+    ['wake', 'AbortError', 'live', 'live', 'InvalidStateError', saved, ['ended']],
   ]);
 }), 30000);

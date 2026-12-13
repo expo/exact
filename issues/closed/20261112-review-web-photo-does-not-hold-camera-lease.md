@@ -2,8 +2,9 @@
 
 **Status:** Closed
 
-Each accepted photo holds the current lease through storage. Only a live
-consumer can reopen the camera or allow another shot.
+Each photo keeps its source until storage finishes. Once the last app
+viewfinder leaves, a tool or wake can neither take a new photo nor
+reopen the camera.
 
 **Systems:** packages/camera/web, packages/media-capture/web
 **Author:** Codex

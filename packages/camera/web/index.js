@@ -152,7 +152,7 @@ export function implementation({ changed, agent, log, tracks, files, now = () =>
     const want = !!(v.el && v.shown && v.src && v.reports >= v.changes && entry?.kind === 'video');
     if (v.sub && (!want || v.sub.track !== v.src)) { v.sub.leave(); v.sub = null; v.el?.blank(); }
     // Shown again by the person or the app, a viewfinder that took no lease takes one (§14).
-    if (want && v.sub && !v.sub.live && v.madeBy === 'app' && v.sub.origin !== 'app') { v.sub.leave(); v.sub = null; }
+    if (want && v.sub && v.madeBy === 'app' && v.sub.origin !== 'app') { v.sub.leave(); v.sub = null; }
     if (!want || v.sub) return;
     const sub = { track: v.src, origin: v.madeBy, live: false, leave: () => {} };
     const show = source => {
