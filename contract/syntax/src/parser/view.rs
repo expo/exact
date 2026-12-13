@@ -91,7 +91,10 @@ impl Parser {
         })
     }
 
-    pub(super) fn depth_error(&self) -> R<Node> {
+    fn check_view_depth(&self) -> R<()> {
+        if self.view_depth < crate::MAX_SITE_DEPTH {
+            return Ok(());
+        }
         self.err(
             "syntax-view-depth",
             format!(
@@ -106,6 +109,9 @@ impl Parser {
     /// survive in the tree. Keep the token and its checks off recursive frames.
     #[inline(never)]
     pub(super) fn view_head(&mut self) -> R<(Head, Span)> {
+        // Refuse before constructing an AST deeper than `MAX_SITE_DEPTH`: later
+        // compiler passes and runtime realization walk this tree recursively.
+        self.check_view_depth()?;
         if self.at_state() {
             return self.err(
                 "syntax-state",
@@ -457,34 +463,13 @@ impl Parser {
         let mut children = Vec::new();
         if matches!(self.peek_kind(), TokenKind::Indent) {
             self.next();
-            // The attribute list may continue on deeper lines that
-            // begin with `name=`; a child never does (LLP 1035.005 D1).
-            // So may a part's block, `::placeholder` (parts.rs).
-            // And a state part's, `:disabled` (states.rs).
-            while self.at_continuation() || self.at_part() || self.at_state() || self.at_media() {
-                if self.at_part() {
-                    self.part(&format!("`{word}`"), false, &mut attrs)?;
-                    continue;
-                }
-                if self.at_state() {
-                    self.state_part(&format!("`{word}`"), false, &mut attrs)?;
-                    continue;
-                }
-                if self.at_media() {
-                    self.media_part(&format!("`{word}`"), &mut attrs)?;
-                    continue;
-                }
-                self.attr_line(&mut positional, &mut attrs, true)?;
-                self.newline()?;
-            }
+            self.continued_attrs(&word, &mut positional, &mut attrs)?;
             children = self.block_rest(Self::node)?;
         }
         // A label on a container is its first text child on every host
         // (LLP 1017.001 for buttons).
         if matches!(word.as_str(), "button" | "blockquote" | "li") && positional.len() == 1 {
-            if self.view_depth >= crate::MAX_SITE_DEPTH {
-                return self.depth_error();
-            }
+            self.check_view_depth()?;
             children.insert(
                 0,
                 Node::Element {
@@ -510,6 +495,34 @@ impl Parser {
             place: None,
             panel: None,
         })
+    }
+    fn continued_attrs(
+        &mut self,
+        word: &str,
+        positional: &mut Vec<Expr>,
+        attrs: &mut Vec<Attr>,
+    ) -> R<()> {
+        // The attribute list may continue on deeper lines that
+        // begin with `name=`; a child never does (LLP 1035.005 D1).
+        // So may a part's block, `::placeholder` (parts.rs).
+        // And a state part's, `:disabled` (states.rs).
+        while self.at_continuation() || self.at_part() || self.at_state() || self.at_media() {
+            if self.at_part() {
+                self.part(&format!("`{word}`"), false, attrs)?;
+                continue;
+            }
+            if self.at_state() {
+                self.state_part(&format!("`{word}`"), false, attrs)?;
+                continue;
+            }
+            if self.at_media() {
+                self.media_part(&format!("`{word}`"), attrs)?;
+                continue;
+            }
+            self.attr_line(positional, attrs, true)?;
+            self.newline()?;
+        }
+        Ok(())
     }
 }
 

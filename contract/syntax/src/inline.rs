@@ -828,19 +828,9 @@ impl Ctx<'_> {
 
     /// Inline under arm `arm` of the region tagged `tag`: what a child used
     /// there declares, that arm's instance owns.
-    fn in_arm(
-        &mut self,
-        tag: u32,
-        arm: u8,
-        nodes: &[Node],
-        subst: &mut Subst<'_, Expr>,
-        siblings: Option<&mut Siblings>,
-    ) -> Result<Vec<Node>, SyntaxError> {
-        if nodes.is_empty() {
-            return Ok(Vec::new());
-        }
+    fn in_arm<T>(&mut self, tag: u32, arm: u8, f: impl FnOnce(&mut Self) -> T) -> T {
         self.arms.push(Owner::Arm { tag, arm });
-        let out = inline_nodes(nodes, subst, self, siblings);
+        let out = f(self);
         self.arms.pop();
         out
     }
@@ -1034,7 +1024,7 @@ fn inline_nodes(
                 let children = if panel {
                     let tag = ctx.tag();
                     ctx.lazy_panels.insert(tag);
-                    let then = ctx.in_arm(tag, 0, children, subst, None);
+                    let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(children, subst, ctx, None));
                     then.map(|then| {
                         vec![Node::When {
                             tag,
@@ -1070,8 +1060,10 @@ fn inline_nodes(
             Node::When { cond, .. } | Node::Match { subject: cond, .. } => {
                 let tag = ctx.tag();
                 let [then, otherwise] = n.child_lists();
-                let then = ctx.in_arm(tag, 0, then, subst, Some(siblings));
-                let otherwise = ctx.in_arm(tag, 1, otherwise, subst, Some(siblings));
+                let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx, Some(siblings)));
+                let otherwise = ctx.in_arm(tag, 1, |ctx| {
+                    inline_nodes(otherwise, subst, ctx, Some(siblings))
+                });
                 push_choice(&mut out, n, tag, subst_expr(cond, subst), then?, otherwise?);
             }
             Node::Each {
@@ -1095,7 +1087,7 @@ fn inline_nodes(
                     Some(false) => {}
                     None => ctx.repeats.push(Repeat::Each(*span)),
                 }
-                let body = ctx.in_arm(tag, 0, body, subst, None);
+                let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(body, subst, ctx, None));
                 match routed {
                     Some(true) => drop(ctx.router_rows.pop()),
                     Some(false) => {}
