@@ -561,6 +561,20 @@ function headTags(head, title, name, location, origin) {
 // Strict LLP 1115 precedence for <meta name="theme-color"> (import-free twin of host/web-js/theme-color.js).
 let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false, themeInk = null;
 function syncThemeColor(headColor) {
+  decideThemeColor(headColor);
+  reportThemeColor();
+}
+/** host/web-js/theme-color.js reportThemeColor: a native shell's `globalThis.exactHostBridge.themeColor(color)` gets the
+ *  colour the browser's chrome would take on every sync. */
+function reportThemeColor() {
+  const report = globalThis.exactHostBridge?.themeColor;
+  if (typeof report !== "function" || !document.head) return;
+  const taken = [...document.querySelectorAll('meta[name="theme-color"]')]
+    .find(el => { const media = el.getAttribute("media"); return !media || matchMedia?.(media)?.matches; });
+  const color = taken?.content || getComputedStyle(document.documentElement).backgroundColor;
+  if (color) report(color);
+}
+function decideThemeColor(headColor) {
   if (headColor !== undefined) activeHeadTheme = headColor;
   if (!document.head) return;
   if (!themeBaseline) {

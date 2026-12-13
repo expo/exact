@@ -184,7 +184,9 @@ function installSound({ files, log, origin, context, timestamp, now = () => perf
     haptics.set(id, setTimeout(() => {
       haptics.delete(id);
       if (now() - (origin() + at) > 10) counts.hapticsLate++;
-      navigator.vibrate?.(kind === 'selection' ? 5 : 12); // rt.js `Hosts.haptic`'s (LLP 1077 D14)
+      // rt.js `Hosts.haptic`'s (LLP 1077 D14), or a native shell's own (commands.js `haptic`)
+      if (globalThis.exactHostBridge?.haptic) globalThis.exactHostBridge.haptic(kind);
+      else navigator.vibrate?.(kind === 'selection' ? 5 : 12);
     }, Math.max(0, origin() + at - now())));
   }
   function unhaptic({ id }) { clearTimeout(haptics.get(id)); haptics.delete(id); }

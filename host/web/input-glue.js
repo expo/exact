@@ -988,7 +988,9 @@ export function createInputHandlers(opts) {
     }
     showPress(p.el, true);
     if (p.haptic) {
-      navigator.vibrate?.(p.haptic);
+      // A native shell's own feedback, when the page set one (commands.js `haptic`)
+      if (globalThis.exactHostBridge?.haptic) globalThis.exactHostBridge.haptic(p.haptic);
+      else navigator.vibrate?.(p.haptic === "selection" ? 5 : 12);
     }
     return true;
   };
@@ -1017,7 +1019,7 @@ export function createInputHandlers(opts) {
     const haptic = el.style.getPropertyValue("--exact-press-haptic").trim();
     const p = press = {
       el, id: e.pointerId, box: boxOf(el), at: [e.clientX, e.clientY], touch,
-      haptic: haptic && haptic !== "none" ? (haptic === "selection" ? 5 : 12) : 0,
+      haptic: haptic && haptic !== "none" ? haptic : "",
     };
     // The delay over, the press shows if its target is still under the finger: the page may have moved it away.
     if (scroll.delay) p.delay = setTimeout(() => { if (press !== p) return; p.delay = 0; if (stillUnder(p)) begin(p); }, TOUCH_DELAY);

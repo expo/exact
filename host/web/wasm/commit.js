@@ -895,7 +895,9 @@ function runCommand(op, openingOffsets) {
     const deferred = host.restoringScheme && op.source == null && AGENT_ADMITTED && self !== parent && /^exact-copy-\d{1,2}$/.test(self.name) && !document.getElementById("exact-dev-pin");
     if (!deferred) apply();
   } else if (op.name === "haptic") {
-    navigator.vibrate?.(op.args?.[0] === "selection" ? 5 : 12);
+    // or a native shell's own (host/web-js/commands.js `haptic`)
+    if (globalThis.exactHostBridge?.haptic) globalThis.exactHostBridge.haptic(op.args?.[0]);
+    else navigator.vibrate?.(op.args?.[0] === "selection" ? 5 : 12);
   } else if (op.name === "setRootFontSize") {
     appRootFontSize(op.args?.[0], log);
   } else if (op.name === "scrollToFragment") {

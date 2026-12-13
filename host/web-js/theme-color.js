@@ -117,6 +117,23 @@ export function syncThemeColor(headColor) {
   if (globalThis.__exactRender || typeof document !== 'object' || !document.head) return;
   captureBaseline();
   watchScheme();
+  decideThemeColor();
+  reportThemeColor();
+}
+
+/** A page that embeds the app in a native shell may set `globalThis.exactHostBridge.themeColor(color)` to paint the
+ *  shell's own chrome (a safe area) with the colour the browser's would take: the theme-color in force, else the root's
+ *  background. Called on every sync, so each scheme change or canvas change reaches it. */
+function reportThemeColor() {
+  const report = globalThis.exactHostBridge?.themeColor;
+  if (typeof report !== 'function') return;
+  const taken = [...document.querySelectorAll('meta[name="theme-color"]')]
+    .find(el => { const media = el.getAttribute('media'); return !media || (typeof matchMedia === 'function' && matchMedia(media).matches); });
+  const color = taken?.content || (typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement).backgroundColor : '');
+  if (color) report(color);
+}
+
+function decideThemeColor() {
 
   if (ActiveHeadColor != null) {
     const resolved = resolveColor(ActiveHeadColor);

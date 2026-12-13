@@ -62,8 +62,9 @@ export const setScheme = say => {
 export const copyText = (_say, agentMode) => t => {
   if (agentMode()) (clock.clipboard ??= {}).item = { "text/plain": t }; else navigator.clipboard?.writeText(t);
 };
-// LLP 1077 D14: vibration where the browser has it.
-export const haptic = () => k => navigator.vibrate?.(k === "selection" ? 5 : 12);
+// LLP 1077 D14: vibration where the browser has it. A page that embeds the app in a native shell may set
+// `globalThis.exactHostBridge.haptic(kind)` to play the shell's own feedback instead (the kind as the command names it).
+export const haptic = () => k => globalThis.exactHostBridge?.haptic ? globalThis.exactHostBridge.haptic(k) : navigator.vibrate?.(k === "selection" ? 5 : 12);
 // The field's own method, by its id (x2apps codeedit #2); commands run
 // once the commit's tree is in place, so a value set beside it is there.
 export const removeAllRanges = () => () => getSelection()?.removeAllRanges();
