@@ -103,6 +103,21 @@ function writeAtomic(path, content) {
   }
 }
 
+/** Atomically publish `tmpDir` at `entryDir`, swapping out and removing any stale entry for the same key. */
+function replaceEntryDir(entryDir, tmpDir) {
+  let staleDir = null;
+  try {
+    if (existsSync(entryDir)) {
+      staleDir = `${entryDir}.${process.pid}.${randomBytes(4).toString('hex')}.old`;
+      try { renameSync(entryDir, staleDir); }
+      catch { staleDir = null; rmSync(entryDir, { recursive: true, force: true }); }
+    }
+    renameSync(tmpDir, entryDir);
+  } finally {
+    if (staleDir) rmSync(staleDir, { recursive: true, force: true });
+  }
+}
+
 function pruneBucket(dir, maxEntries) {
   try {
     const names = readdirSync(dir).filter(n => !n.endsWith('.tmp'));
@@ -754,8 +769,7 @@ export function createBuildCache(root, env = process.env) {
           stageCheck,
         }));
         mkdirSync(dir, { recursive: true });
-        if (existsSync(entryDir)) rmSync(tmpDir, { recursive: true, force: true });
-        else renameSync(tmpDir, entryDir);
+        replaceEntryDir(entryDir, tmpDir);
         pruneBucket(dir, LIMITS.typecheck);
       } catch {
         rmSync(tmpDir, { recursive: true, force: true });
@@ -881,8 +895,7 @@ export function createBuildCache(root, env = process.env) {
           stderr: stderr ?? '',
         }));
         mkdirSync(dir, { recursive: true });
-        if (existsSync(entryDir)) rmSync(tmpDir, { recursive: true, force: true });
-        else renameSync(tmpDir, entryDir);
+        replaceEntryDir(entryDir, tmpDir);
         pruneBucket(dir, LIMITS.plans);
       } catch {
         rmSync(tmpDir, { recursive: true, force: true });
