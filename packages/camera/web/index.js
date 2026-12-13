@@ -337,10 +337,14 @@ export function implementation({ changed, agent, log, tracks, files, now = () =>
       const s = entry.state?.() ?? {};
       // A track that is not shown takes no photo (D1): ended, disabled, or muted (`idle` among them).
       if (s.readyState !== 'live' || !s.enabled || s.muted) return { error: 'InvalidStateError' };
-      let blob;
-      try { blob = await capture(args.track, args); }
-      catch (e) { say(`takePhoto: ${e.message}`); return { error: /Error$/.test(e?.name ?? '') ? e.name : 'UnknownError' }; }
-      return kept(blob, args, args.track);
+      const leave = tracks.subscribe(args.track, {});
+      try {
+        const blob = await capture(args.track, args);
+        return await kept(blob, args, args.track);
+      } catch (e) {
+        say(`takePhoto: ${e.message}`);
+        return { error: /Error$/.test(e?.name ?? '') ? e.name : 'UnknownError' };
+      } finally { leave(); }
     },
     /** The web's system camera UI for a photo, `<input type="file" accept="image/*" capture>`. */
     takePhotoWithCameraApp(args, call) {

@@ -28,7 +28,7 @@ test('the agent clip supplies the same timed frame to the viewfinder, reader and
       owner: { picture(id, value) { frame = value; } }, frame: () => frame };
     const impl = implementation({ agent: true, now: () => time, log: s => logs.push(s),
       changed() {}, clocked: fn => { tick = fn; }, tracks: { lookup: () => entry,
-        subscribe(id, consumer) { consumer.live(null); return () => {}; } },
+        subscribe(id, consumer) { consumer.live?.(null); return () => {}; } },
       files: { write: async (path, bytes) => written.set(path, bytes) } });
     const color = async bitmap => {
       const canvas = new OffscreenCanvas(1, 1), ctx = canvas.getContext('2d');
@@ -71,7 +71,7 @@ test.each(['cleared', 'conflicting'])('%s preferences cancel a pending clip', ch
     const logs = [], written = new Map();
     const entry = { kind: 'video', state: () => ({ readyState: 'live', enabled: true, muted: false }) };
     const impl = implementation({ agent: true, changed() {}, log: s => logs.push(s),
-      tracks: { lookup: () => entry }, files: { write: async (path, bytes) => written.set(path, bytes) } });
+      tracks: { lookup: () => entry, subscribe: () => () => {} }, files: { write: async (path, bytes) => written.set(path, bytes) } });
     const fetch = window.fetch;
     let release;
     const held = new Promise(resolve => { release = resolve; });
@@ -198,4 +198,50 @@ test('clip bitmaps and photos follow the MP4 display transform', () => inPage(as
   });
   expect(result.expected).toEqual({ width: 32, height: 16, colors: [0, 0, 1, 1] });
   expect(result.actual).toEqual([result.expected, result.expected]);
+}), 30000);
+
+test('each photo holds the camera through capture and storage when the last viewfinder leaves', () => inPage(async page => {
+  const states = await page.evaluate(async () => {
+    const { packageServices } = await import('/host/web-js/package-session.js');
+    const { video } = await import('/packages/media-capture/web/video.js');
+    const { implementation } = await import('/packages/camera/web/index.js');
+    const states = [];
+    for (const hide of [true, false]) {
+      const { tracks } = packageServices();
+      const ctx = { tracks, changed() {}, log() {} };
+      const stream = document.createElement('canvas').captureStream();
+      const source = stream.getVideoTracks()[0];
+      const media = video({ ...ctx, shown: () => true, nextId: () => 1, media: { getUserMedia: () => stream } });
+      const { id } = await media.open({}, 'stream');
+      const writing = Promise.withResolvers(), stored = Promise.withResolvers();
+      const camera = implementation({ ...ctx, files: { write() { writing.resolve(); return stored.promise; } } });
+      camera.propsOf('finder', { srcObject: id });
+      camera.made('finder', { show() {}, blank() {} });
+      camera.bound('finder', 'srcObject', 'app');
+      camera.displayed('finder', true, 'app');
+
+      const shots = [];
+      window.ImageCapture = class {
+        takePhoto() { const shot = Promise.withResolvers(); shots.push(shot); return shot.promise; }
+      };
+      const first = camera.takePhoto({ track: id }), second = camera.takePhoto({ track: id });
+      if (hide) camera.displayed('finder', false, 'app');
+      else camera.gone('finder');
+      shots[0].reject(new DOMException('cancelled', 'AbortError'));
+      states.push((await first).error, source.readyState);
+      shots[1].resolve(new Blob(['picture']));
+      await writing.promise;
+      states.push(source.readyState);
+      if (hide) stored.resolve();
+      else stored.reject(new Error('write failed'));
+      const result = await second;
+      states.push(result.error ?? result.path, source.readyState);
+      camera.destroy();
+    }
+    return states;
+  });
+  expect(states).toEqual([
+    'AbortError', 'live', 'live', 'app:/tmp/camera/1.jpg', 'ended',
+    'AbortError', 'live', 'live', 'UnknownError', 'ended',
+  ]);
 }), 30000);

@@ -1,6 +1,9 @@
 # Hiding the web viewfinder stops a photo already being captured
 
-**Status:** Open
+**Status:** Closed
+
+Each photo holds a subscription until capture and storage settle.
+
 **Systems:** packages/camera/web, packages/media-capture/web
 **Author:** Codex
 **Date:** 2026-11-12
