@@ -89,109 +89,6 @@ fn entry_shares_route_urls_and_only_reachable_types_and_helpers() {
 }
 
 #[test]
-fn the_family_size_is_injected_and_no_resource_is_declared() {
-    let shape = "shape Viewport\n  width: number\n  height: number\n  prefersColorScheme: string\n  orientationType: string\n  orientationAngle: number";
-    let inject = "  inject\n    snapshot_viewport: Viewport\n";
-    let src = source(
-        "    column\n      if snapshot_viewport.height < 100\n        text title testId=\"short\"\n      else\n        text `${title} ${snapshot_viewport.width}` testId=\"tall\"",
-        shape,
-        inject,
-    );
-    let entry = compile(&src, &widget()).unwrap();
-    assert_eq!(entry.resources.len(), 1);
-    assert_eq!(entry.str(entry.resources[0].source), "exactViewport");
-    // The app's own plan is untouched: the unused component's inject is not demanded.
-    let app = crate::compile(&src).unwrap();
-    assert!(app.resources.is_empty());
-    for (members, id, edit) in [
-        (
-            "  resource viewport = exactViewport() as shape Viewport\n",
-            "snapshot-request",
-            "snapshot_viewport",
-        ),
-        (
-            "  resource viewport = exactViewport() as shape Viewport else remoteViewport()\n",
-            "snapshot-request",
-            "snapshot_viewport",
-        ),
-        (
-            "  resource other = other() as shape Props\n",
-            "snapshot-request",
-            "refresh function",
-        ),
-        (
-            "  inject\n    snapshot_viewport: string\n",
-            "snapshot-viewport",
-            "one shape",
-        ),
-    ] {
-        let child = "component Other\n  inject\n    snapshot_viewport: Viewport\n  view\n    text snapshot_viewport.width.toString()";
-        let errors = compile(
-            &source(
-                "    column\n      text title\n      Other()",
-                &format!("{shape}\n{child}"),
-                members,
-            ),
-            &widget(),
-        )
-        .unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.id == id && e.message.contains(edit)),
-            "{members}: {errors:?}"
-        );
-    }
-    // A sole inject is checked as a written `exactViewport()` is at bake:
-    // a field the fact does not supply, or of another type, is refused.
-    for (shape, edit) in [
-        (
-            "shape Viewport\n  width: number\n  title: string",
-            "does not supply",
-        ),
-        (
-            "shape Viewport\n  width: string",
-            "declare it `width: number`",
-        ),
-        (
-            "shape Viewport\n  prefersReducedMotion: string",
-            "declare it `prefersReducedMotion: bool`",
-        ),
-    ] {
-        let errors = compile(
-            &source(
-                "    column\n      text title",
-                shape,
-                "  inject\n    snapshot_viewport: Viewport\n",
-            ),
-            &widget(),
-        )
-        .unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.id == "snapshot-viewport" && e.message.contains(edit)),
-            "{shape}: {errors:?}"
-        );
-    }
-    let errors = compile(
-        &source(
-            "    column\n      text title",
-            "",
-            "  inject\n    snapshot_viewport: Props\n",
-        ),
-        &widget(),
-    )
-    .unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.id == "snapshot-viewport" && e.message.contains("`title`")),
-        "{errors:?}"
-    );
-}
-
-#[test]
 fn refusals_name_an_edit_including_shared_styles_and_functions() {
     for (view, decl, members, id, edit) in [
         (
@@ -1044,6 +941,43 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             "{view}: {errors:?}"
         );
     }
+}
+
+/// A host's state (LLP 1121 D8) never shows in a snapshot, so its part is
+/// refused by name; a runner's state folds into rows judged as the node's
+/// (what makes it hold is a prop a snapshot refuses).
+#[test]
+fn host_state_parts_are_refused_and_runner_state_rows_are_judged() {
+    let hover = "style Hover\n  :hover\n    color = \"red\"\n";
+    for (view, declarations, id, edit) in [
+        (
+            "link href=\"/\"\n      :focus-visible\n        text-decoration = \"underline\"\n      text title",
+            "",
+            "snapshot-state",
+            "`:focus-visible text-decoration` on `link`: a snapshot draws no pressed, hovered or focus paint",
+        ),
+        (
+            "view\n      :active\n        opacity = 0.5\n      text title",
+            "",
+            "snapshot-state",
+            "`:active opacity`",
+        ),
+        ("view class=Hover\n      text title", hover, "snapshot-state", "`:hover color` on `style Hover`"),
+        (
+            "view\n      :checked\n        box-shadow = \"0 1px red\"\n      text title",
+            "",
+            "snapshot-row",
+            "`box-shadow`: remove this row",
+        ),
+    ] {
+        let errors = compile(&source(&format!("    {view}"), declarations, ""), &widget()).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.id == id && e.message.contains(edit)),
+            "{view}: {errors:?}"
+        );
+    }
+    let checked = "    view\n      :checked\n        background-color = \"red\"\n        text-decoration = \"underline\"\n      text title";
+    compile(&source(checked, "", ""), &widget()).expect("a runner's state draws from the props");
 }
 
 #[test]

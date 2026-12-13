@@ -45,15 +45,17 @@ const quoted = JSON.stringify;
 
 function envelopeReader(record) {
   const fields = Object.entries(record.fields);
+  if (fields.length > 64) throw new Error(`envelope has ${fields.length} fields; UInt64 seen mask holds at most 64`);
   const lines = ['extension BatchReader {', '    package mutating func batch() throws -> Batch {'];
   for (const [, field] of fields) {
     const [type, empty] = codecs[field.codec];
     lines.push(`        var ${field.member}: ${type} = ${empty}`);
   }
-  lines.push('        var seen: Set<String> = []', '        try object { r, key in',
-    '            guard seen.insert(key).inserted else { try r.skip(); return }',
-    '            if try r.null() { return }', '            switch key {');
-  for (const [key, field] of fields) lines.push(`            case ${quoted(key)}: ${field.member} = try r.${codecs[field.codec][2]}`);
+  lines.push('        var seen: UInt64 = 0', '        try object { r, key in', '            switch key {');
+  fields.forEach(([key, field], i) => {
+    const bit = `UInt64(1) &<< ${i}`;
+    lines.push(`            case ${quoted(key)}: if seen & (${bit}) != 0 { try r.skip(); return }; seen |= (${bit}); if try r.null() { return }; ${field.member} = try r.${codecs[field.codec][2]}`);
+  });
   lines.push('            default: try r.skip()', '            }', '        }');
   const args = record.initializer.map(name => `${name}: ${name}`);
   lines.push(`        var batch = Batch(${args.join(', ')})`);
@@ -142,6 +144,7 @@ function inlineStyleDispatch(rows) {
       borderColor: `borderColors[${index}] = value\n            if value.isSchemeColor { paired = true }`,
       borderStyle: `borderStyles[${index}] = try BatchFields.string(value)`,
       radius: `if run.backgroundRadii.isEmpty { run.backgroundRadii = Array(repeating: InlineRadius(), count: 4) }\n            run.backgroundRadii[${index}] = InlineRadius(value)`,
+      slop: `hitSlop[${index}] = max(0, value.length(basis: 0) ?? 0)`,
     };
     if (!expressions[read]) throw new Error(`unknown inline style reader: ${read}`);
     lines.push(`        case ${quoted(row.field)}: ${expressions[read]}`);
@@ -195,6 +198,15 @@ function arrayReaders(arrays) {
       '        }', '    }', '}', '');
   }
   return lines.join('\n');
+}
+
+function lookRowsList(rows) {
+  // Opacity is applied as a layer animation and scale rides lookMotion, so neither stands in NodeStyle.
+  const keys = rows.filter(r => r.look && r.field !== 'opacity' && r.field !== 'scale').map(r => quoted(r.field));
+  return ['/// Style keys a state look overlays into `NodeStyle`, declared in `kernel/tables/schema.json` (LLP 1121 D8).',
+    'package enum SchemaLookRows {',
+    `    package static let styleKeys: [String] = [${keys.join(', ')}]`,
+    '}', ''].join('\n');
 }
 
 export function appleBatchReader(schema) {
@@ -268,7 +280,7 @@ export function appleBatchReader(schema) {
   }
   lines.push('        default: op.payload = fields.mapValues(\\.any)',
     '        }', '        return op', '    }', '}', '');
-  return lines.join('\n') + '\n' + arrayReaders(arrays) + '\n' + envelopeReader(schema.appleBatch.envelope) + '\n' + nativeTimerReader(schema.appleBatch.nativeTimer) + '\n' + inlineReaders(schema.appleBatch.inline, schema.styles) + '\n' + inlineStyleDispatch(schema.styles) + '\n' + runPaintDispatch(schema.styles);
+  return lines.join('\n') + '\n' + arrayReaders(arrays) + '\n' + envelopeReader(schema.appleBatch.envelope) + '\n' + nativeTimerReader(schema.appleBatch.nativeTimer) + '\n' + inlineReaders(schema.appleBatch.inline, schema.styles) + '\n' + inlineStyleDispatch(schema.styles) + '\n' + runPaintDispatch(schema.styles) + '\n' + lookRowsList(schema.styles);
 }
 
 export function writeAppleBatchReader() {

@@ -236,8 +236,10 @@
     }
     function arm(api, run, ms, args) {
       var call = owner(api),
-        id = next++;
-      armed.set(id, { call: call, due: Math.ceil(time() + ms), run: run, args: args });
+        id = next++,
+        at = time();
+      // The runner's wire uses whole milliseconds. A zero delay is already due.
+      armed.set(id, { call: call, due: ms === 0 ? Math.floor(at) : Math.ceil(at + ms), run: run, args: args });
       return id;
     }
     fixed("setTimeout", function setTimeout(callback, delay) {
@@ -272,14 +274,15 @@
     });
     if (global.AbortSignal)
       global.AbortSignal.timeout = function timeout(ms) {
-        var n = Number(ms);
+        // Web IDL's [EnforceRange] unsigned long long: truncated, then checked, so -0.5 is 0
+        var n = Math.trunc(Number(ms));
         if (!(n >= 0 && n <= 9007199254740991))
           throw new TypeError("AbortSignal.timeout(): the delay is a number of milliseconds from 0");
         var controller = new global.AbortController();
         var abort = function () {
           controller.abort(new global.DOMException("signal timed out", "TimeoutError"));
         };
-        var id = arm("AbortSignal.timeout()", abort, Math.floor(n), []);
+        var id = arm("AbortSignal.timeout()", abort, n, []);
         // Its deadline outlives the timer, which its answer's end drops: a request carrying it still has it.
         signals.set(controller.signal, { id: id, due: armed.get(id).due, abort: abort });
         return controller.signal;

@@ -10,7 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { iosTriple } from './build.mjs';
 import { claimLive, readManifest } from '../../scripts/app.mjs';
-import { chooseSimulator, decodeProfile, identity, installedProfiles, phoneBridge, profile, simulatorTempDirectory } from './devices.mjs';
+import { chooseSimulator, decodeProfile, identity, installedProfiles, phoneBridge, profile, simulatorTempDirectory, useXcode } from './devices.mjs';
 import { watchCloak } from './cloak.mjs';
 import { lockHeld, takeLock } from '../web/build-lock.mjs';
 import { retainCleanupError, simulatorDisplay, simulatorDisplayLockPath } from '../../scripts/agent-launch.mjs';
@@ -27,6 +27,7 @@ const must = (cmd, args) => {
 
 /** Compile a runner for its destination SDK and architecture. Signing profiles can change independently. */
 export function runnerKey(device = false) {
+  useXcode();
   const developer = must('xcode-select', ['-p']).trim();
   const name = device ? 'iPhoneOS' : 'iPhoneSimulator', sdk = name.toLowerCase();
   const platform = resolve(developer, `Platforms/${name}.platform/Developer`);
@@ -34,7 +35,7 @@ export function runnerKey(device = false) {
   const text = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
   const source = readFileSync(resolve(ROOT, 'host/apple/touches.swift'), 'utf8');
   const key = createHash('sha256').update(JSON.stringify({
-    source, build: buildRunner.toString(), signing: signRunner.toString(), sdk, triple, developer,
+    source, build: buildRunner.toString(), thin: thinTo.toString(), signing: signRunner.toString(), sdk, triple, developer,
     settings: text(resolve(platform, `SDKs/${name}.sdk/SDKSettings.json`)) ?? must('xcrun', ['--sdk', sdk, '--show-sdk-version']).trim(),
     xcode: text(resolve(developer, '../version.plist')) ?? must('xcodebuild', ['-version']).trim(),
   })).digest('hex').slice(0, 16);
@@ -65,6 +66,8 @@ function buildRunner({ platform, source: text, sdk, triple, device }, dir) {
   const source = resolve(dir, 'touches.swift');
   writeFileSync(source, text);
   cpSync(resolve(platform, 'Library/Xcode/Agents/XCTRunner.app'), app, { recursive: true });
+  // A phone starts XCTRunner's arm64e slice, and that process cannot load the arm64 test bundle.
+  if (device) thinTo(resolve(app, 'XCTRunner'), triple.split('-')[0]);
   must('plutil', ['-replace', 'CFBundleExecutable', '-string', 'XCTRunner', resolve(app, 'Info.plist')]);
   must('plutil', ['-replace', 'CFBundleIdentifier', '-string', RUNNER_ID, resolve(app, 'Info.plist')]);
   must('plutil', ['-replace', 'CFBundleName', '-string', 'ExactTouches-Runner', resolve(app, 'Info.plist')]);
@@ -84,6 +87,13 @@ function buildRunner({ platform, source: text, sdk, triple, device }, dir) {
   signRunner(app, '-');
   rmSync(resolve(dir, 'cache'), { recursive: true, force: true });
   rmSync(source, { force: true });
+}
+
+/** Rewrites `file` to hold only `arch`. lipo refuses to thin a file that has one architecture, so one that already matches is kept. */
+export function thinTo(file, arch) {
+  if (must('lipo', ['-archs', file]).trim() === arch) return;
+  must('lipo', [file, '-thin', arch, '-output', `${file}.thin`]);
+  renameSync(`${file}.thin`, file);
 }
 
 function signRunner(app, certificate) {
@@ -207,6 +217,20 @@ const forget = (udid) => {
   try { rmSync(derivedData(udid), { recursive: true, force: true }); } catch {}
 };
 const logTail = (log, n = 20) => { try { return readFileSync(log, 'utf8').trim().split('\n').slice(-n).join('\n'); } catch { return ''; } };
+/** Why a runner sent no hello: `first` is 'timeout', or how its xcodebuild ended (its exit `code`, the `signal` that
+ * ended it, or the `error` that kept it from starting). A phone that has not allowed UI automation asks a person on
+ * its own screen, which the Mac cannot see. */
+export function runnerStartFailure(first, device, tail) {
+  const silent = first === 'timeout';
+  const why = silent ? 'no hello in 30 s' : first.error ? `xcodebuild did not start: ${first.error.message}`
+    : first.signal ? `xcodebuild was ended by ${first.signal}` : `xcodebuild exited ${first.code}`;
+  return `the touch runner did not start (${why}):\n${tail}${device && silent ? '\nThe phone may be showing Enable UI Automation: allow it there, then run again.' : ''}`;
+}
+/** How `child` ends: its exit, or the error of a spawn that failed. Node also emits `error` on a started child, when a
+ * signal could not be sent (https://nodejs.org/api/child_process.html#event-error); that child's exit is still to come. */
+export function childEnd(child) {
+  return new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })).on('error', (error) => { if (child.pid === undefined) r({ error }); }));
+}
 /** Whether `pid` is still the xcodebuild a record names (a PID can be reused once it exits). */
 const isRunner = (pid, run) => alive(pid) && read('ps', ['-p', String(pid), '-o', 'command=']).stdout.includes(run);
 
@@ -292,7 +316,6 @@ const simDefaults = (udid, args, timeout = 10000) => new Promise((done) => {
 });
 const accessibilityRecord = udid => resolve(homedir(), '.cache/exact/simulator-accessibility', `${udid}.json`);
 const hostedAccessibilityLock = udid => resolve(simulatorTempDirectory(), `exact-hosted-accessibility-${udid}.lock`);
-const heldAccessibilityRecord = udid => resolve(simulatorTempDirectory(), `exact-held-accessibility-${udid}.json`);
 const heldAccessibilityLease = udid => resolve(simulatorTempDirectory(), `exact-held-accessibility-${udid}.lock`);
 const heldAccessibility = new Map();
 /** A holder of `ApplicationAccessibilityEnabled` (`holdAccessibilityRuntime`) holds this while the setting is on. Its
@@ -309,29 +332,26 @@ function hostedAppAccessibility(udid) {
   return lockHeld(path, { exclusive: true }) ? { ApplicationAccessibilityEnabled: readFileSync(path, 'utf8') || undefined } : null;
 }
 
-function liveTouchBaseline(udid) {
-  try {
-    if (!touchOwnerLive(readFileSync(touchLockPath(udid), 'utf8'))) return null;
-    const rec = JSON.parse(readFileSync(accessibilityRecord(udid), 'utf8'));
-    return { before: rec?.ApplicationAccessibilityEnabled ?? null };
-  } catch { return null; }
+function liveTouchOwner(udid) {
+  try { return touchOwnerLive(readFileSync(touchLockPath(udid), 'utf8')); }
+  catch { return false; }
 }
 
 /** Turn `ApplicationAccessibilityEnabled` on once for a whole multi-launch leg (`verify ios`, the hosted XCTest runs),
- * recording the pre-existing value on disk and taking a shared flock lease so concurrent processes (including
- * touch sessions) restore only when the last live holder releases, and a crash heals at the next hold that finds
- * the setting still on.
+ * recording the pre-existing value in the shared simulator accessibility record (`accessibilityRecord`) and taking a
+ * shared flock lease so concurrent processes (including touch sessions) share one baseline, restore only when the last
+ * live holder ends, and heal a killed leg at the next hold or touch session.
  * While held, `withAccessibilityRuntime` for the same simulator keeps its display lock and skips defaults spawns. */
 export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = simDefaults } = {}) {
   const noop = { active: false, async release() {} };
   if (!udid || !enabled) return noop;
   const key = 'ApplicationAccessibilityEnabled', args = [AX, key];
-  const recordPath = heldAccessibilityRecord(udid), leasePath = heldAccessibilityLease(udid);
+  const recordPath = accessibilityRecord(udid), leasePath = heldAccessibilityLease(udid);
   return withAccessibilityLock(udid, async () => {
     let saved = null;
     try { saved = JSON.parse(readFileSync(recordPath, 'utf8')); } catch { /* none from a prior or live run */ }
-    const touch = liveTouchBaseline(udid), hosted = hostedAppAccessibility(udid);
-    const otherLive = lockHeld(leasePath, { exclusive: true }) || touch != null || hosted != null;
+    const touchLive = liveTouchOwner(udid), hosted = hostedAppAccessibility(udid);
+    const otherLive = lockHeld(leasePath, { exclusive: true }) || touchLive || hosted != null;
     let current;
     try { current = await accessibilityKeys(udid, run); }
     catch (error) {
@@ -339,28 +359,33 @@ export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = si
       console.error(`note: ${error.message}; launched without UIKit's accessibility runtime, so the accessibility tree is not read`);
       return noop;
     }
-    // A leftover record says what the setting was only while the setting is still on
-    if (!otherLive && current[key] !== '1') saved = null;
-    const before = saved ? saved.before
-      : touch ? touch.before
-      : hosted ? (hosted.ApplicationAccessibilityEnabled ?? null)
+    // A leftover record says what the setting was only while a holder is live or the setting is still on.
+    const savedHasApp = saved != null && !saved.appRestored && (otherLive || current[key] === '1');
+    const hadRecord = saved != null && (!saved.appOnly || savedHasApp);
+    const before = savedHasApp ? (saved[key] ?? null)
+      : hosted ? (hosted[key] ?? null)
       : (current[key] ?? null);
-    if (current[key] !== '1') {
+    const writeRecord = () => {
       mkdirSync(dirname(recordPath), { recursive: true });
-      if (!otherLive || !saved) writeFileSync(recordPath, JSON.stringify({ before }));
+      if (saved && !saved.appOnly) {
+        const { appRestored: _, ...rest } = saved;
+        if (before != null) rest[key] = before; else delete rest[key];
+        writeFileSync(recordPath, JSON.stringify(rest));
+      } else {
+        writeFileSync(recordPath, JSON.stringify({ appOnly: true, ...(before != null ? { [key]: before } : {}) }));
+      }
+    };
+    if (current[key] !== '1') {
+      if (!otherLive || !savedHasApp) writeRecord();
       const set = await run(udid, ['write', ...args, '-bool', 'true']);
       if (set.status !== 0) {
-        if (!otherLive && !saved) rmSync(recordPath, { force: true });
+        if (!otherLive && !hadRecord) rmSync(recordPath, { force: true });
         if (enabled !== 'try') throw new Error(`simulator accessibility: ${set.err}`);
         console.error(`note: simulator accessibility: ${set.err}; launched without UIKit's accessibility runtime, so the accessibility tree is not read`);
         return noop;
       }
-    } else if (!otherLive && saved) {
-      // Recovering from a previous killed leg: keep its recorded original baseline.
-      writeFileSync(recordPath, JSON.stringify({ before }));
-    } else if (!saved) {
-      mkdirSync(dirname(recordPath), { recursive: true });
-      writeFileSync(recordPath, JSON.stringify({ before }));
+    } else if (!hadRecord || saved?.appRestored) {
+      writeRecord();
     }
     let releaseLease = takeLock(leasePath, { shared: true, noFollow: true });
     let releaseHosted;
@@ -374,10 +399,14 @@ export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = si
       const left = (heldAccessibility.get(udid) ?? 1) - 1;
       if (left <= 0) heldAccessibility.delete(udid); else heldAccessibility.set(udid, left);
     };
-    const readOriginal = () => {
-      try { return JSON.parse(readFileSync(recordPath, 'utf8')).before; } catch { return before; }
+    const readRecord = () => {
+      try { return JSON.parse(readFileSync(recordPath, 'utf8')); } catch { return null; }
     };
-    const otherHolders = () => lockHeld(leasePath, { exclusive: true }) || hostedAppAccessibility(udid) != null || liveTouchBaseline(udid) != null;
+    const retireRecord = (rec) => {
+      if (!rec || rec.appOnly) rmSync(recordPath, { force: true });
+      else writeFileSync(recordPath, JSON.stringify({ ...rec, appRestored: true }));
+    };
+    const otherHolders = () => lockHeld(leasePath, { exclusive: true }) || hostedAppAccessibility(udid) != null || liveTouchOwner(udid);
     const restoreSync = () => {
       if (restored) return;
       restored = true;
@@ -386,12 +415,13 @@ export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = si
         releaseLease?.(); releaseLease = null;
         releaseHosted?.(); releaseHosted = null;
         if (!otherHolders()) {
-          const orig = readOriginal();
+          const rec = readRecord();
+          const orig = rec && !rec.appRestored ? (rec[key] ?? null) : before;
           if (orig !== '1') {
             const r = spawnSync('xcrun', ['simctl', 'spawn', udid, 'defaults', ...(orig != null ? ['write', ...args, '-bool', orig === '1' ? 'true' : 'false'] : ['delete', ...args])], { encoding: 'utf8', timeout: 5000 });
-            if (r.status === 0 || (orig == null && /Could not find key|not found/.test(r.stderr ?? ''))) rmSync(recordPath, { force: true });
+            if (r.status === 0 || (orig == null && /Could not find key|not found/.test(r.stderr ?? ''))) retireRecord(rec);
           } else {
-            rmSync(recordPath, { force: true });
+            retireRecord(rec);
           }
         }
       } finally { releaseLease?.(); releaseLease = null; releaseHosted?.(); releaseHosted = null; }
@@ -409,13 +439,14 @@ export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = si
             releaseLease?.(); releaseLease = null;
             releaseHosted?.(); releaseHosted = null;
             if (!otherHolders()) {
-              const orig = readOriginal();
+              const rec = readRecord();
+              const orig = rec && !rec.appRestored ? (rec[key] ?? null) : before;
               if (orig !== '1') {
                 const r = await run(udid, orig != null ? ['write', ...args, '-bool', orig === '1' ? 'true' : 'false'] : ['delete', ...args]);
-                if (r.status === 0 || (orig == null && /Could not find key|not found/.test(r.err))) rmSync(recordPath, { force: true });
+                if (r.status === 0 || (orig == null && /Could not find key|not found/.test(r.err))) retireRecord(rec);
                 else restoreError = new Error(`simulator accessibility could not be restored: ${r.err}`);
               } else {
-                rmSync(recordPath, { force: true });
+                retireRecord(rec);
               }
             }
             restored = true;
@@ -528,13 +559,29 @@ export async function withAccessibilityRuntime(udid, enabled, launch, { run = si
     }
   });
 }
-/** The keys as a session finds them: the record a session killed before its end left of what it found, else read
- * now and recorded (`record`, a file; under the device's lock, so no other session's). Null when they could not be read. */
+/** The keys as a session finds them: the record a session or hold killed before its end left of what it found, else
+ * read now and recorded (`record`, a file; under the device's lock, so no other session's). Null when unreadable. */
 export async function foundAccessibility(udid, record, read = udid => accessibilityKeys(udid).catch(() => null)) {
-  try { return JSON.parse(readFileSync(record, 'utf8')); } catch { /* none: this session reads them */ }
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(record, 'utf8')); } catch { /* none: this session reads them */ }
+  if (saved && !saved.appOnly && !saved.appRestored) return saved;
   const current = await read(udid);
-  const keys = current && { ...current, ...hostedAppAccessibility(udid) };
-  if (keys) { mkdirSync(dirname(record), { recursive: true }); writeFileSync(record, JSON.stringify(keys)); }
+  if (!current) return null;
+  const hosted = hostedAppAccessibility(udid);
+  const key = 'ApplicationAccessibilityEnabled';
+  let keys;
+  if (saved?.appOnly) {
+    const live = hosted != null || lockHeld(heldAccessibilityLease(udid), { exclusive: true });
+    keys = live || current[key] === '1' ? { ...current, [key]: saved[key] } : { ...current };
+  } else if (saved?.appRestored) {
+    const { appRestored: _, ...rest } = saved;
+    keys = { ...rest, ...(hosted ?? (current[key] !== undefined ? { [key]: current[key] } : {})) };
+  } else {
+    keys = { ...current, ...hosted };
+  }
+  if (keys[key] === undefined) delete keys[key];
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(record, JSON.stringify(keys));
   return keys;
 }
 /** Restore the recorded values, including automation that was on before Exact. Resolves with what failed, or null. */
@@ -581,7 +628,11 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
     return withAccessibilityLock(udid, async () => {
       const failed = await restoreAccessibility(udid, keys);
       if (failed) console.error(`note: the simulator's accessibility was not put back (${failed}), so its launches stay about a second slower until the next --touch platform drive ends`);
-      else rmSync(axRecord, { force: true });
+      else if (lockHeld(heldAccessibilityLease(udid), { exclusive: true })) {
+        const key = 'ApplicationAccessibilityEnabled';
+        mkdirSync(dirname(axRecord), { recursive: true });
+        writeFileSync(axRecord, JSON.stringify({ appOnly: true, ...(keys[key] !== undefined ? { [key]: keys[key] } : {}) }));
+      } else rmSync(axRecord, { force: true });
     });
   }));
   const release = async () => { await putBack(); lockRelease(); };
@@ -641,13 +692,14 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
       // Turn parallel testing off: the runner drives this simulator itself, not a clone, and the iOS
       // tests' clone cleanup (xctest.mjs `mayClone`) reads that off its command line
       child = spawn('xcodebuild', ['test-without-building', '-xctestrun', run, '-derivedDataPath', derivedData(udid), '-destination', `id=${udid}`, '-collect-test-diagnostics', 'never', '-parallel-testing-enabled', 'NO', '-only-testing:ExactTouches/ExactTouches/testDrive'], { stdio: ['ignore', out, out], detached: true });
+      // Set before a step below can fail: teardown waits on it before it releases the device's lock.
+      exited = childEnd(child);
       closeSync(out);
       // Recorded before its hello: a driver killed while it waits leaves a runner the next one can retire.
       kept = { key: identity.key, port: null, token: bridge.env.EXACT_AGENT_TOKEN, pid: child.pid, run, log };
       writeFileSync(keptPath(udid), JSON.stringify(kept), { mode: 0o600 });
-      exited = new Promise((r) => child.on('exit', (code) => r(code)));
-      const first = await within(Promise.race([bridge.ready.then((x) => ({ x })), exited.then((code) => ({ code }))]), 30000, () => 'timeout');
-      if (!first?.x) throw new Error(`the touch runner did not start (${first === 'timeout' ? 'no hello in 30 s' : `xcodebuild exited ${first.code}`}):\n${logTail(log)}`);
+      const first = await within(Promise.race([bridge.ready.then((x) => ({ x })), exited]), 30000, () => 'timeout');
+      if (!first?.x) throw new Error(runnerStartFailure(first, device, logTail(log)));
       socket = first.x.socket;
       talk = conversation(socket, () => logTail(log, 10));
       kept = { ...kept, port: first.x.announcement.listen ?? null };

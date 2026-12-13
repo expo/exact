@@ -198,11 +198,18 @@ impl<D: DataSource> Presenter<D> {
     /// (a repeat is not a press): true when one took it, and the key goes no
     /// further.
     pub(crate) fn shortcut(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) -> bool {
-        if self.shape_surface_open() || self.composing_field().is_some() || self.hosted_composing()
+        let held = self.modifiers();
+        let menu_takes_key = self.live_painted_menu().is_some()
+            && (matches!(name, "Escape" | "Tab" | "Enter" | " ")
+                || self.back_key(name)
+                || !(held.ctrl || held.meta));
+        if self.shape_surface_open()
+            || menu_takes_key
+            || self.composing_field().is_some()
+            || self.hosted_composing()
         {
             return false;
         }
-        let held = self.modifiers();
         let kernel = self.host.kernel();
         let focus = self.focus.and_then(|id| kernel.node(id));
         let editing = std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id)))
@@ -324,7 +331,7 @@ impl<D: DataSource> Presenter<D> {
                 && self.host.route_visibility(id) == (false, false)
                 && self.display.allows(kernel, id)
         });
-        let active_modal = self.alerts.iter().rev().find(|a| a.modal).map(|a| a.key);
+        let active_modal = self.alerts.iter().rposition(|a| a.modal);
         let in_aria_modal = |id: ViewId| {
             modal.is_none_or(|m| {
                 let mut at = Some(id);
@@ -344,7 +351,10 @@ impl<D: DataSource> Presenter<D> {
             .filter(|(_, a)| !a.modal)
             .filter_map(|(i, a)| {
                 let id = kernel.node_by_key(a.key)?.id;
-                let within_dialog = active_modal.is_none_or(|mk| self.open_holds_key(mk, id));
+                let within_dialog = active_modal.is_none_or(|mp| {
+                    self.open_holds_key(self.alerts[mp].key, id)
+                        || (i > mp && self.alert_stack(a) == Some(exact_kernel::PopoverKind::Hint))
+                });
                 (within_dialog && in_aria_modal(id))
                     .then(|| (i + 1, a.key, !self.manual_popover(a)))
             })

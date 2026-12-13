@@ -1,16 +1,11 @@
 // Logical text selection over a virtualized list's rows, mounted or not;
 // navigation.js reports the list's geometry. Loaded after paint only for
 // lists; ordinary selection stays native.
-globalThis.exact.installListSelection = function ({ root, lists, index, text }) {
+globalThis.exact.installListSelection = function ({ root, lists, index, text, rowKey = el => el.dataset.listitemkey }) {
   let frame = null;
   function schedule() {
     if (frame === null && lists.size) frame = requestAnimationFrame(flush);
   }
-  function flush() {
-    frame = null;
-    readSelection();
-  }
-  function sync() { schedule(); }
   let selected = null, lastList = null, applying = false, nativeStamp = [], selectionPending = false;
   const rowSelector = '[data-listitemkey]', paragraphSelector = '[data-exact-text]';
   const style = document.createElement('style');
@@ -73,7 +68,9 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text }) 
         const trail = el.$collectionFixed === 'trail';
         at = { fixed: trail, key: '', row: trail ? Infinity : -1, paragraph: fixedChildren(list, trail).flatMap(paragraphs).indexOf(p) };
       } else if (el.matches(rowSelector)) {
-        at = { fixed: null, key: el.dataset.listitemkey, row: Number(el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
+        const key = rowKey(el);
+        if (key === null) return null;
+        at = { fixed: null, key, row: Number(el.$listPosition?.[0] ?? el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
       }
     }
     if (!at || at.paragraph < 0) return null;
@@ -140,8 +137,10 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text }) 
     }
     const [lo, hi] = all || compare(a, b) <= 0 ? [a, b] : [b, a], ranges = [];
     const regions = all ? [[0, paragraphs(list)]] : [[-1, fixedChildren(list, false).flatMap(paragraphs)],
-      ...[...list.querySelectorAll(rowSelector)].filter(row => owner(row) === list)
-        .map(row => [Number(row.getAttribute('aria-posinset')) - 1, paragraphs(row)]),
+      ...[...list.querySelectorAll(rowSelector)].flatMap(row => {
+        const i = Number(row.$listPosition?.[0] ?? row.getAttribute('aria-posinset')) - 1;
+        return i >= lo.row && i <= hi.row && owner(row) === list ? [[i, paragraphs(row)]] : [];
+      }),
       [Infinity, fixedChildren(list, true).flatMap(paragraphs)]];
     for (const [ordinal, region] of regions) {
       for (const [i, p] of region.entries()) {
@@ -157,7 +156,8 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text }) 
     }
     if (globalThis.Highlight && CSS.highlights) CSS.highlights.set('exact-list-selection', new Highlight(...ranges));
   }
-  function readSelection() {
+  function flush() {
+    frame = null;
     if (!selectionPending) return;
     // Even reading Selection.anchorNode can flush browser layout. Reconcile
     // only after layout, never inside the batch's write phase.
@@ -192,7 +192,7 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text }) 
     event.clipboardData.setData('text/plain', value); event.preventDefault();
   });
   return {
-    sync,
+    sync: schedule,
     forget(el) { lists.get(el)?.observer?.disconnect(); },
     before() { if (!applying) capture(); applying = true; },
     after() {

@@ -18,6 +18,15 @@ use parley::FontData;
 use std::sync::Arc;
 
 impl super::Paragraph {
+    pub(super) fn line_band(&self, i: usize) -> (f32, f32, f32) {
+        if let Some(flow) = self.flow.as_ref().filter(|f| !f.incomplete) {
+            (flow.fragments[i].y, self.baselines[i], flow.line_height)
+        } else {
+            let top = if i == 0 { 0. } else { self.bottoms[i - 1] };
+            (top, self.baselines[i], self.bottoms[i] - top)
+        }
+    }
+
     pub(crate) fn baseline_at(&self, origin: (f32, f32)) -> Option<(f32, f32)> {
         let lines = self.lines();
         lines
@@ -174,6 +183,9 @@ pub struct LayoutLine {
     pub glyphs: (u32, u32),
     /// Its width, points: what its content takes, indent included.
     pub w: f32,
+    /// Its left edge as alignment placed it, points from the paragraph's
+    /// left: where an empty line's insertion point is (CSS Text 3 §7.1).
+    pub x: f32,
     /// A flowed line's band (LLP 1043.000 §3 D7): ascent, descent and line
     /// height; zero for ordinary lines, whose box is the host's line pass.
     pub max_ascent: f32,
@@ -181,6 +193,12 @@ pub struct LayoutLine {
     pub max_descent: f32,
     /// See `max_ascent`.
     pub line_height: Option<f32>,
+}
+
+impl LayoutLine {
+    pub(super) fn glyph_count(&self) -> usize {
+        (self.glyphs.1 - self.glyphs.0) as usize
+    }
 }
 
 /// An image's box in a line (LLP 1011.002): where its run's box went.
@@ -242,6 +260,38 @@ impl Lines {
             return i as u16;
         }
         self.faces.push(face);
+        (self.faces.len() - 1) as u16
+    }
+    /// Look up or insert a face from a Parley run without cloning `font` or
+    /// allocating `coords` when the face is already present.
+    pub(super) fn face_for_run(
+        &mut self,
+        font: &FontData,
+        coords: &[i16],
+        synthesis: fontique::Synthesis,
+        weight: u16,
+    ) -> u16 {
+        let skew = synthesis.skew().is_some();
+        if let Some(i) = self
+            .faces
+            .iter()
+            .position(|f| &f.font == font && &*f.coords == coords && f.skew == skew)
+        {
+            return i as u16;
+        }
+        let coords = if coords.is_empty() {
+            static EMPTY: std::sync::OnceLock<Arc<[i16]>> = std::sync::OnceLock::new();
+            Arc::clone(EMPTY.get_or_init(|| Arc::from([] as [i16; 0])))
+        } else {
+            Arc::from(coords)
+        };
+        self.faces.push(Face {
+            font: font.clone(),
+            coords,
+            skew,
+            synthesis,
+            weight,
+        });
         (self.faces.len() - 1) as u16
     }
     /// Release spare capacity once the width is complete. Ordinary
@@ -404,7 +454,61 @@ fn place(order: &[Placed], ends: &[usize], rooms: &[Room], rtl: bool) -> Vec<(us
 }
 
 #[cfg(test)]
-thread_local! { pub(super) static EXTRACTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    pub(super) static GLYPH_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static EXTRACTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where alignment placed a Parley line's left edge, `shift` added: the pen
+/// of its first visual cluster.
+pub(super) fn line_left(m: &parley::LineMetrics, shift: f32) -> f32 {
+    m.offset + m.inline_min_coord + shift
+}
+
+/// Lay out static rooms on an empty hard line (`hard.text.is_empty()` and no
+/// inline boxes), aligning their summed width inside `avail` in visual order
+/// (`rtl` reverses the logical room list). Returns `(content_width, line_x)`.
+pub(super) fn extract_empty_rooms(
+    rooms: &[Room],
+    avail: Option<f32>,
+    shift: f32,
+    indent: f32,
+    align: parley::Alignment,
+    rtl: bool,
+    out: &mut Lines,
+) -> (f32, f32) {
+    let line_index = out.lines.len() as u32;
+    let total: f32 = rooms.iter().map(|r| r.w).sum();
+    let free = avail.map_or(0.0, |a| (a - total - indent).max(0.0));
+    let mut pen = shift
+        + match align {
+            parley::Alignment::Center => free / 2.0,
+            parley::Alignment::Right => free,
+            _ => 0.0,
+        }
+        + if rtl { 0.0 } else { indent };
+    let line_x = pen;
+    let push = |room: &Room, pen: &mut f32, out: &mut Lines| {
+        out.rooms.push(LayoutRoom {
+            line: line_index,
+            x: *pen,
+            w: room.w,
+            run: room.run,
+            kind: room.kind,
+        });
+        *pen += room.w;
+    };
+    if rtl {
+        for room in rooms.iter().rev() {
+            push(room, &mut pen, out);
+        }
+    } else {
+        for room in rooms {
+            push(room, &mut pen, out);
+        }
+    }
+    (total, line_x)
+}
 
 /// One Parley line's glyphs, appended in visual order with `shift` added
 /// to every x (`styles` is the layout's, whose brushes are run indices),
@@ -475,7 +579,7 @@ pub(super) fn extract(
         placed = place(&order, &ends, here, rooms.rtl);
     }
     let mut next = 0;
-    let mut pen = m.offset + m.inline_min_coord + shift;
+    let mut pen = line_left(m, shift);
     let mut content = clone_start + clone_end;
     // Handle cloned rooms on a line whose edge is an in-flow InlineBox (no
     // text cluster at that edge).
@@ -544,13 +648,12 @@ pub(super) fn extract(
             }
         };
         let synthesis = run.synthesis();
-        let face = out.face(Face {
-            font: run.font().clone(),
-            coords: Arc::from(run.normalized_coords()),
-            skew: synthesis.skew().is_some(),
+        let face = out.face_for_run(
+            run.font(),
+            run.normalized_coords(),
             synthesis,
-            weight: run.font_attrs().weight.value().round().clamp(1.0, 1000.0) as u16,
-        });
+            run.font_attrs().weight.value().round().clamp(1.0, 1000.0) as u16,
+        );
         let size = run.font_size();
         let level = run.bidi_level();
         for cluster in run.visual_clusters() {

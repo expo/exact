@@ -561,6 +561,16 @@ struct RasterDecodePlan: Sendable {
         guard let plan = fit(metadata, pixel: low, available: available, hdr: hdr, aspect: aspect) else { return nil }
         return (low, plan)
     }
+
+    /// A variant's place on the colour ladder (LLP 1100 D7): HDR over 16-bit
+    /// over 8-bit.
+    static func variantRank(_ variant: UInt32) -> Int {
+        switch variant {
+        case RasterVariant.hdr: return 2
+        case RasterVariant.deep: return 1
+        default: return 0
+        }
+    }
 }
 
 /// The concrete bridge charge releases an independent Rust budget account. It
@@ -695,6 +705,8 @@ final class RasterImage: ImageBitmap, @unchecked Sendable {
             return documents.draw(els, rect: CGRect(origin: .zero, size: css), width: plan.width, height: plan.height, scale: plan.scale,
                                   transform: transform, fonts: flags & 1 != 0 ? .some(spec["fonts"]) : .none)
         }
+        // Render a scene with text on main. The first show's wait for decodes can hold main, so that wait counts no SVG's
+        // decode (`RasterBackend.decode`, LLP 1011 §4).
         let context = flags & 1 != 0 && !Thread.isMainThread ? DispatchQueue.main.sync(execute: render) : render()
         guard let context else { throw RasterFailure.svg("the picture did not render at \(plan.width)×\(plan.height)") }
         guard let drawn = context.makeImage(), let image = normalized(drawn, plan: plan) else { throw RasterFailure.svg("the picture's storage was not made") }

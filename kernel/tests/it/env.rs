@@ -768,3 +768,562 @@ fn laid_margins_are_whole_cells_and_a_percentage_none() {
     kernel.set_cell_spaces(true);
     assert_eq!(kernel.laid_margins(2), Some([0.0, 8.0, 16.0, 0.0]));
 }
+
+mod viewport_translate {
+    use super::*;
+    use exact_kernel::style::relative::TranslateLength::{self, Points, Viewport};
+    use exact_kernel::{motion_node, CommitReceipt, NodeKey, StyleMask, Vec2, ViewportUnit};
+    use exact_motion::{Engine, Property, Value};
+
+    fn vw(n: f32) -> [TranslateLength; 2] {
+        [Viewport(ViewportUnit::Vw, n), Points(0.0)]
+    }
+
+    fn vh(n: f32) -> [TranslateLength; 2] {
+        [Points(0.0), Viewport(ViewportUnit::Vh, n)]
+    }
+
+    fn v2(x: f32, y: f32) -> Vec2 {
+        Vec2 { x, y }
+    }
+
+    fn xy(x: f64, y: f64) -> Option<Value> {
+        Some(Value::four(x, y, 0.0, 0.0))
+    }
+
+    fn view_op(id: u32) -> Op {
+        Op::CreateView {
+            id,
+            node_type: NodeType::View,
+        }
+    }
+
+    fn style_op(id: u32, patch: StyleProps) -> Op {
+        Op::SetStyle {
+            id,
+            patch: Box::new(patch),
+        }
+    }
+
+    fn vp_style(row: StyleId, axes: [TranslateLength; 2], transition: bool) -> StyleProps {
+        let mut s = StyleProps::default();
+        s.set_viewport_translate(row, axes).unwrap();
+        if transition {
+            let tr = StyleValue::Text("translate 1s linear".into());
+            s.set_dynamic(StyleId::Transition, &tr).unwrap();
+        }
+        s
+    }
+
+    fn mount(k: &mut Kernel, styled: Vec<(u32, StyleProps)>) -> Vec<NodeKey> {
+        let mut ops = vec![view_op(1)];
+        let children: Vec<u32> = styled.iter().map(|(id, _)| *id).collect();
+        for (id, patch) in styled {
+            ops.push(view_op(id));
+            ops.push(style_op(id, patch));
+        }
+        ops.push(Op::SetChildren {
+            id: 1,
+            children: children.clone(),
+        });
+        ops.push(Op::AttachRoot { id: 1 });
+        k.apply(0, 1, &ops).unwrap();
+        children
+            .into_iter()
+            .map(|id| k.node(id).unwrap().key)
+            .collect()
+    }
+
+    fn seed(k: &Kernel, keys: &[NodeKey]) -> Engine {
+        let mut engine = Engine::new();
+        let mut sync = exact_kernel::MotionSync::default();
+        for &key in keys {
+            k.motion_sync_node(key, &mut sync);
+        }
+        sync.apply(&mut engine).unwrap();
+        engine
+    }
+
+    fn tr(e: &Engine, k: NodeKey) -> Option<Value> {
+        e.value(motion_node(k), Property::Translate)
+    }
+
+    fn drain(k: &mut Kernel, e: &mut Engine, first_frame: bool) {
+        let entries = k.take_restated();
+        k.motion_sync_restated(&entries)
+            .apply_restated(e, first_frame)
+            .unwrap();
+    }
+
+    #[test]
+    fn restates_only_changed_live_rows_and_survives_slot_reuse() {
+        let mut bad = StyleProps::default();
+        let bad_cases = [
+            (StyleId::Width, vh(50.0)),
+            (
+                StyleId::Translate,
+                [Viewport(ViewportUnit::Cqw, 50.0), Points(0.0)],
+            ),
+            (StyleId::Translate, [Points(f32::NAN), Points(0.0)]),
+        ];
+        for (row, axes) in bad_cases {
+            assert!(bad.set_viewport_translate(row, axes).is_err());
+        }
+        bad.set_viewport_translate(StyleId::Translate, [Points(12.0), Points(34.0)])
+            .unwrap();
+        assert!(bad.relative.is_empty());
+        assert_eq!(bad.translate, v2(12.0, 34.0));
+
+        let mut k = Kernel::with_monospace();
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        let mut p3 = vp_style(StyleId::Translate, vh(50.0), false);
+        p3.set_viewport_translate(StyleId::PressTranslate, vh(10.0))
+            .unwrap();
+        let mut styled = vec![
+            (2, vp_style(StyleId::Translate, vw(50.0), false)),
+            (3, p3),
+            (4, vp_style(StyleId::PressTranslate, vh(5.0), false)),
+        ];
+        styled.extend((10..20).map(|id| (id, vp_style(StyleId::Translate, vh(25.0), false))));
+        let keys = mount(&mut k, styled);
+        let (k3, k4) = (keys[1], keys[2]);
+        assert!(k.restated_is_empty());
+        assert_eq!(k.node(2).unwrap().style.translate, v2(200.0, 0.0));
+        assert_eq!(k.node(3).unwrap().style.translate, v2(0.0, 100.0));
+        assert_eq!(k.node(3).unwrap().style.press_translate, v2(0.0, 20.0));
+
+        // Height-only changes restate vh nodes (never vw-only node 2) without owing layout.
+        assert!(!k.set_viewport_basis(400.0, 600.0).unwrap());
+        let mut reuse = vec![Op::SetChildren {
+            id: 1,
+            children: vec![2, 3, 4],
+        }];
+        reuse.extend((10..20).map(|id| Op::DestroyView { id }));
+        reuse.push(view_op(30));
+        reuse.push(Op::SetChildren {
+            id: 1,
+            children: vec![2, 3, 4, 30],
+        });
+        k.apply(1, 2, &reuse).unwrap();
+        assert!(!k.set_viewport_basis(400.0, 800.0).unwrap());
+        let both = StyleMask::of(StyleId::Translate).union(StyleMask::of(StyleId::PressTranslate));
+        let press = StyleMask::of(StyleId::PressTranslate);
+        assert_eq!(k.take_restated(), vec![(k3, both), (k4, press)]);
+        assert!(k.restated_is_empty());
+        assert_eq!(k.motion_sync_restated(&[(k4, press)]).changes.len(), 0);
+        assert_eq!(k.node(3).unwrap().style.translate, v2(0.0, 400.0));
+        assert_eq!(k.node(3).unwrap().style.press_translate, v2(0.0, 80.0));
+        assert_eq!(k.node(4).unwrap().style.press_translate, v2(0.0, 40.0));
+        assert!(!k.set_viewport_basis(400.0, 800.0).unwrap());
+        assert!(k.restated_is_empty());
+    }
+
+    #[test]
+    fn basis_resolves_new_nodes_coalesces_commits_and_drives_motion_restates() {
+        let mut k = Kernel::with_monospace();
+        let mut env = Env::default();
+        env.screen = Some((1000.0, 800.0));
+        k.set_env(env).unwrap();
+        let bad = Err(KernelError::from(LayoutError::InvalidEnv));
+        assert_eq!(k.set_viewport_basis(f32::NAN, 400.0), bad);
+        assert_eq!(k.set_viewport_basis(-1.0, 400.0), bad);
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        assert_eq!(k.env().screen, Some((1000.0, 800.0)));
+        k.set_env(Env::default()).unwrap();
+
+        let keys = mount(
+            &mut k,
+            vec![
+                (
+                    2,
+                    vp_style(StyleId::Translate, [Points(0.0), Points(0.0)], true),
+                ),
+                (3, vp_style(StyleId::Translate, vh(50.0), true)),
+            ],
+        );
+        let (k2, k3) = (keys[0], keys[1]);
+        let mut engine = seed(&k, &keys);
+
+        // Before first frame: first_frame = true settles without transition.
+        k.set_viewport_basis(400.0, 400.0).unwrap();
+        drain(&mut k, &mut engine, true);
+        assert!(engine.quiescent());
+        assert_eq!(
+            engine.target(motion_node(k3), Property::Translate),
+            xy(0.0, 200.0)
+        );
+
+        // Start a 1s transition on node 2 (0 -> 50vw = 200px at width 400) and advance to 0.5s.
+        let op = style_op(2, vp_style(StyleId::Translate, vw(50.0), false));
+        let start = k.apply(1, 2, &[op]).unwrap();
+        k.motion_sync(&start).apply(&mut engine).unwrap();
+        engine.advance(0.5).unwrap();
+        assert_eq!(tr(&engine, k2), xy(100.0, 0.0));
+        assert_eq!(engine.settle_time(), Some(1.0));
+
+        // Resize to 800x1000: switch node 2 to 25vw (200px, keeping deadline 1.0s)
+        // and mount node 4 directly at 50vh (500px).
+        k.set_viewport_basis(800.0, 1000.0).unwrap();
+        let commit = [
+            style_op(2, vp_style(StyleId::Translate, vw(25.0), false)),
+            view_op(4),
+            style_op(4, vp_style(StyleId::Translate, vh(50.0), true)),
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 3, 4],
+            },
+        ];
+        let receipt = k.apply(2, 3, &commit).unwrap();
+        let k4 = k.node(4).unwrap().key;
+        assert_eq!(k.node(4).unwrap().style.translate, v2(0.0, 500.0));
+        assert_eq!(k.node(2).unwrap().style.translate, v2(200.0, 0.0));
+        k.coalesce_restated(&receipt, &mut engine, false);
+        k.motion_sync(&receipt).apply(&mut engine).unwrap();
+        assert_eq!(tr(&engine, k4), xy(0.0, 500.0));
+        assert_eq!(engine.settle_time(), Some(1.0));
+
+        let entries = k.take_restated();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, k3);
+        k.motion_sync_restated(&entries)
+            .apply_restated(&mut engine, false)
+            .unwrap();
+        engine.advance(1.0).unwrap();
+        assert_eq!(tr(&engine, k2), xy(200.0, 0.0));
+        assert_eq!(tr(&engine, k3), xy(0.0, 350.0));
+        assert_eq!(tr(&engine, k4), xy(0.0, 500.0));
+
+        // Flip-and-restore back to the current target leaves a running transition undisturbed.
+        let deadline = engine.settle_time();
+        k.set_viewport_basis(800.0, 1200.0).unwrap();
+        k.set_viewport_basis(800.0, 1000.0).unwrap();
+        drain(&mut k, &mut engine, false);
+        assert_eq!(engine.settle_time(), deadline);
+    }
+
+    #[test]
+    fn creation_restate_before_first_frame_does_not_release_a_spring() {
+        let mut k = Kernel::with_monospace();
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        let mut style = vp_style(StyleId::Translate, vh(50.0), false);
+        for (row, text) in [
+            (StyleId::Transition, "translate -exact-spring(300, 30, 1)"),
+            (StyleId::TranslateVelocity, "0 800"),
+        ] {
+            style
+                .set_dynamic(row, &StyleValue::Text(text.into()))
+                .unwrap();
+        }
+        let receipt = k.apply(0, 1, &[view_op(1), style_op(1, style)]).unwrap();
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let mut engine = Engine::new();
+        k.coalesce_restated(&receipt, &mut engine, true);
+        k.motion_sync(&receipt).apply(&mut engine).unwrap();
+        engine.advance(0.05).unwrap();
+        assert_eq!(tr(&engine, k.node(1).unwrap().key), xy(0.0, 300.0));
+        assert!(engine.quiescent());
+        assert!(k.restated_is_empty());
+    }
+
+    #[test]
+    fn a_held_translate_keeps_its_hold_through_a_first_frame_restate() {
+        let mut k = Kernel::with_monospace();
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        let rows = [2, 3].map(|id| (id, vp_style(StyleId::Translate, vh(10.0), true)));
+        let keys = mount(&mut k, rows.to_vec());
+        let mut engine = seed(&k, &keys);
+        let held: Vec<_> = (keys.iter())
+            .map(|key| {
+                let start = engine.begin_hold(motion_node(*key), Property::Translate, 0.0, None);
+                start.unwrap().unwrap().token
+            })
+            .collect();
+        // Before the first frame, height 200 -> 600: node 2 restated alone, node 3
+        // coalesced into a commit that touches it
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let mut opacity = StyleProps::default();
+        opacity
+            .set_dynamic(StyleId::Opacity, &StyleValue::Number(0.5))
+            .unwrap();
+        let receipt = k.apply(1, 2, &[style_op(3, opacity)]).unwrap();
+        k.coalesce_restated(&receipt, &mut engine, true);
+        k.motion_sync(&receipt).apply(&mut engine).unwrap();
+        drain(&mut k, &mut engine, true);
+        for (key, token) in keys.iter().zip(held) {
+            let node = motion_node(*key);
+            assert!(engine.has_hold(token));
+            assert_eq!(tr(&engine, *key), xy(0.0, 20.0));
+            assert_eq!(engine.target(node, Property::Translate), xy(0.0, 60.0));
+        }
+    }
+
+    #[test]
+    fn coalesce_pre_first_frame_overlap_and_renewed_press_translate() {
+        let mut k = Kernel::with_monospace();
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        let mut p3 = vp_style(StyleId::Translate, vh(50.0), true);
+        p3.set_viewport_translate(StyleId::PressTranslate, vh(10.0))
+            .unwrap();
+        let keys = mount(
+            &mut k,
+            vec![
+                (2, vp_style(StyleId::Translate, vh(50.0), true)),
+                (3, p3),
+                (4, vp_style(StyleId::PressTranslate, vh(10.0), false)),
+                (5, vp_style(StyleId::Translate, vh(50.0), false)),
+            ],
+        );
+        let (k2, k3, k4, k5) = (keys[0], keys[1], keys[2], keys[3]);
+        let mut engine = seed(&k, &keys);
+
+        // Before first frame, height 200 -> 600 then an opacity-only commit on node 2
+        // seeds 300 px immediately with a quiescent engine.
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let mut opacity = StyleProps::default();
+        opacity
+            .set_dynamic(StyleId::Opacity, &StyleValue::Number(0.5))
+            .unwrap();
+        let receipt = k.apply(1, 2, &[style_op(2, opacity)]).unwrap();
+        k.coalesce_restated(&receipt, &mut engine, true);
+        k.motion_sync(&receipt).apply(&mut engine).unwrap();
+        assert_eq!(tr(&engine, k2), xy(0.0, 300.0));
+        assert_eq!(
+            engine.value(motion_node(k2), Property::Opacity),
+            Some(Value::scalar(0.5))
+        );
+        assert!(engine.quiescent());
+
+        // Renewed-only list nodes clear Translate (dropping k5) while preserving PressTranslate
+        // on k3 and k4; created or touched nodes drop PressTranslate too.
+        let mut renewed_only = CommitReceipt::default();
+        renewed_only.renewed = vec![k3, k4, k5];
+        k.coalesce_restated(&renewed_only, &mut engine, true);
+        k.motion_sync(&renewed_only).apply(&mut engine).unwrap();
+        assert_eq!(tr(&engine, k3), xy(0.0, 300.0));
+        assert!(engine.quiescent());
+        let press = StyleMask::of(StyleId::PressTranslate);
+        assert_eq!(k.node(4).unwrap().style.press_translate, v2(0.0, 60.0));
+        assert_eq!(k.take_restated(), vec![(k3, press), (k4, press)]);
+        assert!(k.restated_is_empty());
+
+        k.set_viewport_basis(400.0, 800.0).unwrap();
+        let mut with_style = CommitReceipt::default();
+        with_style.renewed = vec![k3, k4];
+        with_style.touched = vec![k3];
+        with_style.created = vec![k4];
+        k.coalesce_restated(&with_style, &mut engine, false);
+        let tr_only = StyleMask::of(StyleId::Translate);
+        assert_eq!(k.take_restated(), vec![(k2, tr_only), (k5, tr_only)]);
+        assert!(k.restated_is_empty());
+    }
+
+    #[test]
+    fn set_viewport_basis_touches_only_retained_translates_and_preserves_region() {
+        use exact_kernel::{
+            ContentRegion, Overflow, PositionType, PropId, PropValue, RegionInputs, TextMetrics,
+        };
+        use std::rc::Rc;
+
+        let mut k = Kernel::with_monospace();
+        let sized = |w: f32, h: f32| {
+            let mut s = StyleProps::default();
+            s.width = Dimension::Points(w);
+            s.height = Dimension::Points(h);
+            s.mask.set(StyleId::Width);
+            s.mask.set(StyleId::Height);
+            s
+        };
+        let mut owner_style = sized(300.0, 200.0);
+        owner_style.position_type = PositionType::Relative;
+        owner_style.overflow_x = Overflow::Hidden;
+        owner_style.overflow_y = Overflow::Hidden;
+        owner_style.mask.set(StyleId::PositionType);
+        owner_style.mask.set(StyleId::OverflowX);
+        owner_style.mask.set(StyleId::OverflowY);
+        let mut pending_style = StyleProps::default();
+        pending_style.position_type = PositionType::Absolute;
+        pending_style.mask.set(StyleId::PositionType);
+        let mut text_style = StyleProps::default();
+        text_style
+            .set_dynamic(StyleId::FontSize, &StyleValue::Text("10vh".into()))
+            .unwrap();
+        let mut em_panel = StyleProps::default();
+        em_panel
+            .set_dynamic(StyleId::FontSize, &StyleValue::Text("10vh".into()))
+            .unwrap();
+        em_panel
+            .set_dynamic(StyleId::Height, &StyleValue::Text("1em".into()))
+            .unwrap();
+        em_panel
+            .set_viewport_translate(StyleId::Translate, vh(50.0))
+            .unwrap();
+        let ops = vec![
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::Text,
+            },
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Text,
+            },
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::View,
+            },
+            style_op(1, sized(400.0, 200.0)),
+            style_op(2, owner_style),
+            style_op(3, sized(300.0, 200.0)),
+            style_op(4, text_style),
+            style_op(5, pending_style),
+            style_op(6, em_panel),
+            Op::SetProp {
+                id: 4,
+                prop: PropId::Text,
+                value: PropValue::Str("hello region".into()),
+            },
+            Op::SetProp {
+                id: 5,
+                prop: PropId::Text,
+                value: PropValue::Str("pending".into()),
+            },
+            Op::SetChildren {
+                id: 3,
+                children: vec![4],
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![3, 5],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 6],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        k.apply(1, 1, &ops).unwrap();
+        let binding = ContentRegion {
+            owner: k.node(2).unwrap().key,
+            content: k.node(3).unwrap().key,
+            pending: k.node(5).unwrap().key,
+        };
+        k.set_content_region(Some(binding)).unwrap();
+        let inputs = RegionInputs {
+            catalog: 1,
+            consumer_revision: 0,
+        };
+        k.compute_region_layout(1, Offer::definite(400.0, 200.0), inputs)
+            .unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(4).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 100.0));
+        let first = k.region_text_request().cloned().expect("pending request");
+        let rev_before = first.stamp().metric_revision();
+
+        // Speculative basis change touches only retained translate rows;
+        // font-size, em height, paragraph metric revision and pending region
+        // request all wait for layout.
+        assert!(!k.set_viewport_basis(400.0, 600.0).unwrap());
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(k.node(4).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        assert!(!k.set_viewport_basis(400.0, 200.0).unwrap());
+        let _ = k.take_restated();
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 100.0));
+        assert!(k.region_text_request() == Some(&first));
+        assert_eq!(
+            k.node(4)
+                .unwrap()
+                .paragraph_stamp()
+                .unwrap()
+                .metric_revision(),
+            rev_before,
+            "refused resize rollback must not bump paragraph metric_revision"
+        );
+        // The original in-flight answer resolves and publishes in one pass.
+        let metrics = TextMetrics {
+            width: 80.0,
+            height: 20.0,
+            first_baseline: Some(16.0),
+            pending: false,
+        };
+        assert!(k.resolve_region_text(&first, metrics, Rc::new(())).unwrap());
+        let pub_receipt = k
+            .compute_region_layout(1, Offer::definite(400.0, 200.0), inputs)
+            .unwrap();
+        assert!(pub_receipt.current);
+        assert!(k.region_text_request().is_none());
+
+        // Committed basis change updates translate immediately, then layout
+        // resolves font-size/em-height and invalidates the region.
+        assert!(!k.set_viewport_basis(400.0, 600.0).unwrap());
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        k.compute_region_layout(1, Offer::definite(400.0, 600.0), inputs)
+            .unwrap();
+        assert_eq!(k.node(4).unwrap().style.font_size, 60.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 60.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(60.0));
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        let second = k.region_text_request().cloned().expect("reissued request");
+        assert!(second != first);
+        assert!(k
+            .resolve_region_text(&second, metrics, Rc::new(()))
+            .unwrap());
+    }
+
+    #[test]
+    fn layout_offer_reconciles_stale_early_translate_basis_and_screen_clear() {
+        let mut k = Kernel::with_monospace();
+        let keys = mount(
+            &mut k,
+            vec![(2, vp_style(StyleId::Translate, vh(50.0), false))],
+        );
+        let k2 = keys[0];
+        k.compute_layout(1, Offer::definite(400.0, 200.0)).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 100.0));
+
+        // Early basis moves translate to 300, then layout at the old offer (400x200)
+        // clears the early basis and restates translate back to 100.
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 300.0));
+        k.compute_layout(1, Offer::definite(400.0, 200.0)).unwrap();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 100.0));
+        assert_eq!(
+            k.take_restated(),
+            vec![(k2, StyleMask::of(StyleId::Translate))]
+        );
+
+        // Clearing env.screen while an early translate basis is set resolves
+        // against that early basis rather than the older layout env.
+        let mut env = Env::default();
+        env.screen = Some((1000.0, 800.0));
+        k.set_env(env).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 400.0));
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        assert!(k.restated_is_empty());
+        k.set_env(Env::default()).unwrap();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(
+            k.take_restated(),
+            vec![(k2, StyleMask::of(StyleId::Translate))]
+        );
+    }
+}

@@ -307,6 +307,13 @@ final class RasterBackend: @unchecked Sendable {
     var stopped = false
     var paused = false
     var wakePending = false
+    /// Set when the session's first tree is in or its first boot failed (LLP 1011 §4,
+    /// "A window's first show"); under `lock`. Until then a decode a worker starts for
+    /// a picture on screen, other than an SVG's, runs at the main thread's QoS inside
+    /// `firstShowDecodes`. A decode counts by its source's best order, so a size that
+    /// an off-screen view asks of a source also on screen counts too.
+    private var firstShowEnded = false
+    private let firstShowDecodes = DispatchGroup()
     var metadataReads = 0
     var decoded = 0
     var refusals = 0
@@ -317,15 +324,25 @@ final class RasterBackend: @unchecked Sendable {
     private(set) var testWorkerRequests = 0
     var testBeforeInspect: ((String) -> Void)?
     var testBeforeSubmit: ((String) -> Void)?
+    var testBeforeDecode: (() -> Void)?
+    /// An applied boot is about to end the first show and wait for its decodes.
+    var testFirstShowWaits: (() -> Void)?
     var testAfterInspect: ((String) -> Void)?
     func setHasTestRequest(_ value: Bool) { lock.lock(); hasTestRequest = value; lock.unlock() }
     #endif
     private var budgetNotice: [UInt64] = []
+    /// A picture on screen waits for room to grow into (`RasterLoader.regrow`):
+    /// a change in the bytes views hold wakes a pass that looks again.
+    private var roomWanted = false
+    private var roomChanged = false
     init(id: UInt64, budget: UInt64 = RasterLoader.minimumBudget, sourceLimit: Int = defaultSourceLimit, metadataLimit: Int = 64) {
         self.id = id; self.budget = budget; self.sourceLimit = sourceLimit; self.metadataLimit = metadataLimit
     }
     func setBudget(_ bytes: UInt64) { lock.lock(); budget = bytes; lock.unlock() }
     func setHasDeferred(_ value: Bool) { lock.lock(); hasDeferred = value; lock.unlock() }
+    func setRoomWanted(_ value: Bool) { lock.lock(); roomWanted = value; lock.unlock() }
+    /// Whether the bytes views hold changed while a picture waited for room, cleared as it is read.
+    func takeRoomChanged() -> Bool { lock.lock(); defer { roomChanged = false; lock.unlock() }; return roomChanged }
 
     func acquire(_ name: String, resolver: AssetResolver, order: RasterOrder = .unplaced, want: RasterWant? = nil) -> RasterAcquire {
         RasterWorkers.shared.start()
@@ -345,7 +362,9 @@ final class RasterBackend: @unchecked Sendable {
         let key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver))
         if let known = byName[key], let source = sources[known]?.value, source.resolver === resolver,
            !source.cancellation.isCancelled {
-            if isAppFile && (appStamp == nil || source.appStamp != appStamp) {
+            // Share a known missing `app:/` source (both stamps nil) until the file arrives;
+            // evict when the file appears, disappears, or changes stamp on disk.
+            if isAppFile && source.appStamp != appStamp {
                 cold.removeAll { $0 === source }
                 byName.removeValue(forKey: key)
                 sources.removeValue(forKey: source.id)
@@ -437,11 +456,19 @@ final class RasterBackend: @unchecked Sendable {
         wake()
     }
     private func pruneLocked() {
-        sources = sources.filter { $0.value.value != nil }
-        byName = byName.filter { sources[$0.value]?.value != nil }
+        var deadSources = false
+        for box in sources.values where box.value == nil { deadSources = true; break }
+        if deadSources { sources = sources.filter { $0.value.value != nil } }
+        var deadNames = false
+        for id in byName.values where sources[id]?.value == nil { deadNames = true; break }
+        if deadNames { byName = byName.filter { sources[$0.value]?.value != nil } }
     }
     private func pendingMetadataLocked() -> Int {
-        sources.values.compactMap(\.value).filter { $0.metadata == nil && $0.failure == nil }.count
+        var n = 0
+        for box in sources.values {
+            if let s = box.value, s.metadata == nil && s.failure == nil { n += 1 }
+        }
+        return n
     }
     private func retire(_ sources: [RasterSource]) {
         for source in sources { exact_raster_session_retire_generation(id, source.id) }
@@ -655,12 +682,12 @@ final class RasterBackend: @unchecked Sendable {
             let offered = snap.requestedPixel(metadata: metadata)
             var pixel = offered
             lock.lock(); let currentBudget = budget; lock.unlock()
-            let used = exact_raster_stats(id)
-            let held = used.resident_bytes - min(used.resident_bytes, used.cold_bytes)
-            let available = Int(currentBudget - min(currentBudget, held))
             let hdr = metadata.hdr && snap.allowsHDR
             let aspect = snap.svgAspect(metadata: metadata)
-            var plan = RasterDecodePlan.fit(metadata, pixel: pixel, available: available, hdr: hdr, aspect: aspect)
+            // As `RasterLoader.available`: the budget less the pixels views hold.
+            let available = Int(currentBudget - min(currentBudget, exact_raster_stats(id).pinned_bytes))
+            // Its size and depth with the budget to itself (LLP 1100 D7).
+            var plan = RasterDecodePlan.fit(metadata, pixel: pixel, available: Int(currentBudget), hdr: hdr, aspect: aspect)
             if plan == nil || plan!.peakBytes > available {
                 // Off-screen views park on main; on-screen views ask main to
                 // release off-screen pictures first when other views hold bytes.
@@ -752,6 +779,17 @@ final class RasterBackend: @unchecked Sendable {
         if live { exact_raster_session_control(id, 5) }
         if cancelled { wake() }
     }
+    /// A boot's tree is in, or the boot failed. The first call ends the window's first
+    /// show (LLP 1011 §4): a decode that starts later runs at its worker's own QoS. If
+    /// that tree applied, it waits, at most 100 ms, until each decode the first show
+    /// counted has landed or failed, so the boot pass that follows takes its picture.
+    func endFirstShow(applied: Bool) {
+        #if DEBUG
+        if applied, lock.withLock({ !firstShowEnded }) { testFirstShowWaits?() }
+        #endif
+        lock.lock(); let first = !firstShowEnded; firstShowEnded = true; lock.unlock()
+        if first, applied { _ = firstShowDecodes.wait(timeout: .now() + .milliseconds(100)) }
+    }
     func decode(_ work: ExactRasterWork) {
         // Pixels are made on a worker only: no pass on main, a mount pass included, decodes.
         assert(!Thread.isMainThread, "a raster decode on the main thread")
@@ -761,7 +799,23 @@ final class RasterBackend: @unchecked Sendable {
         let metadata = source?.metadata
         let input = source?.input
         let stopped = self.stopped
+        // Count no SVG's decode: one with text renders on main (`RasterImage.decodeSVG`), which the first show's wait holds
+        let awaited = !firstShowEnded && source?.order.onScreen == true && metadata?.svg != true
+        if awaited { firstShowDecodes.enter() }
         lock.unlock()
+        // Run a counted decode at the waiting main thread's QoS, leave the group at that QoS, then drop back
+        let qos = qos_class_self()
+        if awaited {
+            let raised = pthread_set_qos_class_self_np(qos_class_main(), 0)
+            assert(raised == 0, "a first-show decode was not raised to the main thread's QoS")
+        }
+        defer {
+            if awaited {
+                firstShowDecodes.leave()
+                let restored = pthread_set_qos_class_self_np(qos, 0)
+                assert(restored == 0, "a first-show decode did not drop back to its worker's QoS")
+            }
+        }
         guard !stopped, exact_raster_is_cancelled(work.permit) == 0,
               let source, let metadata, let input, let resolver = source.resolver else {
             exact_raster_fail(work.permit); return
@@ -786,7 +840,9 @@ final class RasterBackend: @unchecked Sendable {
                     try input.withBytes { bytes, file in
                         guard exact_raster_is_cancelled(work.permit) == 0 else { throw RasterFailure.decode }
                         #if DEBUG
-                        lock.lock(); let decline = testDeclines > 0; testDeclines = max(0, testDeclines - 1); lock.unlock()
+                        lock.lock(); let decline = testDeclines > 0, beforeDecode = testBeforeDecode
+                        testDeclines = max(0, testDeclines - 1); lock.unlock()
+                        beforeDecode?()
                         if decline { throw RasterFailure.decode }
                         #endif
                         return try RasterImage.decode(bytes, metadata: metadata, plan: plan, charge: charge, sourceOwner: source,
@@ -823,12 +879,15 @@ final class RasterBackend: @unchecked Sendable {
     }
     func notifyBudgetChange() {
         let s = exact_raster_stats(id)
-        let signature = [s.waiting_budget, s.resident_bytes + s.reserved_bytes]
+        // A lease let go of moves its bytes from pinned to cold, which is room.
+        let signature = [s.waiting_budget, s.resident_bytes + s.reserved_bytes, s.pinned_bytes]
         lock.lock(); pruneLocked()
         let changed = signature != budgetNotice
         budgetNotice = signature
+        let room = changed && roomWanted
+        if room { roomChanged = true }
         lock.unlock()
-        if changed && s.waiting_budget > 0 { wake() }
+        if changed && (s.waiting_budget > 0 || room) { wake() }
     }
     func reset(stop: Bool) {
         lock.lock(); stopped = stop
@@ -838,7 +897,7 @@ final class RasterBackend: @unchecked Sendable {
             let pending = source.wants; source.wants.removeAll(); return pending
         }
         let evicted = cold; cold.removeAll()
-        sources.removeAll(); byName.removeAll(); hasDeferred = false; lock.unlock()
+        sources.removeAll(); byName.removeAll(); hasDeferred = false; roomWanted = false; roomChanged = false; lock.unlock()
         for want in wants {
             let req = want.kill()
             if req != 0 { exact_raster_cancel(id, req) }

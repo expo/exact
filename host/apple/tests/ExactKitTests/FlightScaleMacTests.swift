@@ -182,8 +182,10 @@ final class FlightScaleMacTests: XCTestCase {
     /// Caught mid-way, a flight flies on from its clip as shown, its rect and
     /// radius, with the content view unlayered as in an app: AppKit's
     /// geometry, which knows nothing of the card's scale, is the clip's.
-    /// Its place gone before it lands, it stands at its clip's top left,
-    /// unscaled at its own size, and the clip goes.
+    /// Its place gone before it lands, it goes back to the parent it flew
+    /// from, where it lay at lift or where a frame op in flight put it,
+    /// unscaled, and the clip goes, as on UIKit (`FlightScaleIOSTests`): the
+    /// flight layer takes no clicks (LLP 1156.008.001 A2).
     func testAnInterruptedFlightAndALandingWithoutItsPlace() throws {
         let p = Presenter()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 402, height: 874), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -215,7 +217,21 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertNil(clip.superview, "the clip goes")
         XCTAssertNil(card.flightLook)
         XCTAssertEqual(card.layer?.affineTransform() ?? .identity, .identity, "unscaled")
-        XCTAssertEqual(card.frame, NSRect(x: 150, y: 144, width: 402, height: 714), "at its clip's top left, its own size")
+        XCTAssertTrue(card.superview === content, "in the parent it flew from")
+        XCTAssertEqual(card.frame, NSRect(x: 0, y: 62, width: 402, height: 714), "where it lay at lift")
+        // The flight begun from the card never lifted: landing it moves nothing.
+        p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertTrue(other.superview === content)
+
+        p.beginFlight(op); p.presentFlight(2, 0.5); p.flightsBatchApplied()
+        let moved = NSRect(x: 20, y: 80, width: 300, height: 500)
+        p.applyFrame(card, moved)
+        XCTAssertTrue(card.superview is FlightClip, "a frame op in flight goes to its slot")
+        let second = try XCTUnwrap(p.flights[2])
+        second.slot?.removeFromSuperview()
+        p.landFlight(second)
+        XCTAssertTrue(card.superview === content)
+        XCTAssertEqual(card.frame, moved, "where the frame op put it")
     }
 
     /// The arriver's corners as its style says when it lands, not as they
@@ -258,7 +274,8 @@ final class FlightScaleMacTests: XCTestCase {
     /// Its clip as its style says when it lands: an image's interpolated
     /// radius, on a backing layer, clipped it, and it lands unclipped with its
     /// overflow visible; a box whose overflow changed in flight keeps the new
-    /// one, its radius on its layer only where it clips.
+    /// one, its radius on its layer only where it clips; a scroller that
+    /// reaches leaves the clip to its scroll view (`clipsItself`).
     func testALandedArriverTakesTheClipItsStyleGivesIt() throws {
         let p = Presenter()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 402, height: 874), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -295,6 +312,89 @@ final class FlightScaleMacTests: XCTestCase {
             XCTAssertEqual(card.layer?.cornerRadius ?? -1, to == "hidden" ? 18 : 0, accuracy: 0.01, "its radius on its layer only where it clips")
             card.removeFromSuperview()
         }
+        let pane = NodeView(id: 3, kind: "view", presenter: p)
+        p.views[3] = pane; content.addSubview(pane)
+        pane.frame = NSRect(x: 0, y: 62, width: 402, height: 714)
+        pane.applyStyle(["overflow_x": .string("hidden"), "overflow_y": .string("auto")]); pane.applyBoxLayer()
+        pane.setReach(NSEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        XCTAssertFalse(pane.clipsToBounds)
+        var fly = BatchOp(op: .flight, nodeID: 3)
+        fly.payload["from"] = NSNumber(value: 1)
+        p.beginFlight(fly); p.presentFlight(3, 0.5); p.flightsBatchApplied()
+        p.landFlight(try XCTUnwrap(p.flights[3]))
+        XCTAssertFalse(pane.clipsToBounds, "the strip its reach draws is not cut off")
+        XCTAssertEqual(pane.layer?.masksToBounds, false)
+    }
+
+    func testZoomableScrollerKeepsZoomWhileItsOnlyChildFlies() throws {
+        _ = NSApplication.shared
+        let preferences = DisplayPreferences.agent
+        DisplayPreferences.agent = (false, false)
+        defer { DisplayPreferences.agent = preferences }
+        let p = Presenter()
+        defer { p.reset() }
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "scroll",
+             "props": ["scrollZoom": "2"],
+             "style": ["overflow_x": "auto", "overflow_y": "auto", "min_zoom": 1.0, "max_zoom": 4.0]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+            ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 100, "h": 100],
+            ["op": "frame", "id": 3, "x": 0, "y": 0, "w": 300, "h": 300],
+            ["op": "content", "id": 3, "w": 200, "h": 200],
+            ["op": "frame", "id": 4, "x": 20, "y": 20, "w": 200, "h": 200],
+        ]))
+        let scroller = try XCTUnwrap(p.views[3])
+        let sv = try XCTUnwrap(scroller.scroll)
+        let child = try XCTUnwrap(p.views[4])
+        XCTAssertEqual(sv.magnification, 2, accuracy: 0.01)
+        XCTAssertTrue(sv.zoom?.child === child)
+
+        // Start a flight on the scroller's only child, then apply another batch so `settleZoom` runs mid-flight.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        XCTAssertTrue(p.isFlying(child))
+        p.apply(wireBatch([
+            ["op": "frame", "id": 4, "x": 20, "y": 20, "w": 220, "h": 220],
+            ["op": "content", "id": 3, "w": 220, "h": 220],
+        ]))
+        XCTAssertNotNil(sv.zoom, "flying the sole child must not drop zoom")
+        XCTAssertEqual(sv.magnification, 2, accuracy: 0.01, "zoom scale stays at 2 while the child flies")
+        XCTAssertTrue(sv.zoom?.child === child)
+        XCTAssertEqual(p.flights[4]?.slot?.frame, NSRect(x: 0, y: 0, width: 220, height: 220),
+                       "flying zoomed child's slot keeps document origin (0, 0)")
+
+        // Adding a second sibling alongside the flying child still drops zoom (two children cannot zoom).
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "view"],
+            ["op": "children", "id": 3, "ids": [4, 5]],
+            ["op": "frame", "id": 5, "x": 0, "y": 220, "w": 100, "h": 40],
+        ]))
+        XCTAssertNil(sv.zoom, "a second child alongside a flying child drops zoom")
+        XCTAssertEqual(sv.magnification, 1, accuracy: 0.01)
+
+        // Removing the extra sibling and landing restores zoom cleanly.
+        p.apply(wireBatch([
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "destroy", "id": 5],
+            ["op": "land", "id": 4],
+            ["op": "props", "id": 3, "set": ["scrollZoom": "2.5"]],
+        ]))
+        XCTAssertFalse(p.isFlying(child))
+        XCTAssertEqual(sv.magnification, 2.5, accuracy: 0.01)
+        XCTAssertTrue(sv.zoom?.child === child)
     }
 }
 #endif

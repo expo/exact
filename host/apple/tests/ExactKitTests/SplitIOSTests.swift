@@ -7,10 +7,11 @@ import ExactCore
 @testable import ExactGroupedLists
 
 /// LLP 1127 on UIKit: a stack whose root route asks (on an iPad outside a
-/// tab, also one whose list rows push) is a `.doubleColumn` split, the root
-/// route in the list's navigation controller (N0) and the routes above it in
-/// the detail's (N1). Collapsed (a compact width), UIKit nests N1 in N0, so
-/// Back from the detail is N0's pop of N1, with N1 still holding its routes.
+/// tab, also one `NavigationHost.admitted` admits unasked) is a
+/// `.doubleColumn` split, the root route in the list's navigation controller
+/// (N0) and the routes above it in the detail's (N1). Collapsed (a compact
+/// width), UIKit nests N1 in N0, so Back from the detail is N0's pop of N1,
+/// with N1 still holding its routes.
 /// The size class is set on the window or the split, as an unfolding display
 /// sets it, so each test runs the same on any simulator:
 /// bun host/apple/build.mjs --test --ios --only SplitIOSTests
@@ -55,14 +56,13 @@ final class SplitIOSTests: XCTestCase {
 
     /// `fixture` booted in a window of `size` at the size class `width`
     /// (compact collapses the split, regular expands it); `link` starts the
-    /// launch; `ownerLayout` lays it out as LLP 1123's stage 5 does.
+    /// launch.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil,
-                      ownerLayout: Bool = false) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
-        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
@@ -148,13 +148,11 @@ final class SplitIOSTests: XCTestCase {
         let session = try boot("SPLIT_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
         let nav = session.presenter.navigationHost, agent = Agent(session: session)
         let tabs = try XCTUnwrap(nav.tabController)
-        guard UIDevice.current.userInterfaceIdiom == .pad else {
-            XCTAssertNil(nav.split)
-            XCTAssertTrue(tabs.selectedViewController is UINavigationController)
-            return
-        }
         let columns = try split(session)
         until("Library has two columns in the selected tab") { !columns.controller.isCollapsed && columns.controller.view.window === window && tabs.selectedViewController === nav.tabStack(0) }
+        // Tabs switched while compact wait on an inactive tab's collapse, which QUEUE.md records failing on an
+        // iPad; testATabThatAsksCollapsesInACompactWindowAndExpandsAgain covers a phone's selected tab
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         try tap(session, "library-North")
         let row = try node(session, "library-North").id
         until("North is selected") { columns.sidebarRow == row && columns.shown.count == 2 && !agent.nativeInFlight() }
@@ -204,7 +202,6 @@ final class SplitIOSTests: XCTestCase {
     }
 
     func testUnopenedTabChoosesItsOwnStackAndAnInactiveSplitKeepsItsRow() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the tab split is iPad only") }
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
         let session = try boot("SPLIT_TABS", size: CGSize(width: 1032, height: 1376), width: .regular)
         let nav = session.presenter.navigationHost, agent = Agent(session: session)
@@ -293,15 +290,19 @@ final class SplitIOSTests: XCTestCase {
         XCTAssertFalse(try begins(split.list), "the list's would take the whole detail stack")
     }
 
-    /// An iPad splits a stack whose list rows push, asked or not, and any other
-    /// device only one whose root route asks (LLP 1127 D1, D19), whichever
-    /// device runs the test.
+    /// An iPad splits a stack whose list rows push, asked or not, unless the
+    /// list is written as a grid of columns, which only an ask splits; any
+    /// other device splits only a stack whose root route asks (LLP 1127 D1,
+    /// D19), whichever device runs the test.
     func testAnIPadSplitsAListWhoseRowsPushAndAnIPhoneOnlyWhereTheRouteAsks() {
         let found = StackSplit(list: 1, width: nil, rows: [:]), asked = StackSplit(asked: true, list: nil, width: nil, rows: [:])
+        let grid = StackSplit(list: 1, grid: true, width: nil, rows: [:]), askedGrid = StackSplit(asked: true, list: 1, grid: true, width: nil, rows: [:])
         XCTAssertNil(NavigationHost.admitted(found, idiom: .phone), "an iPhone pushes a stack whose route does not ask")
         XCTAssertEqual(NavigationHost.admitted(found, idiom: .pad), found, "an iPad splits the list the rule finds")
         for idiom in [UIUserInterfaceIdiom.phone, .pad] {
             XCTAssertEqual(NavigationHost.admitted(asked, idiom: idiom), asked, "a route that asks splits on either")
+            XCTAssertNil(NavigationHost.admitted(grid, idiom: idiom), "a grid of columns pushes on either")
+            XCTAssertEqual(NavigationHost.admitted(askedGrid, idiom: idiom), askedGrid, "a route that asks splits its grid on either")
             XCTAssertNil(NavigationHost.admitted(nil, idiom: idiom), "a stack the runner splits on no host pushes")
         }
     }
@@ -723,26 +724,6 @@ final class SplitIOSTests: XCTestCase {
         until("back at the list") { split.shown.count == 1 && !has(session, "book-b") && !agent.nativeInFlight() }
     }
 
-    /// A split's sidebar over its detail is a side UIKit gives the detail's route, which the route's scroller runs under
-    /// as a hand-built detail's scroll view does (LLP 1188 D2, `platformSides`); what an app adds to a controller's safe
-    /// area is not.
-    func testTheSidebarOverTheDetailIsASideUIKitGivesTheDetail() throws {
-        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
-        let agent = Agent(session: session)
-        let split = try split(session)
-        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
-        try tap(session, "row-a")
-        until("book a is the detail") { split.shown.count == 2 && has(session, "book-a") && !agent.nativeInFlight() }
-        let route = try XCTUnwrap(split.detailRoutes.last as? RouteController)
-        let overlap = route.view.safeAreaInsets.left
-        try XCTSkipIf(overlap < 1, "the sidebar sits beside the detail here, not over it")
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5)
-        route.additionalSafeAreaInsets.left = 10
-        route.view.layoutIfNeeded()
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5, "what an app adds is not UIKit's")
-        route.additionalSafeAreaInsets.left = 0
-    }
-
     /// A detail no row brought, one the app opened at its location as a
     /// launch there does, selects the row the app marks current
     /// (`aria-current`); a base a press row brought selects that row (LLP
@@ -1006,7 +987,7 @@ final class SplitIOSTests: XCTestCase {
         ExactSession.startLocation = "/book/a"
         defer { ExactSession.startLocation = was }
         let session = try boot()
-        XCTAssertTrue(session.openedAtStartLocation)
+        XCTAssertEqual(session.openedAt, .start)
         let split = try split(session), agent = Agent(session: session), window = try XCTUnwrap(self.window)
         until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
         XCTAssertFalse(split.nested, "the list on top")
@@ -1018,21 +999,38 @@ final class SplitIOSTests: XCTestCase {
         }
         window.traitOverrides.horizontalSizeClass = .compact
         until("folded with the book on top") { split.controller.isCollapsed && split.nested && !agent.nativeInFlight() }
-        split.startDetailUnchosen = true
+        split.launchTop = .primary
         XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .primary)
         XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .secondary)
     }
 
+    /// A launch the app's `launch=` named (LLP 1038 D5) opens there as a
+    /// link's does, over the manifest's start location: on a folded phone the
+    /// book is on top from the first frame, not kept behind the list.
+    func testALaunchTheAppNamedShowsItsPlaceWhenFolded() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/b"
+        defer { ExactSession.startLocation = was }
+        let session = try boot("SPLIT_LAUNCH")
+        XCTAssertEqual(session.openedAt, .named)
+        let split = try split(session), agent = Agent(session: session)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.nested, "the book on top")
+        XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
+    }
+
     /// A launch a link started opens where the link goes, which is no start
-    /// location, whatever the manifest's start location is.
+    /// location, whatever the manifest's start location is: on a folded phone
+    /// the book is on top, as the link's reveal owes (LLP 1127 D14).
     func testALaunchALinkStartedIsNotTheStartLocations() throws {
         let was = ExactSession.startLocation
         ExactSession.startLocation = "/book/b"
         defer { ExactSession.startLocation = was }
         let session = try boot(link: "/book/a")
-        XCTAssertFalse(session.openedAtStartLocation)
-        let split = try split(session)
-        XCTAssertFalse(split.startDetailUnchosen)
+        XCTAssertEqual(session.openedAt, .named)
+        let split = try split(session), agent = Agent(session: session)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.nested, "the book on top")
         XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
     }
 

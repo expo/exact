@@ -37,7 +37,7 @@ test('formatDate labels strict day keys without shifting their calendar day', ()
   for (const key of ['2026-10-16', '2024-02-29', '2000-02-29', '2400-02-29', '0001-01-01', '0099-12-31', '9999-12-31']) {
     const ms = Date.parse(`${key}T00:00:00Z`);
     for (const loc of ['', 'de', 'fr', 'ar-EG']) {
-      for (const style of ['medium', 'month-year', 'month-day', 'iso']) {
+      for (const style of ['medium', 'month-year', 'month-day', 'weekday', 'weekday-short', 'weekday-narrow', 'month', 'month-short', 'iso']) {
         const want = roster.x_formatDate(ms, 0, style, loc);
         for (const offset of [-1080, -720, -420, 0, 345.5, 840, 1080]) {
           expect(roster.x_formatDate(key, offset, style, loc)).toBe(want);
@@ -51,7 +51,7 @@ test('formatDate labels strict day keys without shifting their calendar day', ()
     '2024-02-09 ', '2024-02-09\n', '2024-02-09T00:00:00Z', '1707436800000',
     '２０２４-02-09', '2024-٠٢-09']) {
     for (const loc of ['', 'de']) {
-      for (const style of ['medium', 'month-year', 'month-day', 'iso']) {
+      for (const style of ['medium', 'month-year', 'month-day', 'weekday', 'weekday-short', 'weekday-narrow', 'month', 'month-short', 'iso']) {
         expect(roster.x_formatDate(key, 0, style, loc)).toBe('');
       }
     }
@@ -90,5 +90,33 @@ test('formatTime iso is 24-hour zero-padded ASCII across every locale', () => {
     for (const loc of ['', 'de', 'ar-EG', 'dz']) {
       expect(roster.x_formatTime(ms, offset, 'iso', loc)).toBe(want);
     }
+  }
+});
+
+test('computed currency codes and digit counts match en-US and de, and invalid values print ""', () => {
+  const codes = Object.keys(roster.CODES);
+  expect(codes.length).toBe(24);
+  for (const loc of ['', 'de']) {
+    const intl = loc || 'en-US';
+    for (const code of codes) {
+      const want = new Intl.NumberFormat(intl, { style: 'currency', currency: code }).format(1234.5);
+      expect(roster.x_formatNumber(1234.5, 'currency', code, loc)).toBe(want);
+    }
+    for (const bad of ['XXX', 'usd', ' USD', '', 'toString', '__proto__', 'constructor']) {
+      expect(roster.x_formatNumber(1.5, 'currency', bad, loc)).toBe('');
+    }
+    for (const bad of [-1, 101, 2.5, NaN, Infinity, -Infinity]) {
+      expect(roster.x_formatNumber(1.5, 'decimal', bad, loc)).toBe('');
+    }
+    for (const n of [1.5, -0]) {
+      expect(roster.x_formatNumber(n, 'decimal', -0, loc)).toBe(roster.x_formatNumber(n, 'decimal', 0, loc));
+    }
+  }
+  for (const bad of [-1, 101, 2.5, NaN, Infinity, -Infinity]) {
+    expect(roster.x_toFixed(1.5, bad)).toBe('');
+    expect(roster.x_toFixed(1e21, bad)).toBe('');
+  }
+  for (const n of [1.5, -0]) {
+    expect(roster.x_toFixed(n, -0)).toBe(roster.x_toFixed(n, 0));
   }
 });

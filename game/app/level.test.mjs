@@ -40,6 +40,12 @@ test('a level-only game bakes its declared type without an art directory', () =>
     expect(build).toContain('bake_files::bake_game_level::<Logic>');
     expect(build.replaceAll('\\\\', '/')).toContain('bake/src/files.rs');
     expect(build).not.toContain('bake_art(');
+    const bakeMain = readFileSync(resolve(dir, '.shells/bake/main.rs'), 'utf8');
+    expect(bakeMain.replaceAll('\\\\', '/')).toContain('contract/cli/src/output.rs');
+    expect(bakeMain).toContain('output::blocking_output();');
+    expect(bakeMain.indexOf('output::blocking_output();')).toBeLessThan(bakeMain.indexOf('std::env::args_os()'));
+    const bakeManifest = Bun.TOML.parse(readFileSync(resolve(dir, '.shells/bake/Cargo.toml'), 'utf8'));
+    expect(bakeManifest.target['cfg(unix)'].dependencies.libc).toBe('0.2');
     expect(readFileSync(resolve(dir, '.shells/gpu/Cargo.toml'), 'utf8')).not.toContain('exact-game-bake.workspace = true');
     expect(readFileSync(resolve(dir, '.shells/web/Cargo.toml'), 'utf8')).not.toContain('exact-data-host');
     const windows = Bun.TOML.parse(readFileSync(resolve(dir, '.shells/windows/Cargo.toml'), 'utf8'));
@@ -105,8 +111,10 @@ test('a declared app data crate is linked into generated game hosts', () => {
       expect(manifest.match(/app-data = /g)).toHaveLength(2);
     }
     for (const host of ['web', 'apple', 'linux']) {
-      expect(readFileSync(resolve(dir, `.shells/${host}/build.rs`), 'utf8'))
-        .toContain('bake_data_declaration::<app_data::SaveData>');
+      const build = readFileSync(resolve(dir, `.shells/${host}/build.rs`), 'utf8');
+      expect(build).toContain('let source: app_data::SaveData = Default::default();');
+      expect(build).toContain('let host_work = exact_game_app::hands_out_work!(source);');
+      expect(build).toContain(`exact_game_app::bake_data_declaration("${host}",`);
     }
     writeFileSync(resolve(dir, 'data/Cargo.toml'), '[package]\nname = "other-data"\nversion = "0.1.0"\nworkspace = "../.shells"\n');
     expect(() => gameShells(dir, game, resolve(import.meta.dir, '..')))
@@ -271,9 +279,12 @@ test('a game shares the Apple host only when the build will bake the shared entr
     expect(shares({EXACT_APPLE_LINK:'plan'})).toBe(false);
     expect(shares({EXACT_NATIVE_SOURCE:'0'.repeat(64)})).toBe(false);
     expect(shares({EXACT_RUST_BUNDLE:dir})).toBe(false);
-    expect(sharesAppleEntry({link:['sqlite']}, {EXACT_APPLE_LINK:'plan'})).toBe(true);
+    expect(sharesAppleEntry({link:['sqlite']}, {EXACT_APPLE_LINK:'plan'})).toBe(false);
+    expect(sharesAppleEntry({link:['sqlite']}, {EXACT_UPDATE_TRUST:'production'})).toBe(false);
+    expect(sharesAppleEntry({link:['sqlite']}, {EXACT_APPLE_LINK:'all', EXACT_UPDATE_TRUST:'production'})).toBe(true);
     expect(sharesAppleEntry({preload:{feed:{url:'https://example.com/feed'}}}, {})).toBe(false);
     expect(sharesAppleEntry({preload:{}}, {})).toBe(true);
+    expect(sharesAppleEntry({frame_health:{mode:'off'}}, {})).toBe(false);
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 

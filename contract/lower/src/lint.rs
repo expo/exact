@@ -1,25 +1,136 @@
 //! Refusals that need no types: an element's tag, its attributes' names,
 //! and its literal style values against their rows.
 
-use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
+use crate::{dataset, error, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel::StyleId;
 use exact_motion::animation::LONGHANDS;
 
+#[derive(Default)]
+struct ArmTargets {
+    total: usize,
+    pressable: Vec<usize>,
+    first_non_pressable: Option<usize>,
+}
+
+/// Targets sharing one literal `id`, indexed by choice arm so each `(id, arms)`
+/// query runs without rescanning every matching target.
+struct ActionTargets<S> {
+    total: usize,
+    pressable: Vec<usize>,
+    root_non_pressable: Option<usize>,
+    in_arm: std::collections::BTreeMap<(S, bool), ArmTargets>,
+}
+
+impl<S> Default for ActionTargets<S> {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            pressable: Vec::new(),
+            root_non_pressable: None,
+            in_arm: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+impl<S: Ord + Copy> ActionTargets<S> {
+    fn push(&mut self, arms: &[(S, bool)], presses: bool) {
+        let index = self.total;
+        self.total += 1;
+        for &arm in arms {
+            let sub = self.in_arm.entry(arm).or_default();
+            sub.total += 1;
+            if presses {
+                sub.pressable.push(index);
+            }
+        }
+        if presses {
+            self.pressable.push(index);
+        } else if let Some(&last) = arms.last() {
+            self.in_arm
+                .entry(last)
+                .or_default()
+                .first_non_pressable
+                .get_or_insert(index);
+        } else {
+            self.root_non_pressable.get_or_insert(index);
+        }
+    }
+
+    /// Resolve a target reference at choice path `arms`.
+    /// Because every choice site in a tree has one ancestor path, opposite arms
+    /// along `arms` are pairwise disjoint subtrees and any prefix path is
+    /// identified by its last choice arm (or `None` at the root).
+    fn resolve(&self, arms: &[(S, bool)]) -> Option<&'static str> {
+        let excluded: usize = arms
+            .iter()
+            .filter_map(|&(site, arm)| self.in_arm.get(&(site, !arm)))
+            .map(|sub| sub.total)
+            .sum();
+        debug_assert!(excluded <= self.total);
+        if excluded == self.total {
+            return Some("names no element in this view with that literal id");
+        }
+        if self.pressable.is_empty() {
+            return Some("names an element with no press");
+        }
+        // A conditional target may disappear. An unconditional earlier id wins.
+        let mut block = self.root_non_pressable.unwrap_or(self.total);
+        for &arm in arms {
+            if let Some(index) = self
+                .in_arm
+                .get(&arm)
+                .and_then(|sub| sub.first_non_pressable)
+            {
+                block = block.min(index);
+            }
+        }
+        let total_pressable = self.pressable.partition_point(|&index| index < block);
+        if total_pressable == 0 {
+            return Some("names an element with no press");
+        }
+        let excluded_pressable: usize = arms
+            .iter()
+            .filter_map(|&(site, arm)| self.in_arm.get(&(site, !arm)))
+            .map(|sub| sub.pressable.partition_point(|&index| index < block))
+            .sum();
+        debug_assert!(excluded_pressable <= total_pressable);
+        if total_pressable > excluded_pressable {
+            None
+        } else {
+            Some("names an element with no press")
+        }
+    }
+}
+
 /// Check literal references in the expanded view, where component arguments
 /// have their values. Computed names resolve against the mounted elements.
-pub(crate) fn action_targets(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerError>) {
+pub(crate) fn action_targets(
+    checked: &contract_types::Checked<'_>,
+    refusals: &mut error::Refusals,
+) {
+    if refusals.at_limit() {
+        return;
+    }
     let checking = contract_checking::Checking::new(checked);
     let view = checking.expanded();
-    if !view.walk().any(|node| {
-        node.element()
-            .is_some_and(|(_, _, attrs)| attrs.iter().any(|a| a.name == "aria-actions"))
-    }) {
+    // Skip the branch walk when no element carries a non-blank literal `aria-actions`,
+    // without splitting or hashing every name before the diagnostic cap can stop.
+    let has_actions = view.walk().any(|node| {
+        node.element().is_some_and(|(_, _, attrs)| {
+            attrs.iter().any(|a| {
+                a.name == "aria-actions"
+                    && matches!(&a.value, Expr::Str(names, _) if !names.trim_ascii().is_empty())
+            })
+        })
+    });
+    if !has_actions {
         return;
     }
     let mut refs = Vec::new();
-    let mut targets = std::collections::BTreeMap::new();
+    let mut targets: std::collections::HashMap<&str, ActionTargets<contract_checking::Site>> =
+        std::collections::HashMap::new();
     let branches =
         view.structure()
             .walk_regions_with((Vec::new(), false), |node, (arms, inline)| {
@@ -41,57 +152,49 @@ pub(crate) fn action_targets(checked: &contract_types::Checked<'_>, out: &mut Ve
         };
         let attr = |name: &str| attrs.iter().find(|a| a.name == name);
         let id = attr("id").map(|a| &a.value);
-        if let Some(actions) = attr("aria-actions") {
-            if let Expr::Str(names, _) = &actions.value {
-                refs.push((names, id, actions.span, arms.clone()));
-            }
-        }
         if let Some(Expr::Str(id, _)) = id {
             let presses = attr("press").is_some()
                 || (matches!(tag, "link" | "button") || inline && crate::prose::phrasing(tag))
                     && attr("href")
                         .is_some_and(|a| !matches!(&a.value, Expr::Str(s, _) if s.is_empty()));
-            targets
-                .entry(id.as_str())
-                .or_insert_with(Vec::new)
-                .push((arms, presses));
+            targets.entry(id.as_str()).or_default().push(&arms, presses);
+        }
+        if let Some(actions) = attr("aria-actions") {
+            if let Expr::Str(names, _) = &actions.value {
+                if !names.trim_ascii().is_empty() {
+                    refs.push((names, id, actions.span, arms));
+                }
+            }
         }
     }
+    let mut seen_in_attr = std::collections::HashSet::new();
+    let mut resolved = std::collections::BTreeMap::new();
     for (names, own, span, arms) in refs {
+        seen_in_attr.clear();
+        let branch = arms.last().copied();
         for name in names.split_ascii_whitespace() {
+            if !seen_in_attr.insert(name) {
+                continue;
+            }
             let reason = if matches!(own, Some(Expr::Str(id, _)) if id == name) {
                 "names the element itself"
             } else {
-                // Only opposite arms of the same choice exclude a target.
-                let mut mounted = targets
-                    .get(name)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(path, _)| {
-                        arms.iter()
-                            .zip(path)
-                            .take_while(|(a, b)| a.0 == b.0)
-                            .all(|(a, b)| a.1 == b.1)
-                    })
-                    .peekable();
-                if mounted.peek().is_none() {
-                    "names no element in this view with that literal id"
-                // A conditional target may disappear. An unconditional earlier id wins.
-                } else if mounted
-                    .take_while(|(path, presses)| *presses || !arms.starts_with(path))
-                    .any(|(_, presses)| *presses)
-                {
+                let outcome = *resolved.entry((name, branch)).or_insert_with(|| {
+                    targets.get(name).map_or(
+                        Some("names no element in this view with that literal id"),
+                        |entry| entry.resolve(&arms),
+                    )
+                });
+                let Some(reason) = outcome else {
                     continue;
-                } else {
-                    "names an element with no press"
-                }
+                };
+                reason
             };
-            out.push(LowerError {
+            if refusals.record(LowerError {
                 id: "lower-aria-action-target",
                 message: format!("`aria-actions` id `{name}` {reason}"),
                 span,
-            });
-            if out.len() >= MAX_REFUSALS {
+            }) {
                 return;
             }
         }
@@ -182,8 +285,10 @@ const ARIA: &[&str] = &[
     "aria-valuetext",
 ];
 
-/// The physical longhands for a CSS logical box property (r37 t1 wrote `padding-block`),
-/// in a left-to-right, top-to-bottom flow.
+/// The physical longhands for a CSS logical box property Contract does not
+/// admit (r37 t1 wrote `padding-block`): block sides, which are top and bottom
+/// with no `writing-mode`. The inline sides of `padding`, `margin` and `inset`
+/// are admitted (LLP 1001 §1).
 fn logical(name: &str) -> Option<String> {
     let (base, rest) = ["padding", "margin", "inset"]
         .into_iter()
@@ -197,15 +302,8 @@ fn logical(name: &str) -> Option<String> {
     };
     Some(match rest {
         "-block" => format!("{} and {}", side("top"), side("bottom")),
-        "-inline" => format!(
-            "{} and {} in a left-to-right flow",
-            side("left"),
-            side("right")
-        ),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
         _ => return None,
     })
 }
@@ -430,6 +528,18 @@ pub(crate) fn host_name_declared(a: &Attr) -> Option<LowerError> {
     })
 }
 
+/// Why an ARIA attribute ruled out for good is refused, and what to write
+/// instead (expo/exact#2779).
+fn ruled_out_aria(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "aria-owns" => "Contract's tree is the accessibility tree, and no native host has a property that re-parents it; nest the items under their owner, or reorder across lists with `reorderFor` and `reorderGroup`",
+        "aria-autocomplete" => "no native platform has a counterpart; a combobox says what it is with `role=\"combobox\"`, `aria-expanded`, `aria-controls` and `aria-activedescendant` (docs/recipes/combobox.md)",
+        "aria-colcount" | "aria-colindex" | "aria-colindextext" => "each host counts the columns a table mounts (LLP 1166.001 D3); remove it",
+        "aria-rowindextext" => "a row's place is a whole number (LLP 1166.001 D3); write it as `aria-rowindex`",
+        _ => return None,
+    })
+}
+
 pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
     if let Some(declared) = host_name_declared(a) {
         return declared;
@@ -516,7 +626,9 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
                 .copied()
                 .filter(|n| tags::attr(n).is_some())
                 .collect();
-            let what = if ARIA.contains(&a.name.as_str()) {
+            let what = if let Some(why) = ruled_out_aria(&a.name) {
+                format!("is ARIA's, and Contract does not carry it: {why}")
+            } else if ARIA.contains(&a.name.as_str()) {
                 "is ARIA's, and Contract does not carry it yet".to_string()
             } else {
                 match tags::similar_attr(&a.name, false) {
@@ -572,15 +684,19 @@ impl<'a> Substituted<'a> {
 /// tokens are judged across the arms, as lowering judges them
 /// (`type_tokens`), with what a lint does not know left out: declared fonts
 /// and the node's children.
-fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
+fn shorthand(
+    a: &Attr,
+    names: &Substituted,
+    whole_literals: &crate::theme::WholeLiterals<'_>,
+) -> Result<(), LowerError> {
     let mut budget = DERIVE_READS;
     let Some(value) = known_arms(&a.value, names, &mut budget) else {
         return Ok(());
     };
-    let a = Attr { value, ..a.clone() };
-    if a.name == "font"
+    let checked = Attr { value, ..a.clone() };
+    if checked.name == "font"
         && crate::type_tokens::tokens_named(
-            &a,
+            &checked,
             exact_forma::Kind::Type,
             &[],
             &Default::default(),
@@ -590,7 +706,34 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     {
         return Ok(());
     }
-    shorthands::component(&a.value, &a.name, 0).map(|_| ())
+    let first = shorthands::component(&checked.value, &checked.name, 0)?;
+    if checked.name == "columns" {
+        let authored_map = crate::theme::authored_literals_in(&checked.value);
+        let authored_ok = a.written && !a.name.starts_with("::");
+        let part = Attr {
+            value: first,
+            ..checked.clone()
+        };
+        let mut errs = Vec::new();
+        values::check_style_all(
+            &part,
+            &[StyleId::ColumnWidth],
+            &Ty::Unknown,
+            &[],
+            &Default::default(),
+            &Default::default(),
+            Some(&authored_map),
+            &|s, raw| authored_ok && whole_literals.contains_literal(s, raw),
+            &mut errs,
+        );
+        if let Some(e) = crate::theme::reconcile_split_errors(&checked, errs)
+            .into_iter()
+            .next()
+        {
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 /// A press offset's known derive arms, with local names retaining their scope.
@@ -676,23 +819,27 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// rows. The driver runs this when an earlier pass refused, so a misspelled
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
-    let mut out = lint_components(file, |_| true, &Default::default());
+    let shapes = contract_types::Shapes::from_decls(file);
+    let mut out = lint_components(file, |_| true, &shapes, None, None);
+    for s in &file.styles {
+        for a in &s.attrs {
+            out.extend(crate::anchor_inset::style(a).err());
+        }
+    }
     // The written views' swipe rules, which lowering checks beside the anatomy (LLP 1057.001 §8)
     out.extend(crate::handlers::swipe::judge_written(file));
     out
 }
 
-/// A bad literal value (`color="notacolor"`) in a component of the root's
-/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
-/// from the root, so without this it built clean and was refused only at the
-/// component's first use, far from the edit.
-pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerError> {
-    let Some(root) = file.components.first() else {
-        return Vec::new();
-    };
+/// Which of `file`'s components the root's view uses, directly or through
+/// another it uses: the ones lowering inlines. The root is the first.
+pub(crate) fn reached(file: &File) -> Vec<bool> {
     let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
+    let mut todo = Vec::new();
+    if let Some(first) = reached.first_mut() {
+        *first = true;
+        todo.push(0);
+    }
     while let Some(i) = todo.pop() {
         fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             for n in nodes {
@@ -720,67 +867,156 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
             }
         }
     }
+    reached
+}
+
+/// A bad literal value (`color="notacolor"`) in a component of the root's
+/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
+/// from the root, so without this it built clean and was refused only at the
+/// component's first use, far from the edit.
+pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError> {
+    let Some(root) = file.components.first() else {
+        return Vec::new();
+    };
+    let reached = reached(file);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge
     // only what needs no context: a literal value outside SVG (whose
     // attributes lowering renames). An attribute's name, a value read from a
     // prop, and a row whose meaning depends on its element are the caller's.
-    fn literal(nodes: &[Node], out: &mut Vec<Span>) {
-        for n in nodes {
-            match n {
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    ..
-                } if tag != "svg" => {
-                    out.extend(attrs.iter().filter_map(|a| {
-                        matches!(
-                            a.value,
-                            Expr::Str(..) | Expr::Number(..) | Expr::Template(..)
-                        )
-                        .then_some(a.span)
-                    }));
-                    literal(children, out);
-                }
-                Node::Element { .. } => {}
-                node => {
-                    for list in node.child_lists() {
-                        literal(list, out);
-                    }
+    if !(0..file.components.len()).any(&unused) {
+        return Vec::new();
+    }
+    let (mut spans, mut set_errors) = (Vec::new(), Vec::new());
+    let non_svg = |n: &Node, _: &()| {
+        [(!matches!(n, Node::Element { tag, .. } if tag == "svg")).then_some(()); 2]
+    };
+    for (i, c) in file.components.iter().enumerate() {
+        if !unused(i) {
+            continue;
+        }
+        for (n, _) in Node::walk_with(&c.view, (), non_svg) {
+            if let Node::Element { tag, attrs, .. } = n {
+                if tag != "svg" {
+                    spans.extend(
+                        attrs
+                            .iter()
+                            .filter_map(|a| match &a.value {
+                                Expr::Str(_, s) | Expr::Number(_, s) | Expr::Template(_, s) => {
+                                    Some([a.span, *s])
+                                }
+                                _ => None,
+                            })
+                            .flatten(),
+                    );
                 }
             }
         }
     }
-    let mut spans = Vec::new();
-    for (i, c) in file.components.iter().enumerate() {
-        if unused(i) {
-            literal(&c.view, &mut spans);
+    let mut errors = lint_components(
+        file,
+        unused,
+        &types.shapes,
+        Some(types),
+        Some(&mut set_errors),
+    );
+    errors.retain(|e| {
+        e.id == "lower-anchor-inset"
+            || (matches!(e.id, "lower-attr-value" | "forma-unknown-token")
+                && spans.contains(&e.span))
+    });
+    errors.extend(set_errors);
+    error::shown_distinct(errors, MAX_REFUSALS, |_| {})
+}
+
+fn is_substituted(e: &Expr, names: &Substituted) -> bool {
+    match e {
+        Expr::Ident(n, _) => {
+            !names.hidden.contains(&n.as_str()) && names.values.contains(&n.as_str())
         }
+        Expr::Unary(contract_syntax::UnOp::Neg, inner, _) => is_substituted(inner, names),
+        Expr::Template(parts, _) => parts.iter().any(|p| match p {
+            contract_syntax::TemplatePart::Expr(inner) => is_substituted(inner, names),
+            contract_syntax::TemplatePart::Text(_) => false,
+        }),
+        _ => false,
     }
-    if spans.is_empty() {
-        return Vec::new();
+}
+
+fn expr_mentions_substituted(e: &Expr, names: &Substituted) -> bool {
+    match e {
+        Expr::Ident(n, _) => {
+            !names.hidden.contains(&n.as_str()) && names.values.contains(&n.as_str())
+        }
+        Expr::Unary(_, inner, _)
+        | Expr::Some(inner, _)
+        | Expr::NamedArg(_, inner, _)
+        | Expr::Typed(inner, _, _) => expr_mentions_substituted(inner, names),
+        Expr::Member(inner, _, _) => expr_mentions_substituted(inner, names),
+        Expr::Binary(_, a, b, _) => {
+            expr_mentions_substituted(a, names) || expr_mentions_substituted(b, names)
+        }
+        Expr::Ternary(c, a, b, _) => {
+            expr_mentions_substituted(c, names)
+                || expr_mentions_substituted(a, names)
+                || expr_mentions_substituted(b, names)
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            expr_mentions_substituted(subject, names)
+                || expr_mentions_substituted(some, &names.hiding([var.as_str()]))
+                || expr_mentions_substituted(none, names)
+        }
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            expr_mentions_substituted(value, names)
+                || expr_mentions_substituted(body, &names.hiding([name.as_str()]))
+        }
+        Expr::Call(_, args, _) | Expr::List(args, _) => {
+            args.iter().any(|a| expr_mentions_substituted(a, names))
+        }
+        Expr::Template(parts, _) => parts.iter().any(|p| match p {
+            contract_syntax::TemplatePart::Expr(inner) => expr_mentions_substituted(inner, names),
+            contract_syntax::TemplatePart::Text(_) => false,
+        }),
+        Expr::Arrow { params, body, .. } => {
+            expr_mentions_substituted(body, &names.hiding(params.iter().map(String::as_str)))
+        }
+        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => false,
     }
-    let mut errors = lint_components(file, unused, shapes);
-    errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
-    errors
 }
 
 fn lint_components(
     file: &File,
     checked: impl Fn(usize) -> bool,
     shapes: &contract_types::Shapes,
+    types: Option<&contract_types::Types>,
+    mut set: Option<&mut Vec<LowerError>>,
 ) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
-    crate::theme::bind_axes(file);
     let _theme = crate::theme::lint_scope(file);
+    crate::theme::bind_axes(file);
+    let whole_literals = crate::theme::WholeLiterals::collect_file(file);
+    type Ctx<'a> = (
+        &'a [contract_syntax::StyleDecl],
+        &'a crate::keyframes::Context<'a>,
+        &'a crate::theme::WholeLiterals<'a>,
+    );
     fn walk(
         nodes: &[Node],
+        parent: crate::anchor_inset::Parent<'_>,
+        ctx: Ctx<'_>,
         names: &Substituted,
         errors: &mut Vec<LowerError>,
-        constants: &crate::keyframes::Context,
+        set: &mut Option<&mut Vec<LowerError>>,
     ) {
         for n in nodes {
             match n {
@@ -791,37 +1027,54 @@ fn lint_components(
                     span,
                     ..
                 } => {
-                    let mut attrs = std::borrow::Cow::Borrowed(attrs.as_slice());
-                    values::fold_attr_templates(&mut attrs, &|e, string_only| {
-                        constants.template_constant(e, string_only)
+                    let mut folded = std::borrow::Cow::Borrowed(attrs.as_slice());
+                    values::fold_attr_templates(&mut folded, &|e, string_only| {
+                        ctx.1.template_constant(e, string_only)
                     });
-                    let attrs = attrs.as_ref();
+                    let attrs = folded.as_ref();
                     if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
                         errors.push(unknown_tag(tag, *span));
                     } else {
                         let coerced = svg::coerce_lengths(tag, false, attrs, None);
                         let attrs = coerced.as_deref().unwrap_or(attrs);
+                        let anchor = crate::anchor_inset::check_lint(
+                            attrs,
+                            ctx.0,
+                            parent,
+                            |e| is_substituted(e, names),
+                            |e| expr_mentions_substituted(e, names),
+                        );
+                        errors.extend(anchor.errors);
                         // Activity compilation consumes `slot` before lowering (LLP 1126.001 WP8).
                         // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`), and `disclosure=` a
                         // row's chevron (`disclosure.rs`).
-                        for a in attrs.iter().filter(|a| {
-                            a.name != "class"
-                                && a.name != "delete"
-                                && a.name != "disclosure"
-                                && a.name != "slot"
-                                // A swipe's selectors, which the written-view walk judges (LLP 1057.001 §8)
-                                && !(matches!(a.name.as_str(), "swipe-flick" | "swipe-follow") && !native::is_module_tag(tag))
-                                && a.name != crate::row_look::ROW_LOOK
-                                && !native::leftover(tag, a)
-                                && !native::declared(tag, a)
-                                && !names.imported.contains(&a.name.as_str())
-                        }) {
+                        for a in attrs
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, a)| {
+                                !anchor.skip.contains(idx)
+                                    && a.name != "class"
+                                    && a.name != "delete"
+                                    && a.name != "disclosure"
+                                    && a.name != "slot"
+                                    // A swipe's selectors, which the written-view walk judges (LLP 1057.001 §8)
+                                    && !(matches!(a.name.as_str(), "swipe-flick" | "swipe-follow") && !native::is_module_tag(tag))
+                                    && a.name != crate::row_look::ROW_LOOK
+                                    && !native::leftover(tag, a)
+                                    && !native::declared(tag, a)
+                                    && !names.imported.contains(&a.name.as_str())
+                            })
+                            .map(|(_, a)| a)
+                        {
                             if let Some(e) = native::refused(tag, a) {
                                 errors.push(e);
                                 continue;
                             }
                             if dataset::word(&a.name).is_some() {
                                 errors.extend(dataset::refused(a));
+                                continue;
+                            }
+                            if crate::anchor_inset::row(a).is_some() {
                                 continue;
                             }
                             // A state part's row (`:hover opacity`, LLP 1121 D8) or `@media` row.
@@ -845,15 +1098,10 @@ fn lint_components(
                             } else if let Some((query, name)) =
                                 contract_syntax::media::media_of(&a.name)
                             {
-                                if !crate::media_rules::is_admitted_style(name, &a.value) {
-                                    errors.push(LowerError {
-                                        id: "lower-media-attr",
-                                        message: format!(
-                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only{}",
-                                            css_hint(name).unwrap_or_default()
-                                        ),
-                                        span: a.span,
-                                    });
+                                if let Some(e) = crate::media_rules::refuse_attr(
+                                    name, query, &a.value, a.span, None,
+                                ) {
+                                    errors.push(e);
                                     continue;
                                 }
                                 row = contract_syntax::Attr {
@@ -864,22 +1112,73 @@ fn lint_components(
                             } else {
                                 a
                             };
+                            if let Some(tags::AttrTarget::Prop(p)) = tags::attr(&a.name) {
+                                let out = set.as_deref_mut().unwrap_or(errors);
+                                out.extend(crate::roles::check_aria_number_value(p, a).err());
+                                out.extend(crate::roles::check_aria_state_value(p, a).err());
+                                if p == exact_kernel::PropId::GlassGroup {
+                                    out.extend(values::glass_group(&a.value).err());
+                                } else if p != exact_kernel::PropId::ImageSource {
+                                    let aria_bool = values::aria_bool_literal(&a.name, p, &a.value);
+                                    let value = aria_bool.as_ref().unwrap_or(&a.value);
+                                    out.extend(
+                                        values::check_prop_value(
+                                            &a.name,
+                                            value,
+                                            a.span,
+                                            p,
+                                            &Ty::Unknown,
+                                        )
+                                        .err(),
+                                    );
+                                }
+                                continue;
+                            }
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(
                                 &a.name, &a.value,
                             ) {
                                 None => Err(unknown_attr(tag, a)),
+                                // A custom property is one declaration of its node's row (LLP 1123 D5)
+                                Some(tags::AttrTarget::Styles([StyleId::SafeAreaProperties])) => {
+                                    let mut value = a.value.clone();
+                                    crate::values::call_tokens(&mut value, &mut None);
+                                    crate::nodes::custom_props::refusal(
+                                        &a.name,
+                                        &value,
+                                        ctx.2.contains_attr(a),
+                                    )
+                                    .map_or(Ok(()), Err)
+                                }
                                 // A family is resolved against declared fonts.
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
-                                    values::check_style_value(
+                                    let fallback = values::fallback_tokens(a, rows)?;
+                                    let unchanged_fallback =
+                                        matches!(fallback, std::borrow::Cow::Borrowed(_));
+                                    let a = &*fallback;
+                                    let grid = values::grid_tokens(a, rows);
+                                    let authored_map = grid
+                                        .as_ref()
+                                        .map(|_| crate::theme::authored_literals_in(&a.value));
+                                    let orig = a;
+                                    let a = grid.as_ref().unwrap_or(a);
+                                    let authored_ok = unchanged_fallback
+                                        && orig.written
+                                        && !orig.name.starts_with("::");
+                                    let mut errs = Vec::new();
+                                    values::check_style_all(
                                         a,
                                         rows,
                                         &Ty::Unknown,
                                         &[],
                                         &Default::default(),
                                         &Default::default(),
-                                    )
+                                        authored_map.as_ref(),
+                                        &|s, raw| authored_ok && ctx.2.contains_literal(s, raw),
+                                        &mut errs,
+                                    );
+                                    errs.into_iter().next().map_or(Ok(()), Err)
                                 }
                                 // The shorthand's parts, as lowering checks them: `flex="none"`
                                 // was refused here as a grow number beside another error
@@ -901,17 +1200,15 @@ fn lint_components(
                                             )
                                         })
                                 }
-                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names),
+                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names, ctx.2),
                                 Some(_) => Ok(()),
                             };
-                            // An expression over a token is folded by the
+                            // A colour expression over a token is folded by the
                             // build (a synthetic token, LLP 1121 D3), not here,
                             // in a choice's arm as in a whole value; the other
-                            // arms are checked here.
-                            let folded = |t: &str| {
-                                t.contains('(')
-                                    && crate::theme::words(t).any(exact_kernel::style::theme::names)
-                            };
+                            // arms (and math over length tokens, which the
+                            // bound lint scope resolves) are checked here.
+                            let folded = crate::theme::scan::has_synthetic_expr;
                             let mut leaves = Vec::new();
                             crate::theme::literal_leaves(&a.value, &mut leaves);
                             if leaves.iter().any(|(t, _)| folded(t)) {
@@ -925,15 +1222,58 @@ fn lint_components(
                             }
                         }
                     }
-                    walk(children, names, errors, constants);
+                    let tag_parent = crate::anchor_inset::Parent::Tag(tag);
+                    walk(children, tag_parent, ctx, names, errors, set);
+                }
+                Node::Each {
+                    var,
+                    index,
+                    list,
+                    body,
+                    ..
+                } => {
+                    let inner = ctx.1.for_each(var, index.as_deref(), list);
+                    let mut binds = vec![var.as_str()];
+                    if let Some(index) = index {
+                        binds.push(index.as_str());
+                    }
+                    let hidden = names.hiding(binds);
+                    walk(body, parent, (ctx.0, &inner, ctx.2), &hidden, errors, set);
+                }
+                Node::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    let some_ctx = ctx.1.for_match_some(&some.0, subject);
+                    let hidden = names.hiding([some.0.as_str()]);
+                    walk(
+                        &some.1,
+                        parent,
+                        (ctx.0, &some_ctx, ctx.2),
+                        &hidden,
+                        errors,
+                        set,
+                    );
+                    let none_ctx = ctx.1.for_none();
+                    walk(none, parent, (ctx.0, &none_ctx, ctx.2), names, errors, set);
                 }
                 node => {
+                    let child_parent = if matches!(node, Node::Use { .. }) {
+                        crate::anchor_inset::Parent::Unknown
+                    } else {
+                        parent
+                    };
                     for (list, binds) in node.scoped_child_lists() {
-                        if binds.is_empty() {
-                            walk(list, names, errors, constants);
+                        let hidden;
+                        let scoped = if binds.is_empty() {
+                            names
                         } else {
-                            walk(list, &names.hiding(binds.iter()), errors, constants);
-                        }
+                            hidden = names.hiding(binds.iter());
+                            &hidden
+                        };
+                        walk(list, child_parent, ctx, scoped, errors, set);
                     }
                 }
             }
@@ -971,9 +1311,17 @@ fn lint_components(
                 imported: imported.clone(),
             },
         };
-        let scope = Scope::default();
+        let scope = types
+            .and_then(|t| t.components.get(i).map(|ct| t.component_scope(c, ct)))
+            .unwrap_or_default();
         let constants = crate::keyframes::Context::new(&file.fns, &scope, shapes);
-        walk(&c.view, &names, &mut errors, &constants);
+        let root_parent = if i == 0 {
+            crate::anchor_inset::Parent::Root
+        } else {
+            crate::anchor_inset::Parent::Unknown
+        };
+        let ctx = (&file.styles[..], &constants, &whole_literals);
+        walk(&c.view, root_parent, ctx, &names, &mut errors, &mut set);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).
     for (_, c) in
@@ -986,13 +1334,14 @@ fn lint_components(
     if checked(0) {
         errors.extend(crate::anatomy::platform(file));
     }
-    errors.truncate(MAX_REFUSALS);
     // A param by its full name, never its token's (LLP 1121 D15).
-    let params = crate::params::tokens(file);
-    for e in &mut errors {
-        e.message = crate::params::shown(&e.message, &params);
-    }
-    errors
+    let shown =
+        std::cell::LazyCell::new(|| crate::params::Shown::new(&crate::params::tokens(file)));
+    error::shown_distinct(errors, MAX_REFUSALS, |message| {
+        if message.contains(crate::params::PREFIX) {
+            *message = shown.text(message);
+        }
+    })
 }
 
 /// What to write for a CSS property Exact does not take, on an element or in a `style`.
@@ -1009,6 +1358,112 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
             "; leave it off: {}",
             crate::edits::MARKER_POSITION
         )),
+        "outline-offset" => Some(
+            "; `outline-offset` belongs inside a `:focus-visible` block beside `outline` (LLP 1104 D6, LLP 1121 D8)"
+                .into(),
+        ),
+        "-exact-safe-area" => Some(
+            "; `-exact-safe-area` was retired in favour of `-exact-safe-area-ignore`: `none` is `-exact-safe-area-ignore=\"container\"`, edges are `-exact-safe-area-ignore=\"container <edges>\"`, and `auto` is the default, as `contract migrate` rewrites them. A bar is `-exact-safe-area-bar=\"<edge>\"`"
+                .into(),
+        ),
+        "-exact-scroll-edge-effect" => Some(
+            "; `-exact-scroll-edge-effect` was split per edge: `soft` is `-exact-scroll-edge-effect-style=\"top right bottom left soft\"` (or `hard`), `none` is `-exact-scroll-edge-effect-hidden=\"top right bottom left\"`, and `automatic` is the default. `contract migrate` rewrites them"
+                .into(),
+        ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ActionTargets;
+
+    fn reference_resolve(
+        targets: &[(Vec<(usize, bool)>, bool)],
+        arms: &[(usize, bool)],
+    ) -> Option<&'static str> {
+        let mut mounted = targets
+            .iter()
+            .filter(|(path, _)| {
+                arms.iter()
+                    .zip(path)
+                    .take_while(|(a, b)| a.0 == b.0)
+                    .all(|(a, b)| a.1 == b.1)
+            })
+            .peekable();
+        if mounted.peek().is_none() {
+            Some("names no element in this view with that literal id")
+        } else if mounted
+            .take_while(|(path, presses)| *presses || !arms.starts_with(path))
+            .any(|(_, presses)| *presses)
+        {
+            None
+        } else {
+            Some("names an element with no press")
+        }
+    }
+
+    #[test]
+    fn action_targets_index_matches_reference_scan_across_generated_choice_trees() {
+        let mut seed = 0x3272_0009_u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed
+        };
+        #[allow(clippy::too_many_arguments)]
+        fn build_tree(
+            depth: usize,
+            arms: &mut Vec<(usize, bool)>,
+            next_site: &mut usize,
+            next: &mut impl FnMut() -> u64,
+            all_paths: &mut Vec<Vec<(usize, bool)>>,
+            targets: &mut Vec<(Vec<(usize, bool)>, bool)>,
+            index: &mut ActionTargets<usize>,
+        ) {
+            all_paths.push(arms.clone());
+            let count = (next() % 3) as usize;
+            for _ in 0..count {
+                let kind = next() % 4;
+                if kind == 0 && depth < 5 {
+                    let site = *next_site;
+                    *next_site += 1;
+                    for branch in [false, true] {
+                        arms.push((site, branch));
+                        build_tree(depth + 1, arms, next_site, next, all_paths, targets, index);
+                        arms.pop();
+                    }
+                } else if kind == 1 || kind == 2 {
+                    let presses = (next() & 1) == 0;
+                    targets.push((arms.clone(), presses));
+                    index.push(arms, presses);
+                }
+            }
+        }
+
+        for case in 0..128 {
+            let mut arms = Vec::new();
+            let mut next_site = 0usize;
+            let mut all_paths = Vec::new();
+            let mut targets = Vec::new();
+            let mut index = ActionTargets::default();
+            build_tree(
+                0,
+                &mut arms,
+                &mut next_site,
+                &mut next,
+                &mut all_paths,
+                &mut targets,
+                &mut index,
+            );
+            for query in &all_paths {
+                assert_eq!(
+                    index.resolve(query),
+                    reference_resolve(&targets, query),
+                    "case {case}, query {query:?}, targets {targets:?}"
+                );
+            }
+        }
     }
 }

@@ -539,11 +539,19 @@ impl<D: DataSource> Presenter<D> {
                 let Some(node) = self.host.kernel().node(id) else {
                     return;
                 };
-                // Cut to `maxlength`, then without the line breaks HTML's value
-                // sanitization takes from a written value, as the web hatch's
-                // write leaves it.
+                // Cut to `maxlength`, then run HTML's value sanitization algorithm
+                // for the field's type (`number`, `url`, `email`, text, textarea),
+                // matching the web hatch's DOM write.
                 let limited = exact_kernel::control::limit_text(node.props, &text);
-                let value = exact_kernel::control::field_value(node.props, limited).into_owned();
+                let value = if exact_kernel::control::resolved_input_type(node.props) == "number" {
+                    if exact_kernel::control::is_valid_floating_point_number(limited) {
+                        limited.to_owned()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    exact_kernel::control::field_value(node.props, limited).into_owned()
+                };
                 let said = match protected {
                     true => "protected".to_owned(),
                     false => format!("{} chars", limited.chars().count()),
@@ -555,7 +563,7 @@ impl<D: DataSource> Presenter<D> {
                 self.mark_field(id, &value, caret, false);
                 self.forget_replaced_choices();
                 let bound = self.bound_text(id);
-                self.host.values.watch(id, Some(bound.clone()));
+                self.host.watch_value(id);
                 self.chosen.insert(id, (value.clone(), bound));
                 let heard = (self.host.runner().handlers_of(id)).contains(&EventKind::Input);
                 let error = match heard {
@@ -585,16 +593,50 @@ impl<D: DataSource> Presenter<D> {
         None
     }
 
-    /// The loop's next deadline: a runner timer, hatch or scroll completion.
-    pub fn timer_due_ms(&self) -> Option<f64> {
-        let nominal = self.host.runner().waits().next_check();
+    /// Next deadline that [`Self::advance`] can service, excluding idle and
+    /// visible frame waits that run only at their dedicated loop points.
+    pub fn advance_due_ms(&self) -> Option<f64> {
+        let waits = self.host.runner().waits();
+        let wait = [
+            self.timers_hidden.then_some(waits.frame.due_ms).flatten(),
+            waits.update.due_ms,
+            waits.scrollend.due_ms,
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min);
         let after = self.hatches.shared().and_then(|shared| shared.after_due());
         self.timer_or_scroll_due_ms()
             .into_iter()
             .chain(after)
             .chain(self.module_due())
-            .chain(nominal)
+            .chain(wait)
+            .reduce(f64::min)
+    }
+
+    /// The loop's next deadline: a runner timer, hatch or scroll completion.
+    pub fn timer_due_ms(&self) -> Option<f64> {
+        let waits = self.host.runner().waits();
+        self.advance_due_ms()
+            .into_iter()
+            .chain(waits.frame.due_ms)
+            .chain(waits.idle.due_ms)
             .chain(self.idle_timer_retry.then_some(self.host.now()))
+            .reduce(f64::min)
+    }
+
+    /// Next non-idle deadline owed by a service turn (`advance`, `pump`,
+    /// `run_commands`, `poll_images`), excluding idle admission waits.
+    pub fn non_idle_wake_due_ms(&self) -> Option<f64> {
+        let now = self.host.now();
+        self.advance_due_ms()
+            .into_iter()
+            .chain(self.host.runner().waits().frame.due_ms)
+            .chain(crate::pads::due())
+            .chain(self.host.motion_due_ms().filter(|due| *due > now))
+            .chain(self.lowered_svg_hover_due_ms().filter(|due| *due > now))
+            .chain(self.image_turn_due_in_ms().map(|ms| now + ms))
+            .chain(self.surfaces.performance_due_in_ms().map(|ms| now + ms))
             .reduce(f64::min)
     }
 
@@ -602,13 +644,11 @@ impl<D: DataSource> Presenter<D> {
     /// (`pads.rs`): when a loop wakes. An agent's jump steps only to the
     /// runner's, and the pads' land at the turn after it.
     pub fn wake_due_ms(&self) -> Option<f64> {
-        let now = self.host.now();
-        self.timer_due_ms()
+        let waits = self.host.runner().waits();
+        self.non_idle_wake_due_ms()
             .into_iter()
-            .chain(crate::pads::due())
-            .chain(self.host.motion_due_ms().filter(|due| *due > now))
-            .chain(self.image_turn_due_in_ms().map(|ms| now + ms))
-            .chain(self.surfaces.performance_due_in_ms().map(|ms| now + ms))
+            .chain(waits.idle.due_ms)
+            .chain(self.idle_timer_retry.then_some(self.host.now()))
             .reduce(f64::min)
     }
 
@@ -836,11 +876,11 @@ impl<D: DataSource> Presenter<D> {
                 self.hatches.capture = Some(chain.clone());
                 chain
             }
-            (None, Phase::Cancel) => Vec::new(),
-            (None, _) => {
+            (None, Phase::Move) if self.pointer_can_free_move() => {
                 let hit = self.hit(x, y);
                 self.hatch_chain(hit)
             }
+            (None, _) => Vec::new(),
         };
         self.hatch_mark(chain)
     }

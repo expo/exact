@@ -56,6 +56,11 @@ pub trait Package: 'static {
     /// The app went to the foreground or left it; the context's
     /// `foreground` already says so.
     fn foreground(&mut self, _shown: bool) {}
+    /// Whether this package decodes call arguments with exact IEEE-754 float
+    /// round-trip instead of `serde_json`'s default reader.
+    fn exact_numbers(&self) -> bool {
+        false
+    }
     /// The session ends; nothing is called after.
     fn destroy(&mut self) {}
 }
@@ -159,8 +164,22 @@ impl Notifier {
     /// Raise the interface's event `name` with `args`, a JSON array (LLP
     /// 1133.004 D6): delivered in order, once, with the device's origin.
     pub fn emit(&self, name: &str, args: Json) {
+        self.emit_registered(None, name, args);
+    }
+
+    /// Raise a declared event for the registration captured at installation.
+    pub fn emit_for(&self, registration: u64, name: &str, args: Json) {
+        assert!((1..(1 << 53)).contains(&registration));
+        self.emit_registered(Some(registration), name, args);
+    }
+
+    fn emit_registered(&self, registration: Option<u64>, name: &str, args: Json) {
         let seq = (self.seq).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let body = json!({ "extension": self.extension, "event": name, "args": args, "seq": seq });
+        let mut body =
+            json!({ "extension": self.extension, "event": name, "args": args, "seq": seq });
+        if let Some(registration) = registration {
+            body["registration"] = json!(registration);
+        }
         self.changed(&format!("exact-event:{body}"));
     }
 }
@@ -176,7 +195,10 @@ pub(crate) struct Shared {
     pub(crate) session: String,
     pub(crate) origin: RefCell<String>,
     pub(crate) request: Cell<Option<u64>>,
+    pub(crate) registration: Cell<Option<u64>>,
+    pub(crate) registrations: RefCell<std::collections::BTreeSet<u64>>,
     pub(crate) foreground: Cell<bool>,
+    pub(crate) window_inactive: Rc<Cell<bool>>,
     pub(crate) now: Rc<Cell<f64>>,
     pub(crate) lines: Rc<RefCell<Vec<String>>>,
     pub(crate) notifier: RefCell<Notifier>,
@@ -207,7 +229,10 @@ impl Context {
             session: "1".into(),
             origin: RefCell::new("none".into()),
             request: Cell::new(None),
+            registration: Cell::new(None),
+            registrations: RefCell::new(Default::default()),
             foreground: Cell::new(true),
+            window_inactive: Default::default(),
             now,
             lines,
             notifier: RefCell::new(notifier),
@@ -285,6 +310,10 @@ impl Context {
     pub fn foreground(&self) -> bool {
         self.0.foreground.get()
     }
+    /// Whether the session's window is active (focused in front of the person).
+    pub fn window_active(&self) -> bool {
+        !self.0.window_inactive.get()
+    }
 
     /// The session's clock as of the loop's last turn, ms: the agent's
     /// under the agent.
@@ -317,6 +346,16 @@ impl Context {
     /// Raise the interface's event `name` with `args`, a JSON array.
     pub fn emit(&self, name: &str, args: Json) {
         self.0.notifier.borrow().emit(name, args);
+    }
+
+    /// The current read or grouped release's registration number.
+    pub fn registration(&self) -> Option<u64> {
+        self.0.registration.get()
+    }
+
+    /// Raise a declared event for the registration captured at installation.
+    pub fn emit_for(&self, registration: u64, name: &str, args: Json) {
+        self.0.notifier.borrow().emit_for(registration, name, args);
     }
 
     /// The host's services for the desktop's modules (LLP 1133.025 D11

@@ -19,7 +19,7 @@ import { join, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleHostModule } from '../host/web-js/glue.mjs';
 import { runInNewContext } from 'node:vm';
-import { captureAssets, applyStaticChange, applyStaticTreeChange, appManifestDigest, builtAppMatches, copyStaticTree, copyStaticTreeIfPresent, installStaticCandidate, listAssets, listPublicFiles, publicFileCards, readDevGeneration, retainDevGeneration, shaderInterfaceDigests, staticFile, readStaticFile, serveStatic, syncStaticTree, watchStaticTrees, webEnvelope, devGenerationDigest, assetCards } from '../host/web/serve.mjs';
+import { captureAssets, applyStaticChange, applyStaticTreeChange, appManifestDigest, builtAppMatches, copyStaticTreeIfPresent, installStaticCandidate, listAssets, listPublicFiles, publicFileCards, readDevGeneration, retainDevGeneration, shaderInterfaceDigests, staticFile, readStaticFile, serveStatic, syncStaticTree, watchStaticTrees, webEnvelope, devGenerationDigest, assetCards } from '../host/web/serve.mjs';
 import { assertWebDistApp, jsonLines } from './agent.mjs';
 import { verifyBakeFiles, pendingBuildInputs } from './app.mjs';
 import { appDigest, driveStore, newerThan, notBuildInput, receiptChanges, refuseStale, webStore } from './agent-launch.mjs';
@@ -321,9 +321,9 @@ for (const [name, html, files, expectCode, expect] of [
   mkdirSync(source); mkdirSync(target);
   writeFileSync(outside, 'private');
   writeFileSync(join(source, 'ok.txt'), 'good');
-  copyStaticTree(source, target);
+  copyStaticTreeIfPresent(source, target);
   symlinkSync(outside, join(source, 'linked.txt'));
-  const treeRefused = await rejects(() => copyStaticTree(source, join(dir, 'other')), error => error.message.includes('cannot be symlinks'));
+  const treeRefused = await rejects(() => copyStaticTreeIfPresent(source, join(dir, 'other')), error => error.message.includes('cannot be symlinks'));
   rmSync(join(source, 'linked.txt'));
   writeFileSync(join(target, 'live.txt'), 'last good');
   writeFileSync(join(source, 'live.txt'), 'invalid');
@@ -753,7 +753,7 @@ const devClientSource = await bundleHostModule(fileURLToPath(new URL('..', impor
   whole &&= table.rows[0].files.removed.join(',') === '.well-known/apple-app-site-association,assets/removed.txt';
   const directHeadRefused = await rejects(async () => await origin.put(`.exact/web/${'b'.repeat(64)}/exact.json`, Buffer.from('unguarded'), { immutable: true }), error => error.message.includes('stream heads and locks require the held stream lock'));
   whole &&= directHeadRefused;
-  const rootChannel = await classify({ app, opts: {}, origin, channel: 'root', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, release: 'test', web: newWeb,
+  const rootChannel = await classify({ app, opts: { keys: join(dir, 'keys') }, origin, channel: 'root', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, release: 'test', web: newWeb,
     bundle: { plan: { sha256: '0'.repeat(64), bytes: 3 }, assets: [] }, compat: { linux: { id: 'c'.repeat(32), inputs: { store: { L: 'A' }, executors: [] } } }, platforms: ['linux'], wantOrigin: false });
   whole &&= rootChannel.rows.length === 1 && rootChannel.rows[0].compatibilityId === 'c'.repeat(32);
   const server = createServer((req, res) => serveStatic(root, req, res));

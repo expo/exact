@@ -38,7 +38,7 @@ pub(super) struct PendingShow {
 impl PendingShow {
     /// `minimum` is the client's least size in CSS pixels.
     #[allow(unsafe_code)]
-    fn begin(window: &Rc<Window>, minimum: (f32, f32)) -> Option<Self> {
+    pub(super) fn begin(window: &Rc<Window>, minimum: (f32, f32)) -> Option<Self> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
@@ -83,7 +83,13 @@ impl PendingShow {
     }
 
     #[allow(unsafe_code)]
-    fn cancel(self) {
+    pub(super) fn restore(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn cancel(self) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
         // Winit still considers the window hidden, so undo the native show first.
         unsafe { ShowWindow(self.hwnd, SW_HIDE) };
@@ -146,8 +152,7 @@ fn deliver_document<D: DataSource>(p: &mut Presenter<D>, path: String) {
     }
 }
 
-/// The app's bare `focus()` and `hideWindow()`, carried to the loop's next
-/// turn, since the presenter asks them from inside its own.
+/// Window commands go to the loop's next turn so native messages land outside the presenter borrow.
 pub(super) fn window_commands<D: DataSource>(
     p: &mut Presenter<D>,
     proxy: &EventLoopProxy<crate::accessibility::Event>,
@@ -156,6 +161,24 @@ pub(super) fn window_commands<D: DataSource>(
     p.set_window_focuser(move || drop(focus.send_event(crate::accessibility::Event::Focus)));
     let hide = proxy.clone();
     p.set_window_hider(move || drop(hide.send_event(crate::accessibility::Event::Hide)));
+    let fullscreen = proxy.clone();
+    p.set_window_fullscreen(move |enter| {
+        fullscreen
+            .send_event(crate::accessibility::Event::Fullscreen(enter))
+            .map_err(|_| "the window's event loop has ended".to_owned())
+    });
+    let bounds = proxy.clone();
+    p.set_window_bounds(move |rect, animate| {
+        bounds
+            .send_event(crate::accessibility::Event::SetBounds(rect, animate))
+            .map_err(|_| "the window's event loop has ended".to_owned())
+    });
+    let aspect = proxy.clone();
+    p.set_window_aspect_ratio(move |ratio| {
+        aspect
+            .send_event(crate::accessibility::Event::SetAspectRatio(ratio))
+            .map_err(|_| "the window's event loop has ended".to_owned())
+    });
 }
 
 impl<D: DataSource + Default + 'static> App<D> {
@@ -191,8 +214,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             return self.hide();
         }
         if let Some(p) = self.presenter.as_mut().filter(|_| !self.closing) {
-            p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-            let now = p.host().now();
+            let now = Self::input_time(p, self.started, self.config.agent);
             if !p.before_unload(now) {
                 // What the handler committed (its question) is drawn.
                 if let Some(window) = &self.window {
@@ -211,22 +233,33 @@ impl<D: DataSource + Default + 'static> App<D> {
     /// most (a second for an agent's quit), and its hatches and packages end.
     /// It ends once, and the loop serves it no more (`ended`).
     pub(super) fn end(&mut self) {
-        let Some(window) = self.begin_end() else {
+        let Some((window, pending)) = self.begin_end() else {
             return;
         };
+        if let Some(pending) = pending {
+            pending.cancel();
+        }
         if let Some(window) = window {
             window.set_visible(false);
         }
         self.finish_end();
     }
 
-    /// Marks the app ended once and returns its window so callers invoked from
-    /// a `WndProc` subclass can drop their `RefCell` borrow before hiding it.
-    pub(super) fn begin_end(&mut self) -> Option<Option<Rc<Window>>> {
+    /// Marks the app ended once and returns its window and any pending reveal
+    /// so callers invoked from a `WndProc` subclass can drop their `RefCell`
+    /// borrow before touching the native window.
+    pub(super) fn begin_end(&mut self) -> Option<(Option<Rc<Window>>, Option<PendingShow>)> {
+        self.flush_wheel();
         if std::mem::replace(&mut self.ended, true) {
             return None;
         }
-        Some(self.window.clone())
+        let pending = self.pending_show.take();
+        self.focused = false;
+        if let Some(p) = &mut self.presenter {
+            p.set_window_active(false);
+        }
+        crate::clipboard::end_reveal();
+        Some((self.window.clone(), pending))
     }
 
     /// Drains background storage and in-flight effects after `begin_end`.
@@ -255,11 +288,11 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return false;
         }
+        self.flush_wheel_from_callback();
         let Some(p) = self.presenter.as_mut() else {
             return false;
         };
-        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-        let now = p.host().now();
+        let now = Self::input_time(p, self.started, self.config.agent);
         if p.before_unload(now) {
             return false;
         }
@@ -269,6 +302,7 @@ impl<D: DataSource + Default + 'static> App<D> {
 
     /// The window hidden by the person's close, the session running on.
     pub(super) fn hide(&mut self) {
+        self.bounds.cancel();
         let Some(window) = &self.window else {
             return;
         };
@@ -277,6 +311,8 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         window.set_visible(false);
         self.hidden = true;
+        self.focused = false;
+        self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         self.caret.clear();
         self.tooltip.clear();
         self.tell_page(|page| {
@@ -285,8 +321,10 @@ impl<D: DataSource + Default + 'static> App<D> {
         });
         self.surface = None;
         if let Some(p) = &mut self.presenter {
+            p.set_window_active(false);
             p.suspend_window_painter(self.painter);
         }
+        crate::clipboard::end_reveal();
     }
 
     /// The app's bare `focus()`, or a later launch: the window shown if it
@@ -308,6 +346,24 @@ impl<D: DataSource + Default + 'static> App<D> {
             if self.pending_show.is_none() {
                 window.set_visible(true);
             }
+            if window.is_minimized() == Some(true) {
+                if let Some(pending) = &self.pending_show {
+                    pending.restore();
+                }
+                if window.is_minimized() == Some(true) {
+                    window.set_minimized(false);
+                }
+            }
+            let size = window.inner_size();
+            self.minimized =
+                window.is_minimized() == Some(true) || size.width == 0 || size.height == 0;
+            if !self.unseen() {
+                crate::clipboard::begin_reveal();
+            } else {
+                crate::clipboard::end_reveal();
+            }
+            // Restore the saved placement while DWM still conceals this first frame.
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
             // A page put away comes back (`pageshow` with `persisted`); a
             // hidden launch's window shows for the first time, no restore.
             self.tell_page(|page| {
@@ -319,15 +375,47 @@ impl<D: DataSource + Default + 'static> App<D> {
             if let Some(p) = &mut self.presenter {
                 p.repaint();
             }
+        } else if self.minimized || window.is_minimized() == Some(true) {
+            if let Some(pending) = &self.pending_show {
+                pending.restore();
+            }
+            if window.is_minimized() == Some(true) {
+                window.set_minimized(false);
+            }
+            let size = window.inner_size();
+            self.minimized =
+                window.is_minimized() == Some(true) || size.width == 0 || size.height == 0;
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
+            let unseen = self.unseen();
+            if let Some(p) = &mut self.presenter {
+                p.surface_lifecycle(unseen, !self.focused);
+            }
         }
         if self.pending_show.is_some() {
-            window.request_redraw();
+            if self.unseen() {
+                crate::clipboard::end_reveal();
+            } else {
+                if !self.focused {
+                    crate::clipboard::begin_reveal();
+                }
+                window.request_redraw();
+            }
             return;
         }
-        if window.is_minimized() == Some(true) {
-            window.set_minimized(false);
+        if !self.focused && !self.unseen() {
+            let generation = crate::clipboard::settling_reveal();
+            window.focus_window();
+            if self
+                .proxy
+                .send_event(crate::accessibility::Event::RevealSettled(generation))
+                .is_err()
+            {
+                crate::clipboard::settle_reveal_generation(generation);
+            }
+        } else {
+            crate::clipboard::end_reveal();
+            window.focus_window();
         }
-        window.focus_window();
         window.request_redraw();
     }
 
@@ -374,7 +462,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 Handed::Open(items) => {
                     self.bring_forward();
                     if let Some(p) = &mut self.presenter {
-                        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
+                        Self::input_time(p, self.started, self.config.agent);
                         for item in items {
                             match item {
                                 Activation::Document(path) => deliver_document(p, path),
@@ -400,25 +488,16 @@ impl<D: DataSource + Default + 'static> App<D> {
         };
         let size = window.inner_size();
         self.minimized = window.is_minimized() == Some(true) || size.width == 0 || size.height == 0;
+        if self.minimized {
+            crate::clipboard::end_reveal();
+        }
         p.surface_lifecycle(
             self.minimized || self.occluded || self.hidden,
             !self.focused,
         );
-        self.scale = window.scale_factor();
         if !self.minimized {
-            if let Some(bar) = &self.titlebar {
-                if let Err(error) = bar.fit(window, p) {
-                    eprintln!("exact-windows: {error}");
-                }
-            }
-            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
-            let scale = self.scale as f32;
-            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
-            let now = self.started.elapsed().as_secs_f64() * 1000.;
-            if let Some(error) = p.person_resized(now, viewport, scale) {
-                eprintln!("exact-windows: resize: {error}");
-            }
             window.request_redraw();
         }
+        self.sync_fullscreen(None, crate::fullscreen::UpdateSource::External);
     }
 }

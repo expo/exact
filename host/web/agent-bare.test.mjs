@@ -14,10 +14,12 @@ test('the JS agent tree lists authored children but not a hatch part as a view',
   const kids = vm.runInNewContext(`const flowed = () => false; ${declaration}; kids`, { viewChildren });
   const child = exact => ({ $exactTree: exact, hasAttribute: () => false });
   const authored = child(true), seal = child(false);
-  const node = { getAttribute: name => name === 'data-hatch' ? 'badge' : null, children: [authored, seal] };
+  const node = { getAttribute: name => name === 'data-hatch' ? 'badge' : null, hasAttribute: () => false, children: [authored, seal] };
   expect(kids(node)).toEqual([authored]);
   node.getAttribute = () => null;
   expect(kids(node)).toEqual([authored, seal]);
+  node.hasAttribute = name => name === 'data-atoms';
+  expect(kids(node)).toEqual([]);
 });
 
 for (const target of ['js', 'wasm']) test(`the ${target} frame tree URL keeps the src attribute's spelling`, () => {
@@ -82,6 +84,17 @@ test('wasm state supplies only live password editors to the runner', () => {
   f.ask = request => { requests.push(request); return { slots: {} }; };
   expect(f.exact.agent({ op: 'state', passwords: ['forged'] })).toHaveProperty('slots');
   expect(requests).toEqual([{ op: 'state', passwords: ['draft', 'x\ufffdy'] }]);
+});
+
+// A matched request may carry a secret anywhere, so a plain read shows each fixture's count alone (#3518).
+test('wasm state shows the request an answer fetch matched only to a revealed read', () => {
+  const f = fixture();
+  const plain = [{ prefix: 'https://api.test/login', method: 'POST', times: 1 }];
+  const revealed = [{ ...plain[0], last: { headers: { 'x-api-key': 'kept' }, body: '{"password":"typed"}' } }];
+  f.exact.faults = { fetchesJson: reveal => (reveal ? revealed : plain) };
+  f.ask = () => ({ slots: {} });
+  expect(f.exact.agent({ op: 'state' }).fetches).toEqual(plain);
+  expect(f.exact.agent({ op: 'state', reveal: true }).fetches).toEqual(revealed);
 });
 
 test('layout joins a bare reason only to the matching plan site on every carrier', () => {
@@ -186,13 +199,13 @@ test('driver deadlines release their timer on success, rejection and timeout', a
 test('the wasm agent loads its input helpers once and keeps settled reads synchronous', async () => {
   const source = readFileSync(new URL('./wasm/agent.js', import.meta.url), 'utf8');
   const declaration = name => glueDeclarations(source, [name]);
-  let finish, loads = 0;
+  const loads = [];
+  const input = Promise.withResolvers();
   const context = vm.createContext({
-    host: {}, stageLoaded: () => true, agentMode: false, agentNow: request => ({ op: request.op }),
+    host: {}, stageLoaded: () => true, agentMode: true, gpuInPlay: () => false, agentNow: request => ({ op: request.op }),
     loadAfterPaint: (file, exported) => {
-      expect([file, exported]).toEqual(['./agent-input.js', 'agentInput']);
-      loads++;
-      return new Promise(resolve => { finish = resolve; });
+      loads.push([file, exported]);
+      return exported === 'agentInput' ? input.promise : Promise.reject(new Error(`unavailable module: ${file}`));
     },
   });
   vm.runInContext(`let guestOutline, guestTap, guestType, reveal, backButton, viewBox, layoutBoxes, scrollRange, agentInputLoading;
@@ -201,10 +214,35 @@ ${declaration('agent')}
 this.agent = agent; this.ready = agentInputReady;`, context);
   const ready = context.ready(), first = context.agent({ op: 'tree' });
   expect(typeof first.then).toBe('function');
-  finish({ ...agentInput, watchGlides() {} });
-  await ready;
+  input.resolve({ ...agentInput, watchGlides() {} });
+  await Promise.all([ready, first]);
   expect(context.host.textBaseline).toBe(textBaseline);
   expect(await first).toEqual({ op: 'tree' });
   expect(context.agent({ op: 'layout' })).toEqual({ op: 'layout' });
-  expect(loads).toBe(1);
+  expect(loads).toEqual([['./agent-input.js', 'agentInput']]);
+});
+
+test('the wasm agent state masks host-appended window.title and storage.store against live passwords', () => {
+  const f = fixture();
+  f.views.set(2, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'hunter2' }));
+  f.views.set(3, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'pass', exactValue: 'pa\nss' }));
+  f.document.title = 'hunter2';
+  f.location.href = 'http://127.0.0.1/?storage=pass';
+  f.performance.getEntriesByType = () => [{ name: 'http://127.0.0.1/?storage=pass' }];
+  f.ask = () => ({ slots: {} });
+
+  const masked = f.exact.agent({ op: 'state' });
+  expect(masked.window.title).toBe('•••');
+  expect(masked.storage.store).toBe('•••');
+
+  const revealed = f.exact.agent({ op: 'state', reveal: true });
+  expect(revealed.window.title).toBe('hunter2');
+  expect(revealed.storage.store).toBe('pass');
+
+  f.document.title = 'visible';
+  f.location.href = 'http://127.0.0.1/?storage=scratch';
+  f.performance.getEntriesByType = () => [{ name: 'http://127.0.0.1/?storage=scratch' }];
+  const plain = f.exact.agent({ op: 'state' });
+  expect(plain.window.title).toBe('visible');
+  expect(plain.storage.store).toBe('scratch');
 });

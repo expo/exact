@@ -81,7 +81,7 @@ test('named Mac widget profiles resolve before unrelated candidates, installed o
   for (const external of [false, true]) {
     const installed = [profile('OTHERTEAM0'), profile('OTHERTEAM0', `${owner.id}.widgets`), extension, ...(external ? [] : [named])];
     const profiles = { installed, named, udid: 'THIS-MAC' };
-    const signed = macSigning(owner, bake(''), { current: null, namedWidgetProfile: named,
+    const signed = macSigning(owner, bake(''), { current: null, namedWidgetProfile: named, identities: () => [],
       find: (a, required, options) => macProfile(a, required, { installed, named: null, udid: 'THIS-MAC', ...options }),
       widgetProfiles: options => macWidgetProfiles({ ...options, ...profiles }),
       identityFor: p => `identity of ${p.team}`, teamOf: () => 'CHOSENTEAM',
@@ -143,8 +143,8 @@ test('Developer ID profile ambiguity names its own identity selector', () => {
 test('Mac extension refusals name the ad hoc escape and the distribution identity', () => {
   for (const manifest of [{ widgets: [{ families: ['systemSmall'] }] }, { share_target: {} }]) {
     const owner = { id: app.id, manifest };
-    expect(() => macSigning(owner, bake(''), { current: null, find: none })).toThrow(/EXACT_IDENTITY=-.*without.*extension/);
-    expect(() => macSigning(owner, bake(''), { current: null, distribution: true, find: none })).toThrow(/EXACT_DEVELOPER_ID/);
+    expect(() => macSigning(owner, bake(''), { current: null, find: none, identities: () => [], namedWidgetProfile: null })).toThrow(/EXACT_IDENTITY=-.*without.*extension/);
+    expect(() => macSigning(owner, bake(''), { current: null, distribution: true, find: none, identities: () => [], namedWidgetProfile: null })).toThrow(/EXACT_DEVELOPER_ID/);
   }
   const owner = { id: app.id, manifest: { widgets: [{ families: ['systemSmall'] }] } };
   expect(() => macWidgetSigning(owner, null)).toThrow(/EXACT_IDENTITY=-.*without.*extension/);
@@ -222,6 +222,15 @@ test('a Mac HTTPS auth callback selects a profile and signs its webcredentials d
   for (const callback of ['app.test:/return', 'http://127.0.0.1/return', 'https://auth.example/.exact/auth/callback']) {
     expect(macProfileNeeds({ reach: { auth: { callbacks: [callback], associatedDomains: [] } } })).toEqual([]);
   }
+});
+
+// The app's host.web.authCallback is the web popup's return: a Mac build that signed it as a native HTTPS callback
+// asked for a profile it does not need, and a release without one was refused.
+test("a Mac build asks no profile for the app's configured web callback", () => {
+  const owner = { id: app.id, manifest: { app: { origin: 'https://app.example' }, host: { web: { authCallback: '/oauth/callback' } } } };
+  const needs = (callback) => macProfileNeeds({ reach: { auth: { callbacks: [callback], associatedDomains: [] } } }, owner);
+  expect(needs('https://app.example/oauth/callback')).toEqual([]);
+  expect(needs('https://app.example/native/return').map((n) => n.lines)).toEqual(['auth.callback https://app.example/native/return']);
 });
 
 test('one profile signs every need: the rows, the keychain group and the domains, each as its build signs it', () => {
@@ -533,6 +542,8 @@ test('only an explicit Mac --unsigned distribution input defers HTTPS callback p
   for (const change of [{ release: false }, { distribution: false }, { current: 'identity' }, { store: 'appstore' }, { sandboxed: true }])
     expect(() => macSigning(app, compat, { ...options, ...change })).toThrow(/Mac --unsigned/);
   expect(() => macSigning({ ...app, manifest: { share_target: {} } }, compat, options)).toThrow(/without extensions/);
+  expect(macSigning({ ...app, manifest: { share_target: { hosts: ['ios', 'android'] } } }, compat, options)).toEqual({ provisioning: null, widgets: null, sha1: '-' });
+  expect(() => macSigning({ ...app, manifest: { share_target: { hosts: ['macos'] } } }, compat, options)).toThrow(/without extensions/);
   expect(() => macSigning({ ...app, manifest: { widgets: [{ families: ['systemSmall'] }] } }, compat, options)).toThrow(/without extensions/);
 
   // Every other mandatory or optional profile need is refused post-bake, naming all rejected lines at once.
@@ -563,4 +574,13 @@ test('unsigned Mac production artifacts are isolated from signed production arti
   expect(full.requiresResigning).toBeUndefined();
   expect(shipped.requiresResigning).toBeUndefined();
   expect(shipped.build.compat).toEqual({ reach: {} });
+});
+
+test('sandboxed Developer ID release derives only grant sandbox entitlements without dev network.client', () => {
+  const offline = bake('');
+  offline.reach.sandboxEntitlements = ['com.apple.security.app-sandbox'];
+  const dev = macSigning(app, offline, { current: '-', sandboxed: true, find: none, log: () => {} });
+  expect(dev.sandbox).toEqual({ 'com.apple.security.app-sandbox': true, 'com.apple.security.network.client': true });
+  const dist = macSigning(app, offline, { current: 'A'.repeat(40), release: true, distribution: true, sandboxed: true, teamOf: () => 'TEAM1', find: none, log: () => {} });
+  expect(dist.sandbox).toEqual({ 'com.apple.security.app-sandbox': true });
 });

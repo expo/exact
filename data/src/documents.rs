@@ -121,15 +121,16 @@ impl Drop for Temporary {
 }
 
 /// A path a host checked as spelled, free of links, with its folder (for a
-/// file, its parent) held open and its leaf seen through that folder as no
-/// link: what [`mint_checked`] enters without reading the file system
-/// again (a Flatpak sandbox's drop, LLP 1094.001 D8).
+/// file, its parent) held open and its leaf's size read through that folder
+/// on the worker thread: what [`mint_checked`] enters without reading the
+/// file system again (a Flatpak sandbox's drop, LLP 1094.001 D8).
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub struct Checked {
     real: PathBuf,
     folder: bool,
     directory: File,
+    size: Size,
 }
 
 #[cfg(target_os = "linux")]
@@ -138,10 +139,14 @@ impl Checked {
     /// when it now resolves elsewhere, when the folder opened for it is not
     /// the one at that path (`/proc/self/fd`), as a link put in place
     /// meanwhile would make it, or when its leaf, seen through that folder,
-    /// is a link.
+    /// is a link or non-regular entry whose size cannot be read.
     pub fn of(real: &Path) -> Option<Checked> {
         use std::os::fd::AsRawFd;
         if std::fs::canonicalize(real).ok()? != real {
+            return None;
+        }
+        let name = real.file_name()?.to_str()?;
+        if name.is_empty() || name == "." || name == ".." {
             return None;
         }
         let folder = std::fs::symlink_metadata(real).ok()?.is_dir();
@@ -151,18 +156,22 @@ impl Checked {
         if std::fs::read_link(&held).ok()? != opened {
             return None;
         }
-        if !folder
-            && std::fs::symlink_metadata(held.join(real.file_name()?))
-                .ok()?
-                .is_symlink()
-        {
-            return None;
-        }
+        let size = if folder {
+            FOLDER
+        } else {
+            size_at(&directory, name, true).ok()?
+        };
         Some(Checked {
             real: real.to_path_buf(),
             folder,
             directory,
+            size,
         })
+    }
+
+    /// Byte size and folder flag read on the worker thread when `real` was checked.
+    pub fn size(&self) -> Size {
+        self.size
     }
 }
 
@@ -176,6 +185,54 @@ pub fn mint_checked(checked: Checked, owner: u64) -> Option<String> {
         owner,
         true,
     )
+}
+
+/// [`mint`] for a file or folder a drop or a paste hands over, with its
+/// size read through the folder held for it before any entry is made. The
+/// path is resolved as [`mint`] resolves a picker's choice, so a link the
+/// person dropped stands for its target. A path that is gone, or whose leaf
+/// seen through that folder is neither a file nor a folder (a socket, or a
+/// link put in place since it was resolved), is refused and leaves nothing
+/// in the table.
+pub fn mint_sized(real: &Path, owner: u64) -> std::io::Result<(String, Size)> {
+    let (real, folder, directory, size) = held_sized(real)?;
+    let doc = enter(&real, folder, directory, owner, true)
+        .ok_or_else(|| std::io::Error::other("no handle could be given"))?;
+    Ok((doc, size))
+}
+
+/// The size [`mint_sized`] reads for `real`, entering nothing: what a host
+/// checks before it keeps a dropped document (LLP 1069.010.000 D3).
+pub fn handed_size(real: &Path) -> std::io::Result<Size> {
+    held_sized(real).map(|(.., size)| size)
+}
+
+/// `real` resolved, whether it is a folder, the folder held for it and its
+/// size read through that folder ([`mint_sized`]).
+fn held_sized(real: &Path) -> std::io::Result<(PathBuf, bool, File, Size)> {
+    use std::io::{Error, ErrorKind};
+    let real = std::fs::canonicalize(real)?;
+    let folder = std::fs::metadata(&real)?.is_dir();
+    let name = real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(ErrorKind::InvalidInput)?;
+    let opened = if folder {
+        real.as_path()
+    } else {
+        real.parent().ok_or(ErrorKind::InvalidInput)?
+    };
+    let directory =
+        retain(opened, folder).ok_or_else(|| Error::other("its folder could not be held"))?;
+    let size = if folder {
+        FOLDER
+    } else {
+        size_at(&directory, name, true).map_err(|e| match e.kind() {
+            ErrorKind::InvalidInput => Error::new(e.kind(), "it is not a file or folder"),
+            _ => e,
+        })?
+    };
+    Ok((real, folder, directory, size))
 }
 
 /// [`mint`], reusing an entry for the same path when `reuse` says so; a
@@ -251,8 +308,9 @@ fn enter(real: &Path, folder: bool, directory: File, owner: u64, reuse: bool) ->
 /// What a host's own routes deliver for a real path (Finder, Open With,
 /// the command line, ⌘O, Open Recent, a path typed into the `open-file`
 /// field): a folder is its own handle; a file is delivered beneath a handle
-/// to its folder, so a reader can list what is beside it. `None` for a path
-/// that is not absolute or does not exist.
+/// to its folder, so a reader can list what is beside it, or as its own
+/// handle when it sits directly under a filesystem root with no final name.
+/// `None` for a path that is not absolute or does not exist.
 pub fn open_route(path: &str, owner: u64) -> Option<String> {
     let real = Path::new(path);
     if !real.is_absolute() {
@@ -264,8 +322,18 @@ pub fn open_route(path: &str, owner: u64) -> Option<String> {
     if std::fs::metadata(&real).ok()?.is_dir() {
         return mint(&real, owner);
     }
+    open_file(&real, owner)
+}
+
+fn open_file(real: &Path, owner: u64) -> Option<String> {
     let name = real.file_name()?.to_str()?.to_owned();
-    mint(real.parent()?, owner).map(|folder| format!("{folder}/{name}"))
+    let parent = real.parent()?;
+    if parent.file_name().is_none() {
+        // A file directly under `/` (or a drive root) has a parent with no final
+        // name to mint; mint the file itself so only it is readable.
+        return mint(real, owner);
+    }
+    mint(parent, owner).map(|folder| format!("{folder}/{name}"))
 }
 
 /// Forget every handle `owner` minted that its app does not keep: its
@@ -418,6 +486,10 @@ pub enum Resolved {
 /// not owned by `owner` (or forgotten), a name that is not the handle's, and any
 /// `.`, `..` or empty segment.
 pub fn resolve(path: &str, owner: u64) -> std::io::Result<Resolved> {
+    resolve_inner(path, owner, false)
+}
+
+fn resolve_inner(path: &str, owner: u64, exact_backslash: bool) -> std::io::Result<Resolved> {
     use std::io::{Error, ErrorKind};
     let rest = path
         .strip_prefix(PREFIX)
@@ -429,9 +501,14 @@ pub fn resolve(path: &str, owner: u64) -> std::io::Result<Resolved> {
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such document"))?;
     let segments: Vec<&str> = parts.collect();
+    let bad: &[char] = if exact_backslash && segments.len() == 1 {
+        &['\0']
+    } else {
+        &['\\', '\0']
+    };
     if segments
         .iter()
-        .any(|s| s.is_empty() || *s == "." || *s == ".." || s.contains(['\\', '\0']))
+        .any(|s| s.is_empty() || *s == "." || *s == ".." || s.contains(bad))
     {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -466,6 +543,168 @@ pub fn resolve(path: &str, owner: u64) -> std::io::Result<Resolved> {
         path: entry.leaf.clone().unwrap_or_else(|| beneath.join("/")),
         selected_file: entry.leaf.is_some().then(|| entry.name.clone()),
     })
+}
+
+/// Byte length (`0` for a folder) and folder flag of a `doc:` handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub bytes: u64,
+    pub folder: bool,
+}
+
+const FOLDER: Size = Size {
+    bytes: 0,
+    folder: true,
+};
+
+/// Byte size and folder flag of `path` for `owner`, read through the handle's
+/// retained directory without following links or opening file contents.
+pub fn size(path: &str, owner: u64) -> std::io::Result<Size> {
+    let Resolved::Real {
+        directory,
+        path,
+        selected_file,
+    } = resolve_inner(path, owner, cfg!(unix))?
+    else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    if path.is_empty() {
+        debug_assert!(selected_file.is_none());
+        if !directory.metadata()?.is_dir() {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+        return Ok(FOLDER);
+    }
+    debug_assert!(selected_file.is_none() || !path.contains('/'));
+    #[cfg(not(any(unix, windows)))]
+    return Err(std::io::ErrorKind::Unsupported.into());
+    #[cfg(any(unix, windows))]
+    {
+        let (parents, leaf) = path.rsplit_once('/').unwrap_or(("", &path));
+        let mut dir: Option<File> = None;
+        for part in parents.split('/').filter(|p| !p.is_empty()) {
+            dir = Some(open_traverse_dir(dir.as_ref().unwrap_or(&directory), part)?);
+        }
+        size_at(
+            dir.as_ref().unwrap_or(&directory),
+            leaf,
+            selected_file.is_some(),
+        )
+    }
+}
+
+#[cfg(unix)]
+fn open_traverse_dir(parent: &File, part: &str) -> std::io::Result<File> {
+    // Search-only descriptors traverse `0o111` intermediate directories with O_DIRECTORY/O_NOFOLLOW.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const TRAVERSE: i32 = libc::O_PATH;
+    #[cfg(target_vendor = "apple")]
+    const TRAVERSE: i32 = libc::O_SEARCH;
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    const TRAVERSE: i32 = libc::O_RDONLY;
+    crate::storage::openat_unix(parent, part, TRAVERSE | libc::O_DIRECTORY, 0)
+}
+
+#[cfg(unix)]
+fn size_of_stat(stat: &libc::stat, selected_file: bool) -> std::io::Result<Size> {
+    use std::io::ErrorKind;
+    // `st_mode` is `u32` on 32-bit bionic while `mode_t` and `S_IF*` are `u16`.
+    #[allow(clippy::unnecessary_cast)]
+    let kind = (stat.st_mode as libc::mode_t) & libc::S_IFMT;
+    match kind {
+        libc::S_IFLNK => Err(ErrorKind::PermissionDenied.into()),
+        libc::S_IFREG => Ok(Size {
+            bytes: u64::try_from(stat.st_size).map_err(|_| ErrorKind::InvalidData)?,
+            folder: false,
+        }),
+        libc::S_IFDIR if !selected_file => Ok(FOLDER),
+        libc::S_IFDIR => Err(ErrorKind::IsADirectory.into()),
+        _ => Err(ErrorKind::InvalidInput.into()),
+    }
+}
+
+#[cfg(unix)]
+fn size_at(dir: &File, leaf: &str, selected_file: bool) -> std::io::Result<Size> {
+    debug_assert!(!leaf.is_empty() && leaf != "." && leaf != "..");
+    let stat = crate::storage::fstatat_unix(dir, leaf)?;
+    size_of_stat(&stat, selected_file)
+}
+
+#[cfg(windows)]
+mod win {
+    use super::{File, Size, FOLDER};
+    use std::io::{self, ErrorKind};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Wdk::{Foundation::*, Storage::FileSystem::*};
+    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::IO::*};
+
+    fn open_rel(parent: &File, part: &str, dir: bool) -> io::Result<(File, std::fs::Metadata)> {
+        if part.is_empty() || part.contains(':') {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let mut utf16: Vec<u16> = part.encode_utf16().collect();
+        let len =
+            u16::try_from(utf16.len().saturating_mul(2)).map_err(|_| ErrorKind::InvalidInput)?;
+        let name = UNICODE_STRING {
+            Length: len,
+            MaximumLength: len,
+            Buffer: utf16.as_mut_ptr(),
+        };
+        let attrs = OBJECT_ATTRIBUTES {
+            Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: parent.as_raw_handle(),
+            ObjectName: &name,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            ..Default::default()
+        };
+        let (mut handle, mut status) = (std::ptr::null_mut(), IO_STATUS_BLOCK::default());
+        let access = FILE_READ_ATTRIBUTES | SYNCHRONIZE | if dir { FILE_TRAVERSE } else { 0 };
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let opts = FILE_OPEN_REPARSE_POINT
+            | FILE_SYNCHRONOUS_IO_NONALERT
+            | if dir { FILE_DIRECTORY_FILE } else { 0 };
+        // SAFETY: `parent`, `attrs`, `name`, and `utf16` live through the call.
+        let nt = unsafe { NtOpenFile(&mut handle, access, &attrs, &mut status, share, opts) };
+        if nt < 0 {
+            // SAFETY: `RtlNtStatusToDosError` accepts any NTSTATUS value.
+            return Err(io::Error::from_raw_os_error(
+                unsafe { RtlNtStatusToDosError(nt) } as i32,
+            ));
+        }
+        // SAFETY: a successful `NtOpenFile` transfers ownership of `handle`.
+        let file = unsafe { File::from_raw_handle(handle) };
+        let meta = file.metadata()?;
+        // `File::metadata` checks `FileAttributeTagInfo` for name-surrogate tags (symlinks,
+        // junctions), keeping cloud placeholders and WOF files readable without hydrating them.
+        if meta.file_type().is_symlink() {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        Ok((file, meta))
+    }
+
+    pub(super) fn open_traverse_dir(parent: &File, part: &str) -> io::Result<File> {
+        open_rel(parent, part, true).map(|(f, _)| f)
+    }
+
+    pub(super) fn size_at(dir: &File, leaf: &str, selected_file: bool) -> io::Result<Size> {
+        let (_, meta) = open_rel(dir, leaf, false)?;
+        match (meta.is_dir(), meta.is_file()) {
+            (true, _) if selected_file => Err(ErrorKind::IsADirectory.into()),
+            (true, _) => Ok(FOLDER),
+            (_, true) => Ok(Size {
+                bytes: meta.len(),
+                folder: false,
+            }),
+            _ => Err(ErrorKind::InvalidInput.into()),
+        }
+    }
+}
+#[cfg(windows)]
+use win::{open_traverse_dir, size_at};
+
+#[cfg(not(any(unix, windows)))]
+fn size_at(_: &File, _: &str, _: bool) -> std::io::Result<Size> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// The folder a picker opens at for `path` (LLP 1173 D2, `startIn`): a
@@ -600,9 +839,59 @@ mod tests {
             "the retained directory must permit opening the selected file"
         );
         unsafe { libc::close(fd) };
+        assert_eq!(
+            size(&doc, 7203).unwrap(),
+            Size {
+                bytes: 8,
+                folder: false,
+            }
+        );
         assert!(resolve(&format!("{doc}/other.md"), 7203).is_err());
         forget(7203);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_sized_mint_enters_only_what_it_could_size() {
+        let root = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-docs-sized-{}", std::process::id())),
+        );
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), "abc").unwrap();
+        let socket = root.join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let refused = mint_sized(&socket, 7208).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(refused.to_string(), "it is not a file or folder");
+        assert_eq!(
+            handed_size(&socket).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(mint_sized(&root.join("gone.md"), 7208).is_err());
+        assert!(
+            table().entries.values().all(|e| e.owner != 7208),
+            "a refused path holds no folder"
+        );
+        let (doc, size) = mint_sized(&root.join("a.md"), 7208).unwrap();
+        assert!(doc.ends_with("/a.md"));
+        assert_eq!(
+            size,
+            Size {
+                bytes: 3,
+                folder: false,
+            }
+        );
+        assert_eq!(super::size(&doc, 7208).unwrap(), size);
+        assert_eq!(handed_size(&root.join("a.md")).unwrap(), size);
+        // A dropped link stands for its target, as `mint` resolves a picker's choice.
+        std::os::unix::fs::symlink(root.join("a.md"), root.join("alias.md")).unwrap();
+        let (aliased, aliased_size) = mint_sized(&root.join("alias.md"), 7208).unwrap();
+        assert_eq!((aliased.as_str(), aliased_size), (doc.as_str(), size));
+        let (folder, size) = mint_sized(&root, 7208).unwrap();
+        assert_eq!(size, FOLDER);
+        assert_eq!(super::size(&folder, 7208).unwrap(), FOLDER);
+        forget(7208);
     }
 
     #[test]
@@ -618,10 +907,24 @@ mod tests {
         std::fs::write(root.join("secret.md"), "secret").unwrap();
         let shared = std::fs::canonicalize(root.join("shared")).unwrap();
         symlink(&shared, root.join("link")).unwrap();
-        let minted =
-            Checked::of(&shared.join("a.md")).and_then(|checked| mint_checked(checked, 7205));
-        assert!(minted.is_some());
-        assert!(Checked::of(&shared).is_some(), "a folder");
+        use std::os::unix::net::UnixListener;
+        let checked_file = Checked::of(&shared.join("a.md")).unwrap();
+        assert_eq!(
+            checked_file.size(),
+            Size {
+                bytes: 1,
+                folder: false,
+            }
+        );
+        assert!(mint_checked(checked_file, 7205).is_some());
+        let checked_folder = Checked::of(&shared).expect("a folder");
+        assert_eq!(
+            checked_folder.size(),
+            Size {
+                bytes: 0,
+                folder: true,
+            }
+        );
         let through = std::fs::canonicalize(&root).unwrap().join("link/a.md");
         assert!(Checked::of(&through).is_none(), "a path through a link");
         symlink(root.join("secret.md"), shared.join("b.md")).unwrap();
@@ -629,11 +932,25 @@ mod tests {
             Checked::of(&shared.join("b.md")).is_none(),
             "a leaf that is a link"
         );
+        let sock = shared.join("sock");
+        let _listener = UnixListener::bind(&sock).unwrap();
+        assert!(
+            Checked::of(&sock).is_none(),
+            "a non-regular entry is rejected on the worker before minting"
+        );
         // The folder moves, and another takes its path, between the check and the mint
         let checked = Checked::of(&shared.join("a.md")).unwrap();
         std::fs::rename(&shared, root.join("moved")).unwrap();
         std::fs::create_dir(&shared).unwrap();
         std::fs::write(shared.join("a.md"), "replacement").unwrap();
+        assert_eq!(
+            checked.size(),
+            Size {
+                bytes: 1,
+                folder: false,
+            },
+            "worker-checked size stays on the original file without re-statting"
+        );
         let doc = mint_checked(checked, 7205).unwrap();
         let Resolved::Real {
             directory, path, ..
@@ -851,5 +1168,303 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "different");
         forget(7004);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn size_reads_files_and_folders_through_the_retained_directory_and_refuses_links_and_others() {
+        let root = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-docs-size-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("picked");
+        let nested = root.join("photos");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(nested.join("sub")).unwrap();
+        let empty = dir.join("empty.txt");
+        let note = dir.join("note, a.txt");
+        let outside_dir = root.join("outside-dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let outside = root.join("outside.txt");
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&note, b"hello, world!").unwrap();
+        std::fs::write(nested.join("sub/item.bin"), b"12345").unwrap();
+        std::fs::write(outside_dir.join("secret.txt"), b"secret").unwrap();
+        std::fs::write(&outside, b"0123456789abcdef").unwrap();
+
+        let owner = 7206;
+        let other = 7207;
+        let empty_doc = mint(&empty, owner).unwrap();
+        let note_doc = mint(&note, owner).unwrap();
+        let folder_doc = mint(&nested, owner).unwrap();
+
+        assert_eq!(
+            size(&empty_doc, owner).unwrap(),
+            Size {
+                bytes: 0,
+                folder: false,
+            }
+        );
+        assert_eq!(
+            size(&note_doc, owner).unwrap(),
+            Size {
+                bytes: 13,
+                folder: false,
+            }
+        );
+        assert_eq!(
+            size(&folder_doc, owner).unwrap(),
+            Size {
+                bytes: 0,
+                folder: true,
+            }
+        );
+        assert_eq!(
+            size(&format!("{folder_doc}/sub"), owner).unwrap(),
+            Size {
+                bytes: 0,
+                folder: true,
+            }
+        );
+        assert_eq!(
+            size(&format!("{folder_doc}/sub/item.bin"), owner).unwrap(),
+            Size {
+                bytes: 5,
+                folder: false,
+            }
+        );
+
+        // Another owner and synthetic root handles are refused.
+        assert_eq!(
+            size(&note_doc, other).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            size(&folder_doc, other).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        let n = number(&note_doc).unwrap();
+        assert_eq!(
+            size(&format!("{PREFIX}{n}"), owner).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+
+        // Replacing the parent directory at its pathname still reads through the retained directory.
+        let moved = root.join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("note, a.txt"), b"replacement-longer-bytes").unwrap();
+        assert_eq!(
+            size(&note_doc, owner).unwrap(),
+            Size {
+                bytes: 13,
+                folder: false,
+            }
+        );
+
+        // A leaf or parent replaced by a link after minting is refused without following it;
+        // exact minted Unix handles with literal backslashes and search-only intermediate
+        // directories remain readable.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let special = moved.join("tab\tline\nbreak.txt");
+            std::fs::write(&special, b"abc").unwrap();
+            let special_doc = mint(&special, owner).unwrap();
+            assert_eq!(
+                size(&special_doc, owner).unwrap(),
+                Size {
+                    bytes: 3,
+                    folder: false,
+                }
+            );
+            let backslash = moved.join(r"a\b.txt");
+            let backslash_dir = moved.join(r"dir\b");
+            std::fs::write(&backslash, b"xyz").unwrap();
+            std::fs::create_dir(&backslash_dir).unwrap();
+            let backslash_doc = mint(&backslash, owner).unwrap();
+            let backslash_dir_doc = mint(&backslash_dir, owner).unwrap();
+            assert_eq!(
+                size(&backslash_doc, owner).unwrap(),
+                Size {
+                    bytes: 3,
+                    folder: false,
+                }
+            );
+            assert_eq!(
+                size(&backslash_doc, other).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+            assert_eq!(
+                size(&backslash_dir_doc, owner).unwrap(),
+                Size {
+                    bytes: 0,
+                    folder: true,
+                }
+            );
+            // Descendant validation still rejects backslashes and traversal beneath a file.
+            assert_eq!(
+                size(&format!(r"{folder_doc}/a\b.txt"), owner)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+            assert!(size(&format!("{backslash_doc}/child"), owner).is_err());
+
+            // A search-only (`0o111`) intermediate directory traverses without read permission
+            // while still refusing symlinks beneath it.
+            let search_only = nested.join("x");
+            std::fs::create_dir(&search_only).unwrap();
+            std::fs::write(search_only.join("n.txt"), b"123").unwrap();
+            std::os::unix::fs::symlink(&outside_dir, search_only.join("escape")).unwrap();
+            std::fs::set_permissions(&search_only, std::fs::Permissions::from_mode(0o111)).unwrap();
+            let read_dir_res = std::fs::read_dir(&search_only);
+            let under_x = size(&format!("{folder_doc}/x/n.txt"), owner);
+            let x_folder = size(&format!("{folder_doc}/x"), owner);
+            let x_escape = size(&format!("{folder_doc}/x/escape/secret.txt"), owner);
+            std::fs::set_permissions(&search_only, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // Root or a process with CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH can bypass `0o111`.
+            // SAFETY: geteuid has no preconditions.
+            let bypasses_mode = unsafe { libc::geteuid() } == 0
+                || (cfg!(target_os = "linux")
+                    && std::fs::read_to_string("/proc/self/status")
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .find_map(|l| l.strip_prefix("CapEff:\t"))
+                                .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+                        })
+                        .is_some_and(|caps| caps & ((1 << 1) | (1 << 2)) != 0));
+            if !bypasses_mode {
+                assert!(read_dir_res.is_err(), "x must be search-only");
+            }
+            assert_eq!(
+                under_x.unwrap(),
+                Size {
+                    bytes: 3,
+                    folder: false,
+                }
+            );
+            assert_eq!(
+                x_folder.unwrap(),
+                Size {
+                    bytes: 0,
+                    folder: true,
+                }
+            );
+            assert!(
+                x_escape.is_err(),
+                "search-only traversal must not follow links"
+            );
+
+            std::fs::remove_file(moved.join("note, a.txt")).unwrap();
+            std::os::unix::fs::symlink(&outside, moved.join("note, a.txt")).unwrap();
+            assert_eq!(
+                size(&note_doc, owner).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            std::os::unix::fs::symlink(&outside_dir, nested.join("escape")).unwrap();
+            assert!(size(&format!("{folder_doc}/escape/secret.txt"), owner).is_err());
+        }
+
+        #[cfg(windows)]
+        {
+            fn junction(target: &Path, link: &Path) {
+                // Paths travel through environment values, never parsed PowerShell source.
+                let output = std::process::Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "New-Item -ItemType Junction -Path $env:EXACT_TEST_JUNCTION_LINK -Value $env:EXACT_TEST_JUNCTION_TARGET -ErrorAction Stop | Out-Null",
+                    ])
+                    .env("EXACT_TEST_JUNCTION_TARGET", target)
+                    .env("EXACT_TEST_JUNCTION_LINK", link)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+
+            // Replacing an intermediate directory or a selected file with a junction
+            // must be refused without following the reparse point.
+            let sub = nested.join("sub");
+            std::fs::remove_dir_all(&sub).unwrap();
+            junction(&outside_dir, &sub);
+            assert_eq!(
+                size(&format!("{folder_doc}/sub"), owner)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            assert_eq!(
+                size(&format!("{folder_doc}/sub/secret.txt"), owner)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+
+            let note_moved = moved.join("note, a.txt");
+            std::fs::remove_file(&note_moved).unwrap();
+            junction(&outside_dir, &note_moved);
+            assert_eq!(
+                size(&note_doc, owner).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+
+        // A selected file replaced by a directory after minting is refused.
+        std::fs::remove_file(moved.join("empty.txt")).unwrap();
+        std::fs::create_dir(moved.join("empty.txt")).unwrap();
+        assert_eq!(
+            size(&empty_doc, owner).unwrap_err().kind(),
+            std::io::ErrorKind::IsADirectory
+        );
+
+        forget(owner);
+        assert_eq!(
+            size(&folder_doc, owner).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_directly_under_root_mints_itself_without_exposing_root() {
+        let owner = 99_991;
+        assert_eq!(open_route("/", owner), None);
+
+        let root_file = open_file(Path::new("/exact-root-note.md"), owner)
+            .expect("a file directly under `/` mints a single-file handle");
+        assert!(root_file.starts_with(PREFIX), "{root_file}");
+        assert!(root_file.ends_with("/exact-root-note.md"), "{root_file}");
+
+        let handle_prefix = root_file.rsplit_once('/').unwrap().0;
+        let Resolved::Real {
+            path,
+            selected_file,
+            ..
+        } = resolve(&root_file, owner).expect("selected root file resolves")
+        else {
+            panic!("expected Resolved::Real for root file");
+        };
+        assert_eq!(path, "exact-root-note.md");
+        assert_eq!(selected_file.as_deref(), Some("exact-root-note.md"));
+        assert!(
+            resolve(&format!("{handle_prefix}/etc"), owner).is_err(),
+            "siblings under `/` must not be reachable through a root-file handle"
+        );
+
+        if Path::new("/.file").is_file() {
+            let live = open_route("/.file", owner).expect("open_route mints /.file");
+            assert!(
+                live.starts_with(PREFIX) && live.ends_with("/.file"),
+                "{live}"
+            );
+        }
+
+        forget(owner);
     }
 }

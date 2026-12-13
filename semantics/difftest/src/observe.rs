@@ -194,13 +194,18 @@ fn node_text(r: &Runner<Oracle>, id: ViewId) -> Option<String> {
             return;
         };
         for child in node.children() {
-            if let Some(c) = r.kernel().node(child) {
-                if let Some(t) = c.props.str(PropId::Text) {
-                    *any = true;
-                    out.push_str(t);
-                }
+            // A text with a value speaks for what it holds: the kernel
+            // draws no run of one (`text_runs`).
+            if let Some(t) = r
+                .kernel()
+                .node(child)
+                .and_then(|c| c.props.str(PropId::Text))
+            {
+                *any = true;
+                out.push_str(t);
+            } else {
+                collect_descendant_text(r, child, out, any);
             }
-            collect_descendant_text(r, child, out, any);
         }
     }
     let mut joined = String::new();
@@ -209,7 +214,12 @@ fn node_text(r: &Runner<Oracle>, id: ViewId) -> Option<String> {
     if any {
         return Some(joined);
     }
-    shown_node_value(&node)
+    // A text that draws nothing reads as "".
+    let text = matches!(
+        node.node_type,
+        NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
+    );
+    shown_node_value(&node).or_else(|| text.then(String::new))
 }
 
 /// Boot `plan` against `oracle`, on the device store the oracle holds,
@@ -220,27 +230,41 @@ pub(crate) fn boot(
 ) -> Result<Runner<Oracle>, exact_runner::RunnerError> {
     let snapshot = oracle.snapshot();
     let every = oracle.prerendered;
+    let web_host = oracle.web_host;
     let mut launch = oracle.launch.clone();
     // Match the JS target's per-target module answers from the very first boot
     // settle so resources that are unavailable on web (e.g. powerState) use
     // their `else` fallback instead of retaining a macOS boot answer (#2255).
     launch.module_target = Some("web");
+    launch.page_host = Some("localhost".into());
+    let unanswered_source = oracle
+        .web
+        .is_some()
+        .then_some((Oracle::web_query as _, Oracle::note_unanswered as _));
     let mut r = exact_runner::time::launching_with(launch, || {
-        Runner::boot_with_delivery_linked(
-            exact_runner::RunnerLinks::ALL,
-            exact_runner::ModuleLinks {
-                source_answer: Some(Oracle::platform_answer),
-                ..exact_runner::ModuleLinks::ALL
-            },
-            plan,
-            oracle,
-            Kernel::with_monospace(),
-            None,
-            snapshot,
-            Default::default(),
-            Default::default(),
-            "/",
-        )
+        let run = || {
+            Runner::boot_with_delivery_linked(
+                exact_runner::RunnerLinks::ALL,
+                exact_runner::ModuleLinks {
+                    source_answer: Some(Oracle::platform_answer),
+                    unanswered_source,
+                    ..exact_runner::ModuleLinks::ALL
+                },
+                plan,
+                oracle,
+                Kernel::with_monospace(),
+                None,
+                snapshot,
+                Default::default(),
+                Default::default(),
+                "/",
+            )
+        };
+        if web_host {
+            exact_runner::page::Platform::Web.boot(run)
+        } else {
+            run()
+        }
     })?;
     // A module's per-target answers are the web's, as the JS target gives them, not those of the machine the
     // runner was built for: Photo Editor's wallet can pay on macOS and cannot on Linux, so a walk there never
@@ -253,6 +277,7 @@ pub(crate) fn boot(
     if every {
         r.build_every_tab()?;
     }
+    r.observe_module_effects();
     Ok(r)
 }
 
@@ -263,26 +288,34 @@ fn state(r: &mut Runner<Oracle>, plan: &Plan, out: &mut Vec<String>) {
         if row.owner.is_some() || plan.locale == Some(id) || plan.format == Some(id) {
             continue;
         }
-        let name = plan.str(row.name);
-        if let Some(v) = r.slot(name) {
+        if let Some(v) = r.slot_at(i) {
+            let name = plan.str(row.name);
             out.push(format!("slot {name} {}", value(v)));
         }
     }
     // What the store keeps for each persisted state (LLP 1116 D5).
-    for row in plan.slots.iter().filter(|s| s.is_persisted()) {
+    for (i, row) in plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.is_persisted())
+    {
         let name = plan.str(row.name);
-        let kept = r.persisted(name).map_or("-".to_string(), |v| value(&v));
+        let kept = r.persisted_at(i).map_or("-".to_string(), |v| value(&v));
         out.push(format!("store {name} {kept}"));
     }
-    for d in &plan.derives {
-        let name = plan.str(d.name);
-        if let Some(v) = r.derive(name) {
+    for (i, d) in plan.derives.iter().enumerate() {
+        if d.unsettled {
+            continue;
+        }
+        if let Some(v) = r.derive_at(i) {
+            let name = plan.str(d.name);
             out.push(format!("derive {name} {}", value(v)));
         }
     }
-    for res in &plan.resources {
-        let name = plan.str(res.name);
-        if let Some(v) = r.resource(name) {
+    for (i, res) in plan.resources.iter().enumerate() {
+        if let Some(v) = r.resource_at(i) {
+            let name = plan.str(res.name);
             out.push(format!("resource {name} {}", value(v)));
         }
     }
@@ -310,6 +343,13 @@ fn state(r: &mut Runner<Oracle>, plan: &Plan, out: &mut Vec<String>) {
         }
         let args: String = c.args.iter().map(|a| format!(" {}", value(a))).collect();
         out.push(format!("command {}{args}", c.name));
+    }
+    for (name, args) in r.take_observed_module_effects() {
+        if let Some(step) = r.data().effect_types.borrow_mut().last_mut() {
+            step.push((name.clone(), args.iter().map(value_type_json).collect()));
+        }
+        let args: String = args.iter().map(|a| format!(" {}", value(a))).collect();
+        out.push(format!("effect {name}{args}"));
     }
     for id in observed(r) {
         let Some(n) = r.kernel().node(id) else {
@@ -348,6 +388,31 @@ pub struct Driver {
     plan: Plan,
     runner: Option<Runner<Oracle>>,
     oracle: Oracle,
+    /// Previous configuration without `command ` lines, reused as the next block's `before`.
+    last_state: Vec<String>,
+}
+
+fn strip_commands(mut lines: Vec<String>) -> Vec<String> {
+    lines.retain(|l| !l.starts_with("command ") && !l.starts_with("effect "));
+    lines
+}
+
+/// A live runner's tree, read as `scripts/agent-test.mjs` reads a device's.
+pub struct Tree<'a>(&'a Runner<Oracle>);
+
+impl Tree<'_> {
+    /// Whether any node carries `test_id` (`treeExpectation`).
+    pub fn has_target(&self, test_id: &str) -> bool {
+        target_node(self.0, test_id).is_some()
+    }
+
+    /// The text `expect text <test_id> == <value>` reads, matching `textOf`
+    /// and `runner/src/agent/tree.rs` `props_json` (#3019):
+    /// own `text`, else a control's `checked` (`"true"`/`"false"`) or `value`,
+    /// else descendants' `text` concatenated in preorder, else own `value`.
+    pub fn text_of(&self, test_id: &str) -> Option<String> {
+        node_text(self.0, target_node(self.0, test_id)?)
+    }
 }
 
 /// A rendered test target and the actions its input handlers name.
@@ -367,6 +432,7 @@ impl Driver {
     pub fn new(plan: Plan, oracle: Oracle) -> (Self, Vec<String>) {
         let kept = oracle.handle();
         let mut out = vec!["== boot".into()];
+        let mut last_state = Vec::new();
         let runner = match boot(plan.clone(), oracle) {
             Err(e) => {
                 out.extend(["outcome refused".into(), format!("# {e:?}")]);
@@ -379,7 +445,7 @@ impl Driver {
             Ok(mut r) => {
                 out.push("outcome ok".into());
                 trapped(&r, 0, &mut out);
-                for res in &plan.resources {
+                for (i, res) in plan.resources.iter().enumerate() {
                     // Only what the runner answers itself: one of the app's
                     // sources may be asked nothing at boot (a closed `when`,
                     // LLP 1161.002) and asked of the oracle later.
@@ -392,7 +458,7 @@ impl Driver {
                         let unanswered = r.resource_is_placeholder(name)
                             || r.failed_resources().iter().any(|(n, _)| *n == name)
                             || r.pending().iter().any(|(n, _)| n == name);
-                        if let Some(v) = r.resource(name).filter(|_| !unanswered).cloned() {
+                        if let Some(v) = r.resource_at(i).filter(|_| !unanswered).cloned() {
                             r.data()
                                 .facts
                                 .borrow_mut()
@@ -401,7 +467,11 @@ impl Driver {
                     }
                 }
                 r.data().command_types.borrow_mut().push(Vec::new());
-                state(&mut r, &plan, &mut out);
+                r.data().effect_types.borrow_mut().push(Vec::new());
+                let mut boot_state = Vec::new();
+                state(&mut r, &plan, &mut boot_state);
+                out.extend(boot_state.iter().cloned());
+                last_state = strip_commands(boot_state);
                 Some(r)
             }
         };
@@ -410,6 +480,7 @@ impl Driver {
                 plan,
                 runner,
                 oracle: kept,
+                last_state,
             },
             out,
         )
@@ -430,23 +501,11 @@ impl Driver {
         self.runner.as_ref().is_some_and(|r| !r.is_poisoned())
     }
 
-    /// Whether any live node carries `test_id`, matching `agent-test.mjs` `treeExpectation`.
-    pub fn has_target(&self, test_id: &str) -> bool {
-        self.runner
-            .as_ref()
-            .filter(|_| self.live())
-            .and_then(|r| target_node(r, test_id))
-            .is_some()
-    }
-
-    /// The text `expect text <test_id> == <value>` reads, matching `scripts/agent-test.mjs`
-    /// `textOf` and `runner/src/agent/tree.rs` `props_json` (#3019):
-    /// own `text`, else a control's `checked` (`"true"`/`"false"`) or `value`,
-    /// else descendants' `text` concatenated in preorder, else own `value`.
-    pub fn text_of(&self, test_id: &str) -> Option<String> {
-        let r = self.runner.as_ref().filter(|_| self.live())?;
-        let id = target_node(r, test_id)?;
-        node_text(r, id)
+    /// The tree `expect text` and `expect tree` read. Only a live runner has
+    /// one: a refused boot built none, and a poisoned commit left a tree that
+    /// is no configuration of the app.
+    pub fn tree(&self) -> Option<Tree<'_>> {
+        self.runner.as_ref().filter(|_| self.live()).map(Tree)
     }
 
     /// Deliver one event; a refused boot or poisoned runner returns no further blocks.
@@ -457,23 +516,20 @@ impl Driver {
         if !self.live() {
             return Vec::new();
         }
+        let mut before = std::mem::take(&mut self.last_state);
         let r = self.runner.as_mut().expect("live runner");
-        let mut before = Vec::new();
-        state(r, &self.plan, &mut before);
         r.data().command_types.borrow_mut().push(Vec::new());
+        r.data().effect_types.borrow_mut().push(Vec::new());
         let mut out = Vec::new();
         let mut due = None;
         let mut journaled = r.journal_start() + r.journal().count();
         if let Some(arrival) = arrival(r, event) {
-            let ((result, receipts), ran) = r.trace_commits(before_input);
+            let (result, receipts, ran) = before_input(r);
             if ran.iter().any(|l| l.starts_with("ran ")) && !r.is_poisoned() {
                 let (block, after) = self.block("due", journaled, &result, receipts, ran, &before);
                 // The due work's commands are printed with it, not carried
                 // as part of the configuration the handler starts from.
-                before = after
-                    .into_iter()
-                    .filter(|l| !l.starts_with("command "))
-                    .collect();
+                before = strip_commands(after);
                 out.extend(block);
                 let r = self.runner.as_mut().expect("live runner");
                 journaled = r.journal_start() + r.journal().count();
@@ -503,13 +559,15 @@ impl Driver {
                     "ok"
                 };
                 ran.push(format!("ran source {source} {outcome}"));
+                if let Err(e) = &result {
+                    ran.push(format!("# {e:?}"));
+                }
             }
         }
         let label = event.label();
-        out.extend(
-            self.block(&label, journaled, &result, receipts, ran, &before)
-                .0,
-        );
+        let (block, after) = self.block(&label, journaled, &result, receipts, ran, &before);
+        self.last_state = strip_commands(after);
+        out.extend(block);
         out
     }
 
@@ -748,14 +806,17 @@ fn arrival(r: &Runner<Oracle>, e: &Event) -> Option<Arrival> {
     }
 }
 
-/// An [`Arrival`] after [`before_input`] ran the work due: its handlers'
-/// outcome where one failed, else the due work's (`due`), as
-/// `Contract.Observe.dispatchAt` and `keyPress` combine them.
+/// An [`Arrival`] after [`before_input`] ran the work due. A poisoned
+/// commit ends delivery. Otherwise a handler's refusal takes precedence.
 fn input(
     r: &mut Runner<Oracle>,
     arrival: Arrival,
     due: Result<(), exact_runner::RunnerError>,
 ) -> (Result<(), exact_runner::RunnerError>, usize) {
+    if r.is_poisoned() {
+        debug_assert!(due.is_err());
+        return (due, 0);
+    }
     match arrival {
         Arrival::Dispatch(view, event) => {
             let delivered = r.dispatch(view, event);
@@ -768,15 +829,42 @@ fn input(
 
 /// Apply work due at the input's arrival. The handler can arm more change
 /// actions for the host's next turn, so its receipt ends this delivery.
-fn before_input(r: &mut Runner<Oracle>) -> (Result<(), exact_runner::RunnerError>, usize) {
+fn before_input(
+    r: &mut Runner<Oracle>,
+) -> (Result<(), exact_runner::RunnerError>, usize, Vec<String>) {
     let now = r.now_ms();
     let mut result = Ok(());
     let mut receipts = 0;
     let mut firings = 0;
+    let mut ran = Vec::new();
+    let mut untraced = false;
     loop {
-        let advanced = r.advance_timed(now);
+        let (advanced, step_ran) = r.trace_commits(|r| r.advance_timed(now));
+        let mut traced_firings = 0usize;
+        let mut iter = step_ran.into_iter().peekable();
+        while let Some(line) = iter.next() {
+            if line == OMITTED_COMMIT
+                && iter.peek().map(String::as_str) == Some("untraced configuration moved")
+            {
+                iter.next();
+                untraced = true;
+                continue;
+            }
+            if line.starts_with("ran ") {
+                traced_firings += 1;
+            }
+            ran.push(line);
+        }
         receipts += advanced.receipts.len();
-        firings += advanced.receipts.len() + usize::from(advanced.error.is_some());
+        // A refused queued `next` whose ask fails can also commit the end of
+        // the send (`a refused queued send`), producing both a receipt and an
+        // error for one firing; `trace_commits` records that firing once, as
+        // Lean's `advanceTrace` spends one step.
+        firings += if traced_firings > 0 {
+            traced_firings
+        } else {
+            advanced.receipts.len() + usize::from(advanced.error.is_some())
+        };
         let refused = advanced.error.is_some();
         if let Some(error) = advanced.error {
             let stop = r.is_poisoned()
@@ -801,7 +889,11 @@ fn before_input(r: &mut Runner<Oracle>) -> (Result<(), exact_runner::RunnerError
             break;
         }
     }
-    (result, receipts)
+    if untraced {
+        ran.push(OMITTED_COMMIT.into());
+        ran.push("untraced configuration moved".into());
+    }
+    (result, receipts, ran)
 }
 
 /// Each DOM event gets its own path. A keydown handler can remove the focus
@@ -999,7 +1091,7 @@ pub(crate) fn apply(
     e: &Event,
 ) -> (Result<(), exact_runner::RunnerError>, usize) {
     if let Some(arrival) = arrival(r, e) {
-        let (due, receipts) = before_input(r);
+        let (due, receipts, _) = before_input(r);
         let (result, more) = input(r, arrival, due);
         return (result, receipts + more);
     }

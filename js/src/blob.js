@@ -11,6 +11,11 @@
       HeadersCtor = global.Headers,
       AbortControllerCtor = global.AbortController,
       ReadableStreamCtor = global.ReadableStream,
+      streamLockedDesc =
+        ReadableStreamCtor && ReadableStreamCtor.prototype
+          ? Object.getOwnPropertyDescriptor(ReadableStreamCtor.prototype, "locked")
+          : null,
+      streamLocked = streamLockedDesc && streamLockedDesc.get,
       URLSearchParamsCtor = global.URLSearchParams,
       formText = URLSearchParamsCtor && URLSearchParamsCtor.prototype.toString,
       boundaryCounter = 0;
@@ -336,6 +341,10 @@
     function escapeParam(s) {
       return s.replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
     }
+    // HTML's multipart/form-data encoding makes every line break CRLF, in names and string values, a filename's none
+    function crlf(s) {
+      return s.replace(/\r\n|\r|\n/g, "\r\n");
+    }
     function encodeMultipart(entries) {
       var boundary = "----ExactFormBoundary" + (++boundaryCounter).toString(16).padStart(16, "0");
       var chunks = [],
@@ -348,7 +357,7 @@
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i],
           fs = files.get(e.value);
-        pushStr("--" + boundary + '\r\nContent-Disposition: form-data; name="' + escapeParam(e.name) + '"');
+        pushStr("--" + boundary + '\r\nContent-Disposition: form-data; name="' + escapeParam(crlf(e.name)) + '"');
         if (fs) {
           var bs = requireSlot(blobs, e.value, "Blob");
           pushStr('; filename="' + escapeParam(fs.name) + '"\r\nContent-Type: ' + (bs.type || "application/octet-stream") + "\r\n\r\n");
@@ -358,7 +367,7 @@
           pushStr("\r\n");
         } else {
           pushStr("\r\n\r\n");
-          pushStr(String(e.value).replace(/\r\n|\r|\n/g, "\r\n"));
+          pushStr(crlf(String(e.value)));
           pushStr("\r\n");
         }
       }
@@ -397,8 +406,27 @@
       });
       return out;
     }
-    function extractRequestBody(raw) {
+    function isReadableStream(v) {
+      if (v == null || typeof v !== "object") return false;
+      if (streamLocked) {
+        try {
+          Reflect.apply(streamLocked, v, []);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+      return ReadableStreamCtor ? v instanceof ReadableStreamCtor : false;
+    }
+    function extractRequestBody(raw, keepalive) {
       if (raw == null) return { bytes: null, type: null };
+      if (isReadableStream(raw)) {
+        throw new TypeError(
+          keepalive
+            ? "keepalive: ReadableStream request bodies cannot use keepalive"
+            : "Request: ReadableStream request bodies are unavailable; collect the bytes with new Response(body).arrayBuffer() first"
+        );
+      }
       var bf = extractBody(raw);
       if (bf) return bf;
       if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw))
@@ -419,22 +447,21 @@
         headers,
         redirect = "follow",
         cache = "default",
+        credentials = "same-origin",
         signal = null,
+        keepalive = false,
         bodyBytes = null,
         bodyType = null,
-        hasNewBody = opts.body !== undefined;
+        hasNewBody = opts.body != null;
       if (src) {
         url = src.url;
         method = src.method;
         headers = copyHeaders(src.headers);
         redirect = src.redirect;
         cache = src.cache;
+        credentials = src.credentials;
         signal = src.signal;
-        if (!hasNewBody && src.body !== null) {
-          if (src.used) throw new TypeError("Request: cannot construct a Request with a Request object that has already been used");
-          bodyBytes = sliceBytes(src.body, 0, src.body.byteLength);
-          src.used = true;
-        }
+        keepalive = src.keepalive;
       } else {
         url = domString(input);
         headers = new HeadersCtor();
@@ -451,17 +478,30 @@
         if (["default", "no-store", "reload", "no-cache", "force-cache", "only-if-cached"].indexOf(cache) < 0)
           throw new TypeError("Request: invalid cache mode " + cache);
       }
+      var givenCredentials = opts.credentials;
+      if (givenCredentials !== undefined) {
+        credentials = domString(givenCredentials);
+        if (["omit", "same-origin", "include"].indexOf(credentials) < 0)
+          throw new TypeError("Request: credentials must be omit, same-origin or include");
+      }
+      var keepaliveGiven = opts.keepalive;
+      if (keepaliveGiven !== undefined) keepalive = Boolean(keepaliveGiven);
       if (opts.signal !== undefined) signal = opts.signal;
       if (signal === null) signal = new AbortControllerCtor().signal;
-      if (hasNewBody && opts.body !== null) {
-        var extracted = extractRequestBody(opts.body);
+      // Fetch's Request constructor: a null init body is none, so the input's body is taken, and only once every
+      // check has passed, the input's body is used
+      var inputBody = src ? src.body : null;
+      if ((hasNewBody || inputBody !== null) && (method === "GET" || method === "HEAD"))
+        throw new TypeError("Request with GET/HEAD method cannot have body");
+      if (hasNewBody) {
+        var extracted = extractRequestBody(opts.body, keepalive);
         bodyBytes = extracted.bytes;
         bodyType = extracted.type;
-      } else if (hasNewBody && opts.body === null) {
-        bodyBytes = null;
+      } else if (inputBody !== null) {
+        if (src.used) throw new TypeError("Request: cannot construct a Request with a Request object that has already been used");
+        bodyBytes = sliceBytes(inputBody, 0, inputBody.byteLength);
+        src.used = true;
       }
-      if (bodyBytes !== null && (method === "GET" || method === "HEAD"))
-        throw new TypeError("Request with GET/HEAD method cannot have body");
       if (bodyType && !headers.has("content-type")) headers.set("content-type", bodyType);
       requests.set(this, {
         url: url,
@@ -469,12 +509,14 @@
         headers: headers,
         redirect: redirect,
         cache: cache,
+        credentials: credentials,
         signal: signal,
+        keepalive: keepalive,
         body: bodyBytes,
         used: false,
       });
     }
-    ["url", "method", "headers", "redirect", "cache", "signal"].forEach(function (prop) {
+    ["url", "method", "headers", "redirect", "cache", "credentials", "signal", "keepalive"].forEach(function (prop) {
       Object.defineProperty(Request.prototype, prop, {
         get: function () {
           return requireSlot(requests, this, "Request")[prop];
@@ -493,11 +535,9 @@
         configurable: true,
       },
       mode: { get: function () { requireSlot(requests, this, "Request"); return "cors"; }, enumerable: true, configurable: true },
-      credentials: { get: function () { requireSlot(requests, this, "Request"); return "same-origin"; }, enumerable: true, configurable: true },
       destination: { get: function () { requireSlot(requests, this, "Request"); return ""; }, enumerable: true, configurable: true },
       referrer: { get: function () { requireSlot(requests, this, "Request"); return "about:client"; }, enumerable: true, configurable: true },
       integrity: { get: function () { requireSlot(requests, this, "Request"); return ""; }, enumerable: true, configurable: true },
-      keepalive: { get: function () { requireSlot(requests, this, "Request"); return false; }, enumerable: true, configurable: true },
     });
     function consumeReq(req, read) {
       try {
@@ -554,7 +594,9 @@
         headers: copyHeaders(s.headers),
         redirect: s.redirect,
         cache: s.cache,
+        credentials: s.credentials,
         signal: s.signal,
+        keepalive: s.keepalive,
         body: s.body === null ? null : sliceBytes(s.body, 0, s.body.byteLength),
         used: false,
       });
@@ -673,20 +715,29 @@
       if (!s) return null;
       var given = init || {},
         options = Object.create(given);
-      var hasBody = given.body !== undefined;
-      if (!hasBody && s.body !== null) {
-        if (s.used) throw new TypeError("fetch(): the Request's body was already read");
-        s.used = true;
-      }
+      var hasBody = given.body != null,
+        taking = !hasBody && s.body !== null,
+        givenCredentials = given.credentials,
+        keepalive = given.keepalive;
+      if (taking && s.used) throw new TypeError("fetch(): the Request's body was already read");
       Object.defineProperties(options, {
         method: { value: given.method === undefined ? s.method : given.method, enumerable: true },
         headers: { value: given.headers === undefined ? copyHeaders(s.headers) : given.headers, enumerable: true },
         body: { value: hasBody ? given.body : s.body === null ? undefined : sliceBytes(s.body, 0, s.body.byteLength), enumerable: true },
         signal: { value: given.signal === undefined ? s.signal : given.signal, enumerable: true },
         cache: { value: given.cache === undefined ? s.cache : given.cache, enumerable: true },
+        credentials: { value: givenCredentials === undefined ? s.credentials : givenCredentials, enumerable: true },
         redirect: { value: given.redirect === undefined ? s.redirect : given.redirect, enumerable: true },
+        keepalive: { value: keepalive === undefined ? s.keepalive : keepalive, enumerable: true },
       });
-      return { url: s.url, init: options };
+      // `take` uses the body, which fetch() calls once its checks have passed
+      return {
+        url: s.url,
+        init: options,
+        take: function () {
+          if (taking) s.used = true;
+        },
+      };
     }
     return Object.freeze({
       extractBody: extractBody,

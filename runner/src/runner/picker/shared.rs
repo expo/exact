@@ -14,6 +14,10 @@ use exact_plan::Value;
 
 /// A member's name, its files (each with the path it is copied from) and its dropped count.
 type MemberFiles = (String, Vec<(std::path::PathBuf, Picked)>, u32);
+type PendingAttachment = (std::path::PathBuf, String, String, u64);
+
+/// Landed files by token and the local paths created by the copy.
+pub type CheckedShareCopy = (Vec<(String, SharedFiles)>, Vec<std::path::PathBuf>);
 
 /// Where every shared file lands.
 pub const SHARED: &str = "app:/tmp/shared/";
@@ -327,7 +331,8 @@ fn append_query_param(location: &str, key: &str, value: &str) -> String {
 /// Strips any `_exact_share` query parameter whose decoded value is not admitted
 /// by `allow`, preserving every other query pair and any `#fragment` (LLP 1133.024 D3).
 /// Mirrors `route/src/location.rs::clean` (trimming `<= ' '` and removing `\t`, `\n`, `\r`)
-/// BEFORE inspecting query keys so URL normalization can never reassemble `_exact_share`.
+/// before inspecting query keys, and re-trims the new tail pair when a stripped trailing
+/// parameter has no `#fragment` so URL normalization can never reassemble `_exact_share`.
 pub(crate) fn sanitize_share_id_param(location: &str, allow: impl Fn(&str) -> bool) -> String {
     let cleaned: String = location
         .trim_matches(|c: char| c <= ' ')
@@ -360,6 +365,24 @@ pub(crate) fn sanitize_share_id_param(location: &str, allow: impl Fn(&str) -> bo
     }
     if !changed {
         return location.to_owned();
+    }
+    if frag.is_none() {
+        while let Some(&last) = kept.last() {
+            let trimmed = last.trim_end_matches(|c: char| c <= ' ');
+            if trimmed.len() == last.len() {
+                break;
+            }
+            let (k, v) = trimmed.split_once('=').unwrap_or((trimmed, ""));
+            if form_decode(k) == SHARE_ID_PARAM {
+                if !kept_valid && allow(&form_decode(v)) {
+                    *kept.last_mut().unwrap() = trimmed;
+                    break;
+                }
+                kept.pop();
+            } else {
+                break;
+            }
+        }
     }
     let mut out = before_q.to_owned();
     if !kept.is_empty() {
@@ -535,18 +558,17 @@ impl Claims {
     ) -> Result<Claimed, String> {
         // Validate every file and member count before mutating `self.files` or
         // `self.tokens`, so a rejected claim never advances launch counters.
-        let mut by_member: Vec<(String, Vec<(std::path::PathBuf, String, String, u64)>, u32)> =
-            target
-                .files
-                .iter()
-                .map(|(name, _)| {
-                    (
-                        name.clone(),
-                        Vec::new(),
-                        share.dropped.get(name).copied().unwrap_or(0),
-                    )
-                })
-                .collect();
+        let mut by_member: Vec<(String, Vec<PendingAttachment>, u32)> = target
+            .files
+            .iter()
+            .map(|(name, _)| {
+                (
+                    name.clone(),
+                    Vec::new(),
+                    share.dropped.get(name).copied().unwrap_or(0),
+                )
+            })
+            .collect();
         let mut sizes = Vec::new();
         for file in share.files {
             let mime = file
@@ -700,10 +722,7 @@ impl Claimed {
     /// copied file, `shared_dir`, its parent, and any newly created ancestors.
     /// Returns `(landed, created_paths)` so a caller that fails a later step can
     /// remove newly created files and retry without losing attachment state.
-    pub fn copy_checked(
-        &self,
-        shared_dir: &std::path::Path,
-    ) -> Result<(Vec<(String, SharedFiles)>, Vec<std::path::PathBuf>), String> {
+    pub fn copy_checked(&self, shared_dir: &std::path::Path) -> Result<CheckedShareCopy, String> {
         let has_files = self.has_files();
         // Record ancestors that do not yet exist so every newly created directory
         // (and its pre-existing parent) is synced once files are written.

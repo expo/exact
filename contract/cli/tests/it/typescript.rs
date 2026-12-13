@@ -1,6 +1,7 @@
 //! The generated seam is checked by the actual pinned TypeScript compiler.
 //! @ref LLP 1027 D5 — a wrong-shaped answer is a build refusal.
 
+use crate::docs::{blocks, ENTRY};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,6 +107,10 @@ impl Fixture {
 
     fn check(&self, text: &str) -> Output {
         self.write("app.ts", text);
+        self.tsc()
+    }
+
+    fn tsc(&self) -> Output {
         Command::new(std::env::var_os("BUN").unwrap_or_else(|| "bun".into()))
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/.bin/tsc"))
             .args([
@@ -117,6 +122,7 @@ impl Fixture {
                 "ESNext",
                 "--moduleResolution",
                 "bundler",
+                "--allowImportingTsExtensions",
                 "--lib",
                 // The seam names the platform-standard URL and CryptoKeyPair.
                 "ES2022,DOM",
@@ -150,6 +156,73 @@ fn generated_request_init_names_cache_modes_and_preloads() {
         "Checked on every host; the request is made as written. No host holds its reply yet."
     ));
     assert!(declarations.contains("cache?: \"default\" | \"no-store\" | \"reload\" | \"no-cache\" | \"force-cache\" | \"only-if-cached\";"));
+    assert!(declarations.contains("exactUploadProgress?: false;"));
+    assert!(declarations.contains("Omit<RequestInit, \"exactUploadProgress\">"));
+}
+
+#[test]
+#[ignore = "async lane: typechecks exactUploadProgress with tsc; bun scripts/async.mjs runs it"]
+fn generated_upload_progress_requires_exact_stream() {
+    let plan = contract::compile(CONTRACT).unwrap();
+    let fixture = Fixture::new();
+    fixture.write("app.contract.d.ts", &contract::typescript(&plan).unwrap());
+    let output = fixture.check(
+        r#"
+import type { StreamEvent } from './app.contract.d.ts';
+
+async function valid(url: string, path: string, track: boolean, plain: RequestInit) {
+  const r1: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path });
+  const r2: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: false });
+  const r3: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: undefined });
+  const r4: Response = await fetch(url, plain);
+  const ok: boolean = await fetch(url, {
+    method: 'PUT',
+    exactBodyFrom: path,
+    exactUploadProgress: true,
+    exactStream: (e: StreamEvent) => e.type === 'load' && e.status === 200,
+  });
+  const pct: number = await fetch(url, {
+    method: 'POST',
+    body: 'payload',
+    exactUploadProgress: track,
+    exactStream: (e) => e.loaded ?? 0,
+  });
+  const merged: string = await fetch(url, {
+    ...plain,
+    exactUploadProgress: true,
+    exactStream: (e) => e.type,
+  });
+  const reqStream: string = await fetch(new Request(url, { method: 'POST', body: 'x' }), {
+    exactUploadProgress: true,
+    exactStream: (e) => e.type,
+  });
+  return { r1, r2, r3, r4, ok, pct, merged, reqStream };
+}
+
+async function rejected(url: string, path: string, track: boolean) {
+  // @ts-expect-error #3913: exactUploadProgress: true requires exactStream
+  await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: true });
+  // @ts-expect-error a dynamic boolean exactUploadProgress without exactStream is refused
+  await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: track });
+  // @ts-expect-error explicit undefined exactStream does not unlock exactUploadProgress: true
+  await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: true, exactStream: undefined });
+  const loose = { method: 'PUT', exactBodyFrom: path, exactUploadProgress: true };
+  // @ts-expect-error non-literal init with exactUploadProgress without exactStream is refused
+  await fetch(url, loose);
+  // @ts-expect-error RequestInit without exactStream rejects exactUploadProgress: true
+  const badInit: RequestInit = { method: 'PUT', exactUploadProgress: true };
+  void badInit;
+}
+void valid;
+void rejected;
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -337,27 +410,47 @@ answer('save', rustArgs, {} as any, {} as any);
 fn every_typescript_example_in_the_guides_checks_against_its_contracts_types() {
     // LLP 1086 D10: each `ts` block after a `contract` block in the same
     // section is checked against that Contract's `contract types` output.
-    let mut failures = Vec::new();
+    let (blocks, mut failures) = blocks();
+    let [entry, declarations, app_ts] = [ENTRY, "app.contract.d.ts", "app.ts"].map(Path::new);
     let mut checked = 0;
-    for block in crate::docs::blocks() {
+    for block in blocks {
         let Some(source) = block.contract.as_deref().filter(|_| block.info == "ts") else {
             continue;
         };
         checked += 1;
         let fixture = Fixture::new();
-        fixture.write("app.contract", source);
-        let plan = match contract::compile_path(&fixture.0.join("app.contract")) {
+        let errors = block.write_files(&fixture.0, &[entry, declarations, app_ts]);
+        if !errors.is_empty() {
+            failures.extend(errors);
+            continue;
+        }
+        if let Err(error) = block.write_generated(&fixture.0, entry, source.as_bytes()) {
+            failures.push(error);
+            continue;
+        }
+        let plan = match contract::compile_path(&fixture.0.join(entry)) {
             Ok(plan) => plan,
             Err(e) => {
                 failures.push(format!("{}: its contract: {e}", block.at()));
                 continue;
             }
         };
-        fixture.write("app.contract.d.ts", &contract::typescript(&plan).unwrap());
-        for (name, body) in &block.files {
-            fixture.write(name, body);
+        let types = contract::typescript(&plan).unwrap();
+        let before = failures.len();
+        for (name, body) in [
+            (declarations, types.as_str()),
+            (app_ts, block.body.as_str()),
+        ] {
+            failures.extend(
+                block
+                    .write_generated(&fixture.0, name, body.as_bytes())
+                    .err(),
+            );
         }
-        let output = fixture.check(&block.body);
+        if failures.len() != before {
+            continue;
+        }
+        let output = fixture.tsc();
         if !output.status.success() {
             failures.push(format!(
                 "{}:\n{}{}",
@@ -572,6 +665,21 @@ const escaped: Result<'load'> = { kind: "a\\u2028b" };
 }
 
 #[test]
+fn the_geometry_facts_are_the_runners_not_the_data_modules() {
+    // An app whose data module answers one source and whose view reads each geometry fact (LLP 1123
+    // D6): the seam asks app.ts for its own source alone
+    let source = "shape B\n  available: bool\nshape N\n  count: number\ncomponent App\n  resource items = items() as shape B\n  resource g = exactGeometry(\"x\") as shape B\n  resource c = exactNativeChain(\"x\") as shape B\n  resource u = exactSafeAreaUnsettled() as shape N\n  view\n    text `${u.count}` id=\"x\"\n";
+    let plan = contract::compile(source).unwrap();
+    let declaration = contract::typescript(&plan).unwrap();
+    let map = &declaration[declaration.find("export interface SourceMap {").unwrap()..];
+    let map = &map[..map.find('}').unwrap()];
+    assert!(map.contains("\"items\""), "{map}");
+    for (geometry, _) in exact_runner::native_geometry::SOURCES {
+        assert!(!map.contains(geometry), "{geometry} in {map}");
+    }
+}
+
+#[test]
 fn a_contract_without_sources_has_no_summary() {
     let declaration = contract::typescript(
         &contract::compile("component App\n  view\n    text \"hi\"\n").unwrap(),
@@ -664,6 +772,29 @@ fn build_names_a_missing_bun_without_blame_on_app_ts() {
 }
 
 #[test]
+fn declarations_accept_a_web_js_forget_action() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.contract",
+        "shape Choice\n  name: string\ncomponent App\n  state theme = \"light\" persist\n  action clear\n    forget theme\n  view\n    button \"Reset\" press=clear\n",
+    );
+    for (command, declaration) in [
+        ("types", "\"name\":"),
+        ("rust", "pub struct Choice"),
+        ("module-rust", "@generated by `contract::module_rust`"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args([command, "app.contract"])
+            .current_dir(&fixture.0)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let generated = String::from_utf8(output.stdout).unwrap();
+        assert!(generated.contains(declaration), "{generated}");
+    }
+}
+
+#[test]
 fn build_reports_all_reachable_ambient_apis_before_bake() {
     let fixture = Fixture::new();
     fixture.write(
@@ -678,14 +809,16 @@ fn build_reports_all_reachable_ambient_apis_before_bake() {
         "helper.ts",
         "export const value = requestAnimationFrame(() => {});\n",
     );
+    let plan = fixture.0.join("out.plan");
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["build", "app.contract", "--json"])
+        .args(["build", "app.contract", "--json", "-o", "out.plan"])
         .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let found: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(found.len(), 2, "{found:?}");
+    assert!(!plan.exists());
     assert!(found.iter().all(|d| d["id"] == "analyze-ambient-api"));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("setInterval()"), "{text}");
@@ -698,12 +831,13 @@ fn build_reports_all_reachable_ambient_apis_before_bake() {
     );
     fixture.write("helper.ts", "export const value = Math.random();\n");
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["build", "app.contract", "--json"])
+        .args(["build", "app.contract", "--json", "-o", "out.plan"])
         .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"[]\n");
+    assert!(plan.is_file());
 }
 
 /// An import of a file git ignores (Expose's `./local`, which its hosts'

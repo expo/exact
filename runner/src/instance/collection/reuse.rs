@@ -72,6 +72,8 @@ const REFUSED_STYLES: &[StyleId] = &[
 ];
 
 /// Whether a rebind could carry state of this site's into another item's row.
+/// Its rows are its own and its `@media` blocks'; a state look (`:hover`,
+/// `:active`, `:focus-visible`) holds paint alone, none of it refused.
 fn site_refused(plan: &Plan, node: NodesId) -> bool {
     let row = plan.node(node);
     if row.surface.is_some()
@@ -81,6 +83,7 @@ fn site_refused(plan: &Plan, node: NodesId) -> bool {
     }
     row.bindings
         .iter()
+        .chain(plan.media_for(node).iter().flat_map(|m| m.bindings.iter()))
         .map(|b| plan.binding(b))
         .any(|b| match b.kind {
             BindingKind::Prop => REFUSED_PROPS.iter().any(|p| *p as u16 == b.id),
@@ -157,7 +160,7 @@ impl Reuse {
 pub(super) const HOLD: usize = 4;
 
 /// Which way an item would likely steer its row's `if` and `match` arms:
-/// per field, whether an option is present, a flag set, a list empty.
+/// per field, whether an option is present, a flag set, a string or list non-empty.
 fn steer(item: Option<&Value>) -> u64 {
     let Some(Value::Record(fields)) = item else {
         return 0;
@@ -168,21 +171,23 @@ fn steer(item: Option<&Value>) -> u64 {
             Value::Option(o) => o.is_some(),
             Value::Bool(b) => *b,
             Value::List(l) => !l.is_empty(),
-            _ => false,
+            _ => field.as_str().is_some_and(|s| !s.is_empty()),
         };
         bits |= u64::from(on) << i;
     }
     bits
 }
 
-/// The spare to rebind to `item`: the latest whose item steers its arms as
-/// `item` does, so the fewest views are destroyed and built, else the latest.
+/// The spare to rebind to `item`: the latest whose item steers its arms closest
+/// to `item`, so the fewest views are destroyed and built.
 pub(super) fn take_spare(spares: &mut Vec<Mounted>, item: &Value) -> Option<Mounted> {
     let want = steer(Some(item));
     let at = spares
         .iter()
-        .rposition(|m| steer(m.row.frame.item.as_ref()) == want)
-        .or(spares.len().checked_sub(1))?;
+        .enumerate()
+        .rev()
+        .min_by_key(|(_, m)| (steer(m.row.frame.item.as_ref()) ^ want).count_ones())
+        .map(|(i, _)| i)?;
     Some(spares.remove(at))
 }
 
@@ -204,9 +209,10 @@ fn views(children: &[Child], out: &mut Vec<ViewId>) {
 
 impl Collection {
     /// Mount the rows the window needs and nothing mounted: each rebound
-    /// from a retiring row that admits it, else from a row `kept` past the
-    /// window (farthest first; a limited report keeps them), else built. The
-    /// kept ones left are returned.
+    /// from a retiring row that admits it (one past the window, or one whose
+    /// item a data update took out), else from a row `kept` past the window
+    /// (farthest first; a limited report keeps them), else built. The kept
+    /// ones left are returned.
     ///
     /// With `hold` (the port: a list that travels, its rows rebindable), the
     /// retiring rows left over stay mounted where they are, the [`HOLD`]
@@ -250,14 +256,25 @@ impl Collection {
             if (!needed.is_empty() || hold.is_some()) && self.spare(&mounted) {
                 spares.push(mounted);
             } else {
-                self.retire_row(u, &mounted);
-                gone.push(mounted.wrapper);
+                gone.push(self.unbound(u, &mounted));
             }
         }
         let reusing = self.reusing(u);
         for (position, text) in needed {
-            let spare = take_spare(&mut spares, &self.items[position]).or_else(|| {
-                let at = kept.iter().position(|(_, _, m)| reusing && self.spare(m))?;
+            let item = &self.items[position];
+            let spare = take_spare(&mut spares, item).or_else(|| {
+                if !reusing {
+                    return None;
+                }
+                let want = steer(Some(item));
+                let at = kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, _, m))| self.spare(m))
+                    .min_by_key(|(_, (_, _, m))| {
+                        (steer(m.row.frame.item.as_ref()) ^ want).count_ones()
+                    })
+                    .map(|(i, _)| i)?;
                 Some(kept.remove(at).2)
             });
             let mounted = match spare {
@@ -282,15 +299,23 @@ impl Collection {
             let text = Rc::clone(&mounted.ident);
             self.settle_mounted(u, mounted, &text)?;
         }
-        gone.extend(spares.into_iter().map(|m| {
-            self.retire_row(u, &m);
-            m.wrapper
-        }));
+        gone.extend(spares.into_iter().map(|m| self.unbound(u, &m)));
         for id in gone {
             u.ops.push(Op::DestroyView { id });
         }
         Ok(kept)
     }
+    /// Retire a row no rebind took, before it is destroyed. A row whose item
+    /// left the data has its key emptied first ([`views::item_left`]), which
+    /// is how the kernel tells it from a row that scrolled away.
+    fn unbound(&self, u: &mut Update<'_>, mounted: &Mounted) -> ViewId {
+        self.retire_row(u, mounted);
+        if self.index.position(&mounted.ident).is_none() {
+            views::item_left(u, mounted.wrapper);
+        }
+        mounted.wrapper
+    }
+
     /// Whether retiring rows of this list may be rebound in this update.
     pub(super) fn reusing(&self, u: &Update<'_>) -> bool {
         self.reuse.is_some() && u.reuse && !u.discard
@@ -350,7 +375,7 @@ impl Collection {
                         plan.str(s.name),
                     ));
                 }
-                slots.borrow_mut().slots.insert(i, value);
+                super::super::region::write_initializer(u, i, value, &slots, &inner);
             }
         }
         row.slots = Some(slots);
@@ -391,5 +416,42 @@ impl Collection {
         u.work.rows_rebound += 1;
         self.count_row(u, |w| w.row_rebound += 1);
         Ok(mounted)
+    }
+}
+
+#[cfg(test)]
+mod steer_tests {
+    use super::steer;
+    use exact_plan::Value;
+
+    #[test]
+    fn steer_distinguishes_empty_and_nonempty_strings() {
+        let plain =
+            Value::Record(vec![Value::str("title"), Value::str(""), Value::Bool(false)].into());
+        let with_media = Value::Record(
+            vec![
+                Value::str("title"),
+                Value::str("img.png"),
+                Value::Bool(false),
+            ]
+            .into(),
+        );
+        let with_both = Value::Record(
+            vec![
+                Value::str("title"),
+                Value::str("img.png"),
+                Value::Bool(true),
+            ]
+            .into(),
+        );
+        assert_ne!(steer(Some(&plain)), steer(Some(&with_media)));
+        assert_eq!(
+            (steer(Some(&with_media)) ^ steer(Some(&with_both))).count_ones(),
+            1
+        );
+        assert_eq!(
+            (steer(Some(&plain)) ^ steer(Some(&with_both))).count_ones(),
+            2
+        );
     }
 }

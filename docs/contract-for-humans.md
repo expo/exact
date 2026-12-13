@@ -61,8 +61,9 @@ bun scripts/exact.mjs new ../hello
 
 The new app has `app.contract` (its interface), `app.ts` (its data module),
 `app.json` (its manifest) and `app.test.contract`; a native verb generates its host
-crates under `.exact/`. It consumes this checkout by path. Its generated `exact.mjs`
-runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
+crates under `.exact/`. It consumes this checkout by path; `EXACT=<path>` names another
+checkout, and the app's verbs run with `EXACT` set to the checkout they use. Its generated
+`exact.mjs` runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
 test web tests/*.test.contract` runs the files named, from the current directory,
 in turn); run it with no verb to list them, and see the [tooling reference](reference.md).
 Stopping or killing `bun exact.mjs web` stops its dev server too.
@@ -147,7 +148,9 @@ app-wide, like CSS's `@font-face`.
 A `use` names one of three things:
 
 - a file of the app: `./parts.contract`, or `../lib/row.contract`, as long as
-  it stays inside the app's directory;
+  it stays inside the app's directory (or, when the entry is a symlink whose
+  real path lies outside it, inside either that directory or the directory the
+  entry's real file is in);
 - a built-in: `use Activity from "exact:motion"` is the one app-wide timeline
   for loading indicators, so every spinner keeps one rhythm;
 - a package: `use Card from "@acme/ui"` reads an installed package's
@@ -554,8 +557,51 @@ component Card
 ```
 
 Declare `slot` on the receiving component and place `children` in its view.
-The supplied children retain their caller's lexical scope and providers. This
-is one slot, not named slots or an arbitrary render-function API.
+The supplied children retain their caller's lexical scope and providers rather
+than the receiving component's `provide` section. This is one slot, not named
+slots or an arbitrary render-function API.
+
+A `slot` section may also list indented `name = expr` or bare `name` entries,
+evaluated in the receiving component's own scope, to satisfy matching `inject`
+fields of components inside that use's fill at any depth:
+
+```contract
+component App
+  view
+    ToggleGroup(label="Formatting")
+      ToggleItem(value="bold", label="Bold")
+      ToggleItem(value="italic", label="Italic")
+
+component ToggleGroup
+  props
+    label: string
+  state current = "bold"
+  action select(v: string)
+    current = v
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row role="group" aria-label=label gap=4
+      children
+
+component ToggleItem
+  props
+    value: string
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action
+  view
+    button label aria-pressed=(groupValue == value) press=groupSelect(value)
+```
+
+Slot entries reach only that use's fill, never the receiving component's own
+view, so sibling uses hold independent state. An action listed under `slot` is
+typed from the receiving component alone, so any parameter not inferred there
+must declare its type. Shadowing an enclosing `provide` section or another
+component's `slot` is a compile error, while nesting the same component reads
+the nearer use.
 
 ## Resources and mutations
 
@@ -612,11 +658,12 @@ component Items
 The `refreshes items` clause asks `items` again when the reply lands. To show the
 save before then, the data module exports an `overlay` for `loadItems` (the [agent
 guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
-`then afterSave` runs a parameterless action in its own commit at the
-host's next clock advance, once for every answer that landed before it, so it
-reads the latest answer (the agent driver lands it at the end of the input
-that settled the answer). It does not run for a failure that brought no answer,
-and it must not send its own mutation. Do not use `then` as a general event queue.
+`then afterSave` runs an action in its own commit at the host's next clock
+advance. The agent driver runs it at the end of the input that settled the
+answer. The action may take one parameter of the mutation's answer type. It
+receives the last reply admitted before it runs, even if the slot has changed.
+A parameterless action reads the slot. A failure without an answer runs no
+`then`. The action cannot send its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed
@@ -645,8 +692,9 @@ component Items
 ```
 
 A data module reports `offline`, `timeout`, `refused` or `storage` only by letting
-the `fetch` or storage rejection reach the runner; an error it throws of its own,
-for an HTTP error status or invalid response, is `error`. A read source should
+the `fetch` or storage rejection reach the runner; an error it throws of its own
+without a nonempty `reason`, such as a plain error for an HTTP status or invalid
+response, is `error`. A read source should
 answer with a new value only when it has validated one. It should let a failed
 refresh fail the resource so Exact can retain the prior answer and expose the
 failure separately. A validated empty collection is a successful answer and may
@@ -747,7 +795,10 @@ resource profile = loadProfile(id) as shape Profile else previewProfile()
 
 These are alternative declarations. `empty` supplies the type's zero, with named
 constant field overrides for a record. A source-call placeholder takes plain-value
-arguments, not state, and is answered once at build. See
+arguments, not state: a pure one is answered once at build, while one that draws
+entropy or reads a device fact is evaluated on the host. The view shows its type's
+zero while the source loads or its worker takes the turn. The source must answer
+in that turn. See
 [placeholder examples](../contract/corpus/placeholder.contract);
 [RealWorld](../apps/realworld/app.contract) uses `else empty(…)`.
 
@@ -1022,15 +1073,18 @@ strings: `width="50%"`, `height="auto"`, `padding-top="env(safe-area-inset-top)"
 percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(15px,
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
-screen's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the one where the box is: inside a route, its bars included, so
-`margin-top="calc(-1 * var(--exact-safe-area-inset-top))"` takes a background up
-under the navigation bar (LLP 1123 D9). A route is cleared of its bars by itself, the
-clearance added to its padding unless that padding reads the inset; `-exact-safe-area`
-on the route turns it off per edge (D3, D4). Supported values
-are property-specific; this is not
-an unrestricted browser stylesheet. The compiler and kernel reject unsupported
-names or values. `line-height=1.5` is a ratio; `line-height="24px"` is fixed.
+document's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
+`-left`, `-start`, `-end`) is the part of the safe area that reaches the box on a native
+host (LLP 1123 D9). A route and any child whose border-box edge stays clear of the band
+read 0 there.
+`-exact-safe-area-ignore="container bottom"` lets the route or an edge box extend into the
+bottom band and read its depth (D3, D4). On Apple hosts
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` from inside the route. Other hosts use the fallback (D17). On native hosts
+a margin that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`).
+A browser resolves the inset by CSS inheritance. See the [safe-area recipe](recipes/safe-areas.md).
+The compiler and kernel check supported values for each property. `line-height=1.5` is a ratio
+and `line-height="24px"` is fixed.
 
 A reusable `style` contains literal style values:
 
@@ -1162,6 +1216,17 @@ font "Flex"
 
 These are syntax examples requiring real font files. Apply with
 `font-family="Brand"`. Respect the font's license and use the app's asset layout.
+A file is TTF, OTF or WOFF2, and its name ends in the format it holds
+(`.ttf` or `.otf`, or `.woff2`). The web loads a WOFF2 file as a browser does,
+and the native hosts decode it to the font it compresses. The build refuses a
+file that is not one font a browser would draw: a font collection, which holds
+several, bytes that are not a font or do not decode, and a font without one of
+the tables a browser requires (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`,
+`OS/2`, `post`, and its glyphs). A native binary built before WOFF2 faces
+would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
+app's `app.contract` declares moves its compatibility id and ships in a new
+binary, not as an update. A face only its watch entry declares leaves the id as
+it is, and the web's id does not move.
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared
@@ -1315,17 +1380,26 @@ inherits the page's font and colour. Tab/menu projections keep the existing
 ancestor `text-transform` on their projected title. `white-space="nowrap"` is one truncated
 line; `line-clamp=2` caps wrapping; `text-align="start"` places the face at the
 start of the box. An image can set its own `-exact-tint-color`, `font-size` and
-`font-weight`; otherwise its symbol follows the title. Image `width`, `height`
-and `object-fit` are refused.
+`font-weight`; otherwise its symbol follows the title. One exception: where iOS
+draws `buttonStyle="glass"` as glass (iOS 26's design), UIKit keeps the symbol in
+the glass's own ink whatever the title's `color`, and the image's own
+`-exact-tint-color` colours it. Image `width`, `height` and `object-fit` are
+refused.
 
 `gap`, or the gap for the chosen axis (`column-gap` in a row, `row-gap` in a
 column), sets image-to-title spacing. Leave it absent for the platform's
 spacing. Title-to-subtitle spacing stays the platform's. `align-items` and
 `justify-content` accept only `center`. `-exact-control-size` takes `mini`,
 `small`, `medium`, `large`; `-exact-corner-style` takes `dynamic`, `small`,
-`medium`, `large`, `capsule`. These are styleable rows for native buttons only,
-but a segmented control (a `tablist` or `radiogroup`) also takes
-`-exact-control-size`, which makes it the platform's segmented control of that size.
+`medium`, `large`, `capsule`. `-exact-corner-style` is for native buttons only;
+`-exact-control-size` also works on native `select` and single-line `input`
+controls (directly or in a `control` part alongside `accent-color`) across
+macOS (`NSControl.controlSize`), iOS and tvOS (`UIButton.Configuration.buttonSize`
+on `select`; `UITextField` stays at Dynamic Type `.body` as a declared stand-in),
+the web, and painted hosts (Linux, Windows and Android), and on segmented
+controls (a `tablist` or `radiogroup`). `textarea`, `appearance="none"`
+controls, `input type="file"` on Apple hosts, `input type="color"` on native
+hosts, and terminal and watchOS targets refuse it.
 With explicit `appearance="auto"`, `border-radius` sets a radius and wins over
 the named corner style. Under the default, a radius makes the button bare. `padding`
 and its longhands set content insets; leave them absent for the style's own.
@@ -1389,7 +1463,23 @@ a `none` arm keeps the platform padding. Other expressions keep that padding
 because they may evaluate to `none`. Write explicit padding to control it.
 The title-to-subtitle gap stays the platform's
 unless you write your own gap. A row's own `min-height` alone still works
-on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal is the only `background-color` a section takes, and not beside a `class`; a section that gains and loses its card is two sections under `if`.
+on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal, written as is, is the only `background-color` a section takes, and such a
+section takes no `class`. Another colour is refused because the system draws the card, and a
+computed value is refused even when it comes to `"transparent"`, because whether a section
+has a card is fixed when the app is built. A section that gains and loses its card is two
+sections under `if`.
+
+On a plain horizontal `row` with no class, control, accessory, or other layout properties,
+literal `justify-content` (such as `"center"`) lays out its text and images in a full-width
+inner row, which appears in `tree` as an anonymous view. Write `color` on the row to set
+its inherited ink. A symbol in that box uses its authored font and inherits that ink unless
+it writes `color` or `-exact-symbol-rendering` (with `-exact-symbol-palette`
+for `palette`). A value text keeps the secondary label
+colour unless it writes its own. On iOS a title and value speak as one cell while the title
+has text. With an empty title, a named image stays available to VoiceOver unless it sets
+`aria-hidden=true`. A standard cell tints its leading symbol unless the image writes `color`.
+For controls, accessories, or conditional alignment, write an inner `row width="100%"` with
+its own `justify-content`.
 
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1
@@ -1523,14 +1613,16 @@ the window below the status bar, `medium` half that; `fit-content` rests at
 (`host/android/README.md`). macOS and desktop Linux ignore the detent
 (LLP 1075.003 §9.11, LLP 1115.000 D4.8).
 
-A sheet's width on an iPad is its route's `navigationSizing`. `automatic`, the
+A sheet's sizing is its route's `navigationSizing`. `automatic`, the
 default, is the platform's own sheet, as UIKit and SwiftUI present one: a form
 sheet, centred at a standard size, on iPadOS 18 and later, and a page sheet
 before. `page` is a page sheet, the window's full width, for a sheet whose
 content needs the room, as a camera's or an editor's does; `form` is a form
-sheet on every version. On an iPhone and a closed iPhone Duo the three are the
-same full-width sheet, and the other hosts' sheets have one size. It is read as
-the sheet is presented.
+sheet on every version; `fitted` sizes the sheet's height to its content across
+iOS, Android, desktop and narrow web windows and refuses explicit
+`navigationDetent` stops. On an iPhone and a closed iPhone Duo `automatic`,
+`page` and `form` are the same full-width sheet. It is read as the sheet is
+presented.
 
 A route pushed while a sheet is on top is shown inside that sheet, which keeps the
 detents of the route that opened it, and Back returns to the route before it in
@@ -1550,7 +1642,10 @@ fields are strings; absent fields for another route are the empty string.
 the result to `nav`. `select` selects a tab by name. `top`, `stack`, and `depth`
 read the router; `params(nav, name)` lists one parameter across the stack, and
 `searchParam(entry, name)` reads an entry's query. Pushing the same URL already on
-top does not add a duplicate visit. The [router corpus](../contract/corpus/routes.contract)
+top does not add a duplicate visit. On the web, `go` outside a Back or Forward
+traversal adds a visit even for a URL already beneath on the stack so browser history
+records every link followed, while Back and Forward return to each entry's visit and
+`back` still pops; native hosts keep `go`'s pop. The [router corpus](../contract/corpus/routes.contract)
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,
@@ -1597,7 +1692,10 @@ component Clock
 ```
 
 `every(ms, action)` first fires one interval after its instance mounts, and
-`after(ms, action)` fires once, `ms` after that mount. Intervals are whole-number literals of at least 1.
+`after(ms, action)` fires once, `ms` after that mount. `every` and `mount` intervals are
+whole-number literals of at least 1; a gated or keyed `after(expr, action)` may compute its
+delay (a whole number from 1 to 4,294,967,295), read when the gate turns true or `key=`
+changes (`key=` is how the delay is read again).
 `every(frame, action)` runs once per presented frame without catching up missed
 frames. Each task body contains one schedule. A child at a bounded use owns the
 same forms for its instance's lifetime; each firing runs in that instance's frame.
@@ -1626,7 +1724,7 @@ The timer exists while `toast != ""` holds, as an `if` arm's nodes do, and a new
 `toastUntil` restarts it, as a new key makes a new `for` row: a replaced toast
 gets its whole five seconds. Nothing runs when the gate changes, and an idle task
 keeps no host awake. The action runs at the deadline exactly, so it clears the
-toast without testing the time again. Gates and keys read state, never `performanceNow()`
+toast without testing the time again. Gates, keys and computed delays read state, never `performanceNow()`
 (LLP 1092).
 
 `performanceNow()` reads milliseconds since this launch of the app on the runner's clock (it
@@ -1732,7 +1830,15 @@ Use `object-fit` for replaced media; distinguish text content from markup.
 (`text markup="markdown"`) renders on every host. The Markdown editor and
 `format()` run on the web, macOS and iOS; on Linux, Windows and Android a
 `textarea markup="markdown"` is a plain textarea of the source. Linux has no
-`iframe` or `video`.
+`video`. Windows shows an `iframe` in WebView2, a window above the app's own
+drawing: painted content that overlaps the frame is hidden behind it. Linux shows
+an `iframe` in the system's WPE WebKit 2.54 or later and draws its picture as part
+of the app's own paint, on every display and headless; where WPE WebKit is not
+installed (Debian testing and unstable package it; Debian 13 has 2.48, and Ubuntu
+and Fedora do not package it yet) the frame keeps its box and
+draws nothing, the journal says why, and the frame's `error` fires with that
+reason in place of `load`, so the app can show something else. A Windows frame
+without the WebView2 runtime does the same.
 
 A hyphenated tag can address the app's native module: the bake checks the tag
 against `app.json`'s `modules` list, and its unknown attributes pass to the
@@ -1777,7 +1883,12 @@ A browser or server-rendered web page reports `web`, a terminal app reports
 on an Android phone therefore reports `web`.
 
 `exactPage` answers the page's facts by the web's names: `visibilityState`
-(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, and
+(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, `lang` (the
+page's language: the resolved strings table when the app has tables, else
+`app.json`'s `lang`, defaulting to `"en"`), `dir` (`"ltr"` or `"rtl"`, the page's
+writing direction; `string` or `enum<"ltr", "rtl">`: the host's process direction
+where fixed at launch, such as macOS, else the resolved strings table's script
+direction, else `"ltr"`), and
 `hasFocus`, which is `document.hasFocus()`: true while the app's window has the
 system's focus, false while another app or window is in front. An app that
 tells the person something can show it in the window while it has focus and
@@ -1805,8 +1916,11 @@ viewport policy before the app runs, so the build refuses a computed value.
 for the app to honor, not automatic engine policy. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,
 an agent's `prefer display-mode` replaces the reading and leaves the query
-alone), `fullscreen` or `standalone` for the window on macOS, and `standalone`
-on other native hosts. On `exactPage`, `navigationType` is how the browser loaded the page
+alone). macOS, Windows and desktop Linux windows report `fullscreen` while the
+window is in full screen. When not in full screen, a macOS or Windows window
+reports `window-controls-overlay` while the overlay is enabled, and every
+native host reports `standalone` otherwise. On
+`exactPage`, `navigationType` is how the browser loaded the page
 (`navigate`, `reload` or `back_forward`), and empty in a native app. Available fields are documented beside their source validation (LLP 1039); start with [the viewport corpus](../contract/corpus/viewport.contract).
 
 Localized strings live in the app's `strings/<locale>.json` files. Author calls
@@ -1818,8 +1932,10 @@ the exact tag to shorter tags, then to the base. An app's own language setting
 calls `setLocale("de")` in its action, and `setLocale("")` for "System": the
 choice stands over the host's locale, is kept across launches, and applies before
 the next launch's first frame, so the setting needs no mount task.
-`exactTime().resolvedLocale` follows it; `locale` and `formatLocale` stay the
-device's. See
+`exactTime().resolvedLocale` (which is `""` when the app has no strings tables)
+and `exactPage().lang` follow it; `exactPage().dir` follows the selected table's
+script direction except where the host fixes its process direction at launch (as
+macOS does); `locale` and `formatLocale` stay the device's. See
 [the locale fixture](../host/web-js/conformance/locale) and
 [the string tests](../contract/cli/tests/it/strings.rs).
 
@@ -1886,10 +2002,16 @@ an origin, a signing key, and the configured signed streams. Before
 changing trust or publishing, read [the reference](reference.md) on
 `EXACT_UPDATE_TRUST` (LLP 1030.000). Writing Contract does not require inventing a deployment
 service. `bun exact.mjs push` publishes a working-tree edit to installed release binaries
-immediately; `--watch` repeats it on save. It needs a production build receipt or
+immediately; `--watch` repeats it on save. A save to any file under `assets/` or `deck/`
+(whatever its type) or to a source file starts a push; a save under `.exact/`, `target/`,
+`node_modules/` or `.git/` does not. `push` needs a production build receipt or
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+An app that takes updates on iPhone (`deploy.store.ios` is not `"0"`) needs a
+verification key in `deploy.signing.keys`. Without one, `share` stops before it builds,
+with code `update_keys_missing`. Add `"deploy": { "store": { "ios": "0" } }` to
+`app.json` for a build that takes no updates, or name a key.
 With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
 for iOS (no Xcode on a Mac, no Apple cross SDK on Linux, or another system), or on any
 machine when `EXACT_BUILD=1` is also set. The first such share stops with code `exact_build_login`

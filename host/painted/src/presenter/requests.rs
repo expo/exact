@@ -25,8 +25,8 @@ use exact_runner::ControlValue;
 
 #[cfg(target_os = "android")]
 pub(super) mod android;
-mod open_url;
-mod packages;
+pub(super) mod open_url;
+pub(crate) mod packages;
 #[cfg(test)]
 mod packages_tests;
 
@@ -51,7 +51,7 @@ pub enum Request {
     /// URL: the browser, the mail app, the dialer.
     Open(String),
     /// Open an authorization URL with its callback endpoint and state. The reader acknowledges
-    /// its wait, then answers on failure or cancellation.
+    /// its wait, then answers on callback (`callback:<url>`), failure or cancellation.
     Auth(String, String, String, bool),
     /// Forget the reader's auth wait, by its request id. The browser owns its tab.
     AuthEnd(u32),
@@ -59,8 +59,8 @@ pub enum Request {
     CancelPicture(u32),
     /// Play this haptic.
     Haptic(Haptic),
-    /// Put this text on the clipboard.
-    Copy(String),
+    /// Put this text on the clipboard, carrying its act-time write order (0 when unordered).
+    Copy(String, u64),
     /// Show the system's share sheet with this. Answered `shared` or
     /// `dismissed`, or with why it could not be shown.
     Share(Share),
@@ -77,13 +77,14 @@ pub enum Request {
     /// The software keyboard: hidden (0), shown for an `input` (1) or for a
     /// `textarea` (3); and the field it is for where the shell hosts that
     /// field (LLP 1115.001 D8), which then takes the focus and shows its
-    /// own keyboard, else 0 (a field this host paints).
-    Keyboard(u32, ViewId),
+    /// own keyboard, else 0 (a field this host paints). The flag suppresses
+    /// the editor's ancestor scroll request when it takes focus.
+    Keyboard(u32, ViewId, bool),
     /// The top layer's surface (LLP 1115.001 D10): the window the shell
     /// shows for a confirmation or a menu, with its picture, or that it
     /// closed. A statement, told when it changes (`top.rs`). The shell says
     /// what happens in the window by a call of its own
-    /// ([`Presenter::surface_event`]), not by this request's id.
+    /// ([`Presenter::surface_tool`]), not by this request's id.
     Surface(super::top::Surface),
     /// Whether a displayed element says `wakelock="screen"` (LLP 1125 D11):
     /// the shell keeps the screen on while it does. A statement, told when it
@@ -174,7 +175,7 @@ impl Request {
         match self {
             Request::Open(_) => 1,
             Request::Haptic(_) => 2,
-            Request::Copy(_) => 3,
+            Request::Copy(..) => 3,
             Request::Share(_) => 4,
             Request::Back(_) => 5,
             Request::Keyboard(..) => 6,
@@ -290,8 +291,8 @@ pub(super) enum Waiting {
 }
 
 /// Module calls' bodies and replies, handed over from the native slot's
-/// handler on any thread.
-type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(Vec<u8>, exact_runner::Reply)>>>;
+/// handler on any thread, stamped by replacement generation.
+type Inbox = std::sync::Arc<std::sync::Mutex<packages::ModuleInbox>>;
 
 /// What the presenter keeps of its shell's requests.
 #[derive(Default)]
@@ -308,13 +309,14 @@ pub(super) struct State {
     pub(super) files: super::picker::Inbox,
     pub(super) exports: super::file_dialog::Inbox,
     pub(super) export_workers: BTreeMap<u32, std::thread::JoinHandle<()>>,
-    /// What the shell was last told of Back, the kernel epoch that was read
-    /// at, and what it was last told of the keyboard.
+    /// What the shell was last told of Back, the kernel epoch and router
+    /// revision it was read at, and what it was last told of the keyboard.
     pub(super) back: Option<bool>,
+    pub(super) android_tab_back: bool,
     pub(super) hosted_back: Option<fn(&[i32])>,
     pub(super) back_layers: Option<super::back::BackLayers>,
     pub(super) opening_back_layers: Vec<(i32, u32)>,
-    back_epoch: Option<u64>,
+    back_at: Option<(u64, u64)>,
     keyboard: Option<(u32, ViewId)>,
     pad_input: Option<bool>,
     window_title: WindowTitle,
@@ -330,14 +332,14 @@ pub(super) struct State {
     orientation_said: bool,
     /// Module calls the runner handed the native slot, from any thread,
     /// until a turn queues them (`modules_in`).
-    inbox: Inbox,
+    pub(super) inbox: Inbox,
     /// Module calls the shell took, by id, until it answers.
     modules: BTreeMap<u32, exact_runner::Reply>,
     /// Of those, the tells: calls with no `source` or `send`.
     tells: std::collections::BTreeSet<u32>,
     /// The packages this binary composes, which answer their extensions'
     /// calls on the loop's thread.
-    packages: packages::Packages,
+    pub(super) packages: packages::Packages,
     /// Whether the native slot's handler is installed.
     handling: bool,
     #[cfg(target_os = "android")]
@@ -346,6 +348,15 @@ pub(super) struct State {
     /// production, under the agent): what a replacement runner is told.
     target: Option<&'static str>,
     bound: Option<(Vec<String>, Vec<String>)>,
+}
+
+impl State {
+    pub(super) fn new() -> Self {
+        Self {
+            android_tab_back: cfg!(target_os = "android"),
+            ..Self::default()
+        }
+    }
 }
 
 /// `EXACT_LOG_REQUESTS=1`: each request and each answer on stderr (a
@@ -370,12 +381,15 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
     out.extend([request.kind(), id as i32, 0]);
     match request {
         Request::Open(text)
-        | Request::Copy(text)
         | Request::Module(text)
         | Request::Presence(text)
         | Request::Sound(text)
         | Request::Activity(text)
         | Request::Assets(text) => string(out, text),
+        Request::Copy(text, order) => {
+            string(out, text);
+            out.extend([*order as i32, (*order >> 32) as i32]);
+        }
         Request::Auth(url, callback, state, logout) => {
             string(out, url);
             string(out, callback);
@@ -416,7 +430,10 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
         Request::Back(goes) | Request::KeepScreenOn(goes) | Request::PadInput(goes) => {
             out.push(i32::from(*goes));
         }
-        Request::Keyboard(kind, field) => out.extend([*kind as i32, *field as i32]),
+        Request::Keyboard(kind, field, prevent_scroll) => {
+            out.extend([*kind as i32, *field as i32]);
+            out.extend(prevent_scroll.then_some(1));
+        }
         // 0 for none; else 1, the types' bits (portrait-primary 1,
         // portrait-secondary 2, landscape-primary 4, landscape-secondary 8),
         // `natural`, `current`, the count of holders, then each one's view
@@ -605,11 +622,10 @@ impl<D: DataSource> Presenter<D> {
         self.requests.packages.set(table, agent, development);
         // Said with no package composed too: a substitute's per-target answer
         // is this target's, not that of the OS the binary was built on.
-        let target = if cfg!(target_os = "windows") {
-            "windows"
-        } else {
-            "linux"
-        };
+        let target = self
+            .requests
+            .target
+            .unwrap_or_else(packages::default_target);
         self.say_target(target);
         if self.requests.packages.is_empty() {
             return;
@@ -650,11 +666,13 @@ impl<D: DataSource> Presenter<D> {
     /// executor, the target and the bound extensions. The package instances
     /// already made announce into its slot.
     pub(super) fn modules_replaced(&mut self) {
+        let native = self.host.runner().native_slot();
+        self.requests.packages.slot(native);
+        self.packages_publish_to_images();
+        self.reset_package_registrations();
         if std::mem::take(&mut self.requests.handling) {
             self.handle_modules();
         }
-        let native = self.host.runner().native_slot();
-        self.requests.packages.slot(native);
         if let Some(target) = self.requests.target {
             self.host.runner_mut().set_module_target(target);
         }
@@ -671,7 +689,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The native slot's one handler: every module call queued, with its
     /// reply, for the loop's turn (`modules_in`), and the loop woken.
-    fn handle_modules(&mut self) {
+    pub(super) fn handle_modules(&mut self) {
         if std::mem::replace(&mut self.requests.handling, true) {
             return;
         }
@@ -679,14 +697,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(crate) fn install_shell_handlers(&self) {
-        let (inbox, wake) = (self.requests.inbox.clone(), self.executor.waker());
-        let handler: exact_runner::NativeHandler = std::sync::Arc::new(move |body, reply| {
-            inbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((body, reply));
-            wake();
-        });
+        let handler = packages::inbox_handler(self.requests.inbox.clone(), self.executor.waker());
         let slot = self.host.runner().native_slot();
         #[cfg(target_os = "android")]
         install_android_handlers(
@@ -707,11 +718,12 @@ impl<D: DataSource> Presenter<D> {
         }
         let ready = self.requests.packages.take_ready();
         let calls = std::mem::take(
-            &mut *self
+            &mut self
                 .requests
                 .inbox
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()),
+                .unwrap_or_else(|e| e.into_inner())
+                .queued,
         );
         if calls.is_empty() && ready.is_empty() {
             return;
@@ -721,9 +733,8 @@ impl<D: DataSource> Presenter<D> {
         for (body, reply) in calls {
             let extension = packages::extension_of(&body).unwrap_or_default();
             if self.requests.packages.serves(&extension) {
-                crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
                 let now = self.host.now();
-                (self.requests.packages).dispatch(&body, reply, now, &wake);
+                self.dispatch_package(&extension, &body, reply, now, &wake);
             } else if self.requests.shell {
                 let id = self.queue(Request::Module(String::from_utf8_lossy(&body).into_owned()));
                 self.requests.modules.insert(id, reply);
@@ -736,9 +747,8 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if !ready.is_empty() {
-            crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
             let now = self.host.now();
-            self.requests.packages.dispatch_admitted(ready, now, &wake);
+            self.dispatch_admitted_packages(ready, now, &wake);
         }
         self.package_lines();
         if queued {
@@ -871,9 +881,12 @@ impl<D: DataSource> Presenter<D> {
         for (surface, json) in self.surfaces.haptics.take_queued() {
             self.queue(Request::SurfaceHaptic(surface, json));
         }
-        let epoch = self.host.kernel().epoch();
-        if self.requests.back_epoch != Some(epoch) {
-            self.requests.back_epoch = Some(epoch);
+        let back_at = (
+            self.host.kernel().epoch(),
+            self.host.runner().router_revision(),
+        );
+        if self.requests.back_at != Some(back_at) {
+            self.requests.back_at = Some(back_at);
             if self.requests.hosted_back.is_some() {
                 self.update_hosted_back();
             } else {
@@ -884,10 +897,12 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        let keyboard = (self.editing(), self.hosted_focus());
+        let field = self.hosted_focus();
+        let keyboard = (self.editing(), field);
         if self.requests.keyboard != Some(keyboard) {
             self.requests.keyboard = Some(keyboard);
-            self.queue(Request::Keyboard(keyboard.0, keyboard.1));
+            let prevent_scroll = field != 0 && self.focus_prevented_scroll.take() == Some(field);
+            self.queue(Request::Keyboard(keyboard.0, keyboard.1, prevent_scroll));
         }
         let pad_input = self.pad_target().is_some();
         if self.requests.pad_input != Some(pad_input) {
@@ -1001,7 +1016,7 @@ impl<D: DataSource> Presenter<D> {
     /// surface of the top layer opened or closed): it is read again.
     pub(super) fn back_changed(&mut self) {
         self.update_hosted_back();
-        self.requests.back_epoch = None;
+        self.requests.back_at = None;
     }
 
     /// The shell's own idea of the keyboard may no longer be what it was
@@ -1070,7 +1085,11 @@ impl<D: DataSource> Presenter<D> {
     /// waits for none (answered already, or never asked) changes nothing.
     pub fn answer_request(&mut self, id: u32, answer: Option<&str>) -> bool {
         if *LOG {
-            eprintln!("exact: answer {id}: {answer:?}");
+            let shown = answer.map(|s| match s.strip_prefix("callback:") {
+                Some(_) => "callback:<redacted>",
+                None => s,
+            });
+            eprintln!("exact: answer {id}: {shown:?}");
         }
         if let Some(reply) = self.requests.modules.remove(&id) {
             self.requests.tells.remove(&id);
@@ -1149,17 +1168,16 @@ impl<D: DataSource> Presenter<D> {
                 self.picture_cancelled(generation, ticket, answer)
             }
             Waiting::Auth { ticket, .. } => {
-                let (status, message) = match answer {
-                    Some("unavailable") => (501, "no system browser on this host"),
-                    Some("failed") => (502, "the browser could not open"),
-                    _ => (499, "cancelled"),
+                let result = match answer.and_then(|s| s.strip_prefix("callback:")) {
+                    Some(url) => Ok(url),
+                    None => Err(match answer {
+                        Some("unavailable") => (501, "no system browser on this host"),
+                        Some("failed") => (502, "the browser could not open"),
+                        _ => (499, "cancelled"),
+                    }),
                 };
                 if self.host.runner().holds(ticket) {
-                    exact_runner::auth::complete(
-                        self.host.runner_mut(),
-                        ticket,
-                        Err((status, message)),
-                    );
+                    exact_runner::auth::complete(self.host.runner_mut(), ticket, result);
                 }
             }
             Waiting::Files(view) => self.files_chosen(id, view, answer),
@@ -1180,7 +1198,7 @@ impl<D: DataSource> Presenter<D> {
     /// File pickers use the process-owned activity-result callback across recreation.
     /// A URL is answered by the main thread, even with the activity detached.
     pub(super) fn requests_reset(&mut self) {
-        (self.requests.back, self.requests.back_epoch) = (None, None);
+        (self.requests.back, self.requests.back_at) = (None, None);
         self.requests.keyboard = None;
         (self.requests.wakelock, self.requests.wakelock_epoch) = (None, None);
         (self.requests.orientation, self.requests.orientation_epoch) = (None, None);
@@ -1391,22 +1409,6 @@ impl<D: DataSource> Presenter<D> {
         let kind = self.host.kernel().node(id).map(|n| n.style.press_haptic);
         if let Some(haptic) = kind.and_then(Haptic::pressed) {
             self.request(Request::Haptic(haptic));
-        }
-    }
-
-    /// `copyText(text)` on a host whose shell has a clipboard.
-    pub(super) fn copy_text(&mut self, args: &[exact_plan::Value]) {
-        match args {
-            [text] if text.is_str() => {
-                if let Some(clipboard) = &mut self.clipboard {
-                    if let Err(error) = clipboard.write_text(text.text()) {
-                        self.host.log(error);
-                    }
-                } else {
-                    self.request(Request::Copy(text.text().to_string()));
-                }
-            }
-            _ => self.host.log("copyText requires one string"),
         }
     }
 

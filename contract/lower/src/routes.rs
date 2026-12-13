@@ -6,8 +6,20 @@ pub(crate) mod allocation;
 pub(crate) mod arrangement;
 pub(crate) mod bottom_toolbar;
 pub(crate) mod popover;
+pub(crate) mod split_controls;
 pub(crate) mod split_items;
 pub(crate) mod tab_accessory;
+mod visit;
+pub(crate) use visit::RegionOrigin;
+
+type ExternalRoutePolicy<'a> = (exact_plan::ExternalPolicy, Option<(&'a str, Span)>);
+type RoutePolicy<'a> = (
+    exact_plan::RenderPolicy,
+    exact_plan::ActivatePolicy,
+    exact_plan::PaintPolicy,
+    exact_plan::ExternalPolicy,
+    Option<(&'a str, Span)>,
+);
 
 impl Lowerer<'_> {
     pub(super) fn declare_routes(&mut self, file: &File) {
@@ -60,9 +72,7 @@ impl Lowerer<'_> {
             }
         }
         let has_restricted = table_external == exact_plan::ExternalPolicy::None
-            || effective
-                .iter()
-                .any(|e| *e == exact_plan::ExternalPolicy::None);
+            || effective.contains(&exact_plan::ExternalPolicy::None);
         let table_fb_id = match table_fallback {
             Some((name, span)) if !has_restricted => {
                 self.errors.push(LowerError {
@@ -137,13 +147,64 @@ impl Lowerer<'_> {
             }
         })
     }
+
+    /// `path("route", args…)`: the route's text with each parameter's value
+    /// through the roster's `encodeRouteSegment`, called by the roster's
+    /// entry and never by name, so an app's `fn encodeRouteSegment`, which
+    /// shadows only the app's own calls, does not take the encoding over.
+    pub(crate) fn path_call(
+        &mut self,
+        asm: &mut Asm,
+        args: &[Expr],
+        span: Span,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<Ty, LowerError> {
+        use contract_syntax::TemplatePart;
+        let template = self.path_expr(args, span, scope)?;
+        let Expr::Template(parts, _) = &template else {
+            unreachable!("expand_path builds a template");
+        };
+        if parts.iter().all(|p| matches!(p, TemplatePart::Text(_))) {
+            // No parameter: one constant, as any literal template.
+            return crate::expr::compile(self, asm, &template, scope, locals);
+        }
+        for (i, part) in parts.iter().enumerate() {
+            match part {
+                TemplatePart::Text(text) => {
+                    let id = self.b.str(text);
+                    asm.str(id);
+                }
+                TemplatePart::Expr(Expr::Call(_, value, _)) => {
+                    let [value] = value.as_slice() else {
+                        unreachable!("one value a segment");
+                    };
+                    crate::expr::compile(self, asm, value, scope, locals)?;
+                    asm.call(exact_plan::Stdlib::EncodeRouteSegment);
+                }
+                TemplatePart::Expr(_) => unreachable!("a segment is encoded"),
+            }
+            if i > 0 {
+                asm.simple(exact_plan::Opcode::Concat);
+            }
+        }
+        Ok(Ty::String)
+    }
+}
+
+/// The app's launch location, `launch=` on `routes <slot>` (LLP 1038 D5):
+/// the router slot's initializer, which the runner reads only for a launch
+/// nothing named.
+pub(crate) fn launch(routes: &contract_syntax::RoutesDecl) -> Option<&contract_syntax::Attr> {
+    routes.fields.iter().find(|f| f.name == "launch")
 }
 
 /// Table-level external-entry defaults on `routes <slot>` (LLP 1038 D2/D8):
 /// `external=link|none` (undeclared `link`) and optional `fallback=<route>`.
+/// `launch=` is the router's initializer, not a policy (LLP 1038 D5).
 fn routes_header_policy(
     routes: &contract_syntax::RoutesDecl,
-) -> Result<(exact_plan::ExternalPolicy, Option<(&str, Span)>), LowerError> {
+) -> Result<ExternalRoutePolicy<'_>, LowerError> {
     use exact_plan::ExternalPolicy;
     let mut external = ExternalPolicy::Link;
     let mut fallback = None;
@@ -166,6 +227,8 @@ fn routes_header_policy(
                 fallback = Some((name, field.span));
                 continue;
             }
+            // @ref LLP 1038 D5 — the router's initializer, lowered with the root's states.
+            ("launch", _) => continue,
             ("external", _) => {
                 "`external` is a word: link or none (write `external=none`, not a quoted string)"
                     .to_owned()
@@ -175,7 +238,7 @@ fn routes_header_policy(
                     .to_owned()
             }
             (other, _) => format!(
-                "a `routes` header has no field `{other}`: it takes `external=` and `fallback=`"
+                "a `routes` header has no field `{other}`: it takes `external=`, `fallback=` and `launch=`"
             ),
         };
         return err("lower-route-field", refusal, field.span);
@@ -232,20 +295,10 @@ fn resolve_fallback(
 /// interaction`, inferred when undeclared; `paint=settled|boot` (LLP 1048.005),
 /// undeclared `settled`; `external=link|none` (inherits the `routes` header's
 /// default) and optional `fallback=<route>` when `external=none`.
-#[allow(clippy::type_complexity)]
-fn route_policy<'a>(
-    row: &'a contract_syntax::RouteDecl,
+fn route_policy(
+    row: &contract_syntax::RouteDecl,
     table_external: exact_plan::ExternalPolicy,
-) -> Result<
-    (
-        exact_plan::RenderPolicy,
-        exact_plan::ActivatePolicy,
-        exact_plan::PaintPolicy,
-        exact_plan::ExternalPolicy,
-        Option<(&'a str, Span)>,
-    ),
-    LowerError,
-> {
+) -> Result<RoutePolicy<'_>, LowerError> {
     use exact_plan::{ActivatePolicy, ExternalPolicy, PaintPolicy, RenderPolicy};
     let mut render = RenderPolicy::Client;
     let mut activate = ActivatePolicy::Inferred;
@@ -665,6 +718,7 @@ impl NavPlace {
         let root = self.is_root(first_root, attrs);
         self.check_accessory_place(tag, attrs)?;
         split_items::check(self, tag, attrs, self.is_route(attrs))?;
+        split_controls::check(self, attrs, self.is_route(attrs))?;
         if has("navigationKey") && has("navigationBack") && !root {
             return err(
                 "lower-route-place",
@@ -747,6 +801,31 @@ impl NavPlace {
                 );
             }
         }
+        // @ref LLP 1123 D7 — `navigationSizing="fitted"` fits the sheet to its content and refuses explicit detents
+        let sizing_attr = attrs.iter().rev().find(|a| a.name == "navigationSizing");
+        let sizing_fitted =
+            sizing_attr.is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == "fitted"));
+        let sizing_may_fit = sizing_fitted
+            || sizing_attr.is_some_and(|a| {
+                contract_checking::value_leaves(&a.value)
+                    .into_iter()
+                    .any(|leaf| matches!(leaf, Expr::Str(s, _) if s == "fitted"))
+            });
+        if sizing_may_fit {
+            if let Some(detent) = attrs.iter().rev().find(|a| {
+                a.name == "navigationDetent"
+                    && match &a.value {
+                        Expr::Str(s, _) => !s.trim().is_empty(),
+                        _ => sizing_fitted,
+                    }
+            }) {
+                return err(
+                    "lower-attr-value",
+                    "`navigationSizing=\"fitted\"` sizes the sheet to its content and refuses explicit `navigationDetent` stops; remove `navigationDetent`, or use `navigationDetent=\"fit-content ...\"` beside another sizing",
+                    detent.span,
+                );
+            }
+        }
         // A sheet opens at, and a route may hold it at, one of its own heights, which its route
         // says; a list the compiler cannot read is given the benefit of the doubt (iOS journals
         // a miss).
@@ -792,7 +871,7 @@ impl NavPlace {
                 );
             }
             let detents = attrs.iter().rev().find(|a| a.name == "navigationDetent");
-            let default = if tag == "dialog" {
+            let default = if tag == "dialog" || sizing_fitted {
                 "fit-content"
             } else {
                 "large"
@@ -806,6 +885,9 @@ impl NavPlace {
                 if !word.is_empty() && !heights.split(' ').any(|w| w == word) {
                     let said = if written {
                         format!("`navigationDetent=\"{heights}\"`")
+                    } else if sizing_fitted {
+                        "`fit-content` alone, as the sheet says `navigationSizing=\"fitted\"`"
+                            .to_string()
                     } else {
                         format!("`{default}` alone, as the sheet says no `navigationDetent`")
                     };
@@ -826,9 +908,11 @@ impl NavPlace {
                     })
             }) {
                 // A placeholder written on the route is told where the box goes, as off a tab
-                let placeholder = (split_text(&a.value).as_deref() == Some("placeholder"))
-                    .then(|| format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}"))
-                    .unwrap_or_default();
+                let placeholder = if split_text(&a.value).as_deref() == Some("placeholder") {
+                    format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}")
+                } else {
+                    String::new()
+                };
                 return err("lower-tab-split", format!("a tab is a split or a stack by construction: write the literal \"split\", \"none\", or a width in px (for example, \"320\") for `navigationSplit`, or leave it out. To offer both, declare two tabs or two routes.{placeholder}"), a.span);
             }
         }
@@ -1104,7 +1188,8 @@ fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
                     && list.unconditional
                     && control.unconditional
                     && panel.unconditional
-                    && matches!((control.value, panel.value), (Expr::Str(..), Expr::Str(..)));
+                    && constant_text(control.value).is_some()
+                    && constant_text(panel.value).is_some();
             }
         }
         // A later list can own the stack only while an earlier one's links are uncertain.
@@ -1141,7 +1226,13 @@ fn names_panels(attrs: &[Attr], children: &[Node]) -> Option<bool> {
         _ => false,
     };
     Node::walk(children)
-        .any(|n| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "aria-controls")))
+        .any(|n| {
+            matches!(
+                n,
+                Node::Element { attrs, .. }
+                    if crate::controls::has_nonempty_attr(attrs, "aria-controls")
+            )
+        })
         .then_some(literal)
 }
 
@@ -1189,8 +1280,12 @@ fn conditional_tablist(nodes: &[Node], conditional: bool) -> Option<Span> {
 }
 
 fn may_name(control: &Expr, panel: &Expr) -> bool {
-    match (control, panel) {
-        (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
+    if contract_checking::always_empty_text(control) || contract_checking::always_empty_text(panel)
+    {
+        return false;
+    }
+    match (constant_text(control), constant_text(panel)) {
+        (Some(a), Some(b)) => a == b,
         _ => true,
     }
 }

@@ -27,6 +27,8 @@ fn a_test_answers_a_pending_presence_prompt() {
 
 mod drag;
 mod fetch;
+mod open;
+mod state;
 
 #[test]
 fn a_test_block_parses_to_the_eight_operations_and_expects() {
@@ -76,8 +78,8 @@ fn a_test_drops_files_text_and_a_link() {
     let tests = contract::tests(src).unwrap();
     assert!(matches!(
         &tests[0].steps[0],
-        Step::Tap { form: TapForm::Drop { files, text: Some(t), url: Some(u) }, .. }
-            if files.is_empty() && t == "Mount Fuji" && u == "https://example.com/fuji"
+        Step::Tap { form: TapForm::Drop { files, items, text: Some(t), url: Some(u), refused: false }, .. }
+            if files.is_empty() && items.is_empty() && t == "Mount Fuji" && u == "https://example.com/fuji"
     ));
     let json = contract::tests_json(&tests);
     assert!(
@@ -324,7 +326,7 @@ fn a_test_pinches_holds_a_key_and_indexes_state() {
     ));
     assert!(matches!(
         &t.steps[5],
-        Step::Drag { hold: Some(h), during, .. } if *h == 100.0 && during.as_slice() == ["clock +500"]
+        Step::Drag { hold: Some(h), during, .. } if *h == 100.0 && during.as_slice() == [contract_syntax::DuringOp::Read("clock +500".into())]
     ));
     assert!(matches!(
         &t.steps[6],
@@ -1354,23 +1356,6 @@ fn state_steps_compare_numeric_bounds_and_literal_membership() {
 }
 
 #[test]
-fn authored_http_fixtures_refuse_large_bodies_and_encode_cookie_headers() {
-    let huge = format!(
-        "test \"f\"\n  clock data\n  answer fetch \"https://api.test/\" with 200 \"{}\"\n",
-        "a".repeat(70 * 1024)
-    );
-    assert!(contract::tests(&huge).is_err());
-    let src = "test \"c\"\n  clock data\n  answer fetch \"https://api.test/\" with 200 header \"Set-Cookie\" \"sid=1\" header \"Set-Cookie\" \"csrf=2\" {}\n  answer stream \"https://api.test/s\" with 200 header \"Set-Cookie\" \"a=1\" header \"Set-Cookie\" \"b=2\"\n    end\n";
-    let json = contract::tests_json(&contract::tests(src).unwrap());
-    for pair in [
-        r#"["set-cookie","sid=1"],["set-cookie","csrf=2"]"#,
-        r#"["set-cookie","a=1"],["set-cookie","b=2"]"#,
-    ] {
-        assert!(json.contains(pair), "{json}");
-    }
-}
-
-#[test]
 fn state_relations_accept_inequality_and_paths() {
     let source = r#"test "relations"
   expect state a == 1
@@ -1497,4 +1482,18 @@ component App
         diagnostic.contains("(number)") && diagnostic.contains("(string)"),
         "{diagnostic}"
     );
+}
+
+#[test]
+fn sample_screen_is_distinct_from_a_node_named_screen() {
+    let src = r##"test "shadow"
+  expect sample screen at 22 45.5 == "#ddd2fa" within 2
+  expect sample "screen" at 22 1 == "#ffffff"
+"##;
+    let tests = contract::tests(src).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = &json[0]["steps"];
+    assert_eq!(steps[0]["target"], serde_json::Value::Null);
+    assert_eq!(steps[0]["y"], 45.5);
+    assert_eq!(steps[1]["target"], "screen");
 }

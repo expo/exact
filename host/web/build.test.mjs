@@ -1,13 +1,19 @@
 import { test, expect, setSystemTime } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { chromium, webChanges, webInputDigests } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
-import { versionFile, webSourceRoots } from './build.mjs';
-import { appSources } from './serve.mjs';
+import { within } from '../../scripts/paths.mjs';
+import { partitionWebRoots, versionFile, webSourceRoots } from './build.mjs';
+import { checkWebPlanBuffers } from '../web-js/module.mjs';
+import { appSources, assetCards, captureAssets, webEnvelope } from './serve.mjs';
+import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { WEB_TOOLCHAIN } from '../../scripts/app.mjs';
+import { toolEnv } from '../../scripts/tools.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const write = (dir, file, text) => {
@@ -15,6 +21,567 @@ const write = (dir, file, text) => {
   mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text);
   return path;
 };
+
+function outputFixture() {
+  mkdirSync(resolve(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(root, 'target/web-output-'));
+  const app = resolve(dir, 'app');
+  const contract = name => `routes nav\n  ${name} "/"\ncomponent App\n  view\n    text "${name}"\n`;
+  write(app, 'app.json', JSON.stringify({ name: 'Output', app: { id: 'test.web-output', name: 'Output' } }));
+  write(app, 'app.contract', contract('app'));
+  const build = (flags, { cwd = dir, entry = 'host/web-js/build.mjs', env = {}, umask } = {}) => {
+    const main = [resolve(root, entry), app, '--render', 'none', ...flags];
+    const command = umask === undefined ? main : ['-e', `process.umask(${umask}); await import(${JSON.stringify(main[0])});`, ...main];
+    const result = spawnSync(process.execPath, command, {
+      cwd, env: { ...process.env, EXACT_APP_DIR: '', EXACT_WEB_DIST: '', ...env }, encoding: 'utf8', timeout: 120_000,
+    });
+    if (result.error) throw result.error;
+    return result;
+  };
+  const built = (flags, options) => {
+    const result = build(flags, options);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  };
+  return { dir, app, contract, build, built, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const mkdirMode = (parent, name, umask) => {
+  const path = resolve(parent, name);
+  const previous = process.umask(umask);
+  try { mkdirSync(path); } finally { process.umask(previous); }
+  return statSync(path).mode & 0o777;
+};
+
+test('a web rebuild refuses a flag inside its own output before removing any files', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    built(['--out', 'dist']);
+    const plan = resolve(dir, 'dist/app.plan');
+    const before = readFileSync(plan);
+    symlinkSync(resolve(dir, 'dist'), resolve(dir, 'alias'), 'junction');
+    writeFileSync(resolve(dir, 'outside.plan'), before);
+    symlinkSync(plan, resolve(dir, 'linked.plan'));
+    symlinkSync(resolve(dir, 'outside.plan'), resolve(dir, 'dist/outside-link.plan'));
+    symlinkSync(resolve(dir, 'dist/outside-link.plan'), resolve(dir, 'hop.plan'));
+    symlinkSync('dist/../outside.plan', resolve(dir, 'escape.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'dist/dangling.plan'));
+    symlinkSync(resolve(dir, 'dist/dangling.plan'), resolve(dir, 'hop-dangling.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'dist/.gen/dangling.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'outside-dangling.plan'));
+    const entries = readdirSync(resolve(dir, 'dist'));
+    for (const [flag, path] of [['--plan', 'dist/app.plan'], ['--contract', 'dist/app.plan'], ['--data', 'dist'],
+      ['--frame', '../dist/app.plan'], ['--plan', 'alias/app.plan'], ['--plan', 'linked.plan'],
+      ['--plan', 'dist/outside-link.plan'], ['--plan', 'hop.plan'],
+      ['--plan', 'dist/dangling.plan'], ['--plan', 'hop-dangling.plan'], ['--plan', 'dist/.gen/dangling.plan'],
+      ['--plan', 'dist/missing.plan'], ['--data', 'dist/dangling.plan']]) {
+      const result = build([flag, path, '--out', 'dist']);
+      expect(result.stderr).toContain(`${flag} ${path} is inside --out dist`);
+      expect(result.status).toBe(2);
+      expect(readFileSync(plan)).toEqual(before);
+      expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    }
+    for (const [flag, path] of [['--plan', 'missing.plan'], ['--plan', 'outside-dangling.plan'], ['--contract', 'missing.contract']]) {
+      const result = build([flag, path, '--out', 'dist']);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`${flag} ${path} does not exist`);
+      expect(readFileSync(plan)).toEqual(before);
+      expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    }
+    const duplicate = build(['--plan', 'outside.plan', '--plan', 'dist/app.plan', '--out', 'dist', '--check']);
+    expect(duplicate.status).toBe(2);
+    expect(duplicate.stderr).toContain('--plan');
+    expect(readFileSync(plan)).toEqual(before);
+    expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    built(['--plan', 'escape.plan', '--out', 'dist', '--check']);
+    expect(readFileSync(resolve(dir, 'outside.plan'))).toEqual(before);
+    // An optional --data path inside --out that does not exist succeeds on both the first build and rebuilds.
+    built(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    built(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    built(['--data', 'absent/.gen/fallback', '--out', 'absent', '--check']);
+    write(dir, 'absent/fallback/rust/wasm/app.module.wasm', 'wasm');
+    const existingData = build(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    expect(existingData.status).toBe(2);
+    expect(existingData.stderr).toContain('--data absent/fallback is inside --out absent');
+    expect(readFileSync(resolve(dir, 'absent/fallback/rust/wasm/app.module.wasm'), 'utf8')).toBe('wasm');
+  } finally { close(); }
+}, 180_000);
+
+test('a relative web plan names the same file for the compiler, routes, digest and output', () => {
+  const { dir, contract, built, close } = outputFixture();
+  try {
+    const caller = resolve(dir, 'caller');
+    const path = relative(root, resolve(dir, 'bake/app.plan'));
+    const decoy = write(dir, 'decoy.contract', contract('decoy'));
+    const actual = write(caller, 'actual.contract', contract('actual'));
+    built(['--contract', decoy, '--out', 'bake'], { cwd: dir });
+    built(['--contract', actual, '--out', dirname(path)], { cwd: caller });
+    built(['--plan', path, '--out', 'dist'], { cwd: caller });
+    const out = resolve(caller, 'dist');
+    const routes = JSON.parse(readFileSync(resolve(out, 'routes.json'), 'utf8'));
+    const plan = readFileSync(resolve(caller, path));
+    const entry = readFileSync(resolve(out, routes.files['app.js']), 'utf8');
+    expect(readFileSync(resolve(out, 'app.plan'))).toEqual(plan);
+    expect(routes.routes.map(route => route.name)).toEqual(['actual']);
+    expect(entry.includes('`actual`')).toBe(true);
+    expect(entry.includes('`decoy`')).toBe(false);
+    expect(entry).toContain(createHash('sha256').update(plan).digest('hex'));
+    built(['--contract', 'actual.contract', '--out', 'dist'], { cwd: caller });
+    expect(readFileSync(resolve(out, 'app.plan'))).toEqual(plan);
+  } finally { close(); }
+}, 180_000);
+
+test('the web builds refuse to replace source directories', () => {
+  const { dir, app, build, close } = outputFixture();
+  try {
+    write(app, 'app.json', JSON.stringify({
+      name: 'Output', app: { id: 'test.web-output', name: 'Output' },
+      rust: { module: { package: 'output-data' } },
+      watch: { source: 'watch.contract', component: 'Watch' },
+      typescript: { sources: { shared: '../shared' } },
+    }));
+    write(app, 'watch.contract', 'use Card from "./watch-ui/card.contract"\ncomponent Watch\n  view\n    Card()\n');
+    write(app, 'app.ts', 'import "./shared/data.ts";\n');
+    const sources = [
+      ['app/strings', 'en.json', '{"greeting":"Hello"}\n'],
+      ['app/logic', 'Cargo.toml', '[package]\nname = "output-data"\nversion = "0.1.0"\nworkspace = "../.exact/shells"\n'],
+      ['app/logic', 'src/lib.rs', ''],
+      ['app/watch-ui', 'card.contract', 'component Card\n  view\n    text "Watch"\n'],
+      ['app/dist', 'keep.txt', 'keep\n'],
+      ['shared', 'data.ts', 'export const data = "shared";\n'],
+      ['app/.exact/receipts/retained', '.exact-build.json', '{"exactBuild":1,"target":"js"}\n'],
+    ];
+    for (const [folder, file, contents] of sources) write(dir, `${folder}/${file}`, contents);
+    const options = { entry: 'host/web/build.mjs' };
+    for (const folder of new Set(sources.map(([folder]) => folder))) {
+      for (const result of [
+        build(['--out', folder]),
+        build(['--wasm'], { ...options, env: { EXACT_WEB_DIST: folder } }),
+      ]) {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(`--out ${folder} holds files this build did not write`);
+      }
+      const wrapped = build(['--out', folder], options);
+      expect(wrapped.status).not.toBe(0);
+      expect(wrapped.stderr).toContain(folder.startsWith('app/') && folder !== 'app/dist'
+        ? 'inside the app, the build goes in dist' : `--out ${folder} holds files this build did not write`);
+    }
+    for (const [folder, file, contents] of sources) expect(readFileSync(resolve(dir, folder, file), 'utf8')).toBe(contents);
+  } finally { close(); }
+}, 120_000);
+
+test.each(['host/web-js/build.mjs', 'host/web/build.mjs'])('%s accepts a new, empty or previously built output', entry => {
+  const { dir, built, close } = outputFixture();
+  try {
+    for (const out of ['new', 'empty']) {
+      if (out === 'empty') mkdirSync(resolve(dir, out));
+      built(['--out', out], { entry });
+      built(['--out', out], { entry });
+      expect(existsSync(resolve(dir, out, 'app.plan'))).toBe(true);
+    }
+    if (entry === 'host/web-js/build.mjs' && process.platform !== 'win32') {
+      const longOut = 'o'.repeat(240);
+      built(['--out', longOut, '--check'], { entry });
+      built(['--out', longOut, '--check'], { entry });
+      expect(existsSync(resolve(dir, longOut, '.gen/app.bind.plan'))).toBe(true);
+    }
+  } finally { close(); }
+}, 180_000);
+
+test('the web wrapper publishes static assets through a symlinked output parent and keeps its validated target', () => {
+  const { dir, app, built, close } = outputFixture();
+  try {
+    write(app, 'assets/static.txt', 'static asset');
+    mkdirSync(resolve(dir, 'real'));
+    symlinkSync(resolve(dir, 'real'), resolve(dir, 'alias'), 'junction');
+    built(['--out', 'alias/site'], { entry: 'host/web/build.mjs' });
+    expect(readFileSync(resolve(dir, 'real/site/assets/static.txt'), 'utf8')).toBe('static asset');
+    // Retargeting the parent link after validation must not redirect publication into the app.
+    const wrapper = resolve(root, 'host/web/build.mjs');
+    const retargeted = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as cp from 'node:child_process';
+      import { rmSync, symlinkSync } from 'node:fs';
+      const { spawnSync } = cp;
+      const [wrapper, alias, app] = process.argv.slice(1, 4);
+      process.argv = [process.execPath, wrapper, ...process.argv.slice(4)];
+      let swapped = false;
+      mock.module('node:child_process', () => ({ ...cp, spawnSync(cmd, args, options) {
+        if (!swapped && Array.isArray(args) && args.some(a => String(a).endsWith('web-js/build.mjs'))) {
+          swapped = true;
+          rmSync(alias);
+          symlinkSync(app, alias, 'junction');
+        }
+        return spawnSync(cmd, args, options);
+      } }));
+      await import(wrapper);
+    `, wrapper, resolve(dir, 'alias'), app, app, '--render', 'none', '--out', 'alias/site'], {
+      cwd: dir, env: { ...process.env, EXACT_APP_DIR: '', EXACT_WEB_DIST: '' }, encoding: 'utf8', timeout: 120_000,
+    });
+    expect(retargeted.status, retargeted.stdout + retargeted.stderr).toBe(0);
+    expect(existsSync(resolve(app, 'site'))).toBe(false);
+    expect(readFileSync(resolve(dir, 'real/site/assets/static.txt'), 'utf8')).toBe('static asset');
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('a published build has mkdir permissions under the caller’s umask', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const expected = mkdirMode(dir, 'expected-002', 0o002);
+    for (const name of ['dist', 'checked']) {
+      const path = resolve(dir, name);
+      mkdirSync(path);
+      chmodSync(path, 0o555);
+    }
+    built(['--out', 'dist'], { entry: 'host/web/build.mjs', umask: 0o002 });
+    built(['--out', 'checked', '--check'], { umask: 0o002 });
+    for (const name of ['dist', 'checked']) expect(statSync(resolve(dir, name)).mode & 0o777).toBe(expected);
+  } finally { close(); }
+}, 180_000);
+
+test('a direct JS check replaces legacy compiler output', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    const flags = ['--check', '--out', 'checked'];
+    built(flags);
+    expect(existsSync(resolve(dir, 'checked/.gen/app.bind.plan'))).toBe(true);
+    expect(existsSync(resolve(dir, 'checked/app.plan'))).toBe(false);
+    rmSync(resolve(dir, 'checked/.exact-web-output')); // A check before the ownership mark existed.
+    const source = write(dir, 'checked/source.ts', 'export const source = 1;\n');
+    const result = build(flags);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--out checked holds files this build did not write');
+    expect(readFileSync(source, 'utf8')).toBe('export const source = 1;\n');
+    rmSync(source);
+    built(flags);
+  } finally { close(); }
+}, 180_000);
+
+test('the web builds refuse live and dangling output links', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    built(['--check', '--out', 'checked']);
+    const target = resolve(dir, 'checked'), alias = resolve(dir, 'alias');
+    const before = readdirSync(target);
+    write(dir, 'outside.plan', 'external input');
+    symlinkSync(resolve(dir, 'outside.plan'), resolve(target, 'input.plan'));
+    symlinkSync(target, alias, 'junction');
+    symlinkSync(resolve(dir, 'missing'), resolve(dir, 'dangling'), 'junction');
+    for (const entry of ['host/web-js/build.mjs', 'host/web/build.mjs']) {
+      const flags = entry.includes('web-js') ? ['--plan', 'checked/input.plan'] : [];
+      for (const out of ['alias', 'dangling']) {
+        const result = build(['--out', out, ...flags], { entry });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(`--out ${out} is a symbolic link; name the directory itself`);
+        expect(lstatSync(resolve(dir, out)).isSymbolicLink()).toBe(true);
+      }
+    }
+    expect(readdirSync(target).sort()).toEqual([...before, 'input.plan'].sort());
+    expect(readFileSync(resolve(target, 'input.plan'), 'utf8')).toBe('external input');
+    expect(existsSync(resolve(dir, 'missing'))).toBe(false);
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('a direct JS rebuild sets the output mode from the current umask', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const flags = ['--check', '--out', 'checked'];
+    const restricted = mkdirMode(dir, 'expected-077', 0o077);
+    const open = mkdirMode(dir, 'expected-022', 0o022);
+    built(flags, { umask: 0o077 });
+    expect(statSync(resolve(dir, 'checked')).mode & 0o777).toBe(restricted);
+    built(flags, { umask: 0o022 });
+    expect(statSync(resolve(dir, 'checked')).mode & 0o777).toBe(open);
+  } finally { close(); }
+}, 180_000);
+
+test.each(['directory', 'symlink'])('the wrapper refuses an unowned %s at .previous', type => {
+  const { dir, build, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), previous = dist + '.previous', unrelated = resolve(dir, 'unrelated');
+    mkdirSync(unrelated);
+    if (type === 'symlink') symlinkSync(unrelated, previous, 'junction');
+    else mkdirSync(previous);
+    const result = build(['--out', 'dist'], { entry: 'host/web/build.mjs' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(previous);
+    expect(lstatSync(previous).isSymbolicLink()).toBe(type === 'symlink');
+    expect(readdirSync(previous)).toEqual([]);
+    expect(readdirSync(unrelated)).toEqual([]);
+    expect(existsSync(dist)).toBe(false);
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output before app setup', () => {
+  const { app, dir, build, close } = outputFixture();
+  try {
+    const keep = write(app, 'target/web-dist/keep.txt', 'keep');
+    const result = build([], { entry: 'host/web/build.mjs', env: { CARGO_TARGET_DIR: resolve(app, 'target') } });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`--out ${resolve(dir, 'app/target/web-dist')} holds files this build did not write (keep.txt)`);
+    expect(readFileSync(keep, 'utf8')).toBe('keep');
+    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(false);
+  } finally { close(); }
+});
+
+test('a direct JS build checks ownership when a directory appears before mkdir', () => {
+  const { dir, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), note = resolve(dist, 'notes.txt');
+    const probe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { mkdirSync, statSync, writeFileSync } = fs;
+      const [path, note, module] = process.argv.slice(1);
+      let appeared = false;
+      function createForeignDirectory() {
+        if (appeared) return;
+        appeared = true;
+        mkdirSync(path);
+        writeFileSync(note, 'keep');
+      }
+      mock.module('node:fs', () => ({ ...fs,
+        statSync(dir, options) {
+          const info = statSync(dir, options);
+          if (dir === path && !info) createForeignDirectory();
+          return info;
+        },
+        mkdirSync(dir, options) {
+          if (dir === path) createForeignDirectory();
+          return mkdirSync(dir, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'dist', path });
+    `, dist, note, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(probe.status, probe.stderr).toBe(2);
+    expect(probe.stderr).toContain('--out dist holds files this build did not write (notes.txt)');
+    expect(readFileSync(note, 'utf8')).toBe('keep');
+    // A directory that disappears after EEXIST and is replaced by foreign files must not be removed unchecked.
+    const raced = resolve(dir, 'raced'), racedNote = resolve(raced, 'notes.txt');
+    mkdirSync(raced);
+    const vanished = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { lstatSync, mkdirSync, rmSync, writeFileSync } = fs;
+      const [path, note, module] = process.argv.slice(1);
+      let phase = 0;
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(target, options) {
+          if (target === path && phase === 0) {
+            phase = 1;
+            rmSync(path, { recursive: true, force: true });
+            const info = lstatSync(target, options);
+            mkdirSync(path);
+            writeFileSync(note, 'keep');
+            return info;
+          }
+          return lstatSync(target, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'raced', path });
+    `, raced, racedNote, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(vanished.status, vanished.stderr).toBe(2);
+    expect(vanished.stderr).toContain('--out raced holds files this build did not write (notes.txt)');
+    expect(readFileSync(racedNote, 'utf8')).toBe('keep');
+  } finally { close(); }
+});
+
+test('the web output check retries if the directory moves during its inspection', () => {
+  const { dir, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), stage = resolve(dir, 'stage');
+    mkdirSync(dist);
+    write(stage, 'index.html', '<p>new');
+    write(stage, '.exact-web-output', '');
+    const probe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { readdirSync, renameSync } = fs;
+      const [dist, stage, module] = process.argv.slice(1);
+      let move;
+      mock.module('node:fs', () => ({ ...fs, readdirSync(path, options) {
+        if (path === dist && move) {
+          renameSync(dist, dist + '.previous');
+          if (move === 'replace') renameSync(stage, dist);
+          move = null;
+        }
+        return readdirSync(path, options);
+      } }));
+      const { webOutputRefusal } = await import(module);
+      for (const transition of ['remove', 'replace']) {
+        move = transition;
+        const refusal = webOutputRefusal({ arg: 'dist', path: dist });
+        if (move || refusal) throw new Error(refusal ?? 'directory was never moved');
+        if (transition === 'remove') renameSync(dist + '.previous', dist);
+      }
+    `, realpathSync(dist), stage, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(probe.status, probe.stderr).toBe(0);
+  } finally { close(); }
+});
+
+test('the web output check handles case sensitivity, deep symlink walks, and survives killed cleanup', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist');
+    built(['--out', 'dist']);
+    const planBytes = readFileSync(resolve(dist, 'app.plan'));
+    write(dist, 'keep.txt', 'keep-bytes');
+    writeFileSync(resolve(dir, 'outside.plan'), planBytes);
+    // 1. Simulated case-insensitive volume (DIST maps to dist's inode) and case-sensitive vs identity-less Windows paths.
+    symlinkSync('DIST/../outside.plan', resolve(dir, 'escape-ci.plan'));
+    const ciProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      import { join, sep } from 'node:path';
+      import assert from 'node:assert/strict';
+      const { lstatSync, readlinkSync } = fs;
+      const [dir, dist, module] = process.argv.slice(1);
+      const upper = join(dir, 'DIST');
+      const folded = p => typeof p === 'string' && (p === upper || p.startsWith(upper + sep)) ? dist + p.slice(upper.length) : p;
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(p, options) { return lstatSync(folded(p), options); },
+        readlinkSync(p, options) { return readlinkSync(folded(p), options); },
+      }));
+      const { webOutputRefusal } = await import(module);
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'DIST/app.plan', path: join(upper, 'app.plan') } }), '--plan DIST/app.plan is inside --out dist');
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--data': { arg: 'DIST', path: upper } }), '--data DIST is inside --out dist');
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--data': { arg: 'DIST/missing', path: join(upper, 'missing') } }), null);
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'escape-ci.plan', path: join(dir, 'escape-ci.plan') } }), null);
+    `, dir, dist, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(ciProbe.status, ciProbe.stderr).toBe(0);
+    const winCaseProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      import path from 'node:path';
+      import assert from 'node:assert/strict';
+      const win = path.win32;
+      mock.module('node:path', () => ({ ...win, default: win }));
+      const node = (ino, dir) => ({ dev: 1n, ino, ctimeNs: 1n, isDirectory: () => dir, isFile: () => !dir, isSymbolicLink: () => false });
+      let upperIno = 200n, distIno = 100n;
+      const lookup = p => new Map([
+        ['C:\\\\', node(1n, true)], ['C:\\\\dir', node(2n, true)],
+        ['C:\\\\dir\\\\dist', node(distIno, true)], ['C:\\\\dir\\\\dist\\\\.exact-web-output', node(101n, false)],
+        ['C:\\\\dir\\\\DIST', node(upperIno, true)], ['C:\\\\dir\\\\DIST\\\\app.plan', node(201n, false)],
+      ]).get(p);
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(p) { const e = lookup(p); if (!e) { const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err; } return e; },
+        realpathSync: Object.assign(p => p, { native: p => p }),
+      }));
+      const { webOutputRefusal } = await import(process.argv[1]);
+      const check = () => webOutputRefusal({ arg: 'dist', path: 'C:\\\\dir\\\\dist' }, { '--plan': { arg: 'DIST/app.plan', path: 'C:\\\\dir\\\\DIST\\\\app.plan' } });
+      assert.equal(check(), null); // Distinct inodes in a case-sensitive Windows directory.
+      upperIno = distIno;
+      assert.equal(check(), '--plan DIST/app.plan is inside --out dist'); // Same inode on case-insensitive NTFS.
+      distIno = 0n; upperIno = 0n;
+      assert.equal(check(), '--plan DIST/app.plan is inside --out dist'); // Spelling fallback when filesystem identity is unavailable.
+    `, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(winCaseProbe.status, winCaseProbe.stderr).toBe(0);
+    // 2. Deep symlink chains (>4,096 components, keeping every link target well under Darwin's 1,024-byte PATH_MAX) and a 41-link chain.
+    const chain = (prefix, count, pad, leaf) => {
+      for (let i = count; i >= 1; i--) {
+        const target = pad + (i === count ? leaf : `${prefix}${i + 1}`);
+        expect(target.length).toBeLessThan(1024);
+        symlinkSync(target, resolve(dir, `${prefix}${i}`));
+      }
+    };
+    mkdirSync(resolve(dir, 'a'));
+    chain('d', 25, './'.repeat(200), 'dist/app.plan');
+    chain('b', 25, 'a/../'.repeat(90), 'dist/app.plan');
+    chain('e', 25, 'a/../'.repeat(90), 'outside.plan');
+    symlinkSync('e1', resolve(dir, 'external-deep.plan'));
+    symlinkSync('dist/app.plan', resolve(dir, 'c41'));
+    for (let i = 40; i >= 1; i--) symlinkSync(`c${i + 1}`, resolve(dir, `c${i}`));
+    for (const [name, expected] of [
+      ['d1', '--plan d1 is inside --out dist'],
+      ['b1', '--plan b1 is inside --out dist'],
+      ['c1', 'too many symbolic links'],
+    ]) {
+      const probe = spawnSync(process.execPath, ['-e', `
+        const [dist, plan, name, module] = process.argv.slice(1);
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: 'dist', path: dist }, { '--plan': { arg: name, path: plan } });
+      `, dist, resolve(dir, name), name, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      expect(probe.status, name + ': ' + probe.stderr).toBe(2);
+      expect(probe.stderr, name).toContain(expected);
+      expect(readFileSync(resolve(dist, 'app.plan'))).toEqual(planBytes);
+      expect(readFileSync(resolve(dist, 'keep.txt'), 'utf8')).toBe('keep-bytes');
+    }
+    // A valid external plan reached across >4,096 components succeeds on both the first build and rebuilds.
+    built(['--plan', 'external-deep.plan', '--out', 'deep-out', '--check']);
+    built(['--plan', 'external-deep.plan', '--out', 'deep-out', '--check']);
+    // 3. Symlink disappearing mid-walk between lstat and readlink fails closed and deletes nothing.
+    symlinkSync('dist/app.plan', resolve(dir, 'vanish.plan'));
+    const vanishProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { readlinkSync, rmSync } = fs;
+      const [dist, link, module] = process.argv.slice(1);
+      mock.module('node:fs', () => ({ ...fs,
+        readlinkSync(p, options) {
+          if (p === link) { rmSync(link); }
+          return readlinkSync(p, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'dist', path: dist }, { '--plan': { arg: 'vanish.plan', path: link } });
+    `, dist, resolve(dir, 'vanish.plan'), resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(vanishProbe.status, vanishProbe.stderr).toBe(2);
+    expect(vanishProbe.stderr).toContain('changed during check');
+    expect(readFileSync(resolve(dist, 'app.plan'))).toEqual(planBytes);
+    expect(readFileSync(resolve(dist, 'keep.txt'), 'utf8')).toBe('keep-bytes');
+    // 4. Hard kill mid-way through cleanup keeps .exact-web-output on disk, leaves no stray sibling, and recovers cleanly (both marked and legacy outputs).
+    for (const legacy of [false, true]) {
+      const target = resolve(dir, legacy ? 'legacy-kill' : 'marked-kill');
+      mkdirSync(target);
+      if (legacy) {
+        write(target, '.exact-build.json', '{"exactBuild":1}\n');
+        writeFileSync(resolve(target, 'app.plan'), planBytes);
+      } else {
+        write(target, '.exact-web-output', '');
+      }
+      for (let i = 0; i < 40; i++) write(target, `entry-${i}.txt`, String(i));
+      const killed = spawnSync(process.execPath, ['-e', `
+        import { mock } from 'bun:test';
+        import * as fs from 'node:fs';
+        import { basename, resolve } from 'node:path';
+        const { existsSync, readdirSync, rmSync } = fs;
+        const [dist, module] = process.argv.slice(1);
+        let removed = 0;
+        mock.module('node:fs', () => ({ ...fs,
+          rmSync(target, options) {
+            if (target === dist && readdirSync(dist).some(n => n !== '.exact-web-output')) {
+              throw new Error('removed output directory while non-marker entries remained');
+            }
+            if (basename(target) === '.exact-web-output' && existsSync(target) && readdirSync(dist).some(n => n !== '.exact-web-output')) {
+              throw new Error('removed ownership marker before remaining entries');
+            }
+            rmSync(target, options);
+            if (++removed === 10) {
+              if (process.platform === 'win32') process.exit(137);
+              process.kill(process.pid, 'SIGKILL');
+            }
+          },
+        }));
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: basename(dist), path: dist });
+      `, target, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      if (process.platform === 'win32') expect(killed.status, killed.stderr).toBe(137);
+      else expect(killed.signal, killed.stderr).toBe('SIGKILL');
+      expect(existsSync(resolve(target, '.exact-web-output'))).toBe(true);
+      expect(readdirSync(dir).filter(n => n.startsWith(`${legacy ? 'legacy-kill' : 'marked-kill'}.stage-`))).toEqual([]);
+      const recover = spawnSync(process.execPath, ['-e', `
+        import { basename } from 'node:path';
+        const [dist, module] = process.argv.slice(1);
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: basename(dist), path: dist });
+      `, target, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      expect(recover.status, recover.stderr).toBe(0);
+      expect(readdirSync(target)).toEqual(['.exact-web-output']);
+      expect(readdirSync(dir).filter(n => n.startsWith(`${legacy ? 'legacy-kill' : 'marked-kill'}.stage-`))).toEqual([]);
+    }
+  } finally { close(); }
+}, 120_000);
 
 test('a declarative web roster needs the page ABI and checks the current artifact', async () => {
   const { webModuleTags } = await import('../web-js/module.mjs');
@@ -113,6 +680,21 @@ test.each([false, true].flatMap(game => [null, WEB_TOOLCHAIN].map(toolchain => [
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000); // Each case builds its fixture with Cargo, cold.
 
+test('web input scans exclude whole Cargo targets without hiding their siblings', () => {
+  const dir = resolve(root, 'tests'), target = resolve(dir, 'demo'), file = resolve(dir, 'test.rs');
+  const roots = [dir, { file }];
+  const { active, skipTarget } = partitionWebRoots([...roots, { exclude: target }, { exclude: file }]);
+  expect(active).toEqual(roots);
+  expect(skipTarget(target)).toBe(true);
+  expect(skipTarget(resolve(target, 'src/lib.rs'))).toBe(true);
+  expect(skipTarget(file)).toBe(true);
+  expect(skipTarget(dir)).toBe(false);
+  expect(skipTarget(resolve(dir, 'demo2/main.rs'))).toBe(false);
+  expect(skipTarget(resolve(dir, 'DEMO/main.rs'))).toBe(process.platform === 'win32');
+  const upper = resolve(dir, 'Übung'), lower = resolve(dir, 'übung/lib.rs');
+  expect(partitionWebRoots([{ exclude: upper }]).skipTarget(lower)).toBe(within(upper, lower));
+});
+
 test('web source discovery follows added, rewritten and removed Cargo records', () => {
   const dir = mkdtempSync(resolve(root, 'target/web-dep-inputs-'));
   const target = resolve(dir, 'target'), app = { dir, target, manifest: {} };
@@ -183,7 +765,7 @@ test('a relocated warm proof refreshes roots and digests together', async () => 
     write(snapshot, 'logic/src/lib.rs', 'changed');
     expect(webChanges(dist, bindings.appInfo).app).toContain(resolve(snapshot, 'logic/src/lib.rs'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 // Whether a leaf is built and fresh is the test's to say, not the checkout's: a markdown leaf another command
 // built would otherwise excuse the toolchain this asks for.
@@ -277,31 +859,39 @@ test.each(['ready', 'missing', 'broken'])('a clean game prepares its workspace b
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('web freshness follows render and GPU dependencies outside the app', () => {
+// The dev loop watches the directory roots (LLP 1153.003 D1.6).
+test('web freshness follows data, render and GPU dependencies outside the app, and no crate that only depends on the data crate', () => {
   const dir = mkdtempSync(resolve(root, 'target/web-closure-')), appDir = resolve(dir, 'app');
   const write = (path, text) => { mkdirSync(dirname(resolve(dir, path)), { recursive: true }); writeFileSync(resolve(dir, path), text); };
-  const crates = ['app/web', 'app/linux', 'app/gpu', 'app/gpu-addon', 'render-input', 'gpu-input', 'addon-input'];
+  // Each crate's directory, its package and the directory of the crate it depends on. `app/module` stands for the
+  // wrapper a build generates around the data crate: a build output that nothing the build names depends on.
+  const crates = [['app/web', 'fixture-web'], ['app/linux', 'fixture-linux', 'render-input'], ['app/gpu', 'fixture-gpu', 'gpu-input'],
+    ['app/gpu-addon', 'fixture-gpu-addon', 'addon-input'], ['app/data', 'fixture-data', 'data-input'], ['app/module', 'fixture-module', 'app/data'],
+    ...['render-input', 'gpu-input', 'addon-input', 'data-input'].map(name => [name, name])];
+  const packages = new Map(crates.map(([at, name]) => [at, name]));
   try {
-    write('Cargo.toml', `[workspace]\nresolver="2"\nmembers=${JSON.stringify(crates)}\n`);
-    for (const [i, crate] of crates.entries()) {
-      const name = i < 4 ? `fixture-${['web', 'linux', 'gpu', 'gpu-addon'][i]}` : crate;
-      const dependency = [null, 'render-input', 'gpu-input', 'addon-input'][i];
-      write(`${crate}/Cargo.toml`, `[package]\nname="${name}"\nversion="0.1.0"\nedition="2021"\n` +
-        (dependency ? `[dependencies]\n${dependency}={path="../../${dependency}"}\n` : ''));
-      write(`${crate}/src/lib.rs`, 'pub fn source() {}\n');
+    write('Cargo.toml', `[workspace]\nresolver="2"\nmembers=${JSON.stringify(crates.map(([at]) => at))}\n`);
+    for (const [at, name, needs] of crates) {
+      write(`${at}/Cargo.toml`, `[package]\nname="${name}"\nversion="0.1.0"\nedition="2021"\n` +
+        (needs ? `[dependencies]\n${packages.get(needs)}={path=${JSON.stringify(resolve(dir, needs))}}\n` : ''));
+      write(`${at}/src/lib.rs`, 'pub fn source() {}\n');
     }
     write('app/linux/src/bin/fixture-render.rs', 'fn main() {}\n');
     const metadata = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: dir, encoding: 'utf8' });
     expect(metadata.status).toBe(0);
-    const app = { dir: appDir, workspace: dir, manifest: { gpu: { modules: { addon: ['addon'] } } }, crate: kind => `fixture-${kind}` };
+    const manifest = { rust: { data: { crate: 'fixture-data', type: 'fixture_data::Data' } }, gpu: { modules: { addon: ['addon'] } } };
+    const app = { dir: appDir, workspace: dir, manifest, crate: kind => `fixture-${kind}` };
     const dist = resolve(dir, 'dist'); mkdirSync(dist);
     for (const js of [true, false]) {
       const inputRoots = webSourceRoots(app, js), inputs = webInputDigests(app, js, inputRoots);
+      const watched = inputRoots.filter(root => typeof root === 'string');
+      expect(watched).toContain(resolve(dir, 'data-input'));
+      expect(watched).not.toContain(resolve(appDir, 'module'));
       write('dist/.exact-build.json', JSON.stringify({ target: js ? 'js' : 'wasm', inputs, inputRoots, inputsAt: Date.now() }));
       const drive = { ...app, get workspace() { throw new Error('a drive queried Cargo'); } };
       expect(inputs['host/web-js/src/main.rs']).toBeString();
       expect(webChanges(dist, drive).all).toEqual([]);
-      for (const crate of ['render-input', 'gpu-input', 'addon-input']) {
+      for (const crate of ['render-input', 'gpu-input', 'addon-input', 'data-input']) {
         const path = resolve(dir, crate, 'src/lib.rs');
         const shown = path.slice(root.length + 1);
         expect(inputs[shown]).toBeString();
@@ -324,7 +914,7 @@ test('web freshness follows render and GPU dependencies outside the app', () => 
       write('render-input/src/lib.rs', 'pub fn source() {}\n');
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('a web marker without digests checks backend selection by time', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-marker-time-')), dist = resolve(dir, 'dist');
@@ -342,7 +932,7 @@ test('a web marker without digests checks backend selection by time', () => {
     rmSync(selection);
     expect(webChanges(dist, app).all).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('a web marker without roots checks the shared runtime by time, as the dev loop writes it', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-dev-marker-')), dist = resolve(dir, 'dist'), marker = resolve(dist, '.exact-build.json');
@@ -428,3 +1018,463 @@ test('web freshness ignores dev-only bins and foreign dep-info in GPU dependenci
     expect(webChanges(dist, drive).shared).toContain(libShown);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #3531: the root's map read by every route that could confuse a name: the app opened through a directory link whose
+// parent has a node_modules of its own, a linked package whose card.contract has the app's own card's home, two packages
+// named `cards`, a package.json inside a package, and a design file outside the app.
+function siteMapFixture(dir) {
+  const real = resolve(dir, 'real'), linked = resolve(dir, 'linked'), ext = resolve(dir, 'ext'), app = resolve(real, 'app');
+  const pkg = (at, name, files, extra = {}) => {
+    write(at, 'package.json', JSON.stringify({ name, version: '1.0.0', ...extra }));
+    for (const [file, text] of Object.entries(files)) write(at, file, text);
+  };
+  const card = 'component Card\n  view\n    column opacity=0.5\n      text "same"\n';
+  write(dir, 'shared/theme.forma', 'forma t\n\ntheme\n  ink = #111111\n');
+  write(app, 'app.json', JSON.stringify({ name: 'Portable', app: { id: 'com.example.portable', name: 'Portable' }, forma: '../../shared/theme.forma' }));
+  write(app, 'widgets/card.contract', card);
+  write(app, 'marker/card.contract', 'component Marker\n  view\n    text "marker"\n');
+  pkg(resolve(ext, 'widgets'), 'widgets', { 'card.contract': card }, { exports: { './card.contract': './card.contract' } });
+  pkg(resolve(ext, 'ui'), 'ui', { 'dist/card.contract': 'component UiCard\n  view\n    text "ui"\n' }, { exports: { '.': './dist/card.contract' } });
+  write(ext, 'ui/dist/package.json', JSON.stringify({ name: 'ui-dist', version: '1.0.0' }));
+  pkg(resolve(ext, 'outer'), 'outer', { 'lib/index.contract': 'use SubCard from "cards"\ncomponent Outer\n  view\n    SubCard()\n' }, { exports: { '.': './lib/index.contract' } });
+  for (const at of ['lib/node_modules/cards', 'node_modules/cards']) pkg(resolve(ext, 'outer', at), 'cards', { 'index.contract': 'component SubCard\n  view\n    text "nested"\n' });
+  pkg(resolve(real, 'node_modules/cards'), 'cards', { 'index.contract': 'component HoistedCard\n  view\n    text "real"\n' });
+  pkg(resolve(linked, 'node_modules/cards'), 'cards', { 'index.contract': 'component HoistedCard\n  view\n    text "link-copy"\n' });
+  mkdirSync(resolve(app, 'node_modules'));
+  for (const name of ['widgets', 'ui', 'outer']) symlinkSync(resolve(ext, name), resolve(app, 'node_modules', name), 'junction');
+  symlinkSync(app, resolve(linked, 'app'), 'junction');
+  write(app, 'app.contract', [
+    'use Card as AppCard from "./widgets/card.contract"',
+    'use Card as PkgCard from "widgets/card.contract"',
+    'use UiCard from "ui"',
+    'use Outer from "outer"',
+    'use HoistedCard from "cards"',
+    'use Marker from "./marker/card.contract"',
+    'component App',
+    '  view',
+    '    column background-color="ink"',
+    ...['AppCard', 'PkgCard', 'UiCard', 'Outer', 'HoistedCard', 'Marker'].map(name => `      ${name}()`),
+  ].join('\n') + '\n');
+  return { linkApp: resolve(linked, 'app'), dist: resolve(dir, 'dist') };
+}
+
+test("a development JS build's root map names its sources the same from any directory, and .gen keeps the compiler's paths", async () => {
+  const dirs = [0, 1].map(() => mkdtempSync(resolve(tmpdir(), 'web-site-map-'))), built = [];
+  try {
+    // One build at a time: a failure ends the test with no build still writing into a directory `finally` removes.
+    for (const dir of dirs) {
+      const { linkApp, dist } = siteMapFixture(dir);
+      const build = Bun.spawn([process.execPath, resolve(root, 'host/web/build.mjs'), '--render', 'js', '--json'], {
+        cwd: root, env: { ...process.env, EXACT_APP_DIR: linkApp, EXACT_WEB_DIST: dist }, stdout: 'pipe', stderr: 'pipe',
+      });
+      const [status, out, err] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+      expect(status, out + err).toBe(0);
+      built.push({ site: readFileSync(resolve(dist, 'app.plan.map.json'), 'utf8'), compiled: JSON.parse(readFileSync(resolve(dist, '.gen/app.plan.map.json'), 'utf8')) });
+    }
+    expect(built[1].site).toBe(built[0].site);
+    // Each place as JSON spells it, so a Windows path's backslashes match. A temporary directory's unique name stands
+    // for every spelling of its path: real, through a link, or Windows's `\\?\` form.
+    for (const place of [...dirs.map(dir => basename(dir)), root, realpathSync(root)]) expect(built[0].site).not.toContain(JSON.stringify(place).slice(1, -1));
+    expect(JSON.parse(built[0].site).sources.map(s => s.file)).toEqual(['app.contract', 'widgets/card.contract', 'widgets/card.contract (2)',
+      'ui-dist/card.contract', 'outer/lib/index.contract', 'cards/index.contract', 'cards/index.contract (2)', 'marker/card.contract', 'theme.forma']);
+    built.forEach(({ compiled }, i) => expect(compiled.sources.map(s => s.file).filter(file => !isAbsolute(file) || !file.includes(basename(dirs[i])))).toEqual([]));
+  } finally { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); }
+}, 300_000);
+
+function contractBinary() {
+  const build = spawnSync('cargo', ['build', '-p', 'contract', '--bin', 'contract', '--message-format=json-render-diagnostics'], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+  expect(build.status, build.stderr).toBe(0);
+  const artifact = build.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).find(row =>
+    row.reason === 'compiler-artifact' && row.target?.name === 'contract' && row.executable && !row.profile?.test);
+  expect(artifact, 'Cargo should report the contract binary').toBeDefined();
+  return artifact.executable;
+}
+
+test('the dev web-plan check approves a widget plan only at its own kind\'s name', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'web-plan-names-'));
+  try {
+    write(dir, 'app.json', JSON.stringify({ name: 'Cards', app: { id: 'com.example.cards', name: 'Cards' },
+      widgets: [{ kind: 'card', families: ['systemSmall'], component: 'Card', props: 'Props', refresh: 'refreshCard', preview: { title: 'Hi' } }] }));
+    write(dir, 'app.contract', 'shape Props\n  title: string\ncomponent App\n  view\n    text "ok"\ncomponent Card\n  props\n    title: string\n  view\n    text title\n');
+    const r = spawnSync(contractBinary(), ['build', 'app.contract', '--entry', 'card', '-o', 'card.plan'], { cwd: dir, env: toolEnv(), encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const card = readFileSync(resolve(dir, 'card.plan'));
+    // An approval is of those bytes at that path: a widget's plan decodes only under its own kind's name.
+    expect(() => checkWebPlanBuffers([['plans/card.plan', card]])).not.toThrow();
+    expect(() => checkWebPlanBuffers([['plans/other.plan', card]])).toThrow(/other\.plan: WrongEntry/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 300_000);
+
+test('production JS build stages and validates entry plans against TOCTOU and symlinks, verifies envelope digests, dev web-plan check refuses listed buffers, and --bake skips browser rendering', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'web-listed-entries-'));
+  try {
+    const app = resolve(dir, 'app'), bake = resolve(dir, 'bake'), dist = resolve(dir, 'dist');
+    const pkg = resolve(app, 'node_modules/@scratch/listed');
+    mkdirSync(pkg, { recursive: true });
+    write(pkg, 'package.json', JSON.stringify({ name: '@scratch/listed', version: '1.0.0', exports: { '.': './exact.json' } }));
+    write(pkg, 'exact.json', JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin: { input: ['window'] } }] }));
+    write(app, 'app.json', JSON.stringify({
+      name: 'Entries', app: { id: 'com.example.entries', name: 'Entries' },
+      watch: { source: 'watch.contract', component: 'Watch' },
+    }));
+    write(app, 'app.contract', 'component App\n  view\n    text "ok"\n');
+    write(app, 'watch.contract', 'use peek from "@scratch/listed"\ncomponent Watch\n  resource r = peek() as shape string\n  view\n    text r\n');
+    write(app, 'plain-watch.contract', 'component Watch\n  view\n    text "watch"\n');
+    const compiler = contractBinary();
+    const compile = (src, out) => {
+      const r = spawnSync(compiler, ['build', src, '-o', out], { cwd: app, env: toolEnv(), encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const appMeta = { id: 'com.example.entries', displayName: 'Entries' };
+    const sealBake = (extra = {}) => {
+      const sealed = sealEnvelope({ ...webEnvelope(appMeta, readFileSync(resolve(bake, 'app.plan')), assetCards(captureAssets(bake))), ...extra });
+      writeFileSync(resolve(bake, 'exact.json'), sealed.bytes);
+      if (sealed.index) writeFileSync(resolve(bake, 'assets.json'), sealed.index);
+      return sealed;
+    };
+    const runProd = (outDir = dist) => spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app, '--plan', resolve(bake, 'app.plan'), '--out', outDir, '--production', '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+
+    mkdirSync(resolve(bake, 'plans'), { recursive: true });
+    write(bake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n');
+    compile(resolve(app, 'app.contract'), resolve(bake, 'app.plan'));
+    compile(resolve(app, 'watch.contract'), resolve(bake, 'plans/watch.plan'));
+    const plainBytes = readFileSync(resolve(bake, 'app.plan'));
+    const listedWatch = readFileSync(resolve(bake, 'plans/watch.plan'));
+
+    // Production JS build refuses a listed entry plan beside a plain app.plan without publishing index.html or plans/.
+    const refused = runProd();
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('[web-listed-input]');
+    expect(existsSync(resolve(dist, 'plans/watch.plan'))).toBe(false);
+    expect(existsSync(resolve(dist, 'index.html'))).toBe(false);
+
+    // checkWebPlanBuffers (used by dev.mjs captureGeneration) refuses listed buffers and approves plain ones.
+    expect(() => checkWebPlanBuffers([['app.plan', plainBytes], ['plans/watch.plan', listedWatch]])).toThrow(/\[web-listed-input\]/);
+
+    // Symlink inside plans/ or activities/ (or dangling activities symlink) is refused without publishing.
+    compile(resolve(app, 'plain-watch.contract'), resolve(bake, 'plans/watch.plan'));
+    const plainWatch = readFileSync(resolve(bake, 'plans/watch.plan'));
+    expect(() => checkWebPlanBuffers([['app.plan', plainBytes], ['plans/watch.plan', plainWatch]])).not.toThrow();
+    if (process.platform !== 'win32') {
+      const outside = write(dir, 'outside-secret.txt', 'secret');
+      symlinkSync(outside, resolve(bake, 'plans/leak.plan'));
+      const symPlan = runProd(resolve(dir, 'dist-sym1'));
+      expect(symPlan.status).toBe(1);
+      expect(existsSync(resolve(dir, 'dist-sym1/plans/leak.plan'))).toBe(false);
+      expect(existsSync(resolve(dir, 'dist-sym1/index.html'))).toBe(false);
+      rmSync(resolve(bake, 'plans/leak.plan'));
+
+      mkdirSync(resolve(bake, 'activities'), { recursive: true });
+      symlinkSync(outside, resolve(bake, 'activities/leak.json'));
+      const symAct = runProd(resolve(dir, 'dist-sym2'));
+      expect(symAct.status).toBe(1);
+      expect(existsSync(resolve(dir, 'dist-sym2/activities/leak.json'))).toBe(false);
+      rmSync(resolve(bake, 'activities'), { recursive: true, force: true });
+
+      symlinkSync(resolve(dir, 'missing-target'), resolve(bake, 'activities'));
+      const symDangling = runProd(resolve(dir, 'dist-sym3'));
+      expect(symDangling.status).toBe(1);
+      expect(existsSync(resolve(dir, 'dist-sym3/index.html'))).toBe(false);
+      rmSync(resolve(bake, 'activities'));
+    }
+
+    // Mismatched exact.json or assets.json is refused before publishing.
+    const plainSealed = sealBake();
+    const altContract = write(app, 'alt.contract', 'component App\n  view\n    text "alt"\n');
+    const altPlanPath = resolve(dir, 'alt.plan');
+    compile(altContract, altPlanPath);
+    const altBytes = readFileSync(altPlanPath);
+    const altSealed = sealEnvelope(webEnvelope(appMeta, altBytes, assetCards(captureAssets(bake))));
+    writeFileSync(resolve(bake, 'exact.json'), altSealed.bytes);
+    const badEnv = runProd(resolve(dir, 'dist-bad-env'));
+    expect(badEnv.status).toBe(1);
+    expect(badEnv.stderr).toContain('exact.json does not match staged app.plan');
+    expect(existsSync(resolve(dir, 'dist-bad-env/index.html'))).toBe(false);
+
+    writeFileSync(resolve(bake, 'exact.json'), plainSealed.bytes);
+    writeFileSync(resolve(bake, 'plans/watch.plan'), altBytes);
+    const badAsset = runProd(resolve(dir, 'dist-bad-asset'));
+    expect(badAsset.status).toBe(1);
+    expect(badAsset.stderr).toContain('staged plans/watch.plan does not match assets.json');
+    expect(existsSync(resolve(dir, 'dist-bad-asset/index.html'))).toBe(false);
+    writeFileSync(resolve(bake, 'plans/watch.plan'), plainWatch);
+    // Module card digest/symlink validation before publishing, plus post-staging TOCTOU replacement of module files.
+    const mod1 = { 'app.js': Buffer.from('export const v = 1;\n'), 'app.hbc': Buffer.from('hbc-v1'), 'app.module.json': Buffer.from('{"v":1}\n') };
+    const mod2 = { 'app.js': Buffer.from('export const v = 222;\n'), 'app.hbc': Buffer.from('hbc-v222'), 'app.module.json': Buffer.from('{"v":222}\n') };
+    const modCards = (files) => Object.fromEntries([['web', 'app.js'], ['native', 'app.hbc'], ['receipt', 'app.module.json']].map(([k, n]) => [k, { url: `./${n}`, bytes: files[n].length, sha256: createHash('sha256').update(files[n]).digest('hex') }]));
+    for (const [n, b] of Object.entries(mod1)) writeFileSync(resolve(bake, n), b);
+    const modSealed1 = sealBake({ module: modCards(mod1) });
+    writeFileSync(resolve(bake, 'app.js'), mod2['app.js']);
+    const badMod = runProd(resolve(dir, 'dist-bad-mod'));
+    expect(badMod.status).toBe(1);
+    expect(badMod.stderr).toContain('staged module app.js does not match exact.json');
+    expect(existsSync(resolve(dir, 'dist-bad-mod/index.html'))).toBe(false);
+    if (process.platform !== 'win32') {
+      rmSync(resolve(bake, 'app.js'));
+      symlinkSync(write(dir, 'outside-mod.js', 'export const v = 1;\n'), resolve(bake, 'app.js'));
+      const symMod = runProd(resolve(dir, 'dist-sym-mod'));
+      expect(symMod.status).toBe(1);
+      expect(existsSync(resolve(dir, 'dist-sym-mod/index.html'))).toBe(false);
+      rmSync(resolve(bake, 'app.js'));
+    }
+    for (const [n, b] of Object.entries(mod1)) writeFileSync(resolve(bake, n), b);
+    const mod2Dir = resolve(dir, 'mod2');
+    mkdirSync(mod2Dir, { recursive: true });
+    for (const [n, b] of Object.entries(mod2)) writeFileSync(resolve(mod2Dir, n), b);
+    const modSealed2 = sealEnvelope({ ...webEnvelope(appMeta, plainBytes, assetCards(captureAssets(bake))), module: modCards(mod2) });
+    const mod2EnvPath = resolve(dir, 'mod2-exact.json');
+    writeFileSync(mod2EnvPath, modSealed2.bytes);
+
+    // Plain watch entry plan passes even though live app/watch.contract uses a listed source;
+    // replacing bake's app.plan, plans/watch.plan, exact.json, assets.json, and module files right after stageBakePlans
+    // cannot smuggle listed bytes or mismatched module/envelope files into dist.
+    const listedPath = resolve(dir, 'listed.plan');
+    writeFileSync(listedPath, listedWatch);
+    const altAssetsPath = resolve(dir, 'alt-assets.json');
+    const swappedSealed = sealEnvelope(webEnvelope(appMeta, altBytes, [{ name: 'plans/watch.plan', url: './plans/watch.plan', sha256: createHash('sha256').update(listedWatch).digest('hex'), bytes: listedWatch.length }]));
+    writeFileSync(altAssetsPath, swappedSealed.index);
+    const toctouScript = `
+      import { mock } from 'bun:test';
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const modPath = ${JSON.stringify(resolve(root, 'host/web-js/module.mjs'))};
+      const actual = await import(modPath), origStage = actual.stageBakePlans;
+      mock.module(modPath, () => ({ ...actual, stageBakePlans(...args) {
+        const res = origStage(...args);
+        writeFileSync(${JSON.stringify(resolve(bake, 'plans/watch.plan'))}, readFileSync(${JSON.stringify(listedPath)}));
+        writeFileSync(${JSON.stringify(resolve(bake, 'app.plan'))}, readFileSync(${JSON.stringify(altPlanPath)}));
+        writeFileSync(${JSON.stringify(resolve(bake, 'exact.json'))}, readFileSync(${JSON.stringify(mod2EnvPath)}));
+        writeFileSync(${JSON.stringify(resolve(bake, 'assets.json'))}, readFileSync(${JSON.stringify(altAssetsPath)}));
+        for (const n of ['app.js', 'app.hbc', 'app.module.json']) writeFileSync(${JSON.stringify(bake)} + '/' + n, readFileSync(${JSON.stringify(mod2Dir)} + '/' + n));
+        return res;
+      } }));
+      process.argv = [process.execPath, ${JSON.stringify(resolve(root, 'host/web-js/build.mjs'))}, ${JSON.stringify(app)}, '--plan', ${JSON.stringify(resolve(bake, 'app.plan'))}, '--out', ${JSON.stringify(dist)}, '--production', '--render', 'none'];
+      await import(${JSON.stringify(resolve(root, 'host/web-js/build.mjs'))});
+    `;
+    const ok = spawnSync(process.execPath, ['-e', toctouScript], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+    expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+    expect(readFileSync(resolve(dist, 'plans/watch.plan')).equals(plainWatch)).toBe(true);
+    expect(readFileSync(resolve(dist, 'app.plan')).equals(plainBytes)).toBe(true);
+    expect(readFileSync(resolve(dist, 'assets.json')).equals(modSealed1.index)).toBe(true);
+    const shippedEnv = JSON.parse(readFileSync(resolve(dist, 'exact.json'), 'utf8'));
+    expect(shippedEnv.plan.sha256).toBe(createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'));
+    for (const [k, n] of [['web', 'app.js'], ['native', 'app.hbc'], ['receipt', 'app.module.json']]) {
+      const published = readFileSync(resolve(dist, 'module', n));
+      expect(published.equals(mod1[n])).toBe(true);
+      expect(shippedEnv.module[k].url).toBe(`./module/${n}`);
+      expect(shippedEnv.module[k].bytes).toBe(published.length);
+      expect(shippedEnv.module[k].sha256).toBe(createHash('sha256').update(published).digest('hex'));
+    }
+    expect(readFileSync(resolve(bake, 'plans/watch.plan')).equals(listedWatch)).toBe(true);
+    expect(readFileSync(resolve(bake, 'app.js')).equals(mod2['app.js'])).toBe(true);
+
+    // index.html links are captured with the envelope: absent exact.json advertised by index.html (or absent index.html
+    // filled after staging) is refused, while an unlinked pre-envelope index.html stays consistent even if the bake later finishes.
+    writeFileSync(resolve(bake, 'plans/watch.plan'), plainWatch);
+    writeFileSync(resolve(bake, 'app.plan'), plainBytes);
+    rmSync(resolve(bake, 'exact.json'), { force: true });
+    for (const tag of [
+      '<link rel="alternate" type="application/vnd.exact.envelope+json" href="./exact.json">',
+      '  <link rel="alternate" type="application/vnd.exact.envelope+json" href="./exact.json">',
+      '  <link\n    href="./exact.json"\n    type="application/vnd.exact.envelope+json"\n    rel="alternate"\n  >',
+      '<link rel="alternate" href="exact.json">',
+      '<link rel="alternate" type="application/vnd.exact.envelope&#43;json" href="exact&#46;json">',
+      '<link rel="&#97;lternate" type="application/vnd.exact.envelope&#x2b;json" href="./exact&#x2e;json">',
+      '<link rel="alternate" type="application/vnd.exact.envelope&plus;json" href="./">',
+    ]) {
+      write(bake, 'index.html', `<!doctype html><meta name="viewport" content="width=device-width">\n${tag}\n`);
+      const adv = runProd(resolve(dir, 'dist-adv-env'));
+      expect(adv.status).toBe(1);
+      expect(adv.stderr).toContain('index.html links to exact.json, which was absent during staging');
+      expect(existsSync(resolve(dir, 'dist-adv-env/index.html'))).toBe(false);
+    }
+    // External alternate JSON feeds and non-envelope local paths do not require a local exact.json. Nor are they carried:
+    // the bake's page writes no such link itself, so one there is app.json's `host.web.head`, which this build writes.
+    for (const [slug, tag] of [
+      ['ext-feed', '<link rel="alternate" type="application/json" href="https://feeds.example.org/exact.json">'],
+      ['proto-feed', '<link rel="alternate" type="application/json" href="//feeds.example.org/exact.json">'],
+      ['sub-feed', '<link rel="alternate" type="application/json" href="./feeds/exact.json">'],
+    ]) {
+      write(bake, 'index.html', `<!doctype html><meta name="viewport" content="width=device-width">\n${tag}\n`);
+      const feedOut = resolve(dir, `dist-${slug}`);
+      const feedOk = runProd(feedOut);
+      expect(feedOk.status, feedOk.stdout + feedOk.stderr).toBe(0);
+      expect(readFileSync(resolve(feedOut, 'index.html'), 'utf8')).not.toContain(tag);
+    }
+    // Indented, attribute-reordered, and entity-encoded discovery and theme-color tags are preserved when exact.json is present.
+    writeFileSync(resolve(bake, 'exact.json'), plainSealed.bytes);
+    writeFileSync(resolve(bake, 'assets.json'), plainSealed.index);
+    write(bake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n  <link href="./exact&#46;json" type="application/vnd.exact.envelope&#43;json" rel="alternate">\n  <meta content="#112233" name="theme-color">\n');
+    const keptLinksOut = resolve(dir, 'dist-kept-links');
+    const keptLinks = runProd(keptLinksOut);
+    expect(keptLinks.status, keptLinks.stdout + keptLinks.stderr).toBe(0);
+    const keptHtml = readFileSync(resolve(keptLinksOut, 'index.html'), 'utf8');
+    expect(keptHtml).toContain('<link href="./exact.json" type="application/vnd.exact.envelope+json" rel="alternate">');
+    expect(keptHtml).toContain('<meta content="#112233" name="theme-color">');
+    rmSync(resolve(bake, 'exact.json'), { force: true });
+    // HTML comments naming exact.json do not advertise an envelope or leak into published index.html.
+    write(bake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n<!-- <link rel="alternate" href="./exact.json"> -->\n');
+    const commentOut = resolve(dir, 'dist-comment-env');
+    const commentOk = runProd(commentOut);
+    expect(commentOk.status, commentOk.stdout + commentOk.stderr).toBe(0);
+    expect(readFileSync(resolve(commentOut, 'index.html'), 'utf8')).not.toContain('exact.json');
+    rmSync(resolve(bake, 'index.html'), { force: true });
+    const lateHtml = '<!doctype html><meta name="viewport" content="width=device-width">\n<link rel="alternate" type="application/vnd.exact.envelope+json" href="./exact.json">\n';
+    const lateBake = (outDir) => spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import { writeFileSync } from 'node:fs';
+      const modPath = ${JSON.stringify(resolve(root, 'host/web-js/module.mjs'))};
+      const actual = await import(modPath), orig = actual.stageBakePlans;
+      mock.module(modPath, () => ({ ...actual, stageBakePlans(...args) {
+        const res = orig(...args);
+        writeFileSync(${JSON.stringify(resolve(bake, 'index.html'))}, ${JSON.stringify(lateHtml)});
+        writeFileSync(${JSON.stringify(resolve(bake, 'exact.json'))}, ${JSON.stringify(plainSealed.bytes.toString('utf8'))});
+        return res;
+      } }));
+      process.argv = [process.execPath, ${JSON.stringify(resolve(root, 'host/web-js/build.mjs'))}, ${JSON.stringify(app)}, '--plan', ${JSON.stringify(resolve(bake, 'app.plan'))}, '--out', ${JSON.stringify(outDir)}, '--production', '--render', 'none'];
+      await import(${JSON.stringify(resolve(root, 'host/web-js/build.mjs'))});
+    `], { cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8' });
+    const absentIdx = lateBake(resolve(dir, 'dist-no-idx'));
+    expect(absentIdx.status).toBe(1);
+    expect(absentIdx.stderr).toContain('bake index.html was absent during staging');
+    expect(existsSync(resolve(dir, 'dist-no-idx/index.html'))).toBe(false);
+    write(bake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n');
+    const preEnvOut = resolve(dir, 'dist-pre-env');
+    const preEnv = lateBake(preEnvOut);
+    expect(preEnv.status, preEnv.stdout + preEnv.stderr).toBe(0);
+    expect(readFileSync(resolve(preEnvOut, 'index.html'), 'utf8')).not.toContain('exact.json');
+    expect(existsSync(resolve(preEnvOut, 'exact.json'))).toBe(false);
+
+    // Production --plan generates declarations from decoded staged entries (including widget refreshes for app.ts)
+    // without recompiling live manifest entries even when a live watch package is invalid.
+    const wApp = resolve(dir, 'wapp'), wBake = resolve(dir, 'wbake'), wDist = resolve(dir, 'wdist');
+    const wPkg = resolve(wApp, 'node_modules/@scratch/listed');
+    mkdirSync(wPkg, { recursive: true });
+    write(wPkg, 'package.json', JSON.stringify({ name: '@scratch/listed', version: '1.0.0', exports: { '.': './exact.json' } }));
+    write(wPkg, 'exact.json', JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin: { input: ['window'] } }] }));
+    write(wApp, 'app.json', JSON.stringify({
+      name: 'WApp', app: { id: 'com.example.wapp', name: 'WApp' },
+      watch: { source: 'watch.contract', component: 'Watch' },
+      widgets: [{ kind: 'card', component: 'Card', families: ['systemSmall'], props: 'CardProps', preview: { label: 'hi' }, refresh: 'refreshCard' }],
+    }));
+    write(wApp, 'app.contract', 'shape CardProps\n  label: string\ncomponent App\n  view\n    text "ok"\ncomponent Card\n  props\n    label: string\n  view\n    text label\n');
+    write(wApp, 'watch.contract', 'use peek from "@scratch/listed"\ncomponent Watch\n  resource r = peek() as shape string\n  view\n    text r\n');
+    write(wApp, 'app.ts', "import type { Answer, Result } from './app.contract.d.ts';\nexport const grants = '';\nexport const answer: Answer = (source) => { if (source === 'refreshCard') return ({} as unknown as Result<'refreshCard'>); throw new Error(source); };\n");
+    mkdirSync(resolve(wBake, 'plans'), { recursive: true });
+    write(wBake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n');
+    const cMain = spawnSync(compiler, ['build', resolve(wApp, 'app.contract'), '-o', resolve(wBake, 'app.plan')], { cwd: wApp, env: toolEnv(), encoding: 'utf8' });
+    expect(cMain.status, cMain.stderr).toBe(0);
+    const cCard = spawnSync(compiler, ['build', resolve(wApp, 'app.contract'), '--entry', 'card', '-o', resolve(wBake, 'plans/card.plan')], { cwd: wApp, env: toolEnv(), encoding: 'utf8' });
+    expect(cCard.status, cCard.stderr).toBe(0);
+    writeFileSync(resolve(wBake, 'plans/watch.plan'), plainWatch);
+    const wSealed = sealEnvelope(webEnvelope({ id: 'com.example.wapp', displayName: 'WApp' }, readFileSync(resolve(wBake, 'app.plan')), assetCards(captureAssets(wBake))));
+    writeFileSync(resolve(wBake, 'exact.json'), wSealed.bytes);
+    writeFileSync(resolve(wBake, 'assets.json'), wSealed.index);
+    // Corrupt live watch package with duplicate input kind; --plan must still succeed and typecheck app.ts against staged card.plan.
+    write(wPkg, 'exact.json', JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin: { input: ['window', 'window'] } }] }));
+    const wOk = spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), wApp, '--plan', resolve(wBake, 'app.plan'), '--out', wDist, '--production', '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+    expect(wOk.status, wOk.stdout + wOk.stderr).toBe(0);
+    expect(existsSync(resolve(wDist, 'plans/card.plan'))).toBe(true);
+    expect(existsSync(resolve(wDist, 'plans/watch.plan'))).toBe(true);
+
+    // Source build of a TypeScript app with a refreshCard widget preserves plans/card.plan beside app.plan
+    // so rebuilding its emitted app.plan with --production --plan typechecks Result<'refreshCard'> cleanly.
+    const rtApp = resolve(dir, 'rtapp'), rtSrc = resolve(dir, 'rt-src'), rtProd = resolve(dir, 'rt-prod');
+    write(rtApp, 'app.json', JSON.stringify({
+      name: 'RtApp', app: { id: 'com.example.rtapp', name: 'RtApp' },
+      widgets: [{ kind: 'card', component: 'Card', families: ['systemSmall'], props: 'CardProps', preview: { label: 'hi' }, refresh: 'refreshCard' }],
+    }));
+    write(rtApp, 'app.contract', 'shape CardProps\n  label: string\ncomponent App\n  view\n    text "ok"\ncomponent Card\n  props\n    label: string\n  view\n    text label\n');
+    write(rtApp, 'app.ts', "import type { Answer, Result } from './app.contract.d.ts';\nexport const grants = '';\nexport const answer: Answer = (source) => { if (source === 'refreshCard') return ({} as unknown as Result<'refreshCard'>); throw new Error(source); };\n");
+    const rtBuild1 = spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), rtApp, '--out', rtSrc, '--render', 'none'], { cwd: root, env: process.env, encoding: 'utf8' });
+    expect(rtBuild1.status, rtBuild1.stdout + rtBuild1.stderr).toBe(0);
+    expect(existsSync(resolve(rtSrc, 'plans/card.plan'))).toBe(true);
+    const rtBuild2 = spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), rtApp, '--production', '--plan', resolve(rtSrc, 'app.plan'), '--out', rtProd, '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+    expect(rtBuild2.status, rtBuild2.stdout + rtBuild2.stderr).toBe(0);
+    expect(existsSync(resolve(rtProd, 'plans/card.plan'))).toBe(true);
+
+    // Staging tree with 1,400 plain plans and two activity sidecars per plan (4,200 files > 4,096) passes,
+    // while swapping one plan to a listed plan is still refused with [web-listed-input].
+    const bigBake = resolve(dir, 'big-bake'), bigDist = resolve(dir, 'big-dist');
+    mkdirSync(resolve(bigBake, 'plans'), { recursive: true });
+    mkdirSync(resolve(bigBake, 'activities'), { recursive: true });
+    write(bigBake, 'index.html', '<!doctype html><meta name="viewport" content="width=device-width">\n');
+    writeFileSync(resolve(bigBake, 'app.plan'), plainBytes);
+    const plainWatchSha = createHash('sha256').update(plainWatch).digest('hex');
+    const schemaBuf = Buffer.from('{"type":"object"}'), dtsBuf = Buffer.from('export type State = {};');
+    const schemaSha = createHash('sha256').update(schemaBuf).digest('hex'), dtsSha = createHash('sha256').update(dtsBuf).digest('hex');
+    const bigCards = [];
+    for (let i = 0; i < 1400; i++) {
+      const k = `p${String(i).padStart(4, '0')}`;
+      writeFileSync(resolve(bigBake, `plans/${k}.plan`), plainWatch);
+      writeFileSync(resolve(bigBake, `activities/${k}.schema.json`), schemaBuf);
+      writeFileSync(resolve(bigBake, `activities/${k}.d.ts`), dtsBuf);
+      bigCards.push(
+        { name: `activities/${k}.d.ts`, url: `./activities/${k}.d.ts`, sha256: dtsSha, bytes: dtsBuf.length },
+        { name: `activities/${k}.schema.json`, url: `./activities/${k}.schema.json`, sha256: schemaSha, bytes: schemaBuf.length },
+        { name: `plans/${k}.plan`, url: `./plans/${k}.plan`, sha256: plainWatchSha, bytes: plainWatch.length },
+      );
+    }
+    bigCards.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+    const bigSealed = sealEnvelope(webEnvelope(appMeta, plainBytes, bigCards));
+    writeFileSync(resolve(bigBake, 'exact.json'), bigSealed.bytes);
+    writeFileSync(resolve(bigBake, 'assets.json'), bigSealed.index);
+    const bigOk = spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app, '--plan', resolve(bigBake, 'app.plan'), '--out', bigDist, '--production', '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+    expect(bigOk.status, bigOk.stdout + bigOk.stderr).toBe(0);
+    expect(existsSync(resolve(bigDist, 'plans/p1399.plan'))).toBe(true);
+    writeFileSync(resolve(bigBake, 'plans/p1399.plan'), listedWatch);
+    bigCards.find((c) => c.name === 'plans/p1399.plan').sha256 = createHash('sha256').update(listedWatch).digest('hex');
+    bigCards.find((c) => c.name === 'plans/p1399.plan').bytes = listedWatch.length;
+    const bigBadSealed = sealEnvelope(webEnvelope(appMeta, plainBytes, bigCards));
+    writeFileSync(resolve(bigBake, 'exact.json'), bigBadSealed.bytes);
+    writeFileSync(resolve(bigBake, 'assets.json'), bigBadSealed.index);
+    const bigBad = spawnSync(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app, '--plan', resolve(bigBake, 'app.plan'), '--out', resolve(dir, 'big-dist-bad'), '--production', '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8',
+    });
+    expect(bigBad.status).toBe(1);
+    expect(bigBad.stderr).toContain('[web-listed-input]');
+
+    // --bake skips browser document rendering even when a render binary and render=build route exist on a listed plan.
+    const snap = resolve(dir, 'snap'), snapDist = resolve(dir, 'snap-dist');
+    write(snap, 'app.json', JSON.stringify({ name: 'Snap', app: { id: 'com.example.entries', name: 'Snap' }, host: { macos: {} } }));
+    write(snap, 'app.contract', 'routes nav\n  home "/" render=build\ncomponent App\n  view\n    text "ok"\n');
+    write(snap, 'web/src/bin/snap-render.rs', 'fn main() { panic!("--bake must not run browser renderer"); }\n');
+    const bakeScript = `
+      import { mock } from 'bun:test';
+      import { createHash } from 'node:crypto';
+      import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+      import { resolve } from 'node:path';
+      const appPath = ${JSON.stringify(resolve(root, 'scripts/app.mjs'))};
+      const actual = await import(appPath);
+      mock.module(appPath, () => ({ ...actual, buildBake(a, platform, target, { env, capture }) {
+        const plan = readFileSync(${JSON.stringify(listedPath)});
+        const inputs = { app: a.id, platform };
+        const id = createHash('sha256').update('exact2 compatibility id v1\\n').update(JSON.stringify(inputs)).digest('hex').slice(0, 32);
+        const receipt = { id, inputs, target, embedded: { assets: [], plan: { sha256: createHash('sha256').update(plan).digest('hex'), bytes: plan.length } } };
+        mkdirSync(env.EXACT_BAKE_OUTPUT, { recursive: true });
+        writeFileSync(resolve(env.EXACT_BAKE_OUTPUT, platform + '-' + target + '.plan'), plan);
+        writeFileSync(resolve(env.EXACT_BAKE_OUTPUT, platform + '-' + target + '.json'), JSON.stringify(receipt));
+        const built = { started: Date.now(), products: [], binary: { sha256: 'fixture', inputs: [] } };
+        capture?.(built);
+        return built;
+      } }));
+      process.argv = [process.execPath, ${JSON.stringify(resolve(root, 'host/web/build.mjs'))}, ${JSON.stringify(snap)}, '--bake'];
+      await import(${JSON.stringify(resolve(root, 'host/web/build.mjs'))});
+    `;
+    const baked = spawnSync(process.execPath, ['-e', bakeScript], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: snap, EXACT_WEB_DIST: snapDist, CARGO_TARGET_DIR: resolve(dir, 'target') }, encoding: 'utf8',
+    });
+    expect(baked.status, baked.stdout + baked.stderr).toBe(0);
+    expect(baked.stdout).toContain('documents: none (--bake)');
+    expect(readFileSync(resolve(snapDist, 'app.plan')).equals(listedWatch)).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);

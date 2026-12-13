@@ -418,6 +418,28 @@ fn android_delivers_fragment_callbacks_and_rejects_conflicting_states() {
     }
 }
 
+// The app's host.web.authCallback, which a deployed web app grants: Android opened it as a native callback.
+#[test]
+fn android_refuses_the_apps_configured_web_popup_callback() {
+    let mut r = boot();
+    r.set_delivery(exact_runner::Delivery {
+        web_callback: Some("https://app.test/cb".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(r.store().web_callback(), Some("https://app.test/cb"));
+    let mut out = press(&mut r, "go");
+    out.request.body = String::from_utf8(out.request.body)
+        .unwrap()
+        .replace("app.test:/cb", "https://app.test/cb")
+        .into_bytes();
+    assert!(matches!(
+        auth::arm(&mut r, &out, false, Browser::Android, None),
+        Arm::Settled
+    ));
+    assert_eq!(settled(&mut r), (out.ticket, 501));
+}
+
 #[test]
 fn android_refuses_the_reserved_web_popup_callback() {
     let mut r = boot();
@@ -515,7 +537,7 @@ fn android_settles_a_rejected_callback_with_502() {
 fn android_rejects_userinfo_on_the_live_callback_endpoint() {
     let mut r = boot();
     let mut out = press(&mut r, "go");
-    let reach = out.request.reach.clone();
+    let reach = out.request.reach;
     out.request =
         exact_data::auth::open_auth_session("https://as.test/a", "app.test://host/cb", "s1", false);
     out.request.reach = reach;
@@ -539,7 +561,7 @@ fn android_a_stale_callback_keeps_the_retry_until_its_own_callback() {
     auth::complete(&mut r, first.ticket, Err((499, "cancelled")));
     assert_eq!(deliver(&mut r), "499 cancelled");
     let mut next = press(&mut r, "go");
-    let reach = next.request.reach.clone();
+    let reach = next.request.reach;
     next.request =
         exact_data::auth::open_auth_session("https://as.test/a", "app.test:/cb", "s2", false);
     next.request.reach = reach;

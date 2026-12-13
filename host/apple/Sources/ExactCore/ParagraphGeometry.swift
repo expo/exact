@@ -25,8 +25,10 @@ extension TextEngine {
     /// (`text-align-last: auto`). Indices stay the source's, so hit testing,
     /// selection and later layouts read the same ranges. The reader diary
     /// found both missing only on Apple.
-    package static func finishedLine(_ line: CTLine, source: NSAttributedString, range: CFRange, justify width: Double?) -> CTLine {
-        let line = placingRooms(inkedSoftHyphen(line, source: source, range: range), source: source, range: range)
+    package static func finishedLine(_ line: CTLine, source: NSAttributedString, range: CFRange, justify width: Double?,
+                                     offset: Double = 0, insets: LineInsets? = nil) -> CTLine {
+        let line = placingRooms(inkedSoftHyphen(line, source: source, range: range, offset: offset),
+                                source: source, range: range, insets: insets)
         return width.map { justified(line, source: source, range: range, width: $0) } ?? line
     }
 
@@ -38,24 +40,71 @@ extension TextEngine {
     /// (rule 4). §8.2 counts conditionally hanging spaces in a max-content
     /// size, so a `pre-wrap` "Say " is as wide as "Say" and its space, as
     /// Chrome measures it. `pre`'s (4) count.
-    package static func uncountedTrailingWidth(_ line: CTLine, whiteSpace: Int, source: NSAttributedString, room: CGFloat) -> CGFloat {
+    package static func uncountedTrailingWidth(_ line: CTLine, whiteSpace: Int, source: NSAttributedString, room: CGFloat,
+                                             keepsZeroWidth: ((Int) -> Bool)? = nil) -> CGFloat {
         // The start room of a run the next line starts with (`exactBreakRoom`),
         // less the room drawn left of its glyphs, which it counts (`leftRoom`).
         let range = CTLineGetStringRange(line)
-        return trailingSpaces(line, whiteSpace: whiteSpace, source: source, room: room)
+        return trailingSpaces(line, whiteSpace: whiteSpace, source: source, room: room, keepsZeroWidth: keepsZeroWidth)
             + breakRoom(endingAt: range.location + range.length, in: source) - leftRoom(line)
     }
 
-    private static func trailingSpaces(_ line: CTLine, whiteSpace: Int, source: NSAttributedString, room: CGFloat) -> CGFloat {
+    private static func trailingSpaces(_ line: CTLine, whiteSpace: Int, source: NSAttributedString, room: CGFloat,
+                                       keepsZeroWidth: ((Int) -> Bool)? = nil) -> CGFloat {
         if whiteSpace == 4 { return 0 }
-        let trailing = CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-        guard whiteSpace == 1 else { return trailing }
+        var trailing = CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+        if trailing == 0 { return 0 }
         let range = CTLineGetStringRange(line), end = range.location + range.length, text = source.string as NSString
+        // An edge-bearing U+200B has no glyph in CoreText, so CoreText's
+        // trailing-whitespace scan can cross it into a space before it. Only
+        // glyphs strictly after that U+200B hang at the line's end.
+        if end > range.location, end <= text.length {
+            var i = end
+            while i > range.location {
+                let ch = text.character(at: i - 1)
+                if forcedBreak(ch) || hangingSpace(ch) { i -= 1; continue }
+                if ch == 0x200B {
+                    let kept = keepsZeroWidth?(i - 1) ?? (
+                        (source.attribute(.exactRoomRun, at: i - 1, effectiveRange: nil) as? InlineRoomRun)
+                            .map { hasOwnEdge($0, at: i - 1, length: text.length) } ?? false
+                    )
+                    if kept {
+                        trailing = min(trailing, trailingGlyphWidth(line, from: i))
+                        break
+                    }
+                    i -= 1; continue
+                }
+                break
+            }
+        }
+        guard whiteSpace == 1 else { return trailing }
         guard end > 0, end <= text.length else { return trailing }
         if end < text.length {
             guard let last = Unicode.Scalar(text.character(at: end - 1)), CharacterSet.newlines.contains(last) else { return trailing }
         }
         return min(trailing, max(0, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - room))
+    }
+
+    private static func trailingGlyphWidth(_ line: CTLine, from cut: Int) -> CGFloat {
+        var width: CGFloat = 0
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            var indices = [CFIndex](repeating: 0, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            CTRunGetStringIndices(run, CFRange(), &indices)
+            CTRunGetAdvances(run, CFRange(), &advances)
+            for k in 0..<count where indices[k] >= cut { width += advances[k].width }
+        }
+        return width
+    }
+
+    private static func hasOwnEdge(_ run: InlineRoomRun, at i: Int, length: Int) -> Bool {
+        if run.start != 0 && run.range.location == i { return true }
+        if run.end != 0 && NSMaxRange(run.range) == i + 1 { return true }
+        guard !run.clone.isEmpty else { return false }
+        if i > 0, (i == run.range.location ? run.clone.joinStart : run.clone.start) != 0 { return true }
+        return i + 1 < length && (i + 1 == NSMaxRange(run.range) ? run.clone.joinEnd : run.clone.end) != 0
     }
 
     /// The part of a line's trailing white space that its width counts
@@ -64,7 +113,7 @@ extension TextEngine {
         max(0, CGFloat(CTLineGetTrailingWhitespaceWidth(line)) - trailingSpaces(line, whiteSpace: whiteSpace, source: source, room: room))
     }
 
-    package static func inkedSoftHyphen(_ line: CTLine, source: NSAttributedString, range: CFRange) -> CTLine {
+    package static func inkedSoftHyphen(_ line: CTLine, source: NSAttributedString, range: CFRange, offset: Double = 0) -> CTLine {
         let end = range.location + range.length
         guard range.length > 0, end <= source.length,
               (source.string as NSString).character(at: end - 1) == 0xAD else { return line }
@@ -72,7 +121,8 @@ extension TextEngine {
         // SHY becomes ink (the exclusion path's rule, TextFlow).
         let visible = NSMutableAttributedString(attributedString: source.attributedSubstring(from: NSRange(location: 0, length: end)))
         visible.replaceCharacters(in: NSRange(location: end - 1, length: 1), with: "-")
-        return CTTypesetterCreateLine(CTTypesetterCreateWithAttributedString(visible), range)
+        let typesetter = CTTypesetterCreateWithAttributedString(visible)
+        return offset != 0 ? CTTypesetterCreateLineWithOffset(typesetter, range, offset) : CTTypesetterCreateLine(typesetter, range)
     }
 
     package static func justified(_ line: CTLine, source: NSAttributedString, range: CFRange, width: Double) -> CTLine {
@@ -220,13 +270,28 @@ extension TextEngine {
     }
 }
 
+/// One styled run: what changes glyph metrics.
+extension Run {
+    /// This run at `scale` of its size, in the kernel's f32 arithmetic
+    /// (`TextStyle::scaled`, LLP 1116.001 D1.4: a fitted paragraph).
+    package func scaled(_ scale: Float) -> Run {
+        guard scale != 1 else { return self }
+        var run = self
+        run.size = CGFloat(Float(size) * scale)
+        run.lineHeight = lineHeight.map { CGFloat(Float($0) * scale) }
+        run.letterSpacing = CGFloat(Float(letterSpacing) * scale)
+        // Its boxes' room and reach come from the kernel at its scale.
+        return run
+    }
+}
+
 /// Where each line of a paragraph starts, from its start edge (which a
 /// right-to-left base puts on the right): CSS `text-indent` on the first line, and a Markdown
 /// list item's head indent on each of its lines, the first one's less the
 /// marker hung before it — the `padding-left` and outside marker the web
 /// lays the same item out with (LLP 1045 D4). Measure, layout, paint, hits
 /// and raster workers all start lines here.
-package struct LineInsets {
+package struct LineInsets: Sendable {
     package var textIndent: CGFloat = 0
     package var rtl = false
     /// Natural text's paragraphs (LLP 1060.000 D3), UTF-16 starts in order,
@@ -235,9 +300,22 @@ package struct LineInsets {
     /// The indented paragraphs (each ends after its newline), UTF-16
     /// [start, end), in order: the first line's inset and the others'.
     package var heads: [(start: Int, end: Int, first: CGFloat, rest: CGFloat)] = []
+    /// A run with an inline start room that begins with hanging spaces at `offset`;
+    /// keyed by the first UTF-16 offset after those spaces (`spaceEdgeStarts`).
+    package struct SpaceEdgeStart: Hashable, Sendable {
+        package let offset: Int
+        package let room: CGFloat
+    }
+
     /// Where a later run with an inline box's start room begins, the room a
     /// line starting there takes (`TextEngine.kernInlineEdges`).
     package var edgeStarts: [Int: CGFloat] = [:]
+    /// Space-led start rooms, keyed by the UTF-16 offset right after their
+    /// leading hanging spaces (`LineInsets.collectEdgeStarts`).
+    package var spaceEdgeStarts: [Int: SpaceEdgeStart] = [:]
+    /// Break offsets in `spaceEdgeStarts` whose start room moved from the
+    /// previous line onto the line starting there.
+    package var movedSpaceStarts: Set<Int> = []
     /// Per-run cloned break insets (`box-decoration-break: clone`, LLP 1093 §5).
     package var cloneSpans: [CloneSpanEntry] = []
 
@@ -246,12 +324,13 @@ package struct LineInsets {
     /// the paragraph's own source shapes it.
     package init(_ spec: Spec, marker: (CFRange) -> CGFloat) {
         textIndent = spec.firstLineIndent; rtl = spec.direction == 1
-        edgeStarts = Self.edgeStarts(spec.runs)
+        (edgeStarts, spaceEdgeStarts) = Self.collectEdgeStarts(spec.runs)
         cloneSpans = Self.cloneSpans(spec.runs)
         if spec.natural { bases = TextEngine.naturalBases(spec.runs.map(\.text).joined(), fallback: spec.direction) }
-        guard spec.runs.contains(where: { $0.indent != 0 }) else { return }
+        guard spec.runs.contains(where: { $0.indent != 0 || $0.continuationIndent != 0 }) else { return }
         var open: (start: Int, first: CGFloat, rest: CGFloat)?
         var at = 0
+        var pendingCR = false
         func close(_ end: Int) {
             if let p = open, p.first != 0 || p.rest != 0 { heads.append((p.start, end, p.first, p.rest)) }
             open = nil
@@ -259,29 +338,78 @@ package struct LineInsets {
         for run in spec.runs {
             var offset = at
             for unit in run.text.utf16 {
+                if pendingCR {
+                    pendingCR = false
+                    if unit == 0x0A {
+                        offset += 1
+                        close(offset)
+                        continue
+                    }
+                    close(offset)
+                }
                 if open == nil {
                     // A paragraph takes its indent from its first run.
                     let hung = run.hang && offset == at ? marker(CFRange(location: at, length: run.text.utf16.count)) : 0
-                    open = (offset, run.indent - hung, run.indent)
+                    open = (offset, run.indent - hung, run.indent + run.continuationIndent)
                 }
                 offset += 1
-                if unit == 0x0A { close(offset) }
+                if unit == 0x0D { pendingCR = true }
+                else if TextEngine.paragraphBreak(unit) { close(offset) }
             }
             at = offset
         }
         close(at)
     }
 
+    /// The paragraph head inset at UTF-16 `location`: `first` at a paragraph's
+    /// start, `rest` (indent + continuationIndent) on its continuation lines.
+    package func headInset(at location: Int) -> CGFloat {
+        var lo = 0, hi = heads.count
+        while lo < hi { let mid = (lo + hi) / 2; if heads[mid].start <= location { lo = mid + 1 } else { hi = mid } }
+        guard lo > 0, location < heads[lo - 1].end else { return 0 }
+        return location == heads[lo - 1].start ? heads[lo - 1].first : heads[lo - 1].rest
+    }
+
     /// The inset of the line that starts at UTF-16 `location`: how far
     /// right its start moves (`left`) and how much room it gives (`width`).
     package func at(_ location: Int) -> (left: CGFloat, width: CGFloat) {
-        var width: CGFloat = location == 0 ? textIndent : (edgeStarts[location] ?? 0) + cloneStart(at: location)
-        var lo = 0, hi = heads.count
-        while lo < hi { let mid = (lo + hi) / 2; if heads[mid].start <= location { lo = mid + 1 } else { hi = mid } }
-        if lo > 0, location < heads[lo - 1].end {
-            width += location == heads[lo - 1].start ? heads[lo - 1].first : heads[lo - 1].rest
-        }
+        let moved = movedSpaceStarts.contains(location) ? (spaceEdgeStarts[location]?.room ?? 0) : 0
+        var width: CGFloat = location == 0 ? textIndent : (edgeStarts[location] ?? 0) + moved + cloneStart(at: location)
+        width += headInset(at: location)
         return (rtl(at: location) ? 0 : width, width)
+    }
+
+    /// Total start room kerned before UTF-16 `offset`, including space-led runs beginning at `offset`.
+    package func startRoom(at offset: Int) -> CGFloat {
+        var total = edgeStarts[offset] ?? 0
+        for entry in spaceEdgeStarts.values where entry.offset == offset { total += entry.room }
+        return total
+    }
+
+    /// The moved space-led start room leaving a line `start..<end`, if any.
+    package func movedSpaceStart(endingAt end: Int, from start: Int) -> SpaceEdgeStart? {
+        guard movedSpaceStarts.contains(end), let entry = spaceEdgeStarts[end], entry.offset > start else { return nil }
+        return entry
+    }
+
+    /// The moved space-led start room entering a line starting at `location`, if any.
+    package func movedSpaceStart(startingAt location: Int) -> SpaceEdgeStart? {
+        movedSpaceStarts.contains(location) ? spaceEdgeStarts[location] : nil
+    }
+
+    /// Moves a space-led start room from `start..<end` onto the line starting at `end`
+    /// when `force` (a balanced break) or when keeping it on `start..<end` exceeds `room`.
+    @discardableResult
+    package mutating func moveSpaceStartIfNeeded(typesetter: CTTypesetter, start: Int, end: Int, length: Int,
+                                                 room: Double, force: Bool) -> Bool {
+        guard end < length, let entry = spaceEdgeStarts[end], entry.offset > start else { return false }
+        if !force {
+            let raw = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: end - start))
+            let withRoom = CTLineGetTypographicBounds(raw, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(raw)
+            guard withRoom > LineBreakPlan.snapRoom(room) else { return false }
+        }
+        movedSpaceStarts.insert(end)
+        return true
     }
 
     /// Whether the line that starts at UTF-16 `location` has a right-to-left
@@ -411,6 +539,66 @@ extension Paragraph {
     }
 }
 
+private enum HyphenationCache {
+    private static let lock = NSLock()
+    private static var locales: [String: (locale: CFLocale, available: Bool)] = [:]
+    private static var words: [String: [String: [UInt16]]] = [:]
+    private static let maxWordsPerLocale = 4_096
+
+    static func locale(for language: String) -> (key: String, locale: CFLocale)? {
+        let key = language.isEmpty ? "en" : language
+        lock.lock()
+        if let cached = locales[key] {
+            lock.unlock()
+            return cached.available ? (key, cached.locale) : nil
+        }
+        lock.unlock()
+        let canonical = CFLocaleCreateCanonicalLocaleIdentifierFromString(nil, key as CFString)
+        guard let loc = CFLocaleCreate(nil, canonical) else { return nil }
+        let available = CFStringIsHyphenationAvailableForLocale(loc)
+        lock.lock()
+        if locales.count >= 64 { locales.removeAll(keepingCapacity: true) }
+        locales[key] = (loc, available)
+        lock.unlock()
+        return available ? (key, loc) : nil
+    }
+
+    static func appendBreaks(for word: String, offset: Int, localeKey: String, locale: CFLocale, into out: inout [Int]) {
+        let cacheable = word.utf16.count <= 128
+        if cacheable {
+            lock.lock()
+            if let hit = words[localeKey]?[word] {
+                lock.unlock()
+                for r in hit { out.append(offset + Int(r)) }
+                return
+            }
+            lock.unlock()
+        }
+        let ns = word as NSString
+        let len = ns.length
+        let range = CFRange(location: 0, length: len)
+        var points: [Int] = []
+        var limit = len - 2
+        while limit > 2 {
+            let point = CFStringGetHyphenationLocationBeforeIndex(ns, limit, range, 0, locale, nil)
+            guard point != kCFNotFound, point >= 2, point <= len - 2 else { break }
+            points.append(point)
+            limit = point
+        }
+        points.reverse()
+        for r in points { out.append(offset + r) }
+        if cacheable {
+            let stored = points.map(UInt16.init)
+            lock.lock()
+            if (words[localeKey]?.count ?? 0) >= maxWordsPerLocale {
+                words[localeKey]?.removeAll(keepingCapacity: true)
+            }
+            words[localeKey, default: [:]][word] = stored
+            lock.unlock()
+        }
+    }
+}
+
 extension Spec {
     package var emergencyHyphens: Bool { hyphens == 0 && automaticHyphens }
     package var automaticHyphens: Bool { Self.insertsHyphens(hyphens, wrap: overflowWrap) }
@@ -423,6 +611,15 @@ extension Spec {
         #endif
     }
 
+    @inline(__always)
+    private static func isHyphenationLetter(_ unit: unichar) -> Bool {
+        if unit < 128 {
+            return (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A)
+        }
+        guard let scalar = UnicodeScalar(unit) else { return false }
+        return CharacterSet.letters.contains(scalar)
+    }
+
     /// CSS `hyphens: auto`: a soft hyphen at each of the language's own
     /// hyphenation points (CoreFoundation's dictionaries, as Safari's), which
     /// then break and show as authored ones do. Chrome's limits: a word of 5
@@ -432,37 +629,52 @@ extension Spec {
     /// `manual`. The source map takes the inserted characters back out.
     package mutating func hyphenateAuto(allowEmergency: Bool = true) {
         guard automaticHyphens, allowEmergency || !emergencyHyphens, source.inserted.isEmpty else { return }
-        let locale = CFLocaleCreate(nil, CFLocaleCreateCanonicalLocaleIdentifierFromString(nil, (language.isEmpty ? "en" : language) as CFString))
-        guard CFStringIsHyphenationAvailableForLocale(locale) else { return }
+        guard let (localeKey, locale) = HyphenationCache.locale(for: language) else { return }
         var shaped = 0
         var inserted: [Int] = []
+        var utf16Buf: [unichar] = []
+        var outBuf: [unichar] = []
+        var points: [Int] = []
         for i in runs.indices {
-            let text = runs[i].text as NSString
-            var points: [Int] = []
+            let runText = runs[i].text
+            let len = runText.utf16.count
+            guard len >= 5 else { shaped += len; continue }
+            utf16Buf.removeAll(keepingCapacity: true)
+            utf16Buf.append(contentsOf: runText.utf16)
+            points.removeAll(keepingCapacity: true)
             var at = 0
-            while at < text.length {
-                guard let scalar = UnicodeScalar(text.character(at: at)), CharacterSet.letters.contains(scalar) else { at += 1; continue }
-                var end = at
-                while end < text.length, let s = UnicodeScalar(text.character(at: end)), CharacterSet.letters.contains(s) || s.value == 0xAD { end += 1 }
-                let word = CFRange(location: at, length: end - at)
-                if word.length >= 5, text.range(of: "\u{AD}", range: NSRange(location: at, length: end - at)).location == NSNotFound {
-                    var limit = end - 2
-                    while limit > at + 2 {
-                        let point = CFStringGetHyphenationLocationBeforeIndex(text, limit, word, 0, locale, nil)
-                        guard point != kCFNotFound, point >= at + 2, point <= end - 2 else { break }
-                        points.append(point)
-                        limit = point
+            while at < len {
+                guard Self.isHyphenationLetter(utf16Buf[at]) else { at += 1; continue }
+                var end = at + 1
+                var sawSoftHyphen = false
+                while end < len {
+                    let u = utf16Buf[end]
+                    if u == 0xAD { sawSoftHyphen = true; end += 1 }
+                    else if Self.isHyphenationLetter(u) { end += 1 }
+                    else { break }
+                }
+                let wordLen = end - at
+                if wordLen >= 5 && !sawSoftHyphen {
+                    let word = utf16Buf.withUnsafeBufferPointer { buf in
+                        String(utf16CodeUnits: buf.baseAddress! + at, count: wordLen)
                     }
+                    HyphenationCache.appendBreaks(for: word, offset: at, localeKey: localeKey, locale: locale, into: &points)
                 }
                 at = end
             }
-            guard !points.isEmpty else { shaped += text.length; continue }
-            points.sort()
-            let value = NSMutableString(string: text)
-            for p in points.reversed() { value.insert("\u{AD}", at: p) } // last first, so earlier points hold
-            for (k, p) in points.enumerated() { inserted.append(shaped + p + k) }
-            runs[i].text = value as String
-            shaped += value.length
+            guard !points.isEmpty else { shaped += len; continue }
+            outBuf.removeAll(keepingCapacity: true)
+            outBuf.reserveCapacity(len + points.count)
+            var prev = 0
+            for (k, p) in points.enumerated() {
+                if p > prev { outBuf.append(contentsOf: utf16Buf[prev..<p]) }
+                outBuf.append(0xAD)
+                inserted.append(shaped + p + k)
+                prev = p
+            }
+            if prev < len { outBuf.append(contentsOf: utf16Buf[prev..<len]) }
+            runs[i].text = outBuf.withUnsafeBufferPointer { String(utf16CodeUnits: $0.baseAddress!, count: $0.count) }
+            shaped += outBuf.count
         }
         source.inserted = inserted
         emergencyBreaks = emergencyHyphens ? inserted : []
@@ -481,39 +693,98 @@ package struct MeasuredGlyphs {
     package struct Line {
         package let runs: [Run]
         package let origin: CGFloat
-        package let ink: CGRect
+        private let cachedInk: CGRect?
+        package var ink: CGRect { cachedInk ?? Self.computeInk(runs: runs) }
         package let box: CGRect
+        package let hasColorGlyphs: Bool
+        package init(runs: [Run], origin: CGFloat, ink: CGRect?, box: CGRect, hasColorGlyphs: Bool) {
+            self.runs = runs; self.origin = origin; self.cachedInk = ink; self.box = box; self.hasColorGlyphs = hasColorGlyphs
+        }
+        /// Returns a copy with `ink` already computed so callers that read it
+        /// twice (frame sizing + `TextDrawing` line filtering) compute it once.
+        package func withResolvedInk() -> Line {
+            if cachedInk != nil { return self }
+            return Line(runs: runs, origin: origin, ink: Self.computeInk(runs: runs), box: box, hasColorGlyphs: hasColorGlyphs)
+        }
+        private static func computeInk(runs: [Run]) -> CGRect {
+            var union = CGRect.null
+            var rects: [CGRect] = []
+            for run in runs where !run.glyphs.isEmpty {
+                let count = run.glyphs.count
+                if rects.count < count { rects = [CGRect](repeating: .zero, count: count) }
+                _ = CTFontGetBoundingRectsForGlyphs(run.font, .default, run.glyphs, &rects, count)
+                for i in 0..<count {
+                    let r = rects[i]
+                    guard !r.isNull, !r.isEmpty else { continue }
+                    let p = run.positions[i]
+                    union = union.union(CGRect(x: r.minX + p.x, y: r.minY + p.y, width: r.width, height: r.height))
+                }
+            }
+            return union
+        }
     }
     package let lines: [Line]
+    package let hasColorGlyphs: Bool
+    /// Whether every line's origin is width-independent (left-aligned with all
+    /// paragraph bases LTR, including under natural text direction).
+    package let fixedOrigin: Bool
     package var bytes: Int { lines.reduce(32) { $0 + $1.bytes } }
     package init?(_ paragraph: Paragraph, spec: Spec, width: CGFloat) {
         guard spec.reusesMeasuredGlyphs, spec.runs.reduce(0, { $0 + $1.text.utf16.count }) <= 1024 else { return nil }
         var lines: [Line] = []
+        lines.reserveCapacity(paragraph.lines.count)
+        var anyColor = false
         for (index, line) in paragraph.lines.enumerated() {
-            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width)) else { return nil }
+            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width), allowColorGlyphs: true, deferInk: true) else { return nil }
+            if glyphs.hasColorGlyphs { anyColor = true }
             lines.append(glyphs)
         }
         self.lines = lines
+        self.hasColorGlyphs = anyColor
+        self.fixedOrigin = !spec.balance && spec.align == 0 && !paragraph.insets.rtl && paragraph.insets.bases.allSatisfy { !$0.rtl }
     }
 }
 
 extension MeasuredGlyphs.Line {
     /// A laid-out line's glyph values, its pen at `origin`, without the
     /// runs `paints` leaves out. Nil where CoreText's line drawing differs
-    /// from its glyphs drawn alone: a colour glyph, a run's own text
+    /// from its glyphs drawn alone: a disallowed colour glyph, a run's own text
     /// matrix, or cursive attachment with vertical offsets.
-    package init?(_ line: CTLine, origin: CGFloat, paints: (CTRun) -> Bool = { _ in true }) {
+    package init?(_ line: CTLine, origin: CGFloat, allowColorGlyphs: Bool = false, deferInk: Bool = false, paints: (CTRun) -> Bool = { _ in true }) {
+        let cfRuns = CTLineGetGlyphRuns(line)
+        let runCount = CFArrayGetCount(cfRuns)
         var runs: [MeasuredGlyphs.Run] = []
-        for run in CTLineGetGlyphRuns(line) as! [CTRun] where paints(run) {
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            let font = attributes[kCTFontAttributeName] as! CTFont
-            guard !CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs), CTRunGetTextMatrix(run).isIdentity else { return nil }
+        runs.reserveCapacity(runCount)
+        var hasColor = false
+        let fontKey = Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
+        for i in 0..<runCount {
+            let run = unsafeBitCast(CFArrayGetValueAtIndex(cfRuns, i), to: CTRun.self)
+            guard paints(run) else { continue }
+            guard let rawFont = CFDictionaryGetValue(CTRunGetAttributes(run), fontKey) else { return nil }
+            let font = unsafeBitCast(rawFont, to: CTFont.self)
+            let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+            guard (allowColorGlyphs || !isColor), CTRunGetTextMatrix(run).isIdentity else { return nil }
+            if isColor { hasColor = true }
             let count = CTRunGetGlyphCount(run)
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            if count > 0 {
-                CTRunGetGlyphs(run, CFRange(), &glyphs)
-                CTRunGetPositions(run, CFRange(), &positions)
+            let glyphs: [CGGlyph]
+            let positions: [CGPoint]
+            if count == 0 {
+                glyphs = []; positions = []
+            } else {
+                if let ptr = CTRunGetGlyphsPtr(run) {
+                    glyphs = Array(UnsafeBufferPointer(start: ptr, count: count))
+                } else {
+                    var buf = [CGGlyph](repeating: 0, count: count)
+                    CTRunGetGlyphs(run, CFRange(), &buf)
+                    glyphs = buf
+                }
+                if let ptr = CTRunGetPositionsPtr(run) {
+                    positions = Array(UnsafeBufferPointer(start: ptr, count: count))
+                } else {
+                    var buf = [CGPoint](repeating: .zero, count: count)
+                    CTRunGetPositions(run, CFRange(), &buf)
+                    positions = buf
+                }
             }
             // CTFontDrawGlyphs differs from CTLineDraw for cursive attachment
             // with vertical offsets. Keep that ink on CoreText's line path.
@@ -522,8 +793,11 @@ extension MeasuredGlyphs.Line {
         }
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        self.init(runs: runs, origin: origin, ink: CTLineGetBoundsWithOptions(line, .useGlyphPathBounds),
-                  box: CGRect(x: 0, y: -ascent, width: advance, height: ascent + descent))
+        // Non-color glyph ink can be computed lazily on the raster worker from font glyph bounds.
+        let ink: CGRect? = (!deferInk || hasColor) ? CTLineGetBoundsWithOptions(line, .useGlyphPathBounds) : nil
+        self.init(runs: runs, origin: origin, ink: ink,
+                  box: CGRect(x: 0, y: -ascent, width: advance, height: ascent + descent),
+                  hasColorGlyphs: hasColor)
     }
 
     package var bytes: Int {
@@ -537,7 +811,20 @@ extension Spec {
     package var reusesMeasuredGlyphs: Bool {
         lineClamp == 0 && !ellipsis && align != 3 && shadow == nil && runs.allSatisfy {
             $0.opacity.isEmpty && !$0.hidden && !$0.fixedInk && ($0.color == nil || $0.color == color) && $0.decoration.isEmpty
-                && $0.decorationSpec.underline == nil && $0.decorationSpec.strike == nil && $0.background == nil && $0.shadow == nil && $0.stroke == nil && $0.href.isEmpty
+                && $0.decorationSpec.underline == nil && $0.decorationSpec.strike == nil && $0.background == nil
+                && $0.border == nil && $0.outerBackgrounds.isEmpty && $0.box == nil && $0.atomIcon == nil
+                && $0.shadow == nil && $0.stroke == nil && $0.href.isEmpty && $0.baselineOffset == 0 && !$0.ignoresStrut
         }
+    }
+
+    /// Whether the run covering UTF-16 `location` clears the document strut's
+    /// authored `line-height` (a Markdown editor heading paragraph).
+    package func ignoresStrut(at location: Int, runEnds: [Int]) -> Bool {
+        var first = 0, last = runEnds.count
+        while first < last {
+            let middle = first + (last - first) / 2
+            if runEnds[middle] <= location { first = middle + 1 } else { last = middle }
+        }
+        return first < runs.count && runs[first].ignoresStrut
     }
 }

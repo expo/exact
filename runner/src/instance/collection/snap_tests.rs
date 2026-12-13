@@ -547,3 +547,59 @@ fn snap_caps_from_the_data_boundary_when_the_projection_is_in_fixed_content() {
         assert_eq!(u.work.nodes_visited, 32);
     }
 }
+
+#[test]
+fn unmounted_snap_resolves_a_device_hairline() {
+    for margin in ["0.5px", "-exact-hairline", "calc(0.5px + 0%)"] {
+        let source = format!(
+            r#"component App
+  view
+    list virtualized=true height=100 estimated-item-height=20.5
+      for n in range(400) key=n
+        view height=20 margin-bottom="{margin}" scroll-snap-align="end" scroll-snap-stop="always"
+"#
+        );
+        let mut h = Harness::from_parts(contract::compile(&source).unwrap(), vec![]);
+        h.kernel.set_display_scale(2.).unwrap();
+        let mut ids = Ids::default();
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut ids);
+        let list = h.snapshot();
+        assert!(list.rows.iter().all(|row| row.index < 199));
+        let id = list.view;
+        let target = h
+            .tree
+            .collection_snap(
+                &mut u,
+                &h.kernel,
+                id,
+                [4000., 100., 0., 8100., f64::INFINITY],
+            )
+            .unwrap();
+        assert_eq!(target, Some(3999.5), "{margin}");
+        let stop = h
+            .tree
+            .collection_snap_stop(&mut u, &h.kernel, id, [3990., 4040., 100., 0., 8100.])
+            .unwrap();
+        assert_eq!(stop, Some(3999.5), "{margin}");
+    }
+}
+
+/// An unmounted row root's logical margin stands where its own direction
+/// places it: right to left, its start margin is after it along a row list.
+#[test]
+fn snap_reads_a_logical_margin_where_the_rows_direction_places_it() {
+    let snap = |margin: &str| {
+        let source = format!("component App\n  view\n    list virtualized=true display=\"flex\" width=300 height=100 estimated-item-width=150\n      for n in range(400) key=n\n        view width=130 height=100 direction=\"rtl\" {margin} scroll-snap-align=(n == 200 ? \"center\" : \"none\")\n");
+        let mut h = Harness::from_parts(contract::compile(&source).unwrap(), vec![]);
+        h.kernel
+            .compute_layout(
+                h.snapshot().view,
+                exact_kernel::Offer::definite(300.0, 300.0),
+            )
+            .unwrap();
+        query(&h, 30020.0)
+    };
+    assert_eq!(snap("margin-inline-start=20"), Some(29915.0));
+    assert_eq!(snap("margin-right=20"), Some(29915.0));
+    assert_eq!(snap("margin-inline-end=20"), snap("margin-left=20"));
+}

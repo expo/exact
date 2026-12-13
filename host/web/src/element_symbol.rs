@@ -116,36 +116,28 @@ pub(in crate::host) fn document_symbol(
         let mirror = symbol.rtl && props.contains_key("data-symbol-mirror");
         let paint = if filled {
             let rule = if nonzero { "nonzero" } else { "evenodd" };
-            format!(r#"fill="black" fill-rule="{rule}""#)
+            format!("fill='black' fill-rule='{rule}'")
         } else {
             let stroke =
                 exact_num::js(1.1 + (f64::from(symbol.weight.clamp(100, 900)) - 100.) / 400.);
             format!(
-                r#"fill="none" stroke="black" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round""#
+                "fill='none' stroke='black' stroke-width='{stroke}' stroke-linecap='round' stroke-linejoin='round'"
             )
         };
-        // Match symbolMask in symbol-geometry.js, including Number::toString and encodeURIComponent.
-        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" "#);
+        // Match symbolMask in symbol-geometry.js, including Number::toString and its escape.
+        let mut svg = String::from("<svg xmlns='http://www.w3.org/2000/svg' ");
         if width == height {
             let size = exact_num::js(width);
-            write!(svg, r#"width="{size}" height="{size}" "#).unwrap();
+            write!(svg, "width='{size}' height='{size}' ").unwrap();
         }
         let [min_x, min_y, box_width, box_height] = [x, y, w, h].map(exact_num::js);
-        write!(
-            svg,
-            r#"viewBox="{min_x} {min_y} {box_width} {box_height}">"#
-        )
-        .unwrap();
+        write!(svg, "viewBox='{min_x} {min_y} {box_width} {box_height}'>").unwrap();
         if mirror {
             let translate = exact_num::js(2. * x + w);
-            write!(
-                svg,
-                r#"<g transform="translate({translate} 0) scale(-1 1)">"#
-            )
-            .unwrap();
+            write!(svg, "<g transform='translate({translate} 0) scale(-1 1)'>").unwrap();
         }
         for d in path.split(';') {
-            write!(svg, r#"<path d="{d}" {paint}/>"#).unwrap();
+            write!(svg, "<path d='{d}' {paint}/>").unwrap();
         }
         if mirror {
             svg.push_str("</g>");
@@ -153,7 +145,7 @@ pub(in crate::host) fn document_symbol(
         svg.push_str("</svg>");
         style.push_str("--exact-symbol-mask:url(\"data:image/svg+xml,");
         for byte in svg.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            if matches!(byte, b' '..=b'~') && !b"%#<>\"\\".contains(&byte) {
                 style.push(char::from(byte));
             } else {
                 write!(style, "%{byte:02X}").unwrap();
@@ -187,25 +179,9 @@ pub(in crate::host) fn document_symbol(
     format!("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}'{ratio}/%3E")
 }
 
-/// `symbolBox` (symbol-geometry.js): the trimmed text's words between runs of
-/// spaces and commas. A comma at either end leaves an empty word there, which
-/// counts, and reads as 0.
+/// `symbolBox` (symbol-geometry.js): shares the kernel's SVG 2 `viewBox` grammar.
 fn symbol_box(text: &str) -> [f64; 4] {
-    let text = text.trim();
-    let edge = |at: bool| at.then_some(0.);
-    let words: Vec<f64> = edge(text.starts_with(','))
-        .into_iter()
-        .chain(
-            text.split(|c: char| c == ',' || c.is_whitespace())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.parse().unwrap_or(f64::NAN)),
-        )
-        .chain(edge(text.ends_with(',')))
-        .collect();
-    match words[..] {
-        [x, y, w, h] if words.iter().all(|n| n.is_finite()) && w > 0. && h > 0. => [x, y, w, h],
-        _ => [0., 0., 24., 24.],
-    }
+    exact_kernel::object::view_box_f64(text)
 }
 
 /// The neutral look's `symbol-scale`.
@@ -318,5 +294,62 @@ fn fill_marks(
     {
         out.insert("data-symbol-evenodd".into(), String::new());
         out.insert("data-symbol-viewbox".into(), s.view_box.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_box_matches_svg2_grammar_shared_with_kernel_and_js() {
+        for (input, expected) in [
+            ("0 0 13 24", [0.0, 0.0, 13.0, 24.0]),
+            ("  0, 0, 13, 24  ", [0.0, 0.0, 13.0, 24.0]),
+            ("0,0,13,24", [0.0, 0.0, 13.0, 24.0]),
+            ("0 , 0 , 13 , 24", [0.0, 0.0, 13.0, 24.0]),
+            ("-2.1 1.8 13.3 24", [-2.1, 1.8, 13.3, 24.0]),
+            ("0 0 +13 24", [0.0, 0.0, 13.0, 24.0]),
+            ("0 0 .5 24", [0.0, 0.0, 0.5, 24.0]),
+            ("0 0 1e2 24", [0.0, 0.0, 100.0, 24.0]),
+            ("0 0 1e+2 2.5e-1", [0.0, 0.0, 100.0, 0.25]),
+            ("0 0\t13\n24", [0.0, 0.0, 13.0, 24.0]),
+            ("0\r0\x0c13 24", [0.0, 0.0, 13.0, 24.0]),
+            ("-0 0 13 24", [0.0, 0.0, 13.0, 24.0]),
+        ] {
+            assert_eq!(symbol_box(input), expected, "{input:?}");
+        }
+        for invalid in [
+            "",
+            "   ",
+            "0 0 13 24,",
+            ",0 0 13 24",
+            ",0 13 24",
+            "0,,0 13 24",
+            "0, ,0 13 24",
+            "0 0 0x10 24",
+            "0 0 0b10 24",
+            "0 0 0o10 24",
+            "0 0 13. 24",
+            "0 0 . 24",
+            "0 0 1e 24",
+            "0 0 1e+ 24",
+            "0-1 13 24",
+            "0 0\u{00a0}13 24",
+            "0 0\x0b13 24",
+            "0 0 0 24",
+            "0 0 13 0",
+            "0 0 -13 24",
+            "0 0 13 -24",
+            "0 0 NaN 24",
+            "0 0 Infinity 24",
+            "0 0 inf 24",
+            "0 0 1e40 24",
+            "0 0 1e-50 24",
+            "0 0 13",
+            "0 0 13 24 5",
+        ] {
+            assert_eq!(symbol_box(invalid), [0.0, 0.0, 24.0, 24.0], "{invalid:?}");
+        }
     }
 }

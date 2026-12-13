@@ -265,7 +265,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Rust,
             composer: Some(composer()),
@@ -284,7 +284,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Other,
             composer: Some(Composer {
@@ -312,7 +312,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Other,
             composer: Some(composer()),
@@ -649,6 +649,29 @@ fn native_resource_trees_are_not_captured_as_typescript_or_assets() {
     assert!(captured.contains_key(std::path::Path::new("app.json")));
 }
 
+#[test]
+fn sources_capture_reads_manifest_with_literal_raw_value_composite_key_id() {
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+    std::fs::write(
+        app.0.join("app.json"),
+        serde_json::json!({
+            "name": "RawKey",
+            "app": { "id": "test.rawkey", "name": "RawKey" },
+            "deploy": {
+                "store": { "linux": "A" },
+                "signing": { "keys": { "$serde_json::private::RawValue": composite } }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const x = 1;\n").unwrap();
+    let captured = sources(&app.0).unwrap();
+    assert!(captured.contains_key(std::path::Path::new("app.json")));
+    assert!(captured.contains_key(std::path::Path::new("app.ts")));
+}
+
 /// A tree only iOS declares (`host.ios.resources`) is not captured either:
 /// a file in it over the capture's per-file cap does not fail the bake.
 #[test]
@@ -758,6 +781,67 @@ fn a_linked_bake_gives_the_archive_what_rust_compiles() {
         super::LINKED
     );
     assert!(!out.0.join("app.plan").exists());
+}
+
+#[test]
+fn apple_cargo_bake_reports_each_warning_site_to_drives() {
+    if !exact_js::ENGINE_LINKED {
+        return;
+    }
+    const APP: &str = "EXACT_TEST_CARGO_WARNING_APP";
+    if let Some(app) = std::env::var_os(APP) {
+        super::build(std::path::Path::new(&app), "macos").unwrap();
+        return;
+    }
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let out = Scratch::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"test.warnings","name":"Warnings"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const appId = 'test.warnings';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n").unwrap();
+    std::fs::write(app.0.join("app.contract"), "component App\n  view\n    main\n      image \"symbol:sf/flag.one\"\n      image \"symbol:sf/flag.two\"\n").unwrap();
+
+    let mut run = std::process::Command::new(std::env::current_exe().unwrap());
+    run.args([
+        "--exact",
+        "sources_tests::apple_cargo_bake_reports_each_warning_site_to_drives",
+        "--nocapture",
+    ])
+    .env(APP, &app.0)
+    .env("OUT_DIR", &out.0)
+    .env("TARGET", "aarch64-apple-darwin")
+    .env_remove("EXACT_UPDATE_TRUST")
+    .env_remove("EXACT_BAKED")
+    .env_remove("EXACT_RUST_BAKE")
+    .env_remove("EXACT_WARNINGS_WHOLE");
+    for whole in [false, true] {
+        if whole {
+            run.env("EXACT_WARNINGS_WHOLE", "1");
+        }
+        let result = run.output().unwrap();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            result.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let symbols: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:warning="))
+            .filter(|line| line.contains("[lower-symbol-platform]"))
+            .collect();
+        if whole {
+            assert_eq!(symbols.len(), 2, "{symbols:?}");
+            assert!(symbols[0].contains("app.contract:4:"), "{}", symbols[0]);
+            assert!(symbols[1].contains("app.contract:5:"), "{}", symbols[1]);
+            assert!(stdout.contains("cargo:rerun-if-env-changed=EXACT_WARNINGS_WHOLE"));
+        } else {
+            assert_eq!(symbols.len(), 1, "{symbols:?}");
+            assert!(symbols[0].contains("2 SF Symbol uses"), "{}", symbols[0]);
+        }
+    }
 }
 
 /// A linked bake's `module.rs` names neither the bytecode's bytes nor their
@@ -1028,15 +1112,27 @@ fn a_package_declaring_native_writes_the_factory_and_a_second_refuses() {
         refused.starts_with("bake-native-missing: the app depends on absent, which is not installed: run bun install"),
         "{refused}"
     );
-    // A dependency with no exact.json declares nothing, and its directory is
-    // watched, where the file would appear.
+    // A dependency with no exact.json declares nothing. The file is watched
+    // for its appearance, not the package's directory, which Cargo scans
+    // recursively, so a write anywhere in the package (its own build output)
+    // would rerun the bake.
     let bare = package("bare", "{}");
     std::fs::remove_file(bare.join("exact.json")).unwrap();
     manifest(r#""@fixture/vault": "1.0.0", "bare": "1.0.0""#);
     let selection = contract::native::native_slot(&app.0).unwrap();
     assert_eq!(selection.slot.unwrap().package, "@fixture/vault");
     let bare = std::fs::canonicalize(&bare).unwrap();
-    assert!(selection.watched.contains(&bare), "{:?}", selection.watched);
+    assert!(
+        !selection.watched.contains(&bare),
+        "{:?}",
+        selection.watched
+    );
+    assert!(
+        selection.watched.contains(&bare.join("package.json")),
+        "{:?}",
+        selection.watched
+    );
+    assert_eq!(selection.optional, vec![bare.join("exact.json")]);
     // One whose package.json exports an exact.json that is not there is refused.
     let exporting = package("exporting", "{}");
     std::fs::write(
@@ -1266,4 +1362,82 @@ fn embedded_rust_zero_sources_admits_signed_typescript_ota_automatically() {
     )
     .unwrap_err();
     assert!(err.contains("deploy.store.<platform> = 0"), "{err}");
+}
+
+#[test]
+fn tvos_bake_warns_on_tvos_arm_while_ios_bake_stays_quiet() {
+    if !exact_js::ENGINE_LINKED {
+        return;
+    }
+    const APP: &str = "EXACT_TEST_TVOS_WARNING_APP";
+    if let Some(app) = std::env::var_os(APP) {
+        super::bake_outside(std::path::Path::new(&app), "ios").unwrap();
+        return;
+    }
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let out = Scratch::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"test.tvos.warn","name":"TvosWarn"},"host":{"web":{},"ios":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const appId = 'test.tvos.warn';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n").unwrap();
+    std::fs::write(
+        app.0.join("app.contract"),
+        concat!(
+            "shape Page\n  platform: string\n",
+            "component App\n",
+            "  resource page = exactPage() as shape Page\n",
+            "  derive ios = page.platform == \"ios\"\n",
+            "  view\n",
+            "    main\n",
+            "      scroll id=\"page\" flex=1\n",
+            "        if page.platform == \"tvos\"\n",
+            "          view margin-top=\"var(--exact-safe-area-inset-top)\" height=10\n",
+            "        view margin-top=(ios ? \"0px\" : \"calc(-56px - var(--exact-safe-area-inset-top))\") height=10\n",
+            "        text \"Content\"\n",
+        ),
+    )
+    .unwrap();
+    for (target, expected_lines) in [
+        (
+            "aarch64-apple-tvos-sim",
+            &["app.contract:10:", "app.contract:11:"][..],
+        ),
+        ("aarch64-apple-ios-sim", &[][..]),
+    ] {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sources_tests::tvos_bake_warns_on_tvos_arm_while_ios_bake_stays_quiet",
+                "--nocapture",
+            ])
+            .env(APP, &app.0)
+            .env("OUT_DIR", &out.0)
+            .env("TARGET", target)
+            .env_remove("CARGO_CFG_TARGET_OS")
+            .env_remove("EXACT_UPDATE_TRUST")
+            .env_remove("EXACT_BAKED")
+            .env_remove("EXACT_RUST_BAKE")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            result.status.success(),
+            "{target}: {stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let warned: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:warning="))
+            .filter(|line| line.contains("[lower-value-moves-reader]"))
+            .collect();
+        assert_eq!(warned.len(), expected_lines.len(), "{target}: {warned:?}");
+        for (line, prefix) in warned.iter().zip(expected_lines) {
+            assert!(
+                line.contains(prefix),
+                "{target}: expected {prefix} in {line}"
+            );
+        }
+    }
 }

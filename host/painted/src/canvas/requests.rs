@@ -223,12 +223,22 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// Android's visibility and execution eligibility, composed by `Exact.executionEligible`
     /// from Activity and promoted service ownership. Release gated streams before returning.
     pub fn page_hidden(&mut self, hidden: bool, eligible: bool) {
-        if !hidden && self.p.host().runner().page().hidden {
+        let was = self.p.host().runner().page().hidden;
+        if !hidden && was {
             ibex2::transport::retire_idle_http_pools();
         }
-        self.force |= self
-            .p
-            .page_execution(hidden, eligible, super::agent::seekable());
+        if hidden && !was {
+            // Launch modules' services send what they hold (`modules/observe`), as on Apple.
+            crate::journal::record("background", Default::default());
+        }
+        let seekable = super::agent::seekable();
+        self.force |= if !hidden && was {
+            let now = self.now();
+            self.p
+                .person_changed(now, |p| p.page_execution(hidden, eligible, seekable))
+        } else {
+            self.p.page_execution(hidden, eligible, seekable)
+        };
     }
 
     /// Whether the data module is active (`Native.dataActive`): 1, 0 while
@@ -356,11 +366,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// agent, which answer only an interface that is its own substitute
     /// (LLP 1124 D7, LLP 1133.006 D8).
     pub fn bind_extensions(&mut self, names: &str) {
-        let under_agent = crate::canvas::jni::jni_extensions::under_agent;
-        let (under, real): (Vec<String>, Vec<String>) = (names.lines())
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .partition(|n| under_agent(n));
+        let (real, under) = crate::presenter::requests::packages::partition_extensions(
+            names.lines().filter(|n| !n.is_empty()),
+            crate::canvas::jni::jni_extensions::agent(),
+        );
         // An interface's `owned` and `images.owned` are by target (LLP
         // 1133.019 D11 item 4).
         self.p.say_target("android");
@@ -368,10 +377,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.p.bind_pictures();
     }
 
-    /// A package's picture for request `id` (`Native.picture`): its pixels,
-    /// or the implementation's error.
-    pub fn picture_answer(&mut self, id: u32, answer: Result<tiny_skia::Pixmap, String>) {
-        self.force |= self.p.picture_answered(id, answer);
+    /// A package's picture for request `id` (`Native.picture`): its pixels and
+    /// optional natural dimensions, or the implementation's error.
+    pub fn picture_answer(
+        &mut self,
+        id: u32,
+        answer: Result<crate::image::PackagePicture, String>,
+    ) {
+        self.force |= self.p.picture_answered_sized(id, answer);
     }
 
     /// An extension announced picture `source` changed or revoked it

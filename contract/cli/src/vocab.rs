@@ -21,12 +21,12 @@ mod recipes;
 mod records;
 mod scroll;
 mod window;
-
 use concepts::Concept;
 use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
+use exact_kernel::style::safe_area_properties::HOST_PREFIX;
 use exact_kernel::{PropId, StyleId};
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -45,8 +45,12 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--json" => json = true,
             "--all" => all = true,
-            // A vendor-prefixed name (`-exact-fit`, `-webkit-line-clamp`) is a name, not a flag.
-            _ if !arg.starts_with('-') || (arg.len() > 2 && !arg.starts_with("--")) => {
+            // Vendor-prefixed names, host custom properties, and `--`-prefixed concepts also begin with hyphens.
+            _ if !arg.starts_with('-')
+                || (arg.len() > 2 && !arg.starts_with("--"))
+                || arg.starts_with(HOST_PREFIX)
+                || concepts::concept(arg).is_some() =>
+            {
                 names.push(arg.as_str())
             }
             _ => {
@@ -191,16 +195,6 @@ struct Event {
     handlers: Vec<(&'static str, String)>,
 }
 
-/// The records a handler hands by the control it is on, which
-/// `event_record` (one record a handler) does not say: the type checker's
-/// `payload` and `edits_text` rules.
-const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
-    ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
-    ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
-    ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
-    ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
-];
-
 fn event(name: &str) -> Option<Event> {
     let mut handlers: Vec<(&'static str, String)> = vocab::attrs()
         .into_iter()
@@ -217,7 +211,7 @@ fn event(name: &str) -> Option<Event> {
         })
         .collect();
     handlers.extend(
-        CONTROL_RECORDS
+        notes::CONTROL_RECORDS
             .iter()
             .filter(|(record, _, _)| *record == name)
             .map(|(_, h, calls)| (*h, calls.to_string())),
@@ -506,7 +500,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on a sheet route (`navigationPresentation=\"modal\"`), the word of its `navigationDetent` the sheet opens at: `navigationDetent=\"medium large\" navigationInitialDetent=\"large\"` opens tall with a half-height stop below, React Navigation's `sheetInitialDetentIndex`. Unsaid or empty (as `navigationDetent=\"\"` is), the sheet opens at its first, the shortest, as UIKit does. It is read when the sheet's detents are set (when it opens, and when `navigationDetent` changes), so a change to it alone leaves the sheet where it is. Off a route, or as a literal that is not one of the route's words, it is refused; a bound one that names none of the detents iOS kept is journaled (`logs`), and the sheet opens at its first. UIKit's `selectedDetentIdentifier`; hosts whose sheets have one height ignore it");
         }
         if name == "navigationHistory" {
-            println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld the toolbar's Back is disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
+            println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld and no Forward ahead, the stack installs no toolbar and adds no Back chevron, while \"forward\" with a visit ahead shows the back/forward group with Back disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
         }
         if name == "-exact-return-presses" {
             println!("  on a container (LLP 1115.000 D7.3). On the Mac, Return presses no focused button: it is a dialog's default button's, as in AppKit, and Space presses the focused one. \"descendants\" asks for Chromium's keys under this node: Return presses the focused button or pressable as Space does, before a dialog's default button, as a focused `<button>` takes Enter on the web. For an app that copies a web app's keys (a port of an Electron app); \"none\", the default, keeps AppKit's rule. The web already presses a focused button on Enter, and other hosts ignore it");
@@ -535,7 +529,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "arrangement" {
             println!("  on a `row`, `column` or box with two children, the primary and the secondary (LLP 1188 D3). On iOS 27.1 and later they are the panes of UIKit's arrangement: \"split\" puts them side by side in a wide box, stacked in a tall one, and either side of the hinge while an iPhone Duo is open; on its outer display, while it is closed, a split shows only the primary, so where both must show there, split only while the phone is open: `arrangement=(viewport.horizontalViewportSegments == 2 ? \"split\" : \"none\")`, with `viewport` read as docs/recipes/foldables.md reads it. \"overlay\" puts the primary over the secondary, and where the hinge divides them, the primary at the trailing side or the bottom. \"horizontal\" or \"vertical\" after either is the one axis it may use; \"none\", the default, is CSS. Each pane is laid out on its own in the room UIKit gives it, so a pane that fills it says `height=\"100%\"`. Elsewhere the box is CSS's. Not in a `scroll`, a `list` or another arrangement, and it holds no stack; a list beside its detail is `navigationSplit`");
         } else if name == "navigationSplit" {
-            println!("  on a stack's root route (LLP 1127 D1). `navigationSplit=\"split\"` there asks for the split: a wide window (840 px and up on the web) shows the root route beside the route pushed from it, as a split view does. The web and an iPhone split only where the route asks; the Mac, the painted hosts and an iPad outside a tab also split, unasked, a root route that is a list whose rows push. A row pushes when its press does: a `link` to one of the app's routes, or a `button` or pressable whose action writes the router (`push`, `open`, `go`). A row's `image \"symbol:forward-chevron\"` (the disclosure an iOS list draws) is paint, which neither splits a list nor keeps one from splitting, and a list whose rows only select stays pushed. On hosts that infer from the router write alone, an action that goes back or opens a sheet can also qualify. Say `navigationSplit=\"none\"` for such a list. The list is a 320-wide column, its chevrons hidden and the row whose press pushed the detail marked; the top route is the detail beside it (a detail a row pushed has no Back), a `navigationPresentation=\"modal\"` route stays a sheet, and a narrow window pushes. Across a foldable browser's hinge, two viewport segments side by side, a stack that covers both splits there: the list fills the segment at its start and the detail the other, whatever the window's width or a number says. On the web only a root route positioned `absolute` or `fixed`, as the patterns place it, splits; one in flow pushes. On iOS the split is UIKit's split view (LLP 1127), in an untabbed stack. On iPad a tab keeps its stack unless its first route says `navigationSplit=\"split\"`: its tab then holds the split, including across a tab switch. On a tab route write the literal \"split\" or \"none\", or leave it out. For both presentations use two tabs or two routes. An untabbed route also accepts a binding or a column width, a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first). An untabbed root can ask the same way for a custom primary at the platform width, whether or not it is a list. On iOS a compact width (an iPhone, the iPhone Duo closed) collapses it to one stack, the detail over the list with Back, and a wide one (an iPad, the iPhone Duo open) shows the columns as UIKit decides: the list beside the detail at UIKit's width (a grouped list, `appearance=\"auto\"`, as UIKit's sidebar list, the row of the detail's first route selected), the detail alone, or the list over it; under the agent's own chrome (`--chrome agent`) and on tvOS the stack pushes. The router is unchanged: a push from a row while a detail shows stacks it, so `replace` there to swap the detail. \"none\" keeps the stack pushed; a whole number of px from 1 to 999999, in digits with no leading zero, is the column's width where no hinge divides the window and asks as \"split\" does. While nothing is selected the detail pane shows the platform's placeholder (\"No Selection\" on a Mac or an iPad, \"Select an item\" on the web, centred, in the secondary label's colour); \"placeholder\" on a plain box (`box`, `view`, `column` or `row`) that is the root route's own child, not repeated by a `for` inside the route, not a popover and with no `portal` but the literal `portal=\"\"` (an `EmptyState`), is your own instead, shown only there and then and laid out nowhere else, and asks as \"split\" does (on iOS it asks outside a tab, an iPad tab asking only by \"split\" on its first route, and UIKit's empty detail shows for now, LLP 1127 D17, D19). A root `tablist` left as the tabs recipe places it is a sidebar on the same window. After a Back to the list at a compact width, iOS shows the detail that Back left when the split widens again, as UIKit's split does, and `navigationSplitRestore=\"none\"` on the same route shows the empty detail (contract vocab navigationSplitRestore). docs/recipes/navigation-stack.md");
+            println!("  on a stack's root route (LLP 1127 D1). `navigationSplit=\"split\"` there asks for the split: a wide window (840 px and up on the web) shows the root route beside the route pushed from it, as a split view does. The web and an iPhone split only where the route asks; the Mac, the painted hosts and an iPad outside a tab also split, unasked, a root route that is a list whose rows push. An iPad leaves the stack pushed, unless its route asks, where that list is written as a grid of columns, whatever the window's width: `display=\"grid\"` with two or more `grid-template-columns` tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow=\"column\"`; a grouped list is never one. A row pushes when its press does: a `link` to one of the app's routes, or a `button` or pressable whose action writes the router (`push`, `open`, `go`). A row's `image \"symbol:forward-chevron\"` (the disclosure an iOS list draws) is paint, which neither splits a list nor keeps one from splitting, and a list whose rows only select stays pushed. On hosts that infer from the router write alone, an action that goes back or opens a sheet can also qualify. Say `navigationSplit=\"none\"` for such a list. The list is a 320-wide column, its chevrons hidden and the row whose press pushed the detail marked; the top route is the detail beside it (a detail a row pushed has no Back), a `navigationPresentation=\"modal\"` route stays a sheet, and a narrow window pushes. Across a foldable browser's hinge, two viewport segments side by side, a stack that covers both splits there: the list fills the segment at its start and the detail the other, whatever the window's width or a number says. On the web only a root route positioned `absolute` or `fixed`, as the patterns place it, splits; one in flow pushes. On iOS the split is UIKit's split view (LLP 1127). An iOS tab keeps its stack unless its first route says `navigationSplit=\"split\"` or a literal width in px: its tab then holds the split, including across a tab switch. On a tab route write the literal \"split\", \"none\" or a column width, or leave it out. For both presentations use two tabs or two routes. An untabbed route also accepts a binding or a column width, a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first). An untabbed root can ask the same way for a custom primary at the platform width, whether or not it is a list. On iOS a compact width (an iPhone, the iPhone Duo closed) collapses it to one stack, the detail over the list with Back, and a wide one (an iPad, the iPhone Duo open) shows the columns as UIKit decides: the list beside the detail at UIKit's width (a grouped list, `appearance=\"auto\"`, as UIKit's sidebar list, the row of the detail's first route selected), the detail alone, or the list over it; under the agent's own chrome (`--chrome agent`) and on tvOS the stack pushes. The router is unchanged: a push from a row while a detail shows stacks it, so `replace` there to swap the detail. \"none\" keeps the stack pushed; a whole number of px from 1 to 999999, in digits with no leading zero, is the column's width where no hinge divides the window and asks as \"split\" does. While nothing is selected the detail pane shows the platform's placeholder (\"No Selection\" on a Mac or an iPad, \"Select an item\" on the web, centred, in the secondary label's colour); \"placeholder\" on a plain box (`box`, `view`, `column` or `row`) that is the root route's own child, not repeated by a `for` inside the route, not a popover and with no `portal` but the literal `portal=\"\"` (an `EmptyState`), is your own instead, shown only there and then and laid out nowhere else, and asks as \"split\" does (on iOS it asks outside a tab, an iOS tab asking only by \"split\" or a literal width on its first route, and UIKit's empty detail shows for now, LLP 1127 D17, D19). A root `tablist` left as the tabs recipe places it is a sidebar on the same window. After a Back to the list at a compact width, iOS shows the detail that Back left when the split widens again, as UIKit's split does, and `navigationSplitRestore=\"none\"` on the same route shows the empty detail (contract vocab navigationSplitRestore). docs/recipes/navigation-stack.md");
         } else if name == "navigationSplitRestore" {
             println!("  on the root route of a stack that splits (LLP 1127 D12): what the split shows when it widens again after a Back to the list at a compact width, such as an iPhone Duo folded, Back to the list, then unfolded. \"auto\", or unsaid, is the platform's: on iOS the detail that Back left, as UIKit's split keeps it, which the router still selects while the list shows and whose route stays mounted, out of sight, with its state; the web and the painted hosts, whose Back leaves the detail, show the empty detail. \"none\" makes that Back the detail's own, so once the router returns to the list the split widens with the empty detail: choose it where a Back means \"done with it\", as after a form. iOS reads the value as that Back is decided, so a change while a detail is kept takes effect at the next Back. A Back within the detail's own stack, and a chosen search result's Back to its results, go where they go either way. Test each choice on the iPhone Duo: open a row, `fold 0`, `back`, `fold 180`, then read the detail column (docs/recipes/foldables.md)");
         }
@@ -851,14 +845,17 @@ const NOTIFICATIONS: &str = "a name of the standard module `@exact/notifications
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
     let what = match name {
+        "preventDefault" => "; `preventDefault()` cancels the default action of the event that ran this action (a key, a wheel scroll, `beforeinput`, `pointerdown` focus/selection, `contextmenu`'s browser menu, `beforeunload`, clipboard, or a `dialog`'s `cancel`). On a `dialog`'s `cancel` (the web, macOS, iOS, tvOS, Linux, Windows and Android; not yet the terminal), a synchronous call keeps the dialog open when the close request is cancelable: on the web HTML's close-watcher rule makes Escape cancelable once per user activation, so a second Escape with no click or key between still closes the dialog, whereas a backdrop press under `closedby=\"any\"` is always cancelable; on Apple Escape, Command-period, tvOS Menu, a `closedby=\"any\"` backdrop press and an iOS sheet swipe ask `cancel` before dismissal (an alert-shaped `dialog` on iOS/tvOS whose `cancel` calls `preventDefault()` presents as a sheet rather than `UIAlertController`). `close(id)` and `command=\"close\"` fire no `cancel`; `close` still fires whenever the dialog closes, so reset there what `cancel` set (LLP 1021 §4)",
         "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked (apps/metronome)",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",
         "setMode" => "; `setMode(\"dark-style\", \"dim\")` sets one of the window's app modes, an axis of the app's design (`app.forma`) and one of its values; a subtree pins its own with `-exact-mode` (LLP 1121 D5)",
         "setPageZoom" => "; `setPageZoom(factor)` sets the window's page zoom, as View ▸ Zoom In does and Electron's `webContents.setZoomFactor`: CSS px per point, so the viewport, media queries, `px` and `rem` all follow (`setPageZoom(1)` is Actual Size). The Mac's own; iOS, Linux, Windows and the web refuse it in the journal (LLP 1021 §5.3.1)",
-        "exitFullscreen" => "; `exitFullscreen()`: the document leaves full screen, as the web's `document.exitFullscreen()`; on the Mac the session's window leaves its full-screen space (a video's own full screen is `requestFullscreen(id)`'s). iOS, Linux and Windows refuse it in the journal (LLP 1069.010)",
-        "setLocale" => "; `setLocale(\"de\")` makes the app's `t(…)` texts read the strings table that tag resolves to (the same lookup as the host's locale: `de-AT`, then `de`, then the base), with `lang`, `dir` and `exactTime().resolvedLocale`; `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and read before the first frame; `setLocale(\"\")` forgets it and follows the host's locale again. An app with strings tables only",
+        "requestFullscreen" => "; `requestFullscreen()` asks the session's window (or document root on the web) to enter full screen: on Windows a borderless frame over its current monitor, on macOS its own full-screen space (as ⌃⌘F gives it), on desktop Linux a borderless full-screen window via the compositor/WM, and on the web `document.documentElement.requestFullscreen()` (requiring user activation). Hidden or minimized windows, Mac windows AppKit keeps out of full screen (panels, or any window of an accessory app such as a drive's or menu-bar app), and iOS, tvOS, Android, headless and DRM hosts refuse bare entry in the journal. `requestFullscreen(id)` asks the video with that string id to take the screen where supported (LLP 1069.010, LLP 1042 §3)",
+        "exitFullscreen" => "; `exitFullscreen()` leaves the session's full-screen window on Windows, macOS and desktop Linux, or the document's full screen on the web. Windows restores the window's previous frame and state. Read the confirmed state from `exactViewport().fullscreen` (LLP 1069.010, LLP 1039 D7)",
+        "setLocale" => "; `setLocale(\"de\")` makes the app's `t(…)` texts read the strings table that tag resolves to (the same lookup as the host's locale: `de-AT`, then `de`, then the base), with `lang`, `exactPage().lang` and `exactTime().resolvedLocale`; `dir` and `exactPage().dir` follow that table's script direction except where the host fixes its process direction at launch (such as macOS); `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and read before the first frame; `setLocale(\"\")` forgets it and follows the host's locale again. An app with strings tables only",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
+        "scrollBy" => "; `scrollBy(x, y)` scrolls the document viewport (`Window.scrollBy`) and `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), in CSS pixels, clamped to its travel (zero travel moves zero). Both web targets (JS and wasm), painted hosts (Linux, Android, Windows), and macOS, iOS and tvOS run both. Terminal (no page scroller) and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). Terminal runs `scrollBy(id, x, y)`",
         _ => frames::command(name).or_else(|| window::command(name)).unwrap_or(""),
     };
     format!("host command, an action statement (docs/contract-grammar.md#host-commands){what}")
@@ -895,11 +892,11 @@ fn prop_type(p: PropId) -> String {
     if p == PropId::Decorations {
         return "TextDecorations(value, spans): the text the spans were computed for, and TextDecorationSpan(name, start, end) in UTF-16 offsets".into();
     }
-    format!("{:?}", tags::prop_ty(p)).to_lowercase()
+    vocab::prop_type_name(p).into()
 }
 
 /// What a long press (a right click) opens: the menu `contextPopover` names.
-const CONTEXTMENU: &str = "a long press on iOS, a right click elsewhere: `contextmenu=aim(id)` notes which item it was and `contextPopover=\"<menu id>\"` names the `popover=\"auto\" role=\"menu\"` column it opens (iOS: a UIMenu over the item). See `contract vocab menu`; a test opens it with `tap \"<testId>\" contextmenu`";
+const CONTEXTMENU: &str = "a long press on iOS, a right click elsewhere: `contextmenu=aim(id)` notes which item it was and `contextPopover=\"<menu id>\"` names the `popover=\"auto\" role=\"menu\"` column it opens (iOS: a UIMenu over the item). On the web a `contextPopover` hides the browser's menu; a `contextmenu` action that draws its own calls `preventDefault()` to hide it. See `contract vocab menu`; a test opens it with `tap \"<testId>\" contextmenu`";
 
 /// HTML's capitalization hint, said for the fields that want other than sentences.
 const AUTOCAPITALIZE: &str = "`words` for a person's name, `none` for a username or a code; unsaid is sentences (an email, URL or password field is never capitalized)";
@@ -911,7 +908,7 @@ const LINE_HEIGHT: &str = "on iOS a text style's line height is the pitch UIKit 
 
 const SCALE: &str = "one or two factors, x then y, as CSS scale: `scale=\"1 0.5\"` keeps width and halves height; one value applies to both axes. Numbers and percentages work on rows and in keyframes, transitions and springs. `none` is `1 1`.";
 
-const TRANSLATE: &str = "one or two lengths, x then y, and an optional z in px, as CSS's `translate`: each of x and y px, a percentage of the box's own border box, or a `calc()` of the two (`translate=\"calc(50% - 12px) 0\"`); transitions and keyframes interpolate the px and the percentage separately, as CSS does a `calc()`. A `rem`, viewport or `env()` length is refused";
+const TRANSLATE: &str = "one or two lengths, x then y, and an optional z length, as CSS's `translate`: each of x and y is px (unitless zero allowed), `rem`, a viewport unit (`vw`, `vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw`, `dvh`), a percentage of the box's own border box, or a `calc()` of px/`rem`/`%` or one viewport unit and `%` (`translate=\"calc(50% - 12px) 0\"`, `translate=\"calc(1rem - 4px) 0px\"`, `translate=\"0 calc(50svh - 25%)\"`), and z is px, `rem`, or a `calc()` of them; `rem` resolves against the root font size and viewport units against the viewport size, updating when either changes, and transitions interpolate the length and the percentage separately, as CSS does a `calc()`. Container (`cqw`..`cqmax`), `em` and `env()` lengths, and mixing a viewport unit with px, `rem` or another viewport unit are refused (`@keyframes` takes px and percentages only)";
 /// Charlie, 2026-11-10 (issues/20261021-scroll-drag-events-and-hit-slop.md).
 const HIT_SLOP: &str = "not CSS: how far past its box a pointer still reaches the node, one to four nonnegative lengths as `padding` takes them (React Native's `hitSlop`): `-exact-hit-slop=\"8px\"` on a 28px icon button takes a tap 8px outside it. Layout, paint and accessibility never see it, and `tap <target>` still aims at the box's middle. Where boxes overlap the front one takes the pointer, slop and all; an `overflow` other than `visible` on the node or an ancestor clips it. On the web a positioned pseudo-element is the slop: it reaches from the padding edge, so a border's width comes off it, and a node that says no `position` becomes `position: relative`. An `image`, `input` or other replaced element refuses it (`lower-hit-slop`): give the slop to the box or button that holds it";
 /// LLP 1057.001.000 D1–D4.
@@ -941,8 +938,8 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 
 /// Where an attribute is admitted, if not on every tag.
 fn only_on(name: &str) -> Option<&'static str> {
-    if name == "atoms" || name == "atomFaces" {
-        return Some("a `text` or `textarea` with `markup=\"markdown\"`: `atoms` lists the `atom` kinds it recognizes, `atomFaces` the app's `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)` records by each atom's source, a face's colours over its kind's, its direction over its line's and its `ariaLabel` over its label as the accessible name; web, macOS and iOS draw pills, Linux, Windows and Android the source (LLP 1045.000)");
+    if matches!(name, "atoms" | "atomFaces" | "atompress") {
+        return Some("a `text` or `textarea`: `atoms` lists the `atom` kinds it recognizes (default `role=\"button\"`, or `role=\"link\"`, or `role=\"none\"` for a display-only token read once inline with no button stop and no `atompress`), `atomFaces` supplies `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)` records by source, and `atompress` handles a press. On the web, macOS, iOS, and tvOS, omit `markup=\"markdown\"` for pills in literal text. With Markdown, web, macOS, iOS, and tvOS draw pills, and Linux, Windows, and Android show the source in the editor (LLP 1045.000)");
     }
     if name == "paragraphDirs" {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
@@ -960,16 +957,8 @@ fn only_on(name: &str) -> Option<&'static str> {
         .map(|(_, on)| *on)
 }
 
-/// The rows `flex: <n>` sets.
-const FLEX_ROWS: [StyleId; 3] = [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis];
-
 fn rows_of(name: &str, a: &AttrTarget) -> &'static [StyleId] {
-    match a {
-        AttrTarget::Styles(rows) => rows,
-        AttrTarget::Flex => &FLEX_ROWS,
-        AttrTarget::Shorthand => vocab::shorthand_rows(name),
-        _ => &[],
-    }
+    vocab::attr_rows(name, a)
 }
 
 fn row_json(row: StyleId) -> Value {
@@ -1051,7 +1040,7 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["prop"] = p.name().into();
             doc["type"] = prop_type(*p).into();
             if let Some(accepts) = vocab::accepts(*p) {
-                doc["accepts"] = accepts.into();
+                doc["accepts"] = accepts.into_owned().into();
             }
         }
         AttrTarget::Handler(event) => {
@@ -1072,6 +1061,10 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
             }
             if name == "navigate" {
                 doc["note"] = NAVIGATE.into();
+            }
+            if name == "load" {
+                doc["note"] = notes::note(name).unwrap().into();
+                doc["image"] = json!({ "calls": notes::IMAGE_LOAD_CALLS, "params": [], "record": "ImageLoadEvent" });
             }
             if name == "playing" {
                 doc["note"] = PLAYING.into();
@@ -1144,6 +1137,9 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
     }
     if matches!(name, "reachstart" | "reachend") {
         doc["note"] = vocab::collection_edge_refusal(name).into();
+    }
+    if name == "visiblerangechange" {
+        doc["note"] = notes::note(name).unwrap().into();
     }
     doc
 }

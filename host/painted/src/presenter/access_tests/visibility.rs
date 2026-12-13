@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn authored_accessibility_fixture_exposes_names_in_landscape() {
+    if !crate::presenter::control::material_tests::material_process() {
+        return;
+    }
+    let source = include_str!("../../../../../contract/corpus/accessibility.contract");
+    let mut p = boot(source, (800., 360.), 0);
+    let picture = id(&p, "compose-picture");
+    let decorative = id(&p, "decorative-picture");
+    let decoration = id(&p, "decoration");
+    let unnamed = id(&p, "unnamed");
+    let nodes = read(&mut p);
+    assert_eq!(named(&nodes, "Increment").view, id(&p, "first"));
+    assert_eq!(named(&nodes, "Compose icon").view, picture);
+    assert!(!nodes.iter().any(|node| node.view == decorative));
+    assert!(!nodes.iter().any(|node| node.view == decoration));
+    assert!(nodes
+        .iter()
+        .find(|node| node.view == unnamed)
+        .is_some_and(|node| node.name.trim().is_empty()));
+    tap(&mut p, "name-it");
+    assert_eq!(named(&read(&mut p), "Add").view, unnamed);
+}
+
+#[test]
 fn reader_access_reemits_whole_tree_when_scale_changes_in_place() {
     let mut p = boot(CONTROLS, (320., 600.), 0);
     let at_2x = told(&p.reader_access(2.0, true).expect("initial statement"));
@@ -161,4 +185,43 @@ fn a_hidden_run_and_an_image_leave_the_words_after_them() {
     let shown = statement(&mut p);
     let names: Vec<&str> = shown.nodes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["One three", "Four star five sixth", "Seven eight"]);
+}
+
+/// Both branches that split a paragraph (`has_inline_live_region` and a
+/// `visibility: hidden` paragraph with visible children) emit labelled inline
+/// images in their place and keep unlabelled or hidden images silent
+/// (LLP 1011.002 D4).
+#[test]
+fn split_paragraphs_emit_inline_images_in_place() {
+    const SRC: &str = r#"component App
+  view
+    column width=320 height=600 align-items="flex-start"
+      text
+        text "Start "
+        image "app:/x.png" width=16 height=8 aria-label="star"
+        image "app:/x.png" width=16 height=8
+        text "end" aria-live="polite"
+      text visibility="hidden"
+        text "Word" visibility="visible"
+        image "app:/x.png" width=16 height=8 visibility="visible" aria-label="badge"
+        image "app:/x.png" width=16 height=8 aria-label="hidden-badge"
+"#;
+    let mut p = boot(SRC, (320., 600.), 0);
+    let shown = statement(&mut p);
+    let emitted: Vec<(i32, &str, i32)> = shown
+        .nodes
+        .iter()
+        .map(|n| (n.role, n.name.as_str(), n.flags & flag::POLITE))
+        .collect();
+    assert_eq!(
+        emitted,
+        [
+            (role::GROUP, "", 0),
+            (role::TEXT, "Start", 0),
+            (role::IMAGE, "star", 0),
+            (role::TEXT, "end", flag::POLITE),
+            (role::TEXT, "Word", 0),
+            (role::IMAGE, "badge", 0),
+        ]
+    );
 }

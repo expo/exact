@@ -4,10 +4,10 @@
 use super::{assets::ImageInput, png_decode, remote, svg_picture, Assets, Bitmap};
 use crate::wake::Stream as UnixStream;
 use exact_raster::{
-    DecodePermit, Gate, RasterSession, Refusal, ResidentBytes, COLD_ENTRIES, PENDING_JOBS,
-    SUBSCRIPTIONS,
+    DecodePermit, Demand, Gate, RasterKey, RasterSession, Refusal, RequestId, ResidentBytes,
+    COLD_ENTRIES, PENDING_JOBS, SUBSCRIPTIONS,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read, Seek, Write};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
@@ -45,8 +45,32 @@ pub(super) struct SourceOwner {
     message: Mutex<Option<String>>,
     /// Packed `(Priority, rank)` (`image::order::pack`), updated as views scroll.
     order: AtomicU64,
+    /// Set when removed from `Backend`'s live source table (evicted, stale, or forgotten).
+    evicted: AtomicBool,
+    /// Set after any successful decode of this source.
+    pub(super) decoded: AtomicBool,
+    #[cfg(test)]
+    snap_forced: AtomicBool,
 }
 impl SourceOwner {
+    pub(super) fn is_evicted(&self) -> bool {
+        self.evicted.load(Ordering::Acquire)
+    }
+    pub(super) fn is_live_unmodified(&self) -> bool {
+        !self.is_evicted() && {
+            #[cfg(test)]
+            {
+                !self.snap_forced.load(Ordering::Acquire)
+            }
+            #[cfg(not(test))]
+            {
+                true
+            }
+        }
+    }
+    pub(super) fn prepared_if_live(&self) -> Option<Prepared> {
+        (!self.is_evicted()).then(|| *self.prepared.lock().unwrap())
+    }
     pub(super) fn order(&self) -> u64 {
         self.order.load(Ordering::Relaxed)
     }
@@ -63,6 +87,10 @@ impl SourceOwner {
         if let Some(load) = &self.remote {
             load.min_order(order);
         }
+    }
+    /// Whether its header, once read, is an animation's (GIF or animated WebP).
+    pub(super) fn animated(&self) -> bool {
+        matches!(*self.prepared.lock().unwrap(), Prepared::Ready(h) if h.animated)
     }
     pub(super) fn in_flight_remote(&self) -> bool {
         self.remote.as_ref().is_some_and(|load| !load.settled())
@@ -102,7 +130,7 @@ impl SourceOwner {
             transient: false,
             after: None,
         });
-        let message = failure.message.clone();
+        let message = remote::redacted(&failure.message, &self.name);
         let transient = failure
             .transient
             .then(|| failure.after.unwrap_or_else(std::time::Instant::now));
@@ -116,7 +144,7 @@ impl SourceOwner {
         downloads.forget(&self.name, &body);
         eprintln!(
             "exact: image {}: {message}",
-            remote::without_query(&self.name)
+            super::journal::journal_source(&self.name)
         );
         *self.message.lock().unwrap() = Some(message);
     }
@@ -134,9 +162,52 @@ pub(super) struct Want {
 }
 struct State {
     sources: BTreeMap<u64, Weak<SourceOwner>>,
+    by_name: HashMap<u64, HashMap<String, u64>>,
+    pending: Vec<u64>,
     next_source: u64,
     next_generation: u64,
 }
+impl State {
+    fn prune_dead(&mut self) {
+        self.sources.retain(|_, source| source.strong_count() > 0);
+        let sources = &self.sources;
+        self.by_name.retain(|_, names| {
+            names.retain(|_, id| sources.contains_key(id));
+            !names.is_empty()
+        });
+        self.pending.retain(|id| sources.contains_key(id));
+    }
+    fn remove_name(&mut self, generation: u64, name: &str, id: u64) {
+        if let Some(names) = self.by_name.get_mut(&generation) {
+            if names.get(name) == Some(&id) {
+                names.remove(name);
+                if names.is_empty() {
+                    self.by_name.remove(&generation);
+                }
+            }
+        }
+    }
+    fn live_pending(&mut self) -> Vec<Arc<SourceOwner>> {
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        let mut owners = Vec::with_capacity(self.pending.len());
+        let mut kept = Vec::with_capacity(self.pending.len());
+        for id in self.pending.drain(..) {
+            if let Some(s) = self.sources.get(&id).and_then(Weak::upgrade) {
+                if !s.is_evicted() {
+                    kept.push(id);
+                    owners.push(s);
+                }
+            }
+        }
+        self.pending = kept;
+        owners
+    }
+}
+/// The requests waiting for budget, and the bytes held, the bytes reserved
+/// and the budget: what the budget-wait rule reads (LLP 1010 §6.3).
+type BudgetNotice = (Vec<u64>, u64, u64, u64);
 pub(super) struct Backend {
     pub session: RasterSession,
     pub(super) published: super::published::Files,
@@ -147,8 +218,10 @@ pub(super) struct Backend {
     state: Mutex<State>,
     pub changed: Condvar,
     pub revision: Mutex<u64>,
-    requests: Mutex<std::collections::BTreeSet<exact_raster::RequestId>>,
-    budget_notice: Mutex<Option<(u64, u64, u64)>>,
+    requests: Mutex<BTreeMap<exact_raster::RequestId, (exact_raster::RasterKey, bool)>>,
+    /// What the presenter last heard while decodes wait for budget.
+    budget_notice: Mutex<Option<BudgetNotice>>,
+    budget_notice_active: AtomicBool,
     wake_read: Mutex<UnixStream>,
     wake_write: Mutex<UnixStream>,
     wake_pending: AtomicBool,
@@ -186,6 +259,8 @@ impl Backend {
             me: me.clone(),
             state: Mutex::new(State {
                 sources: BTreeMap::new(),
+                by_name: HashMap::new(),
+                pending: Vec::new(),
                 next_source: 1,
                 next_generation: 1,
             }),
@@ -193,6 +268,7 @@ impl Backend {
             revision: Mutex::new(0),
             requests: Mutex::new(Default::default()),
             budget_notice: Mutex::new(None),
+            budget_notice_active: AtomicBool::new(false),
             wake_read: Mutex::new(wake_read),
             wake_write: Mutex::new(wake_write),
             wake_pending: AtomicBool::new(false),
@@ -256,24 +332,34 @@ impl Backend {
         let mut queued = false;
         let mut failed = false;
         let mut stale_id = None;
-        state.sources.retain(|_, source| source.strong_count() > 0);
         // Keep upgraded owners until AFTER releasing the index lock: their
         // asset descriptor may have an arbitrary final destructor.
-        let mut owners: Vec<_> = state.sources.values().filter_map(Weak::upgrade).collect();
-        let existing = owners
-            .iter()
-            .position(|s| s.generation == generation && s.name == name)
-            .and_then(|idx| {
-                let source = &owners[idx];
-                if source.app_stamp != app_stamp {
-                    stale_id = Some(source.id);
-                    state.sources.remove(&source.id);
-                    owners.swap_remove(idx);
-                    None
-                } else {
-                    Some(source.clone())
+        let mut deferred_drops: Vec<Arc<SourceOwner>> = Vec::new();
+        let existing_id = state
+            .by_name
+            .get(&generation)
+            .and_then(|names| names.get(name))
+            .copied();
+        let existing = existing_id.and_then(|id| {
+            let Some(source) = state.sources.get(&id).and_then(Weak::upgrade) else {
+                state.sources.remove(&id);
+                state.remove_name(generation, name, id);
+                if is_app_file {
+                    stale_id = Some(id);
                 }
-            });
+                return None;
+            };
+            if source.app_stamp != app_stamp {
+                source.evicted.store(true, Ordering::Release);
+                stale_id = Some(source.id);
+                state.sources.remove(&source.id);
+                state.remove_name(generation, name, source.id);
+                deferred_drops.push(source);
+                None
+            } else {
+                Some(source)
+            }
+        });
         let result = if let Some(source) = existing {
             source.min_order(order);
             // Now one that fills the screen: its download, still waiting, goes first.
@@ -281,74 +367,103 @@ impl Backend {
                 self.promote(&source);
             }
             Ok(source)
-        } else if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2
-            // (A missing file's source waits on no worker.)
-            || (!missing_app_file
-                && owners
-                    .iter()
-                    .filter(|s| {
-                        // A download is bounded by the downloads' own admission.
-                        !s.remote.as_ref().is_some_and(|load| !load.settled())
-                            && matches!(
-                                *s.prepared.lock().unwrap(),
-                                Prepared::Queued | Prepared::Reading
-                            )
-                    })
-                    .count()
-                    >= PENDING_JOBS)
-        {
-            Err(Refusal::QueueFull)
-        } else if let Some(next) = state.next_source.checked_add(1) {
-            // A URL downloads now, off the workers; one reads its header
-            // once it is settled (`prepare`).
-            let remote = if exact_plan::has_http_scheme(name) {
-                let me = self.me.clone();
-                self.downloads
-                    .as_ref()
-                    .ok_or(Refusal::DecodeFailed)
-                    .and_then(|downloads| {
-                        downloads.load_ranked(name, urgent, order, move || {
-                            if let Some(backend) = me.upgrade() {
-                                backend.session.wake();
-                            }
-                        })
-                    })
-                    .map(Some)
-            } else {
-                Ok(None)
-            };
-            remote.map(|remote| {
-                let prepared = if missing_app_file {
-                    Prepared::Failed(Refusal::DecodeFailed)
-                } else {
-                    Prepared::Queued
-                };
-                let source = Arc::new(SourceOwner {
-                    id: state.next_source,
-                    generation,
-                    name: name.to_owned(),
-                    app_stamp,
-                    assets: Arc::downgrade(assets),
-                    canvas: Default::default(),
-                    prepared: Mutex::new(prepared),
-                    wants: Default::default(),
-                    remote,
-                    transient: Default::default(),
-                    message: Default::default(),
-                    order: AtomicU64::new(order),
-                });
-                state.next_source = next;
-                state.sources.insert(source.id, Arc::downgrade(&source));
-                (queued, failed) = (!missing_app_file, missing_app_file);
-                source
-            })
         } else {
-            Err(Refusal::Overflow)
+            if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2 {
+                state.prune_dead();
+            }
+            // A download is bounded by the downloads' own admission.
+            let mut pending = 0usize;
+            if !missing_app_file {
+                let owners = state.live_pending();
+                state.pending.clear();
+                for s in owners {
+                    if matches!(
+                        *s.prepared.lock().unwrap(),
+                        Prepared::Queued | Prepared::Reading
+                    ) {
+                        state.pending.push(s.id);
+                        if !s.remote.as_ref().is_some_and(|load| !load.settled()) {
+                            pending += 1;
+                        }
+                    }
+                    deferred_drops.push(s);
+                }
+            }
+            if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2
+                || (!missing_app_file && pending >= PENDING_JOBS)
+            {
+                Err(Refusal::QueueFull)
+            } else if let Some(next) = state.next_source.checked_add(1) {
+                let remote = if exact_plan::has_http_scheme(name) {
+                    let me = self.me.clone();
+                    self.downloads
+                        .as_ref()
+                        .ok_or(Refusal::DecodeFailed)
+                        .and_then(|d| {
+                            d.load_ranked(name, urgent, order, move || {
+                                if let Some(b) = me.upgrade() {
+                                    b.session.wake();
+                                }
+                            })
+                        })
+                        .map(Some)
+                } else {
+                    Ok(None)
+                };
+                remote.map(|remote| {
+                    let prepared = if missing_app_file {
+                        Prepared::Failed(Refusal::DecodeFailed)
+                    } else {
+                        Prepared::Queued
+                    };
+                    let source = Arc::new(SourceOwner {
+                        id: state.next_source,
+                        generation,
+                        name: name.to_owned(),
+                        app_stamp,
+                        assets: Arc::downgrade(assets),
+                        canvas: Default::default(),
+                        prepared: Mutex::new(prepared),
+                        wants: Default::default(),
+                        remote,
+                        transient: Default::default(),
+                        message: Default::default(),
+                        order: AtomicU64::new(order),
+                        evicted: AtomicBool::new(false),
+                        decoded: AtomicBool::new(false),
+                        #[cfg(test)]
+                        snap_forced: AtomicBool::new(false),
+                    });
+                    state.next_source = next;
+                    state.sources.insert(source.id, Arc::downgrade(&source));
+                    state
+                        .by_name
+                        .entry(generation)
+                        .or_default()
+                        .insert(name.to_owned(), source.id);
+                    if !missing_app_file {
+                        state.pending.push(source.id);
+                    }
+                    (queued, failed) = (!missing_app_file, missing_app_file);
+                    source
+                })
+            } else {
+                Err(Refusal::Overflow)
+            }
         };
         drop(state);
-        drop(owners);
+        drop(deferred_drops);
         if let Some(id) = stale_id {
             self.session.forget_source(id, generation);
+            if is_app_file {
+                super::published::forget_if_stale(
+                    &self.published,
+                    &self.session,
+                    generation,
+                    name,
+                    app_stamp,
+                );
+            }
         }
         // Header work is outside the decode gate; announce it after insertion.
         if queued {
@@ -363,24 +478,100 @@ impl Backend {
     /// neither do the pictures decoded from it.
     pub fn forget_source(&self, generation: u64, name: &str) {
         let mut state = self.state.lock().unwrap();
-        let owners: Vec<_> = state.sources.values().filter_map(Weak::upgrade).collect();
-        let mut forgotten = Vec::new();
-        for source in &owners {
-            if source.generation == generation && source.name == name {
-                state.sources.remove(&source.id);
-                forgotten.push(source.id);
+        let removed_id = state
+            .by_name
+            .get_mut(&generation)
+            .and_then(|names| names.remove(name));
+        let owner = removed_id.and_then(|id| {
+            let s = state.sources.remove(&id).and_then(|w| w.upgrade());
+            if let Some(s) = &s {
+                s.evicted.store(true, Ordering::Release);
             }
-        }
+            s
+        });
         drop(state);
-        for id in forgotten {
+        drop(owner);
+        if let Some(id) = removed_id {
             self.session.forget_source(id, generation);
+        }
+        if name.starts_with("app:/") {
+            // `publish_image` offers pixels for the newly written file and then notifies
+            // `picture_changed` -> `forget_source`; keep a publication whose stamp still
+            // matches the file on disk, and drop stale or vanished ones immediately.
+            super::published::forget_if_stale(
+                &self.published,
+                &self.session,
+                generation,
+                name,
+                crate::picker::stamp(name),
+            );
         }
     }
 
-    fn owners(&self) -> Vec<Arc<SourceOwner>> {
-        let mut state = self.state.lock().unwrap();
-        state.sources.retain(|_, source| source.strong_count() > 0);
-        state.sources.values().filter_map(Weak::upgrade).collect()
+    /// Evict cold `app:/` sources and published captures whose files changed or
+    /// vanished, and drop untaken publications when `drop_unheld` is set at a host rest.
+    pub(crate) fn trim_app_files(&self, generation: u64, drop_unheld: bool) {
+        let mut stale_ids = Vec::new();
+        let mut candidates = Vec::new();
+        let mut deferred_drops = Vec::new();
+        {
+            let mut state = self.state.lock().unwrap();
+            let app_entries: Vec<_> = state
+                .by_name
+                .get(&generation)
+                .into_iter()
+                .flat_map(|names| {
+                    names
+                        .iter()
+                        .filter(|(name, _)| name.starts_with("app:/"))
+                        .map(|(name, &id)| (name.clone(), id))
+                })
+                .collect();
+            for (name, id) in app_entries {
+                if let Some(source) = state.sources.get(&id).and_then(Weak::upgrade) {
+                    candidates.push((name, id, source.app_stamp));
+                    deferred_drops.push(source);
+                } else {
+                    state.sources.remove(&id);
+                    state.remove_name(generation, &name, id);
+                    stale_ids.push(id);
+                }
+            }
+        }
+        drop(deferred_drops);
+        let changed: Vec<_> = candidates
+            .into_iter()
+            .filter(|(name, _, stamp)| crate::picker::stamp(name) != *stamp)
+            .collect();
+        if !changed.is_empty() {
+            let mut evicted = Vec::new();
+            let mut state = self.state.lock().unwrap();
+            for (name, id, _) in changed {
+                let current = state
+                    .by_name
+                    .get(&generation)
+                    .and_then(|names| names.get(&name))
+                    .copied();
+                if current == Some(id) {
+                    if let Some(source) = state.sources.remove(&id).and_then(|w| w.upgrade()) {
+                        source.evicted.store(true, Ordering::Release);
+                        evicted.push(source);
+                    }
+                    state.remove_name(generation, &name, id);
+                    stale_ids.push(id);
+                }
+            }
+            drop(state);
+            drop(evicted);
+        }
+        for id in stale_ids {
+            self.session.forget_source(id, generation);
+        }
+        super::published::prune(&self.published, &self.session, generation, drop_unheld);
+    }
+
+    fn pending_owners(&self) -> Vec<Arc<SourceOwner>> {
+        self.state.lock().unwrap().live_pending()
     }
     pub fn prepared(&self, id: u64) -> Option<Prepared> {
         let source = self
@@ -390,8 +581,23 @@ impl Backend {
             .sources
             .get(&id)
             .and_then(Weak::upgrade)?;
-        let prepared = *source.prepared.lock().unwrap();
-        Some(prepared)
+        source.prepared_if_live()
+    }
+    #[cfg(test)]
+    pub(super) fn force_snap_header(&self, id: u64) {
+        if let Some(source) = self
+            .state
+            .lock()
+            .unwrap()
+            .sources
+            .get(&id)
+            .and_then(Weak::upgrade)
+        {
+            if let Prepared::Ready(ref mut header) = *source.prepared.lock().unwrap() {
+                header.force_snap = true;
+                source.snap_forced.store(true, Ordering::Release);
+            }
+        }
     }
     /// Whether source `id`'s download failed in a way asking again may mend:
     /// the earliest it may be asked again, if so.
@@ -417,16 +623,25 @@ impl Backend {
     /// Source `id`, failed, is found no more: the next ask for its name
     /// downloads it again (a picture still on screen, `image.rs`).
     pub fn evict(&self, id: u64) {
-        self.state.lock().unwrap().sources.remove(&id);
+        let mut state = self.state.lock().unwrap();
+        let owner = state.sources.remove(&id).and_then(|w| w.upgrade());
+        if let Some(s) = &owner {
+            s.evicted.store(true, Ordering::Release);
+            state.remove_name(s.generation, &s.name, id);
+        }
+        drop(state);
+        drop(owner);
     }
     pub fn retire(&self, generation: u64) {
         self.session.retire_generation(generation);
         // Weak identities survive while an old provider still owns its pixels.
-        self.sources();
+        let mut state = self.state.lock().unwrap();
+        state.by_name.remove(&generation);
+        state.prune_dead();
     }
     pub fn sources(&self) -> usize {
         let mut state = self.state.lock().unwrap();
-        state.sources.retain(|_, source| source.strong_count() > 0);
+        state.prune_dead();
         state.sources.len()
     }
     /// Ask for `demand`, served by a package's pixels for the file when they
@@ -435,20 +650,40 @@ impl Backend {
     /// canvas shrinks its ask only to fit a decode in the budget, and the
     /// picture is the canvas's alone (`RasterSession::request_held`): the
     /// canvas keeps what its draws name, and Apple's canvas frees the rest.
-    pub fn request(
+    pub fn request(&self, demand: Demand, canvas: bool) -> Result<RequestId, Refusal> {
+        self.request_with(demand, canvas, false)
+    }
+    /// A part of a picture (`parts`), which no ordinary picture waits for.
+    pub(super) fn request_part(&self, demand: Demand) -> Result<RequestId, Refusal> {
+        self.request_with(demand, false, true)
+    }
+    /// Attach to an already-ready cached optional part without queueing a new
+    /// decode or clearing its `optional` status.
+    pub(super) fn request_cached_part(&self, demand: Demand) -> Result<RequestId, Refusal> {
+        let mut requests = self.requests.lock().unwrap();
+        let id = self.session.request_cached_optional(demand)?;
+        requests.insert(id, (demand.key, true));
+        Ok(id)
+    }
+    fn request_with(
         &self,
-        demand: exact_raster::Demand,
+        demand: Demand,
         canvas: bool,
-    ) -> Result<exact_raster::RequestId, Refusal> {
+        optional: bool,
+    ) -> Result<RequestId, Refusal> {
         Workers::process().start();
         let source =
             (self.state.lock().unwrap().sources.get(&demand.key.source)).and_then(Weak::upgrade);
-        let area = |p: exact_raster::PixelSize| u64::from(p.width) * u64::from(p.height);
+        // A published capture is whole, and a part a decode of its own.
+        let source = source.filter(|_| !optional && demand.key.crop.whole());
         let published = source
             .as_ref()
-            .and_then(|s| super::published::current(&self.published, s.generation, &s.name))
-            .filter(|p| canvas || area(p.key.pixels) <= area(demand.key.pixels) * 5 / 2);
+            .and_then(|s| {
+                super::published::current(&self.published, &self.session, s.generation, &s.name)
+            })
+            .filter(|p| published_fits(p.key.pixels, demand.key.pixels, canvas));
         drop(source);
+        let mut requests = self.requests.lock().unwrap();
         let cached = published.and_then(|p| {
             self.session
                 .request_cached(exact_raster::Demand {
@@ -462,9 +697,13 @@ impl Backend {
         let id = match cached {
             Some(request) => request,
             None if canvas => self.session.request_held(demand)?,
+            None if optional => self.session.request_optional(demand)?,
             None => self.session.request(demand)?,
         };
-        self.requests.lock().unwrap().insert(id);
+        requests.insert(id, (demand.key, optional));
+        if requests.len() > SUBSCRIPTIONS * 2 {
+            requests.retain(|id, _| self.session.status(*id).is_some());
+        }
         Ok(id)
     }
     /// Paint the SVG pictures waiting for the paint thread with `text`,
@@ -495,8 +734,9 @@ impl Backend {
         self.requests.lock().unwrap().remove(&id);
     }
     pub fn cancel(&self, id: exact_raster::RequestId) {
-        self.forget(id);
+        let mut requests = self.requests.lock().unwrap();
         self.session.cancel(id);
+        requests.remove(&id);
     }
     #[cfg(unix)]
     pub fn wake_fd(&self) -> RawFd {
@@ -511,7 +751,7 @@ impl Backend {
         let mut input = self.wake_read.lock().unwrap();
         while input.read(&mut bytes).is_ok_and(|n| n > 0) {}
     }
-    fn notify(&self) {
+    pub(super) fn notify(&self) {
         *self.revision.lock().unwrap() += 1;
         self.changed.notify_all();
         let mut out = self.wake_write.lock().unwrap();
@@ -519,23 +759,25 @@ impl Backend {
         self.wake_pending.store(true, Ordering::Release);
     }
     fn notify_budget_wait(&self) {
-        let mut requests = self.requests.lock().unwrap();
-        requests.retain(|id| self.session.status(*id).is_some());
-        let id = requests.iter().find(|id| {
-            self.session.status(**id) == Some(exact_raster::RequestStatus::WaitingBudget)
-        });
-        let stats = self.session.stats();
-        let signature = id.map(|id| (id.get(), stats.resident_bytes, stats.reserved_bytes));
+        let signature = self.session.budget_wait_notice();
+        if signature.is_none() && !self.budget_notice_active.load(Ordering::Acquire) {
+            return;
+        }
         let mut previous = self.budget_notice.lock().unwrap();
         if *previous != signature {
+            self.budget_notice_active
+                .store(signature.is_some(), Ordering::Release);
             *previous = signature;
-            if signature.is_some() {
+            if previous.is_some() {
                 self.notify();
             }
         }
     }
     pub(super) fn prepare(&self) -> bool {
-        let mut owners = self.owners();
+        let mut owners = self.pending_owners();
+        if owners.is_empty() {
+            return false;
+        }
         owners.sort_by_cached_key(|source| (source.order(), source.id));
         let source = owners.iter().find(|source| {
             if source.remote.as_ref().is_some_and(|load| !load.settled()) {
@@ -558,7 +800,7 @@ impl Backend {
                 let message = remote::redacted(&failure.message, &source.name);
                 eprintln!(
                     "exact: image {}: {message}",
-                    remote::without_query(&source.name)
+                    super::journal::journal_source(&source.name)
                 );
                 *source.message.lock().unwrap() = Some(message);
                 *source.transient.lock().unwrap() = failure
@@ -579,6 +821,12 @@ impl Backend {
             };
             std::mem::take(&mut *source.wants.lock().unwrap())
         };
+        {
+            let mut state = self.state.lock().unwrap();
+            if let Some(pos) = state.pending.iter().position(|&id| id == source.id) {
+                state.pending.swap_remove(pos);
+            }
+        }
         if let Ok(header) = result {
             self.ask_wants(wants, header);
         }
@@ -622,7 +870,25 @@ impl Backend {
     /// The cached pixels a package published for `name`, while its file is
     /// the one written ([`super::published::current`]).
     pub(super) fn published(&self, generation: u64, name: &str) -> Option<exact_raster::Demand> {
-        super::published::current(&self.published, generation, name)
+        super::published::current(&self.published, &self.session, generation, name)
+    }
+    pub(super) fn keep_failed_source(
+        &self,
+        key: RasterKey,
+        cancelled: impl FnOnce() -> bool,
+        src: &SourceOwner,
+    ) -> bool {
+        if !src.decoded.load(Ordering::Acquire) {
+            return false;
+        }
+        let requests = self.requests.lock().unwrap();
+        let (mut opt, mut req) = (false, false);
+        for (&id, &(k, o)) in requests.iter() {
+            if k == key && self.session.status(id).is_some() {
+                (opt, req) = (opt | o, req | !o);
+            }
+        }
+        !req && (opt || cancelled())
     }
     fn decode(&self, permit: DecodePermit) {
         let key = permit.key();
@@ -637,6 +903,7 @@ impl Backend {
             .get(&key.source)
             .and_then(Weak::upgrade);
         let mut later = None;
+        let mut opened = false;
         let decoded_source = source.clone();
         let result = source.ok_or(Refusal::Stale).and_then(|source| {
             if source.generation != key.generation || permit.is_cancelled() {
@@ -653,6 +920,7 @@ impl Backend {
             if bytes != header.metadata.encoded_bytes {
                 return Err(Refusal::ConflictingMetadata);
             }
+            opened = true;
             if header.is_svg() {
                 // The parse and the scene precede the charge: the picture is
                 // allocated by the painter, after it (as `charge` precedes
@@ -706,6 +974,9 @@ impl Backend {
         });
         match result {
             Ok(bitmap) => {
+                if let Some(source) = &decoded_source {
+                    source.decoded.store(true, Ordering::Release);
+                }
                 let bytes = bitmap.bytes();
                 let _ = permit.complete(
                     bitmap,
@@ -735,8 +1006,11 @@ impl Backend {
             }
             Err(e) => {
                 if e == Refusal::DecodeFailed {
-                    if let Some(source) = &decoded_source {
-                        source.release(e, self.downloads.as_deref());
+                    if let Some(src) = decoded_source {
+                        if !(opened && self.keep_failed_source(key, || permit.is_cancelled(), &src))
+                        {
+                            src.release(e, self.downloads.as_deref());
+                        }
                     }
                 }
                 permit.fail()
@@ -751,9 +1025,36 @@ impl Drop for Backend {
     }
 }
 
-trait Input: Read + Seek + Send {}
-impl<T: Read + Seek + Send> Input for T {}
-fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
+enum Input {
+    File(std::fs::File),
+    Bytes(Cursor<Arc<[u8]>>),
+}
+impl Read for Input {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(buf),
+            Self::Bytes(cursor) => cursor.read(buf),
+        }
+    }
+}
+impl Seek for Input {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(file) => file.seek(pos),
+            Self::Bytes(cursor) => cursor.seek(pos),
+        }
+    }
+}
+impl super::jpeg_decode::InspectInput for Input {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<super::jpeg_decode::InspectBacking<'_>> {
+        match self {
+            Self::File(file) => file.backing(),
+            Self::Bytes(cursor) => cursor.backing(),
+        }
+    }
+}
+fn open(source: &SourceOwner) -> Result<(Input, u64), Refusal> {
     if let Some(load) = &source.remote {
         let Some(Ok(body)) = load.outcome() else {
             return Err(Refusal::DecodeFailed);
@@ -762,7 +1063,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
         if file.metadata().map_err(|_| Refusal::DecodeFailed)?.len() != body.len {
             return Err(Refusal::DecodeFailed);
         }
-        return Ok((Box::new(file), body.len));
+        return Ok((Input::File(file), body.len));
     }
     let assets = source.assets.upgrade().ok_or(Refusal::Stale)?;
     match assets
@@ -774,7 +1075,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
             if len > exact_raster::MAX_ENCODED_BYTES {
                 return Err(Refusal::EncodedLimit);
             }
-            Ok((Box::new(Cursor::new(bytes)), len))
+            Ok((Input::Bytes(Cursor::new(bytes)), len))
         }
         ImageInput::Path(path) => {
             bounded(crate::file::open_regular(&path).map_err(|_| Refusal::DecodeFailed)?)
@@ -786,7 +1087,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
 }
 
 /// A source's regular file, refused past the encoded bound.
-fn bounded(file: std::fs::File) -> Result<(Box<dyn Input>, u64), Refusal> {
+fn bounded(file: std::fs::File) -> Result<(Input, u64), Refusal> {
     let metadata = file.metadata().map_err(|_| Refusal::DecodeFailed)?;
     if !metadata.is_file() {
         return Err(Refusal::DecodeFailed);
@@ -794,7 +1095,7 @@ fn bounded(file: std::fs::File) -> Result<(Box<dyn Input>, u64), Refusal> {
     if metadata.len() > exact_raster::MAX_ENCODED_BYTES {
         return Err(Refusal::EncodedLimit);
     }
-    Ok((Box::new(file), metadata.len()))
+    Ok((Input::File(file), metadata.len()))
 }
 
 pub(super) struct Workers {
@@ -870,7 +1171,7 @@ impl Workers {
     }
     // A single production scheduling turn. The callback is a deterministic test
     // seam for work arriving after the empty metadata scan and before waiting.
-    fn turn(&self, metadata_turn: &mut bool, before_wait: impl FnOnce()) {
+    pub(super) fn turn(&self, metadata_turn: &mut bool, before_wait: impl FnOnce()) {
         // Include work announced during either scan in the eventual wait.
         let observed = self.gate.wake_sequence();
         // One metadata turn between decode turns, even under continuous
@@ -897,6 +1198,13 @@ impl Workers {
         {
             return;
         }
+        // The gate parks a request as it looks for work, and the presenter's
+        // release may be all that lets it run: look, and tell it, before sleeping.
+        if let Some(permit) = self.gate.next_decode() {
+            *metadata_turn = true;
+            return self.complete(permit);
+        }
+        backends.iter().for_each(|b| b.notify_budget_wait());
         drop(backends);
         before_wait();
         // Requests, cancellation, freed budget and source metadata all notify
@@ -908,108 +1216,20 @@ impl Workers {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn all_live_source_cap_refuses_atomically_and_dead_indices_are_reclaimed() {
-        let backend = Backend::new();
-        let assets = Arc::new(Assets::embedded(Default::default()));
-        let generation = backend.generation();
-        let cap = SUBSCRIPTIONS + COLD_ENTRIES + 2;
-        let mut owners = Vec::new();
-        for n in 0..cap {
-            let owner = backend
-                .source(generation, &n.to_string(), &assets, false)
-                .unwrap();
-            *owner.prepared.lock().unwrap() = Prepared::Failed(Refusal::DecodeFailed);
-            owners.push(owner);
-        }
-        let next = backend.state.lock().unwrap().next_source;
-        assert!(matches!(
-            backend.source(generation, "overflow", &assets, false),
-            Err(Refusal::QueueFull)
-        ));
-        assert_eq!(backend.sources(), cap);
-        assert_eq!(backend.state.lock().unwrap().next_source, next);
-        drop(owners.pop());
-        // A metadata scan can briefly own the dropped source. Let it finish.
-        let start = std::time::Instant::now();
-        while backend.sources() == cap {
-            assert!(
-                start.elapsed() < Duration::from_secs(60),
-                "hang, not a budget"
-            );
-            std::thread::yield_now();
-        }
-        let replacement = backend
-            .source(generation, "replacement", &assets, false)
-            .unwrap();
-        assert_eq!(replacement.id, next);
-        assert_eq!(backend.sources(), cap);
+fn published_fits(
+    published: exact_raster::PixelSize,
+    demand: exact_raster::PixelSize,
+    canvas: bool,
+) -> bool {
+    if canvas {
+        return true;
     }
-
-    #[test]
-    fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
-        // `set_roots` moves the process's `app:/` directories.
-        if !crate::own_process() {
-            return;
-        }
-        let base =
-            std::env::temp_dir().join(format!("exact-painted-app-stamp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let data = base.join("data");
-        let cache = base.join("cache");
-        let tmp = base.join("tmp");
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::create_dir_all(&cache).unwrap();
-        std::fs::create_dir_all(&tmp).unwrap();
-        crate::picker::set_roots(data, cache.clone(), tmp);
-
-        // No worker reads this backend's sources: one that has failed failed at its ask.
-        let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
-        let backend = Backend::for_workers_local(&workers);
-        let assets = Arc::new(Assets::embedded(Default::default()));
-        let generation = backend.generation();
-        let path = "app:/cache/avatar.png";
-        let disk = cache.join("avatar.png");
-        let staging = cache.join("avatar.png.next");
-
-        // A missing file fails at its ask and wakes its readers, who share the
-        // failure until the file appears.
-        let revision = *backend.revision.lock().unwrap();
-        let missing = backend.source(generation, path, &assets, false).unwrap();
-        assert!(matches!(
-            backend.prepared(missing.id),
-            Some(Prepared::Failed(Refusal::DecodeFailed))
-        ));
-        assert_eq!(*backend.revision.lock().unwrap(), revision + 1);
-        let shared = backend.source(generation, path, &assets, false).unwrap();
-        assert_eq!(shared.id, missing.id);
-        std::fs::write(&disk, b"aaaa").unwrap();
-        let first = backend.source(generation, path, &assets, false).unwrap();
-        assert_ne!(first.id, missing.id);
-
-        // Unchanged file reuses the cached source id.
-        let same = backend.source(generation, path, &assets, false).unwrap();
-        assert_eq!(same.id, first.id);
-
-        // Same-size atomic replace (new inode) invalidates even within the same clock tick.
-        std::fs::write(&staging, b"bbbb").unwrap();
-        std::fs::rename(&staging, &disk).unwrap();
-        let replaced = backend.source(generation, path, &assets, false).unwrap();
-        assert_ne!(replaced.id, first.id);
-
-        // Removal invalidates so deleted files never serve stale cached pixels.
-        std::fs::remove_file(&disk).unwrap();
-        let removed = backend.source(generation, path, &assets, false).unwrap();
-        assert_ne!(removed.id, replaced.id);
-        let gone = backend.source(generation, path, &assets, false).unwrap();
-        assert_eq!(gone.id, removed.id);
-
-        drop((missing, shared, first, same, replaced, removed, gone));
-        let _ = std::fs::remove_dir_all(&base);
-    }
+    let area = |p: exact_raster::PixelSize| u64::from(p.width) * u64::from(p.height);
+    let max_side = demand
+        .width
+        .max(demand.height)
+        .max(super::sizing::MAX_ORDINARY_SIDE);
+    area(published) <= area(demand) * 5 / 2 && published.width.max(published.height) <= max_side
 }
 
 #[cfg(test)]

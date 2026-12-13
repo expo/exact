@@ -6,7 +6,7 @@ use super::document::ListChild;
 use super::{Child, InstanceError, InstanceStep, NodeInst, Update};
 use crate::vm::Frame;
 use exact_kernel::ViewId;
-use exact_plan::{NodesId, Plan, Value};
+use exact_plan::{NodesId, Plan, RegionsId, Value};
 use std::any::Any;
 
 /// A [`NodeInst`]'s state that few nodes have.
@@ -36,13 +36,15 @@ pub(in crate::instance) trait ListState: std::fmt::Debug {
     fn as_any_mut(&mut self) -> &mut dyn Any;
     /// Whether `view` is in one of its mounted rows.
     fn contains(&self, view: ViewId) -> bool;
-    /// The frame and roots of the mounted row whose wrapper is `view`.
-    fn row_by_wrapper(&self, view: ViewId) -> Option<(&Frame, &[Child])>;
+    /// The region, frame and roots of the mounted row whose wrapper is `view`.
+    fn row_by_wrapper(&self, view: ViewId) -> Option<(RegionsId, &Frame, &[Child])>;
+    /// Row `position`'s wrapper and roots when this list realizes `region`.
+    fn row_at(&self, region: RegionsId, position: usize) -> Option<Option<(ViewId, &[Child])>>;
     /// `view`'s site within a mounted row, its row steps pushed on `path`.
     fn site(&self, view: ViewId, path: &mut Vec<InstanceStep>) -> Option<(NodesId, u32)>;
     fn reading(&self) -> Option<super::collection::ListReading>;
-    /// The mounted rows with the loop that owns their keys.
-    fn visit_rows(&self, visit: &mut dyn FnMut(exact_plan::RegionsId, &super::Row));
+    /// The mounted rows with their wrappers and the loop that owns their keys.
+    fn visit_rows(&self, visit: &mut dyn FnMut(exact_plan::RegionsId, ViewId, &super::Row));
     /// How many of its children are the fixed ones before its rows.
     fn fixed_split(&self) -> Option<usize>;
     /// The first view of its window, a spacer or a mounted row's wrapper: what follows the fixed views before its rows.

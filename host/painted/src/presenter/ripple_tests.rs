@@ -60,21 +60,8 @@ fn boot_app(source: &str, reduced_motion: bool) -> Presenter<()> {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let phone = Device {
-        night: false,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        format_locale: String::new(),
-        rtl: false,
-        hour24: false,
         reduced_motion,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
+        ..Device::phone()
     };
     assert!(p.set_device(&phone).is_none());
     p.set_pointer_kind(crate::presenter::PointerKind::Touch);
@@ -374,7 +361,7 @@ fn the_reader_plays_a_moving_ripple() {
     let mut tracks = crate::canvas::tracks::Tracks::default();
     let mut sent = |p: &Presenter<()>| {
         let mut ops = Vec::new();
-        tracks.send(p, 0, &mut ops);
+        tracks.send(p, 0, &[], &mut ops);
         ops
     };
     let ops = sent(&p);

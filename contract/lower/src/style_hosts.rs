@@ -7,7 +7,7 @@
 use crate::control_roles::Rows;
 use crate::{vocab, LowerError};
 use contract_checking::View;
-use contract_syntax::{Attr, Expr, Span, StyleDecl};
+use contract_syntax::{Expr, Span, StyleDecl};
 use exact_kernel::StyleId;
 
 /// One row a declaration sets where a host does not draw it.
@@ -16,11 +16,9 @@ struct Found<'t> {
     row: StyleId,
     on: Option<&'static str>,
     why: &'static str,
-    /// The attribute as first written, its span and line, and how many set it.
+    /// The attribute as first written and every distinct declaration span that sets it.
     name: String,
-    span: Span,
-    line: u32,
-    count: usize,
+    spans: Vec<Span>,
     targets: Vec<&'t crate::icons::Target>,
 }
 
@@ -54,67 +52,76 @@ fn sets(row: StyleId, value: &Expr) -> bool {
     }
 }
 
-/// The rows an attribute writes, a state part's (`:hover filter`) being the
-/// row it names.
-fn rows(a: &Attr) -> Vec<StyleId> {
-    let base = contract_syntax::media::base_attr(&a.name);
-    if base != a.name {
-        return crate::tags::rows(&Attr {
-            name: base.to_string(),
-            ..a.clone()
-        });
-    }
-    crate::tags::rows(a)
-}
-
 /// Every undrawn row, once a row, scope and reason, naming each target.
-pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(crate) fn undrawn(
+    view: &View<'_>,
+    styles: &[StyleDecl],
+    constants: &crate::keyframes::Context<'_>,
+    out: &mut Vec<LowerError>,
+) {
     let targets = crate::icons::shipped();
     if !targets.iter().any(|t| column(&t.name).is_some()) {
         return;
     }
     let mut found: Vec<Found> = Vec::new();
-    for (node, in_svg) in view.walk_with(false, |node, in_svg| {
-        *in_svg || node.element().is_some_and(|(tag, _, _)| tag == "svg")
+    for (node, scope, in_svg) in view.scoped_with(false, |node, _, in_svg, _| {
+        match node.element().map(|(tag, _, _)| tag) {
+            Some("svg") => true,
+            Some("foreignObject") => false,
+            _ => *in_svg,
+        }
     }) {
         if let Some((tag, _, attrs)) = node.element() {
-            // The `svg` element is its content's root: a row on it is its
-            // content's, not a box's.
-            let here = in_svg || tag == "svg";
-            let scope = if here { "svg" } else { "box" };
-            for a in Rows::of(attrs, styles).all().filter(|a| a.written) {
-                for row in rows(a).into_iter().filter(|row| sets(*row, &a.value)) {
+            // The `svg` element and `foreignObject` itself are SVG elements;
+            // boxes inside `foreignObject` are boxes again.
+            let here = in_svg || tag == "svg" || tag == "foreignObject";
+            let scope_name = if here { "svg" } else { "box" };
+            let mut folded = std::borrow::Cow::Borrowed(attrs);
+            let ctx = constants.with_borrowed_scope(&scope);
+            crate::values::fold_attr_templates(&mut folded, &|e, string_only| {
+                ctx.template_constant(e, string_only)
+            });
+            let attrs = folded.as_ref();
+            let node_rows = Rows::of(attrs, styles);
+            for a in node_rows.all().filter(|a| a.written) {
+                for row in crate::tags::rows(a)
+                    .into_iter()
+                    .filter(|row| sets(*row, &a.value))
+                {
+                    if matches!(row, StyleId::AnchorTop | StyleId::AnchorBottom)
+                        && !crate::anchor_inset::is_winning_side(attrs, a)
+                    {
+                        continue;
+                    }
                     for entry in vocab::style_hosts(row) {
-                        if !entry.none || entry.on.is_some_and(|on| on != scope) {
+                        if !entry.none || entry.on.is_some_and(|on| on != scope_name) {
                             continue;
                         }
-                        let Some(target) =
-                            targets.iter().find(|t| column(&t.name) == Some(entry.host))
-                        else {
-                            continue;
-                        };
-                        match found
-                            .iter_mut()
-                            .find(|f| f.row == row && f.on == entry.on && f.why == entry.why)
+                        for target in targets
+                            .iter()
+                            .filter(|t| column(&t.name) == Some(entry.host))
                         {
-                            Some(f) => {
-                                if !f.targets.iter().any(|t| t.name == target.name) {
-                                    f.targets.push(target);
+                            match found
+                                .iter_mut()
+                                .find(|f| f.row == row && f.on == entry.on && f.why == entry.why)
+                            {
+                                Some(f) => {
+                                    if !f.targets.iter().any(|t| t.name == target.name) {
+                                        f.targets.push(target);
+                                    }
+                                    if !f.spans.contains(&a.span) {
+                                        f.spans.push(a.span);
+                                    }
                                 }
-                                if f.span != a.span {
-                                    f.count += 1;
-                                }
+                                None => found.push(Found {
+                                    row,
+                                    on: entry.on,
+                                    why: entry.why,
+                                    name: a.name.clone(),
+                                    spans: vec![a.span],
+                                    targets: vec![target],
+                                }),
                             }
-                            None => found.push(Found {
-                                row,
-                                on: entry.on,
-                                why: entry.why,
-                                name: a.name.clone(),
-                                span: a.span,
-                                line: a.span.line,
-                                count: 1,
-                                targets: vec![target],
-                            }),
                         }
                     }
                 }
@@ -123,9 +130,10 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
     }
     for f in found {
         let ships: Vec<String> = f.targets.iter().map(|t| t.described()).collect();
-        let set = match f.count {
-            1 => format!("set at line {}", f.line),
-            n => format!("set {n} times, the first at line {}", f.line),
+        let first = f.spans[0];
+        let set = match f.spans.len() {
+            1 => format!("set at line {}", first.line),
+            n => format!("set {n} times, the first at line {}", first.line),
         };
         out.push(LowerError {
             id: "style-undrawn",
@@ -136,7 +144,77 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
                 f.why,
                 f.name
             ),
-            span: f.span,
+            span: first,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contract_checking::Checking;
+
+    #[test]
+    fn undrawn_folds_constant_templates_for_unset_and_anchor_rows() {
+        let dir =
+            std::env::temp_dir().join(format!("exact-style-hosts-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"dev.test.sh","name":"SH"},"host":{"ios":{}}}"#,
+        )
+        .unwrap();
+        crate::icons::clear(Some(&dir));
+
+        let run = |src: &str| {
+            let file = contract_syntax::parse(src).unwrap();
+            let checked = contract_types::check(&file, crate::tags::style).unwrap();
+            let checking = Checking::new(&checked);
+            let view = checking.expanded();
+            let constants = crate::keyframes::Context::checked(&checked);
+            let mut out = Vec::new();
+            undrawn(&view, &checked.file.styles, &constants, &mut out);
+            out
+        };
+
+        // Constant template folding resolves `${mode}` to "normal" (unset -> no warning) vs
+        // "multiply" (undrawn on ios box -> one warning).
+        let normal = "component App\n  view\n    column\n      Card(mode=\"normal\")\ncomponent Card\n  props\n    mode: string\n  view\n    box mix-blend-mode=`${mode}` width=20 height=20\n";
+        assert!(
+            run(normal).is_empty(),
+            "folded normal template must not warn"
+        );
+        let mult = normal.replace("mode=\"normal\"", "mode=\"multiply\"");
+        let warns = run(&mult);
+        assert_eq!(warns.len(), 1, "{warns:?}");
+        assert_eq!(warns[0].id, "style-undrawn");
+
+        // Constant template anchor() inset folds to AnchorTop and respects `inset` override.
+        let anchor_src = "component App\n  view\n    column\n      Card(side=\"bottom\")\ncomponent Card\n  props\n    side: string\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=`anchor(${side})`\n      column popover=\"auto\" left=14 right=14 top=`anchor(${side})` inset=10\n";
+        let file = contract_syntax::parse(anchor_src).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let checking = Checking::new(&checked);
+        let view = checking.expanded();
+        let constants = crate::keyframes::Context::checked(&checked);
+        let mut winning = Vec::new();
+        for (node, scope, _) in view.scoped_with((), |_, _, _, _| ()) {
+            if let Some((_, _, attrs)) = node.element() {
+                let mut folded = std::borrow::Cow::Borrowed(attrs);
+                let ctx = constants.with_borrowed_scope(&scope);
+                crate::values::fold_attr_templates(&mut folded, &|e, s| {
+                    ctx.template_constant(e, s)
+                });
+                let attrs = folded.as_ref();
+                for a in attrs {
+                    if crate::tags::rows(a).contains(&StyleId::AnchorTop) {
+                        winning.push(crate::anchor_inset::is_winning_side(attrs, a));
+                    }
+                }
+            }
+        }
+        assert_eq!(winning, [true, false]);
+
+        crate::icons::clear(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

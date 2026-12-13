@@ -10,8 +10,8 @@ mod turns;
 use crate::envelope;
 use exact_plan::{Plan, Value};
 use exact_runner::{
-    Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Request,
-    Store, Target, Work,
+    response_body::BodyPull, Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome,
+    Placement, Request, Store, Target, Work,
 };
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -21,9 +21,14 @@ type Retain<R> = fn(&R) -> Result<R, DataError>;
 /// A call an ordered member recorded, to run at dispatch.
 enum Recorded {
     /// The worker already recorded its resume while parsing a timer yield.
-    WorkerTurn { key: Key, child: u64 },
+    WorkerTurn {
+        key: Key,
+        child: u64,
+        call: Option<u64>,
+    },
     Answer {
         rust: bool,
+        call: Option<u64>,
         target: Option<Target>,
         source: String,
         args: Vec<Value>,
@@ -31,6 +36,7 @@ enum Recorded {
     Resume {
         continuation: Option<u64>,
         fetch: Option<u64>,
+        call: Option<u64>,
         rust: bool,
         target: Option<Target>,
         source: String,
@@ -51,33 +57,7 @@ enum Stage {
 /// then by owner, source and arguments: two targets asking one source with
 /// equal arguments are two calls.
 type Key = (bool, Option<Target>, String, Vec<u8>);
-
-fn key(rust: bool, target: Option<Target>, source: &str, args: &[Value]) -> Key {
-    let mut bytes = Vec::new();
-    for a in args {
-        bytes.extend(a.to_bytes());
-    }
-    (rust, target, source.to_string(), bytes)
-}
-
-fn recorded_key(recorded: &Recorded) -> Key {
-    match recorded {
-        Recorded::WorkerTurn { key, .. } => key.clone(),
-        Recorded::Answer {
-            rust,
-            target,
-            source,
-            args,
-        }
-        | Recorded::Resume {
-            rust,
-            target,
-            source,
-            args,
-            ..
-        } => key(*rust, *target, source, args),
-    }
-}
+use turns::{key, recorded_key};
 
 /// One ordered set (LLP 1027.002 D3, change 2): its members, the turn it
 /// has reserved, and the calls waiting behind it, in order.
@@ -116,6 +96,7 @@ pub struct Mixed<J, R> {
     javascript_reached: bool,
     app_id: String,
     grants: String,
+    child_grants: [exact_runner::ParsedGrants; 2],
     revision: String,
     retain_rust: Option<Retain<R>>,
     // The last bit keeps a tool reply's child token through dispatch.
@@ -131,7 +112,9 @@ pub struct Mixed<J, R> {
     delivery_phases: BTreeMap<u64, bool>,
     delivery_routes: BTreeMap<u64, u64>,
     stages: HashMap<(Key, Option<u64>), VecDeque<Stage>>,
-    turn_obs: HashMap<u64, (bool, usize, usize)>,
+    /// A main child's turn run at dispatch, by token: whether it is Rust's, its
+    /// entropy draws and clock reads, and the body read it asks for (in process only).
+    turn_obs: HashMap<u64, (bool, usize, usize, Option<BodyPull>)>,
     delivery_obs: HashMap<u64, (usize, usize)>,
     abandoned_draws: usize,
     abandoned_clocks: usize,
@@ -145,10 +128,6 @@ pub struct Mixed<J, R> {
 
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
-}
-
-fn kept_names(grants: &str) -> BTreeSet<String> {
-    Store::new(grants, []).granted().iter().cloned().collect()
 }
 
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
@@ -231,7 +210,15 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript.placement() == Placement::Worker,
             rust.placement() == Placement::Worker,
         ];
-        let overlap = !kept_names(javascript.grants()).is_disjoint(&kept_names(rust.grants()));
+        let child_grants = [
+            exact_runner::ParsedGrants::parse(javascript.grants()),
+            exact_runner::ParsedGrants::parse(rust.grants()),
+        ];
+        let overlap = !child_grants[0]
+            .granted()
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .is_disjoint(&child_grants[1].granted().iter().collect::<BTreeSet<_>>());
         let mut sets = Vec::new();
         let mut set_of = [None, None];
         if workers.iter().any(|w| *w) {
@@ -265,6 +252,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript_reached: true,
             app_id,
             grants,
+            child_grants,
             revision,
             retain_rust,
             continuations: BTreeMap::new(),
@@ -407,26 +395,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         Ok(answer)
     }
 
-    /// Record an ordered member's call; it runs at dispatch, one turn at a
-    /// time per set, against the store as committed then.
-    fn record(&mut self, set: usize, k: Key, recorded: Recorded) -> Result<Answer, DataError> {
-        let instance = self.generations[k.0 as usize].clone();
-        let token = self.token()?;
-        let fetch = match &recorded {
-            Recorded::Resume { fetch, .. } => *fetch,
-            _ => None,
-        };
-        self.recorded.insert(token, (set, recorded));
-        self.stages
-            .entry((k, fetch))
-            .or_default()
-            .push_back(Stage::Turn(token));
-        let mut request = Request::continuation::<crate::host_work::OrderedTurn>(token);
-        request.fetch = fetch;
-        request.module = instance;
-        Ok(Answer::Later(request))
-    }
-
     /// Start a recorded turn: a worker child records and dispatches its own
     /// job; a main child computes here, now, against a snapshot, and its
     /// envelope goes round through the host like any other reply.
@@ -434,9 +402,11 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         let Some((_, recorded)) = self.recorded.remove(&token) else {
             return Dispatch::Missing;
         };
-        let rust = match &recorded {
-            Recorded::WorkerTurn { key, .. } => key.0,
-            Recorded::Answer { rust, .. } | Recorded::Resume { rust, .. } => *rust,
+        let (rust, call) = match &recorded {
+            Recorded::WorkerTurn { key, call, .. } => (key.0, *call),
+            Recorded::Answer { rust, call, .. } | Recorded::Resume { rust, call, .. } => {
+                (*rust, *call)
+            }
         };
         self.sets[set].busy = true;
         self.sets[set].running = Some(Running::Turn {
@@ -444,11 +414,11 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             key: recorded_key(&recorded),
             child: None,
         });
-        let grants = self.child_grants(rust);
         if self.child_placement(rust) == Placement::Worker {
-            let mut scratch = Store::new(&grants, []);
+            let mut scratch = Store::new_parsed(&self.child_grants[rust as usize], []);
+            scratch.set_call(call);
             let answer = match recorded {
-                Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::continuation::<
+                Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::source_turn::<
                     crate::host_work::WorkerTurn,
                 >(child))),
                 Recorded::Answer {
@@ -498,16 +468,35 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     );
                     Dispatch::Run(Work::Now(Box::new(move || outcome)))
                 }
+                // Keepalive on a member's own work: refused by rule, so its stand-in crosses to `parse`.
+                Ok(Answer::Later(request))
+                    if request.continuation.is_some() && request.keepalive =>
+                {
+                    let child = request.continuation.expect("checked");
+                    if rust {
+                        self.rust.discard(child);
+                    } else {
+                        self.javascript.discard(child);
+                    }
+                    let (_, stand_in) = request
+                        .refused_stand_in()
+                        .expect("work is refused keepalive");
+                    let outcome =
+                        envelope::encode(Ok(Answer::Later(stand_in)), &mut scratch, Vec::new());
+                    Dispatch::Run(Work::Now(Box::new(move || outcome)))
+                }
                 Ok(Answer::Later(request)) if request.continuation.is_some() => {
                     let child = request.continuation.expect("checked");
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {
                         *c = Some(child);
                     }
+                    let _reset = turns::ResetCall::set(store, call);
                     let dispatch = if rust {
                         self.rust.dispatch(child, store)
                     } else {
                         self.javascript.dispatch(child, store)
                     };
+                    drop(_reset);
                     if matches!(dispatch, Dispatch::Missing | Dispatch::Held) {
                         self.sets[set].busy = false;
                         self.sets[set].running = None;
@@ -523,9 +512,8 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 }
             };
         }
-        let mut local = Store::new(&grants, envelope::snapshot(store, &grants));
-        local.set_clock_ms(store.clock_ms());
-        local.set_epoch_at_zero(store.epoch_at_zero());
+        let mut local = turns::child_store_parsed(&self.child_grants[rust as usize], store, call);
+        let first = matches!(recorded, Recorded::Answer { .. });
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),
             Recorded::Answer {
@@ -554,7 +542,10 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 outcome,
             ),
         };
-        self.record_turn_obs(token, rust, &local);
+        if first {
+            envelope::first_turn(&result, &mut local);
+        }
+        self.record_turn_obs(token, rust, &local, &result);
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
     }
@@ -601,14 +592,22 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         self.rust.note_storage_changed();
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.javascript.sequence_advanced(key, order) | self.rust.sequence_advanced(key, order)
+    }
+
     fn set_document_owner(&mut self, owner: u64) {
         self.javascript.set_document_owner(owner);
         self.rust.set_document_owner(owner);
     }
 
-    fn render_web(&mut self) {
-        self.javascript.render_web();
-        self.rust.render_web();
+    fn rendering_document(&self) -> bool {
+        self.javascript.rendering_document() || self.rust.rendering_document()
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
+        self.javascript.render_web(render.clone());
+        self.rust.render_web(render);
     }
 
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
@@ -1082,7 +1081,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         }
         match self.recorded.remove(&token) {
             Some((_, recorded)) => {
-                if let Recorded::WorkerTurn { key, child } = &recorded {
+                if let Recorded::WorkerTurn { key, child, .. } = &recorded {
                     if key.0 {
                         self.rust.discard(*child);
                     } else {
@@ -1320,9 +1319,9 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                 let next = self.token()?;
                 self.deliveries.insert(next, (token, outcome));
                 self.delivery_phases.insert(token, false);
-                return Ok(Some(
-                    Request::continuation::<crate::host_work::OrderedTurn>(next),
-                ));
+                return Ok(Some(Request::source_turn::<crate::host_work::OrderedTurn>(
+                    next,
+                )));
             }
             Some(false) => {
                 self.take_delivery_obs(token, envelope::is_turn(&outcome));
@@ -1410,12 +1409,8 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     /// are (`route_answer`); its replies come back through `module_delivery`,
     /// which delivers to that member. A Rust member makes none.
     fn take_reports(&mut self) -> Vec<exact_runner::Report> {
-        let grants = self.javascript.grants().to_string();
-        let mut reports = DataSource::take_reports(&mut self.javascript);
-        for report in &mut reports {
-            report.request.grants = Some(grants.clone());
-        }
-        reports
+        let reports = DataSource::take_reports(&mut self.javascript);
+        reports.into_iter().map(|r| self.route_report(r)).collect()
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
@@ -1434,10 +1429,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn replacement(&self, plan: &[u8], receipt: &str, module: Vec<u8>) -> Result<Self, DataError> {
-        if receipt.len() > 1024 * 1024
-            || module.len() > 32 * 1024 * 1024
-            || plan.len() > 32 * 1024 * 1024
-        {
+        if receipt.len() > 1 << 20 || module.len() > 32 << 20 || plan.len() > 32 << 20 {
             return Err(unavailable("mixed replacement exceeds its byte limit"));
         }
         let metadata: Json = serde_json::from_str(receipt)

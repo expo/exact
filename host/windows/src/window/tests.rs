@@ -1,5 +1,12 @@
 use super::*;
-use winit::platform::windows::WindowAttributesExtWindows;
+use winit::{event_loop::EventLoop, platform::windows::WindowAttributesExtWindows};
+
+#[path = "wake_tests.rs"]
+mod wake_tests;
+#[path = "web_tests.rs"]
+mod web_tests;
+#[path = "wheel_tests.rs"]
+mod wheel_tests;
 
 #[test]
 fn dirty_redraws_respect_the_present_retry_and_one_paint_per_refresh() {
@@ -89,10 +96,7 @@ fn present<D: DataSource>(p: &mut Presenter<D>, window: &exact_ink::device::d3d1
 #[ignore = "native Windows desktop, system caret blink enabled, EXACT_INK_DEVICE=d3d11"]
 #[allow(deprecated)]
 fn direct_window_blinks_without_a_softbuffer_surface() {
-    let events = EventLoop::<crate::accessibility::Event>::with_user_event()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
+    let events = wake::event_loop(|_| false).unwrap();
     let window = Rc::new(
         events
             .create_window(
@@ -128,25 +132,34 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
     let mut caret = crate::caret::Caret::default();
     caret.presented(owned.hwnd() as isize, p.caret_frame(), 1., None, started);
     let due = caret.deadline().expect("system caret blink enabled");
+    let proxy = events.create_proxy();
+    let wakes = wake::Wakes::new(proxy.clone()).unwrap();
     let mut state = App {
         service_causes: 0,
-        proxy: events.create_proxy(),
+        proxy,
+        wakes,
         accessibility: None,
         name: "Ink caret regression".into(),
         title: WindowTitle::default(),
         min_size: (1., 1.),
-        config: Config::from_env(&plan, ""),
+        config: test_config(&plan, ""),
+        local_plan: None,
         titlebar: None,
         own_app: Default::default(),
         window: Some(window),
+        fullscreen: WindowFullscreen::new(),
+        bounds: Default::default(),
         surface: None,
         preparing: None,
         jump_list_started: false,
         direct: true,
-        painter: PainterBoot::windows::<true>("{}"),
+        painter: PainterBoot::windows::<false>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
+        wheel: Default::default(),
+        wheel_sync_pending: false,
         started,
+        test_now_ms: None,
         pointer: (0., 0.),
         pointer_inside: false,
         focused: true,
@@ -159,6 +172,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         refit_after_scale: false,
         next_frame: started,
         redraw_pending: false,
+        service_wake: None,
         failed: false,
         minimized: false,
         occluded: false,
@@ -178,6 +192,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         tooltip: Default::default(),
         edit_menu: None,
         ime: Default::default(),
+        field_input: Default::default(),
         appearance: Default::default(),
         modal: Default::default(),
         dialogs: Default::default(),
@@ -188,10 +203,12 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         hidden: false,
         pending_show: None,
         reveal_awaited: None,
+        agent_ready: None,
         instance: None,
         cold_documents: Vec::new(),
         tray: None,
         presents: Default::default(),
+        web: Default::default(),
     };
     assert!(!state.presenter.as_ref().unwrap().dirty());
     state.blink(due).unwrap();
@@ -242,10 +259,7 @@ fn hiding_a_resident_window_releases_its_painter_and_preserves_its_canvas_and_ed
     }
 
     let size = [240u32, 120u32];
-    let mut events = EventLoop::<crate::accessibility::Event>::with_user_event()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
+    let mut events = wake::event_loop(|_| false).unwrap();
     let plan = contract::compile(
         r#"component App
   view
@@ -407,7 +421,7 @@ fn a_shown_window_reveals_the_still_its_canvas_asked_for() {
             ctx: &exact_canvas::Context2d,
             frame: &exact_canvas::Frame,
         ) -> Result<bool, exact_canvas::DrawError> {
-            ctx.clear_rect(0., 0., frame.width as f64, frame.height as f64);
+            ctx.clear_rect(0., 0., frame.width, frame.height);
             if let Some(path) = args.first().and_then(|v| v.as_str()) {
                 if !path.is_empty() {
                     ctx.draw_image_with_image_handle(path, 0., 0.)?;
@@ -437,10 +451,7 @@ fn a_shown_window_reveals_the_still_its_canvas_asked_for() {
     std::fs::write(&disk, &encoded).unwrap();
     let path = format!("app:/tmp/{name}");
 
-    let mut events = EventLoop::<crate::accessibility::Event>::with_user_event()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
+    let mut events = wake::event_loop(|_| false).unwrap();
     let plan = contract::compile(
         r#"component App
   state path = ""
@@ -542,7 +553,7 @@ fn text_without_a_physical_key_reaches_the_editor() {
     assert_eq!(
         key_names(
             PhysicalKey::Code(KeyCode::SuperLeft),
-            &Key::Named(NamedKey::Meta),
+            &Key::Named(NamedKey::Super),
             None
         ),
         ("MetaLeft".into(), "Meta".into())
@@ -574,6 +585,30 @@ fn early_redraws_preserve_cadence_and_stalls_resume_without_catch_up() {
     );
 }
 
+impl<D: DataSource + Default + 'static>
+    winit::application::ApplicationHandler<crate::accessibility::Event> for App<D>
+{
+    fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
+        self.new_events::<false>(events, cause);
+    }
+
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.resumed::<false>(events);
+    }
+
+    fn user_event(&mut self, events: &ActiveEventLoop, event: crate::accessibility::Event) {
+        self.service_event::<false>(events, event);
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        self.window_event::<false>(events, id, event);
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.about_to_wait::<false>(events);
+    }
+}
+
 pub(super) fn windowless_app(
     proxy: EventLoopProxy<crate::accessibility::Event>,
     plan: &[u8],
@@ -590,31 +625,53 @@ pub(super) fn windowless_app(
     test_app(proxy, plan, p)
 }
 
+pub(super) fn test_config(plan: &[u8], compat: &str) -> Config {
+    let mut config = Config::from_bake::<false>(plan, compat, Default::default());
+    config.launch = "/".into();
+    config.launch_external = false;
+    config.assets = Default::default();
+    config.scale = 1.0;
+    config.size = (420.0, 860.0);
+    config.agent = false;
+    config.smoke = false;
+    config.shot = None;
+    config.vnc = None;
+    config
+}
+
 fn test_app<D: DataSource>(
     proxy: EventLoopProxy<crate::accessibility::Event>,
     plan: &[u8],
     p: Presenter<D>,
 ) -> App<D> {
     let started = Instant::now();
+    let wakes = wake::Wakes::new(proxy.clone()).unwrap();
     App {
         service_causes: 0,
         proxy,
+        wakes,
         accessibility: None,
         name: "Frame scheduling regression".into(),
         title: WindowTitle::default(),
         min_size: (1., 1.),
-        config: Config::from_env(plan, ""),
+        config: test_config(plan, ""),
+        local_plan: None,
         titlebar: None,
         own_app: Default::default(),
         window: None,
+        fullscreen: WindowFullscreen::new(),
+        bounds: Default::default(),
         surface: None,
         preparing: None,
         jump_list_started: false,
         direct: true,
-        painter: PainterBoot::windows::<true>("{}"),
+        painter: PainterBoot::windows::<false>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
+        wheel: Default::default(),
+        wheel_sync_pending: false,
         started,
+        test_now_ms: None,
         pointer: (0., 0.),
         pointer_inside: false,
         focused: true,
@@ -627,6 +684,7 @@ fn test_app<D: DataSource>(
         refit_after_scale: false,
         next_frame: started,
         redraw_pending: false,
+        service_wake: None,
         failed: false,
         minimized: false,
         occluded: false,
@@ -646,6 +704,7 @@ fn test_app<D: DataSource>(
         tooltip: Default::default(),
         edit_menu: None,
         ime: Default::default(),
+        field_input: Default::default(),
         appearance: Default::default(),
         modal: Default::default(),
         dialogs: Default::default(),
@@ -656,10 +715,12 @@ fn test_app<D: DataSource>(
         hidden: false,
         pending_show: None,
         reveal_awaited: None,
+        agent_ready: None,
         instance: None,
         cold_documents: Vec::new(),
         tray: None,
         presents: Default::default(),
+        web: Default::default(),
     }
 }
 
@@ -668,28 +729,125 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
     let plan = contract::compile("component App\n  view\n    text \"idle\"\n")
         .unwrap()
         .encode();
-    let mut app = windowless_app(events.create_proxy(), &plan);
+    let proxy = events.create_proxy();
     let mut checked = false;
+    // The wake dispatch test runs first, over the loop's iterations, and the
+    // rest in the turn it ends in: several of them end the loop. Winit runs
+    // its first `AboutToWait` before it dispatches a message, so the dispatch
+    // test starts at its second, once the events the caller left (`modal.rs`'s
+    // wakes) are dispatched.
+    let mut settled = false;
+    let mut dispatch = None;
     events.run(|event, events| {
-        if !matches!(event, winit::event::Event::AboutToWait) { return; }
+        if checked {
+            return;
+        }
+        let Some(phase) = dispatch.as_mut() else {
+            if matches!(event, winit::event::Event::AboutToWait) {
+                if std::mem::replace(&mut settled, true) {
+                    dispatch = Some(wake_tests::Dispatch::start(events, proxy.clone()));
+                } else {
+                    events.set_control_flow(ControlFlow::Poll);
+                }
+            }
+            return;
+        };
+        if !phase.observe(&event, events) {
+            return;
+        }
+        dispatch = None;
+        // The fixture's clock starts here: the dispatch test can outlast
+        // the 500 ms timer below.
+        let mut app = windowless_app(proxy.clone(), &plan);
         let now = Instant::now();
         let retry = now + Duration::from_secs(1);
         app.presenter.as_mut().unwrap().frame();
         assert!(!app.presenter.as_ref().unwrap().dirty());
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait::<false>(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(retry));
         app.redraw_pending = true;
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait::<false>(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(retry));
         assert!(app.redraw_pending);
         app.next_frame = now + Duration::from_millis(500);
         app.frame_limit = Some(10);
-        app.wait(events, |_| (None, None));
+        app.wait::<false>(events, true, |_| (None, None));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(app.next_frame));
         app.frame_limit = None;
         app.redraw_pending = false;
-        app.about_to_wait(events);
+        app.about_to_wait::<false>(events);
         assert_eq!(events.control_flow(), ControlFlow::Wait);
+        // A pending reveal waits past AboutToWait, unrelated Wake, and stale RevealSettled
+        // until Focused(true) or its own RevealSettled(generation) arrives.
+        let held = std::rc::Rc::new(std::cell::Cell::new(false));
+        crate::clipboard::begin_reveal();
+        let stale = crate::clipboard::settling_reveal();
+        crate::clipboard::begin_reveal();
+        let generation = crate::clipboard::settling_reveal();
+        let flag = held.clone();
+        crate::clipboard::hold_probe(None, move |outcome| {
+            assert!(outcome == crate::clipboard::ProbeHold::Settled);
+            flag.set(true);
+        });
+        app.about_to_wait::<false>(events);
+        assert!(!held.get(), "about_to_wait must not settle a pending reveal");
+        app.service_event::<false>(events, crate::accessibility::Event::Wake);
+        assert!(!held.get(), "generic Wake must not settle a pending reveal");
+        app.service_event::<false>(events, crate::accessibility::Event::RevealSettled(stale));
+        assert!(
+            !held.get(),
+            "stale RevealSettled must not settle a newer reveal"
+        );
+        app.service_event::<false>(
+            events,
+            crate::accessibility::Event::RevealSettled(generation),
+        );
+        assert!(held.get(), "matching RevealSettled must settle the reveal");
+        // Minimizing or occluding a reopening window settles held probes and a later
+        // bring_forward restores the window instead of returning early while pending_show is set.
+        let min_window = Rc::new(
+            events
+                .create_window(
+                    Window::default_attributes()
+                        .with_title("Minimize reveal regression")
+                        .with_visible(false)
+                        .with_inner_size(LogicalSize::new(160., 80.)),
+                )
+                .unwrap(),
+        );
+        let mut min_app = windowless_app(app.proxy.clone(), &plan);
+        min_app.keep_running = true;
+        min_app.window = Some(min_window.clone());
+        min_app.hide();
+        min_app.bring_forward();
+        let min_settled = Rc::new(std::cell::Cell::new(false));
+        let flag = min_settled.clone();
+        crate::clipboard::hold_probe(None, move |outcome| {
+            assert!(outcome == crate::clipboard::ProbeHold::Settled);
+            flag.set(true);
+        });
+        min_window.set_minimized(true);
+        min_app.resized();
+        if min_app.minimized {
+            assert!(
+                min_settled.get(),
+                "minimizing during a pending reveal must settle held probes"
+            );
+        } else {
+            min_app.window_event::<false>(events, min_window.id(), WindowEvent::Occluded(true));
+            assert!(
+                min_settled.get(),
+                "occluding during a pending reveal must settle held probes"
+            );
+            min_app.occluded = false;
+        }
+        min_app.bring_forward();
+        assert_ne!(
+            min_window.is_minimized(),
+            Some(true),
+            "a subsequent bring_forward must restore a minimized pending reveal"
+        );
+        min_app.end();
         // A runner wake must win over the presenter's later retry.
         let timed = contract::compile("component App\n  state n = 0\n  action bump\n    n = n + 1\n  task timer mount\n    every(500, bump)\n  view\n    text \"idle\"\n").unwrap().encode();
         let (mut p, _) = Presenter::boot_with(&timed, (), (160., 80.), 1., Default::default(),
@@ -697,8 +855,45 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
         p.frame();
         let wake = p.wake_due_ms().unwrap();
         app.presenter = Some(p);
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait::<false>(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(app.started + Duration::from_secs_f64(wake / 1000.)));
+        app.config.agent = true;
+        app.started = now - Duration::from_secs(2);
+        let frozen = app.presenter.as_ref().unwrap().host().now();
+        app.wait::<false>(events, true, |_| (None, None));
+        assert_eq!(events.control_flow(), ControlFlow::Wait);
+        let p = app.presenter.as_mut().unwrap();
+        assert_eq!(App::input_time(p, app.started, true), frozen);
+        assert_eq!(p.wake_due_ms(), Some(wake));
+        assert_eq!(p.clock(wake), (wake, None));
+        assert!(p.wake_due_ms().unwrap() > wake);
+        // Focused, clean windowed agent with an active caret and a frame task must not spin.
+        let framed = contract::compile("component App\n  state ticks = 0\n  action tick\n    ticks = ticks + 1\n  task f mount\n    every(frame, tick)\n  view\n    input testId=\"field\"\n").unwrap().encode();
+        let mut agent_app = windowless_app(app.proxy.clone(), &framed);
+        agent_app.config.agent = true;
+        agent_app.focused = true;
+        agent_app.presenter.as_mut().unwrap().frame();
+        assert!(!agent_app.presenter.as_ref().unwrap().dirty());
+        assert!(agent_app.presenter.as_ref().unwrap().wants_display_frames());
+        agent_app.caret.arm_for_test(now - Duration::from_secs(1));
+        agent_app.wait::<false>(events, true, |_| (None, None));
+        assert_eq!(agent_app.service_wake, None);
+        assert_eq!(events.control_flow(), ControlFlow::Wait);
+        // Non-agent `wait` keeps wall-clock time for runner work even when `test_now_ms` is set.
+        let wall_timed = contract::compile("component App\n  state n = 0\n  action bump\n    n = n + 1\n  task timer mount\n    after(200, bump)\n  view\n    text \"idle\"\n").unwrap().encode();
+        let mut wall_app = windowless_app(app.proxy.clone(), &wall_timed);
+        wall_app.config.agent = false;
+        wall_app.presenter.as_mut().unwrap().frame();
+        wall_app.started = Instant::now() - Duration::from_millis(300);
+        wall_app.test_now_ms = Some(10.);
+        wall_app.wait::<false>(events, true, |_| (None, None));
+        assert_eq!(
+            wall_app.presenter.as_ref().unwrap().host().runner().slot("n"),
+            Some(&exact_runner::Value::Number(1.)),
+        );
+        wheel_tests::run(events, app.proxy.clone());
+        wake_tests::run(events, app.proxy.clone());
+        web_tests::run(events, app.proxy.clone());
         file_drop::tests::shell_selection_over_an_editor(events, app.proxy.clone()).unwrap();
         file_drop::tests::drag_out_and_in_round_trip(events, app.proxy.clone()).unwrap();
         document_title_reaches_the_window_without_drawing(events, app.proxy.clone());
@@ -855,7 +1050,7 @@ fn an_ended_app_is_served_no_more(
         .expect("the timer's wake");
     let left = due - app.started.elapsed().as_secs_f64() * 1000.;
     std::thread::sleep(Duration::from_secs_f64(left.max(0.) / 1000.) + Duration::from_millis(20));
-    app.about_to_wait(events);
+    app.about_to_wait::<false>(events);
     assert_eq!(
         app.presenter.as_ref().unwrap().wake_due_ms(),
         Some(due),
@@ -872,9 +1067,17 @@ fn the_session_end_asks_beforeunload_then_ends_in_order(
     events: &ActiveEventLoop,
     proxy: EventLoopProxy<crate::accessibility::Event>,
 ) {
-    use std::cell::RefCell;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SendMessageW, ENDSESSION_CLOSEAPP, ENDSESSION_CRITICAL, WM_ENDSESSION, WM_QUERYENDSESSION,
+    use std::cell::{Cell, RefCell};
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWM_CLOAKED_APP},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                IsWindowVisible, SendMessageW, ENDSESSION_CLOSEAPP, ENDSESSION_CRITICAL,
+                WM_ENDSESSION, WM_QUERYENDSESSION, WM_SHOWWINDOW,
+            },
+        },
     };
     let plan = contract::compile(
         "component App
@@ -924,6 +1127,7 @@ fn the_session_end_asks_beforeunload_then_ends_in_order(
         panic!("expected a Win32 window handle");
     };
     let hwnd = raw.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    let reveal_window = window.clone();
     app.window = Some(window);
     let app = Rc::new(RefCell::new(app));
     // Re-installing on the same HWND must be a safe no-op.
@@ -954,10 +1158,109 @@ fn the_session_end_asks_beforeunload_then_ends_in_order(
         1,
         "second query passes once beforeunload stops preventing"
     );
+    let cloaked = || {
+        let mut flags = 0u32;
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut flags as *mut u32).cast(),
+                size_of_val(&flags) as u32,
+            )
+        };
+        assert!(hr >= 0, "DWMWA_CLOAKED failed: {hr:#x}");
+        flags & DWM_CLOAKED_APP != 0
+    };
+    {
+        let pending = lifecycle::PendingShow::begin(&reveal_window, (1., 1.))
+            .expect("PendingShow::begin must cloak and show the Win32 window");
+        assert_ne!(
+            unsafe { IsWindowVisible(hwnd) },
+            0,
+            "PendingShow::begin must show the native HWND"
+        );
+        assert!(cloaked(), "PendingShow::begin must cloak the native HWND");
+        let mut state = app.borrow_mut();
+        state.pending_show = Some(pending);
+        crate::clipboard::begin_reveal();
+    }
+    struct HideObserver {
+        app: Rc<RefCell<App<Saving>>>,
+        hid: Cell<bool>,
+        app_unborrowed: Cell<bool>,
+    }
+    unsafe extern "system" fn observe_hide(
+        window: HWND,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        _subclass: usize,
+        data: usize,
+    ) -> isize {
+        if message == WM_SHOWWINDOW && wparam == 0 {
+            let observer = unsafe { &*(data as *const HideObserver) };
+            observer.hid.set(true);
+            observer
+                .app_unborrowed
+                .set(observer.app.try_borrow_mut().is_ok());
+        }
+        unsafe { DefSubclassProc(window, message, wparam, lparam) }
+    }
+    struct SubclassGuard {
+        hwnd: HWND,
+    }
+    impl Drop for SubclassGuard {
+        fn drop(&mut self) {
+            unsafe { RemoveWindowSubclass(self.hwnd, Some(observe_hide), 1) };
+        }
+    }
+    let observer = HideObserver {
+        app: app.clone(),
+        hid: Cell::new(false),
+        app_unborrowed: Cell::new(false),
+    };
+    assert_ne!(
+        unsafe { SetWindowSubclass(hwnd, Some(observe_hide), 1, &observer as *const _ as usize) },
+        0,
+        "test subclass installation must succeed"
+    );
+    let guard = SubclassGuard { hwnd };
+    let session_settled = Rc::new(Cell::new(false));
+    let flag = session_settled.clone();
+    crate::clipboard::hold_probe(None, move |outcome| {
+        assert!(outcome == crate::clipboard::ProbeHold::Settled);
+        flag.set(true);
+    });
     unsafe { SendMessageW(hwnd, WM_ENDSESSION, 1, ENDSESSION_CLOSEAPP as isize) };
+    drop(guard);
     assert!(
         app.borrow().ended,
         "confirmed WM_ENDSESSION marks the app ended"
+    );
+    assert!(
+        app.borrow().pending_show.is_none(),
+        "confirmed WM_ENDSESSION cancels any pending reveal"
+    );
+    assert!(
+        observer.hid.get(),
+        "confirmed WM_ENDSESSION must invoke PendingShow::cancel to hide the native HWND"
+    );
+    assert!(
+        observer.app_unborrowed.get(),
+        "confirmed WM_ENDSESSION must cancel PendingShow after releasing the App borrow"
+    );
+    assert_eq!(
+        unsafe { IsWindowVisible(hwnd) },
+        0,
+        "confirmed WM_ENDSESSION must hide the native HWND"
+    );
+    assert!(
+        !cloaked(),
+        "confirmed WM_ENDSESSION must uncloak the native HWND"
+    );
+    assert!(
+        session_settled.get(),
+        "confirmed WM_ENDSESSION settles held clipboard probes"
     );
     assert!(
         landed(&app.borrow()),
@@ -1040,7 +1343,7 @@ fn document_title_reaches_the_window_without_drawing(
                 None
             );
         }
-        app.wait(events, |_| (None, None));
+        app.wait::<false>(events, true, |_| (None, None));
         let title = title.unwrap_or(&app.name);
         assert_eq!(window.title(), title);
         assert_eq!(
@@ -1051,7 +1354,7 @@ fn document_title_reaches_the_window_without_drawing(
     assert_eq!(app.frames, initial_frames);
 
     app.started -= Duration::from_secs(60);
-    app.wait(events, |_| (None, None));
+    app.wait::<false>(events, true, |_| (None, None));
     let p = app.presenter.as_mut().unwrap();
     let access = app.accessibility.as_mut().unwrap();
     assert_eq!(window.title(), "Timed document");
@@ -1094,10 +1397,7 @@ fn newly_drawable_windows_discard_occlusion_deadlines_but_keep_cadence() {
 #[ignore = "native Windows desktop, EXACT_INK_DEVICE=d3d11"]
 #[allow(deprecated)]
 fn a_hidden_window_reaches_first_pixel_without_a_present() {
-    let events = EventLoop::<crate::accessibility::Event>::with_user_event()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
+    let events = wake::event_loop(|_| false).unwrap();
     let window = Rc::new(
         events
             .create_window(
@@ -1141,10 +1441,7 @@ fn a_hidden_window_reaches_first_pixel_without_a_present() {
 fn beforeunload_sees_an_edit_the_native_editor_still_holds() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, WM_CHAR, WM_LBUTTONDOWN};
     std::env::set_var("EXACT_INK_RICHEDIT", "1");
-    let events = EventLoop::<crate::accessibility::Event>::with_user_event()
-        .with_any_thread(true)
-        .build()
-        .unwrap();
+    let events = wake::event_loop(|_| false).unwrap();
     let window = Rc::new(
         events
             .create_window(

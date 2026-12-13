@@ -21,8 +21,11 @@ pub fn eval_constant(
         plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: Some(crate::formatting),
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: Some(crate::fold_accents_bounded),
         geometry: None,
         slots: &[],
         derives: &[],
@@ -38,9 +41,16 @@ pub fn eval_constant(
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
-    let (result, (read, accounting)) =
-        eval_machine_main::<true, _>(code, &env, &[], &mut Scratch::default(), None, |run| {
+    let (result, (read, accounting)) = eval_machine_main(
+        true,
+        code,
+        &env,
+        &[],
+        &mut Scratch::default(),
+        None,
+        |run| {
             (
                 run.refused_read.clone(),
                 Accounting {
@@ -49,7 +59,8 @@ pub fn eval_constant(
                     call_depth: run.depth,
                 },
             )
-        });
+        },
+    );
     (
         result
             .map(|outcome| outcome.value)

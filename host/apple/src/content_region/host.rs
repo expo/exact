@@ -59,12 +59,7 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn region_request_json_known(&self, id: u64, known: u64) -> Result<String, String> {
         slot_region(&self.content_region)
             .ok_or("no content region")?
-            .request_json(
-                self.runner.kernel(),
-                id,
-                known,
-                self.runner.resolved_locale(),
-            )
+            .request_json(self.runner.kernel(), id, known, self.runner.page_lang())
     }
     /// Selected immutable publication identity, including retained old content.
     pub fn region_publication_id(&self) -> Option<u64> {
@@ -172,6 +167,7 @@ impl<D: DataSource> Host<D> {
             }
             self.emit_paragraphs(batch);
             self.collections_json.clear();
+            self.collections_last = None;
             self.collection_heads = None;
         }
         Ok(())
@@ -295,6 +291,10 @@ impl<D: DataSource> Host<D> {
                 .chain(&receipt.shell.flow_changed)
                 .copied(),
         );
+        self.pending_restyle
+            .extend(receipt.shell.restyled.iter().copied());
+        self.svg
+            .note_layout_updated(self.runner.kernel(), &receipt.shell.updated);
         if region.native.is_some()
             && receipt.shell.flow_changed.iter().any(|key| {
                 self.runner
@@ -388,6 +388,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 crate::link::Links::ALL,
                 None,
+                None,
                 |_| Ok(()),
             )?;
             host.commit_boot();
@@ -416,20 +417,21 @@ impl<D: DataSource> Host<D> {
             .is_some_and(|n| within(self.runner.kernel(), n.key, region.binding.content))
     }
     pub(super) fn native_retire_removed_owner_linked(&mut self, batch: &mut Batch) {
-        let Some(region) = slot_region(&self.content_region).filter(|r| r.native.is_some()) else {
+        let Some(region) = slot_region(&self.content_region) else {
             return;
         };
-        if self
-            .runner
-            .kernel()
-            .node_by_key(region.binding.owner)
-            .is_some()
-            && self
-                .runner
-                .kernel()
-                .node_by_key(region.binding.content)
-                .is_some()
-        {
+        let kernel = self.runner.kernel();
+        let owner_live = kernel.node_by_key(region.binding.owner).is_some();
+        let content_live = kernel.node_by_key(region.binding.content).is_some();
+        if region.native.is_none() {
+            if !owner_live {
+                self.content_region = None;
+                let _ = self.runner.kernel_mut().set_content_region(None);
+                batch.region(r#"{"op":"region","disabled":"registered owner removed"}"#);
+            }
+            return;
+        }
+        if owner_live && content_live {
             return;
         }
         let region = slot_region_mut(&mut self.content_region).unwrap();
@@ -450,6 +452,7 @@ impl<D: DataSource> Host<D> {
         // Retire kernel-owned artifact aliases too. This is terminal for this
         // explicit registration; no ViewId reuse can silently register a new owner.
         let _ = self.runner.kernel_mut().set_content_region(None);
+        self.content_region = None;
     }
     pub(super) fn native_note_receipts_linked(&mut self, receipts: &[Timed]) {
         let Some(region) = slot_region(&self.content_region).filter(|r| r.native.is_some()) else {
@@ -915,16 +918,13 @@ impl<D: DataSource> Host<D> {
                     .engine
                     .value(motion_node(node.header.key), property)
                     .unwrap_or(target);
-                staged.present(
-                    node.header.id,
-                    property.name(),
-                    value.x,
-                    if property == Property::Translate {
-                        value.y
-                    } else {
-                        0.0
-                    },
-                );
+                let values = match property {
+                    Property::Translate | Property::Rotate | Property::Scale => {
+                        [value.x, value.y, value.z, value.w]
+                    }
+                    _ => [value.x, 0.0, 0.0, 0.0],
+                };
+                super::presence::emit_present_op(&mut staged, node.header.id, property, values);
             }
         }
         // The global collection op contains outside live rows plus this exact B.
@@ -983,6 +983,7 @@ impl<D: DataSource> Host<D> {
         }
         self.mirror.entry(owner_id).or_default().children = owner_children.into_boxed_slice();
         self.collections_json = collections_json;
+        self.collections_last = None;
         self.collection_heads = None;
         native.selected = Some(SelectedNative {
             identity: candidate.identity,

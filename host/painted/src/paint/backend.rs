@@ -170,8 +170,10 @@ pub trait Backend {
     /// A new frame of this size in points at this scale, cleared to the
     /// page's colour ([`Backend::page`]; white until one is told).
     fn begin(&mut self, width: f32, height: f32, scale: f32);
-    /// The raster backing's origin and size in device pixels after `begin`.
-    fn raster_extent(&self) -> Option<crate::placement::RasterExtent> {
+    /// The raster backing after `begin`, as [`crate::placement::PixelSpace`]
+    /// gives it; `None` for a backend whose backing is the frame's own
+    /// points over the window.
+    fn pixel_space(&self) -> Option<crate::placement::PixelSpace> {
         None
     }
     /// Release idle renderer storage, keeping the visible frame unless hidden.
@@ -245,6 +247,13 @@ pub trait Backend {
     /// Fill one colour's share of a border (LLP 1053 G2): region even-odd,
     /// clipped by its side (non-zero) and optional ring (even-odd).
     fn fill_border(&mut self, part: &border::BorderFill, ts: Transform);
+    /// Whether [`Self::fill_ring`] draws a single-colour round-cornered border
+    /// ring directly, letting the walk skip building path ops.
+    fn supports_ring(&self) -> bool {
+        false
+    }
+    /// Draw a single-colour round-cornered border ring directly.
+    fn fill_ring(&mut self, _color: [u8; 4], _ring: &border::Ring, _ts: Transform) {}
     /// Draw a picture scaled into `dst`, clipped to every shape in `clips`.
     /// An explicit tint replaces its RGB through the picture's alpha alone.
     fn image(
@@ -301,6 +310,11 @@ pub trait Backend {
     fn pop_filter(&mut self) {}
     /// Composite a rendered canvas child (not a decoded image asset).
     fn surface_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4);
+    /// [`Self::surface_image`] with `dst` in the backing's points
+    /// ([`Self::pixel_space`]).
+    fn backing_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4) {
+        self.surface_image(pixels, dst);
+    }
     /// Composite a 2D canvas's bitmap into `dst`, clipped (LLP 1056 D7).
     fn canvas(&mut self, pixels: &Arc<Pixmap>, dst: Rect4, clips: &[Shape], ts: Transform);
     /// Composite a canvas snapshot whose changed backing pixels are known.
@@ -429,6 +443,12 @@ pub trait Backend {
     fn rows(&self) -> bool {
         false
     }
+    /// Whether a scroller that scrolls only across keeps rows too, as one
+    /// that scrolls down does: a reader that moves a row group on either
+    /// axis can then move a carousel without a paint.
+    fn sideways_rows(&self) -> bool {
+        false
+    }
     /// Whether what this backend draws is replayed on a display's pixels,
     /// box by box: the painter then draws each box on whole pixels
     /// (`Painter::drawn`).
@@ -466,6 +486,18 @@ pub trait Backend {
     }
     /// Whether a retained row's recording already names this native element.
     fn row_names_native(&self, _row: u32, _id: ViewId) -> bool {
+        false
+    }
+    /// Whether a retained row's recording names any native element matching `pred(id, kind, props, len)`.
+    fn row_has_native(
+        &self,
+        _row: u32,
+        _pred: &dyn Fn(ViewId, u32, &[u32], usize) -> bool,
+    ) -> bool {
+        false
+    }
+    /// Whether the current clip stack leaves nothing visible in any rigid segment.
+    fn clipped_out(&self) -> bool {
         false
     }
     /// Whether an existing recording may stay in cache while fully clipped,
@@ -524,6 +556,11 @@ pub trait Backend {
     /// colour (a `color` or `background-color` transition): it keeps the
     /// drawing.
     fn layer_recolored(&mut self) {}
+    /// Whether this backend lowers animated layers (`layer_begin` accepts
+    /// them), so geometry walks preserve reader-played hit chains.
+    fn supports_layers(&self) -> bool {
+        false
+    }
     /// A node its reader animates (`crate::host::lower`): what follows, to
     /// [`Backend::layer_end`], is its layer `key`, moved and faded about
     /// `pivot` in `ts`'s space. Percentage translations use the width and height

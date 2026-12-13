@@ -5,7 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { hostname, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { engineTests, need, notApplicable } from './coverage.mjs';
-import { chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
+import { cdpBrowser, chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, suiteBrowser, webkitHome, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
+import { evaluateAgentRequest } from './agent-playwright.mjs';
+import { isNavigationContextError, missingAdapterError } from './agent-web.mjs';
 import { resolveApp } from './app.mjs';
 import { open, webFrame } from './agent.mjs';
 import { crop, decodePng } from './png.mjs';
@@ -13,6 +15,70 @@ import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { bundleHostModule } from '../host/web-js/glue.mjs';
 
 const engineTest = await engineTests();
+let faultModule;
+for (const browser of ['chrome', 'firefox', 'webkit']) {
+  engineTest[browser](`the ${browser} carrier preserves unknown fault keys`, async () => {
+    faultModule ??= bundleHostModule(resolve(import.meta.dir, '..'), 'faults.js');
+    const source = await faultModule;
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      if (new URL(request.url).pathname === '/faults.js') {
+        return new Response(source, { headers: { 'content-type': 'text/javascript' } });
+      }
+      return new Response(`<!doctype html><div id="exact-root" data-boot-ms="1"></div><script>
+        const ready = import('/faults.js');
+        globalThis.exact = { ready, async agentSettled(req) { return (await ready).faultOp(req.faults); } };
+      </script>`, { headers: { 'content-type': 'text/html' } });
+    } });
+    let session;
+    try {
+      session = await open({ host: 'web', app: 'shelf', browser, url: server.url.href });
+      const { ask } = session.carrier;
+      const before = await ask({ op: 'prefer', faults: { fail: '/feed' } });
+      for (const [faults, key] of [
+        [JSON.parse('{"pass":"/feed","__proto__":null}'), '__proto__'],
+        [{ pass: '/feed', holdSource: undefined }, 'holdSource'],
+      ]) {
+        const reply = await ask({ op: 'prefer', faults });
+        expect([reply.error, await ask({ op: 'prefer', faults: {} })]).toEqual([
+          `fault operation \`${key}\` is unavailable on the web`, before,
+        ]);
+      }
+      await expect(ask({ op: 'prefer', faults: { failSource: 'feedWindow', times: NaN } })).rejects.toThrow('fail source: `times` is a positive integer');
+      expect(await ask({ op: 'prefer', faults: {} })).toEqual(before);
+      expect(before.faults).toMatchObject([{ prefix: '/feed', armed: true }]);
+    } finally { try { await session?.close(); } finally { server.stop(true); } }
+  });
+}
+
+need('chrome', chromium().unavailable)('the playwright fault carrier preserves both __proto__ keys and non-JSON values', async () => {
+  faultModule ??= bundleHostModule(resolve(import.meta.dir, '..'), 'faults.js');
+  const source = await faultModule;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    if (new URL(request.url).pathname === '/faults.js') {
+      return new Response(source, { headers: { 'content-type': 'text/javascript' } });
+    }
+    return new Response(`<!doctype html><script>
+      const ready = import('/faults.js');
+      globalThis.exact = { async agentSettled(req) { return (await ready).faultOp(req.faults); } };
+    </script>`, { headers: { 'content-type': 'text/html' } });
+  } });
+  const browser = await suiteBrowser('chromium');
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const before = await evaluateAgentRequest(page, { op: 'prefer', faults: { fail: '/feed' } });
+    const protoReply = await evaluateAgentRequest(page, JSON.parse('{"op":"prefer","faults":{"pass":"/feed","__proto__":null}}'));
+    const undefReply = await evaluateAgentRequest(page, { op: 'prefer', faults: { pass: '/feed', holdSource: undefined } });
+    const nanReply = await evaluateAgentRequest(page, { op: 'prefer', faults: { failSource: 'feedWindow', times: NaN } });
+    expect(protoReply).toEqual({ error: 'fault operation `__proto__` is unavailable on the web' });
+    expect(undefReply).toEqual({ error: 'fault operation `holdSource` is unavailable on the web' });
+    expect(nanReply).toEqual({ malformed: true, error: 'fail source: `times` is a positive integer' });
+    expect(await evaluateAgentRequest(page, { op: 'prefer', faults: {} })).toEqual(before);
+  } finally {
+    try { await browser.close(); } finally { server.stop(true); }
+  }
+});
+
 let guestInputModule;
 for (const browser of ['chrome', 'firefox', 'webkit']) {
   engineTest[browser](`iframe taps reach the guest at the displayed point (${browser})`, async () => {
@@ -47,7 +113,8 @@ for (const browser of ['chrome', 'firefox', 'webkit']) {
 
 need('chrome', chromium().unavailable)('scaled avatars keep identical pixels after loading and remounting', async () => {
   const style = readFileSync(new URL('../host/web/index.html', import.meta.url), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
-  const events = glueDeclarations(readFileSync(new URL('../host/web/wasm/views.js', import.meta.url), 'utf8'), ['imageEvents']);
+  const [events, size] = [['../host/web/wasm/views.js', ['imageEvents']], ['../host/web/symbol-geometry.js', ['naturalSize', 'completeFailed']]]
+    .map(([file, names]) => glueDeclarations(readFileSync(new URL(file, import.meta.url), 'utf8'), names));
   let requested = Promise.withResolvers(), release = Promise.withResolvers();
   const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
     const path = new URL(request.url).pathname;
@@ -60,6 +127,10 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
       <div style="position:absolute;left:800px;top:1600px;width:100px;height:100px"></div>
       <script>
         const imageProbes = new Map(), inflight = new Set(), IMAGE_ERROR = 'image', CORS_ERROR = 'cors';
+        const pageErrors = [];
+        addEventListener('error', e => pageErrors.push(e.message));
+        addEventListener('unhandledrejection', e => pageErrors.push(String(e.reason)));
+        ${size}
         ${events}
         const root = document.getElementById('exact-root');
         globalThis.mount = scheme => {
@@ -119,11 +190,31 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
     const width = pixels[0] - x, height = pixels[1] - y;
     expect(Buffer.compare(crop(picture, 0, 0, width, height).data, crop(viewport, x, y, width, height).data)).toBe(0);
     expect(await evaluate(() => [scrollX, scrollY])).toEqual(scroll);
+    expect(await evaluate(() => pageErrors)).toEqual([]);
   } finally {
     release.resolve();
     try { await session?.close(); }
     finally { server.stop(true); rmSync(dir, {recursive:true, force:true}); }
   }
+}, 30000);
+
+// `--disable-features=OverlayScrollbar` has Chromium draw its scrollbars beside the content on any Mac, as a Mac with a
+// mouse attached does: 15 px of a scroller's width and of its height, unless the launch hides them.
+need('chrome', chromium().unavailable)('a suite\'s Chromium gives a scrollbar no room on a machine that always shows them', async () => {
+  const args = ['--disable-features=OverlayScrollbar'];
+  const room = `(() => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.style.cssText = 'width:100px;height:100px;overflow:scroll';
+    return [box.offsetWidth - box.clientWidth, box.offsetHeight - box.clientHeight];
+  })()`;
+  let cdp, playwright;
+  try {
+    cdp = await cdpBrowser({ args });
+    const { sessionId } = await cdp.page();
+    expect((await cdp.cdp.send('Runtime.evaluate', { expression: room, returnByValue: true }, sessionId)).result.value).toEqual([0, 0]);
+    playwright = await suiteBrowser('chromium', { args });
+    expect(await (await playwright.newPage()).evaluate(room)).toEqual([0, 0]);
+  } finally { await cdp?.close(); await playwright?.close(); }
 }, 30000);
 
 const bar = (at, color, top, height) => `<i style="position:absolute;left:${at}px;top:${top}px;width:100px;height:${height}px;background:${color}"></i>`;
@@ -173,6 +264,70 @@ for (const [name, html, body, scrolls] of [
     }
   }, 30000);
 }
+
+need('chrome', chromium().unavailable)('a still screenshot does not resize the viewport or restart finished @media display animations', async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(`<!doctype html>
+    <style>
+      body { margin: 0; background: #ffffff; }
+      @keyframes fadeIn { from { opacity: 0; } }
+      .wrap-show { display: none; height: 40px; }
+      @media (min-width: 768px) { .wrap-show { display: flex; } }
+      .wrap-hide { display: flex; height: 40px; }
+      @media (max-width: 767px) { .wrap-hide { display: none; } }
+      .self-show { display: none; width: 40px; height: 40px; background: #d00000; animation: fadeIn 200ms ease; }
+      @media (min-width: 10px) { .self-show { display: flex; } }
+      .box { width: 40px; height: 40px; background: #d00000; animation: fadeIn 200ms ease; }
+      .mid { width: 40px; height: 40px; background: #00d000; animation: fadeIn 200ms linear; }
+    </style>
+    <div id="exact-root" data-boot-ms="0">
+      <div class="wrap-show"><div id="a" class="box"></div></div>
+      <div class="wrap-hide"><div id="b" class="box"></div></div>
+      <div id="c" class="self-show"></div>
+      <div class="wrap-show"><div id="mid" class="mid"></div></div>
+    </div>
+    <script>globalThis.exact = { ready: Promise.resolve(), agentSettled: async () => ({}) };</script>`, { headers: { 'content-type': 'text/html' } }) });
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-media-anim-shot-'));
+  let session;
+  try {
+    session = await open({ host: 'web', url: server.url.href, size: [1440, 900] });
+    const { evaluate } = session.carrier;
+    await evaluate(`(async () => {
+      for (const id of ['a', 'b', 'c']) {
+        const a = document.getElementById(id).getAnimations()[0];
+        a.finish(); await a.finished;
+      }
+      const mid = document.getElementById('mid').getAnimations()[0];
+      mid.pause(); mid.currentTime = 100;
+    })()`);
+    await webFrame(evaluate);
+    await evaluate(`(() => {
+      window.__events = [];
+      addEventListener('resize', () => window.__events.push('resize'));
+      matchMedia('(min-width: 10px)').addEventListener('change', () => window.__events.push('mm10'));
+      matchMedia('(max-width: 767px)').addEventListener('change', () => window.__events.push('mm767'));
+      document.addEventListener('animationstart', e => window.__events.push('anim:' + e.target.id));
+    })()`);
+    const path = resolve(dir, 'shot.png');
+    await session.screenshot(path);
+    const { width, data } = decodePng(readFileSync(path));
+    const dpr = await evaluate(() => devicePixelRatio);
+    const pixel = (x, y) => {
+      const at = (Math.round(y * dpr) * width + Math.round(x * dpr)) * 4;
+      return [data[at], data[at + 1], data[at + 2]];
+    };
+    expect(pixel(20, 20)).toEqual([208, 0, 0]);
+    expect(pixel(20, 60)).toEqual([208, 0, 0]);
+    expect(pixel(20, 100)).toEqual([208, 0, 0]);
+    expect(await evaluate(`({
+      events: window.__events,
+      running: ['a', 'b', 'c'].map(id => document.getElementById(id).getAnimations().length),
+      mid: document.getElementById('mid').getAnimations().map(a => [a.playState, a.currentTime]),
+    })`)).toEqual({ events: [], running: [0, 0, 0], mid: [['paused', 100]] });
+  } finally {
+    try { await session?.close(); }
+    finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  }
+}, 30000);
 
 const posix = process.platform === 'win32' ? 'SingletonLock is a POSIX symlink' : null;
 for (const source of ['SingletonLock', 'browser-owner']) {
@@ -629,6 +784,23 @@ test('suite owns contexts on one browser', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 45000);
 
+// Without the home, `kept` is made in ~/Library/WebKit/org.webkit.Playwright and stays there.
+notApplicable(process.platform === 'darwin' ? null : 'macOS only', { test: engineTest.webkit })(
+  "a persistent WebKit context given a home keeps its pages' origin-private files under it", async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }) });
+  const home = mkdtempSync(resolve(tmpdir(), 'exact-webkit-home-'));
+  try {
+    const { webkit } = await import('playwright-core');
+    const context = await webkit.launchPersistentContext(home, webkitHome(home));
+    try {
+      const page = await context.newPage();
+      await page.goto(server.url.href);
+      await page.evaluate(async () => { await (await navigator.storage.getDirectory()).getDirectoryHandle('kept', { create: true }); });
+      expect([...new Bun.Glob('**/FileSystem/kept').scanSync({ cwd: home, onlyFiles: false })]).toHaveLength(1);
+    } finally { await context.close(); }
+  } finally { server.stop(true); rmSync(home, { recursive: true, force: true }); }
+}, 30000);
+
 test('the benchmark handles a missing initial page, retries navigation and closes Chrome on failures', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-bench-close-'));
   const chrome = resolve(dir, 'chrome'), log = resolve(dir, 'browser.json');
@@ -691,22 +863,143 @@ branded(
     const dir = mkdtempSync(resolve(tmpdir(), 'exact-branded-close-'));
     const temporary = spawnSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).stdout.trim();
     const clones = resolve(temporary, '../X', process.env.CHROME.includes('Canary') ? 'com.google.Chrome.canary.code_sign_clone' : 'com.google.Chrome.code_sign_clone');
-    const names = () => existsSync(clones) ? readdirSync(clones) : [];
-    const before = new Set(names()), added = () => names().filter(name => !before.has(name));
-    const source = `import { test } from 'bun:test';
-import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
-test('browser', async () => { const b = await cdpBrowser(); await b.page(); await b.close(); if (process.env.BROWSER_FAIL) throw new Error('fixture failure'); });`;
-    const suite = resolve(dir, 'branded.test.mjs');
-    writeFileSync(suite, source);
+    const helper = resolve(dir, 'observe.mjs'), suite = resolve(dir, 'branded.test.mjs');
+    writeFileSync(helper, `import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { cdpBrowser, pollUntil } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
+const clones = ${JSON.stringify(clones)}, chrome = process.env.CHROME + ' ';
+const names = () => existsSync(clones) ? readdirSync(clones) : [];
+const chromes = () => spawnSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).stdout.split('\\n')
+  .map(l => /^\\s*(\\d+)\\s+(\\d+)\\s+(.*)$/.exec(l)).filter(m => m && m[3].startsWith(chrome))
+  .map(m => ({ pid: +m[1], ppid: +m[2] }));
+export async function run(recordPath) {
+  const before = new Set(names()), chromesBefore = new Set(chromes().map(r => r.pid));
+  const b = await cdpBrowser();
+  await b.page();
+  const sample = () => {
+    const all = chromes(), own = all.find(r => r.ppid === process.pid)?.pid ?? null;
+    const otherNewChromes = all.map(r => r.pid).filter(pid => !chromesBefore.has(pid) && pid !== own);
+    const candidates = names().filter(n => !before.has(n));
+    return { candidates, otherNewChromes };
+  };
+  const observed = await pollUntil(sample, s => s.candidates.length > s.otherNewChromes.length, { bound: 2000, interval: 25 });
+  writeFileSync(recordPath, JSON.stringify(observed));
+  await b.close();
+}
+`);
+    writeFileSync(suite, `import { test } from 'bun:test';
+import { run } from ${JSON.stringify(helper)};
+test('browser', async () => { await run(process.env.BRANDED_RECORD); if (process.env.BROWSER_FAIL) throw new Error('fixture failure'); });
+`);
+    const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let rival = null;
     try {
       for (const mode of ['script', 'test', 'failure']) {
-        const args = mode === 'script' ? ['-e', `import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))}; const b = await cdpBrowser(); await b.page(); await b.close();`] : ['test', suite];
-        const run = spawnSync(process.execPath, args, { env: { ...process.env, BROWSER_FAIL: mode === 'failure' ? '1' : '' }, encoding: 'utf8', timeout: 20000 });
+        // Launch another branded Chrome mid-test and keep it open so concurrent drives' copies are exercised.
+        if (mode === 'test') {
+          rival = Bun.spawn([process.execPath, '-e', `import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
+const b = await cdpBrowser(); await b.page(); console.log('READY');
+await Bun.stdin.text(); await b.close();`], { env: process.env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' });
+          const reader = rival.stdout.getReader();
+          let out = '';
+          while (!out.includes('READY')) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            out += new TextDecoder().decode(value);
+          }
+          reader.releaseLock();
+        }
+        const record = resolve(dir, `${mode}.json`);
+        const args = mode === 'script' ? ['-e', `import { run } from ${JSON.stringify(helper)}; await run(${JSON.stringify(record)});`] : ['test', suite];
+        const run = spawnSync(process.execPath, args, { env: { ...process.env, BRANDED_RECORD: record, BROWSER_FAIL: mode === 'failure' ? '1' : '' }, encoding: 'utf8', timeout: 20000 });
         expect(run.error).toBeUndefined();
         expect(run.status).toBe(mode === 'failure' ? 1 : 0);
-        // Chrome's orphaned cleanup helper polls its parent once a second.
-        expect(await pollUntil(added, value => value.length === 0, { bound: 5000, interval: 100 })).toEqual([]);
+        const { candidates, otherNewChromes } = JSON.parse(readFileSync(record, 'utf8'));
+        expect(candidates.length).toBeGreaterThan(0);
+        // Chrome's orphaned cleanup helper polls its parent once a second. Check only the copies this browser made.
+        const state = () => {
+          const remaining = candidates.filter(name => existsSync(resolve(clones, name)));
+          const otherAlive = otherNewChromes.filter(alive).length;
+          return { remaining, otherAlive, removed: candidates.length - remaining.length };
+        };
+        const settled = await pollUntil(state, s => s.removed >= 1 && s.remaining.length <= s.otherAlive, { bound: 5000, interval: 100 });
+        expect(settled.removed).toBeGreaterThanOrEqual(1);
+        expect(settled.remaining.length).toBeLessThanOrEqual(settled.otherAlive);
       }
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+    } finally {
+      if (rival) {
+        try { rival.stdin.end(); } catch {}
+        await rival.exited.catch(() => {});
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 60000,
 );
+
+test('missingAdapterError names document replacement without leaking credentials, query or fragment', () => {
+  expect(missingAdapterError().message).toBe('the page has no agent adapter: open a development build with ?agent=1');
+  expect(missingAdapterError({ replaced: true }).message).toBe(
+    'a navigation replaced the driven document: the page no longer has an agent adapter',
+  );
+  expect(missingAdapterError({ replaced: true, url: 'http://user:pass@127.0.0.1:8080/other?token=secret#top' }).message).toBe(
+    'a navigation replaced the driven document (http://127.0.0.1:8080/other): the page no longer has an agent adapter',
+  );
+  expect(isNavigationContextError(new Error('Execution context was destroyed.'))).toBe(true);
+  expect(isNavigationContextError(new Error('page.evaluate: Execution context was destroyed, most likely because of a navigation'))).toBe(true);
+  expect(isNavigationContextError(new Error('Target closed'))).toBe(false);
+});
+
+for (const browser of ['chrome', 'firefox', 'webkit']) {
+  engineTest[browser](`the ${browser} carrier reports when a navigation replaces the driven document`, async () => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/replaced') {
+        return new Response('<!doctype html><main>plain page without adapter</main>', { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(`<!doctype html><div id="exact-root" data-boot-ms="1">
+        <a id="leave" href="/replaced?token=secret#frag" style="display:inline-block;width:120px;height:40px">Leave</a>
+      </div><script>
+        const link = document.getElementById('leave');
+        globalThis.exact = {
+          ready: Promise.resolve(),
+          views: new Map([[1, link]]),
+          async agentSettled(req) {
+            if (req.op === 'layout') {
+              const { x, y, width, height } = link.getBoundingClientRect();
+              return { nodes: [{ id: 1, x, y, w: width, h: height }] };
+            }
+            return { ok: true, path: location.pathname };
+          },
+        };
+      </script>`, { headers: { 'content-type': 'text/html' } });
+    } });
+    let session;
+    try {
+      session = await open({ host: 'web', app: 'shelf', browser, url: server.url.href });
+      const { carrier } = session;
+      // Same-document navigation keeps the adapter and works normally.
+      await carrier.evaluate("history.pushState(null, '', '/same-doc')");
+      expect(await carrier.ask({ op: 'tree' })).toEqual({ ok: true, path: '/same-doc' });
+      // Deleting the adapter without navigating keeps the non-replacement message.
+      await carrier.evaluate('globalThis.__savedAgent = exact.agentSettled; delete exact.agentSettled;');
+      await expect(carrier.ask({ op: 'tree' })).rejects.toThrow('the page has no agent adapter: open a development build with ?agent=1');
+      await carrier.evaluate('exact.agentSettled = globalThis.__savedAgent;');
+      // Clicking a link that replaces the document drops the adapter; the next operation says why.
+      await carrier.input(1, 'press', {});
+      const expected = `a navigation replaced the driven document (${server.url.origin}/replaced): the page no longer has an agent adapter`;
+      for (const next of [
+        () => carrier.ask({ op: 'tree' }),
+        () => carrier.input(1, 'key', { key: 'Enter' }),
+      ]) {
+        let message = '';
+        try { await next(); } catch (error) { message = error.message; }
+        expect(message).toContain(expected);
+        expect(message).not.toContain('token=secret');
+        expect(message).not.toContain('#frag');
+      }
+      // Resetting the carrier boots a fresh driven document and clears replacement state.
+      await carrier.reset();
+      expect(await carrier.ask({ op: 'tree' })).toEqual({ ok: true, path: '/' });
+    } finally { try { await session?.close(); } finally { server.stop(true); } }
+  }, 30000);
+}

@@ -1,7 +1,10 @@
 //! Immutable plan indexing and each runner's evaluated binding values.
 use super::*;
+use exact_plan::EventKind;
 
 type SiteParent = (Option<NodesId>, Option<ArmsId>);
+type StaticStyleCache =
+    std::collections::HashMap<Vec<(u16, exact_plan::Code, bool)>, (Vec<Value>, Box<StyleProps>)>;
 
 /// Child sites shared by runners of one immutable plan; evaluated values stay local.
 #[derive(Debug)]
@@ -11,6 +14,9 @@ pub struct SiteIndex {
     pub(super) resolve_keyframes: bridge::KeyframesLink,
     /// Values may contain runner-owned references; only indexing is shared.
     pub(super) constants: RefCell<BTreeMap<u32, Value>>,
+    /// Cached static `StyleProps` patches for nodes whose style bindings are all
+    /// constant literals (keyed by `(style_id, expr_code, written)` sequence).
+    pub(super) static_styles: RefCell<StaticStyleCache>,
 }
 
 /// Per-node binding metadata, indexed by `(node, local_index)` so overlapping
@@ -56,6 +62,8 @@ pub(crate) struct SiteData {
     /// Whether each plan node handles `EventKind::Intersect`; empty when no
     /// handler in the plan does.
     intersect_nodes: Vec<bool>,
+    /// Like `intersect_nodes`, for `EventKind::Resize`.
+    resize_nodes: Vec<bool>,
 }
 
 impl SiteData {
@@ -237,23 +245,6 @@ impl SiteIndex {
             };
             binding_fast_prog.push(idx);
         }
-        let has_intersect = plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Intersect);
-        let intersect_nodes: Vec<bool> = if has_intersect {
-            plan.nodes
-                .iter()
-                .map(|n| {
-                    n.handlers
-                        .iter()
-                        .any(|h| plan.handler(h).event == exact_plan::EventKind::Intersect)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        debug_assert!(intersect_nodes.is_empty() || intersect_nodes.len() == plan.nodes.len());
         let mut index = Self {
             data: std::sync::Arc::new(SiteData {
                 groups,
@@ -272,11 +263,13 @@ impl SiteIndex {
                 dynamic_bindings: Vec::new(),
                 node_dynamic: Vec::new(),
                 varying_type,
-                intersect_nodes,
+                intersect_nodes: observer_sites(plan, EventKind::Intersect),
+                resize_nodes: observer_sites(plan, EventKind::Resize),
             }),
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
             constants: RefCell::default(),
+            static_styles: RefCell::default(),
         };
         let deps = Deps::new(plan, &index);
         let mut layered_styles = Vec::with_capacity(plan.nodes.len());
@@ -361,6 +354,7 @@ impl SiteIndex {
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
             constants: RefCell::default(),
+            static_styles: RefCell::default(),
         }
     }
 
@@ -372,6 +366,11 @@ impl SiteIndex {
     /// What a region's row body reads outside its own item and position.
     pub fn row_dependencies(&self, region: RegionsId) -> RowDependencies {
         self.data.deps.row_dependencies(region.0 as usize)
+    }
+
+    /// Paired three-column split root and middle sites (LLP 1127 D1).
+    pub fn split_middle_sites(&self, plan: &Plan) -> super::tabs::SplitMiddleSites {
+        super::tabs::split_middle_sites(plan, &self.data.deps)
     }
 
     /// Whether `name` is a type or family token that varies by an app axis.
@@ -392,11 +391,15 @@ impl SiteIndex {
 
     /// Whether site `node` handles `EventKind::Intersect`.
     pub(crate) fn has_intersect(&self, node: NodesId) -> bool {
-        if self.data.intersect_nodes.is_empty() {
-            return false;
-        }
-        debug_assert!((node.0 as usize) < self.data.intersect_nodes.len());
-        self.data.intersect_nodes[node.0 as usize]
+        !self.data.intersect_nodes.is_empty() && self.data.intersect_nodes[node.0 as usize]
+    }
+
+    pub(crate) fn has_resize_handlers(&self) -> bool {
+        !self.data.resize_nodes.is_empty()
+    }
+
+    pub(crate) fn has_resize(&self, node: NodesId) -> bool {
+        self.has_resize_handlers() && self.data.resize_nodes[node.0 as usize]
     }
 
     pub(super) fn children(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> &[(u32, Site)] {
@@ -405,6 +408,16 @@ impl SiteIndex {
             .binary_search_by_key(&(parent, arm), |(key, _)| *key)
             .map_or(&[], |i| &self.data.sites[self.data.groups[i].1.clone()])
     }
+}
+
+fn observer_sites(plan: &Plan, event: EventKind) -> Vec<bool> {
+    if !plan.handlers.iter().any(|h| h.event == event) {
+        return Vec::new();
+    }
+    plan.nodes
+        .iter()
+        .map(|n| n.handlers.iter().any(|h| plan.handler(h).event == event))
+        .collect()
 }
 
 #[cfg(test)]

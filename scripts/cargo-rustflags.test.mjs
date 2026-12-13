@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { authoredWorkspace, claimTargetCrates, declaredWorkspace, linkedCrate, physicalPath, targetRustflags, writtenPath } from './cargo-check.mjs';
+import { authoredWorkspace, cargoDiagnosticsCommand, claimTargetCrates, declaredWorkspace, linkedCrate, physicalPath, targetRustflags, writtenPath } from './cargo-check.mjs';
 import { rustRemapFlags, wasmRemapFlags } from './app.mjs';
+import { pinned } from './test-workspace.mjs';
 
 // Cargo refuses to merge an array given with --config into a configured string ("expected string, but found array"),
 // so a target's added flags follow the form the app's configuration gives that target.
@@ -87,6 +88,55 @@ test('two apps whose crates share names cannot share a target directory while bo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('prove snapshots share their owning app crate claim without admitting other apps', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-prove-crates-')));
+  try {
+    const target = resolve(dir, 'shared'), one = resolve(dir, 'one/forest'), two = resolve(dir, 'two/forest');
+    const runA = resolve(one, 'artifacts/prove/run-aaaaaa/src');
+    const runB = resolve(one, 'artifacts/prove/run-bbbbbb/src');
+    const runOther = resolve(two, 'artifacts/prove/run-cccccc/src');
+    const notAProveRun = resolve(one, 'artifacts/prove/run-nolegs/src');
+    for (const app of [one, two, runA, runB, runOther, notAProveRun]) {
+      mkdirSync(app, { recursive: true });
+      writeFileSync(resolve(app, 'app.contract'), '');
+    }
+    for (const src of [runA, runB, runOther]) writeFileSync(resolve(src, '../legs.json'), '{}');
+
+    // Legacy record written by an older prove run pointing straight at run-aaaaaa/src.
+    mkdirSync(resolve(target, '.exact-crates'), { recursive: true });
+    writeFileSync(resolve(target, '.exact-crates/forest'), `${runA}\n`);
+
+    const esc = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Another app is refused even against an un-normalized legacy snapshot claim, naming the owning app.
+    assert.throws(() => claimTargetCrates(target, 'forest', two), new RegExp(`holds the crates forest-\\* of the app in ${esc(one)}, and the app in ${esc(two)} names its crates the same`));
+
+    // A second prove run and the owning app both reclaim cleanly and normalize the record to the app.
+    claimTargetCrates(target, 'forest', runB);
+    assert.equal(readFileSync(resolve(target, '.exact-crates/forest'), 'utf8'), `${one}\n`);
+    claimTargetCrates(target, 'forest', one);
+    claimTargetCrates(target, 'forest', runA);
+
+    // Symlinked snapshot also resolves to the owning app.
+    const linkedRun = resolve(dir, 'linked-run-b');
+    symlinkSync(runB, linkedRun, 'dir');
+    claimTargetCrates(target, 'forest', linkedRun);
+
+    // Another app and its prove snapshots are still refused.
+    assert.throws(() => claimTargetCrates(target, 'forest', two), new RegExp(`holds the crates forest-\\* of the app in ${esc(one)}, and the app in ${esc(two)} names its crates the same`));
+    assert.throws(() => claimTargetCrates(target, 'forest', runOther), new RegExp(`holds the crates forest-\\* of the app in ${esc(one)}, and the app in ${esc(two)} names its crates the same`));
+
+    // Without legs.json, a nested app under artifacts/prove is not collapsed into the parent app.
+    assert.throws(() => claimTargetCrates(target, 'forest', notAProveRun), new RegExp(`holds the crates forest-\\* of the app in ${esc(one)}, and the app in ${esc(notAProveRun)} names its crates the same`));
+
+    // Deleting prove snapshots does not release the owning app's claim; deleting the app itself does.
+    rmSync(resolve(one, 'artifacts'), { recursive: true });
+    assert.throws(() => claimTargetCrates(target, 'forest', two), new RegExp(`holds the crates forest-\\* of the app in ${esc(one)}, and the app in ${esc(two)} names its crates the same`));
+    rmSync(one, { recursive: true });
+    claimTargetCrates(target, 'forest', two);
+    assert.equal(readFileSync(resolve(target, '.exact-crates/forest'), 'utf8'), `${two}\n`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('workspace discovery follows a linked app to its physical ancestors', () => {
   const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-linked-workspace-')));
   const repo = resolve(dir, 'repo'), app = resolve(repo, 'apps/mobile'), alias = resolve(dir, 'links/mobile');
@@ -165,4 +215,26 @@ test('a linked source root is remapped by its physical path and as written', () 
     writeFileSync(resolve(cwd, '.cargo/config.toml'), '[target.wasm32-unknown-unknown]\nrustflags = ["--cfg", "a"]\n');
     assert.deepEqual(targetRustflags('wasm32-unknown-unknown', flags, { cwd, env }), ['--config', `target.wasm32-unknown-unknown.rustflags=${JSON.stringify(flags)}`]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the Cargo diagnostic relay preserves exit status, stdout and the build environment', () => {
+  mkdirSync(resolve(import.meta.dir, '../target'), {recursive:true});
+  const dir = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/cargo-relay-'))));
+  const env = { ...process.env, RUSTUP_AUTO_INSTALL: '0' };
+  delete env.RUSTUP_TOOLCHAIN;
+  try {
+    writeFileSync(resolve(dir, '.env'), 'RUSTUP_TOOLCHAIN=exact-relay-must-not-load\n');
+    const options = { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' };
+    const args = ['--version'];
+    assert.deepEqual(cargoDiagnosticsCommand('rustc', args, options), ['rustc', args, options]);
+    const piped = { ...options, stdio: ['ignore', 'pipe', 'pipe'] };
+    assert.deepEqual(cargoDiagnosticsCommand('cargo', args, piped), ['cargo', args, piped]);
+    const run = args => spawnSync(...cargoDiagnosticsCommand('cargo', args, options));
+    const version = run(args);
+    assert.equal(version.status, 0);
+    assert.match(version.stdout, /^cargo \d+\./);
+    const refused = run(['--exact-invalid-option']);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, '');
+  } finally { rmSync(dir, {recursive:true, force:true}); }
 });

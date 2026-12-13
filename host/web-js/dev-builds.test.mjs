@@ -17,7 +17,7 @@ import { INPUT_TREE, OUTPUT, suiteBrowser } from '../../scripts/agent-launch.mjs
 import { shaderWatchRoots } from '../../scripts/app.mjs';
 import { within } from '../../scripts/paths.mjs';
 import { runInNewContext } from 'node:vm';
-import { installLock } from '../../scripts/filesystem.mjs';
+import { HOST_MACOS, installLock } from '../../scripts/filesystem.mjs';
 import { besidePattern } from '../web/beside.mjs';
 import { findMovedInput } from '../web/dev-watch.mjs';
 import { appSources } from '../web/serve.mjs';
@@ -102,7 +102,7 @@ test('the JS loop carries a checkpoint literally across document probes and retr
 }, 180000);
 
 test('replacement generations never repeat through A, B, A and a carried reboot', async () => {
-  const dir = mkdtempSync(resolve(ROOT, 'target/replacement-js-'));
+  mkdirSync(resolve(ROOT, 'target'), { recursive: true }); const dir = mkdtempSync(resolve(ROOT, 'target/replacement-js-'));
   const source = join(dir, 'app.contract');
   const contract = (label, second = false) => `component App
   state kept = 1
@@ -851,9 +851,9 @@ test('the JS loop: an edit stops a young build, leaving dist as it was; a value 
   }
 }, 1_200_000);
 
-test.skipIf(process.platform === 'win32')('the design reader observes dev flags and rechecks kept inputs by content', async () => {
+test.skipIf(process.platform === 'win32')("the design reader builds in the scripts' Cargo environment, observes dev flags and rechecks kept inputs by content", async () => {
   mkdirSync(join(ROOT, 'target'), { recursive: true });
-  const dir = mkdtempSync(join(ROOT, 'target/exact-reader-choice-')), app = join(dir, 'app'), target = join(dir, 'cargo');
+  mkdirSync(join(ROOT, 'target'), { recursive: true }); const dir = mkdtempSync(join(ROOT, 'target/exact-reader-choice-')), app = join(dir, 'app'), target = join(dir, 'cargo');
   const name = 'exact-web-js', debug = join(target, 'debug', name), input = join(dir, 'compiler source.rs');
   const fast = join(target, 'host-dev', name), bin = join(dir, 'bin'), started = join(dir, 'started'), release = join(dir, 'release');
   const invoked = join(dir, 'invoked');
@@ -871,10 +871,9 @@ test.skipIf(process.platform === 'win32')('the design reader observes dev flags 
   `;
   const stamp = 1700000000;
   const pin = Bun.TOML.parse(readFileSync(join(ROOT, 'rust-toolchain.toml'), 'utf8')).toolchain.channel;
-  const rustup = join(dir, 'rustup');
-  const env = { HOME: dir, USERPROFILE: dir, RUSTUP_HOME: rustup, PATH: `${bin}:${process.env.PATH}`,
+  const env = { HOME: dir, USERPROFILE: dir, RUSTUP_HOME: join(dir, 'rustup'), PATH: `${bin}:${process.env.PATH}`,
     CARGO_TARGET_DIR: target, EXACT_TOOLS_ORIGIN: 'none', EXACT_WEB_COMPILER: '',
-    RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined };
+    RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, MACOSX_DEPLOYMENT_TARGET: undefined, RUSTC_WRAPPER: undefined };
   for (const key of Object.keys(process.env)) if (key.startsWith('CARGO_PROFILE_DEV_')) env[key] = undefined;
   const until = async pass => {
     const end = Date.now() + 5000;
@@ -885,7 +884,7 @@ test.skipIf(process.platform === 'win32')('the design reader observes dev flags 
   };
   let loop;
   try {
-    for (const path of [app, dirname(debug), dirname(fast), set, bin, join(rustup, 'toolchains', `${pin}-${hostTriple()}`)]) mkdirSync(path, { recursive: true });
+    for (const path of [app, dirname(debug), dirname(fast), set, bin, join(env.RUSTUP_HOME, 'toolchains', `${pin}-${hostTriple()}`)]) mkdirSync(path, { recursive: true });
     writeFileSync(join(app, 'app.json'), JSON.stringify({ name: 'Reader choice', app: { id: 'test.readerchoice', name: 'Reader choice' } }));
     writeFileSync(join(app, 'app.contract'), 'component App\n  view\n    text "Reader"\n');
     writeFileSync(input, 'old');
@@ -900,7 +899,7 @@ test.skipIf(process.platform === 'win32')('the design reader observes dev flags 
     writeCompiler(join(dir, 'optimized'), 'host-dev');
     writeFileSync(join(bin, 'cargo'), `#!/bin/sh
       [ "$1" = build ] && [ "$4" = host-dev ] || exit 1
-      : > "$HOME/started"
+      printf '%s %s' "$MACOSX_DEPLOYMENT_TARGET" "$RUSTC_WRAPPER" > "$HOME/started"
       while [ ! -e "$HOME/release" ]; do /bin/sleep 0.02; done
       /bin/cp "$HOME/optimized" "$CARGO_TARGET_DIR/host-dev/exact-web-js"
       /bin/cp "$HOME/optimized.d" "$CARGO_TARGET_DIR/host-dev/exact-web-js.d"
@@ -923,6 +922,7 @@ test.skipIf(process.platform === 'win32')('the design reader observes dev flags 
     expect(await inspect('first')).toBe('debug');
     writeFileSync(release, '');
     await until(() => loop.said().includes('design reader ready'));
+    expect(readFileSync(started, 'utf8')).toBe(process.platform === 'darwin' ? `${HOST_MACOS} exact-rustc` : ' '); // (`withHostDeployment`)
     expect(await inspect('second')).toBe('host-dev');
     await loop.stop();
     for (const path of [fast, release, started]) rmSync(path);
@@ -988,14 +988,14 @@ test.skipIf(process.platform === 'win32')('an inspect request retries when the s
     [ "$1" = inspect-table ] || exit 1
     printf '{"plan":"%s","marker":"${marker}"}' "$(/bin/cat "$2")" > "$3"
   `, { mode: 0o755 });
-  const launched = [], inspections = new Set();
+  const launched = [], readers = new Set();
   try {
     writeReader(kept, 'kept');
     writeReader(debug, 'debug');
     const inspectTable = runInNewContext(current + reader + '\ninspectTable', {
       app: { target: dir }, root: dir, stopping: false, process, resolve, readFileSync, rmSync,
       performance: { now: () => 1 }, ownTool: join(dir, 'host-dev'), tool: { path: kept, ready: true },
-      buildTool() {}, inspections, launch, webCompiler: () => launch(debug),
+      buildTool() {}, readers, launch, webCompiler: () => launch(debug),
       webCompilerFrom: () => ({ path: existsSync(kept) ? kept : debug }),
       spawn(cmd, args, options) { launched.push(cmd); return spawn(cmd, args, options); },
     });
@@ -1013,7 +1013,7 @@ test.skipIf(process.platform === 'win32')('an inspect request retries when the s
     rmSync(debug);
     expect(await inspect('third')).toBeNull();
     expect(launched.slice(3)).toEqual([debug, debug]);
-    expect(inspections.size).toBe(0);
+    expect(readers.size).toBe(0);
     writeReader(debug, 'debug');
     expect(await inspect('third')).toBe('debug');
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -1274,7 +1274,7 @@ test("the JS loop: an edit to a copied file: library rebuilds with the library's
 
 
 test('real loops keep their pages while test, verify and agent build the same app privately', async () => {
-  const dir = mkdtempSync(resolve(ROOT, 'target/receipt-entrypoints-')), loops = [];
+  mkdirSync(resolve(ROOT, 'target'), { recursive: true }); const dir = mkdtempSync(resolve(ROOT, 'target/receipt-entrypoints-')), loops = [];
   try {
     const apps = ['one', 'two'].map(name => resolve(dir, name));
     for (const [n, app] of apps.entries()) {

@@ -68,7 +68,7 @@ final class SearchScopeIOSTests: XCTestCase {
         XCTAssertTrue(p.navigationHost.hiddenForBar(filter))
         XCTAssertFalse(p.segments.projects(filter.id), "no segmented control of its own")
         XCTAssertTrue(route.collapseScroll === list, "the list after it is the bar's collapse scroller")
-        until("it takes no room: the list starts where the tablist did") { abs(list.frame.minY - filter.frame.minY) < 0.5 }
+        until("it takes no room: the list starts where the tablist did") { abs(list.placedFrame.minY - filter.frame.minY) < 0.5 }
         // D4: the agent aims at a scope segment (its test id, read with accessibility on, below).
         XCTAssertNotNil(p.segments.drawn(try node(session, "filter-done")), "a tap aims at the scope segment")
         let tab = try node(session, "filter-done"), agent = Agent(session: session)
@@ -458,6 +458,23 @@ final class SearchScopeIOSTests: XCTestCase {
         source.applyStyle(source.style.filter { $0.key != "accent_color" })
         project()
         XCTAssertNotEqual(rgb(), [0, 200.0 / 255, 0], "the bar's again")
+    }
+
+    /// LLP 1094.002 D5: a filter with a tab that takes drops stays the page's, authored, as neither the scope bar nor
+    /// a segmented control would reach that tab
+    func testAFilterWithATabThatTakesDropsStaysThePagesAndAuthored() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bar is a scene window's") }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the scope bar is the iPhone's (D5)") }
+        let (session, route) = try fixture()
+        guard !route.inVerticalBar else { throw XCTSkip("under a vertical bar the filter is the page's or a bar item (LLP 1134, 1135, amended)") }
+        let p = session.presenter, filter = try node(session, "filter"), bar = try XCTUnwrap(route.search).controller.searchBar
+        until("the scope bar first") { bar.scopeButtonTitles?.count == 3 }
+        try node(session, "filter-done").handlers.insert("drop")
+        p.navigationHost.resync()
+        p.segments.sync()
+        until("the scope bar goes") { bar.scopeButtonTitles == nil && !bar.showsScopeBar }
+        until("the tablist is the page's again") { !filter.isHidden }
+        XCTAssertFalse(p.segments.projects(filter.id), "and keeps its authored tabs")
     }
 
     func testAFilterThatIsNotAScopeKeepsItsSegmentedControl() throws {

@@ -15,7 +15,9 @@
 //! authoring/time and cancels the old pair BEFORE feedback, then lowers once.
 
 use super::{Batch, Host, HostError};
-use exact_kernel::{motion::motion_node, NodeKey, TransformDragBinding, ViewId};
+use exact_kernel::{
+    motion::motion_node, InvalidTransformDragBounds, NodeKey, TransformDragBinding, ViewId,
+};
 use exact_motion::{HoldEnd, Property, TransformHold, Value};
 use exact_runner::{DataSource, Event, Timed};
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,7 +110,10 @@ impl Input {
         let decode = || -> Result<Self, exact_plan::PlanError> {
             let mut r = Reader::new(bytes);
             if r.u32()? != 2 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             let op = r.u32()?;
             let runtime = r.u64()?;
@@ -348,8 +353,9 @@ impl<D: DataSource> Host<D> {
             let Some(dims) = geometry.dimensions else {
                 return Ok(stale());
             };
-            let Ok(clamp) = live_binding.resolve_clamp(dims[0], dims[1]) else {
-                return Ok(stale());
+            let clamp = match live_binding.resolve_clamp(dims[0], dims[1]) {
+                Ok(clamp) => clamp,
+                Err(InvalidTransformDragBounds) => return Ok(stale()),
             };
             let held = self
                 .springs

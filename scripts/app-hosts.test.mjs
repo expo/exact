@@ -96,8 +96,10 @@ test('verify of an app that ships no host verify drives builds nothing and says 
   // The semantics check answers at once; a build or a drive would be recorded as a failure.
   writeFileSync(preload, `
     import { mock } from 'bun:test';
-    mock.module(${at('verify-semantics.mjs')}, () => ({ contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => ['contract verify: stubbed'] }));
-    mock.module(${at('agent.mjs')}, () => ({ open: async () => { throw new Error('drove a host'); } }));
+    import * as semantics from ${at('verify-semantics.mjs')};
+    import * as agent from ${at('agent.mjs')};
+    mock.module(${at('verify-semantics.mjs')}, () => ({ ...semantics, contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => ['contract verify: stubbed'] }));
+    mock.module(${at('agent.mjs')}, () => ({ ...agent, open: async () => { throw new Error('drove a host'); } }));
   `);
   try {
     const run = (...args) => spawnSync(process.execPath, ['--preload', preload, resolve(scripts, 'verify.mjs'), '--app', 'mac-only', ...args],
@@ -231,6 +233,29 @@ test.skipIf(process.platform !== 'darwin')('Mac setup reports a failed Xcode ver
     assert.equal(existsSync(log), false);
   } finally { rmSync(bin, { recursive: true, force: true }); }
 }, 30000);
+
+test.skipIf(process.platform !== 'darwin')('Mac setup names Xcode\'s first-launch step when its tasks have not run', async () => {
+  const { platformReport, sdkReport } = await import('./exact.mjs');
+  const bin = mkdtempSync(resolve(tmpdir(), 'exact-xcode-first-launch-'));
+  try {
+    writeFileSync(resolve(bin, 'xcrun'), fakeXcrun('exec /usr/bin/xcrun "$@"'), { mode: 0o755 });
+    writeFileSync(resolve(bin, 'swift'), '#!/bin/sh\necho "Apple Swift version 6.4.2"\n', { mode: 0o755 });
+    // An installed Xcode that reports its version, with its first-launch tasks pending until the marker exists.
+    const done = resolve(bin, 'first-launch-done');
+    writeFileSync(resolve(bin, 'xcodebuild'), `#!/bin/sh\nif [ "$1" = "-checkFirstLaunchStatus" ]; then [ -e '${done}' ] && exit 0; exit 69; fi\necho "Xcode 27.1"\n`, { mode: 0o755 });
+    const env = { ...process.env, DEVELOPER_DIR: '/Applications/Xcode-27.1.app/Contents/Developer', SDK_macosx: '27.0', SDK_iphonesimulator: '27.1', SDK_iphoneos: '27.1',
+      PATH: bin + delimiter + process.env.PATH };
+    const mac = sdkReport(env, { only: 'macos' }).find(row => row.name === 'Xcode');
+    assert.equal(mac.ok, false);
+    assert.match(mac.fix, /xcodebuild -runFirstLaunch/);
+    assert.match(mac.have, /^Xcode 27\.1 /, 'the row still says which Xcode it asked');
+    const phone = (await platformReport('ios', sdkReport(env, { only: 'ios', device: true }), { device: true })).find(row => row.name === 'Xcode');
+    assert.equal(phone.ok, false, 'a phone build (share, ios --device) is held for it too');
+    assert.match(phone.fix, /xcodebuild -runFirstLaunch/);
+    writeFileSync(done, '');
+    assert.equal(sdkReport(env, { only: 'macos' }).find(row => row.name === 'Xcode').ok, true, 'once the tasks have run, the row passes');
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+}, 60000);
 
 test.skipIf(process.platform !== 'darwin')('a first build asks setup for the Xcode the build will use, at its destination\'s SDK', async () => {
   const { platformReport, sdkReport } = await import('./exact.mjs');

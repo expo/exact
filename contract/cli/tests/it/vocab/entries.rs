@@ -185,3 +185,243 @@ fn listed_keywords_compile_and_refused_ones_are_named() {
         contract::compile(&at("buttonStyle", v)).unwrap_or_else(|e| panic!("{v}: {e}"));
     }
 }
+
+#[test]
+fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
+    for (attr, anchor_row) in [("top", "anchor_top"), ("bottom", "anchor_bottom")] {
+        let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        let rows = one["attribute"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{one}");
+        assert_eq!(rows[0]["row"], attr, "{one}");
+        assert!(rows[0].get("hosts").is_none(), "{one}");
+        assert_eq!(rows[1]["row"], anchor_row, "{one}");
+        assert_eq!(rows[1]["codec"], "anchorInset", "{one}");
+        assert_eq!(
+            rows[1]["values"],
+            serde_json::json!(["anchor(top)", "anchor(center)", "anchor(bottom)"]),
+            "{one}"
+        );
+        let hosts: Vec<_> = rows[1]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["host"].as_str().unwrap(), h["fidelity"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            hosts,
+            [
+                ("ios", "best-effort"),
+                ("macos", "best-effort"),
+                ("android", "best-effort"),
+                ("linux", "best-effort"),
+                ("windows", "best-effort"),
+            ],
+            "{one}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains(anchor_row)
+                && text.contains("ios, macos: differs:")
+                && text.contains("android: differs:")
+                && text.contains("linux, windows: differs:")
+                && text.contains("no gap is recorded for the other hosts"),
+            "{text}"
+        );
+    }
+    let val: Value = serde_json::from_str(&stdout(&vocab(&["--json", "anchor(bottom)"]))).unwrap();
+    assert_eq!(
+        val["valueOf"],
+        serde_json::json!(["bottom", "top"]),
+        "{val}"
+    );
+}
+
+#[test]
+fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
+    let text = stdout(&vocab(&["cbrt", "atan2", "sqrt", "exp"]));
+    for needle in [
+        "cbrt: standard function",
+        "signature: cbrt(number) -> number",
+        "`cbrt(-8)` is `-2`",
+        "write `cbrt(n)`",
+        "atan2: standard function",
+        "signature: atan2(number, number) -> number",
+        "`atan2(0, 1)` is `0`",
+        "write `atan2(y, x)`",
+        "sqrt: standard function",
+        "signature: sqrt(number) -> number",
+        "`sqrt(9)` is `3`",
+        "write `sqrt(n)`",
+        "exp: standard function",
+        "signature: exp(number) -> number",
+        "`exp(0)` is `1`",
+        "write `exp(n)`",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let card = stdout(&vocab(&[]));
+    assert!(card.contains("cbrt|exp|sqrt(x) -> number"), "{card}");
+    assert!(card.contains("atan2(y, x) -> number"), "{card}");
+}
+
+#[test]
+fn fold_accents_answers_in_vocab_and_on_the_card() {
+    let text = stdout(&vocab(&["foldAccents"]));
+    for needle in [
+        "foldAccents: standard function",
+        "signature: foldAccents(string) -> string",
+        "NFD",
+        "Hangul syllables",
+        "fold_accents",
+        "`foldAccents(\"CALÉ\".toLowerCase())` is `\"cale\"`",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let card = stdout(&vocab(&[]));
+    assert!(card.contains("foldAccents(text) -> string"), "{card}");
+}
+
+#[test]
+fn transform_vocab_names_the_box_refusal_and_individual_properties() {
+    let text = stdout(&vocab(&["transform"]));
+    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();
+    assert!(text.contains("only on SVG elements"), "{text}");
+    assert!(json["attribute"]["only"]
+        .as_str()
+        .unwrap()
+        .contains("SVG elements"));
+    for host in ["macos", "android"] {
+        assert!(
+            text.contains(&format!("{host}, on a box: differs")),
+            "{host}: {text}"
+        );
+    }
+    assert!(text.contains("selection handles"), "{text}");
+    for host in ["ios", "linux", "windows"] {
+        assert!(!text.contains(host), "unexpected {host}: {text}");
+    }
+    assert!(
+        json["attribute"]["rows"][0]["hosts"]
+            .as_array()
+            .is_some_and(|hosts| {
+                hosts.len() == 2
+                    && ["macos", "android"].iter().zip(hosts).all(|(host, h)| {
+                        h["host"] == *host && h["on"] == "box" && h["fidelity"] == "best-effort"
+                    })
+            }),
+        "expected the macos and android best-effort box entries in {json}"
+    );
+    for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
+        for expected in [
+            "`transform`",
+            "2D function list",
+            "LLP 1055.000 D5",
+            "LLP 1077 D8",
+            "`translate`",
+            "`rotate`",
+            "`scale`",
+            "`transform-origin`",
+        ] {
+            assert!(note.contains(expected), "{expected}: {note}");
+        }
+    }
+}
+
+#[test]
+fn backdrop_and_motion_vocab_state_their_working_forms_and_host_limits() {
+    let backdrop = stdout(&vocab(&["::backdrop"]));
+    for needle in [
+        "backdrop-filter=\"blur(10px)\"",
+        "dark in the dark appearance",
+        "`opacity` in `::backdrop` is refused",
+    ] {
+        assert!(backdrop.contains(needle), "missing {needle}:\n{backdrop}");
+    }
+    let motion = stdout(&vocab(&["motion"]));
+    assert!(!motion.contains("children jump"), "{motion}");
+    for needle in ["children ride", "centre only"] {
+        assert!(motion.contains(needle), "missing {needle}:\n{motion}");
+    }
+}
+
+#[test]
+fn optional_bool_aria_props_advertise_option_bool_and_absence_in_vocab() {
+    let listing = stdout(&vocab(&["--all"]));
+    for attr in [
+        "aria-selected",
+        "aria-expanded",
+        "aria-disabled",
+        "aria-busy",
+        "aria-hidden",
+        "aria-modal",
+        "aria-required",
+        "aria-atomic",
+        "aria-multiselectable",
+        "aria-readonly",
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(
+            doc["attribute"]["type"], "bool | option<bool>",
+            "{attr}: {doc}"
+        );
+        let accepts = doc["attribute"]["accepts"].as_str().unwrap_or_default();
+        assert!(
+            accepts.contains("option<bool>") && accepts.contains("`none` leaves the attribute out"),
+            "{attr}: {accepts}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains("bool | option<bool>")
+                && text.contains("`none` leaves the attribute out"),
+            "{attr}: {text}"
+        );
+        assert!(
+            listing.contains(&format!("  {attr:<28} bool | option<bool>")),
+            "{attr} missing from listing"
+        );
+    }
+    for (attr, word, omits_empty) in [
+        ("aria-checked", "\"mixed\"", true),
+        ("aria-pressed", "\"mixed\"", true),
+        ("aria-invalid", "\"spelling\"", false),
+        ("aria-haspopup", "\"menu\"", true),
+        ("aria-current", "\"page\"", true),
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(
+            doc["attribute"]["type"], "str | bool | option<bool>",
+            "{attr}: {doc}"
+        );
+        let accepts = doc["attribute"]["accepts"].as_str().unwrap_or_default();
+        assert!(
+            accepts.contains("option<bool>")
+                && accepts.contains(word)
+                && accepts.contains("leaves the attribute out"),
+            "{attr}: {accepts}"
+        );
+        assert_eq!(
+            accepts.contains("`none` or `\"\"`"),
+            omits_empty,
+            "{attr}: {accepts}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains("str | bool | option<bool>") && text.contains("leaves the attribute out"),
+            "{attr}: {text}"
+        );
+        assert!(
+            listing.contains(&format!("  {attr:<28} str | bool | option<bool>")),
+            "{attr} missing from listing"
+        );
+    }
+    for (attr, want_type) in [
+        ("aria-sort", "str"),
+        ("aria-live", "str"),
+        ("aria-label", "str"),
+        ("disabled", "bool"),
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(doc["attribute"]["type"], want_type, "{attr}: {doc}");
+        assert!(doc["attribute"].get("accepts").is_none(), "{attr}: {doc}");
+    }
+}

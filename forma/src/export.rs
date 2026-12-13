@@ -220,9 +220,10 @@ fn rendered(h: Half) -> Wide {
             Some(Parsed::Wide(read)) => read,
             _ => w,
         },
-        // Its 8-bit bytes and alpha byte, as the plan carries it (`#rrggbbaa`),
-        // not the unquantised value.
-        Half::Legacy(c, _) => {
+        // Its 8-bit bytes and alpha byte, as the kernel holds it, not the
+        // unquantised value.
+        legacy => {
+            let (c, _) = legacy.legacy_parts().expect("a legacy colour");
             let mut w = Half::legacy(c).wide();
             w.alpha = (c.a * 255.0).round() / 255.0;
             w
@@ -1433,20 +1434,5 @@ pub(crate) fn branch(t: &Token, under: &[&str], modes: &Modes, dark: bool) -> Op
 
 /// The two sides of a top-level `light-dark(a, b)`, as written.
 fn sides_of(text: &str) -> Option<[String; 2]> {
-    let inner = text.strip_prefix("light-dark(")?.strip_suffix(')')?;
-    let mut depth = 0;
-    for (i, c) in inner.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                return Some([
-                    inner[..i].trim().to_string(),
-                    inner[i + 1..].trim().to_string(),
-                ])
-            }
-            _ => {}
-        }
-    }
-    None
+    exact_color::light_dark(text).map(|(light, dark)| [light.to_string(), dark.to_string()])
 }

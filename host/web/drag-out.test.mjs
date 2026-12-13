@@ -327,7 +327,7 @@ test('a primary down in a field turns the drag of every node the app made dragga
       ['mouseup', true, true], ['pointermove', true, true], ['dragstart', true, true], ['dragend', true, true],
       ['dragstart', true, true], ['dragstart', false, true], ['dragend', true, true]]);
   expect(root.defaultView.heard.map(([type, , capture, signal]) => [type, capture, signal === controller.signal]))
-    .toEqual([['dragstart', true, false], ['blur', false, true], ['dragenter', true, true], ['drop', true, true]]);
+    .toEqual([['dragstart', true, false], ['blur', false, true], ['dragenter', true, true], ['dragover', true, true], ['drop', true, true], ['dragend', true, true]]);
   const draggable = () => [outer, card, foreign, unowned].map((el) => el.getAttribute('draggable'));
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: field });
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: range });
@@ -1230,7 +1230,7 @@ test('bubble restores the capture payload even if a target listener changes the 
 
 test('navigation spares a marked HTML drag in a press and ignores an SVG draggable mark', () => {
   const document = page(), root = new El('main'), button = new El('button', {}, root);
-  const ctx = vm.createContext({ document, addEventListener() {}, captureLink() {}, TABS: false, SPLITS: false, SHEETS: false,
+  const ctx = vm.createContext({ document, addEventListener() {}, captureLink() {}, capturePress() {}, TABS: false, SPLITS: false, SHEETS: false,
     activationRequired: new WeakSet(), activated: new WeakSet() });
   const routes = readFileSync(new URL('./navigation/routes.js', import.meta.url), 'utf8');
   vm.runInContext(glueDeclarations(routes, ['AGENT_ADMITTED', 'navigation']) + '\nthis.navigation = navigation;', ctx);

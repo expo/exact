@@ -79,6 +79,8 @@ component App
     send result = utc()
   action intl
     send result = intl(elapsedMs)
+  action hour12
+    send result = hour12()
   action localDates
     send result = localDates(elapsedMs, "UTC")
   view
@@ -211,8 +213,8 @@ fn session_transport_reads_the_runtime_host_and_is_not_baked() {
         assert_eq!(value.as_str(), Some("native"));
     }
     let baked = contract::bake(plan, Module::inspect(HBC.to_vec()).unwrap()).unwrap();
-    assert_eq!(baked.resources[0].initial.len, 0);
-    assert_eq!(baked.resources[1].initial.len, 0);
+    assert!(baked.resources[0].reader && baked.resources[0].initial.len == 0);
+    assert!(baked.resources[1].reader && baked.resources[1].initial.len == 0);
 }
 
 #[test]
@@ -285,8 +287,8 @@ fn exact_process_is_stable_across_reloads_seeded_under_agent_and_not_baked() {
     assert_ne!(sa1, sb);
 
     let baked = contract::bake(plan, Module::inspect(HBC.to_vec()).unwrap()).unwrap();
-    assert_eq!(baked.resources[0].initial.len, 0);
-    assert_eq!(baked.resources[1].initial.len, 0);
+    assert!(baked.resources[0].reader && baked.resources[0].initial.len == 0);
+    assert!(baked.resources[1].reader && baked.resources[1].initial.len == 0);
 }
 
 #[test]
@@ -364,6 +366,12 @@ fn explicit_dates_and_seeds_repeat_across_calls_modules_and_async_interleaving()
             Value::str(&[year; 4].join("/"))
         );
     }
+    // en-US defaults to h12, and hour12: false resolves to h23 (ECMA-402 2024's
+    // [[hourCycle24]], as Chrome and Safari), while explicit h24 options keep h24.
+    assert_eq!(
+        module.query("hour12", &[]).unwrap(),
+        Value::str("00:05/h23/00:05:00/h23/h24/h24")
+    );
     module.unload();
     module.load().unwrap();
     assert_eq!(module.query("explicit", &args).unwrap(), expected);

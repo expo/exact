@@ -9,7 +9,9 @@ import { basename, dirname } from 'node:path';
 export function dropPushes(request, base) {
   if (request?.op !== 'tap' || !Array.isArray(request.drop) || !request.drop.length) return { request, pushes: [] };
   const pushes = request.drop.map((path, i) => [path, `${base}/${dropPushes.next++}-${i}/${basename(path)}`]);
-  return { request: { ...request, drop: pushes.map(([, remote]) => remote) }, pushes };
+  // The drop names its files by their copies, and by the paths it was written with as `heldAs`, which the reader compares
+  // with a drag a `dragenter` holds there, so that releasing that drag starts no other (LLP 1094.000 D18)
+  return { request: { ...request, drop: pushes.map(([, remote]) => remote), heldAs: request.drop }, pushes };
 }
 dropPushes.next = 0;
 
@@ -56,20 +58,137 @@ export async function readerReply(request, ask, wait = Bun.sleep, sh) {
   return reply;
 }
 
-/** Format an `adb install` failure, adding the MIUI/HyperOS USB-install hint when the device rejects install. */
-export function adbInstallError(output, what = 'adb install') {
+/** What a finished adb command said: both streams, as adb prints a failure on either, and a spawn error. */
+export const adbOutput = r => [r.stderr, r.stdout, r.error?.message].filter(s => s?.trim()).join('\n');
+
+/** Format an `adb install` failure of the app `id`, adding a hint for the rejections that have a known way past. */
+export function adbInstallError(output, what = 'adb install', id = '<package>') {
   const detail = (output || '').trim();
   const hint = /INSTALL_FAILED_USER_RESTRICTED/.test(detail)
     ? '\nHint: enable Developer Options -> "Install via USB" (MIUI/HyperOS) and accept the on-device install prompt.'
-    : '';
+    : /INSTALL_FAILED_VERSION_DOWNGRADE/.test(detail)
+      ? '\nHint: the device holds this app with a higher versionCode than this build\'s EXACT_BUILD_NUMBER (1 by default).'
+        + ` Build again with a higher EXACT_BUILD_NUMBER, or remove the installed app first with adb uninstall ${id}, which deletes its data.`
+      : '';
   return `${what}: ${detail}${hint}`;
 }
 
-/** Build the APK reader's screenshot reply with logical viewport `w`/`h` in dp/points so `sample` and `compareBox` scale accurately. */
+/** Build the APK reader's screenshot reply with logical viewport `w`/`h` and full-window `capture` geometry so `sample` and `compareBox` map viewport coordinates onto the device screencap even when the keyboard shrinks the page or system bars inset it. */
 export async function readerScreenshotReply(path, shot, ask) {
   const tags = JSON.parse(await ask('{"op":"tags"}'));
   if (shot.status !== 0) return { error: `screencap: ${(shot.stderr || shot.stdout || '').trim()}` };
   const layout = JSON.parse(await ask('{"op":"layout"}'));
   const w = layout?.viewport?.w, h = layout?.viewport?.h;
-  return { screenshot: path, device: true, ...(w > 0 && h > 0 ? { w, h } : {}), ...tags };
+  const c = layout?.capture;
+  const capture = c && typeof c === 'object' && Number.isFinite(c.x) && Number.isFinite(c.y) && c.w > 0 && c.h > 0
+    ? { x: c.x, y: c.y, w: c.w, h: c.h } : null;
+  return {
+    screenshot: path,
+    device: true,
+    ...(w > 0 && h > 0 ? { w, h } : {}),
+    ...(capture ? { capture } : {}),
+    ...tags,
+  };
+}
+
+/** Carry the reader protocol over a connected device `socket` until `quit`, stdin EOF, or socket close.
+ * Dispatches replies through `say` without blocking the next request on stdout drain; `done` frees device
+ * resources when shutdown is decided and waits for pending writes before exiting. Once `socket` closes,
+ * later stdin input cannot alter the shutdown already pending at close time. */
+export async function relaySession({
+  socket,
+  storedSeed,
+  drops,
+  sh,
+  quote,
+  say,
+  done,
+  onReady,
+  settleMs,
+  sleep = Bun.sleep,
+}) {
+  const waiting = [], ready = [], queue = [];
+  let rest = '', pending = '', sawReady = false, closed = false, eof = false, finished = false, wake = null;
+  const finish = (code) => {
+    if (finished) return;
+    finished = true;
+    wake?.();
+    try { done(code); }
+    catch (error) { finished = false; throw error; }
+    socket.destroy();
+  };
+  const enqueue = (chunk) => {
+    const lines = (pending + chunk).split('\n');
+    pending = lines.pop();
+    for (const line of lines) if (line.trim()) queue.push(line);
+    wake?.();
+  };
+  const push = (chunk) => { if (!closed && !finished) enqueue(chunk); };
+  const endInput = () => { if (!closed && !finished) { eof = true; wake?.(); } };
+  const endSocket = () => {
+    if (closed) return;
+    closed = true;
+    wake?.();
+    if (!sawReady) return finish(1);
+    // Let microtasks from a back-to-back `data` + `close` finish any answered reply and already-queued shutdown.
+    setImmediate(() => { if (!finished) finish(1); });
+  };
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk) => {
+    if (finished) return;
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    if (lines.length && !sawReady) {
+      sawReady = true;
+      enqueue(onReady(push, endInput));
+    }
+    for (const line of lines) (waiting.shift() ?? ((x) => ready.push(x)))(line);
+  });
+  socket.on('close', endSocket);
+  socket.on('error', endSocket);
+  if (socket.destroyed) return finish(1);
+  const answer = () => (ready.length ? Promise.resolve(ready.shift()) : new Promise((r) => waiting.push(r)));
+  const ask = (next) => {
+    if (finished || closed) { finish(1); return new Promise(() => {}); }
+    socket.write(`${next}\n`);
+    return answer();
+  };
+  if (storedSeed) socket.write(`${JSON.stringify({ op: 'seed', stored: storedSeed })}\n`);
+  if (finished) return;
+  const readyLine = await answer(); // the app's `ready`
+  if (finished) return;
+  say(readyLine);
+  for (;;) {
+    while (!queue.length) {
+      if (finished) return;
+      if (eof) return finish(0);
+      if (closed) return finish(1);
+      await new Promise((r) => { wake = () => { wake = null; r(); }; });
+    }
+    if (finished) return;
+    let line = queue.shift(), req = null;
+    try { req = JSON.parse(line); } catch {}
+    if (req?.op === 'quit') return finish(0);
+    if (req?.op === 'screenshot' && req.film) {
+      say(JSON.stringify({ error: 'the reader carrier films nothing: its picture is a screencap of the device' }));
+      continue;
+    }
+    if (closed) return finish(1);
+    const dropped = pushDrops(req, drops, sh);
+    if (dropped.error) { say(JSON.stringify(dropped)); continue; }
+    if (dropped.request) line = JSON.stringify(dropped.request);
+    if (req?.op !== 'screenshot') {
+      const reply = await readerReply(req, (next = line) => ask(next), sleep, sh);
+      if (finished) return;
+      say(reply);
+      continue;
+    }
+    await new Promise((r) => setTimeout(r, settleMs));
+    if (finished) return;
+    if (closed) return finish(1);
+    const shot = sh('shell', `screencap -p ${quote(req.path)}`);
+    const reply = await readerScreenshotReply(req.path, shot, ask);
+    if (finished) return;
+    say(JSON.stringify(reply));
+  }
 }

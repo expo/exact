@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import nodePath, { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_DEV, cargoReproducibilityFlags, developmentBuildEnv, readBuilds, resolveApp, rustPolicy, rustRemapFlags } from './app.mjs';
+import { stringifyExactJson } from './deploy-signing.mjs';
 import { retainBinarySources } from './source-compat.mjs';
 import { channelOrigin } from './origin.mjs';
 import { within } from './paths.mjs';
@@ -380,8 +381,9 @@ const compiledModules = new Map();
 function compileModules(app, env, profile, nativeTarget) {
   const [wasmPath, nativePath] = compile(app, ['wasm32-unknown-unknown', ...(nativeTarget ? [nativeTarget] : [])], env, profile);
   const wasm = readFileSync(wasmPath);
+  const table = { exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] };
   const bad = WebAssembly.Module.imports(new WebAssembly.Module(wasm))
-    .filter(i => i.kind !== 'function' || !({ exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] })[i.module]?.includes(i.name));
+    .filter(i => i.kind !== 'function' || !Object.hasOwn(table, i.module) || !table[i.module].includes(i.name));
   if (bad.length) {
     const hasBindgen = bad.some(i => i.module === 'wbg' || i.name.startsWith('__wbindgen_') || i.module.startsWith('./'));
     const hint = hasBindgen ? '; drop wasm-bindgen features such as getrandom/wasm_js, uuid/js, web-time, or chrono/wasmbind — Exact links getrandom 0.3/0.4 via its custom backend and provides exact_data::time::{monotonic_ms, unix_ms}' : '';
@@ -424,7 +426,7 @@ export async function buildRust(app, { compat, env = developmentBuildEnv(), nati
   let map = null;
   try {
     {
-      const compatPath = resolve(scratch, 'compat.json'); writeFileSync(compatPath, JSON.stringify(compat));
+      const compatPath = resolve(scratch, 'compat.json'); writeFileSync(compatPath, stringifyExactJson(compat));
       const baked = resolve(scratch, 'app.plan'), candidateModule=resolve(scratch,'app.module.wasm');
       // Cargo's shared output can change while another producer builds. Bake
       // exactly the immutable bytes used by this receipt, never that live path.

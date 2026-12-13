@@ -55,6 +55,23 @@ test('parity keeps a tile at the edge of a nonintegral display scale', async () 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('parity skips null layout boxes while keeping finite subpixel crops (#3195)', () => {
+  const img = { width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).fill(255) };
+  const out = boxes({
+    img,
+    k: 1,
+    origin: { x: 0, y: 0 },
+    layout: {
+      nodes: [
+        { testId: 'fx-null', x: null, y: 2, w: 4, h: 4 },
+        { testId: 'fx-subpixel', x: 4.4, y: 5.6, w: 0.2, h: 3.3 },
+      ],
+    },
+  }, { slop: 2 });
+  expect(out['fx-null']).toBeNull();
+  expect(out['fx-subpixel']).toMatchObject({ width: 4, height: 7 });
+});
+
 test('a fixture is excused where the schema says the row is not drawn, and nowhere else', () => {
   expect(undrawn('ios')).toEqual([]);
   expect(undrawn('macos')).toEqual([]);
@@ -108,6 +125,7 @@ for (const smoke of ['svg', 'motion']) {
         import { appleArtifacts, appleRunBinary } from './host/apple/build.mjs';
         import { linuxBinary, resolveApp } from './scripts/app.mjs';
         import * as agent from './scripts/agent.mjs';
+        import * as parity from ${JSON.stringify('./scripts/' + smoke + 'parity.mjs')};
         const scenario = ${JSON.stringify(scenario)}, smoke = ${JSON.stringify(smoke)};
         const root = resolve('target');
         mkdirSync(root, { recursive: true });
@@ -144,7 +162,7 @@ for (const smoke of ['svg', 'motion']) {
           mock.module('./scripts/agent.mjs', () => ({ ...agent,
             open: async options => { opened.push(options); throw reached; },
           }));
-          mock.module('./scripts/' + smoke + 'parity.mjs', () => ({
+          mock.module('./scripts/' + smoke + 'parity.mjs', () => ({ ...parity,
             [smoke + 'Parity']: async options => {
               assert.deepEqual(options.hosts, hosts);
               await options.open({ host: 'web', app: app.name });

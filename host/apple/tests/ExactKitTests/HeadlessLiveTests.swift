@@ -19,7 +19,7 @@ private final class HeadlessReplyModule {
         session.core.runtime.bindExtensions(["device"])
     }
 
-    private static let later: ExactAppLaterFn = { ctx, body, length, reply in
+    private static let later: ExactAppLaterFn = { ctx, body, length, reply, _ in
         guard let ctx, let body, let reply else { return }
         let module = Unmanaged<HeadlessReplyModule>.fromOpaque(ctx).takeUnretainedValue()
         let request = try? JSONSerialization.jsonObject(with: Data(bytes: body, count: length)) as? [String: Any]
@@ -73,6 +73,21 @@ final class HeadlessLiveTests: XCTestCase {
         let clock = live ? HeadlessSession.liveNow() : 0
         return try HeadlessSession(plan: fixturePlan(key), size: CGSize(width: 200, height: 400),
                                    facts: SessionFacts(displayScale: 2, preferences: [], clock: clock), live: live)
+    }
+
+    private func withTempStore(_ body: () throws -> Void) throws {
+        let receipt = try XCTUnwrap(try JSONSerialization.jsonObject(with: Runtime.bakedCompat()) as? [String: Any])
+        let appID = try XCTUnwrap((receipt["inputs"] as? [String: Any])?["app"] as? String)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("exact-headless-live-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let overrides = ["EXACT_APP_GROUP_ROOT": root.path, "EXACT_APP_GROUP_APP": appID, "EXACT_STORE": "real", "EXACT_WIDGET_WRITER": ""]
+        let savedEnv = overrides.keys.map { ($0, getenv($0).map { String(cString: $0) }) }
+        for (key, value) in overrides { setenv(key, value, 1) }
+        defer {
+            for (key, value) in savedEnv { if let value { setenv(key, value, 1) } else { unsetenv(key) } }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try body()
     }
 
     func testScrollingAnIntersectionTargetWakesAnIdleLiveSession() throws {
@@ -219,6 +234,139 @@ final class HeadlessLiveTests: XCTestCase {
         }
     }
 
+    /// An `every(250, ...)` task keeps its deadline and keeps ticking across unchanged and
+    /// changed store refreshes, catch-up advances, and action errors.
+    func testHeadlessEvery250KeepsTickingAcrossStoreTurns() throws {
+        try withTempStore {
+            let s = try session("HEADLESS_LIVE", live: false)
+            let peer = try session("HEADLESS_LIVE", live: false)
+            defer { s.close(); peer.close() }
+            try s.refresh(at: 0)
+            try peer.refresh(at: 0)
+            let fastID = try node("fast", in: s.snapshot()).id
+            let failID = try node("fail", in: s.snapshot()).id
+            let peerSaveID = try node("save", in: peer.snapshot()).id
+
+            _ = try s.press(fastID, at: 0)
+            XCTAssertEqual(s.timerDue, 250, "every(250, ...) arms its first deadline")
+
+            // Reporter's exact sequence: an unchanged store refresh must keep the deadline.
+            _ = try s.storeChanged()
+            XCTAssertEqual(s.timerDue, 250, "an unchanged store refresh must keep the deadline")
+            let tick1 = try s.advance(at: 250)
+            XCTAssertEqual(try text("ticks", in: tick1), "1")
+            XCTAssertEqual(s.timerDue, 500)
+
+            // A changed store refresh updates persisted state and keeps the deadline.
+            _ = try peer.press(peerSaveID, at: 0)
+            let changed = try s.storeChanged()
+            XCTAssertEqual(try text("saved", in: changed), "saved")
+            XCTAssertEqual(s.timerDue, 500)
+
+            // A second unchanged store refresh still keeps the deadline and advances to tick 2.
+            _ = try s.storeChanged()
+            XCTAssertEqual(s.timerDue, 500)
+            let tick2 = try s.advance(at: 500)
+            XCTAssertEqual(try text("ticks", in: tick2), "2")
+            XCTAssertEqual(s.timerDue, 750)
+
+            // Seeded random sequence over timer, store changed, store unchanged, resume and error turns.
+            var clock = 500.0
+            var savedValue = true
+            var seen = [Int](repeating: 0, count: 5)
+            for seed in [UInt64(1), 17, 73] {
+                var rng = seed
+                func nextKind() -> Int {
+                    rng = rng &* 6364136223846793005 &+ 1442695040888963407
+                    return Int((rng >> 33) % 5)
+                }
+                for step in 0..<40 {
+                    let kind = nextKind()
+                    seen[kind] += 1
+                    switch kind {
+                    case 0: // timer
+                        let due = try XCTUnwrap(s.timerDue, "seed=\(seed) step=\(step)")
+                        let before = try XCTUnwrap(Int(try text("ticks", in: s.snapshot())))
+                        clock = max(clock, due)
+                        let snap = try s.advance(at: clock)
+                        XCTAssertGreaterThan(try XCTUnwrap(Int(try text("ticks", in: snap))), before, "seed=\(seed) step=\(step)")
+                    case 1: // store changed
+                        savedValue.toggle()
+                        _ = try peer.press(peerSaveID, at: 0)
+                        let snap = try s.storeChanged()
+                        XCTAssertEqual(try text("saved", in: snap), savedValue ? "saved" : "plain", "seed=\(seed) step=\(step)")
+                    case 2: // store unchanged
+                        _ = try s.storeChanged()
+                    case 3: // resume catch-up
+                        clock += step % 2 == 0 ? 100 : 300
+                        _ = try s.advance(at: clock)
+                    case 4: // action error
+                        XCTAssertThrowsError(try s.press(failID, at: clock), "seed=\(seed) step=\(step)")
+                    default: break
+                    }
+                    let armed = try XCTUnwrap(s.timerDue, "seed=\(seed) step=\(step) kind=\(kind) lost deadline")
+                    XCTAssertGreaterThan(armed, clock, "seed=\(seed) step=\(step) kind=\(kind) deadline stayed in the past")
+                }
+            }
+            XCTAssertTrue(seen.allSatisfy { $0 > 0 }, "every turn kind ran: \(seen)")
+        }
+    }
+
+    #if canImport(WidgetKit)
+    @MainActor
+    @available(iOS 17.0, macOS 14.0, visionOS 26.0, *)
+    private func waitForTicks(_ target: Int, in model: LiveModel) throws {
+        let reached = expectation(description: "live model ticks to \(target)")
+        func observe() {
+            if (try? Int(text("ticks", in: model.snapshot))) ?? -1 >= target {
+                reached.fulfill()
+                return
+            }
+            withObservationTracking { _ = model.snapshot } onChange: {
+                DispatchQueue.main.async { MainActor.assumeIsolated { observe() } }
+            }
+        }
+        observe()
+        wait(for: [reached], timeout: 5)
+    }
+
+    /// `LiveModel` keeps its real `every(250, ...)` timer firing across an unchanged store
+    /// refresh and a changed store refresh, with no test clock injected into the driver.
+    @MainActor
+    @available(iOS 17.0, macOS 14.0, visionOS 26.0, *)
+    func testLiveModelKeepsEvery250TickingAcrossStoreTurns() throws {
+        try withTempStore {
+            let s = try session("HEADLESS_LIVE", live: true)
+            let peer = try session("HEADLESS_LIVE", live: false)
+            let model = try LiveModel(session: s, phase: .active)
+            defer { model.setPhase(.background); s.close(); peer.close() }
+            model.firstFrame()
+            try peer.refresh(at: 0)
+            let fastID = try node("fast", in: model.snapshot).id
+            let peerSaveID = try node("save", in: peer.snapshot()).id
+
+            model.press(fastID)
+            let before = try XCTUnwrap(s.timerDue, "every(250, ...) arms a deadline")
+            model.storeChanged()
+            XCTAssertNil(model.failure)
+            XCTAssertEqual(s.timerDue, before, "an unchanged store refresh must keep the deadline")
+            try waitForTicks(1, in: model)
+            XCTAssertNil(model.failure)
+
+            _ = try peer.press(peerSaveID, at: 0)
+            model.storeChanged()
+            XCTAssertNil(model.failure)
+            XCTAssertEqual(try text("saved", in: model.snapshot), "saved")
+            let afterChanged = try XCTUnwrap(s.timerDue, "a changed store refresh keeps the deadline")
+            model.storeChanged()
+            XCTAssertEqual(s.timerDue, afterChanged, "a repeated unchanged store refresh keeps the deadline")
+            let nextTarget = (try XCTUnwrap(Int(try text("ticks", in: model.snapshot)))) + 1
+            try waitForTicks(nextTarget, in: model)
+            XCTAssertNil(model.failure)
+        }
+    }
+    #endif
+
     /// After twenty minutes wrist-down, the resume's one advance fires a 1 s
     /// ticker once, not once per missed beat.
     func testMissedBeatsFireOnceOnTheLiveClock() throws {
@@ -331,4 +479,105 @@ final class HeadlessLiveTests: XCTestCase {
         XCTAssertEqual(try text("pressed", in: popped), "none")
         XCTAssertEqual(try node("root", in: popped).props["navigationKey"], home)
     }
+
+    /// Re-entering `HeadlessSession` during `Owner.shared.callMain` refuses with `busy` instead of
+    /// trapping via `Owner.unserved()`, and `takeCommands` / `HeadlessWakes.call` defer cleanly.
+    func testHeadlessReentryDuringCallMainDoesNotTrapAndReportsBusy() throws {
+        let s = try session("HEADLESS_LIVE", live: true)
+        defer { s.onWake(nil); s.close() }
+        let snap = try s.snapshot()
+        let fastID = try node("fast", in: snap).id
+
+        var turnError: ExactFailure?
+        var snapError: ExactFailure?
+        var commandsDuringBusy: [HeadlessSession.Command]?
+        var inCallMain = false
+        var wakeRanDuringCallMain = false
+        let wakeDeferred = expectation(description: "wake handler installed during callMain runs once idle")
+
+        Owner.shared.sync {
+            Owner.shared.callMain {
+                inCallMain = true
+                defer { inCallMain = false }
+                do {
+                    _ = try s.press(fastID, at: HeadlessSession.liveNow())
+                    XCTFail("press during Owner.callMain must refuse with busy")
+                } catch let e as ExactFailure {
+                    turnError = e
+                } catch {
+                    XCTFail("unexpected error: \(error)")
+                }
+                do {
+                    _ = try s.snapshot()
+                    XCTFail("snapshot during Owner.callMain must refuse with busy")
+                } catch let e as ExactFailure {
+                    snapError = e
+                } catch {
+                    XCTFail("unexpected error: \(error)")
+                }
+                commandsDuringBusy = s.takeCommands()
+                s.onWake {
+                    wakeRanDuringCallMain = inCallMain
+                    wakeDeferred.fulfill()
+                }
+                // Trigger a wake while owner is still serving main — must defer instead of trapping.
+                s.scrolled(fastID, left: 0, top: 0)
+            }
+        }
+        XCTAssertEqual(turnError?.busy, true, "turn busy refusal must set ExactFailure.busy")
+        XCTAssertEqual(snapError?.busy, true, "snapshot busy refusal must set ExactFailure.busy")
+        XCTAssertEqual(commandsDuringBusy?.isEmpty, true, "takeCommands during busy returns empty instead of trapping")
+        // Verify onWake still works once owner is idle.
+        let replySession = try session("HEADLESS_REPLY", live: true)
+        let module = HeadlessReplyModule()
+        defer { replySession.onWake(nil); replySession.close(); withExtendedLifetime(module) {} }
+        module.install(on: replySession)
+        try replySession.refresh(at: HeadlessSession.liveNow())
+        wait(for: [module.requested], timeout: 5)
+        waitForMainQueue("initial wakes")
+        replySession.onWake { wakeDeferred.fulfill() }
+        try module.complete()
+        wait(for: [wakeDeferred], timeout: 5)
+        XCTAssertFalse(wakeRanDuringCallMain)
+    }
+
+    #if canImport(WidgetKit)
+    /// A C-ABI / owner busy refusal in `LiveModel` leaves armed timers, `failure`, `inactiveNotBefore`,
+    /// and unconsumed `firstFrame()` / `storeChanged()` notifications intact, then drains once idle.
+    @MainActor
+    @available(iOS 17.0, macOS 14.0, visionOS 26.0, *)
+    func testLiveModelBusyRefusalPreservesTimerFailureDeadlineAndPendingNotifications() throws {
+        let s = try session("HEADLESS_LIVE", live: true)
+        let model = try LiveModel(session: s, phase: .active)
+        defer { model.setPhase(.background); s.close() }
+
+        let fastID = try node("fast", in: model.snapshot).id
+        model.press(fastID)
+        XCTAssertTrue(model.hasArmedTimer, "every(250, ...) arms a timer")
+        model.setPhase(.inactive)
+        let timerBefore = model.armedTimerFireDate
+        let deadlineBefore = model.inactiveDeadline
+
+        Owner.shared.sync {
+            Owner.shared.callMain {
+                model.firstFrame()
+                model.storeChanged()
+                model.fireTimer()
+                model.press(fastID)
+
+                XCTAssertNil(model.failure, "busy refusal must not set failure or 1 s failure backoff")
+                XCTAssertTrue(model.hasArmedTimer, "busy refusal must keep the armed timer intact")
+                XCTAssertEqual(model.armedTimerFireDate, timerBefore, "busy refusal must not replace armed timer with 1 s backoff")
+                XCTAssertEqual(model.inactiveDeadline, deadlineBefore, "refused inactive fireTimer must not advance inactiveNotBefore by 60 s")
+                XCTAssertFalse(model.hasShownFirstFrame, "refused firstFrame() must stay unconsumed until owner is idle")
+                XCTAssertTrue(model.hasPendingNotifications, "refused notifications stay queued for retry")
+            }
+        }
+
+        waitFor("deferred LiveModel notifications drain once owner is idle") {
+            MainActor.assumeIsolated { model.hasShownFirstFrame && !model.hasPendingNotifications }
+        }
+        XCTAssertNil(model.failure)
+    }
+    #endif
 }

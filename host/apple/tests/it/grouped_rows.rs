@@ -62,7 +62,6 @@ fn horizontal_padding_and_native_card_margins_each_reduce_the_row_once() {
                         &[],
                         &[],
                         &[],
-                        &[],
                         exact_apple::host::OwnerReports::default(),
                     );
                     let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
@@ -106,6 +105,9 @@ fn a_row_with_an_authored_edge_is_carried() {
           text "Framed"
         row testId="pictured" background-image="linear-gradient(red, blue)"
           text "Pictured"
+        row testId="colruled" flex-direction="column" border-bottom="1px solid -exact-separator"
+          text "Ruled"
+          text "Column"
 "##;
     let plan = contract::compile(src).unwrap();
     let (host, _) = Host::boot(
@@ -131,7 +133,7 @@ fn a_row_with_an_authored_edge_is_carried() {
             .custom
     };
     assert!(!custom("plain"), "a title alone is the standard cell");
-    for id in ["ruled", "unruled", "framed", "pictured"] {
+    for id in ["ruled", "unruled", "framed", "pictured", "colruled"] {
         assert!(custom(id), "{id}: carried, its box drawn as written");
     }
 }

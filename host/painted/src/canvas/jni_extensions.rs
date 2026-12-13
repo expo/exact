@@ -5,12 +5,18 @@
 //! `presenter/requests.rs`), and its reply as that request's answer.
 
 /// The names the activity bound before a host ran (it binds as it is made):
-/// the host's next turn binds them (`CanvasHost::requests`).
+/// boot reads them into `Launch` (`peek_bound`), and the first turn takes them
+/// for `bind_extensions`'s other effects (`CanvasHost::requests`).
 static PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// Keep `names` for the host's next turn.
+/// Keep `names` for boot and the host's next turn.
 pub fn bind_later(names: String) {
     *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(names);
+}
+
+/// The names kept, without taking them, for boot's `Launch` roster.
+pub(crate) fn peek_bound() -> Option<String> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The names kept, once.
@@ -537,12 +543,17 @@ macro_rules! canvas_jni_extensions {
             _class: jclass,
             id: jint,
             bitmap: jobject,
+            natural_width: jint,
+            natural_height: jint,
             error: jstring,
         ) {
+            let natural = (natural_width > 0 && natural_height > 0)
+                .then_some((natural_width as u32, natural_height as u32));
             let answer = if bitmap.is_null() {
                 Err($crate::canvas::field::text(env, error))
             } else {
                 $crate::canvas::jni::jni_picture::pixels(env, bitmap)
+                    .map(|pixels| $crate::image::PackagePicture { pixels, natural })
                     .ok_or_else(|| "EncodingError".to_owned())
             };
             with(|h| h.picture_answer(id as u32, answer));
@@ -561,7 +572,7 @@ macro_rules! canvas_jni_extensions {
             with(|h| h.picture_changed(&source, revoked == JNI_TRUE));
         }
 
-        /// The extensions the APK carries, one a line, bound at the host's next turn.
+        /// The extensions the APK carries, one a line, read at boot and bound at the host's next turn.
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_bindExtensions(
             env: *mut JNIEnv,

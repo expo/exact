@@ -121,7 +121,7 @@ import { open } from '../../scripts/agent.mjs';
 import { reloadWeb } from '../../scripts/agent-test.mjs';
 import { cdpFailureContext, refuseStale, webChanges } from '../../scripts/agent-launch.mjs';
 import { poolBrowsers, probePlaywrightBrowser } from '../../scripts/agent-playwright.mjs';
-import { HOST_DEV, linuxBinary, resolveApp } from '../../scripts/app.mjs';
+import { HOST_DEV, cargoEnvironment, linuxBinary, resolveApp } from '../../scripts/app.mjs';
 import { findLinuxBin } from '../../scripts/app-shells.mjs';
 import { closeFilesystemReader } from '../../scripts/filesystem.mjs';
 import { decodePng, encodePng } from '../../scripts/png.mjs';
@@ -220,7 +220,7 @@ function serve(dir) {
 // the same reason, the `Debug` text of the runner's error, a line's prefix being each host's own. Other refusals compare
 // only as refused or not (the steps' state). A refusal repeated by a host's own deliveries counts once: a list's edge
 // is asked again at each report, and the Linux host reports a settling list more often than a page does.
-const BOUND = /Instance\(Trap\((?:IterationLimit|CallLimit|CallDepth|StringTooLong|ValueTooLarge|ValueTooDeep) \{ pc: \d+ \}\)\)|Trap\((?:IterationLimit|CallLimit|CallDepth|StringTooLong|ValueTooLarge|ValueTooDeep) \{ pc: \d+ \}\)|StringTooLong \{ name: "(?:[^"\\]|\\.)*" \}/;
+const BOUND = /Instance\(Trap\((?:(?:IterationLimit|CallLimit|CallDepth|StringTooLong|ValueTooLarge|ValueTooDeep) \{ pc: \d+ \}|RangeCount \{ pc: \d+, non_finite: (?:true|false) \})\)\)|Trap\((?:(?:IterationLimit|CallLimit|CallDepth|StringTooLong|ValueTooLarge|ValueTooDeep) \{ pc: \d+ \}|RangeCount \{ pc: \d+, non_finite: (?:true|false) \})\)|StringTooLong \{ name: "(?:[^"\\]|\\.)*" \}/;
 const boundReasons = lines => lines.flatMap(l => {
   const m = BOUND.exec(l); if (!m) return [];
   const suffix = l.slice(m.index + m[0].length).replace(/; unset$/, '').replace(/ \}$/, '');
@@ -742,7 +742,7 @@ async function drive(t, report, targetFail, dir, ws, js) {
     let tree = await compare('boot');
     // What covers a tap is named by its view id where its element carries one, else by its tag: each page's own.
     const refusalReason = line => line.replace(/^(no view|view|checkbox|radio|select) \d+(?= |$)/, '$1').replace(/^tap #\d+ at \([^)]*\): /, 'tap: ')
-      .replace(/^tap: (?:node #\d+|[a-z][\w-]*)(?= covers its middle|, which holds it, is under the point)/, 'tap: a view');
+      .replace(/^tap: (?:node #\d+|[a-z][\w-]*)(?= covers (?:its middle|that point)|, which holds it, is under the point)/, 'tap: a view');
     // No refusal: malformed input is not a step, and after a failed CDP call the tap may or may not have been delivered.
     const notRefusal = e => e.malformed === true || cdpFailureContext(e) != null;
     // Once only the reference took a step, the two pages differ by that step:
@@ -965,7 +965,7 @@ async function bootPress(t, report, fail, dist, browser) {
   const bin = `${t.app}-render`;
   const at = [['linux', `${t.app}-linux`], ['web', `${t.app}-web`]].find(([dir]) => existsSync(resolve(root, 'apps', t.app, dir, 'src/bin', `${bin}.rs`)));
   if (!at) return fail(step, `${t.app} has no ${bin} entry to serve the page`);
-  const b = await spawned('cargo', ['build', '--profile', HOST_DEV, '-q', '-p', at[1], '--bin', bin], { cwd: root });
+  const b = await spawned('cargo', ['build', '--profile', HOST_DEV, '-q', '-p', at[1], '--bin', bin], { cwd: root, env: cargoEnvironment() });
   if (b.status !== 0) return fail(step, `${bin}: ${b.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)}`);
   const server = spawn(resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'), HOST_DEV, bin), ['--serve', dist, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
   let proxy, S;

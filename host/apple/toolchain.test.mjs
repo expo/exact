@@ -3,7 +3,8 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSyn
 import { homedir, tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appleCommand, crossSdk, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
+import * as appleToolchain from './toolchain.mjs';
+import { appleCommand, crossSdk, ipaZip, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 import { widgetReload } from './widgets.mjs';
 import { appleComposition } from './link.mjs';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,7 @@ import { decodeProfile, simulatorTempDirectory, xcodeRefusal } from './devices.m
 import { appleCrossReport, CROSS_IOS_ROWS, distributionToolchain, ensureWatchSDK, installWatchSDK } from './sdk.mjs';
 import { iosTestRuns } from './xctest.mjs';
 import { lockHeld, takeLock } from '../web/build-lock.mjs';
-import { appleCargo, cargoDiagnosticsCommand } from '../../scripts/cargo-check.mjs';
+import { appleCargo, buildCommand, cargoDiagnosticsCommand } from '../../scripts/cargo-check.mjs';
 
 test.skipIf(process.platform !== 'darwin')('certificate signing names its identity, bounds keychain waits and explains failures', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-signing-'));
@@ -110,7 +111,9 @@ test.skipIf(process.platform !== 'darwin')('Swift builds use the selected Xcode 
       writeFileSync(resolve(selected, tool), '#!/bin/sh\necho "Apple Swift version 6.4.2: $*"\n', { mode: 0o755 });
     }
     writeFileSync(resolve(bin, 'xcrun'), '#!/bin/sh\nif [ "$1" = "--sdk" ]; then echo 26.0; exit 0; fi\ntool="$1"; shift\nexec "$DEVELOPER_DIR/$tool" "$@"\n', { mode: 0o755 });
-    const options = { env: { ...process.env, DEVELOPER_DIR: selected, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' };
+    const env = { ...process.env, DEVELOPER_DIR: selected, PATH: `${bin}:${process.env.PATH}` };
+    delete env.EXACT_EXTERNAL_SANDBOX;
+    const options = { env, encoding: 'utf8' };
     expect(xcodeRefusal('macosx', (cmd, args) => spawnSync(cmd, args, options), selected)).toBeNull();
     expect(spawnSync('swift', ['--version'], options).stdout.trim()).toBe('Apple Swift version 6.2.4');
     for (const [tool, args] of [['swift', ['build', '--target', 'ExactKit']], ['swiftc', ['--version']]]) {
@@ -197,8 +200,10 @@ test.skipIf(process.platform === 'win32')('Linux Apple Cargo resolves the LLVM o
   mkdirSync(tools, { recursive: true });
   mkdirSync(resolve(root, 'installed/version'));
   symlinkSync('installed/version', resolve(root, 'active'));
-  const bin = `${relative(process.cwd(), root)}/active/../tools with spaces`;
-  const absolute = `${process.cwd()}/${bin}`;
+  const rel = relative(process.cwd(), root);
+  const bin = `${rel || '.'}/active/../tools with spaces`;
+  const cwd = process.cwd();
+  const absolute = `${cwd.endsWith('/') ? cwd : `${cwd}/`}${bin}`;
   for (const tool of ['llvm-lipo', 'llvm-strip']) {
     writeFileSync(resolve(tools, tool), '#!/bin/sh\nprintf "%s\\n" "${0##*/}"\n', { mode: 0o755 });
   }
@@ -231,7 +236,7 @@ test('portable IPA packaging retains the Payload root, executable modes and rela
     const executable = resolve(app, 'Fixture'); writeFileSync(executable, 'fixture executable'); chmodSync(executable, 0o755);
     symlinkSync('../Fixture', resolve(app, 'Frameworks/fixture-link'));
     const archive = resolve(root, 'out/Fixture.ipa'); mkdirSync(resolve(root, 'out'));
-    const result = spawnSync(...appleCommand('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', resolve(root, 'Payload'), archive], { encoding: 'utf8' }, 'linux'));
+    const result = spawnSync(...appleCommand('ditto', ipaZip(resolve(root, 'Payload'), archive), { encoding: 'utf8' }, 'linux'));
     expect(result.status).toBe(0);
     const extracted = resolve(root, 'unpacked'); mkdirSync(extracted);
     expect(spawnSync('unzip', ['-q', archive, '-d', extracted]).status).toBe(0);
@@ -561,7 +566,7 @@ for (const [prior, fault, name] of [
     func testHosted() { throw missing("accessibility", "UIKit") }
   }`);
   const setting = resolve(root, 'setting'), eventsFile = resolve(root, 'events'), booted = resolve(root, 'booted');
-  const temp = simulatorTempDirectory(), record = resolve(temp, `exact-held-accessibility-${options.udid}.json`);
+  const temp = simulatorTempDirectory(), record = resolve(homedir(), '.cache/exact/simulator-accessibility', `${options.udid}.json`);
   const lockPath = kind => resolve(temp, `exact-${kind}-accessibility-${options.udid}.lock`);
   const expectUnlocked = () => {
     for (const kind of ['held', 'hosted']) expect(lockHeld(lockPath(kind), { exclusive: true })).toBe(false);
@@ -652,7 +657,7 @@ for (const [prior, fault, name] of [
     expect(reported.message).toBe(`simulator ${options.udid}'s ApplicationAccessibilityEnabled could not be restored (${restoreFailure}); while it is on, every app launched there loads UIKit's accessibility runtime. `
       + `The next hosted iOS test run or \`verify ios\` on the simulator puts it back`);
     expect(reported.cause.message).toBe(fault === 'restore' ? `simulator accessibility could not be restored: ${restoreFailure}\n` : restoreFailure);
-    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ before: prior });
+    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ appOnly: true, ...(prior != null ? { ApplicationAccessibilityEnabled: prior } : {}) });
     expectUnlocked();
   } else {
     expect(reported).toBeUndefined();
@@ -687,6 +692,72 @@ test('a touch session removes its accessibility record before releasing the disp
     cloak.mockRestore();
     unmark();
     rmSync(record, { force: true });
+  }
+}));
+
+test('accessibility hold and touch session share one record across handoffs and killed holds', () => iosRunsFixture(async ({ options: { udid } }) => {
+  const { foundAccessibility, holdAccessibilityRuntime, restoreAccessibility } = await import('./touches.mjs');
+  const temp = simulatorTempDirectory();
+  const record = resolve(homedir(), '.cache/exact/simulator-accessibility', `${udid}.json`);
+  const touchLock = resolve(temp, `exact-touches-${udid}.lock`);
+  const key = 'ApplicationAccessibilityEnabled';
+  let state = { AutomationEnabled: '0' };
+  const run = async (_, args) => {
+    if (args[0] === 'read') {
+      const lines = Object.entries(state).map(([k, v]) => `    ${k} = ${v};`).join('\n');
+      return { status: 0, out: lines ? `{\n${lines}\n}` : '{}', err: '' };
+    }
+    const k = args[2];
+    if (args[0] === 'write') state[k] = args.at(-1) === 'true' ? '1' : '0';
+    else if (args[0] === 'delete') delete state[k];
+    return { status: 0, out: '', err: '' };
+  };
+  const endTouch = async (found) => {
+    expect(await restoreAccessibility(udid, found, run)).toBeNull();
+    rmSync(record, { force: true });
+    rmSync(touchLock, { force: true });
+  };
+  try {
+    // 1. Hold ends under a live touch session -> touch restores and retires the shared record ->
+    //    a later hold after the setting is turned on sees '1' and leaves it on.
+    const h1 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    expect(state[key]).toBe('1');
+    writeFileSync(touchLock, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+    const found1 = await foundAccessibility(udid, record, () => ({ ...state }));
+    expect(found1).toEqual({ AutomationEnabled: '0' });
+    await h1.release();
+    expect(state[key]).toBe('1');
+    await endTouch(found1);
+    expect(state[key]).toBeUndefined();
+    expect(existsSync(record)).toBe(false);
+    state[key] = '1';
+    const h2 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    await h2.release();
+    expect(state[key]).toBe('1');
+
+    // 2. A touch session starting after a killed hold inherits the killed hold's baseline rather than '1'.
+    state = { AutomationEnabled: '1' };
+    mkdirSync(resolve(record, '..'), { recursive: true });
+    writeFileSync(record, JSON.stringify({ appOnly: true, [key]: '0' }));
+    state[key] = '1';
+    writeFileSync(touchLock, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+    const found2 = await foundAccessibility(udid, record, () => ({ ...state }));
+    expect(found2).toEqual({ AutomationEnabled: '1', [key]: '0' });
+
+    // 3. A hold starting under that live touch session reads the session's unified baseline,
+    //    and once the touch ends while the hold is live, the hold still restores '0'.
+    const h3 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    expect(await restoreAccessibility(udid, found2, run)).toBeNull();
+    expect(state[key]).toBe('1');
+    // Touch ended while hold stays live: downgrade shared record to appOnly for the surviving hold.
+    writeFileSync(record, JSON.stringify({ appOnly: true, [key]: found2[key] }));
+    rmSync(touchLock, { force: true });
+    await h3.release();
+    expect(state[key]).toBe('0');
+    expect(existsSync(record)).toBe(false);
+  } finally {
+    for (const p of [record, touchLock, ...['held', 'hosted'].map(kind => resolve(temp, `exact-${kind}-accessibility-${udid}.lock`))])
+      rmSync(p, { force: true });
   }
 }));
 
@@ -728,6 +799,7 @@ for (const [name, deviceType, only, failure, expected] of [
     await iosTestRuns({ ...options, env: { TEST_RUNNER_EXACT_HAS_HINGE: 'inherited' }, only, deviceType, hingeFactory: udid => {
       expect(udid).toBe(options.udid);
       return (command, degrees) => {
+        if (command === 'angle') return '0';
         expect(command).toBe('fold');
         events.push(degrees);
         if (failure === (degrees === 180 ? 'open' : 'test and close')) throw foldFailure;
@@ -771,14 +843,80 @@ for (const [name, deviceType, only, failure, expected] of [
   else expect(reported).toBe({ open: foldFailure, busy, boot: bootFailure }[failure]);
 }));
 
-for (const deviceType of ['iPhone-Duo', 'iPhone-18-Pro']) test(`a test that says missing("hinge", …) with missing("touch", …) is refused on an ${deviceType}`, () => iosRunsFixture(async ({ options }) => {
+for (const [deviceType, hasHinge] of [['iPhone-Duo', true], ['iPhone-18-Pro', false]]) test(`a test that needs a hinge and touches on ${deviceType}`, () => iosRunsFixture(async ({ opening, options }) => {
   writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/BothTests.swift'), `class BothTests: XCTestCase {
     func testBoth() {
       throw missing("touch", "a drag")
       throw missing("hinge", "two panes")
     }
   }`);
-  await expect(iosTestRuns({ ...options, deviceType, runApple: () => {} })).rejects.toThrow('BothTests/testBoth: missing("hinge", …) with missing("touch", …)');
+  const events = [];
+  opening.mockImplementation(async ({ foldable }) => {
+    expect(foldable).toBe(hasHinge ? true : undefined);
+    events.push('open runner');
+    return { kept: false, handoff: () => ({ port: 1234, token: 'fixture-token' }), end: async () => { events.push('end runner'); } };
+  });
+  const hingeFactory = () => (command, degrees) => {
+    if (command === 'angle') return '0';
+    events.push(degrees);
+  };
+  await iosTestRuns({ ...options, deviceType, only: ['BothTests'], hingeFactory, runApple: (_, args, { env } = {}) => {
+    const test = 'ExactKitTests/BothTests/testBoth';
+    if (args[0] !== 'test-without-building' || !args.includes(`-only-testing:${test}`)) return;
+    expect(args[args.indexOf('-parallel-testing-enabled') + 1]).toBe('NO');
+    expect(env.TEST_RUNNER_EXACT_TOUCH_PORT).toBe('1234');
+    expect(env.TEST_RUNNER_EXACT_HINGE).toBe(hasHinge ? '180' : undefined);
+    expect(env.TEST_RUNNER_EXACT_REQUIRED).toBe(hasHinge ? '1' : undefined);
+    events.push('test');
+  } });
+  expect(events).toEqual(hasHinge ? [180, 'open runner', 'test', 'end runner', 0] : ['open runner', 'test', 'end runner']);
+}));
+
+test('an unfolded touch run restores the starting angle before a competing fold after a test failure', () => iosRunsFixture(async ({ opening, options }) => {
+  const { simulatorDisplay, simulatorDisplayLockPath } = await import('../../scripts/agent-launch.mjs');
+  const { withAccessibilityLock } = await import('./touches.mjs');
+  const { udid } = options;
+  const lock = simulatorDisplayLockPath(udid);
+  const events = [], failure = new Error('hosted touch test failed');
+  const startingAngle = 125, competingAngle = 45;
+  const selection = '-only-testing:ExactKitTests/BothTests/testBoth';
+  let angle = startingAngle, competingFold;
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/BothTests.swift'), `class BothTests: XCTestCase {
+    func testBoth() {
+      throw missing("touch", "a drag")
+      throw missing("hinge", "two panes")
+    }
+  }`);
+  opening.mockImplementation(() => withAccessibilityLock(udid, () => ({
+    kept: false,
+    handoff: () => ({ port: 1234, token: 'fixture-token' }),
+    end: () => withAccessibilityLock(udid, () => { events.push(['end runner', angle]); }),
+  })));
+  try {
+    await expect(iosTestRuns({ ...options, deviceType: 'iPhone-Duo', only: ['BothTests'], hingeFactory: () => (command, degrees) => {
+      if (command === 'angle') {
+        events.push(['read', angle, lockHeld(lock)]);
+        return String(angle);
+      }
+      angle = degrees;
+      events.push(['fold', angle, lockHeld(lock)]);
+    }, runApple: (_, args) => {
+      if (!args.includes(selection)) return;
+      events.push(['test', angle, lockHeld(lock)]);
+      competingFold = simulatorDisplay(udid, () => {
+        events.push(['competing fold', angle]);
+        angle = competingAngle;
+      }, { timeout: 3000 });
+      throw failure;
+    } })).rejects.toBe(failure);
+  } finally {
+    await competingFold;
+  }
+  expect(events).toEqual([
+    ['read', startingAngle, true], ['fold', 180, true], ['test', 180, true],
+    ['end runner', 180], ['fold', startingAngle, true], ['competing fold', startingAngle],
+  ]);
+  expect(angle).toBe(competingAngle);
 }));
 
 for (const kept of [false, true]) test(`hosted touches keep device ownership through the test and ${kept ? 'leave a reused runner' : 'end their own runner'}`, () => iosRunsFixture(async ({ opening, options }) => {
@@ -1053,4 +1191,69 @@ test('swift build writes no debug info for a development archive, and with EXACT
   // A simulator build installed here may be debugged; a device release archive ships a dSYM; the Mac app runs here.
   for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
     expect(swiftDebugInfo(on, args)).toEqual([]);
+});
+
+test('EXACT_EXTERNAL_SANDBOX=1 adds --disable-sandbox to macOS SwiftPM subcommands alone, without doubling it', () => {
+  const on = { env: { EXACT_EXTERNAL_SANDBOX: '1' } };
+  const subcommands = [
+    ['build', '--product', 'ExactMac'],
+    ['test', '--skip-build', '--list-tests'],
+    ['run', 'FixtureTool'],
+    ['package', '--package-path', 'host/apple', 'describe', '--type', 'json'],
+  ];
+  for (const value of [undefined, '', '0', 'true', 'yes', ' 1']) {
+    const options = { env: value === undefined ? {} : { EXACT_EXTERNAL_SANDBOX: value } };
+    for (const args of subcommands) expect(appleCommand('swift', args, options, 'darwin')).toEqual(['xcrun', ['swift', ...args], options]);
+  }
+  for (const args of subcommands) {
+    const before = [...args];
+    expect(appleCommand('swift', args, on, 'darwin')).toEqual(['xcrun', ['swift', args[0], '--disable-sandbox', ...args.slice(1)], on]);
+    expect(args).toEqual(before);
+  }
+  for (const args of [
+    ['build', '--disable-sandbox', '--product', 'ExactMac'],
+    ['build', '--product', 'ExactMac', '--disable-sandbox'],
+    ['package', '--package-path', 'host/apple', '--disable-sandbox', 'describe'],
+  ]) {
+    expect(appleCommand('swift', args, on, 'darwin')).toEqual(['xcrun', ['swift', ...args], on]);
+  }
+  for (const [command, args] of [
+    ['swiftc', ['--version']],
+    ['swiftc', ['build', 'Main.swift']],
+    ['swift', ['--version']],
+    ['swift', ['-']],
+    ['swift', ['script.swift']],
+    ['swift', []],
+  ]) {
+    expect(appleCommand(command, args, on, 'darwin')).toEqual(['xcrun', [command, ...args], on]);
+  }
+  expect(appleCommand('xcodebuild', ['-version'], on, 'darwin')).toEqual(['xcodebuild', ['-version'], on]);
+  expect(appleCommand('xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], on, 'darwin')).toEqual(['xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], on]);
+  expect(appleCommand('swift', ['build'], on, 'linux')).toEqual(['swift', ['build'], on]);
+  expect(appleCommand('swift', ['package', 'describe'], on, 'win32')).toEqual(['swift', ['package', 'describe'], on]);
+  const was = process.env.EXACT_EXTERNAL_SANDBOX;
+  try {
+    process.env.EXACT_EXTERNAL_SANDBOX = '1';
+    expect(appleCommand('swift', ['package', 'dump-package'], {}, 'darwin')).toEqual(['xcrun', ['swift', 'package', '--disable-sandbox', 'dump-package'], {}]);
+    delete process.env.EXACT_EXTERNAL_SANDBOX;
+    expect(appleCommand('swift', ['package', 'dump-package'], {}, 'darwin')).toEqual(['xcrun', ['swift', 'package', 'dump-package'], {}]);
+  } finally {
+    if (was === undefined) delete process.env.EXACT_EXTERNAL_SANDBOX; else process.env.EXACT_EXTERNAL_SANDBOX = was;
+  }
+  // scripts/app.mjs's `swift package describe` runs through buildCommand -> toolchain.mjs spawnSync -> appleCommand.
+  const calls = [];
+  const spawnSpy = spyOn(appleToolchain, 'spawnSync').mockImplementation((command, args, options) => {
+    calls.push([command, args, options]);
+    return { status: 0, stdout: '{}\n', stderr: '' };
+  });
+  try {
+    const args = ['package', '--package-path', 'host/apple', 'describe', '--type', 'json'];
+    buildCommand('swift', args, { workspace: '/fixture', name: 'fixture' }, on.env);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('swift');
+    expect(calls[0][1]).toEqual(args);
+    expect(calls[0][2].env).toBe(on.env);
+    expect(appleCommand(calls[0][0], calls[0][1], calls[0][2], 'darwin').slice(0, 2))
+      .toEqual(['xcrun', ['swift', 'package', '--disable-sandbox', '--package-path', 'host/apple', 'describe', '--type', 'json']]);
+  } finally { spawnSpy.mockRestore(); }
 });

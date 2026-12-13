@@ -168,13 +168,14 @@
   global.exactHost = function exactHost() {
     answerOnly("exactHost()");
     var kind = host(12, "host", "");
-    if (kind === undefined) throw storageError("exactHost() is unavailable during bake", "bake");
+    if (kind === undefined) throw storageError("exactHost() is unavailable during bake", "bake", true);
     return kind;
   };
   global.exactProcess = function exactProcess() {
     answerOnly("exactProcess()");
     var id = host(12, "process", "");
-    if (id === undefined) throw storageError("exactProcess() is unavailable during bake", "bake");
+    if (id === undefined) throw storageError("exactProcess() is unavailable during bake", "bake", true);
+    if (id === "render") throw storageError("exactProcess() is unavailable during render", "render", true);
     return Object.freeze({ id: id });
   };
   // Host work an answer waits on that is neither a fetch nor storage (the
@@ -250,6 +251,7 @@
   var work = global.__exact_module_work({
     host: host,
     route: moduleWide,
+    current: function () { return currentCall; }, readyAll: readyAll,
     live: function (c) {
       return !!c && c !== background && !c.stream && !c.module && c.status === "pending" && !c.replied && !c.letGo;
     },
@@ -474,6 +476,7 @@
     secretEffect: function (call) {
       storeEnv.secretEffect(call);
     },
+    storageError: function (m, c, f) { return storageError(m, c, f); },
   });
   delete global.__exact_fetch;
   var request = fetches.request,
@@ -481,7 +484,7 @@
     withdrawFetches = fetches.withdrawFetches;
 
   // Signing in through the system browser (auth.js).
-  global.__exact_auth({ host: host, answerOnly: answerOnly });
+  global.__exact_auth({ host: host, answerOnly: answerOnly, storageError: function (m, c, f) { return storageError(m, c, f); } });
   delete global.__exact_auth;
 
   var calls = new Map(), gcOwed = false, owedStamp = null;
@@ -662,6 +665,7 @@
       calls.forEach(function (c) {
         if (c !== call && !c.letGo && c.status === "pending") others = true;
       });
+    if (finished) fetches.runOnUnawaited(call);
     for (var i = 0; i < call.tickets.length; i++) {
       var own = pending.get(call.tickets[i]);
       if (own && !own.claimed && own.call === call && (own.early || !others)) {
@@ -1477,8 +1481,8 @@
     // an adopted fetch's: its let-go call's steps run as it (the async helper), a plain reaction as no answer
     if (p.module) work.landed();
     // A report's: its listener's continuation reads the reply, and its failure is quiet (LLP 1175 D4).
-    if (p.report) {
-      fetches.reportLanded();
+    if (p.report || p.reportBody) {
+      if (p.report) fetches.reportLanded();
       reportTurn = true;
     }
     // Its `AbortSignal.timeout`'s deadline passed on the host: the signal aborts.
@@ -1487,8 +1491,9 @@
     if (p.signal && p.signal.aborted) p.reject(p.signal.reason);
     else if (o.failed) {
       var failure = new FetchError(launchRefusal(o.failed, p.url));
-      p.reject(p.report ? errors.quietReason(failure) : failure);
+      p.reject(p.report || p.reportBody ? errors.quietReason(failure) : failure);
     }
-    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText));
+    else if (o.chunk !== undefined) p.resolve(new Uint8Array(binary.bytesFromHost(o.chunk)));
+    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText, o.response.readable ? fetches.body(p.signal, p.timed, p.module ? p.call : null, p.report) : undefined));
   };
 })(globalThis);

@@ -45,6 +45,11 @@ pub enum RunnerError {
     InvalidFaults(String),
     InvalidPlatform(String),
     InvalidSubstitutes(String),
+    /// A module row's settings JSON is unreadable, not an object, or an invalid listed row.
+    InvalidModuleSettings {
+        module: String,
+        reason: String,
+    },
     Plan(PlanError),
     NotOneRoot(usize),
     Trap(Trap),
@@ -58,6 +63,12 @@ pub enum RunnerError {
         resource: String,
         /// Where the answer first differs from the declared shape.
         why: String,
+    },
+    /// A held source asked a resource that must answer at once because nothing
+    /// can stand in for it while it is pending (LLP 1103 D5a).
+    HeldAtOnce {
+        source: String,
+        resource: String,
     },
     /// A canvas draw failed its existing stamp or structural checks.
     CanvasDraw(String),
@@ -112,6 +123,11 @@ pub enum RunnerError {
     TaskKey {
         task: String,
     },
+    /// A gated task's computed `after` delay is not a whole number of
+    /// milliseconds from 1 to 4,294,967,295 (LLP 1092 D8).
+    TaskInterval {
+        task: String,
+    },
     /// A resource over a list keyed an element with no key (a non-finite
     /// number; LLP 1017.000 P4c).
     ResourceKey {
@@ -161,6 +177,24 @@ impl RunnerError {
             Self::SlotType { slot: name.into() }
         }
     }
+
+    /// Whether this refusal is a `Trap::PathParameter` from `encodeRouteSegment`.
+    pub(super) fn is_path_parameter(&self) -> bool {
+        match self {
+            Self::Trap(Trap::PathParameter { .. }) => true,
+            Self::Instance(
+                crate::instance::InstanceError::Trap(Trap::PathParameter { .. })
+                | crate::instance::InstanceError::Evaluation {
+                    trap: Trap::PathParameter { .. },
+                    ..
+                },
+            ) => true,
+            Self::Evaluation { error, .. } | Self::HandlerArguments { error, .. } => {
+                error.is_path_parameter()
+            }
+            _ => false,
+        }
+    }
 }
 
 impl RunnerError {
@@ -196,6 +230,9 @@ impl std::fmt::Debug for RunnerError {
                 .field("fix", fix)
                 .finish(),
             Self::InvalidSubstitutes(why) => write!(f, "invalid launch substitutes: {why}"),
+            Self::InvalidModuleSettings { module, reason } => {
+                write!(f, "invalid module settings for {module}: {reason}")
+            }
             Self::InvalidFaults(why) => write!(f, "invalid launch fetch fixtures: {why}"),
             Self::InvalidPlatform(why) => write!(f, "invalid launch platform: {why}"),
             Self::Plan(value) => f.debug_tuple("Plan").field(value).finish(),
@@ -210,6 +247,14 @@ impl std::fmt::Debug for RunnerError {
                 crate::instance::errors::evaluation(f, evaluation, *view)?;
                 f.write_str(trap.bound())
             }
+            Self::Instance(InstanceError::Collection { message, view }) => {
+                write!(f, "Instance(Collection({message:?}))")?;
+                crate::instance::errors::write_site(f, *view)
+            }
+            Self::Instance(InstanceError::InvalidCollectionFeedback { view }) => {
+                f.write_str("Instance(InvalidCollectionFeedback)")?;
+                crate::instance::errors::write_site(f, *view)
+            }
             Self::Instance(value) => f.debug_tuple("Instance").field(value).finish(),
             Self::Kernel(value) => f.debug_tuple("Kernel").field(value).finish(),
             Self::Data { resource, error } => f
@@ -222,6 +267,10 @@ impl std::fmt::Debug for RunnerError {
                 .field("resource", resource)
                 .field("why", why)
                 .finish(),
+            Self::HeldAtOnce { source, resource } => write!(
+                f,
+                "hold source {source}: {resource} must answer at once, since nothing can stand in for it while it is pending"
+            ),
             Self::CanvasDraw(why) => f.debug_tuple("CanvasDraw").field(why).finish(),
             Self::UnknownView(value) => f.debug_tuple("UnknownView").field(value).finish(),
             Self::InvalidEvent { event } => f
@@ -269,6 +318,9 @@ impl std::fmt::Debug for RunnerError {
                 .field("mutation", mutation)
                 .finish(),
             Self::TaskKey { task } => f.debug_struct("TaskKey").field("task", task).finish(),
+            Self::TaskInterval { task } => {
+                f.debug_struct("TaskInterval").field("task", task).finish()
+            }
             Self::ResourceKey { resource } => f
                 .debug_struct("ResourceKey")
                 .field("resource", resource)
@@ -301,6 +353,11 @@ impl std::fmt::Debug for RunnerError {
 }
 
 impl RunnerError {
+    /// Whether this refusal is a held source's at-once ask that cannot stay pending.
+    pub(crate) fn is_held_at_once(&self) -> bool {
+        matches!(self, Self::HeldAtOnce { .. })
+    }
+
     pub(crate) fn state_initializer(name: &str) -> String {
         format!("state {:?} initializer", crate::agent::declared_name(name))
     }
@@ -309,7 +366,12 @@ impl RunnerError {
         match self {
             Self::Trap(trap @ Trap::Pending { .. }) => Self::Trap(trap),
             Self::Trap(trap) => {
-                let evaluation = format!("{}{}", label(), trap.bound());
+                let evaluation = format!(
+                    "{}{}{}",
+                    label(),
+                    trap.bound(),
+                    crate::vm::path_param::take_detail(&trap)
+                );
                 Self::Evaluation {
                     error: Box::new(Self::Trap(trap)),
                     evaluation,
@@ -317,6 +379,21 @@ impl RunnerError {
             }
             other => other,
         }
+    }
+
+    /// Whether refusing a commit with this error alerts the developer in
+    /// development builds (LLP 1142 D4): ordinary no-handler, stale-view and
+    /// repeat-poisoned lines stay in the journal alone, and `Data`/`Shape`
+    /// replies already emit their own failure alert on admission.
+    pub(crate) fn alerts_developer(&self) -> bool {
+        !matches!(
+            self,
+            Self::NoHandler { .. }
+                | Self::UnknownView(_)
+                | Self::Poisoned
+                | Self::Data { .. }
+                | Self::Shape { .. }
+        )
     }
 }
 

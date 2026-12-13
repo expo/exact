@@ -29,10 +29,14 @@ package final class MenuFocus {
     /// The held node's incarnation: a view the node pool has since lent to
     /// another node is not given the focus it set aside.
     private var heldIncarnation: UInt64?
+    /// The held node had the keyboard's focus (`NodeView.focusVisible`), so its ring comes back with it.
+    private var heldRinged = false
     /// While set, a node gaining or losing the focus dispatches nothing.
     private(set) var quiet = false
     private(set) var suspended = false
     private var waitsForTouch = false
+    /// A bar touch can leave focus aside without UIKit ever opening a menu.
+    var suspendedForPresentation: Bool { suspended && !waitsForTouch }
     /// The focus a bar's touch set aside waits for the next touch on the view.
     private(set) var untilNextTouch = false
     init(presenter: Presenter) { self.presenter = presenter }
@@ -60,14 +64,17 @@ package final class MenuFocus {
             guard responder.resignFirstResponder() else { return }
             releaseView()
             held = presenter.session?.view
+            heldRinged = false
             untilNextTouch = held != nil
             return
         }
         quiet = true
         defer { quiet = false }
+        let ringed = node?.focusVisible == true // read before resigning clears it
         guard responder.resignFirstResponder() else { return }
         releaseView()
         held = responder
+        heldRinged = ringed
         untilNextTouch = untilTouch
     }
     /// A node that resigns hands the focus to the view, its nearest ancestor
@@ -100,14 +107,15 @@ package final class MenuFocus {
         defer { presenter?.session?.view?.syncKeyboardFocus(afterMenu: true) }
         #endif
         guard let responder = held else { return }
-        let incarnation = heldIncarnation
+        let incarnation = heldIncarnation, ringed = heldRinged
         held = nil
         guard let view = responder as? UIView, view.window != nil, responder.canBecomeFirstResponder else { return }
-        if let node = view as? NodeView, node.incarnation != incarnation || presenter?.views[node.id] !== node { return }
+        let node = view as? NodeView
+        if let node, node.incarnation != incarnation || presenter?.views[node.id] !== node { return }
         if let now = FirstResponder.current, !FirstResponder.standsInForAMenu(now) { return }
         quiet = true
         defer { quiet = false }
-        _ = responder.becomeFirstResponder()
+        if responder.becomeFirstResponder(), ringed { node?.keyboardFocused() }
     }
     func reset() { held = nil; suspended = false; untilNextTouch = false; waitsForTouch = false }
 
@@ -152,21 +160,36 @@ final class BarTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
 /// has it that fill is a sublayer, which the copy draws (`lendFill`).
 final class MenuButton: InvokerButton {
     weak var focus: MenuFocus?
-    weak var popover: NodeView?
+    weak var menus: MenuHost?
+    @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
-    private(set) var isMenuOpen = false
-    private var menuConfiguration: UIContextMenuConfiguration?
+    private(set) var isMenuOpen = false { didSet { notePresenting() } }
+    private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private(set) var presentationGeneration: UInt64 = 0
+    private var configurationPresentations = NSMapTable<UIContextMenuConfiguration, NSNumber>.weakToStrongObjects()
+    var activePresentation: KeptMenu.Presentation { .button(ObjectIdentifier(self), presentationGeneration) }
+    private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
+    /// Monotonic: set once UIKit asks this overlay for any menu callback or its popover is shown;
+    /// never cleared for the life of the button, so only an untouched overlay at rest parks.
+    private(set) var touched = false
     /// True from configuration until the menu finishes ending (including while
     /// UIKit prepares the presentation before `willDisplayMenuFor`).
     var isPresentingMenu: Bool { isMenuOpen || menuConfiguration != nil }
+    var canPark: Bool { !touched && !isPresentingMenu && !isTracking && !isHighlighted && pressing == nil && lentFrom == nil }
+    func markTouched() {
+        touched = true
+        menus?.noteTouchedMenuInvoker(invoker)
+    }
     /// The invoker whose fill this menu lent (`NodeExtras.lentFill`).
     private weak var lentFrom: NodeView?
     func dismissMenu() {
         let wasOpen = isMenuOpen
         guard wasOpen || menuConfiguration != nil else { return }
+        let endedPresentation = activePresentation
         isMenuOpen = false
         if !wasOpen || window == nil {
             menuConfiguration = nil
+            menus?.kept.end(endedPresentation)
             releasePress()
             returnFill()
             if wasOpen { focus?.restore() }
@@ -177,8 +200,10 @@ final class MenuButton: InvokerButton {
     override func willMove(toWindow newWindow: UIWindow?) {
         if newWindow == nil {
             let wasOpen = isMenuOpen
+            let endedPresentation = activePresentation
             isMenuOpen = false
             menuConfiguration = nil
+            menus?.kept.end(endedPresentation)
             releasePress()
             if wasOpen { toggled?(false) }
             returnFill()
@@ -188,10 +213,17 @@ final class MenuButton: InvokerButton {
         super.willMove(toWindow: newWindow)
     }
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        markTouched()
         guard window != nil else { return nil }
         guard let configuration = super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) else { return nil }
+        presentationGeneration &+= 1
+        configurationPresentations.setObject(NSNumber(value: presentationGeneration), forKey: configuration)
         menuConfiguration = configuration
         return configuration
+    }
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        markTouched()
+        return super.menuAttachmentPoint(for: configuration)
     }
     /// The invoker's own layer fill (not a glass material's) lent to a
     /// sublayer of its shape, under its children, until `returnFill`. The
@@ -231,16 +263,26 @@ final class MenuButton: InvokerButton {
     // overlay itself left its window before presentation finished, dismiss
     // the interaction so UIKit does not build a default preview on a detached view.
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        markTouched()
         guard window != nil else { interaction.dismissMenu(); return nil }
-        if let preview = invoker.flatMap({ LiftTarget.preview(of: $0) }) { lendFill(); return preview }
-        return super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
+        let preview: UITargetedPreview?
+        if let lifted = invoker.flatMap({ LiftTarget.preview(of: $0) }) {
+            lendFill()
+            preview = lifted
+        } else {
+            preview = super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
+        }
+        return menus?.context.notePreview(preview, interaction: interaction) ?? preview
     }
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        markTouched()
         guard window != nil else { interaction.dismissMenu(); return nil }
-        if let preview = invoker.flatMap({ LiftTarget.preview(of: $0) }) { return preview }
-        return super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
+        let preview = invoker.flatMap({ LiftTarget.preview(of: $0) })
+            ?? super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
+        return menus?.context.notePreview(preview, interaction: interaction) ?? preview
     }
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+        markTouched()
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
         focus?.setAside()
         self.menuConfiguration = configuration
@@ -248,12 +290,20 @@ final class MenuButton: InvokerButton {
         toggled?(true)
     }
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+        markTouched()
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-        guard self.menuConfiguration === configuration else { return }
+        let endedToken = configurationPresentations.object(forKey: configuration)?.uint64Value ?? presentationGeneration
+        let endedPresentation = KeptMenu.Presentation.button(ObjectIdentifier(self), endedToken)
+        guard self.menuConfiguration === configuration else {
+            menus?.kept.end(endedPresentation)
+            return
+        }
         releasePress()
         if isMenuOpen { isMenuOpen = false; toggled?(false) }
         let ended: () -> Void = { [weak self] in
-            guard let self, self.menuConfiguration === configuration else { return }
+            guard let self else { return }
+            self.menus?.kept.end(endedPresentation)
+            guard self.menuConfiguration === configuration else { return }
             self.menuConfiguration = nil
             self.returnFill()
             self.focus?.restore()

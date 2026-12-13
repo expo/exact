@@ -18,6 +18,10 @@ export function appleLLVMTool(name, env = process.env) {
 
 /** `EXACT_EXPERIMENTAL=1` turns on the Apple build's experimental features; each says where it applies. With any other
  *  value, or unset, a build is byte for byte the one it is without them. */
+/** `ditto`'s arguments for an .ipa: `Payload` zipped with no resource forks or extended attributes. Kept,
+ * they would be AppleDouble files (in `__MACOSX` with `--sequesterRsrc`), which Xcode's export leaves out. */
+export const ipaZip = (payload, ipa) => ['-c', '-k', '--norsrc', '--keepParent', payload, ipa];
+
 export const experimental = (env = process.env) => env.EXACT_EXPERIMENTAL === '1';
 /** The optimization the Swift a build compiles itself (app modules, packages, extensions) takes. Experimental: `-Onone`
  *  in a `--development` archive, a build to iterate on rather than ship, since an optimized whole-module compile runs
@@ -168,6 +172,14 @@ function cargoEnvironment(args, options, env) {
   return { ...options, env: environment };
 }
 
+/** How the Apple signing backend (`codesign` on macOS, `rcodesign` on Linux) interprets
+ * a raw signing selector: `ad-hoc` for `-` or unset; `p12` for Linux `rcodesign`;
+ * `keychain` for macOS `codesign`. */
+export function signingIdentityKind(identity, platform = process.platform) {
+  if (!identity || identity === '-') return 'ad-hoc';
+  return platform === 'linux' ? 'p12' : 'keychain';
+}
+
 function portableSigning(args, env) {
   const values = {}, flags = new Set();
   let path;
@@ -197,7 +209,16 @@ function portableSigning(args, env) {
 
 /** Return an executable and argv, never a shell command. Mac Swift uses the Xcode selection the build validates. */
 export function appleCommand(command, args, { macDevelopmentSign, ...options } = {}, platform = process.platform) {
-  if (platform === 'darwin' && (command === 'swift' || command === 'swiftc')) return ['xcrun', [command, ...args], options];
+  if (platform === 'darwin' && (command === 'swift' || command === 'swiftc')) {
+    const env = options.env ?? process.env;
+    // macOS refuses nested Seatbelt profiles (`sandbox_apply: Operation not permitted`), so an Apple build inside an
+    // outer sandbox opts into SwiftPM's `--disable-sandbox` via `EXACT_EXTERNAL_SANDBOX=1` (off by default so
+    // manifests stay sandboxed when unsandboxed).
+    const swiftArgs = command === 'swift' && env.EXACT_EXTERNAL_SANDBOX === '1'
+      && ['build', 'test', 'run', 'package'].includes(args[0]) && !args.includes('--disable-sandbox')
+      ? [args[0], '--disable-sandbox', ...args.slice(1)] : args;
+    return ['xcrun', [command, ...swiftArgs], options];
+  }
   if (platform === 'darwin' && command === 'codesign' && args.includes('--sign') && args.includes('--timestamp=none') && valueAfter(args, '--sign') !== '-') {
     options = { timeout: 30_000, ...options, killSignal: 'SIGKILL' };
   }
@@ -205,7 +226,7 @@ export function appleCommand(command, args, { macDevelopmentSign, ...options } =
   const env = options.env ?? process.env;
   if (command === 'cargo') return [command, args, cargoEnvironment(args, options, env)];
   if (command === 'ditto') {
-    if (args.length !== 6 || ['-c', '-k', '--sequesterRsrc', '--keepParent'].some((flag, i) => args[i] !== flag)) throw new Error('host/apple: unsupported portable archive command');
+    if (args.length !== 6 || ipaZip().slice(0, 4).some((flag, i) => args[i] !== flag)) throw new Error('host/apple: unsupported portable archive command');
     const cwd = options.cwd ?? process.cwd(), source = resolve(cwd, args[4]), output = resolve(cwd, args[5]);
     if (basename(source) !== 'Payload') throw new Error('host/apple: portable IPA archives require a Payload directory');
     return ['zip', ['-q', '-r', '-y', output, 'Payload'], { ...options, cwd: dirname(source) }];

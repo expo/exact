@@ -102,6 +102,9 @@ pub struct Case {
     /// rendered ahead of its runtime does (LLP 1075.003 §9.14,
     /// `Runner::build_every_tab`); an authored test's panels wait.
     pub prerendered: bool,
+    /// Whether the runner and Lean semantics use web host link-routing rules
+    /// (`Platform::Web`, `exact_route::follow` / `Route.follow`, LLP 1115.000 D4.3).
+    pub web_host: bool,
     /// Fixed host facts supplied before boot.
     pub launch: exact_runner::time::Launch,
     /// What each source a test's leading `answer source` lines name answers
@@ -284,6 +287,17 @@ pub fn test_case(
     t: &contract_syntax::TestDecl,
     plan: Option<&exact_plan::Plan>,
 ) -> Result<Scripted, String> {
+    test_case_for_host(file, source, path, t, plan, false)
+}
+
+pub(crate) fn test_case_for_host(
+    file: &str,
+    source: &str,
+    path: Option<&std::path::Path>,
+    t: &contract_syntax::TestDecl,
+    plan: Option<&exact_plan::Plan>,
+    web_host: bool,
+) -> Result<Scripted, String> {
     let mut items = Vec::new();
     let mut delivery = Delivery::default();
     let (mut epoch, mut zone, mut platform) = (None, None, None);
@@ -368,6 +382,7 @@ pub fn test_case(
             path: path.map(std::path::Path::to_path_buf),
             stored: false,
             prerendered: false,
+            web_host,
             launch,
             answers,
         },
@@ -410,6 +425,12 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
                 .into(),
         );
     }
+    if matches!(step, Step::HoldSource { .. } | Step::ReleaseSource { .. }) {
+        return Err(
+            "a source hold is the native runner's, outside the synchronous Lean oracle (LLP 1103 D5a); run on a host drive"
+                .into(),
+        );
+    }
     if !delivered_kind(step.kind()) {
         return Err(format!(
             "{} is not delivered by the synchronous oracle",
@@ -421,6 +442,7 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
             target,
             form: contract_syntax::TapForm::Press,
             modifiers,
+            at: None,
             ..
         } if modifiers.is_empty() => Item::Event(Event::Tap(target.clone())),
         Step::Type {
@@ -445,6 +467,8 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
             Some(Ok(ms)) if ms.is_finite() && ms >= 0.0 => Item::Event(Event::Clock(ms)),
             _ => return Err("only clock +ms, data, settle and until state are delivered".into()),
         },
+        // A record of the host's `state` reply (`expect state.<record>`) has no Lean oracle (LLP 1017.000 P7).
+        Step::ExpectState { name, .. } if name.starts_with('.') => Item::Observe(step.span()),
         Step::ExpectState {
             name,
             comparison,
@@ -486,10 +510,11 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
         Step::ExpectWakelock { .. } => Item::Observe(step.span()),
         // What a drag carries is the host's props, which Lean has no model of (LLP 1094.000 D10).
         Step::ExpectDrag { .. } => Item::Observe(step.span()),
-        // A control's `disabled` and the focus are read from the host's tree (LLP 1116.010 D3), and a box from its
-        // layout, which Lean has no model of.
+        // Lean has no model of the host's controls, accessibility tree, layout or pixels.
         Step::ExpectDisabled { .. }
+        | Step::ExpectOpen { .. }
         | Step::ExpectFocused { .. }
+        | Step::ExpectName { .. }
         | Step::ExpectLayout { .. }
         | Step::ExpectSample { .. }
         | Step::ExpectScreenshot { .. } => Item::Observe(step.span()),
@@ -539,11 +564,13 @@ fn delivered_kind(kind: &str) -> bool {
             | "Clock"
             | "ExpectState"
             | "ExpectText"
+            | "ExpectName"
             | "ExpectTree"
             | "ExpectSound"
             | "ExpectWakelock"
             | "ExpectDrag"
             | "ExpectDisabled"
+            | "ExpectOpen"
             | "ExpectFocused"
             | "ExpectLayout"
             | "ExpectSample"
@@ -585,6 +612,8 @@ fn kind_name(kind: &str) -> String {
 fn step_kind(step: &Step) -> String {
     match step {
         Step::Clock { arg, .. } => format!("clock {}", arg.split_whitespace().next().unwrap_or("")),
+        // The oracle sends events to a node by id and has no layout or hit testing.
+        Step::Tap { at: Some(_), .. } => "tap at a point".into(),
         Step::Tap {
             form, modifiers, ..
         } if *form != contract_syntax::TapForm::Press || !modifiers.is_empty() => {
@@ -604,9 +633,19 @@ pub(crate) fn state_holds(
     values: &[String],
 ) -> bool {
     use contract_syntax::StateComparison as C;
+    // Numbers compare as numbers, as the device's `===` does: -0 equals 0, NaN nothing.
+    let equal = |got: &str, value: &str| match (
+        crate::property::number(got),
+        crate::property::number(value),
+    ) {
+        (Some(got), Some(value)) => got == value,
+        _ => got == value,
+    };
     match comparison {
-        C::NotEqual => got.is_some_and(|got| values.first().is_some_and(|value| value != got)),
-        C::Equal | C::In => got.is_some_and(|got| values.iter().any(|value| value == got)),
+        C::NotEqual => {
+            got.is_some_and(|got| values.first().is_some_and(|value| !equal(got, value)))
+        }
+        C::Equal | C::In => got.is_some_and(|got| values.iter().any(|value| equal(got, value))),
         C::AtLeast | C::AtMost => got
             .and_then(crate::property::number)
             .zip(
@@ -629,6 +668,33 @@ mod tests {
     use super::*;
 
     const APP: &str = "component App\n  state n = 0\n  action add\n    n = n + 1\n  view\n    button \"add\" testId=\"add\" press=add\n";
+
+    #[test]
+    fn state_equality_treats_signed_zeros_as_equal() {
+        use crate::observe::number;
+        use contract_syntax::StateComparison as C;
+        let (zero, negative) = (number(0.0), number(-0.0));
+        assert!(state_holds(
+            Some(&negative),
+            C::Equal,
+            std::slice::from_ref(&zero)
+        ));
+        assert!(state_holds(
+            Some(&zero),
+            C::In,
+            std::slice::from_ref(&negative)
+        ));
+        assert!(!state_holds(
+            Some(&negative),
+            C::NotEqual,
+            std::slice::from_ref(&zero)
+        ));
+        assert!(!state_holds(
+            Some(&number(f64::NAN)),
+            C::Equal,
+            &[number(f64::NAN)]
+        ));
+    }
 
     #[test]
     fn land_printers_use_the_semantics_label() {
@@ -692,6 +758,17 @@ mod tests {
             ("close", "close"),
             ("type \"add\" key \"Enter\" down", "type key (held)"),
             ("tap \"add\" hover", "tap (not a plain press)"),
+            ("tap \"add\" at 4 2", "tap at a point"),
+            ("tap \"add\" contextmenu at 4 2", "tap at a point"),
+            ("tap \"add\" dblclick at 4 2", "tap at a point"),
+            (
+                "tap \"add\" drag 0 -40 mouse hold 300 during \"expect state n >= 1\"",
+                "drag",
+            ),
+            (
+                "tap \"add\" drag 0 0 press 300 hold 300 during \"expect layout \\\"add\\\" top >= layout \\\"at\\\" top + 2\"",
+                "drag",
+            ),
             ("pick \"file\" cancel", "pick"),
             ("resize 800x600", "resize"),
             ("prefer color-scheme dark", "prefer"),

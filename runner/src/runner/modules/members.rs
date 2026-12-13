@@ -86,6 +86,24 @@ fn android_identity_words(words: &Json, mode: &str, context: &Json) -> Result<()
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Override the installed bundle or package identity used for
+    /// platform-scoped audiences without changing the baked product family
+    /// (`DataSource::app_id`, LLP 1211.001 D1).
+    pub fn set_install_id(&mut self, id: Option<String>) {
+        self.install_id = id.filter(|s| !s.is_empty());
+    }
+
+    /// The installed bundle or package identity when the host provides one;
+    /// otherwise the baked data-source identity.
+    pub fn install_id(&self) -> &str {
+        if self.data.app_id().is_empty() {
+            return "";
+        }
+        self.install_id
+            .as_deref()
+            .unwrap_or_else(|| self.data.app_id())
+    }
+
     /// Every member bound to `row`'s name: its option and its row.
     pub(super) fn members_of(&self, row: &ModulesRow) -> Vec<(String, ModulesRow)> {
         let owner = self.key(row);
@@ -225,6 +243,7 @@ impl<D: DataSource> Runner<D> {
         option: &str,
         args: &Json,
     ) -> Result<(), Refused> {
+        let on = self.host_target();
         let unsupported = |why: String| ("NotSupportedError", why);
         let request = &args[option];
         let mode = request["mode"].as_str().unwrap_or("passive");
@@ -243,7 +262,7 @@ impl<D: DataSource> Runner<D> {
                 format!("{option}.mode is \"active\" or \"passive\", not {mode:?}"),
             ));
         }
-        if target() == "android"
+        if on == "android"
             && !request["context"].is_null()
             && !matches!(
                 request["context"].as_str(),
@@ -273,8 +292,7 @@ impl<D: DataSource> Runner<D> {
         let status = self.member_status(member, sub);
         if status["available"] == false {
             return Err(unsupported(format!(
-                "no {option} provider is offered on {}",
-                target()
+                "no {option} provider is offered on {on}"
             )));
         }
         let grants = self.module_grants();
@@ -301,11 +319,10 @@ impl<D: DataSource> Runner<D> {
                     format!("grant-missing ({name}'s clientId={client} needs `{line} {client}`)"),
                 ));
             }
-            if known["audience"][target()] == "apple.clientId" {
+            if known["audience"][on] == "apple.clientId" {
                 let Some(ios) = provider["apple"]["clientId"].as_str() else {
                     return Err(unsupported(format!(
-                        "{name} on {} needs apple.clientId, the iOS client's id",
-                        target()
+                        "{name} on {on} needs apple.clientId, the iOS client's id"
                     )));
                 };
                 if !granted(line, ios) {
@@ -317,7 +334,7 @@ impl<D: DataSource> Runner<D> {
                     ));
                 }
             }
-            if target() == "web" {
+            if on == "web" {
                 let Some(back) = provider["web"]["redirectURI"].as_str() else {
                     return Err(unsupported(format!(
                         "{name} on the web needs web.redirectURI, the app server's return route"
@@ -337,15 +354,14 @@ impl<D: DataSource> Runner<D> {
             let shares = !with_key || can["withPublicKey"] == true;
             match (mode, can[mode] == true && shares) {
                 (_, true) => {
-                    if target() == "android" {
+                    if on == "android" {
                         android_identity_words(&provider["android"], mode, &request["context"])?;
                     }
                     kept += 1;
                 }
                 ("active", false) => {
                     return Err(unsupported(format!(
-                        "{name} offers no active request on {}",
-                        target()
+                        "{name} offers no active request on {on}"
                     )));
                 }
                 // A passive request leaves out what this target cannot offer (D3).
@@ -354,17 +370,13 @@ impl<D: DataSource> Runner<D> {
         }
         if kept == 0 && with_key {
             return Err(unsupported(format!(
-                "no provider of this {option} request shares one sheet with a passkey on {}",
-                target()
+                "no provider of this {option} request shares one sheet with a passkey on {on}"
             )));
         }
         if kept == 0 {
             return Err((
                 "NetworkError",
-                format!(
-                    "no provider of this passive {option} request is offered on {}",
-                    target()
-                ),
+                format!("no provider of this passive {option} request is offered on {on}"),
             ));
         }
         Ok(())
@@ -398,7 +410,7 @@ impl<D: DataSource> Runner<D> {
                         let config = p["configURL"].as_str().unwrap_or_default();
                         let known = &sub["providers"][config];
                         let audience = match known["audience"][target()].as_str() {
-                            Some("app") => json!(self.data.app_id()),
+                            Some("app") => json!(self.install_id()),
                             Some(path) => at(p, path).cloned().unwrap_or(Json::Null),
                             None => Json::Null,
                         };
@@ -539,5 +551,112 @@ mod tests {
                 .0,
             "TypeError"
         );
+    }
+
+    #[test]
+    fn install_id_overrides_app_audience_without_changing_baked_family() {
+        use exact_kernel::{Kernel, NodeType};
+        use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+
+        struct Named(&'static str);
+        impl DataSource for Named {
+            fn app_id(&self) -> &str {
+                self.0
+            }
+            fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, crate::DataError> {
+                Err(crate::DataError::UnknownSource(name.into()))
+            }
+        }
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let owner_src = b.source("owner.get", &[], string);
+        b.module(
+            owner_src,
+            ("owner", "owner"),
+            "get",
+            true,
+            false,
+            "never",
+            "",
+            &json!({"takes": ["publicKey"], "ceremony": {"options": "publicKey"}}).to_string(),
+        );
+        let member_src = b.source("sign-in.identity", &[], string);
+        let audience_map = json!({
+            "ios": "app",
+            "macos": "app",
+            "android": "app",
+            "web": "app",
+            "linux": "app",
+            "windows": "app",
+        });
+        b.module(
+            member_src,
+            ("sign-in", "sign-in"),
+            "identity",
+            true,
+            false,
+            "never",
+            "",
+            &json!({
+                "memberOf": "owner.get",
+                "member": "identity",
+                "providers": {
+                    "https://appleid.apple.com": {
+                        "name": "apple",
+                        "audience": audience_map,
+                    }
+                }
+            })
+            .to_string(),
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let mut plan = b.finish().unwrap();
+        plan.app_id = "com.owner.neutral".into();
+        let owner_row = plan.modules[0].clone();
+        let args = json!({
+            "identity": {
+                "mode": "active",
+                "providers": [{"configURL": "https://appleid.apple.com", "clientId": "c1", "params": {"nonce": "n1"}}]
+            }
+        });
+
+        let mut runner = Runner::boot(
+            plan.clone(),
+            Named("com.owner.neutral"),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let ticket: std::collections::BTreeMap<_, _> =
+            runner.members_args(&owner_row, &args).into_iter().collect();
+        assert_eq!(
+            ticket["identity"]["providers"][0]["audience"],
+            "com.owner.neutral"
+        );
+
+        runner.set_install_id(Some("com.owner.joespizza".into()));
+        assert_eq!(runner.data_ref().app_id(), "com.owner.neutral");
+        assert_eq!(runner.install_id(), "com.owner.joespizza");
+        let ticket: std::collections::BTreeMap<_, _> =
+            runner.members_args(&owner_row, &args).into_iter().collect();
+        assert_eq!(
+            ticket["identity"]["providers"][0]["audience"],
+            "com.owner.joespizza"
+        );
+
+        // An empty data-source identity stays empty even with an override.
+        plan.app_id.clear();
+        let mut anon = Runner::boot(
+            plan,
+            Named(""),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        anon.set_install_id(Some("com.owner.joespizza".into()));
+        assert_eq!(anon.install_id(), "");
     }
 }

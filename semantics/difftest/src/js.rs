@@ -29,8 +29,12 @@ pub enum JsVerdict {
     },
     /// The compiler refused the program (the runner never ran it).
     Refused(String),
-    /// `exact-web-js` refused it: outside the JS target.
-    Outside(String),
+    /// The comparison ends before a runner list refusal, or JS cannot run the program.
+    Outside {
+        why: String,
+        /// The JS observation through the last compared step.
+        js: Vec<String>,
+    },
     /// The observations differ at line `at` (0-based, `#` lines skipped).
     Diverge {
         /// Index of the first difference.
@@ -223,20 +227,31 @@ fn prepare(
     run: Option<Run>,
 ) -> Result<Ready, JsVerdict> {
     if case.prerendered {
-        return Err(JsVerdict::Outside(
-            "a prerendered page: the driver boots the agent's way, every tab panel waiting".into(),
-        ));
+        return Err(JsVerdict::Outside {
+            why: "a prerendered page: the driver boots the agent's way, every tab panel waiting"
+                .into(),
+            js: Vec::new(),
+        });
     }
     let (rust, json) = match run {
         Some((rust, recorded)) => (rust.to_vec(), recorded.clone()),
         None => {
             let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
-            let (rust, data) =
-                observe::run(plan.clone(), Oracle::for_case(&plan, case), &case.events);
-            let recorded = record(&plan, case, &data.expect("the oracle comes back"));
+            let mut oracle = Oracle::for_case(&plan, case);
+            oracle.web_host = true;
+            let (rust, data) = observe::run(plan.clone(), oracle, &case.events);
+            let recorded = record(&plan, case, &data.expect("the oracle comes back"), &rust);
             (rust, recorded)
         }
     };
+    if let Some((_, reason)) = crate::list_boundary(&rust)
+        .filter(|(prefix, _)| !prefix.iter().any(|line| line.starts_with("== ")))
+    {
+        return Err(JsVerdict::Outside {
+            why: crate::list_refusal_reason(reason),
+            js: Vec::new(),
+        });
+    }
     Ok(Ready {
         rust,
         json,
@@ -245,8 +260,21 @@ fn prepare(
 }
 
 /// The record of `case`'s run on `plan`, which ended with `data`.
-pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Recorded {
-    let events = &case.events;
+pub(crate) fn record(
+    plan: &exact_plan::Plan,
+    case: &Case,
+    data: &Oracle,
+    observation: &[String],
+) -> Recorded {
+    // JS folds due work into its input. Count only complete inputs so a
+    // refusal in due work cuts off the input that would run it as well.
+    let events = match crate::list_boundary(observation) {
+        Some((prefix, _)) => {
+            let completed = crate::event_steps(prefix).len().saturating_sub(1);
+            &case.events[..completed]
+        }
+        None => &case.events,
+    };
     let answers: Vec<String> = data
         .transcript
         .borrow()
@@ -304,17 +332,29 @@ pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Rec
     );
     let hosts: Vec<_> = host_sources.into_iter().map(string).collect();
     let launch_answers: Vec<_> = launch_answers.into_iter().map(string).collect();
-    let command_types: Vec<String> = data
-        .command_types
-        .borrow()
+    let encode_types = |steps: &[Vec<(String, Vec<String>)>]| -> Vec<String> {
+        steps
+            .iter()
+            .map(|step| {
+                let cmds: Vec<String> = step
+                    .iter()
+                    .map(|(name, args)| format!("[{},[{}]]", string(name), args.join(",")))
+                    .collect();
+                format!("[{}]", cmds.join(","))
+            })
+            .collect()
+    };
+    let command_types = encode_types(&data.command_types.borrow());
+    let effect_types = encode_types(&data.effect_types.borrow());
+    let module_effects: Vec<String> = plan
+        .modules
         .iter()
-        .map(|step| {
-            let cmds: Vec<String> = step
-                .iter()
-                .map(|(name, args)| format!("[{},[{}]]", string(name), args.join(",")))
-                .collect();
-            format!("[{}]", cmds.join(","))
+        .filter(|m| {
+            m.send
+                && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                    .is_ok_and(|sub| sub["effect"] == true)
         })
+        .map(|m| string(plan.str(plan.sources[m.source.0 as usize].name)))
         .collect();
     let platform_field = case
         .launch
@@ -322,7 +362,7 @@ pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Rec
         .map(|p| format!(",\"platform\":{}", string(p.name())))
         .unwrap_or_default();
     Recorded(format!(
-        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]{}}}",
+        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}],\"moduleEffects\":[{}],\"effectTypes\":[{}]{}}}",
         hosts.join(","),
         launch_answers.join(","),
         events.join(","),
@@ -331,6 +371,8 @@ pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Rec
         stored.join(","),
         persisted.join(","),
         command_types.join(","),
+        module_effects.join(","),
+        effect_types.join(","),
         platform_field
     ))
 }
@@ -437,40 +479,65 @@ fn verdict(rust: &[String], text: &str) -> JsVerdict {
     // outcomes, omitting `ran` lines on both sides (LLP 1148 D3), with the
     // runner's `due` steps folded into their inputs', as the JS target
     // prints them.
-    let rust: Vec<String> = crate::fold_due(rust)
-        .into_iter()
-        .filter(|l| !l.starts_with("ran ") && l != "untraced configuration moved")
-        .collect();
+    let (rust, list) = match crate::list_boundary(rust) {
+        Some((prefix, reason)) => (prefix, Some(crate::list_refusal_reason(reason))),
+        None => (rust, None),
+    };
+    let rust = crate::fold_due(rust);
     let line: serde_json::Value = match serde_json::from_str(text) {
         Ok(l) => l,
         Err(e) => return JsVerdict::Error(format!("{e}: {text}")),
     };
     let line = &line;
     if let Some(why) = field(line, "outside") {
-        return JsVerdict::Outside(why.concat());
+        return JsVerdict::Outside {
+            why: why.concat(),
+            js: Vec::new(),
+        };
     }
     let Some(js) = field(line, "lines") else {
         return JsVerdict::Error(
             field(line, "error").map_or_else(|| text.to_string(), |e| e.concat()),
         );
     };
-    let js: Vec<String> = js.into_iter().filter(|l| !l.starts_with("ran ")).collect();
-    let keep = |v: &[String]| -> Vec<String> {
-        v.iter().filter(|l| !l.starts_with('#')).cloned().collect()
+    let mut js: Vec<String> = js.into_iter().filter(|l| !l.starts_with("ran ")).collect();
+    if list.is_some() {
+        js.truncate(crate::step_prefix(&js, &rust).len());
+    }
+    let compared = |l: &String| {
+        !l.starts_with('#') && !l.starts_with("ran ") && l != "untraced configuration moved"
     };
-    let (r, j) = (keep(&rust), keep(&js));
+    let keep =
+        |v: &[String]| -> Vec<String> { v.iter().filter(|l| compared(l)).cloned().collect() };
+    let r = keep(&rust);
+    // The JS target compiles a text with no value as it compiles `text ""`,
+    // so its driver cannot tell which the program wrote and says `-|""`
+    // (drive.mjs): the runner's line for that view, whichever of the two.
+    for (b, a) in js.iter_mut().filter(|l| compared(l)).zip(&r) {
+        let either = b
+            .strip_suffix(" -|\"\"")
+            .and_then(|view| a.strip_prefix(view));
+        if matches!(either, Some(" -" | " \"\"")) {
+            b.clone_from(a);
+        }
+    }
     // A question the runner never asked shows as a `#` note; it counts only
     // where the lines differ (inside a commit both refuse, the order of
     // what each evaluates before refusing is not observable).
-    let at = r.iter().zip(&j).position(|(a, b)| a != b);
-    match at {
-        None if r.len() == j.len() => JsVerdict::Agree { js },
-        None => JsVerdict::Diverge {
-            at: r.len().min(j.len()),
-            rust,
+    let first = crate::first_difference(&r, &keep(&js));
+    if let Some(why) = list.filter(|_| first.is_none()) {
+        return JsVerdict::Outside { why, js };
+    }
+    match first {
+        None => JsVerdict::Agree { js },
+        Some(at) => JsVerdict::Diverge {
+            at,
+            rust: rust
+                .into_iter()
+                .filter(|l| !l.starts_with("ran ") && l != "untraced configuration moved")
+                .collect(),
             js,
         },
-        Some(at) => JsVerdict::Diverge { at, rust, js },
     }
 }
 
@@ -483,23 +550,29 @@ fn asked(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The runner's answer for a driver's `sin:<bits>` or `cos:<bits>` key, as
-/// its bits: `exact_motion::math`, the runner's pinned libm.
+/// The runner's answer for a driver's `<fn>:<bits>` or `atan2:<ybits>:<xbits>`
+/// key, as its bits: `exact_motion::math`, the runner's pinned libm.
 fn libm(key: &str) -> Option<String> {
-    let (f, bits) = key.split_once(':')?;
-    let x = f64::from_bits(u64::from_str_radix(bits, 16).ok()?);
+    let hex = |s| u64::from_str_radix(s, 16).ok().map(f64::from_bits);
+    let (f, rest) = key.split_once(':')?;
     let y = match f {
-        "sin" => exact_motion::math::sin(x),
-        "cos" => exact_motion::math::cos(x),
+        "sin" => exact_motion::math::sin(hex(rest)?),
+        "cos" => exact_motion::math::cos(hex(rest)?),
+        "cbrt" => exact_motion::math::cbrt(hex(rest)?),
+        "exp" => exact_motion::math::exp(hex(rest)?),
+        "atan2" => {
+            let (yb, xb) = rest.split_once(':')?;
+            exact_motion::math::atan2(hex(yb)?, hex(xb)?)
+        }
         _ => return None,
     };
     Some(format!("{:016x}", y.to_bits()))
 }
 
-/// How many times a case is driven at most while it asks for `sin` or
-/// `cos` of inputs not yet answered: each drive answers the inputs the one
-/// before it reached, so a chain of `n` trig results takes `n + 1`. A case
-/// still asking after the last is a driver error, never scored.
+/// How many times a case is driven at most while it asks for `sin`, `cos`,
+/// `cbrt` or `atan2` of inputs not yet answered: each drive answers the inputs
+/// the one before it reached, so a chain of `n` libm results takes `n + 1`. A
+/// case still asking after the last is a driver error, never scored.
 const TRIG_ROUNDS: usize = 32;
 
 /// Run `cases` on the runner and the JS target, `batch` cases per driver
@@ -610,8 +683,8 @@ fn run_chunk(
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let files: BTreeSet<&Path> = ready.iter().map(|r| r.file.as_path()).collect();
     let programs: Vec<&str> = files.iter().map(|f| bundles[f].as_str()).collect();
-    // Drive every case, then again each that asked for `sin` or `cos` of an
-    // input the harness had not answered, with those answered.
+    // Drive every case, then again each that asked for `sin`, `cos`, `cbrt` or
+    // `atan2` of an input the harness had not answered, with those answered.
     let mut trig: Vec<Trig> = vec![Trig::new(); ready.len()];
     let mut lines: Vec<String> = vec![String::new(); ready.len()];
     let mut pending: Vec<usize> = (0..ready.len()).collect();
@@ -648,7 +721,7 @@ fn run_chunk(
         .map(|(i, r)| {
             if pending.contains(&i) {
                 JsVerdict::Error(format!(
-                    "sin or cos inputs still unanswered after {TRIG_ROUNDS} drives: {}",
+                    "libm inputs still unanswered after {TRIG_ROUNDS} drives: {}",
                     asked(&lines[i]).join(" ")
                 ))
             } else {
@@ -709,7 +782,7 @@ pub fn report(
                     println!("REFUSED {}: {e}", case.name);
                 }
             }
-            JsVerdict::Outside(why) => {
+            JsVerdict::Outside { why, .. } => {
                 outside += 1;
                 if verbose_outside {
                     println!(
@@ -798,34 +871,29 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let verdicts = [JsVerdict::Refused("syntax error".into())];
-        assert_eq!(
-            report(
-                Path::new("/unused"),
-                std::slice::from_ref(&case),
-                &verdicts,
-                None,
-                false,
-                true,
-                true,
-            )
-            .unwrap(),
-            false
-        );
-        assert_eq!(
-            report(
-                Path::new("/unused"),
-                std::slice::from_ref(&case),
-                &verdicts,
-                None,
-                false,
-                true,
-                false,
-            )
-            .unwrap(),
-            true
-        );
+        assert!(!report(
+            Path::new("/unused"),
+            std::slice::from_ref(&case),
+            &verdicts,
+            None,
+            false,
+            true,
+            true,
+        )
+        .unwrap());
+        assert!(report(
+            Path::new("/unused"),
+            std::slice::from_ref(&case),
+            &verdicts,
+            None,
+            false,
+            true,
+            false,
+        )
+        .unwrap());
     }
 
     #[test]
@@ -849,6 +917,32 @@ mod tests {
         let report = crate::property::evaluate(&properties, &js);
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.failures[0].step, 1);
+    }
+
+    /// The driver's `-|""` is a static text with no text in it, which the
+    /// program wrote as `text ""` or with no value: either of the runner's
+    /// lines for that view, and no other.
+    #[test]
+    fn verdict_takes_a_static_empty_text_as_empty_or_unvalued() {
+        let js = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "view \"t\" -|\"\""]
+        })
+        .to_string();
+        let rust = |line: &str| -> Vec<String> {
+            vec!["== boot".into(), "outcome ok".into(), line.into()]
+        };
+        for line in ["view \"t\" -", "view \"t\" \"\""] {
+            let JsVerdict::Agree { js } = verdict(&rust(line), &js) else {
+                panic!("{line}");
+            };
+            assert_eq!(js[2], line);
+        }
+        for line in ["view \"t\" \"x\"", "view \"u\" -"] {
+            assert!(
+                matches!(verdict(&rust(line), &js), JsVerdict::Diverge { at: 2, .. }),
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -886,6 +980,7 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let cases = ["a", "b", "a", "b", "a"].map(case);
         let (prepared, batches) = (
@@ -943,7 +1038,7 @@ mod tests {
         assert_eq!(*batches.lock().unwrap(), [1, 2, 2]);
         // Each case was driven with its own source's program.
         let program = |v: &JsVerdict| match v {
-            JsVerdict::Outside(file) => file.clone(),
+            JsVerdict::Outside { why, .. } => why.clone(),
             other => panic!("{other:?}"),
         };
         let of: Vec<String> = verdicts.iter().map(program).collect();
@@ -951,12 +1046,31 @@ mod tests {
         assert_ne!(of[0], of[1]);
     }
 
-    /// The driver's key for `sin(4)` answers the runner's bits, which
-    /// JavaScriptCore's `Math.sin` misses by one unit in the last place.
+    /// The driver's keys for `sin`, `cbrt` and `atan2` answer the runner's
+    /// bits, including `sin(4)` and `atan2(1, 5)` where JavaScriptCore's
+    /// `Math` misses by one unit in the last place.
     #[test]
     fn a_trig_key_answers_the_runners_bits() {
         let key = format!("sin:{:016x}", 4f64.to_bits());
         assert_eq!(libm(&key).as_deref(), Some("bfe837b9dddc1eae"));
+        assert_eq!(
+            libm(&format!("cbrt:{:016x}", (-8f64).to_bits())).as_deref(),
+            Some("c000000000000000")
+        );
+        assert_eq!(
+            libm(&format!("exp:{:016x}", 1f64.to_bits())).as_deref(),
+            Some("4005bf0a8b14576a")
+        );
+        assert_eq!(
+            libm(&format!(
+                "atan2:{:016x}:{:016x}",
+                1f64.to_bits(),
+                5f64.to_bits()
+            ))
+            .as_deref(),
+            Some("3fc94441f8f7260c")
+        );
+        assert_eq!(libm("atan2:3ff0000000000000"), None);
         assert_eq!(libm("tan:3fe0000000000000"), None);
         let ready = Ready {
             rust: Vec::new(),
@@ -966,6 +1080,159 @@ mod tests {
         assert_eq!(
             ready.line(&Trig::from([(key, "bfe837b9dddc1eae".to_string())])),
             "{\"events\":[],\"file\":\"a\",\"trig\":{\"sin:4010000000000000\":\"bfe837b9dddc1eae\"}}"
+        );
+    }
+
+    #[test]
+    fn verdict_marks_runner_list_refusal_outside_js_and_keeps_other_divergences() {
+        let js_ok = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "== tap \"go\"", "outcome ok"]
+        })
+        .to_string();
+        let rust_list = vec![
+            "== boot".into(),
+            "outcome ok".into(),
+            "== tap \"go\"".into(),
+            "outcome poisoned".into(),
+            "# Poisoned".into(),
+            "ran task openBad poisoned".into(),
+            "# Instance(Collection(\"estimated item height must be positive and finite\")) in view 5 (site 4)".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_list, &js_ok),
+            JsVerdict::Outside { js, .. } if js == ["== boot", "outcome ok"]
+        ));
+        let mut rust_due = rust_list[..2].to_vec();
+        rust_due.push("== due".into());
+        rust_due.extend_from_slice(&rust_list[5..]);
+        rust_due.extend_from_slice(&rust_list[2..5]);
+        assert!(matches!(
+            verdict(&rust_due, &js_ok),
+            JsVerdict::Outside { js, .. } if js == ["== boot", "outcome ok"]
+        ));
+        let js_refuses_at_boot = serde_json::json!({
+            "lines": ["== boot", "outcome refused"]
+        })
+        .to_string();
+        assert!(matches!(
+            verdict(&rust_list, &js_refuses_at_boot),
+            JsVerdict::Diverge { at: 1, .. }
+        ));
+        let js_extra_view_at_boot = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "view \"extra\" -", "== tap \"go\"", "outcome ok"]
+        })
+        .to_string();
+        assert!(matches!(
+            verdict(&rust_list, &js_extra_view_at_boot),
+            JsVerdict::Diverge { at: 2, .. }
+        ));
+
+        let rust_opt = vec![
+            "== boot".into(),
+            "outcome refused".into(),
+            "# Instance(Trap(RangeCount { pc: 3, non_finite: false })) in view 1 (site 0) list option scrollBehavior".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_opt, &js_ok),
+            JsVerdict::Outside { js, .. } if js.is_empty()
+        ));
+
+        let rust_other = vec![
+            "== boot".into(),
+            "outcome ok".into(),
+            "== tap \"go\"".into(),
+            "outcome refused".into(),
+            "# Trap(UnwrapNone { pc: 0 })".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_other, &js_ok),
+            JsVerdict::Diverge { .. }
+        ));
+    }
+
+    #[test]
+    fn replay_omits_the_refusing_input_and_its_suffix() {
+        let source = r#"component App
+  state open = false
+  state neg = -1
+  action show
+    open = true
+  view
+    column
+      button "Show" testId="show" press=show
+      button "Disabled" testId="disabled" disabled=true press=show
+      if open
+        list virtualized=true height=range(neg).length
+          for x in [1, 2, 3] key=x
+            text `${x}`
+"#;
+        let case = Case {
+            name: "list refusal".into(),
+            seed: None,
+            path: None,
+            source: source.into(),
+            events: vec![
+                Event::Clock(10.0),
+                Event::Tap("show".into()),
+                Event::InputLand,
+                Event::Tap("disabled".into()),
+            ],
+            answers: Vec::new(),
+            stored: false,
+            launch: Default::default(),
+            prerendered: false,
+            web_host: false,
+        };
+        let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&ready.json.0).unwrap();
+        assert_eq!(
+            json["events"],
+            serde_json::json!([{"clock": {"$": "4024000000000000"}}])
+        );
+    }
+
+    #[test]
+    fn js_prepare_boots_runner_with_web_link_routing() {
+        let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+";
+        let case = Case {
+            name: "web-link-revisit".into(),
+            seed: None,
+            path: None,
+            source: source.into(),
+            events: vec![
+                Event::Tap("to-other".into()),
+                Event::InputLand,
+                Event::Tap("to-home".into()),
+                Event::InputLand,
+            ],
+            answers: Vec::new(),
+            stored: false,
+            launch: Default::default(),
+            prerendered: false,
+            web_host: false,
+        };
+        let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
+        let last = crate::chunks(&ready.rust).pop().unwrap();
+        assert!(
+            last.contains(&"view \"depth\" \"3\"".to_string()),
+            "js::prepare must boot the runner under Platform::Web so go follows links: {last:?}"
         );
     }
 }

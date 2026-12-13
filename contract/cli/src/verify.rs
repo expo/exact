@@ -62,7 +62,7 @@ pub fn run(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let status = difftest_command(&root, &file, &rest).status();
+    let status = difftest_command(root, &file, &rest).status();
     match status {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) => ExitCode::from(s.code().map_or(1, |c| c.clamp(1, 255) as u8)),
@@ -79,7 +79,15 @@ pub fn run(args: &[String]) -> ExitCode {
 fn difftest_command(root: &Path, file: &Path, rest: &[String]) -> Command {
     let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cmd.current_dir(root)
-        .args(["run", "-q", "-p", "contract-difftest", "--manifest-path"])
+        .args([
+            "run",
+            "-q",
+            "--profile",
+            "verify",
+            "-p",
+            "contract-difftest",
+            "--manifest-path",
+        ])
         .arg(root.join("Cargo.toml"))
         .args(["--", "verify"])
         .arg(file)
@@ -105,6 +113,8 @@ mod tests {
             [
                 "run",
                 "-q",
+                "--profile",
+                "verify",
                 "-p",
                 "contract-difftest",
                 "--manifest-path",

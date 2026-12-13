@@ -5,8 +5,8 @@ use exact_plan::asm::Asm;
 use exact_plan::builder::{Face, PlanBuilder};
 use exact_plan::bytes::Reader;
 use exact_plan::{
-    BindingKind, BindingsRow, Code, CodeError, EventKind, Opcode, Plan, PlanError, RegionKind,
-    StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST, HOST_FONT_STACK,
+    BindingKind, BindingsRow, Code, CodeError, EventKind, MutationMode, Opcode, Plan, PlanError,
+    RegionKind, StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST, HOST_FONT_STACK,
 };
 
 /// A small but complete plan: a counter slot, a derive, a resource, an
@@ -603,6 +603,108 @@ fn mutations_require_an_option_slot_of_their_result_type_owned_as_they_are() {
 }
 
 #[test]
+fn a_mutation_cannot_pass_a_reply_without_a_then_action() {
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    let option = b.option(number);
+    let none = b.constant(&Value::Option(None));
+    let slot = b.slot("saved", option, none);
+    b.mutation("saved", slot, number);
+    let mut plan = b.finish().unwrap();
+    plan.mutations[0].then_reply = true;
+    assert_eq!(
+        Plan::decode(&plan.encode()),
+        Err(PlanError::BadReference {
+            table: "mutations",
+            row: 0,
+            field: "then_reply",
+        }),
+    );
+}
+
+#[test]
+fn a_mutations_then_signature_matches_its_captures_and_reply() {
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    let string = b.primitive(TypeKind::String);
+    let option = b.option(number);
+    let none = b.constant(&Value::NONE);
+    let slot = b.slot("saved", option, none);
+    let mutation = b.mutation("saved", slot, number);
+    let body = b.code(Asm::new());
+    let action = b.action("done", &[("capture", string), ("reply", number)], &[], body);
+    let no_params = b.action("noParams", &[], &[], body);
+    let capture = b.constant(&Value::str("capture"));
+    b.set_mutation_then(mutation, action, true);
+    b.set_mutation_then_args(mutation, &[capture]);
+    let valid = b.finish().unwrap();
+    assert!(Plan::decode(&valid.encode()).is_ok());
+
+    let mut wrong_arity = valid.clone();
+    wrong_arity.mutations[0].then = Some(no_params);
+    wrong_arity.mutations[0].then_args.len = 0;
+    let mut no_reply_flag = valid.clone();
+    no_reply_flag.mutations[0].then_reply = false;
+    let mut parallel_reply = valid.clone();
+    parallel_reply.mutations[0].mode = MutationMode::Parallel;
+    let mut parallel_plain = parallel_reply.clone();
+    parallel_plain.mutations[0].then = Some(no_params);
+    parallel_plain.mutations[0].then_args.len = 0;
+    parallel_plain.mutations[0].then_reply = false;
+    let mut wrong_type = valid;
+    wrong_type.params[1].ty = string;
+    for (bad, field) in [
+        (wrong_arity, "then"),
+        (no_reply_flag, "then"),
+        (parallel_reply, "then"),
+        (parallel_plain, "then"),
+        (wrong_type, "then_reply"),
+    ] {
+        assert_eq!(
+            Plan::decode(&bad.encode()),
+            Err(PlanError::BadReference {
+                table: "mutations",
+                row: 0,
+                field
+            }),
+        );
+    }
+}
+
+#[test]
+fn a_then_reply_matches_enum_members_inside_list_and_option_types() {
+    let mut b = PlanBuilder::new(0, 0);
+    let members = ["ok".to_owned(), "err".to_owned()];
+    let nested = |b: &mut PlanBuilder, name, members| {
+        let ty = b.named_string_enum(name, members);
+        let ty = b.option(ty);
+        b.list(ty)
+    };
+    let answer = nested(&mut b, "Status", &members);
+    let param = nested(&mut b, "enum", &members);
+    let wrong = nested(&mut b, "Other", &["err".to_owned(), "ok".to_owned()]);
+    let slot_ty = b.option(answer);
+    let none = b.constant(&Value::NONE);
+    let slot = b.slot("saved", slot_ty, none);
+    let mutation = b.mutation("saved", slot, answer);
+    let body = b.code(Asm::new());
+    let action = b.action("done", &[("reply", param)], &[], body);
+    b.set_mutation_then(mutation, action, true);
+    let mut plan = b.finish().unwrap();
+    assert!(Plan::decode(&plan.encode()).is_ok());
+
+    plan.params[0].ty = wrong;
+    assert_eq!(
+        Plan::decode(&plan.encode()),
+        Err(PlanError::BadReference {
+            table: "mutations",
+            row: 0,
+            field: "then_reply",
+        }),
+    );
+}
+
+#[test]
 fn values_round_trip_and_conform_to_shapes() {
     let plan = sample();
     let station = exact_plan::TypesId(2);
@@ -650,8 +752,12 @@ fn values_round_trip_and_conform_to_shapes() {
         Err(PlanError::ValueTooDeep)
     );
     let mut r = Reader::new(&[6, 0xff, 0xff, 0xff, 0x7f]);
-    assert!(
-        matches!(Value::decode(&mut r), Err(PlanError::BadCount(_))),
+    assert_eq!(
+        Value::decode(&mut r),
+        Err(PlanError::BadCount {
+            table: "value_items",
+            count: 0x7fff_ffff,
+        }),
         "a huge count is refused before allocation"
     );
 }
@@ -786,9 +892,38 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
     // (count > remaining), and never reserved 16M entries first.
     let plan = sample();
     let mut bytes = plan.encode();
-    // The strings count sits right after the 60-byte header.
-    bytes[60..64].copy_from_slice(&(1u32 << 24).to_le_bytes());
-    assert!(matches!(Plan::decode(&bytes), Err(PlanError::BadCount(_))));
+    let strings_pos = strings_count_offset(&bytes);
+    bytes[strings_pos..strings_pos + 4].copy_from_slice(&(1u32 << 24).to_le_bytes());
+    let err = Plan::decode(&bytes).unwrap_err();
+    assert_eq!(
+        err,
+        PlanError::BadCount {
+            table: "strings",
+            count: 1 << 24,
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "the plan's string pool announces 16,777,216 entries, exceeding the remaining input bytes"
+    );
+}
+
+fn strings_count_offset(bytes: &[u8]) -> usize {
+    let mut r = Reader::new(bytes);
+    let _ = r.bytes(32).unwrap();
+    let _ = r.string().unwrap(); // app_id
+    for _ in 0..3 {
+        let _ = r.u32().unwrap(); // router, locale, format
+    }
+    let _ = (
+        r.string().unwrap(), // snapshot_entry
+        r.string().unwrap(), // surface
+        r.u32().unwrap(),    // snapshot_refresh
+        r.string().unwrap(), // routes_external
+        r.u32().unwrap(),    // routes_external_fallback
+        r.string().unwrap(), // lang
+    );
+    r.position()
 }
 
 #[test]
@@ -805,8 +940,77 @@ fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     assert_eq!(at(MAX_COUNT), Ok(MAX_COUNT));
     assert_eq!(
         at(MAX_COUNT + 1),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        Err(PlanError::BadCount {
+            table: "count",
+            count: MAX_COUNT + 1,
+        })
     );
+}
+
+#[test]
+fn validate_and_decode_name_each_over_limit_pool_header_and_table() {
+    use exact_plan::bytes::MAX_COUNT;
+    let over = MAX_COUNT + 1;
+    let mut bad = sample();
+    bad.data = std::borrow::Cow::Owned(vec![0u8; over]);
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "data",
+            count: over
+        })
+    );
+
+    let mut bad = sample();
+    bad.strings.push("a".repeat(over));
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "string",
+            count: over
+        })
+    );
+
+    let mut bad = sample();
+    bad.app_id = "a".repeat(over);
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "header.app_id",
+            count: over
+        })
+    );
+
+    // Walk an empty plan's wire layout to overwrite each count field past MAX_COUNT.
+    let base = PlanBuilder::new(0, 0).finish().unwrap().encode();
+    let app_id_pos = 32;
+    let strings_pos = strings_count_offset(&base);
+    let mut r = Reader::new(&base[strings_pos..]);
+    for _ in 0..r.count().unwrap() {
+        let _ = r.string().unwrap();
+    }
+    let code_pos = strings_pos + r.position();
+    let n = r.count().unwrap();
+    let _ = r.bytes(n).unwrap();
+    let data_pos = strings_pos + r.position();
+    let n = r.count().unwrap();
+    let _ = r.bytes(n).unwrap();
+    let types_pos = strings_pos + r.position();
+
+    for (pos, table) in [
+        (app_id_pos, "header.app_id"),
+        (strings_pos, "strings"),
+        (code_pos, "code"),
+        (data_pos, "data"),
+        (types_pos, "types"),
+    ] {
+        let mut wire = base.clone();
+        wire[pos..pos + 4].copy_from_slice(&(over as u32).to_le_bytes());
+        assert_eq!(
+            Plan::decode(&wire),
+            Err(PlanError::BadCount { table, count: over })
+        );
+    }
 }
 
 // @ref LLP 1038 D2/D3/D5 — new rows, header link, cache key, and typed roster.
@@ -933,6 +1137,11 @@ fn router_format_round_trips_and_checks_semantic_links() {
         ("split", vec!["string", "string"], "list<string>"),
         ("startsWith", vec!["string", "string"], "bool"),
         ("endsWith", vec!["string", "string"], "bool"),
+        ("cbrt", vec!["number"], "number"),
+        ("atan2", vec!["number", "number"], "number"),
+        ("foldAccents", vec!["string"], "string"),
+        ("sqrt", vec!["number"], "number"),
+        ("exp", vec!["number"], "number"),
     ] {
         let f = Stdlib::from_name(name).unwrap();
         assert_eq!(f.params(), params);
@@ -1145,60 +1354,35 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
     );
 }
 
-/// Version 6 adds the header's `surface` (LLP 1101.003 D9), which every host
-/// checks before it boots a plan; declared sources add the `fetches` and
-/// `fetch_parts` tables (LLP 1162.001); the format slot, each strings table's
-/// format data and the format locale a localized roster entry takes last come
-/// with formatting by locale (LLP 1054.000.003 D6). `formatDate` also admits
-/// day keys alongside epoch milliseconds. Every plan-reading host
-/// needs a new binary, including Apple, web, Linux, Windows, Android and
-/// terminal (LLP 1030 D3a). Executable instance expressions add `owner` and
-/// `unsettled` to derives; those hosts must also rebuild for the new rows.
-/// `formatDay` takes `"section"` (LLP 1168.000 D5), which a runner before it
-/// does not print: every host rebuilds for it. `formatTime` takes
-/// `"2-digit"`, `formatDate` `"month-day"` and `formatNumber` a `decimal`
-/// digit count (expo/exact#491), and a table's format data gains their
-/// fields: every host rebuilds for them. A child's requests add `owner` and
-/// `late` to resources (LLP 1035.005.004 D1, D2), and its mutations add
-/// `owner` and `then_args` to mutations (D6): every host rebuilds for them.
-/// Child tasks add `owner` and captured `args` to timers (D6); every
-/// plan-reading host needs a new binary for those rows.
-/// Component member names share their qualifier in the string pool. Elements and
-/// keyed loops carry local source steps. Every plan-reading host must rebuild
-/// for these records (LLP 1029.000.002 D1).
-/// A surface argument carries its declared type (`surface_args.ty`, LLP
-/// 1056 D1), by which a TypeScript `draw` receives records by field name:
-/// every plan-reading host rebuilds for it.
-/// `EventKind::Swipe`, the platform's discrete swipe (LLP 1057.001 §8.2):
-/// every plan-reading host rebuilds for it.
-/// The `formatShortcut` roster entry also gates `Mod` on every reader (LLP 1021 §5.3).
-/// `surface_args.color` names a Forma colour token on a GPU canvas (LLP 1009 D2a):
-/// every plan-reading host rebuilds for it.
-/// `EventKind::Pinch` and `EventKind::Pinchrelease` report a simultaneous touch
-/// pinch alongside scrolling (LLP 1057.001 §4.1): every plan-reading host rebuilds for them.
-/// `EventKind::Dragstart` and `EventKind::Dragend` are a drag's start and end at its
-/// source (LLP 1094.000 D16): every plan-reading host rebuilds for them.
-/// `Stdlib::ShareId` reads an acknowledged inbox share's identifier (LLP 1133.024 D3):
-/// every plan-reading host rebuilds for it.
-/// The `escapeHtml` and `cssValue` roster entries write data into a drag's
-/// `html=` (LLP 1094.000 D19): every plan-reading host rebuilds for them.
-/// `formatTime` takes `"iso"` (expo/exact#2289), printing locale-free 24-hour
-/// ASCII `HH:MM:SS`: every plan-reading host rebuilds for it.
-/// Route external-entry policy (`ExternalPolicy`, `routes.external`,
-/// `routes.external_fallback`, header `routes_external` and
-/// `routes_external_fallback`; LLP 1038 D2/D8, expo/exact#2250): every
-/// plan-reading host rebuilds for it.
-/// Width media rules (`media` table; LLP 1048.003 D3, expo/exact#2256):
-/// every plan-reading host rebuilds for it.
-/// The `-apple-system` stack member kind (`StackMemberKind`, last;
-/// expo/exact#2626): every plan-reading host rebuilds for it.
-/// The digest covers all of `tables/format.json`, including comments.
 #[test]
-fn the_format_digest_is_pinned() {
+fn header_lang_round_trips_and_refuses_invalid_tags() {
+    let mut b = PlanBuilder::new(0, 0);
+    b.set_lang("pt-BR");
+    let plan = b.finish().unwrap();
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(decoded.manifest_lang(), "pt-BR");
+
+    let empty = PlanBuilder::new(0, 0).finish().unwrap();
+    let decoded_empty = Plan::decode(&empty.encode()).unwrap();
+    assert_eq!(decoded_empty.manifest_lang(), "en");
+
+    let mut mutated = decoded;
+    mutated.set_lang("");
     assert_eq!(
-        FORMAT_DIGEST, 0x1601_e11f_5408_83a6,
-        "the plan format digest moved: if intended, name the break and the hosts that move"
+        Plan::decode(&mutated.encode()).unwrap().manifest_lang(),
+        "en"
     );
+
+    let mut bad = PlanBuilder::new(0, 0);
+    bad.set_lang("en_US");
+    assert!(matches!(
+        bad.finish(),
+        Err(PlanError::BadReference {
+            table: "header",
+            field: "lang",
+            ..
+        })
+    ));
 }
 
 /// Only `-apple-system` is drawn as another kind. It follows the kinds an

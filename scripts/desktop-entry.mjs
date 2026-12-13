@@ -1,6 +1,9 @@
 // The Linux build's desktop entry (LLP 1133.023 D3, D17): the app, and the
 // manifest's `shortcuts` as its `Actions`, each running the app with its
 // location as the first argument, which the host's `launch_location` reads.
+// `Path` is the app's directory: the host reads assets from its working
+// directory unless `EXACT_ASSETS` names another, and a launcher typically
+// starts elsewhere (such as `$HOME`).
 // The format is the Desktop Entry Specification's
 // (https://specifications.freedesktop.org/desktop-entry-spec/latest/):
 // the Exec key's quoting and `%` escape, and an action's group named
@@ -28,13 +31,29 @@ function actionIds(items) {
   });
 }
 
+/** Unique MIME types declared by `file_handlers`, in declaration order. */
+function mimeTypes(handlers) {
+  const seen = new Set();
+  for (const handler of handlers ?? []) {
+    for (const type of Object.keys(handler?.accept ?? {})) {
+      const trimmed = String(type).trim();
+      if (trimmed) seen.add(trimmed);
+    }
+  }
+  return [...seen];
+}
+
 /** The desktop entry of `app`'s Linux build at `binary`. */
 export function desktopEntry(app, binary) {
   const items = app.manifest.shortcuts ?? [];
   const ids = actionIds(items);
+  const mimes = mimeTypes(app.manifest.file_handlers);
   const name = app.displayName ?? app.manifest.app?.name ?? app.manifest.name ?? app.id;
-  const lines = ['[Desktop Entry]', 'Type=Application', `Name=${value(name)}`, `Exec=${value(execArgument(binary))}`, 'Terminal=false', 'StartupNotify=true'];
+  const exec = mimes.length ? `${execArgument(binary)} %U` : execArgument(binary);
+  const lines = ['[Desktop Entry]', 'Type=Application', `Name=${value(name)}`, `Exec=${value(exec)}`, 'Terminal=false', 'StartupNotify=true'];
+  if (app.dir) lines.push(`Path=${value(app.dir).replace(/^ +| +$/g, (s) => '\\s'.repeat(s.length))}`);
   if (app.id) lines.push(`StartupWMClass=${value(app.id)}`);
+  if (mimes.length) lines.push(`MimeType=${mimes.map((m) => value(m).replace(/;/g, '\\;')).join(';')};`);
   if (items.length) lines.push(`Actions=${ids.join(';')};`);
   items.forEach((item, i) => {
     lines.push('', `[Desktop Action ${ids[i]}]`, `Name=${value(item.name)}`, `Exec=${value(`${execArgument(binary)} ${execArgument(item.url)}`)}`);

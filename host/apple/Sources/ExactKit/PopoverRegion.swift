@@ -14,15 +14,20 @@ extension Presenter {
     /// Native region publications omit top-layer subtrees. Their ordinary
     /// views keep the authored parent as their home for lifting and dismissal.
     func regionPopoverChildren(_ ids: [UInt32], of parent: NodeView) -> [UInt32] {
-        let extra = carrying("popover").filter {
-            $0.props["popoverParent"] == String(parent.id) && !ids.contains($0.id)
-        }.sorted { $0.id < $1.id }
-        return extra.isEmpty ? ids : ids + extra.map(\.id)
+        let hosted = chrome.popovers(forParent: parent.id)
+        guard !hosted.isEmpty else { return ids }
+        let existing = Set(ids)
+        let extra = hosted.filter { !existing.contains($0) && views[$0] != nil }.sorted()
+        return extra.isEmpty ? ids : ids + extra
     }
 
     func attachRegionPopovers() {
-        for pop in carrying("popover") {
-            guard let id = pop.props["popoverParent"].flatMap(UInt32.init), let parent = views[id] else { continue }
+        let hosted = chrome.regionPopoverIDs
+        guard !hosted.isEmpty else { return }
+        for id in hosted.sorted() {
+            guard let pop = views[id],
+                  let parentID = pop.props["popoverParent"].flatMap(UInt32.init),
+                  let parent = views[parentID] else { continue }
             #if os(macOS)
             if menus.owns(pop) { continue }
             #else
@@ -42,15 +47,16 @@ extension Presenter {
         if let at = placeAtInset(pop, laid: laid, told: &told, in: layer, bounds: bounds) { return at }
         let rtl = documentDirection == "rtl", id = pop.id
         let placed = PositionArea.painted(pop, rtl: rtl), margins = PositionArea.margins(of: pop)
+        let authored = PositionArea.authoredKey(pop)
         // An authored `none` is no area: the viewport its top layer implies,
         // and D2's default placement held inside it, as before regions.
         if placed.area == "none" {
             tellRegion(id, nil, told: &told)
-            let origin = PositionArea.origin("none", anchor: anchor, size: laid, margins: margins, fallbacks: placed.fallbacks,
+            let origin = PositionArea.origin("none", authored: authored, anchor: anchor, size: laid, margins: margins, fallbacks: placed.fallbacks,
                                              overflow: overflow, rtl: rtl, history: &history, in: bounds)
             return PositionArea.Placement(origin: origin, size: laid, region: bounds)
         }
-        let at = PositionArea.place(placed.area, anchor: anchor, margins: margins, fallbacks: placed.fallbacks,
+        let at = PositionArea.place(placed.area, authored: authored, anchor: anchor, margins: margins, fallbacks: placed.fallbacks,
                                     overflow: overflow, rtl: rtl, scroll: scroll, pageScroll: pageScroll, history: &history, in: bounds) { region, tactic in
             guard let session = self.session else { return PositionArea.Measured(size: laid, margins: margins) }
             let stamp = session.runtime.layoutStamp()
