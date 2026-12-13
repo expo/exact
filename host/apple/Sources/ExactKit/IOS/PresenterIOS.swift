@@ -119,7 +119,7 @@ package final class Presenter {
     var decoratedNodeCount = 0, highlightAccentCount = 0, extensionsRefreshPending = false, pendingFlowDecorationRoots: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
-    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = [], scrollPortOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The CSS `scrollLeft` of each scroller whose frame took a new size (`placeScrollFrame`), until the scroller's next fit
     /// or the end of the next `flushScrollFits`, whichever comes first
@@ -259,7 +259,10 @@ package final class Presenter {
     package var keyboardPolicy: String { interactiveWidget ?? "resizes-content" }
     /// The keyboard guide's top in window coordinates for this session's current layout.
     package var keyboardTop: CGFloat?
-    /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
+    /// UIKit's keyboard end frame in screen coordinates. It supplies the position before the guide
+    /// populates (#2308). When the guide is stale, `KeyboardSampleIOS.sample` uses this frame
+    /// to check whether the keys span the window.
+    /// A will-hide notification clears it. A later frame can still lie beside the window.
     package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
@@ -605,7 +608,6 @@ package final class Presenter {
     var onKey: ((UInt32, KeyPress) -> Void)?
     var onClipboard: ((UInt32, UInt32, String) -> Void)?
     var onDrop: ((UInt32, String) -> Bool)? // a `drop` (kind 38) and its line: whether the runner took it (`drop(_:_:settled:)`)
-    var onContextmenu: ((UInt32) -> Void)?
     var onDblclick: ((UInt32) -> Void)?
     var onSelectionChange: ((UInt32, String, Int, Int, [CGRect]) -> Void)? // a `text`'s part of the selection (`ExactTextSelection`)
     /// A touch went down on a node (`true`) or came up (LLP 1005 §3).
@@ -735,8 +737,7 @@ package final class Presenter {
         send(id) { [self] in onClipboard?(id, kind, text) }
         return true
     }
-    package func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
-    /// A `contextmenu` with its point (studio diary R22): kind 10 and its line.
+    /// A `contextmenu` with its point (studio diary R22): kind 10 and its pointer sample's line.
     func contextmenu(_ id: UInt32, line: String) { send(id) { [self] in onClipboard?(id, 10, line) } }
     func dblclick(_ id: UInt32) { send(id) { [self] in onDblclick?(id) } }
     package func selectionChange(_ id: UInt32, _ text: String, _ start: Int, _ end: Int, rects: [CGRect] = []) { send(id) { [self] in onSelectionChange?(id, text, start, end, rects) } }

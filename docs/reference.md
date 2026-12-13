@@ -1096,7 +1096,11 @@ document when it names a file whose name ends, whatever its case, in a suffix
 other argument is a location. Relative paths resolve in the launching
 process's working directory. Each document is delivered to the `open-file`
 field once the app's data is active, and a later launch of a `keepRunning` app
-hands its location and documents to the running one.
+hands its location and documents to the running one. When `file_handlers` name
+at least one MIME type in `accept`, the `<app id>.desktop` entry the Linux build
+writes beside the executable lists those types in `MimeType` and passes opened
+files or folders on its `Exec` line (`%U`). Once that entry is installed, the
+desktop offers the app for those types.
 
 Widget entries are top-level `app.json` `widgets` rows. For example:
 
@@ -3587,6 +3591,9 @@ For a phone, replace the example with the server's reachable LAN or HTTPS
 URL. Device builds require a connected, provisioned phone. `--url` overrides
 `EXACT_DEV_PLAN` for this launch; it does not change the app's production origin.
 An external app uses these commands with `EXACT_APP_DIR` set as usual.
+On Windows, set `$env:EXACT_DEV_PLAN` to the server URL or a local plan file
+before `bun exact.mjs windows --run`. The development window follows edits
+and carries compatible state. `EXACT_PLAN` selects a plan only at launch.
 Plans and assets reload through the native URL loader. Admitted TypeScript
 module clients reload logic on web/macOS/iOS/Linux/Android (`bun exact.mjs
 android --run --url <url>`); declared Rust modules reload on

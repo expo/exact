@@ -146,10 +146,11 @@ worker lane a take can post work when it drops.
 
 Each `Jobs` owns its pool. A hook with two queues has two pools. A live
 `take` starts the native pool if work is queued. With an empty queue, the first
-later `submit` starts the pool. Take before submitting in `prepare` so the queue
-knows the current clock mode. Submit only on an advancing frame. A pool uses
-up to four threads at the platform's default priority, leaving two logical
-CPUs when possible. If no worker can start, the queue runs inline.
+later `submit` or `submit_batch` starts the pool. Take before submitting in
+`prepare` so the queue knows the current clock mode. Submit only on an advancing
+frame. A pool uses up to sixteen threads (bounded by `Limits::running`) at the
+platform's default priority, leaving two logical CPUs when possible. If no
+worker can start, the queue runs inline.
 
 WebAssembly runs jobs inline without a transport or until a take sees a ready
 worker. The agent's clock runs jobs inline as the iterator advances.
@@ -224,12 +225,15 @@ attempts and requeues out and arrived jobs in original order, including traps.
 Submission, cancellation and clear can discard buffers or withdraw asks.
 
 Protocol version 1 clones the compiled module and transfers input and output
-buffers. Send each attempt as two 32-bit words. Each worker holds one batch
-of 1–16 jobs. A refused post accepts none. At take exit, queues ask while they
-have wire work, room under both limits, and time or a late unit. An ask lasts
-250 ms unless withdrawn for a limit, deadline or refusal. Posting renews the
-queue's own ask. The idle worker goes
-to the least recently served active queue, with never-served queues first.
+buffers. Browser transport starts up to eight workers, leaving two logical CPUs
+when possible. Send each attempt as two 32-bit words. Each worker holds one
+batch of 1–16 jobs; queues default to 16 and can set a lower cap with
+`Jobs::with_max_batch_size` or `Jobs::set_max_batch_size` to reduce
+head-of-line latency on heavy jobs. A refused post accepts none. At take exit,
+queues ask while they have wire work, room under both limits, and time or a
+late unit. An ask lasts 250 ms unless withdrawn for a limit, deadline or
+refusal. Posting renews the queue's own ask. The idle worker goes to the least
+recently served active queue, with never-served queues first.
 Successful posts update that order.
 
 The script stores replies without calling the module. A start must match the
@@ -544,8 +548,14 @@ engine's saved types.
   occlusion: scenes with SSAO on change pixels slightly (intended; `High` is the
   former full-resolution cost and look).
 - Bloom defaults to threshold 1, intensity 0.16, radius 1.5: one-sided knee, 13-tap
-  downsampling and additive tent upsampling. Up to six RGBA16F levels, stopping
-  before either dimension falls below 8; tiny outputs retain one level.
+  downsampling and additive tent upsampling. Up to six octaves (stopping before
+  either dimension falls below 8; tiny outputs retain one) plus the two bright-tap
+  grids use `Rg11b10Ufloat` (4 B/px) when the device grants
+  `RG11B10UFLOAT_RENDERABLE`, falling back to `Rgba16Float` (8 B/px) otherwise.
+  Each bright, downsample and upsample pass clamps to `[0, 31744]` on both formats
+  so additive upsampling stays `<= 63488`, strictly below 10-bit blue's `64512`
+  finite ceiling. The logical-size uniform buffer uploads only when the target's
+  logical size changes or its bloom targets are recreated.
 - Sky and environment lighting share zenith/horizon/ground colours. A constant
   sky without disc or differing fog colour uses the clear directly. `sun_disc` is
   angular radius in radians. Fog integrates exponential distance and Y-height
@@ -847,7 +857,8 @@ HDR/depth/bloom attachments grow in 64-pixel buckets; shrinking reuses them.
 Viewports and post-pass UVs respect logical size. Discarded 4× MSAA colour/depth
 attachments request transient storage (a no-op where unsupported). ACES-fitted
 tonemapping (or `ToneMapping::None`) applies sRGB transfer once. HDR reads sanitize NaN and clamp to
-[0,65472]; bright-pass sanitization precedes filtering.
+[0,65472]; bright-pass sanitization precedes filtering, and each bloom pass caps
+its output at 31744 so additive upsampling stays finite in `Rg11b10Ufloat`.
 
 ## WorldSurface and feed
 

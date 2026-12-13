@@ -3800,7 +3800,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `select` of `option`s (no wider than what holds it, however long its options) | a pop-up button with its menu |
 | `progress value=done max=goal` (a goal, an upload; as wide as what holds it) | `UIProgressView`, tinted by `accent-color` (LLP 1116 D8); never a drawn track and fill |
 | `progress` (no `value`) | `UIActivityIndicatorView`, `.large` from a 37-point box (LLP 1069.001); on Android Material's circular indicator, turning (LLP 1115.001 D9) |
-| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (optional leading plain `text` or `aria-labelledby` child titles the menu; a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section; other non-menu rows warn `lower-menu-shape` and fall back to a painted popover on Apple hosts) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021). On Android's Material 3 dropdown menu, an explicitly written `background-color` (composited opaquely over the menu surface, with legible ink derived from its luminance) and a uniform circular `border-radius` (clamped to half the menu's shorter side) are honored on the popover container; `border`, `color`, `box-shadow`, `padding` and width stay Material's (LLP 1115.001 D10). A Material menu taller than its window is held to the window less 48 dp above and below (more where the system bars or a display cutout are taller) and scrolls: a drag past the touch slop scrolls the rows and chooses none, a tap chooses, and the arrow keys bring the focused row into view |
+| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (optional leading plain `text` or `aria-labelledby` child titles the menu; a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section; other non-menu rows warn `lower-menu-shape` and fall back to a painted popover on Apple hosts) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021). On Android's Material 3 dropdown menu, an explicitly written `background-color` (composited opaquely over the menu surface, with legible ink derived from its luminance) and a uniform circular `border-radius` (clamped to half the menu's shorter side) are honored on the popover container; with a `backdrop-filter` `blur()` beside a translucent `background-color`, the fill stays translucent and the menu's window blurs what is behind it (`Window.setBackgroundBlurRadius`, Android 12 and later; before that, or while the system's cross-window blur is off, as in battery saver, the fill is composited over the menu surface as without the blur; `saturate()` is not applied); `border`, `color`, `box-shadow`, `padding` and width stay Material's (LLP 1115.001 D10). A Material menu taller than its window is held to the window less 48 dp above and below (more where the system bars or a display cutout are taller) and scrolls: a drag past the touch slop scrolls the rows and chooses none, a tap chooses, and the arrow keys bring the focused row into view |
 | `dialog role="alertdialog" aria-label="Remove book?"` of a `text`, its action(s) and one Cancel; two actions and no Cancel; or a `text` and one closing button alone | `UIAlertController(.alert)`: the label its title, the text its message; the one-button alert when it has no action (LLP 1115 D6; recipe [below](#a-confirmation)) |
 | a `dialog` whose own `background-color` or `background-image` you write (your panel, your colours), of any rows | HTML's top layer (LLP 1035.001 D11): presented full screen over whatever is up, a sheet included, with no transition of UIKit's, laid out as written and centred in the window, over UIKit's 20% dimming (a `::backdrop` block's `background-color` in its place, below). Its `animation` is its entrance; removed by an `if`, it stays until its `-exact-exit-animation` ends. `closedby="any"` closes it on a tap outside its box, Escape and VoiceOver's escape are its close request, and a field in it is centred above the keyboard. A dialog held to its `max-height` scrolls to what overflows it, including what its descendants show past their own boxes, and a tap on a control in that overflow is never the backdrop's under `closedby="any"`. The dialog takes its session's theme and tint, and a live theme edit retints it and keeps the dimming. A box in the page with `z-index` stays under every sheet: use this |
 | any other `dialog` (a field, Save, Cancel), opened by `showModal(id)` or a button's `command="show-modal"` | a sheet as tall as its content, up to the large detent, its content laid out as written and centred across it. The `dialog` has `fit-content` width, as in HTML. Put `width="100%" box-sizing="border-box"` on the `dialog` itself to fill the sheet between its side insets; a percentage width on a child alone resolves against the dialog's width. `close(id)`, its `command="close"` button or a swipe down closes it. `closedby="none"` refuses the swipe, `"any"` also takes a tap on the page behind, and a dismissal the person made fires `cancel` (LLP 1115.000 D11.5). A `header` as its first child is the sheet's bar, below |
@@ -4244,7 +4244,7 @@ separately from the remembered stop so unfocused removal does not steal focus, a
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
 focused item is removed. That removal `focus(id)` is for groups with no row in the `roles`
 table (and for hosts without built-in removal recovery yet): for a painted `radiogroup`,
-`tablist` or `menu` on Linux, Windows and Android, the host moves the focus to the next
+`tablist` or `menu` on the web, Linux, Windows and Android, the host moves the focus to the next
 eligible member, else the nearest preceding one, when a surviving group's focused member is
 removed, unless the commit's own `focus(id)`, `blur()` or another surface takes it
 (LLP 1166.000 D6). Roving `tabindex` keeps the group to one Tab stop on the web, macOS,
@@ -6470,7 +6470,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   or pops a route, waits up to two seconds for UIKit to finish it, its answer's
   `then` included. A reply with `settled: false, reason: "transition"` says the
   transition had not ended, or Exact had not followed it yet. `--timing platform`
-  leaves that to `clock settle`.
+  leaves that to `clock settle`. Use `text role="heading" aria-level=2` in the
+  route's `header` for a title that stays inline as the sheet scrolls.
+- On iOS, point-valued `width` and `height` on a `navigationPresentation="popover"`
+  route request UIKit's presentation size. Exact lays out the route in the space
+  UIKit grants inside the popover's safe area. Use `scroll flex=1 min-height=0`
+  beneath the header when the content can be taller than that space.
 - A full-screen route (`navigationPresentation="fullscreen"`) that paints nothing
   stands on the platform's background. One whose author wrote a `background-color`
   (`transparent` included) or a `background-image` stands on nothing else: the page it
@@ -8130,7 +8135,9 @@ its field has the focus, whatever the root says; on the page, `overlays-content`
 lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
-`backgroundMaterial="glass"` and `border-radius`).
+`backgroundMaterial="glass"` and `border-radius`). Use `scrollFollowEnd=true` on
+the transcript to keep its newest message in view as the keyboard opens if the
+reader was already at the end.
 On iOS and Android a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
@@ -8633,7 +8640,8 @@ shows. `projectId` is the app's EAS project ID, the ID that
 `extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
 platforms, Android, Linux and the web, and none for Windows: an app that
 declares Windows or builds for it stops with `app.json launch: observe has no
-windows launch part`. These settings are optional:
+windows launch part`. The watch app configured by `app.json`'s `watch` field
+links no launch parts, so it sends no Observe data. These settings are optional:
 
 - `endpoint`: the server that receives the data. The default is
   `https://o.expo.dev`.
@@ -8698,8 +8706,9 @@ An action sends the app's own data with these commands:
   the attributes before it. The severity is `trace`, `debug`, `info` (the
   default), `warn`, `error` or `fatal`.
 - `observeAttributes(Attributes(...))` sets the attributes that each later
-  event, feedback and metric carries. Each call replaces the whole set; it
-  does not add to it.
+  event, feedback and metric carries. On Apple platforms,
+  `expo.updates.download_time` omits these attributes. Each call replaces
+  the whole set.
 - `observeError(message, type)` reports an error. Only the message is
   necessary. An error does not carry the attributes that `observeAttributes`
   set.
@@ -11020,9 +11029,14 @@ under a loaded library or unparsed package namespace keep their own diagnostics.
 A component's argument may hold a token among other words
 (`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
 `box-shadow=shadow`): the row reads it as the same value written in the row,
-and a text that shows `shadow` shows it as written. The build reads a `var()`
-only where it finds the row: one among other words that a state or a `fn`
-carries there is not read.
+and a text that shows `shadow` shows it as written. A `state`, a `derive` or a
+`fn`'s result that a style row reads carries its `var()`s the same way
+(`state shadow = "0 1px 3px var(--ink)"`, and an action's assignment to it).
+When a `derive` or `fn` holding a `var()` among other words is also read
+outside a style value (for example in text, a comparison, a condition, or a
+non-style attribute or argument), those reads keep the value as written. A
+`state` also read outside a style value is not carried: its row gets the
+`var()` as written, and the build does not check the name.
 A package that is `"private": true` and ships a design is a library (LLP
 1139): each component its entry declares or re-exports is held to its rules.
 Its spacing, corner and colour rows (a shorthand's each side; `border`'s

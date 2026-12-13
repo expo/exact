@@ -1388,7 +1388,14 @@ host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the
 dialog returns it.
 
 `expect sample "badge" at 4 5 == "#1280e0" within 2` reads a painted pixel
-four points from the left and five from the top of the badge. Colors are
+four points from the left and five from the top of the badge. The point must
+lie inside its border box. To check a shadow outside the box, use
+`expect sample screen at 22 45.5 == "#ddd2fa"`. This measures from the
+top-left of the visible viewport in points, even where no node covers the
+pixel. The point must lie inside the viewport. Quoted `"screen"` still
+names a node with that testId.
+
+Colors are
 sRGB `#rrggbb` (opaque) or `#rrggbbaa`. The optional tolerance is the
 largest allowed difference in each 8-bit channel, from 0 through 255.
 On Apple this includes the last frame of a GPU canvas and hosted `iframe`
@@ -4428,7 +4435,10 @@ action compose(k: string, e: KeyboardEvent)
 `textarea value=draft input=write key=compose`. A shortcut reads the modifier
 the platform's users press: `(e.metaKey or e.ctrlKey) and k == "s"` saves on a
 Mac and elsewhere. The driver presses chords in Playwright's spelling (`type
-"composer" key "Shift+Enter"`, `key "Meta+s"`).
+"composer" key "Shift+Enter"`, `key "Meta+s"`). Use `key "Mod+K"` to press
+the same shortcut as `aria-keyshortcuts="Mod+K"` on the host under test.
+`Mod` means Command on Apple platforms and Control elsewhere. It can
+combine with Shift or Alt. Use it once, without an explicit Meta or Control.
 
 Hints while ⌘ is held, and a held ⌘W that closes one panel, not one per
 repeat, by the physical key whatever the layout types. Held modifiers are

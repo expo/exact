@@ -136,6 +136,7 @@ final class NodePaintExtras {
 }
 
 final class NodeExtras {
+    var textAX: (paragraph: ParagraphAccessibility, links: [UInt32: InlineAccessibility])?
     var storedAccessibilityTraits: UIAccessibilityTraits = []
     /// The scroll view that scrolls its overflow other than its own: the page's, a route's page or a dialog's sheet
     /// (`KeyboardDrag.bind`).
@@ -156,6 +157,7 @@ final class NodeExtras {
     var layoutOffset: CGPoint = .zero
     /// How far its scroller's scroll moves a sticky box (LLP 1083, `Sticky.swift`).
     var stickyOffset: CGPoint = .zero
+    var controlBarPull: CGFloat = 0
     /// A zoomable scroller's zoom, and the scale and shift its zoom draws its child at (`ScrollZoomIOS.swift`).
     var zoom: ScrollZoom?
     var zoomFactor: CGFloat = 1
@@ -489,6 +491,7 @@ extension NodeView {
     package var clipBox: PlainView? { get { extras?.clipBox } set { if newValue != nil || extras != nil { more.clipBox = newValue } } }
     var layoutOffset: CGPoint { get { extras?.layoutOffset ?? .zero } set { if newValue != .zero || extras != nil { more.layoutOffset = newValue } } }
     package var stickyOffset: CGPoint { get { extras?.stickyOffset ?? .zero } set { if newValue != .zero || extras != nil { more.stickyOffset = newValue } } }
+    var controlBarPull: CGFloat { extras?.controlBarPull ?? 0 }
     var zoomFactor: CGFloat { get { extras?.zoomFactor ?? 1 } set { if newValue != 1 || extras != nil { more.zoomFactor = newValue } } }
     var zoomShift: CGPoint { get { extras?.zoomShift ?? .zero } set { if newValue != .zero || extras != nil { more.zoomShift = newValue } } }
     package var authoredAccentTint: UIColor? { get { extras?.authoredAccentTint } set { if newValue != nil || extras != nil { more.authoredAccentTint = newValue } } }
@@ -816,11 +819,18 @@ extension NodeView {
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
     /// Its scroll view's frame: its laid-out box outset by `scrollOutset` on the pixel grid, so a
-    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift.
+    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift; with no reach, the box less the borders
+    /// its scroll view leaves out (`ScrollView.portInset`). That inset changes only with the frame, in `syncScrollPort`,
+    /// so a writer that places the frame never moves it between its border box and its padding box.
     package var scrollFrame: CGRect {
         let o = scrollOutset
         guard o != .zero, let place = grid, let presenter else {
-            return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+            let box = laidOutBox, port = o == .zero ? scroll?.portInset ?? .zero : .zero
+            guard port == .zero else {
+                return CGRect(x: box.minX + port.left, y: box.minY + port.top, width: max(0, box.width - port.left - port.right),
+                              height: max(0, box.height - port.top - port.bottom))
+            }
+            return box.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
         }
         let origin = presenter.gridOrigin(above: self)
         let outset = UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right)
@@ -900,7 +910,10 @@ extension NodeView {
         let origin = vertical ? contentOrigin.y : contentOrigin.x
         let shift = origin < 0 ? max(0, -PixelGrid.length(origin, from: o, vertical: vertical, scale: s)) : 0
         let size = zoomExtent ?? content, laid = grid?.layout.size ?? laidOutBox.size
-        let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s)
+        // At the padding box the borders leave the extent, which the kernel measures from the border box; a zoomed
+        // extent is measured from the padding edge already (`scrollContentFrame`) and leaves out the end border.
+        let port = (sv as? ScrollView)?.portInset ?? .zero, borders = zoomExtent != nil ? 0 : vertical ? port.top + port.bottom : port.left + port.right
+        let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s) - borders
         // The kernel's decision where the batch carries one: lengths rounded for the batch cannot tell overflow a hair
         // past half a point from half a point. A content op without one, as a test writes it, is judged from its lengths:
         // content that flows from the end by how far its origin lies before the start, which the batch carries as one value
