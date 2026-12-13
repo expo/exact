@@ -142,6 +142,8 @@ impl Handler {
 
     /// Stop workers once queued work finishes.
     pub fn stop(&self) {
+        // Synchronize with the workers' final check before they go to sleep.
+        let _guard = self.waiting.0.lock().unwrap();
         self.stop.store(true, Ordering::SeqCst);
         self.waiting.1.notify_all();
     }
@@ -223,9 +225,14 @@ fn run_job<D: DataSource + 'static>(
     let body = if head {
         Vec::new()
     } else if let Some((file, size)) = response.file {
-        let mut buf = Vec::with_capacity(size as usize);
-        let _ = file.as_ref().take(size).read_to_end(&mut buf);
-        buf
+        let Some(bytes) = read_file(file.as_ref(), size) else {
+            return Handled {
+                status: 500,
+                headers: vec![("Cache-Control".into(), "no-store".into())],
+                body: b"file read failed\n".to_vec(),
+            };
+        };
+        bytes
     } else {
         response.body
     };
@@ -234,6 +241,13 @@ fn run_job<D: DataSource + 'static>(
         headers,
         body,
     }
+}
+
+// A file that changed after the size check must not yield a partial success.
+fn read_file(reader: impl Read, size: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(size).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == size).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -248,6 +262,12 @@ mod tests {
         fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
             Err(DataError::UnknownSource(source.into()))
         }
+    }
+
+    #[test]
+    fn file_response_requires_the_declared_bytes() {
+        assert_eq!(read_file(&b"ab"[..], 3), None);
+        assert_eq!(read_file(&b"abc"[..], 2).unwrap(), b"ab");
     }
 
     #[test]
@@ -287,12 +307,17 @@ mod tests {
         assert_eq!(file.status, 200);
         assert_eq!(file.body, b"hello exact");
 
+        let metadata = handler.handle("HEAD", "/hello.txt", &[]);
+        assert_eq!(metadata.status, 200);
+        assert!(metadata.body.is_empty());
         let refused = handler.handle("POST", "/hello.txt", &[]);
         assert_eq!(refused.status, 405);
 
         assert!(handler
             .checkpoint("/.exact/checkpoint/00000000000000000000000000000000.json")
             .is_none());
+        handler.stop();
+        assert_eq!(handler.handle("GET", "/hello.txt", &[]).status, 503);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
