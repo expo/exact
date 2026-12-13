@@ -595,9 +595,11 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // it ended (the third hands-on pass: 343 s, the canvas on the old value). A reader that fails gives it the full build.
   let readerWait = false;
   const resumeAfterReader = () => { if (!readerWait || stopping) return; readerWait = false; rebuild(); };
+  // EXACT_DEV_PREEMPT=1 stops a build of any age, every time, for a caller that reorders what to build after each edit.
+  const preempt = process.env.EXACT_DEV_PREEMPT === '1';
   const stopYoungBuild = () => {
     const age = Date.now() - buildBegan;
-    if (!building || building.exitCode !== null || building.signalCode !== null || stopped || age >= 2000 || (lastBuildMs && age >= lastBuildMs / 2)) return;
+    if (!building || building.exitCode !== null || building.signalCode !== null || (!preempt && (stopped || age >= 2000 || (lastBuildMs && age >= lastBuildMs / 2)))) return;
     stopped = true;
     console.log(`edit → the build in flight stopped after ${age} ms (aborted): an input moved`);
     stopBuild();

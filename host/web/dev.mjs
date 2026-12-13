@@ -718,7 +718,11 @@ async function startModuleCompiler() {
         if (previous) pending.set(seq, { saved: request.saved, ready: Date.now() });
         sayReady(`module generation ready in ${Date.now() - request.started} ms (producer ${produced-request.started} ms, publish ${Date.now()-produced} ms); restart with carry, no native rebuild`);
         push(announcement());
-      } catch (error) { early?.phase('typescript','failed'); console.error(error.message); push({ error: error.message }); }
+      } catch (error) {
+        early?.phase('typescript','failed'); console.error(error.message); push({ error: error.message });
+        // On stdout too, where a preempting caller reads that the generation ended.
+        if (process.env.EXACT_DEV_PREEMPT === '1') console.log('module generation failed');
+      }
       finally {
         // Refresh package watches off the turn so `push(announcement())` flushes immediately.
         watchPackages();
@@ -738,6 +742,12 @@ async function startModuleCompiler() {
   const moduleChanged = error => {
     moduleRun++; moduleSaved = Date.now(); clearImmediate(moduleTimer);
     if (error) { console.error(error.message); push({error:error.message}); return; }
+    // The producer answers one request at a time, so a generation in flight is stopped by starting the producer over,
+    // which builds the files as they are now.
+    if (process.env.EXACT_DEV_PREEMPT === '1' && active && rebuildOn.typescript === "save") {
+      console.log(`edit → the module generation in flight stopped after ${Date.now() - active.started} ms: an input moved`);
+      killCompiler(); startCompiler(); return;
+    }
     if (rebuildOn.typescript === "save") moduleTimer = setImmediate(produce);
   };
   // The declarations the producer writes beside app.ts are its output, not a source.
