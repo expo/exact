@@ -524,10 +524,11 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
         .filter(|p| {
+            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
             !child_subst[&p.name]
                 .walk()
                 .filter_map(reader)
-                .any(|r| ctx.clock_readers.contains(&r))
+                .any(|r| readers.contains(&r))
         })
         .map(|p| p.name.clone())
         .collect();
@@ -817,9 +818,9 @@ fn reader(e: &Expr) -> Option<Reader<'_>> {
     }
 }
 
-/// Follow uses outward from the clock once per expansion. A computed prop
+/// Follow uses outward from the clock at the first computed prop. A computed prop
 /// then needs only its own expression, even across long chains and cycles.
-pub(super) fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
+fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
     let functions = file.fns.iter().map(|f| (Reader::Call(&f.name), &f.body));
     let derives = file.components[0]
         .derives
