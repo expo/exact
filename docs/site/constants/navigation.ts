@@ -361,7 +361,7 @@ export const sections: NavSection[] = [
           'store-category-game-mode-and-memory': 'Apple store categories, Game Mode and memory limits, optional host products, embedded plan replacement, and Mac signing and provisioning.',
           'web-ci-preparation': 'Web and native CI setup, reclaiming idle build outputs, concurrent builds, iOS signing on CI, Android and iOS CI artifacts, and picture in picture.',
           'over-the-air-updates': 'What the update recipe leaves out: signing keys, the origin a binary checks, how to start and continue a stream, what deploy publishes, and when a staged update applies.',
-          'install-a-development-build-beside-the-release-one-variants': 'Declare a variant in app.json to install a development or staging build beside the store\'s: its id suffix, name, icons and env, selecting it, and what it shares.',
+          'install-a-development-build-beside-the-release-one-variants': 'Declare a variant in app.json to install a development or preview build beside the store\'s: its id suffix, name, icons and env, selecting it, and what it shares.',
           'controls-control-center-the-lock-screen-the-action-button-quick-settings': 'Buttons the system draws outside the app: how to declare them in app.json, where each host offers them, Quick Settings tiles on Android, and how to test a press.',
           'apple-bundle-metadata': 'The Info.plist keys and entitlements Exact writes, the vendor SDK keys app.json can add and the ones it refuses, and the layout direction of a Mac app.',
           'apple-privacy-manifests': 'The privacy manifest Exact writes for each Apple bundle, the API reasons it declares, and how an app adds declarations of its own.',
