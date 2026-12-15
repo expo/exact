@@ -5,16 +5,25 @@ final class KeyWindow: UIWindow {
   weak var editing: UIView?
 
   override func sendEvent(_ event: UIEvent) {
-    if let keys = event as? UIPressesEvent {
-      for press in keys.allPresses where press.key != nil {
-        route(press)
+    defer { super.sendEvent(event) }
+    guard let keys = event as? UIPressesEvent, let screen = rootViewController as? ScreenController
+    else { return }
+    for press in keys.allPresses {
+      guard let key = press.key else { continue }
+      switch press.phase {
+      case .began, .changed:
+        route(key, from: press.responder, on: screen)
+      case .ended, .cancelled:
+        // A shortcut may present a controller or change focus before key-up.
+        for host in screen.sessions { host.heldKeys[key.keyCode] = nil }
+      default:
+        break
       }
     }
-    super.sendEvent(event)
   }
 
-  private func route(_ press: UIPress) {
-    var responder = press.responder
+  private func route(_ key: UIKey, from source: UIResponder?, on screen: ScreenController) {
+    var responder = source
     while let current = responder, !(current is any UIKeyInput) {
       responder = current.next
     }
@@ -29,17 +38,17 @@ final class KeyWindow: UIWindow {
           node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id)
         else { return }
         // Keep the field as the event target so the recorder masks secure edits.
-        host.receiveKey(press, id, scene, composing: field.markedTextRange != nil)
+        host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
         return
       }
     #endif
     // Another editor or a presented controller owns its own shortcuts.
-    guard responder == nil, isKeyWindow, let screen = rootViewController as? ScreenController,
+    guard responder == nil, isKeyWindow,
       screen.presentedViewController == nil, screen.sessions.count == 1,
       let host = screen.sessions.first, host.window === self, let scene = host.snapshot,
-      let id = host.keyListener(press.responder as? UIView, scene)
+      let id = host.keyListener(source as? UIView, scene)
     else { return }
-    host.receiveKey(press, id, scene, composing: false)
+    host.receiveKey(key, id, scene, composing: false)
   }
 }
 
@@ -80,20 +89,12 @@ extension SessionView {
     return mountedRoots.first(where: eligible)
   }
 
-  fileprivate func receiveKey(_ press: UIPress, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
-    guard let key = press.key else { return }
-    switch press.phase {
-    case .ended, .cancelled:
-      heldKeys[key.keyCode] = nil
-    case .began, .changed:
-      guard let target = scene.nativeTarget(id) else { return }
-      let repeated = heldKeys[key.keyCode] == id
-      let value = keyboardPayload(key, repeated: repeated, composing: composing)
-      guard nativeInput(target, .key, value: value) else { return }
-      heldKeys[key.keyCode] = id
-    default:
-      break
-    }
+  fileprivate func receiveKey(_ key: UIKey, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
+    guard let target = scene.nativeTarget(id) else { return }
+    let repeated = heldKeys[key.keyCode] == id
+    let value = keyboardPayload(key, repeated: repeated, composing: composing)
+    guard nativeInput(target, .key, value: value) else { return }
+    heldKeys[key.keyCode] = id
   }
 }
 

@@ -426,14 +426,9 @@ pub(crate) fn select_with_modules(
     }) || plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style && b.id == exact_schema::StyleId::Cursor as u16
     });
-    let hover = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Hover);
-    let key_capture = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Keycapture);
+    let handles = |event| plan.handlers.iter().any(|h| h.event == event);
+    let hover = handles(exact_plan::EventKind::Hover);
+    let key_capture = handles(exact_plan::EventKind::Keycapture);
     let field_keys = key_capture
         || plan.handlers.iter().any(|h| {
             matches!(

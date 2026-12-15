@@ -137,6 +137,9 @@ final class ControlSession: XCTestCase {
             prompt.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
             alert.buttons["Done"].tap()
             XCTAssertTrue(app.staticTexts["Key 4 ArrowRight|ArrowRight|false"].waitForExistence(timeout: 5))
+            field.tap()
+            field.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
+            XCTAssertTrue(app.staticTexts["Key 5 ArrowRight|ArrowRight|false"].waitForExistence(timeout: 5))
             if XCUIDevice.shared.supportsPointerInteraction {
                 let anchor = app.staticTexts["Pointer anchor"]
                 anchor.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))

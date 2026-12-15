@@ -1278,3 +1278,19 @@ fn a_window_listener_selects_a_shown_key_session_without_fields() {
         assert_eq!(args.iter().any(|a| a.contains("exact_key_routes")), expect);
     }
 }
+
+#[test]
+fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
+    let plan = contract::compile(
+        r#"component App:
+  action move(k: string):
+    stopPropagation()
+  view:
+    view role="separator" tabindex=0 keydown=move
+"#,
+    )
+    .unwrap();
+    assert!(crate::selection::separator_keys(&plan));
+    let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false).unwrap();
+    assert!(archive.key_routes);
+}

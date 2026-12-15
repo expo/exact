@@ -958,7 +958,8 @@ pub fn landmarks(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, Some("LANDMARKS"))
 }
 
-/// A separator already gets its adjustment keys from the accessibility presenter.
+/// An ordinary separator uses the accessibility presenter. Its adjustment
+/// needs the key route too when the handler can stop propagation.
 pub(crate) fn window_keys(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{BindingKind, EventKind};
 
@@ -973,7 +974,8 @@ pub(crate) fn window_keys(plan: &exact_plan::Plan) -> bool {
             }),
             _ => false,
         })
-    })
+    }) || (plan.handlers.iter().any(|h| h.event == EventKind::Key)
+        && exact_core_plan::any_command(plan, |name, _| name == "stopPropagation"))
 }
 
 // Keyboard-backed separators have no text editor. Select a key receiver without
