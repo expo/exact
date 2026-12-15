@@ -619,30 +619,7 @@ pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
         for timer in &plan.timers {
             queue.push(plan.action(timer.action).body);
         }
-        let mut writes = BTreeSet::new();
-        let mut seen_muts = BTreeSet::new();
-        while !queue.is_empty() {
-            let batch = std::mem::take(&mut queue);
-            for ins in crate::active::walk(plan, batch) {
-                match ins.op {
-                    Opcode::StoreSlot => {
-                        writes.insert(ins.args[0] as u32);
-                    }
-                    Opcode::Send => {
-                        let m = ins.args[0] as usize;
-                        if seen_muts.insert(m) {
-                            let row = &plan.mutations[m];
-                            writes.insert(row.slot.0);
-                            if let Some(then_id) = row.then {
-                                queue.push(plan.action(then_id).body);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        writes
+        crate::active::stores(plan, queue, true)
     });
     read_slots.is_disjoint(writes)
 }
@@ -678,13 +655,10 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
                 return false;
             }
         } else {
-            let writes = plan.facts.validation_writes.get_or_init(|| {
-                crate::active::walk(plan, crate::regions::codes(plan))
-                    .iter()
-                    .filter(|i| i.op == Opcode::StoreSlot)
-                    .map(|i| i.args[0] as u32)
-                    .collect()
-            });
+            let writes = plan
+                .facts
+                .validation_writes
+                .get_or_init(|| crate::active::stores(plan, crate::regions::codes(plan), false));
             if crate::active::access(plan, d.body, Opcode::LoadSlot).is_disjoint(writes) {
                 return false;
             }

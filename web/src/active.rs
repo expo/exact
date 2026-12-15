@@ -4,7 +4,10 @@ pub(crate) mod events;
 use crate::lowering::{lower, parameters, Expr, Stage};
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, HandlersId, NodesId, Opcode, TypeKind, TypesId};
+use exact_plan::{
+    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Operand,
+    TypeKind, TypesId,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -849,45 +852,55 @@ impl Active {
     }
 }
 
-pub(crate) fn walk(
-    plan: &Plan,
-    pending: Vec<exact_plan::Code>,
-) -> Vec<exact_plan::bytecode::Instruction> {
+pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
     let mut result = vec![];
-    visit(plan, pending, |i, _| result.push(i));
+    visit(plan, pending, |ops, _| result.extend_from_slice(ops));
     result
 }
 
-// Roots share a worklist so a derive or resource input is decoded only once.
+#[derive(Default)]
+pub(crate) struct Bodies {
+    walk: u64,
+    decoded: std::collections::HashMap<Code, (u64, Box<[Instruction]>, Box<[Code]>)>,
+}
+
+// Keep decoded bodies and direct edges. A walk owns the cache until it
+// returns, so even a nested walk sees its own marks.
 fn visit(
     plan: &Plan,
-    mut pending: Vec<exact_plan::Code>,
-    mut emit: impl FnMut(exact_plan::bytecode::Instruction, &mut Vec<exact_plan::Code>),
+    mut pending: Vec<Code>,
+    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
 ) {
-    use exact_plan::{Opcode, Operand};
-    let mut seen = BTreeSet::new();
+    let mut bodies = plan.facts.bodies.take();
+    bodies.walk += 1;
     while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
-            continue;
-        }
-        for i in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
-            if i.op == Opcode::LoadDerive {
-                pending.push(plan.derives[i.args[0] as usize].body);
-            }
-            for (operand, id) in i.op.operands().iter().zip(i.args) {
-                if matches!(operand, Operand::Idx("resources")) {
-                    pending.extend(resource_inputs(plan, &plan.resources[id as usize]));
+        let (seen, ops, inputs) = bodies.decoded.entry(code).or_insert_with(|| {
+            let ops: Box<[_]> = exact_plan::bytecode::instructions(plan.code(code))
+                .map(Result::unwrap)
+                .collect();
+            let mut inputs = vec![];
+            for i in &ops {
+                if i.op == Opcode::LoadDerive {
+                    inputs.push(plan.derives[i.args[0] as usize].body);
+                }
+                for (operand, id) in i.op.operands().iter().zip(i.args) {
+                    if matches!(operand, Operand::Idx("resources")) {
+                        inputs.extend(resource_inputs(plan, &plan.resources[id as usize]));
+                    }
                 }
             }
-            emit(i, &mut pending);
+            (0, ops, inputs.into_boxed_slice())
+        });
+        if *seen == bodies.walk {
+            continue;
         }
+        *seen = bodies.walk;
+        pending.extend_from_slice(inputs);
+        emit(ops, &mut pending);
     }
+    plan.facts.bodies.set(bodies);
 }
-pub(crate) fn access(
-    plan: &Plan,
-    code: exact_plan::Code,
-    wanted: exact_plan::Opcode,
-) -> BTreeSet<u32> {
+pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
     if wanted == Opcode::LoadSlot {
@@ -897,9 +910,9 @@ pub(crate) fn access(
     }
     let mut ids = BTreeSet::new();
     let mut indirect = false;
-    visit(plan, vec![code], |i, work| {
+    visit(plan, vec![code], |ops, work| {
         indirect |= !work.is_empty();
-        if i.op == wanted {
+        for i in ops.iter().filter(|i| i.op == wanted) {
             ids.insert(i.args[0] as u32);
         }
     });
@@ -911,7 +924,7 @@ pub(crate) fn access(
 pub(crate) fn handler_codes<'a>(
     plan: &'a Plan,
     handler: &exact_plan::HandlersRow,
-) -> impl Iterator<Item = exact_plan::Code> + 'a {
+) -> impl Iterator<Item = Code> + 'a {
     std::iter::once(plan.action(handler.action).body)
         .chain(handler.args.iter().map(move |id| plan.arg(id).expr))
 }
@@ -967,8 +980,8 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
     // Follow initializers only for reached slots. A slot already seeded by a
     // write, mutation or component frame still needs its initializer visited.
     codes.extend(reached.iter().map(|&id| plan.slots[id as usize].init));
-    visit(plan, codes, |i, pending| {
-        if i.op == Opcode::LoadSlot {
+    visit(plan, codes, |ops, pending| {
+        for i in ops.iter().filter(|i| i.op == Opcode::LoadSlot) {
             let id = i.args[0] as u32;
             if reached.insert(id) {
                 pending.push(plan.slots[id as usize].init);
@@ -983,7 +996,7 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
 pub(crate) fn resource_inputs<'a>(
     plan: &'a Plan,
     r: &'a exact_plan::ResourcesRow,
-) -> impl Iterator<Item = exact_plan::Code> + 'a {
+) -> impl Iterator<Item = Code> + 'a {
     let pages = plan
         .resource_pages
         .iter()
@@ -1000,27 +1013,36 @@ pub(crate) fn resource_inputs<'a>(
         )
 }
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
-    plan.facts.writable.get_or_init(|| written(plan))
+    plan.facts.writable.get_or_init(|| {
+        let bodies = plan
+            .view_handlers()
+            .map(|h| h.action)
+            .chain(plan.component_use_actions.iter().map(|ua| ua.target))
+            .chain(plan.facts.replies.actions())
+            .map(|action| plan.action(action).body)
+            .collect();
+        stores(plan, bodies, false)
+    })
 }
-fn written(plan: &Plan) -> BTreeSet<u32> {
+
+pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSet<u32> {
     let mut slots = BTreeSet::new();
-    let bodies = plan
-        .view_handlers()
-        .map(|h| h.action)
-        .chain(plan.component_use_actions.iter().map(|ua| ua.target))
-        .chain(plan.facts.replies.actions())
-        .map(|action| plan.action(action).body)
-        .collect();
-    visit(plan, bodies, |i, _| {
-        if i.op == exact_plan::Opcode::StoreSlot {
-            slots.insert(i.args[0] as u32);
+    visit(plan, bodies, |ops, pending| {
+        for i in ops {
+            if i.op == Opcode::StoreSlot {
+                slots.insert(i.args[0] as u32);
+            } else if mutations && i.op == Opcode::Send {
+                let row = &plan.mutations[i.args[0] as usize];
+                slots.insert(row.slot.0);
+                pending.extend(row.then.map(|id| plan.action(id).body));
+            }
         }
     });
     slots
 }
 
-pub(crate) fn depends(plan: &Plan, code: exact_plan::Code) -> bool {
-    !access(plan, code, exact_plan::Opcode::LoadSlot).is_disjoint(writable(plan))
+pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
 }
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     plan.regions.iter().any(|region| {
@@ -1033,8 +1055,8 @@ pub(crate) fn changing_regions(plan: &Plan) -> bool {
             })
     })
 }
-pub(crate) fn reads_state(plan: &Plan, code: exact_plan::Code) -> bool {
-    access(plan, code, exact_plan::Opcode::LoadSlot)
+pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
+    access(plan, code, Opcode::LoadSlot)
         .into_iter()
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
 }
