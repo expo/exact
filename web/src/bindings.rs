@@ -313,7 +313,7 @@ fn seeded_data_resource_writer_requires_one_hook() {
     assert!(data_resource_patch(&plan, &template.repeat(2)).is_err());
 }
 
-fn uses_resource(op: Opcode) -> bool {
+pub(crate) fn uses_resource(op: Opcode) -> bool {
     op.operands()
         .contains(&exact_plan::Operand::Idx("resources"))
 }
@@ -446,15 +446,12 @@ fn version_inputs(
                     continue;
                 }
                 let body = plan.derives[id as usize].body;
+                let effects = crate::derive::effects(plan, body);
                 if !crate::derive::validates(plan, id) {
-                    pending.push(body);
-                } else if kind != Version::Resource
-                    || *crate::derive::checks(plan, id).resource.get_or_init(|| {
-                        crate::active::walk(plan, vec![body])
-                            .iter()
-                            .any(|i| uses_resource(i.op))
-                    })
-                {
+                    if effects.nonliteral {
+                        pending.push(body);
+                    }
+                } else if kind != Version::Resource || effects.resource {
                     values.insert(crate::derive::call(plan, id, scope)?);
                 }
                 continue;

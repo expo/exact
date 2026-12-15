@@ -6,7 +6,7 @@ use exact_core_route::Routes;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Deref,
     rc::Rc,
     sync::Arc,
@@ -185,6 +185,7 @@ pub(crate) struct Facts {
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
+    pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
@@ -321,6 +322,7 @@ impl<'p> Plan<'p> {
     /// Index reads depend on the underlying bytecode, even in an isolated ID proof.
     pub(crate) fn unselected(&self) -> Plan<'p> {
         let mut plan = Plan::new(self.plan);
+        plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts
             .viewport_reads
