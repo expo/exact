@@ -197,6 +197,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut jvm_stubs,
     );
+    collect_files(
+        &root.join("android/hybrid/tests/jvm/image_stubs"),
+        "java",
+        None,
+        &mut jvm_stubs,
+    );
     run_checked(
         Command::new("javac")
             .args(["--release", "17", "-d"])
@@ -216,6 +222,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
     run_checked(
@@ -396,6 +403,23 @@ object PlainStubParityTest {
     let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
+    }
+    fs::remove_file(stub_classes.join("exact/android/ImageEventsStubKt.class")).unwrap();
+    let mut plain_classes = Vec::new();
+    collect_files(&stub_classes, "class", None, &mut plain_classes);
+    for class in plain_classes {
+        let bytes = fs::read(&class).unwrap();
+        for absent in [
+            "ImageEventsStubKt",
+            "ImageResults",
+            "ImageRequest",
+            "bindImageEvents",
+        ] {
+            assert!(
+                !bytes.windows(absent.len()).any(|s| s == absent.as_bytes()),
+                "plain app references {absent} in {class:?}"
+            );
+        }
     }
     let plain_run_cp = format!(
         "{}:{}:{}:{}:{}",

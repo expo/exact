@@ -1111,7 +1111,10 @@ impl Session {
                 let encoded_symbol: Option<String> =
                     self.snapshot.row::<ImageSource>(id).and_then(|(src, s)| {
                         if src.kind == 2 {
-                            Some(crate::symbols::encode_symbol(s).unwrap_or_default())
+                            Some(
+                                crate::symbols::encode_symbol(s)
+                                    .unwrap_or_else(|| format!("symbol:{s}")),
+                            )
                         } else {
                             None
                         }

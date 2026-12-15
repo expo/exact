@@ -303,7 +303,13 @@ impl Links {
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| self.wake_lookup(host, key))
-                .or_else(|| ((uikit || appkit || host == AdmissionHost::Gtk) && key == "handlers.event.error").then_some(Lower::Metadata))
+                .or_else(|| {
+                    let android_images = host == AdmissionHost::AndroidCanvas
+                        && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0);
+                    ((uikit || appkit || host == AdmissionHost::Gtk || android_images)
+                        && key == "handlers.event.error")
+                        .then_some(Lower::Metadata)
+                })
                 .or_else(|| {
                     (appkit && matches!(key,
                         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"

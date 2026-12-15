@@ -29,6 +29,21 @@ fn android_refuses_element_reveals_and_file_inputs_but_keeps_list_seeks() {
 }
 
 #[test]
+fn android_check_accepts_image_error_handlers() {
+    let source = br#"component App:
+  state status = "pending"
+  action failed(message: string):
+    status = message
+  view:
+    column:
+      image "https://example.com/photo.png" width=48 height=48 aria-label="Photo" error=failed
+      text status
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
 fn android_check_locates_rotation_outside_the_canvas_presenter() {
     let source = br#"component App:
   view:

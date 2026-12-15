@@ -605,7 +605,7 @@ component App:
 }
 
 #[test]
-fn desktop_and_apple_hosts_admit_error_only_on_images() {
+fn native_presenters_admit_error_only_on_images() {
     let source = r#"component App:
   state result = ""
   action failed(message: string):
@@ -616,12 +616,15 @@ fn desktop_and_apple_hosts_admit_error_only_on_images() {
       text result
 "#;
     let image = contract::compile(source).unwrap();
-    let inspect = |host, plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap();
+    let mut links = DYNAMIC;
+    links.property_mask |= IMAGES;
+    let inspect = |host, plan: &Plan| links.admit_on(host, plan, |_, _| {}).unwrap();
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
     for host in [
         AdmissionHost::UIKit,
         AdmissionHost::AppKit,
         AdmissionHost::Gtk,
+        AdmissionHost::AndroidCanvas,
     ] {
         let accepted = inspect(host, &image);
         assert_eq!(accepted.used.get("handlers.event.error"), Some(&1));
@@ -632,12 +635,12 @@ fn desktop_and_apple_hosts_admit_error_only_on_images() {
             Some(&1)
         );
     }
-    for host in [AdmissionHost::Portable, AdmissionHost::AndroidCanvas] {
-        assert_eq!(
-            inspect(host, &image).missing.get("handlers.event.error"),
-            Some(&1)
-        );
-    }
+    assert_eq!(
+        inspect(AdmissionHost::Portable, &image)
+            .missing
+            .get("handlers.event.error"),
+        Some(&1)
+    );
 }
 
 #[test]

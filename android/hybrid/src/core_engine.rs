@@ -72,6 +72,10 @@ fn from_plan(
                 .into(),
         );
     }
+    #[cfg(all(not(exact_core_product), exact_canvas_images, not(exact_native)))]
+    if exact_core_link::plan_uses_image_events(plan) {
+        return Err("Android image handlers require --cfg exact_native".into());
+    }
     #[cfg(all(not(exact_core_product), not(exact_video)))]
     if exact_core_link::plan_uses_video(plan) {
         return Err(

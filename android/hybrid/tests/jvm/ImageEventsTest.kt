@@ -1,0 +1,143 @@
+package exact.android
+
+import android.content.ContextWrapper
+import exact.android.images.IMAGE_ERROR
+import exact.android.images.IMAGE_LOAD
+import exact.android.images.ImageResults
+import exact.android.images.ImageStore
+import java.awt.image.BufferedImage
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+
+internal object ImageEventsTest {
+    fun run() {
+        val root = Files.createTempDirectory("image-events").toFile()
+        val context = object : ContextWrapper(null) {
+            override fun getCacheDir(): File = root
+        }
+        val assets = File(root, "app_assets").apply { mkdir() }
+        File(assets, "broken.png").writeText("broken")
+        ImageIO.write(BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), "png", File(assets, "good.png"))
+        val replies = LinkedBlockingQueue<(HttpReply) -> Unit>()
+        val transport = HttpTransport(object : HttpBackend {
+            override fun execute(
+                method: String,
+                url: String,
+                headers: List<Pair<String, String>>,
+                body: ByteArray,
+                maxBytes: Int,
+                priority: Int,
+                onDone: (HttpReply) -> Unit,
+            ): HttpCallHandle {
+                if (url.endsWith("offline.png")) throw java.io.IOException("offline")
+                replies.add(onDone)
+                return object : HttpCallHandle {
+                    override fun cancel() {}
+                }
+            }
+        }, false)
+        val ready = LinkedBlockingQueue<Unit>()
+        val store = ImageStore(context, context.assets, transport, { it }) { ready.add(Unit) }
+        try {
+            val scene = SceneState()
+            val delivered = ArrayList<String>()
+            val pending = ArrayDeque<(Boolean) -> Unit>()
+            store.results = ImageResults(scene) { rev, id, gen, event, settle ->
+                delivered.add("$rev/$id/$gen/$event")
+                pending.addLast(settle)
+            }
+            fun show(vararg nodes: Pair<Int, String>, generation: Int = 1) {
+                scene.revision++
+                scene.nodes.clear()
+                scene.imageNodesByUrl.clear()
+                for ((id, url) in nodes) {
+                    scene.nodes[id] = SceneNode(id).also {
+                        it.kind = KIND_IMAGE
+                        it.generation = generation
+                        it.imageUrl = url
+                        it.width = 32f
+                        it.height = 32f
+                    }
+                    scene.imageNodesByUrl.getOrPut(url) { linkedSetOf() }.add(id)
+                }
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            }
+            fun drain() {
+                check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result" }
+                store.drainReadyUrls(ArrayList())
+            }
+            fun expect(expected: String, retry: Boolean = false) {
+                check(delivered.single() == expected) { "expected $expected, got $delivered" }
+                delivered.clear()
+                pending.removeFirst()(retry)
+            }
+
+            val missing = 1 to "assets/missing.png"
+            val broken = 1 to "assets/broken.png"
+            val good = 1 to "assets/good.png"
+            show(missing)
+            drain()
+            expect("1/1/1/$IMAGE_ERROR")
+            show(missing)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty())
+            show(broken)
+            drain()
+            expect("3/1/1/$IMAGE_ERROR")
+            show(good)
+            drain()
+            expect("4/1/1/$IMAGE_LOAD")
+            show(1 to "https://example.invalid/offline.png")
+            drain()
+            expect("5/1/1/$IMAGE_ERROR")
+
+            // Cached outcomes for the same node are queued before the next frame.
+            show(missing)
+            show(good)
+            drain()
+            expect("7/1/1/$IMAGE_LOAD")
+            show(missing)
+            show()
+            drain()
+            check(delivered.isEmpty())
+            show(broken)
+            show(broken, generation = 2)
+            drain()
+            expect("11/1/2/$IMAGE_ERROR")
+
+            // The first handler can retire the second target before the owner settles.
+            show(missing, 2 to missing.second)
+            drain()
+            show(missing, 2 to good.second)
+            expect("12/1/1/$IMAGE_ERROR")
+            drain()
+            expect("13/2/1/$IMAGE_LOAD", retry = true)
+            expect("13/2/1/$IMAGE_LOAD")
+
+            // The second node keeps the shared HTTP flight alive after the first changes source.
+            val remote = "https://example.invalid/shared.png"
+            show(1 to remote, 2 to remote)
+            val reply = checkNotNull(replies.poll(5, TimeUnit.SECONDS))
+            show(good, 2 to remote)
+            reply(HttpReply(404, emptyList(), null))
+            drain()
+            expect("15/1/1/$IMAGE_LOAD")
+            expect("15/2/1/$IMAGE_ERROR")
+
+            show(1 to "symbol:unavailable")
+            drain()
+            expect("16/1/1/$IMAGE_ERROR")
+            show(1 to "exact-vec:0,0,24,24,1:M0,0;L1,1;Z;")
+            drain()
+            expect("17/1/1/$IMAGE_LOAD")
+            check(delivered.isEmpty() && pending.isEmpty())
+        } finally {
+            store.shutdown()
+            transport.shutdown()
+            root.deleteRecursively()
+        }
+    }
+}

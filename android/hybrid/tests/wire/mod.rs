@@ -53,6 +53,7 @@ pub struct Node {
     pub text: String,
     pub label: String,
     pub test_id: String,
+    pub image_url: String,
     pub placeholder: String,
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
@@ -239,7 +240,7 @@ impl Mirror {
             if mask & MASK_META_STR != 0 {
                 node.label = r.string();
                 node.test_id = r.string();
-                let _image = r.string();
+                node.image_url = r.string();
                 node.placeholder = r.string();
                 let has_hints = r.u8();
                 node.field_hints = match has_hints {

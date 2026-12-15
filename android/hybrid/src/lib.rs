@@ -701,6 +701,20 @@ impl Session {
             let Some(kind) = exact_scene::NativeEvent::of(wire_kind) else {
                 return false;
             };
+            // A source can change in place without renewing the node generation.
+            // Other captured inputs may legitimately refer to an older revision.
+            #[cfg(exact_canvas_images)]
+            if matches!(
+                kind,
+                exact_scene::NativeEvent::ImageError | exact_scene::NativeEvent::Load
+            ) && (revision != self.snapshot.header.revision || self.has_pending_revision())
+                && self
+                    .snapshot
+                    .item(node)
+                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32)
+            {
+                return false;
+            }
             let ev = Event::Native {
                 target,
                 kind,
