@@ -624,7 +624,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             stepPosted = true
             posted = ++stepsPosted
         }
-        handler.post(step)
+        postInput(step)
         return posted
     }
 
@@ -640,7 +640,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             stepPosted = true
             posted = ++stepsPosted
         }
-        handler.post(step)
+        postInput(step)
         return posted
     }
 
@@ -649,12 +649,12 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * so the reader knows where each is before it decides anything. */
     fun under(x: Float, y: Float, tool: Int, done: (IntArray, Long) -> Unit) {
         // With the publication last made before the answer was read, whose later claim records outrank it
-        handler.post { val u = Native.under(x, y, tool); val at = timerReports.publication; produce(); postMain { done(u, at) } }
+        postInput { val u = Native.under(x, y, tool); val at = timerReports.publication; produce(); postMain { done(u, at) } }
     }
 
     /** [Native.snapsAround], on the exact thread; [done] on the main thread with the answer. */
     fun snapsAround(id: Int, vertical: Boolean, release: Float, projected: Float, done: (IntArray) -> Unit) {
-        handler.post { val w = Native.snapsAround(id, vertical, release, projected); postMain { done(w) } }
+        postInput { val w = Native.snapsAround(id, vertical, release, projected); postMain { done(w) } }
     }
 
     private val step = Runnable {
@@ -778,7 +778,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a
      * replacement the finger held applies in the frame this then produces. */
-    fun touching(on: Boolean, tool: Int) { endMoves(); handler.post { if (Native.touching(on, tool)) produce() } }
+    fun touching(on: Boolean, tool: Int) { endMoves(); postInput { if (Native.touching(on, tool)) produce() } }
 
     /** A mouse's or a pen's hover ([Native.hover]) on the exact thread, in order with the touch's events and other
      * input and waiting for nothing. It joins the hovers still queued ([hovered]), so a thread behind the display takes
@@ -801,7 +801,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             check(to.size <= HOVERS) { "${to.size} hovers queued" }
             if (open != null) return
         }
-        handler.post {
+        postInput {
             val run = synchronized(lock) { if (hovered === queued) hovered = null; queued.toList() }
             check(run.isNotEmpty()) { "a queued hover with none" }
             for (h in run) when (h.kind) {
@@ -838,7 +838,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // ingest ~1.1 ms after the answer was ready (every tap; an answer ready at 4.6 ms was drawn from 7.2 ms).
         val main = android.os.Process.myPid()
         val stays = pinned && waitPin && try { Native.colocate(main) } catch (e: UnsatisfiedLinkError) { false }
-        return try { tryOwner(waitMs) { if (pinned) Native.fastCores(); f(); produce(); true } } finally {
+        return try { tryOwner(waitMs, input = true) { if (pinned) Native.fastCores(); f(); produce(); true } } finally {
             if (stays) try { Native.fastThread(main, isHeld && mainFast) } catch (e: UnsatisfiedLinkError) {}
         }
     }
@@ -858,6 +858,13 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     fun call(f: () -> Unit) {
         handler.post { f(); produce() }
     }
+
+    /** Input for this thread, ahead of what else is queued and of a turn's frame ([OwnerInputs]). */
+    private val inputs = OwnerInputs(handler)
+    private fun postInput(r: Runnable) = inputs.post(r)
+
+    /** [call] for input ([inputs]): what the reader tells exact2 of a drag. */
+    fun callInput(f: () -> Unit) = postInput { f(); produce() }
 
     private val replies = OwnerReplies(::call, OwnerReplies::deliver)
 
@@ -888,7 +895,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         return tryOwner(ms) { Native.storeDrain(((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0).toInt()) }
     }
 
-    private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, work) }
+    private fun tryOwner(waitMs: Long, input: Boolean = false, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, input, work) }
         catch (_: java.util.concurrent.TimeoutException) { false } catch (_: IllegalStateException) { false }
 
     /** Run [f] on the exact thread and wait for it (Back, a surface's window): rare, and the answer is needed now. */
@@ -897,13 +904,13 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         return waitForOwner(null) { f().also { if (publish) produce(); checkKeyboardWaiters() } }
     }
 
-    private fun <T> waitForOwner(waitMs: Long?, work: () -> T): T {
+    private fun <T> waitForOwner(waitMs: Long?, input: Boolean = false, work: () -> T): T {
         check(!ended && thread.isAlive) { "exact owner thread has exited" }
         if (Looper.myLooper() == main.looper) Exact.backHandoff?.let { return it.awaitOwner(handler, waitMs, waiters, work) }
         val task = FutureTask(work)
         waiters.add(task)
         try {
-            check(!ended && handler.post(task)) { "exact owner thread rejected synchronous task" }
+            check(!ended && if (input) { postInput(task); true } else handler.post(task)) { "exact owner thread rejected synchronous task" }
             return if (waitMs == null) task.get() else task.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.CancellationException) {
             throw IllegalStateException("exact owner thread exited before running task", e)
@@ -927,7 +934,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (!running) { schedule(); return }
         drainWindow()
         var picture = 0L
-        val fresh = traceSection("exact native frame") {
+        // Input's frame, while a turn is asked for (something animates), is that turn's: painted here it was a whole
+        // page each time, each step of a touch waiting one out. What else input changed is published now.
+        val fresh = if (inputs.running && !vsync && turnPosted) null else traceSection("exact native frame") {
             val started = System.nanoTime()
             val frame = Native.frame(vsync)
             if (frame != null) picture = Native.presentToken()
@@ -1001,6 +1010,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** A turn at vsync [t]: the frame's [deadline] and its vsyncs' [period] where Choreographer gives them ([Turns]),
      * else 0. Told to exact2 with when it ran and the publication it made, if any, whose ingest finishes its work. */
     private fun turned(t: Long, deadline: Long, period: Long, arrival: Long) {
+        // Input that came before this vsync's turn is taken before its frame ([inputs]).
+        inputs.run()
         // The display's frame: the shortest gap between consecutive vsyncs seen.
         if (vsync > 0 && t - vsync > 2_000_000) frameNanos = minOf(frameNanos, t - vsync)
         vsync = t

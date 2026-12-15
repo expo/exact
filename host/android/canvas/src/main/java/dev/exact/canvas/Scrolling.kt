@@ -1393,7 +1393,7 @@ internal class Scrolling(private val view: ExactView) {
     private fun tell(f: () -> Unit) {
         if (!view.started) return
         val o = view.owner
-        if (o != null) { o.call(f); return }
+        if (o != null) { o.callInput(f); return }
         f()
         view.pump()
     }
