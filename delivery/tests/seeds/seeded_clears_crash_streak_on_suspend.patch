@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -345,9 +345,10 @@
+@@ -422,9 +422,10 @@
      }
 
      pub fn mark_backgrounded(&mut self, id: BootId) -> Result<()> {
