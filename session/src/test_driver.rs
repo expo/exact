@@ -339,10 +339,16 @@ fn run_lines(
             Step::ExpectDisabled {
                 target, disabled, ..
             } => {
-                let Answer::Disabled(actual) = call(client, Op::Disabled(target.clone()))? else {
+                let question = Question::Disabled {
+                    test_id: target.clone(),
+                };
+                let Answer::Answered(Answered::Disabled(actual)) =
+                    call(client, Op::Sync(question))?
+                else {
                     return Err(format!("could not read the disabled state of {target:?}"));
                 };
-                if actual? != *disabled {
+                let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
+                if actual != *disabled {
                     let expected = if *disabled { "disabled" } else { "enabled" };
                     assertions.push(format!("expected {expected} {target:?}"));
                 }

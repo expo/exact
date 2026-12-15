@@ -1,31 +1,18 @@
 use super::*;
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
-    fn test_node(&mut self, target: &str) -> Result<u32, String> {
-        let found = self.engine.sync(Question::Find {
-            test_id: target.into(),
-        });
-        self.absorb(None);
-        match found {
-            Ok(Answered::Node(Some(node))) => Ok(node),
-            Ok(Answered::Node(None)) => Err(format!("no node has test ID {target:?}")),
-            _ => Err(format!("could not resolve test ID {target:?}")),
-        }
-    }
-
-    pub(super) fn disabled(&mut self, target: &str) -> Result<bool, String> {
-        let node = self.test_node(target)?;
-        self.engine
-            .resolved()?
-            .and_then(|scene| scene.items.into_iter().find(|item| item.node.node == node))
-            .map(|item| item.node.flags & exact_scene::flag::DISABLED != 0)
-            .ok_or_else(|| format!("{target:?} is missing from the scene"))
-    }
-
     pub(super) fn layout(&mut self, measures: &[(String, String)]) -> Result<Vec<f64>, String> {
         let mut nodes = Vec::with_capacity(measures.len());
         for (target, _) in measures {
-            nodes.push(self.test_node(target)?);
+            let found = self.engine.sync(Question::Find {
+                test_id: target.clone(),
+            });
+            self.absorb(None);
+            match found {
+                Ok(Answered::Node(Some(node))) => nodes.push(node),
+                Ok(Answered::Node(None)) => return Err(format!("no node has test ID {target:?}")),
+                _ => return Err(format!("could not resolve test ID {target:?}")),
+            }
         }
         let tables = self
             .engine

@@ -324,6 +324,9 @@ pub enum Question {
     },
     /// The session's committed wake result (LLP 1172.008.001 D1).
     Wakelock,
+    Disabled {
+        test_id: String,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answered {
@@ -331,6 +334,7 @@ pub enum Answered {
     Texts(Vec<String>),
     Site(Site),
     Wakelock(Wakelock),
+    Disabled(Option<bool>),
 }
 /// Whether a session wants the display kept awake: true while at least one element
 /// displayed on a visible route says `wakelock="screen"` (LLP 1172.008.001 D2).

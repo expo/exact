@@ -63,7 +63,6 @@ pub enum Op {
     /// Only available in an authored test session.
     TestValue(String),
     Screen,
-    Disabled(String),
     /// Read the requested test IDs and dimensions from one settled hostless scene.
     Layout(Vec<(String, String)>),
     Show(Option<String>),
@@ -243,7 +242,6 @@ pub enum Answer {
     State(Result<Vec<String>, String>),
     TestValue(Result<TestValue, String>),
     Screen(Result<Vec<String>, String>),
-    Disabled(Result<bool, String>),
     Layout(Result<Vec<f64>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),

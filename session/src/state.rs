@@ -480,7 +480,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }))
             }
             Op::Screen => Answer::Screen(self.engine.screen()),
-            Op::Disabled(target) => Answer::Disabled(self.disabled(&target)),
             Op::Layout(measures) => Answer::Layout(self.layout(&measures)),
             Op::Show(target) => return Ok(Answer::Shown(self.show(target))),
             Op::Post(event) => Answer::Verdict(self.engine.post(event)),
