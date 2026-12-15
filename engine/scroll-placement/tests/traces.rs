@@ -964,6 +964,35 @@ fn one_physical_pixel_on_a_2x_display_restores_the_pin() {
     two_x(Mutant::None).unwrap();
 }
 
+/// An empty chat that follows its end has no range to report. Its first page
+/// still opens at the measured end.
+#[test]
+fn an_empty_following_list_is_pinned_at_its_first_fill() {
+    let mut trace = Trace::new(policy(Start::Start, true), Mutant::None);
+    assert!(trace.edit(0, 0., true, 0.).is_none());
+    assert!(
+        trace.core.pinned(),
+        "an empty following list was not at its end"
+    );
+    let row = trace.edit(30, 1200., true, 0.);
+    assert!(
+        matches!(
+            row,
+            Some(Request {
+                payload: Payload::End,
+                ..
+            })
+        ),
+        "the first fill published {row:?}"
+    );
+    assert_eq!(trace.frame().unwrap(), 1);
+    trace.at_end().unwrap();
+    let mut ordinary = Trace::new(policy(Start::Start, false), Mutant::None);
+    assert!(ordinary.edit(0, 0., true, 0.).is_none());
+    assert!(ordinary.edit(30, 1200., true, 0.).is_none());
+    assert!(!ordinary.core.pinned());
+}
+
 #[test]
 fn first_fill_opens_at_the_measured_end() {
     first_fill(Mutant::None).unwrap();

@@ -103,7 +103,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 extent: index.scroll_extent() + index.leading(),
                 viewport: height,
                 insets: [index.leading(), index.trailing()],
-                end_measured: list.port.is_some() && end_measured(&index, height),
+                // An empty list is measured before any report sizes its port.
+                end_measured: list.len() == 0
+                    || (list.port.is_some() && end_measured(&index, height)),
             }
         };
         let displacement = core::mem::take(&mut list.displacement);

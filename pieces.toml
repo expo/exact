@@ -3850,3 +3850,6 @@ check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
 ceiling = 329
+grow = [
+  [4, "Pin an empty list that follows its end and place its first page there (LLP 1172.002.001 D1)."],
+]

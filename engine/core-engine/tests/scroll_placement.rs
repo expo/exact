@@ -465,3 +465,27 @@ fn an_unechoed_answer_moves_the_readers_baseline() {
         "a finger held at the end did not follow at rest"
     );
 }
+
+/// An empty chat that follows its end reports no position. Its first page that
+/// overflows the port still opens at the end.
+#[test]
+fn an_empty_following_list_opens_its_first_overflow_at_the_end() {
+    let mut lab = Lab::boot_with("scrollFollowEnd=true", 0, Some(0.));
+    lab.press("add");
+    let row = lab.row().expect("the first page publishes the end");
+    assert_eq!(row.kind, 0);
+    lab.answer(row, 0., 0.);
+    for _ in 0..5 {
+        lab.press("add");
+    }
+    let row = lab.row().expect("the first overflow publishes the end");
+    assert_eq!(row.kind, 0);
+    lab.answer(row, 0., 40.);
+    assert_eq!(lab.row(), None);
+    // A list that does not follow keeps its first page where it opened.
+    let mut ordinary = Lab::boot_with("", 0, Some(0.));
+    for _ in 0..6 {
+        ordinary.press("add");
+    }
+    assert_eq!(ordinary.row(), None);
+}

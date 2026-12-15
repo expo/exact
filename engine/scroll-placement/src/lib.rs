@@ -257,12 +257,18 @@ impl Planner {
         if !self.opened {
             let end = self.policy.start == Start::End;
             if geometry.count == 0 || (end && !geometry.end_measured) {
+                // An empty list fits, so its reader is at the end without a report.
+                self.pinned |= self.policy.follow_end && geometry.count == 0 && fits;
                 return None;
             }
             self.opened = true;
             // A reader who already reported the end keeps the pin it took.
             self.pinned = self.policy.follow_end && (end || fits || self.pinned);
-            return if end { self.want_end() } else { None };
+            return if end || self.pinned {
+                self.want_end()
+            } else {
+                None
+            };
         }
         if self.policy.follow_end && fits {
             self.pinned = true;
