@@ -702,12 +702,32 @@ values. When both match, follow the keyed edit even if the toolbar
 moved temporarily. Otherwise keep the end pinned unless the reader
 moved away.
 
-An increase in the clip’s top inset can extend the scroll range without
-changing the document height. Check the end before applying the inset.
-For the same list and row count, settle at the new end on release. A
-move away or a replacement cancels this adjustment. An append cancels it
-on an ordinary list. Exercise each case at fixed height in the navigation
-inset test.
+Either vertical clip inset can change the scroll range at fixed
+document height. Sample the old end before applying either change
+or returning control to AppKit, even when one edge offsets the other.
+For the same list and row count, settle at the new end on release.
+Keep the original range, bottom inset and offset with the pending end.
+If clearance returns to its initial value, apply a keyed edit from
+that offset even if AppKit temporarily clamped it.
+Only leading clearance determines whether the reader is in the gap.
+Moving away, replacing the list or appending to an ordinary list
+cancels the pending adjustment. In the navigation inset test, grow
+the bottom inset by 36 points. A live offset of 880 must stay at 880
+until release and then reach 916. In the reverse case, shrink and
+restore the inset during the gesture. An edit moving the row up 20
+points must finish at 896 even if the clip temporarily stopped at 880.
+A temporary clamp alone does not make a reader follow the end.
+A reader at 900 out of 916 returns to 900, or to 880 with the same
+edit, unless they scroll away.
+Use the old legal range to exclude elastic travel from that offset.
+Apply the displayed list’s end tolerance to both inset changes and
+document growth. Preserve the actual offset within that tolerance.
+With four points of tolerance, a reader at 914 of 916 returns to 914
+after the same temporary clamp if no row changed.
+On scrollbar release, resolve a pending end once, without first
+restoring the thumb.
+A bounds jump during mouse-up is part of the release. Dragging away
+before mouse-up cancels the pending end.
 
 For a list with `scrollFollowEnd=true`, carry the index’s end tolerance
 with the count and keyed displacement in the displayed frame. Zero
