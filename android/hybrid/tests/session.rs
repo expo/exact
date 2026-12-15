@@ -460,6 +460,72 @@ fn apk_contract_build_selects_android_package_admission() {
 }
 
 #[test]
+fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
+    let script = include_str!("../build.sh");
+    let start = script.find("run_locked_cdylib_build() {").unwrap();
+    let end = script[start..].find("\n}").unwrap();
+    let helper = &script[start..start + end + 2];
+    let commands = script
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("run_locked_cdylib_build "))
+        .map(|l| l.strip_suffix('\\').unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(commands.len(), 3);
+    let probe = format!(
+        r#"set -eu
+{helper}
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cd -P "$stage"
+stage=$PWD
+mkdir unstripped
+android_lock="$stage/android.lock"
+world_lock="$stage/world.lock"
+links=""
+jni_map_file="$stage/Project SDK/jni.map"
+cat >probe.py <<'PY'
+import json, os, sys
+from pathlib import Path
+encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
+plain = os.environ.get("RUSTFLAGS")
+if sys.argv[1] == "surface":
+    if encoded is not None or plain != "--cfg exact_baked_shaders":
+        sys.exit(f"surface flags changed: {{encoded!r}} {{plain!r}}")
+else:
+    flags = encoded.split("\x1f") if encoded else (plain or "").split()
+    expected = ["--cfg", "exact_native"]
+    if sys.argv[1] == "web":
+        expected.extend(["-Zunstable-options", "-C", "panic=immediate-abort"])
+    expected.extend(["-C", f"link-arg=-Wl,--version-script={{Path.cwd()}}/Project SDK/jni.map"])
+    if flags != expected:
+        sys.exit(f"incorrect linker arguments: {{flags!r}}")
+path = Path("library.so")
+path.touch()
+print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=[str(path)])))
+PY
+export RUSTFLAGS="--cfg exact_native -Zunstable-options -C panic=immediate-abort"
+{}python3 probe.py web
+export RUSTFLAGS="--cfg exact_native"
+{}python3 probe.py release
+export RUSTFLAGS="--cfg exact_baked_shaders"
+{}python3 probe.py surface
+"#,
+        commands[0], commands[1], commands[2]
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .args(["-c", &probe])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
