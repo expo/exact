@@ -252,9 +252,9 @@ impl NativeTables {
     }
 
     #[cfg(exact_native)]
-    pub(crate) fn admit(self, plan: &Plan, uikit: bool, admission: &mut crate::Admission) {
+    pub(crate) fn admit(self, plan: &Plan, apple: bool, admission: &mut crate::Admission) {
         if let Some(check) = self.check {
-            check(plan, uikit, admission);
+            check(plan, apple, admission);
         }
     }
 }
@@ -269,13 +269,13 @@ fn grabber(value: &str) -> Option<u32> {
     }
 }
 
-/// The build tool checks the same closed choices as the mounted UIKit reader.
+/// The build tool checks the same closed choices as the mounted Apple readers.
 #[cfg(not(exact_core_no_std))]
 pub(crate) fn check_sheet(
     plan: &Plan,
     node: &exact_plan::NodesRow,
     binding: &exact_plan::BindingsRow,
-    uikit: bool,
+    apple: bool,
     admission: &mut crate::Admission,
 ) {
     use exact_schema::PropId;
@@ -284,7 +284,7 @@ pub(crate) fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
-    if !uikit
+    if !apple
         || !crate::sites::dialog_block(plan, node)
         || node.bindings.iter().any(|id| {
             let b = plan.binding(id);
@@ -349,7 +349,7 @@ mod rows {
 
     pub(super) fn check<const MASK: u8>(
         plan: &super::Plan,
-        uikit: bool,
+        apple: bool,
         admission: &mut crate::Admission,
     ) {
         let mut targets = None;
@@ -399,7 +399,7 @@ mod rows {
                     Some(PropId::NavigationDetent | PropId::NavigationGrabber)
                         if MASK & super::DIALOG != 0 =>
                     {
-                        super::check_sheet(plan, &node, &binding, uikit, admission);
+                        super::check_sheet(plan, &node, &binding, apple, admission);
                         continue;
                     }
                     Some(PropId::Closedby) if MASK & super::DIALOG != 0 => {

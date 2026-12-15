@@ -156,7 +156,7 @@ extension SessionView {
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)
     if macosHasDialogs {
-      syncAppDialogs(self, snapshot)
+      syncAppDialogs(self, snapshot, revision)
     }
 
     if let session, macosHasTestIdentifiers {

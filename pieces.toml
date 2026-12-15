@@ -3740,6 +3740,7 @@ grow = [
   [2, "Keep the standalone iOS wall clock out of both AppKit archive recipes."],
   [-97, "Use the shared document catalogue in the macOS host (LLP 1231.000)."],
   [112, "Draw the visible separators in one card shape and omit the presenter when unused (LLP 1263.004 D4)."],
+  [34, "Size AppKit dialog sheets within the presenting window, update their height in place and serialize nested presentations per window (LLP 1252 D3)."],
 ]
 
 [[piece]]

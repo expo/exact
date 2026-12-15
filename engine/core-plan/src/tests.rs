@@ -1052,7 +1052,7 @@ fn spellcheck_selects_the_native_field_reader() {
 }
 
 #[test]
-fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
+fn apple_dialog_sheets_admit_closed_heights_and_grabbers() {
     let compile = |node: &str, attrs: &str| {
         contract::compile(&format!(
             "component App\n  view\n    column\n      {node} {attrs}\n        text \"Contents\"\n"
@@ -1061,7 +1061,7 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     };
     let inspect = |plan: &Plan, host| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
     let dialog = r#"dialog id="sheet""#;
-    let uikit = AdmissionHost::UIKit;
+    let apple = [AdmissionHost::UIKit, AdmissionHost::AppKit];
     let mask = |attrs| native_tables::selection_for_native(&compile(dialog, attrs), false);
     let reader = mask(r#"closedby="none""#);
     assert_ne!(mask(""), reader);
@@ -1080,20 +1080,38 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
             dialog,
             &format!(r#"navigationDetent="{heights}" navigationGrabber="auto""#),
         );
-        let gaps = inspect(&plan, uikit);
-        assert!(gaps.is_empty(), "{heights}: {gaps:?}");
+        for host in apple {
+            let gaps = inspect(&plan, host);
+            assert!(gaps.is_empty(), "{heights}: {gaps:?}");
+        }
     }
     let attrs = r#"navigationDetent="medium large" navigationGrabber="hidden""#;
     for (node, host) in [
-        ("column", uikit),
-        (r#"column navigationKey="route""#, uikit),
-        (dialog, AdmissionHost::AppKit),
+        ("column", AdmissionHost::UIKit),
+        (r#"column navigationKey="route""#, AdmissionHost::UIKit),
+        ("column", AdmissionHost::AppKit),
+        (r#"column navigationKey="route""#, AdmissionHost::AppKit),
+        (r#"dialog id="menu" popover="auto""#, AdmissionHost::AppKit),
         (dialog, AdmissionHost::AndroidCanvas),
     ] {
         let gaps = inspect(&compile(node, attrs), host);
         for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
             assert_eq!(gaps.get(key), Some(&1), "{node}: {gaps:?}");
         }
+    }
+    let alert = contract::compile(&format!(
+        r#"component App
+  view
+    dialog id="alert" role="alertdialog" aria-label="Notice" {attrs}
+      text "Complete"
+      button commandfor="alert" command="close"
+        text "OK"
+"#
+    ))
+    .unwrap();
+    let gaps = inspect(&alert, AdmissionHost::AppKit);
+    for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
+        assert_eq!(gaps.get(key), Some(&1), "{gaps:?}");
     }
     let mut branch = contract::compile(
         r#"component App
@@ -1110,18 +1128,22 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     .unwrap();
     let index = branch.strings.iter().position(|s| s == "240").unwrap();
     branch.strings.set(index, "-1");
-    assert_eq!(
-        inspect(&branch, uikit).get("value.prop.navigationDetent"),
-        Some(&1)
-    );
+    for host in apple {
+        assert_eq!(
+            inspect(&branch, host).get("value.prop.navigationDetent"),
+            Some(&1)
+        );
+    }
     // Seed malformed plan literals after lowering, which also checks authored literals.
     let plan = compile(dialog, attrs);
     let reject = |word: &str, bad: &str, key: &str| {
         let mut seeded = plan.clone();
         let index = plan.strings.iter().position(|s| s == word).unwrap();
         seeded.strings.set(index, bad);
-        let gaps = inspect(&seeded, uikit);
-        assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
+        for host in apple {
+            let gaps = inspect(&seeded, host);
+            assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
+        }
     };
     for bad in [
         "medium, large",
