@@ -1275,3 +1275,17 @@ component Choice(id: string, choose: action):
         }
     }
 }
+
+#[test]
+fn focus_observers_receive_captured_input_without_keyboard_handlers() {
+    let config = MacosAppConfig::defaults_for("Form");
+    for listener in ["focusin", "focusout"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state log = \"\"\n  action visit(e: FocusEvent)\n    log = e.target\n  view\n    column {listener}=visit\n      input id=\"recipient\" aria-label=\"Recipient\"\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.field_keys && selected.captured.is_some_and(|c| c.shown));
+        assert!(!selected.editor_keys && !selected.key_capture);
+        exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
+    }
+}

@@ -461,16 +461,7 @@ where
                 let Some(id) = self.live_native_slot(*target, check) else {
                     return Verdict::Dropped;
                 };
-                let session = self.session.as_ref().expect("displayed document");
-                let kind = if *kind == exact_scene::NativeEvent::Focus {
-                    exact_plan::EventKind::Focus
-                } else {
-                    exact_plan::EventKind::Blur
-                };
-                if session.handler(id, kind).is_none() {
-                    return Verdict::Accepted;
-                }
-                self.deliver_action(id, kind, None, writes)
+                self.dispatch_focus(id, check, writes)
             }
             #[cfg(exact_native)]
             Event::Native {

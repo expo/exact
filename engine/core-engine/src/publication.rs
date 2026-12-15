@@ -48,6 +48,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
+    pub focus_bubbles: bool,
+    #[cfg(exact_native)]
     pub hover: bool,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub key_capture: bool,
@@ -130,6 +132,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             authored.push(Self::kind(plan, s, None, hidden_text).map_err(fault)?);
         }
         #[cfg(exact_native)]
+        let focus_bubbles = _uses.contains_key("handlers.event.focusin")
+            || _uses.contains_key("handlers.event.focusout");
+        #[cfg(exact_native)]
         let chrome = [
             "prop.navigationKey",
             "prop.navigationBar",
@@ -179,13 +184,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             native_views: _uses.contains_key("node.NativeView"),
             #[cfg(exact_native)]
-            field_policy: [
-                "handlers.event.submit",
-                "handlers.event.focus",
-                "handlers.event.blur",
-            ]
-            .iter()
-            .any(|key| _uses.contains_key(*key)),
+            focus_bubbles,
+            #[cfg(exact_native)]
+            field_policy: focus_bubbles
+                || [
+                    "handlers.event.submit",
+                    "handlers.event.focus",
+                    "handlers.event.blur",
+                ]
+                .iter()
+                .any(|key| _uses.contains_key(*key)),
             #[cfg(exact_native)]
             hover: false,
             #[cfg(all(exact_native, exact_host_appkit))]
@@ -1043,7 +1051,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 flags
             };
         #[cfg(exact_native)]
-        let (flags, preview) = crate::submit::native_flags(self, site, &row.properties, flags);
+        let (flags, preview) = crate::submit::native_flags(self, core, site, row, flags);
         #[cfg(exact_native)]
         crate::native::publish_drop(node, &row.properties, sides, preview);
         #[cfg(exact_native)]

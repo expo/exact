@@ -436,12 +436,8 @@ pub(crate) fn select_with_modules(
         .any(|h| h.event == exact_plan::EventKind::Keycapture);
     let field_keys = key_capture
         || plan.handlers.iter().any(|h| {
-            matches!(
-                h.event,
-                exact_plan::EventKind::Key
-                    | exact_plan::EventKind::Focus
-                    | exact_plan::EventKind::Blur
-            )
+            use exact_plan::EventKind::{Blur, Focus, Focusin, Focusout, Key};
+            matches!(h.event, Key | Focus | Blur | Focusin | Focusout)
         });
     let text_input_has = |prop| {
         plan.nodes.iter().any(|n| {
