@@ -52,6 +52,7 @@ class ZoomTouchTest {
         }
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits.add(waitMs); return false }
         @Implementation fun call(f: () -> Unit) = f()
+        @Implementation fun callInput(f: () -> Unit) = f()
         @Implementation fun input() {}
         @Implementation fun held(on: Boolean) {}
         @Implementation fun running(on: Boolean) {}

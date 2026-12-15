@@ -306,7 +306,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             !e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) || !started) return super.onGenericMotionEvent(e)
         val notch = android.view.ViewConfiguration.get(context).scaledVerticalScrollFactor / Device.scale(context)
         val (x, y, dy) = Triple(e.x, e.y, -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * notch)
-        owner?.call { Native.zoomWheel(x, y, dy) } ?: run { Native.zoomWheel(x, y, dy); pump() }
+        owner?.callInput { Native.zoomWheel(x, y, dy) } ?: run { Native.zoomWheel(x, y, dy); pump() }
         return true
     }
 

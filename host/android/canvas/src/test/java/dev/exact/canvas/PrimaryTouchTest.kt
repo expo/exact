@@ -49,6 +49,7 @@ class PrimaryTouchTest {
         @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int = seq
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean = false
         @Implementation fun call(f: () -> Unit) = f()
+        @Implementation fun callInput(f: () -> Unit) = f()
         @Implementation fun input() {}
         @Implementation fun held(on: Boolean) {}
         @Implementation fun running(on: Boolean) {}

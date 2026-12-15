@@ -41,6 +41,7 @@ class ScrollBoundLayersTest {
         }
         @Implementation fun scroll(dy: Float, seq: Int): Int = step
         @Implementation fun call(f: () -> Unit) = f()
+        @Implementation fun callInput(f: () -> Unit) = f()
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean = false
         @Implementation fun timerReader(view: Any) {}
         @Implementation fun timerReport(view: Any, scrolling: Boolean, sampling: Boolean, applied: Long, began: Long, ended: Long) {}

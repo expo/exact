@@ -83,6 +83,7 @@ class ScrollTouchTest {
         }
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits++; return false }
         @Implementation fun call(f: () -> Unit) = f()
+        @Implementation fun callInput(f: () -> Unit) = f()
         val heldStates = ArrayList<Boolean>()
         @Implementation fun input() {}
         @Implementation fun held(on: Boolean) { heldStates.add(on) }

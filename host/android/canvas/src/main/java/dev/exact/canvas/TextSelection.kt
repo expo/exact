@@ -66,7 +66,7 @@ internal class TextSelection(private val view: ExactView) : ActionMode.Callback2
             val result = Native.readerSelection(action, x, y)
             view.post { answer(result) }; Unit
         }
-        if (read) owner.tell(run) else owner.call(run)
+        if (read) owner.tell(run) else owner.callInput(run)
     }
 
     fun begin(x: Float, y: Float, done: (Boolean) -> Unit) {

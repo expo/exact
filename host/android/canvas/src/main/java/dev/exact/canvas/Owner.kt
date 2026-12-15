@@ -356,7 +356,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // Only a cold foreground launch saves a frame by passing a traversal barrier. On adoption, chrome,
         // paint notifications and platform requests must stay in queue order with completion.
         coldChrome = if (cold) chrome else null
-        handler.post {
+        inputs.postOrdered {
             val ok = traceSection("exact boot") {
                 try { Native.hardwarePictures(hwbuf) } catch (e: UnsatisfiedLinkError) { }
                 Native.start(width, height, scale, dir, store, live)
@@ -569,7 +569,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 owedDy = 0f; owedDriven = false; owedMoves = ArrayList(); stepPosted = false
             }
         }
-        handler.post {
+        inputs.postOrdered {
             Native.window(width, height, scale, insets)
             windowRead = number
             if (watching) produce()
@@ -624,7 +624,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             stepPosted = true
             posted = ++stepsPosted
         }
-        postInput(step)
+        inputs.postStep(step)
         return posted
     }
 
@@ -640,7 +640,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             stepPosted = true
             posted = ++stepsPosted
         }
-        postInput(step)
+        inputs.postStep(step)
         return posted
     }
 
@@ -861,10 +861,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** Input for this thread, ahead of what else is queued and of a turn's frame ([OwnerInputs]). */
     private val inputs = OwnerInputs(handler)
-    private fun postInput(r: Runnable) = inputs.post(r)
+    private fun postInput(r: Runnable): Boolean = inputs.post(r)
 
-    /** [call] for input ([inputs]): what the reader tells exact2 of a drag. */
-    fun callInput(f: () -> Unit) = postInput { f(); produce() }
+    /** [call] for input ([inputs]): a drag, a field's edit, a press in a bar or a surface, a drop, a wheel. */
+    fun callInput(f: () -> Unit) { postInput { f(); produce() } }
 
     private val replies = OwnerReplies(::call, OwnerReplies::deliver)
 
@@ -910,7 +910,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         val task = FutureTask(work)
         waiters.add(task)
         try {
-            check(!ended && if (input) { postInput(task); true } else handler.post(task)) { "exact owner thread rejected synchronous task" }
+            check(!ended && if (input) postInput(task) else handler.post(task)) { "exact owner thread rejected synchronous task" }
             return if (waitMs == null) task.get() else task.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.CancellationException) {
             throw IllegalStateException("exact owner thread exited before running task", e)
@@ -1157,8 +1157,8 @@ internal object Exact {
         else Native.backProgress(kind, id, phase, progress, edge)
     }
     /** A URL given to the running app ([Native.open], LLP 1133.023 D15 item 3): on exact2's thread, in order. */
-    fun open(href: String) { val o = owner; if (o != null) { o.input(); o.call { Native.open(href) } } else Native.open(href) }
-    fun share(request: String) { val o = owner; if (o != null) { o.input(); o.call { Native.share(request) } } else Native.share(request) }
+    fun open(href: String) { val o = owner; if (o != null) { o.input(); o.callInput { Native.open(href) } } else Native.open(href) }
+    fun share(request: String) { val o = owner; if (o != null) { o.input(); o.callInput { Native.share(request) } } else Native.share(request) }
     /** The launch location of the first activity over a host [Headless] booted ([Native.launch], [Native.launchShare]):
      * on exact2's thread, behind that boot and ahead of the first frame the activity's reader takes. */
     fun launch(href: String) { owner?.call { Native.launch(href) } }
@@ -1214,7 +1214,7 @@ internal object Exact {
     /** What a hosted text field tells exact2 ([Fields], LLP 1115.001 D8), on exact2's thread and in order. */
     private fun field(f: () -> Unit) {
         val o = owner
-        if (o != null) { o.input(); o.call(f) } else { f(); mainThreadTurned() }
+        if (o != null) { o.input(); o.callInput(f) } else { f(); mainThreadTurned() }
     }
 
     fun moduleEvent(id: Int, slot: Int, generation: Int, session: Long, kind: String, payload: String) =
@@ -1262,7 +1262,7 @@ internal object Exact {
             o.endMoves()
             if (what != 2) o.input()
             val deliver = { Native.surface(serial, what, x, y, tool) }
-            if (what == Surfaces.DISMISSED && backHandoff != null) o.sync(f = deliver) else o.call(deliver)
+            if (what == Surfaces.DISMISSED && backHandoff != null) o.sync(f = deliver) else o.callInput(deliver)
         }
         else { Native.surface(serial, what, x, y, tool); mainThreadTurned() }
     }
@@ -1276,7 +1276,7 @@ internal object Exact {
         if (o != null) {
             o.endMoves()
             if (what != 2) o.input()
-            o.call { Native.bar(which, what, x, y, tool) }
+            o.callInput { Native.bar(which, what, x, y, tool) }
         }
         else { Native.bar(which, what, x, y, tool); mainThreadTurned() }
     }
@@ -1323,7 +1323,7 @@ internal object Exact {
     fun liftBegan(lift: Int) = dragged { Native.liftBegan(lift) }
     fun liftEnded(lift: Int, taken: Boolean) = dragged { Native.liftEnded(lift, taken) }
 
-    private fun dragged(f: () -> Unit) { val o = owner; if (o != null) o.call(f) else { f(); mainThreadTurned() } }
+    private fun dragged(f: () -> Unit) { val o = owner; if (o != null) o.callInput(f) else { f(); mainThreadTurned() } }
 
     /** What a hatch's handle asks of node [node] ([ExactElement]): on exact2's thread, waited for, as an
      * accessibility service's act is; exact2 runs it between its turns and publishes what it changed. */
@@ -1391,7 +1391,7 @@ internal object Exact {
      * input, on exact2's thread; [action] is the declared action's record a notification's action carries. */
     fun activate(extension: String, event: String, args: String, action: String?) {
         val o = owner
-        if (o != null) { o.input(); o.call { Native.activate(extension, event, args, action) } } else Native.activate(extension, event, args, action)
+        if (o != null) { o.input(); o.callInput { Native.activate(extension, event, args, action) } } else Native.activate(extension, event, args, action)
     }
     /** A control's press ([Controls]), as an input, on exact2's thread: its call's id, or null for one refused
      * outright. */

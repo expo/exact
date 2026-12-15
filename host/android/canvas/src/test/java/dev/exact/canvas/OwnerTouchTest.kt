@@ -73,8 +73,11 @@ class OwnerTouchTest {
         Host.hearing = null
         Host.deciding = null
         owner = Owner(false, false, 0) { null }
-        // exact2's thread is busy until the test has sent what it queues.
-        owner.tell { check(busy.await(5, TimeUnit.SECONDS)) }
+        // exact2's thread is busy until the test has sent what it queues: already, since input goes ahead of what
+        // is queued and would run before work the thread had not begun.
+        val began = CountDownLatch(1)
+        owner.tell { began.countDown(); check(busy.await(5, TimeUnit.SECONDS)) }
+        check(began.await(5, TimeUnit.SECONDS))
     }
 
     @After fun tearDown() { busy.countDown(); Exact.owner = null }
@@ -137,6 +140,16 @@ class OwnerTouchTest {
         hover(1); Exact.key(66, false); hover(2)
         touch(2, 3); Exact.key(67, false); touch(2, 4)
         assertEquals(listOf("hover 1", "key 66", "hover 2", "touch 2 3", "key 67", "touch 2 4"), heard())
+    }
+
+    /** A press in a bar or a surface is input as a key is: the key after it does not reach exact2 before it, though
+     * the thread was busy and had other work queued when both came. */
+    @Test fun aKeyDoesNotOvertakeTheBarOrSurfacePressBeforeIt() {
+        Exact.owner = owner
+        owner.tell { Host.told.add("turn") }
+        Exact.bar(1, 0, 10f, 0f); Exact.key(66, false)
+        Exact.surface(1, 0, 30f, 0f); Exact.key(67, false)
+        assertEquals(listOf("bar 0 10", "key 66", "surface 0 30", "key 67", "turn"), heard())
     }
 
     /** However often the pointer comes and goes while exact2's thread is busy, the last four of its stays are heard. */
