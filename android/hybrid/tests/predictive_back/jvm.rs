@@ -403,7 +403,10 @@ for f in "$java_dir"/*.kt; do
 done
 full_sources+=(
     "$java_dir/clock/DeadlineWake.kt"
+    "$java_dir/video/VideoGeometry.kt"
     "$java_dir/video/ExactVideoHost.kt"
+    "$java_dir/video/VideoControlsOverlayMath.kt"
+    "$java_dir/video/ExactVideoControls.kt"
     "$java_dir/dialogs/ExactDialogHost.kt"
     "$java_dir/dialogs/SheetPredictiveBackState.kt"
     "$java_dir/fonts/ExactFontRegistry.kt"

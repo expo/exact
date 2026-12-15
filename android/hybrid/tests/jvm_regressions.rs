@@ -217,6 +217,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
     run_checked(
         Command::new(&kotlinc)
@@ -423,6 +424,8 @@ object PlainStubParityTest {
         .cloned()
         .collect();
     stub_video_kt
+        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
+    stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     stub_video_kt.sort();
@@ -479,5 +482,13 @@ object PlainStubParityTest {
     assert!(
         video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
         "unexpected VideoCanvasTest output: {video_stdout}"
+    );
+    let video_controls_stdout = run_checked(
+        Command::new("java").args(["-cp", &run_cp, "exact.android.VideoControlsTest"]),
+        "java VideoControlsTest",
+    );
+    assert!(
+        video_controls_stdout.contains("VideoControlsTest: all 13 suites passed"),
+        "unexpected VideoControlsTest output: {video_controls_stdout}"
     );
 }

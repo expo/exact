@@ -1917,6 +1917,7 @@ grow = [
   [9, "Answer a disabled-state query by test ID from the same flag that guards input (LLP 1172.005 E4)."],
   [11, "Keep relative labels and their refresh deadlines correct on scroll."],
   [51, "Resolve a unique visible control by accessible name when a test ID is absent."],
+  [11, "Admit Android video controls and query whether a plan requests playback controls (LLP 1042)."],
 ]
 
 [[piece]]

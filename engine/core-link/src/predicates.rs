@@ -547,22 +547,35 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
-/// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
-pub fn plan_uses_video(p: &Plan) -> bool {
+fn is_non_audio_video_node(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     let video_type = exact_kernel_style::generated::NodeType::Video as u8;
     let semantic_tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
-    p.nodes.iter().any(|n| {
-        if n.node_type != video_type {
-            return false;
-        }
-        let is_audio = n.bindings.iter().any(|id| {
+    n.node_type == video_type
+        && !n.bindings.iter().any(|id| {
             let b = p.binding(id);
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == semantic_tag
                 && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
                     .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
-        });
-        !is_audio
+        })
+}
+
+/// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
+pub fn plan_uses_video(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| is_non_audio_video_node(p, &n))
+}
+
+/// Whether `p` declares any non-audio `Video` node whose `controls` property can be true (`P9`).
+pub fn plan_uses_video_controls(p: &Plan) -> bool {
+    let controls_prop = exact_kernel_style::generated::PropId::Controls as u16;
+    p.nodes.iter().any(|n| {
+        is_non_audio_video_node(p, &n)
+            && n.bindings.iter().any(|id| {
+                let b = p.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == controls_prop
+                    && exact_core_plan::literal_value(p, &b) != Some(exact_plan::Value::Bool(false))
+            })
     })
 }
 

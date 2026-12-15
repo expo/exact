@@ -1,0 +1,1117 @@
+package exact.android
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Pure deterministic playback controls state machine shared between the Android view overlay
+ * and hostless JVM unit tests (`LLP 1042`, `P9`, `P12`).
+ */
+internal class VideoControlsController {
+    internal data class TransportSnapshot(
+        val playing: Boolean,
+        val muted: Boolean,
+        val completed: Boolean,
+        val positionMs: Int,
+        val durationMs: Int,
+    )
+
+    var barVisible: Boolean = true
+        private set
+    var scrubbing: Boolean = false
+        private set
+    var scrubPositionMs: Int = 0
+        private set
+    var playing: Boolean = false
+        private set
+    var muted: Boolean = false
+        private set
+    var completed: Boolean = false
+        private set
+    var positionMs: Int = 0
+        private set
+    var durationMs: Int = 0
+        private set
+    var autoHideArmed: Boolean = false
+        private set
+    var autoHideDeadlineMs: Long = 0L
+        private set
+    var detached: Boolean = false
+        private set
+    var interactive: Boolean = true
+        private set
+
+    fun displayPositionMs(): Int = if (scrubbing) scrubPositionMs else positionMs
+
+    fun displayProgress(): Int = positionToProgress(displayPositionMs(), durationMs, SCRUB_MAX)
+
+    fun displayReadout(): String = formatReadout(displayPositionMs(), durationMs)
+
+    fun shouldPoll(): Boolean = !detached && playing && barVisible && !scrubbing
+
+    fun shouldAutoHide(): Boolean = !detached && interactive && playing && barVisible && !scrubbing && !completed
+
+    fun setInteractive(enabled: Boolean, nowMs: Long) {
+        if (detached || interactive == enabled) return
+        interactive = enabled
+        if (!enabled) {
+            scrubbing = false
+            autoHideArmed = false
+            autoHideDeadlineMs = 0L
+        } else {
+            armOrDisarmAutoHide(nowMs)
+        }
+    }
+
+    private fun armOrDisarmAutoHide(nowMs: Long) {
+        if (shouldAutoHide()) {
+            autoHideArmed = true
+            autoHideDeadlineMs = nowMs + AUTO_HIDE_MS
+        } else {
+            autoHideArmed = false
+            autoHideDeadlineMs = 0L
+        }
+    }
+
+    private fun applySnapshot(snapshot: TransportSnapshot) {
+        playing = snapshot.playing
+        muted = snapshot.muted
+        completed = snapshot.completed
+        durationMs = snapshot.durationMs.coerceAtLeast(0)
+        if (durationMs <= 0) {
+            scrubbing = false
+        }
+        if (!scrubbing) {
+            positionMs = if (completed && durationMs > 0) {
+                durationMs
+            } else {
+                clampPosition(snapshot.positionMs, durationMs)
+            }
+        }
+    }
+
+    fun syncFromPlayer(snapshot: TransportSnapshot, nowMs: Long) {
+        if (detached) return
+        val wasPlaying = playing
+        applySnapshot(snapshot)
+        if (completed) {
+            barVisible = true
+            autoHideArmed = false
+            autoHideDeadlineMs = 0L
+        } else if (!playing) {
+            autoHideArmed = false
+            autoHideDeadlineMs = 0L
+        } else if (!wasPlaying && barVisible && !autoHideArmed) {
+            armOrDisarmAutoHide(nowMs)
+        }
+    }
+
+    fun onTapVideo(nowMs: Long) {
+        if (detached || !interactive) return
+        if (barVisible) {
+            if (!scrubbing) {
+                barVisible = false
+                autoHideArmed = false
+                autoHideDeadlineMs = 0L
+            }
+        } else {
+            barVisible = true
+            armOrDisarmAutoHide(nowMs)
+        }
+    }
+
+    fun onTapBar(nowMs: Long) {
+        if (detached || !interactive) return
+        barVisible = true
+        armOrDisarmAutoHide(nowMs)
+    }
+
+    fun onTogglePlayPause(
+        nowMs: Long,
+        toggleAction: () -> Unit,
+        readState: () -> TransportSnapshot,
+    ) {
+        if (detached || !interactive) return
+        toggleAction()
+        applySnapshot(readState())
+        barVisible = true
+        armOrDisarmAutoHide(nowMs)
+    }
+
+    fun onToggleMute(
+        nowMs: Long,
+        toggleAction: () -> Unit,
+        readState: () -> TransportSnapshot,
+    ) {
+        if (detached || !interactive) return
+        toggleAction()
+        applySnapshot(readState())
+        barVisible = true
+        armOrDisarmAutoHide(nowMs)
+    }
+
+    fun onScrubStart() {
+        if (detached || !interactive || durationMs <= 0) return
+        scrubbing = true
+        scrubPositionMs = positionMs
+        barVisible = true
+        autoHideArmed = false
+        autoHideDeadlineMs = 0L
+    }
+
+    fun onScrubProgress(progress: Int) {
+        if (detached || !scrubbing) return
+        scrubPositionMs = progressToPositionMs(progress, durationMs, SCRUB_MAX)
+    }
+
+    fun onScrubCancel(nowMs: Long) {
+        if (detached || !scrubbing) return
+        scrubbing = false
+        armOrDisarmAutoHide(nowMs)
+    }
+
+    fun onScrubEnd(
+        progress: Int,
+        nowMs: Long,
+        seekAction: (Int) -> Unit,
+        readState: () -> TransportSnapshot,
+    ) {
+        if (detached || !interactive || !scrubbing) {
+            scrubbing = false
+            return
+        }
+        val targetMs = if (durationMs > 0) progressToPositionMs(progress, durationMs, SCRUB_MAX) else 0
+        scrubbing = false
+        scrubPositionMs = targetMs
+        if (durationMs > 0) {
+            seekAction(targetMs)
+        }
+        val snap = readState()
+        applySnapshot(snap)
+        positionMs = if (durationMs > 0) clampPosition(targetMs, durationMs) else 0
+        barVisible = true
+        armOrDisarmAutoHide(nowMs)
+    }
+
+    fun onPlaybackCompleted() {
+        if (detached) return
+        playing = false
+        completed = true
+        if (durationMs > 0 && !scrubbing) {
+            positionMs = durationMs
+        }
+        barVisible = true
+        autoHideArmed = false
+        autoHideDeadlineMs = 0L
+    }
+
+    fun onTimerTick(nowMs: Long): Boolean {
+        if (detached || !autoHideArmed) return false
+        if (nowMs >= autoHideDeadlineMs && shouldAutoHide()) {
+            barVisible = false
+            autoHideArmed = false
+            autoHideDeadlineMs = 0L
+            return true
+        }
+        return false
+    }
+
+    fun onLifecyclePause() {
+        if (detached) return
+        scrubbing = false
+        autoHideArmed = false
+        autoHideDeadlineMs = 0L
+    }
+
+    fun onLifecycleResume(snapshot: TransportSnapshot, nowMs: Long) {
+        if (detached) return
+        syncFromPlayer(snapshot, nowMs)
+        if (barVisible && shouldAutoHide()) {
+            armOrDisarmAutoHide(nowMs)
+        }
+    }
+
+    fun detach() {
+        detached = true
+        scrubbing = false
+        autoHideArmed = false
+        autoHideDeadlineMs = 0L
+    }
+
+    internal companion object {
+        const val AUTO_HIDE_MS: Long = 3000L
+        const val POLL_INTERVAL_MS: Long = 250L
+        const val SCRUB_MAX: Int = 1000
+
+        fun clampPosition(positionMs: Int, durationMs: Int): Int {
+            val nonNeg = positionMs.coerceAtLeast(0)
+            return if (durationMs > 0) nonNeg.coerceAtMost(durationMs) else nonNeg
+        }
+
+        fun positionToProgress(positionMs: Int, durationMs: Int, max: Int = SCRUB_MAX): Int {
+            if (durationMs <= 0 || max <= 0) return 0
+            val clamped = positionMs.coerceIn(0, durationMs)
+            return ((clamped.toLong() * max.toLong() + durationMs / 2L) / durationMs.toLong())
+                .toInt()
+                .coerceIn(0, max)
+        }
+
+        fun progressToPositionMs(progress: Int, durationMs: Int, max: Int = SCRUB_MAX): Int {
+            if (durationMs <= 0 || max <= 0) return 0
+            val clamped = progress.coerceIn(0, max)
+            return ((clamped.toLong() * durationMs.toLong() + max / 2L) / max.toLong())
+                .toInt()
+                .coerceIn(0, durationMs)
+        }
+
+        fun formatTime(ms: Int): String {
+            val totalSeconds = (ms.coerceAtLeast(0) / 1000)
+            val hours = totalSeconds / 3600
+            val minutes = (totalSeconds % 3600) / 60
+            val seconds = totalSeconds % 60
+            return if (hours > 0) {
+                val mStr = if (minutes < 10) "0$minutes" else "$minutes"
+                val sStr = if (seconds < 10) "0$seconds" else "$seconds"
+                "$hours:$mStr:$sStr"
+            } else {
+                val sStr = if (seconds < 10) "0$seconds" else "$seconds"
+                "$minutes:$sStr"
+            }
+        }
+
+        fun formatReadout(positionMs: Int, durationMs: Int): String =
+            if (durationMs > 0) {
+                "${formatTime(positionMs)} / ${formatTime(durationMs)}"
+            } else {
+                formatTime(positionMs)
+            }
+    }
+}
+
+/**
+ * Opt-in native Android playback controls overlay for `<video controls=true>` (`LLP 1042`, `P9`, `P12`).
+ *
+ * Mounts a lightweight playback bar (play/pause, scrubber, time readout, mute, tap-to-toggle,
+ * and auto-hide) scoped strictly to the video's bounds and clip above `ExactCanvasView`, while
+ * forwarding non-tap drags on the video body back to `ExactCanvasView` so scroll containers stay
+ * responsive. Linked only into APKs whose plan can enable `controls` on `<video>`.
+ */
+internal class ExactVideoControls(
+    context: Context,
+    private val rootLayout: FrameLayout,
+    private val scene: SceneState,
+    private val nodeId: Int,
+    private val canvasView: ExactCanvasView,
+    private val onTogglePlayPause: () -> Unit,
+    private val onSeekTo: (Int) -> Unit,
+    private val onToggleMute: () -> Unit,
+    private val readPlaying: () -> Boolean,
+    private val readMuted: () -> Boolean,
+    private val readCompleted: () -> Boolean,
+    private val readPositionMs: () -> Int,
+    private val readDurationMs: () -> Int,
+) {
+    private val density = context.resources.displayMetrics.density
+    private val handler = Handler(Looper.getMainLooper())
+    private val controller = VideoControlsController()
+    private val iconSizePx = dp(22f)
+    private val playPauseIcon = PlayPauseIconDrawable(iconSizePx)
+    private val muteIcon = MuteIconDrawable(iconSizePx)
+
+    private val overlay: ControlsOverlayView
+    private val scrimView: View
+    private val barView: LinearLayout
+    private val playPauseButton: ImageButton
+    private val timeView: TextView
+    private val seekBar: SeekBar
+    private val muteButton: ImageButton
+
+    private var lifecyclePaused = false
+    private var leftPx = Int.MIN_VALUE
+    private var topPx = Int.MIN_VALUE
+    private var widthPx = -1
+    private var heightPx = -1
+    private var radiusPx = -1f
+    private var alphaVal = 1f
+    private var scaleVal = 1f
+    private var rotationVal = 0f
+    private var clipRect: Rect? = null
+    private var hiddenReorderRowId: Int = 0
+    private var lastCompactTimeHidden = false
+    private val scratchCutouts = ArrayList<VideoOverlayCutout>(4)
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (controller.detached || lifecyclePaused) return
+            controller.syncFromPlayer(readSnapshot(), SystemClock.uptimeMillis())
+            applyUi()
+            scheduleTimers()
+        }
+    }
+
+    private val autoHideRunnable = Runnable {
+        if (controller.detached || lifecyclePaused) return@Runnable
+        if (controller.onTimerTick(SystemClock.uptimeMillis())) {
+            applyUi()
+            scheduleTimers()
+        }
+    }
+
+    init {
+        val barHeightPx = dp(44f)
+        val scrimHeightPx = dp(60f)
+        val buttonSizePx = dp(36f)
+        val padH = dp(6f)
+        val padV = dp(4f)
+        val white = 0xFFFFFFFF.toInt()
+        val trackColor = 0x55FFFFFF
+
+        overlay = ControlsOverlayView(context).apply {
+            clipChildren = true
+            clipToPadding = true
+            z = 0f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+        scrimView = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xCC000000.toInt(), 0x00000000),
+            )
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        overlay.addView(
+            scrimView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, scrimHeightPx, Gravity.BOTTOM),
+        )
+
+        barView = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(padH, padV, padH, padV)
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                controller.onTapBar(SystemClock.uptimeMillis())
+                applyUi()
+                scheduleTimers()
+            }
+        }
+
+        playPauseButton = ImageButton(context).apply {
+            background = null
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(7f), dp(7f), dp(7f), dp(7f))
+            setImageDrawable(playPauseIcon)
+            contentDescription = "Play"
+            setOnClickListener {
+                controller.onTogglePlayPause(
+                    nowMs = SystemClock.uptimeMillis(),
+                    toggleAction = onTogglePlayPause,
+                    readState = ::readSnapshot,
+                )
+                applyUi()
+                scheduleTimers()
+            }
+        }
+        barView.addView(playPauseButton, LinearLayout.LayoutParams(buttonSizePx, buttonSizePx))
+
+        timeView = TextView(context).apply {
+            setTextColor(white)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            fontFeatureSettings = "tnum"
+            setSingleLine(true)
+            setPadding(dp(4f), 0, dp(6f), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            text = VideoControlsController.formatReadout(0, 0)
+        }
+        barView.addView(
+            timeView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        seekBar = SeekBar(context).apply {
+            max = VideoControlsController.SCRUB_MAX
+            progressTintList = ColorStateList.valueOf(white)
+            thumbTintList = ColorStateList.valueOf(white)
+            progressBackgroundTintList = ColorStateList.valueOf(trackColor)
+            splitTrack = false
+            contentDescription = "Seek video"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser || controller.detached) return
+                    controller.onScrubProgress(progress)
+                    timeView.text = controller.displayReadout()
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    if (controller.detached) return
+                    controller.onScrubStart()
+                    applyUi()
+                    scheduleTimers()
+                }
+
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    if (controller.detached) return
+                    val progress = sb?.progress ?: 0
+                    controller.onScrubEnd(
+                        progress = progress,
+                        nowMs = SystemClock.uptimeMillis(),
+                        seekAction = onSeekTo,
+                        readState = ::readSnapshot,
+                    )
+                    applyUi()
+                    scheduleTimers()
+                }
+            })
+        }
+        barView.addView(
+            seekBar,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+
+        muteButton = ImageButton(context).apply {
+            background = null
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(7f), dp(7f), dp(7f), dp(7f))
+            setImageDrawable(muteIcon)
+            contentDescription = "Mute"
+            setOnClickListener {
+                controller.onToggleMute(
+                    nowMs = SystemClock.uptimeMillis(),
+                    toggleAction = onToggleMute,
+                    readState = ::readSnapshot,
+                )
+                applyUi()
+                scheduleTimers()
+            }
+        }
+        barView.addView(muteButton, LinearLayout.LayoutParams(buttonSizePx, buttonSizePx))
+
+        overlay.addView(
+            barView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, barHeightPx, Gravity.BOTTOM),
+        )
+
+        val insertAt = (rootLayout.indexOfChild(canvasView) + 1).coerceIn(0, rootLayout.childCount)
+        rootLayout.addView(overlay, insertAt, FrameLayout.LayoutParams(1, 1))
+        syncState()
+    }
+
+    private fun dp(value: Float): Int = (value * density).roundToInt().coerceAtLeast(1)
+
+    private fun readSnapshot(): VideoControlsController.TransportSnapshot =
+        VideoControlsController.TransportSnapshot(
+            playing = readPlaying(),
+            muted = readMuted(),
+            completed = readCompleted(),
+            positionMs = readPositionMs(),
+            durationMs = readDurationMs(),
+        )
+
+    fun syncGeometry(
+        leftPx: Int,
+        topPx: Int,
+        widthPx: Int,
+        heightPx: Int,
+        clipRect: Rect?,
+        radiusPx: Float,
+        alpha: Float,
+        scale: Float,
+        rotation: Float,
+        visLeftDp: Float,
+        visTopDp: Float,
+        visRightDp: Float,
+        visBottomDp: Float,
+        hiddenReorderRowId: Int,
+    ) {
+        if (controller.detached) return
+        this.hiddenReorderRowId = hiddenReorderRowId
+        if (this.leftPx != leftPx || this.topPx != topPx || this.widthPx != widthPx || this.heightPx != heightPx) {
+            this.leftPx = leftPx
+            this.topPx = topPx
+            this.widthPx = widthPx
+            this.heightPx = heightPx
+            val lp = FrameLayout.LayoutParams(widthPx, heightPx)
+            lp.leftMargin = leftPx
+            lp.topMargin = topPx
+            overlay.layoutParams = lp
+            val hideTime = widthPx < dp(180f)
+            if (lastCompactTimeHidden != hideTime) {
+                lastCompactTimeHidden = hideTime
+                timeView.visibility = if (hideTime) View.GONE else View.VISIBLE
+            }
+        }
+
+        if (clipRect != null) {
+            val prev = this.clipRect
+            if (prev == null || prev.left != clipRect.left || prev.top != clipRect.top ||
+                prev.right != clipRect.right || prev.bottom != clipRect.bottom
+            ) {
+                val copy = Rect(clipRect)
+                this.clipRect = copy
+                overlay.clipBounds = copy
+            }
+        } else if (this.clipRect != null) {
+            this.clipRect = null
+            overlay.clipBounds = null
+        }
+
+        if (this.radiusPx != radiusPx) {
+            this.radiusPx = radiusPx
+            if (radiusPx > 0.5f) {
+                overlay.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
+                overlay.clipToOutline = true
+            } else {
+                overlay.clipToOutline = false
+                overlay.outlineProvider = ViewOutlineProvider.BACKGROUND
+            }
+        }
+
+        if (this.alphaVal != alpha) {
+            this.alphaVal = alpha
+            overlay.alpha = alpha
+        }
+        if (this.scaleVal != scale) {
+            this.scaleVal = scale
+            overlay.scaleX = scale
+            overlay.scaleY = scale
+        }
+        if (this.rotationVal != rotation) {
+            this.rotationVal = rotation
+            overlay.rotation = rotation
+        }
+        scratchCutouts.clear()
+        collectLaterVideoOverlayCutouts(
+            scene = scene,
+            videoId = nodeId,
+            visLeftDp = visLeftDp,
+            visTopDp = visTopDp,
+            visRightDp = visRightDp,
+            visBottomDp = visBottomDp,
+            density = density,
+            hiddenReorderRowId = hiddenReorderRowId,
+            transformFor = canvasView::gestureTransform,
+            out = scratchCutouts,
+        )
+        overlay.updateCutouts(scratchCutouts)
+    }
+
+    fun syncState() {
+        if (controller.detached) return
+        controller.syncFromPlayer(readSnapshot(), SystemClock.uptimeMillis())
+        applyUi()
+        scheduleTimers()
+    }
+
+    fun setInteractive(interactive: Boolean) {
+        if (controller.detached) return
+        if (!interactive) overlay.cancelForwardedTouch()
+        overlay.interactive = interactive
+        controller.setInteractive(interactive, SystemClock.uptimeMillis())
+        applyUi()
+        scheduleTimers()
+    }
+
+    fun onPlaybackCompleted() {
+        if (controller.detached) return
+        controller.onPlaybackCompleted()
+        applyUi()
+        scheduleTimers()
+    }
+
+    fun onLifecyclePause() {
+        lifecyclePaused = true
+        overlay.cancelForwardedTouch()
+        handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(autoHideRunnable)
+        controller.onLifecyclePause()
+    }
+
+    fun onLifecycleResume() {
+        lifecyclePaused = false
+        if (controller.detached) return
+        controller.onLifecycleResume(readSnapshot(), SystemClock.uptimeMillis())
+        applyUi()
+        scheduleTimers()
+    }
+
+    fun detach() {
+        if (controller.detached) return
+        controller.detach()
+        overlay.cancelForwardedTouch()
+        handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(autoHideRunnable)
+        rootLayout.removeView(overlay)
+    }
+
+    private fun handleVideoTap() {
+        if (controller.detached) return
+        controller.onTapVideo(SystemClock.uptimeMillis())
+        applyUi()
+        scheduleTimers()
+    }
+
+    private fun cancelActiveScrub() {
+        if (controller.detached || !controller.scrubbing) return
+        val now = SystemClock.uptimeMillis()
+        controller.onScrubCancel(now)
+        controller.syncFromPlayer(readSnapshot(), now)
+        applyUi()
+        scheduleTimers()
+    }
+
+    private fun applyUi() {
+        val showBar = controller.barVisible
+        val barVis = if (showBar) View.VISIBLE else View.GONE
+        if (barView.visibility != barVis) barView.visibility = barVis
+        if (scrimView.visibility != barVis) scrimView.visibility = barVis
+        val interactive = controller.interactive
+        val axMode = if (interactive) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        if (overlay.importantForAccessibility != axMode) {
+            overlay.importantForAccessibility = axMode
+        }
+        if (barView.isClickable != interactive) barView.isClickable = interactive
+        if (playPauseButton.isEnabled != interactive) playPauseButton.isEnabled = interactive
+        if (muteButton.isEnabled != interactive) muteButton.isEnabled = interactive
+        overlay.contentDescription = if (interactive) {
+            if (showBar) "Hide video controls" else "Show video controls"
+        } else {
+            null
+        }
+
+        val playing = controller.playing
+        if (playPauseIcon.playing != playing) {
+            playPauseIcon.playing = playing
+            playPauseIcon.invalidateSelf()
+        }
+        playPauseButton.contentDescription = if (playing) "Pause" else "Play"
+
+        val muted = controller.muted
+        if (muteIcon.muted != muted) {
+            muteIcon.muted = muted
+            muteIcon.invalidateSelf()
+        }
+        muteButton.contentDescription = if (muted) "Unmute" else "Mute"
+
+        val seekable = interactive && controller.durationMs > 0
+        if (seekBar.isEnabled != seekable) {
+            seekBar.isEnabled = seekable
+        }
+        if (!controller.scrubbing) {
+            val targetProgress = controller.displayProgress()
+            if (seekBar.progress != targetProgress) {
+                seekBar.progress = targetProgress
+            }
+        }
+        val readout = controller.displayReadout()
+        if (timeView.text != readout) {
+            timeView.text = readout
+        }
+    }
+
+    private fun scheduleTimers() {
+        handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(autoHideRunnable)
+        if (controller.detached || lifecyclePaused) return
+        if (controller.shouldPoll()) {
+            handler.postDelayed(pollRunnable, VideoControlsController.POLL_INTERVAL_MS)
+        }
+        if (controller.autoHideArmed) {
+            val delay = (controller.autoHideDeadlineMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            handler.postDelayed(autoHideRunnable, delay)
+        }
+    }
+
+    private inner class ControlsOverlayView(context: Context) : FrameLayout(context) {
+        var interactive: Boolean = true
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        private val touchSlopSq = touchSlop * touchSlop
+        private val canvasScreenLoc = IntArray(2)
+        private val overlayCutouts = ArrayList<VideoOverlayCutout>(4)
+        private val cutoutPath = Path()
+        private val cutoutRadii = FloatArray(8)
+        private var tapCandidate = false
+        private var forwardingToCanvas = false
+        private var downX = 0f
+        private var downY = 0f
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var downTime = 0L
+
+        fun updateCutouts(next: List<VideoOverlayCutout>) {
+            if (overlayCutouts.size == next.size) {
+                var same = true
+                for (i in 0 until next.size) {
+                    if (overlayCutouts[i] != next[i]) {
+                        same = false
+                        break
+                    }
+                }
+                if (same) return
+            }
+            overlayCutouts.clear()
+            overlayCutouts.addAll(next)
+            invalidate()
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            if (overlayCutouts.isEmpty()) {
+                super.dispatchDraw(canvas)
+                return
+            }
+            val save = canvas.save()
+            for (i in 0 until overlayCutouts.size) {
+                val c = overlayCutouts[i]
+                val quad = c.quadPx
+                if (quad != null) {
+                    cutoutPath.reset()
+                    cutoutPath.moveTo(quad[0], quad[1])
+                    cutoutPath.lineTo(quad[2], quad[3])
+                    cutoutPath.lineTo(quad[4], quad[5])
+                    cutoutPath.lineTo(quad[6], quad[7])
+                    cutoutPath.close()
+                    canvas.clipOutPath(cutoutPath)
+                } else if (max(max(c.rTLPx, c.rTRPx), max(c.rBRPx, c.rBLPx)) > 0.5f) {
+                    cutoutRadii[0] = c.rTLPx
+                    cutoutRadii[1] = c.rTLPx
+                    cutoutRadii[2] = c.rTRPx
+                    cutoutRadii[3] = c.rTRPx
+                    cutoutRadii[4] = c.rBRPx
+                    cutoutRadii[5] = c.rBRPx
+                    cutoutRadii[6] = c.rBLPx
+                    cutoutRadii[7] = c.rBLPx
+                    cutoutPath.reset()
+                    cutoutPath.addRoundRect(
+                        c.leftPx,
+                        c.topPx,
+                        c.rightPx,
+                        c.bottomPx,
+                        cutoutRadii,
+                        Path.Direction.CW,
+                    )
+                    canvas.clipOutPath(cutoutPath)
+                } else {
+                    canvas.clipOutRect(c.leftPx, c.topPx, c.rightPx, c.bottomPx)
+                }
+            }
+            super.dispatchDraw(canvas)
+            canvas.restoreToCount(save)
+        }
+
+        private fun dispatchConvertedToCanvas(source: MotionEvent) {
+            canvasView.getLocationOnScreen(canvasScreenLoc)
+            val copy = MotionEvent.obtain(source)
+            try {
+                copy.setLocation(source.rawX - canvasScreenLoc[0], source.rawY - canvasScreenLoc[1])
+                canvasView.dispatchTouchEvent(copy)
+            } finally {
+                copy.recycle()
+            }
+        }
+
+        private fun startForwardingToCanvas(current: MotionEvent) {
+            tapCandidate = false
+            forwardingToCanvas = true
+            canvasView.getLocationOnScreen(canvasScreenLoc)
+            val down = MotionEvent.obtain(
+                downTime,
+                downTime,
+                MotionEvent.ACTION_DOWN,
+                downRawX - canvasScreenLoc[0],
+                downRawY - canvasScreenLoc[1],
+                0,
+            )
+            try {
+                canvasView.dispatchTouchEvent(down)
+            } finally {
+                down.recycle()
+            }
+            dispatchConvertedToCanvas(current)
+        }
+
+        fun cancelForwardedTouch() {
+            if (!forwardingToCanvas) return
+            forwardingToCanvas = false
+            tapCandidate = false
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try {
+                canvasView.dispatchTouchEvent(cancel)
+            } finally {
+                cancel.recycle()
+            }
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (!interactive) return false
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val clip = clipRect
+                if (clip != null && (ev.x < clip.left || ev.x > clip.right || ev.y < clip.top || ev.y > clip.bottom)) {
+                    return false
+                }
+                if (radiusPx > 0.5f && width > 0 && height > 0 &&
+                    pointOutsideClosedRoundedCorners(
+                        ev.x,
+                        ev.y,
+                        width.toFloat(),
+                        height.toFloat(),
+                        radiusPx,
+                        radiusPx,
+                        radiusPx,
+                        radiusPx,
+                    )
+                ) {
+                    return false
+                }
+                canvasView.getLocationOnScreen(canvasScreenLoc)
+                val xDp = (ev.rawX - canvasScreenLoc[0]) / density
+                val yDp = (ev.rawY - canvasScreenLoc[1]) / density
+                if (isPointCoveredByLaterVideoOverlay(
+                        scene = scene,
+                        videoId = nodeId,
+                        xDp = xDp,
+                        yDp = yDp,
+                        hiddenReorderRowId = hiddenReorderRowId,
+                        transformFor = canvasView::gestureTransform,
+                    )
+                ) {
+                    return false
+                }
+            }
+            val handled = super.dispatchTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                cancelActiveScrub()
+            }
+            return handled
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!interactive) return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    downTime = event.downTime
+                    tapCandidate = true
+                    forwardingToCanvas = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (forwardingToCanvas) {
+                        dispatchConvertedToCanvas(event)
+                        return true
+                    }
+                    if (tapCandidate) {
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        if (dx * dx + dy * dy > touchSlopSq) {
+                            startForwardingToCanvas(event)
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (forwardingToCanvas) {
+                        dispatchConvertedToCanvas(event)
+                        forwardingToCanvas = false
+                        tapCandidate = false
+                        return true
+                    }
+                    val wasTap = tapCandidate
+                    tapCandidate = false
+                    if (wasTap) {
+                        handleVideoTap()
+                        performClick()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (forwardingToCanvas) {
+                        dispatchConvertedToCanvas(event)
+                        forwardingToCanvas = false
+                    }
+                    tapCandidate = false
+                    return true
+                }
+                else -> {
+                    if (forwardingToCanvas) {
+                        dispatchConvertedToCanvas(event)
+                        return true
+                    }
+                    return false
+                }
+            }
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
+    private class PlayPauseIconDrawable(private val sizePx: Int) : Drawable() {
+        var playing: Boolean = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.FILL
+        }
+        private val path = Path()
+
+        override fun getIntrinsicWidth(): Int = sizePx
+        override fun getIntrinsicHeight(): Int = sizePx
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            val l = b.left.toFloat()
+            val t = b.top.toFloat()
+            if (playing) {
+                val r = w * 0.08f
+                canvas.drawRoundRect(l + w * 0.22f, t + h * 0.16f, l + w * 0.42f, t + h * 0.84f, r, r, paint)
+                canvas.drawRoundRect(l + w * 0.58f, t + h * 0.16f, l + w * 0.78f, t + h * 0.84f, r, r, paint)
+            } else {
+                path.reset()
+                path.moveTo(l + w * 0.26f, t + h * 0.16f)
+                path.lineTo(l + w * 0.84f, t + h * 0.50f)
+                path.lineTo(l + w * 0.26f, t + h * 0.84f)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Android framework")
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class MuteIconDrawable(private val sizePx: Int) : Drawable() {
+        var muted: Boolean = false
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.FILL
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val path = Path()
+
+        override fun getIntrinsicWidth(): Int = sizePx
+        override fun getIntrinsicHeight(): Int = sizePx
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            val l = b.left.toFloat()
+            val t = b.top.toFloat()
+            strokePaint.strokeWidth = (w * 0.09f).coerceAtLeast(1.5f)
+            path.reset()
+            path.moveTo(l + w * 0.14f, t + h * 0.38f)
+            path.lineTo(l + w * 0.34f, t + h * 0.38f)
+            path.lineTo(l + w * 0.56f, t + h * 0.20f)
+            path.lineTo(l + w * 0.56f, t + h * 0.80f)
+            path.lineTo(l + w * 0.34f, t + h * 0.62f)
+            path.lineTo(l + w * 0.14f, t + h * 0.62f)
+            path.close()
+            canvas.drawPath(path, fillPaint)
+            if (muted) {
+                canvas.drawLine(l + w * 0.66f, t + h * 0.34f, l + w * 0.88f, t + h * 0.66f, strokePaint)
+                canvas.drawLine(l + w * 0.88f, t + h * 0.34f, l + w * 0.66f, t + h * 0.66f, strokePaint)
+            } else {
+                canvas.drawArc(
+                    l + w * 0.48f,
+                    t + h * 0.30f,
+                    l + w * 0.78f,
+                    t + h * 0.70f,
+                    -45f,
+                    90f,
+                    false,
+                    strokePaint,
+                )
+                canvas.drawArc(
+                    l + w * 0.52f,
+                    t + h * 0.18f,
+                    l + w * 0.90f,
+                    t + h * 0.82f,
+                    -50f,
+                    100f,
+                    false,
+                    strokePaint,
+                )
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha
+            strokePaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            strokePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Android framework")
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    internal companion object {
+        const val ENABLED: Boolean = true
+    }
+}
