@@ -81,11 +81,10 @@ struct Locations {
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
 pub struct Compiled {
-    directory: PathBuf,
     manifest: PathBuf,
-    plan: Plan,
-    locations: Rc<Locations>,
-    declarations: Declarations,
+    plan: exact_core_plan::PlanRef,
+    portable: std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>,
+    dev: DevState,
 }
 
 impl Compiled {
@@ -161,20 +160,23 @@ impl Compiled {
             (map.verification_table(&bytes)?, None)
         };
         let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
+        let mut dev = DevState::new(Locations { table, uses }, DEFAULT_VIEWPORT);
+        dev.directory = directory.into();
+        dev.declarations = declarations.into();
         Ok(Self {
-            directory: directory.into(),
             manifest: map.compiled_app_root().join("app.json"),
-            plan,
-            locations: Rc::new(Locations { table, uses }),
-            declarations,
+            plan: plan.into(),
+            portable: Default::default(),
+            dev,
         })
     }
 }
 
+#[derive(Clone)]
 pub(super) struct DevState {
     directory: PathBuf,
     locations: Rc<Locations>,
-    declarations: Declarations,
+    declarations: Rc<Declarations>,
     files: Vec<PathBuf>,
     details: BTreeMap<u64, Detail>,
     pub(super) viewport: Viewport,
@@ -183,24 +185,11 @@ pub(super) struct DevState {
 }
 
 impl DevState {
-    fn from_compiled(app: &Compiled, viewport: Viewport) -> Self {
-        Self {
-            directory: app.directory.clone(),
-            locations: app.locations.clone(),
-            declarations: app.declarations.clone(),
-            files: Vec::new(),
-            details: BTreeMap::new(),
-            viewport,
-            #[cfg(debug_assertions)]
-            visits: Default::default(),
-        }
-    }
-
-    fn from_table(table: DevelopmentTable, viewport: Viewport) -> Self {
+    fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
             directory: PathBuf::from("."),
-            locations: Rc::new(Locations { table, uses: None }),
-            declarations: BTreeMap::new(),
+            locations: locations.into(),
+            declarations: Rc::default(),
             files: Vec::new(),
             details: BTreeMap::new(),
             viewport,
@@ -309,23 +298,29 @@ impl CoreEngine {
         test: bool,
     ) -> Result<Self, String> {
         use exact_core_plan::StyleColumn;
-        let plan = exact_core_plan::PlanRef::new(app.plan.clone());
         // A hostless test reads the wake result, so it admits `wakelock`.
         let links =
-            |column| exact_core_link::development(&plan, column, accounts).with_wakelock(true);
+            |column| exact_core_link::development(&app.plan, column, accounts).with_wakelock(true);
         let start = |column, links| {
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,
                 platform: Box::new(Monospace),
                 column,
             };
-            Self::selected(&plan, session, host, links)
+            if accounts || !matches!(column, StyleColumn::Web) {
+                return Self::selected(&app.plan, session, host, links);
+            }
+            Self::product_with(app.plan.clone(), session, host, links, |plan, links| {
+                app.portable
+                    .get_or_init(|| Admitted::new(plan, links))
+                    .clone()
+            })
         };
         let portable = start(StyleColumn::Web, links(StyleColumn::Web));
         let mut engine = match (portable, test) {
             #[cfg(not(exact_native))]
             (Err(_), true) => {
-                let writer = exact_core_link::app_clipboard_writer(&plan, &app.manifest)?;
+                let writer = exact_core_link::app_clipboard_writer(&app.plan, &app.manifest)?;
                 let ios = Links {
                     native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
                     ..links(StyleColumn::Ios)
@@ -334,7 +329,7 @@ impl CoreEngine {
             }
             (result, _) => result?,
         };
-        engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
+        engine.inspect.dev = Some(Box::new(app.dev.clone()));
         Ok(engine)
     }
 }
@@ -346,8 +341,8 @@ where
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
-        let viewport = self.current_viewport();
-        self.inspect.dev = Some(Box::new(DevState::from_table(table, viewport)));
+        let dev = DevState::new(Locations { table, uses: None }, self.current_viewport());
+        self.inspect.dev = Some(Box::new(dev));
         Ok(())
     }
 
