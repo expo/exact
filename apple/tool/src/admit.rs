@@ -1028,9 +1028,7 @@ fn check_uikit_nodes(
                 let presented = |role: exact_scene::Role| {
                     if matches!(
                         role,
-                        exact_scene::Role::Combobox
-                            | exact_scene::Role::Slider
-                            | exact_scene::Role::Switch
+                        exact_scene::Role::Combobox | exact_scene::Role::Slider
                     ) {
                         native_role == Some(role)
                     } else {
