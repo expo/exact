@@ -314,7 +314,10 @@ fn button_size_word(p: &Plan, raw: &str) -> Option<u32> {
 }
 
 pub fn measured_button_style(word: &str) -> Option<u32> {
-    if !matches!(word, "plain" | "bordered" | "bordered-prominent" | "glass") {
+    if !matches!(
+        word,
+        "plain" | "bordered" | "bordered-prominent" | "glass" | "prominent-glass" | "clear-glass"
+    ) {
         return None;
     }
     exact_schema::BUTTON_STYLES
