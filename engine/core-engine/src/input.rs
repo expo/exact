@@ -345,7 +345,7 @@ where
                 } else {
                     if session.handler(id, Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties)?;
+                            let target = carried::target_prop(&row.properties);
                             let href = row
                                 .properties
                                 .owned(exact_core::scene_delta::StringProperty::Href)
@@ -360,7 +360,13 @@ where
                             None
                         };
                         if let Some((href, link_target)) = href_and_target {
-                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
+                            let target = link_target.as_deref();
+                            if href.starts_with('/') && !href.starts_with("//") {
+                                return self.navigate_link(id, &href, target, writes);
+                            }
+                            if let Some(verdict) =
+                                target.and_then(|t| self.open_link_target(&href, t))
+                            {
                                 return verdict;
                             }
                         }
@@ -417,20 +423,7 @@ where
                 let link_target = reader
                     .get(id)
                     .and_then(|row| carried::target_prop(&row.properties));
-                let kind = exact_plan::EventKind::Navigate;
-                let handler = reader.ancestor(id, |i| session.handler(i, kind).is_some());
-                // A Mac window owns its route. Only local navigation goes to the source's router.
-                let verdict = if let Some(verdict) = link_target
-                    .as_deref()
-                    .filter(|_| cfg!(exact_host_appkit) || handler.is_none())
-                    .and_then(|t| self.open_link_target(value, t))
-                {
-                    verdict
-                } else if let Some(id) = handler {
-                    self.deliver_action(id, kind, Some(Value::str(value)), writes)
-                } else {
-                    self.go(value, writes)
-                };
+                let verdict = self.navigate_link(id, value, link_target.as_deref(), writes);
                 if verdict == Verdict::Accepted {
                     self.view.native_decision = exact_scene::NativeDecision::new(
                         *request,
@@ -1150,6 +1143,30 @@ where
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         self.window.surface_messages.extend(surface_messages);
         Verdict::Accepted
+    }
+
+    fn navigate_link(
+        &mut self,
+        id: exact_core::SlotId,
+        value: &str,
+        link_target: Option<&str>,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let session = self.session.as_ref().expect("mounted target");
+        let reader = session.reader();
+        let kind = exact_plan::EventKind::Navigate;
+        let handler = reader.ancestor(id, |i| session.handler(i, kind).is_some());
+        // A Mac window owns its route. Only local navigation goes to the source's router.
+        if let Some(verdict) = link_target
+            .filter(|_| cfg!(exact_host_appkit) || handler.is_none())
+            .and_then(|t| self.open_link_target(value, t))
+        {
+            verdict
+        } else if let Some(id) = handler {
+            self.deliver_action(id, kind, Some(Value::str(value)), writes)
+        } else {
+            self.go(value, writes)
+        }
     }
 
     /// Emit the link's window intent before committing a local route (LLP 1212.002 D3).

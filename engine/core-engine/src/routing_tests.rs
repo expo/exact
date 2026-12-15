@@ -1036,6 +1036,30 @@ component App:
     }
 }
 
+#[test]
+fn pressing_an_internal_link_uses_the_nearest_navigate_handler_or_the_router() {
+    for (binding, expected) in [("", "/item/1"), ("navigate=follow", "/item/2")] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  action follow(url: string):
+    nav = push(nav, "/item/2")
+  view:
+    main navigationKey=`${{top(nav).id}}` {binding}:
+      link "Item" href="/item/1" testId="item"
+"#
+        ))
+        .unwrap();
+        let (mut h, _) = host(&plan);
+        let node = h.node("item");
+        assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(h.engine.run(), Verdict::Accepted);
+        assert_eq!(h.engine.url(), expected);
+    }
+}
+
 /// Layout slots on the way out of a virtual row have no handler declarations.
 #[cfg(exact_native)]
 #[test]
