@@ -41,6 +41,7 @@ pub mod bytecode;
 pub mod bytes;
 mod entry;
 pub mod i18n;
+pub mod orientation;
 pub mod page;
 pub mod pool;
 pub mod units;

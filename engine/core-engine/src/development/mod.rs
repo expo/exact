@@ -313,9 +313,12 @@ impl CoreEngine {
         test: bool,
     ) -> Result<Self, String> {
         use exact_core_plan::StyleColumn;
-        // A hostless test reads the wake result, so it admits `wakelock`.
-        let links =
-            |column| exact_core_link::development(&app.plan, column, accounts).with_wakelock(true);
+        // Hostless sessions can read both screen results.
+        let links = |column| {
+            exact_core_link::development(&app.plan, column, accounts)
+                .with_wakelock(true)
+                .with_orientationlock(!accounts)
+        };
         let start = |column, links| {
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,

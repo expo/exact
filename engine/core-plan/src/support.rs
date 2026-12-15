@@ -98,9 +98,24 @@ pub(crate) const WAKE_ROWS: bool = cfg!(any(
     ))
 ));
 
-/// The kind a column holds: a carried property's, or the admitted wake request's string.
+/// The host tool and hostless reader know the grammar. Only selected device archives do.
+pub(crate) const ORIENTATION_ROWS: bool = cfg!(any(
+    exact_orientationlock,
+    not(any(
+        target_os = "ios",
+        target_os = "android",
+        target_family = "wasm",
+        exact_host_appkit
+    ))
+));
+
+/// A screen request carries its validated word.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
-    carried(prop).or_else(|| (prop == crate::vocab::PropId::Wakelock as u16).then_some(K::Str))
+    carried(prop).or_else(|| {
+        ((WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
+            || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16))
+            .then_some(K::Str)
+    })
 }
 
 /// The name of the property a field of a node's own is lowered from.

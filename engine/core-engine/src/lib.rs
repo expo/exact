@@ -127,6 +127,8 @@ mod lifecycle;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(exact_orientationlock, feature = "development"))]
+pub mod orientation;
 #[cfg(not(exact_core_no_std))]
 mod origin_hooks;
 mod publication;
@@ -142,6 +144,15 @@ mod transfer;
 pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
 pub use reorder::ReorderPart;
+#[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
+mod screen;
+#[cfg(all(
+    test,
+    feature = "development",
+    not(exact_core_no_std),
+    not(exact_core_product)
+))]
+mod screen_tests;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
 mod state;
@@ -276,6 +287,8 @@ pub struct CoreEngine<
     /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
     #[cfg(any(exact_wakelock, feature = "development"))]
     wake: wake::Holders,
+    #[cfg(any(exact_orientationlock, feature = "development"))]
+    orientation: orientation::Holders,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
     #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -501,6 +514,8 @@ where
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]
             wake: wake::Holders::of(plan),
+            #[cfg(any(exact_orientationlock, feature = "development"))]
+            orientation: orientation::Holders::of(plan),
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
             #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -871,6 +886,8 @@ where
         }
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
+        #[cfg(any(exact_orientationlock, feature = "development"))]
+        self.orientation.open();
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
@@ -907,6 +924,11 @@ where
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) {
+        // Observe every committed interval, even if a later turn undoes it before the host reads.
+        #[cfg(any(exact_orientationlock, feature = "development"))]
+        if verdict == Verdict::Accepted {
+            self.refresh_orientation();
+        }
         let effects = self.work_events();
         let index = self.recorded();
         #[cfg(all(
@@ -1279,6 +1301,8 @@ where
                     &mut numbers,
                 );
             }
+            #[cfg(any(exact_orientationlock, feature = "development"))]
+            self.refresh_orientation();
             // A turn can change the wake result and nothing the scene shows.
             #[cfg(any(exact_wakelock, feature = "development"))]
             {
@@ -1292,6 +1316,8 @@ where
         }
         #[cfg(exact_native)]
         let moved = self.place_lists();
+        #[cfg(any(exact_orientationlock, feature = "development"))]
+        self.refresh_orientation();
         // Include rows prepared by list placement before the walk consumes them.
         #[cfg(any(exact_wakelock, feature = "development"))]
         let wake = self.wake_change();
@@ -1351,6 +1377,8 @@ where
             self.closed = retired;
             #[cfg(any(exact_wakelock, feature = "development"))]
             self.wake.close();
+            #[cfg(any(exact_orientationlock, feature = "development"))]
+            self.orientation.close();
         }
         if let Some(queue) = self.closed.as_mut() {
             if !queue() {
@@ -1426,53 +1454,6 @@ where
             let _ = (arm, now_ms);
             Verdict::AppRefused
         }
-    }
-}
-
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> KeptAnswers
-    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
-        if self.session.is_some() {
-            return Err(Refusal {
-                reason: Reason::Table,
-                detail: "session is already open".into(),
-                fix: "call open",
-            });
-        }
-        if !DATA || kept.is_empty() || !exact_core_plan::kept::has_kept_declared(&self.plan) {
-            return self.open_with_seed(url, None);
-        }
-        let Some(decoded) = exact_core_plan::kept::KeptImage::decode(&self.plan, kept) else {
-            return self.open_with_seed(url, None);
-        };
-        match self.open_with_seed(url, Some(&decoded)) {
-            Ok(canonical) => {
-                // Keep previously stored entries in memory so subsequent take_kept() preserves
-                // other kept resources when a single resource updates, without marking dirty now.
-                self.kept = Some(Box::new(KeptStore {
-                    image: decoded,
-                    dirty: false,
-                    conditional: alloc::collections::BTreeMap::new(),
-                }));
-                Ok(canonical)
-            }
-            Err(_) => self.open_with_seed(url, None),
-        }
-    }
-
-    fn take_kept(&mut self) -> Option<Vec<u8>> {
-        if !DATA {
-            return None;
-        }
-        let store = self.kept.as_mut()?;
-        if !store.dirty {
-            return None;
-        }
-        store.dirty = false;
-        Some(store.image.encode())
     }
 }
 

@@ -287,6 +287,7 @@ pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
     let admission = links
         .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
         .with_wakelock(exact_core_plan::wakelock_required(plan))
+        .with_orientationlock(exact_core_plan::orientationlock_required(plan))
         .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     Ok(admission)
@@ -376,4 +377,15 @@ pub(super) fn require_presenters(
         }
     }
     Ok(())
+}
+
+pub(crate) fn host_flags(host: AdmissionHost, p: &Plan) -> (bool, bool, bool) {
+    let clipboard_writer = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) && exact_core_plan::clipboard_writer_required(p);
+    let orientation = host == AdmissionHost::UIKit && exact_core_plan::orientationlock_required(p);
+    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
+        && exact_core_plan::wakelock_required(p);
+    (clipboard_writer, orientation, wakelock)
 }

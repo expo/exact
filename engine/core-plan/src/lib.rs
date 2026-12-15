@@ -121,9 +121,9 @@ pub use links::{
     BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS, COMPONENTS,
     CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, GUARD_CALLS, HIDDEN_TEXT, HOST_COMMANDS,
     HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS, MOUNTED_STYLE,
-    NATIVE_BAR, OPTIONAL_DISPLAY, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
-    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
-    TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS,
+    REGIONS, ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL,
+    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
@@ -184,6 +184,13 @@ pub fn needs_property_words(p: &Plan) -> bool {
     p.bindings.iter().any(|b| word_property(&b))
 }
 
+/// Select the orientation consumer independently of wake (LLP 1172.008.001 D3).
+pub fn orientationlock_required(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop && b.id == crate::vocab::PropId::Orientationlock as u16
+    })
+}
+
 pub fn sets_root_font(used: &Counts) -> bool {
     used.contains_key(support::ROOT_FONT_KEY)
 }
@@ -194,6 +201,16 @@ impl Links {
             self.property_mask |= CLIPBOARD_WRITER;
         } else {
             self.property_mask &= !CLIPBOARD_WRITER;
+        }
+        self
+    }
+
+    /// Only a host with a selected orientation consumer admits the column.
+    pub const fn with_orientationlock(mut self, linked: bool) -> Self {
+        if linked {
+            self.property_mask |= ORIENTATIONLOCK;
+        } else {
+            self.property_mask &= !ORIENTATIONLOCK;
         }
         self
     }
@@ -302,7 +319,7 @@ impl Links {
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
-                .or_else(|| self.wake_lookup(host, key))
+                .or_else(|| self.screen_lookup(host, key))
                 .or_else(|| ((uikit || appkit || host == AdmissionHost::Gtk) && key == "handlers.event.error").then_some(Lower::Metadata))
                 .or_else(|| {
                     (appkit && matches!(key,
@@ -353,8 +370,18 @@ impl Links {
         }
     }
 
-    /// A target admits a wake holder only alongside its selected consumer (LLP 1172.008.001).
-    fn wake_lookup(self, host: AdmissionHost, key: &str) -> Option<Lower> {
+    /// A target admits a screen request only alongside its selected consumer (LLP 1172.008.001).
+    fn screen_lookup(self, host: AdmissionHost, key: &str) -> Option<Lower> {
+        if support::ORIENTATION_ROWS
+            && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable)
+            && self.property_mask & ORIENTATIONLOCK != 0
+            && key == "prop.orientationlock"
+        {
+            return Some(Lower::Column(
+                crate::vocab::PropId::Orientationlock as u16,
+                exact_core::scene_delta::columns::Kind::Str,
+            ));
+        }
         (support::WAKE_ROWS
             && matches!(
                 host,

@@ -524,14 +524,11 @@ fn emit_for_with_sites(
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
-    let clipboard_writer = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) && exact_core_plan::clipboard_writer_required(p);
-    base_links = base_links.with_clipboard_writer(clipboard_writer);
-    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
-        && exact_core_plan::wakelock_required(p);
-    base_links = base_links.with_wakelock(wakelock);
+    let (clipboard_writer, orientation, wakelock) = native::host_flags(host, p);
+    base_links = base_links
+        .with_clipboard_writer(clipboard_writer)
+        .with_orientationlock(orientation)
+        .with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     native::require_presenters(p, native_target)?;
@@ -767,6 +764,9 @@ fn emit_for_with_sites(
     let mut property_mask = choices & DISPLAY_CHOICES;
     if clipboard_writer {
         property_mask |= exact_core_plan::CLIPBOARD_WRITER;
+    }
+    if orientation {
+        property_mask |= exact_core_plan::ORIENTATIONLOCK;
     }
     if wakelock {
         property_mask |= exact_core_plan::WAKELOCK;

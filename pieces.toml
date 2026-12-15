@@ -1962,6 +1962,7 @@ grow = [
   [39, "Publish host canvas arguments with the display when a material changes without a draw or scene edit (LLP 1231.000 D30)."],
   [12, "Identify default route and scroll backgrounds on split primaries (LLP 1263.001 D1)."],
   [49, "Read the mounted link offer during authored assertions (LLP 1263.003 D1)."],
+  [545, "Resolve mounted orientation requests against platform feedback and share route visibility with wake (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
