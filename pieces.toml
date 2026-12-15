@@ -3561,6 +3561,8 @@ grow = [
   [18, "Share the box opacity and its Core Animation fade with AppKit outer shadows (LLP 1258.003 D2)."],
   [5, "Install the initial selectable paragraph as populated TextKit storage (LLP 1252 D3)."],
   [19, "Keep initialized WebKit settings in the Mac session for consecutive local documents (LLP 1253.002 D5)."],
+  [25, "Wait for the latest Mac document to finish before starting a spare WebKit process (LLP 1253.002 D5)."],
+  [55, "Keep opening keystrokes through the first local Mac store answers (LLP 1258.001 D2.1)."],
 ]
 
 [[piece]]
