@@ -341,27 +341,13 @@ pub fn check_ios_plan(
             guidance: None,
         });
     }
-    // An account-origin product skips the core admission that refuses `orientationlock`
-    // everywhere until a target has a consumer (LLP 1172.008.001 D3).
-    let orientation = exact_schema::PropId::Orientationlock as u16;
-    if is_origin
-        && plan
-            .bindings
-            .iter()
-            .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == orientation)
-    {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some("prop.orientationlock".into()),
-            message: "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.".into(),
-            guidance: None,
-        });
-    }
-    let wake = if is_origin || canvas || has_world {
-        exact_apple_stamp::classify::unlinked_wakelock(plan)
+    let (wake, orientation) = if is_origin || canvas || has_world {
+        (
+            exact_apple_stamp::classify::unlinked_wakelock(plan),
+            exact_apple_stamp::classify::unlinked_orientationlock(plan),
+        )
     } else {
-        None
+        (None, None)
     };
     let placement = if canvas || is_origin {
         exact_apple_stamp::classify::unlinked_list_placement(plan)
@@ -369,7 +355,10 @@ pub fn check_ios_plan(
         None
     };
     let command = crate::build::sharing::command_refusal(plan, canvas, is_origin);
-    for (key, message) in [command, placement, wake].into_iter().flatten() {
+    for (key, message) in [command, placement, wake, orientation]
+        .into_iter()
+        .flatten()
+    {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
             binding: None,

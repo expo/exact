@@ -316,6 +316,11 @@ fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
         for (start, wake, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),
+            (
+                "start",
+                r#"orientationlock="current""#,
+                Some("orientationlock_unlinked"),
+            ),
             ("start", r#"wakelock="screen""#, Some("wakelock_unlinked")),
         ] {
             let source = format!(

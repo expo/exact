@@ -1096,3 +1096,55 @@ fn the_wake_record_follows_the_committed_result() {
     assert!(!unsafe { exact_session_wakelock(ptr::null(), &mut kept) });
     assert_eq!(kept.revision, 7);
 }
+
+#[test]
+fn orientationlock_commits_late_feedback_and_a_withdrawal_without_a_visual_delta() {
+    let plan = contract::compile(
+        r#"component App
+  state locked = true
+  action toggle
+    locked = !locked
+  view
+    button press=toggle orientationlock=(locked ? "current" : "none")
+      text "Change"
+"#,
+    )
+    .unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 9, 390., 700., 17., Box::new(Measured)).unwrap();
+    let sample = |observed| OrientationSample {
+        manifest: 13,
+        platform: 15,
+        natural: 1,
+        observed,
+    };
+    let read = |s: &mut Session, observed| {
+        let mut record = OrientationRecord::default();
+        assert!(unsafe { exact_session_orientationlock(s, sample(observed), &mut record) });
+        record
+    };
+    let frame = presented(&mut session);
+    let node = frame
+        .nodes
+        .iter()
+        .find(|row| row.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap()
+        .node;
+    let pending = read(&mut session, 0);
+    assert_eq!(pending.mask, 13);
+    let locked = read(&mut session, 4);
+    assert_eq!(locked.mask, 4);
+    assert!(locked.revision > pending.revision);
+    assert_eq!(read(&mut session, 8), locked);
+    assert!(session.post(Event::Press { node }));
+    assert!(session.run());
+    assert!(session.take().is_none());
+    let withdrawn = read(&mut session, 8);
+    assert_eq!(withdrawn.mask, 13);
+    assert_eq!(withdrawn.incarnation, locked.incarnation);
+    assert_eq!(withdrawn.revision, locked.revision + 1);
+    let mut kept = withdrawn;
+    assert!(!unsafe { exact_session_orientationlock(ptr::null_mut(), sample(1), &mut kept) });
+    assert!(!unsafe { exact_session_orientationlock(&mut session, sample(3), &mut kept) });
+    assert_eq!(kept, withdrawn);
+}

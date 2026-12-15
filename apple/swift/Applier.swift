@@ -434,6 +434,7 @@ final class SessionView: UIView {
       super.didMoveToWindow()
       updateHapticWindow(self)
       updateWakelockWindow(self)
+      syncOrientationLock(self)
       #if CANVAS
         if window != nil, session == nil, failure == nil {
           do {
@@ -714,6 +715,7 @@ final class SessionView: UIView {
     closeHapticCommands(self)
     closeClipboardWriter(self)
     closeWakelock(self)
+    closeOrientationLock(self)
     closeFoldHost(self)
     disposeVideoViews(self)
     disposeNativeViews(self)
@@ -839,3 +841,5 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeClipboardWriter<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func closeWakelock<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func updateWakelockWindow<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func syncOrientationLock<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func closeOrientationLock<T: UIView>(_: T) {}

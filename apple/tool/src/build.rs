@@ -114,6 +114,7 @@ pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, TIER2_TEXT_C_HEADER,
     WORKER_ENGINE_C_HEADER,
 };
+mod orientationlock;
 pub mod resident;
 pub mod seed_patches;
 mod vectors;
@@ -815,6 +816,7 @@ fn build_at(
             && !video
             && !own.packages.selected()
             && !own.wakelock
+            && !own.orientationlock
             && !image_events.any()
             && !select_control
             && !slider
@@ -1234,13 +1236,7 @@ fn build_at(
         if own.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
-        wakelock::link(
-            own.wakelock,
-            prefix,
-            &mut header,
-            &mut registry,
-            &mut sources,
-        )?;
+        own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),

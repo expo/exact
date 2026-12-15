@@ -628,6 +628,14 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+/// The shared shell has no per-window orientation reader (LLP 1172.008.001 D3).
+pub fn unlinked_orientationlock(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::orientationlock_required(plan).then_some((
+        "prop.orientationlock",
+        "Omit `orientationlock` or build a standalone UIKit app with an orientation reader.",
+    ))
+}
+
 fn classify_plan(
     plan: &Plan,
     app_dir: &Path,
@@ -636,6 +644,7 @@ fn classify_plan(
 ) -> Result<(), StampError> {
     for (kind, unsupported) in [
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
         if let Some((_, message)) = unsupported {

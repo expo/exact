@@ -698,6 +698,54 @@ pub unsafe extern "C" fn exact_session_wakelock(raw: *const Session, out: *mut W
     true
 }
 
+/// A scene supplies its allowed directions and actual interface orientation together.
+/// Zero is an unknown observation. All masks use the plan's orientation bit order.
+#[repr(C)]
+pub struct OrientationSample {
+    pub manifest: u8,
+    pub platform: u8,
+    pub natural: u8,
+    pub observed: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OrientationRecord {
+    pub incarnation: u64,
+    pub revision: u64,
+    pub mask: u8,
+}
+
+/// # Safety
+/// The session is live and exclusive and `out` is writable. An invalid sample
+/// or an unopened session leaves the caller's record unchanged.
+#[cfg(all(any(exact_orientationlock, test), not(exact_apple_canvas)))]
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_session_orientationlock(
+    raw: *mut Session,
+    sample: OrientationSample,
+    out: *mut OrientationRecord,
+) -> bool {
+    let (Some(loaded), Some(out)) = (raw.as_mut().and_then(|s| s.engine.as_mut()), out.as_mut())
+    else {
+        return false;
+    };
+    let Some(state) = loaded.engine.observe_orientation(
+        sample.manifest,
+        sample.platform,
+        sample.natural,
+        sample.observed,
+    ) else {
+        return false;
+    };
+    *out = OrientationRecord {
+        incarnation: state.incarnation,
+        revision: state.revision,
+        mask: state.mask,
+    };
+    true
+}
+
 /// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
 pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
 

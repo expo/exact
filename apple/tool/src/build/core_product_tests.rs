@@ -1390,3 +1390,34 @@ fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
         assert_eq!(archive.uses_no_std(), !expected);
     }
 }
+
+#[test]
+fn only_orientationlock_products_compile_the_orientation_reducer() {
+    let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    let wake = contract::compile(
+        "component App\n  view\n    column wakelock=\"screen\"\n      text \"a\"\n",
+    )
+    .unwrap();
+    let locked = contract::compile(
+        "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
+    )
+    .unwrap();
+    for (app, enabled, awake) in [
+        (&hello, false, false),
+        (&wake, false, true),
+        (&locked, true, false),
+    ] {
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(app, &serde_json::Value::Null, true)
+            .unwrap();
+        for (catalogue, piece) in [("rust", "session"), ("rust-native", "inputs")] {
+            let plan = own.ios_plan(false, (catalogue, "aarch64-apple-ios", piece), false);
+            let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_orientationlock")),
+                enabled
+            );
+            assert_eq!(args.iter().any(|arg| arg.contains("exact_wakelock")), awake);
+        }
+    }
+}

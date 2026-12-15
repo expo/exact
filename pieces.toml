@@ -480,6 +480,7 @@ grow = [
   [27, "Refuse unsupported Android element reveals and file inputs at their source sites (LLP 1209.002.000)."],
   [8, "Select the Linux clipboard provider and its SDK lockfile only for a callable writer (LLP 1231.000 D29)."],
   [2, "Verify and reload Linux query apps that read the clock (LLP 1231.000 D30)."],
+  [1, "Admit orientation requests only for a standalone UIKit check (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
@@ -1261,6 +1262,7 @@ grow = [
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
   [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
+  [341, "Select the UIKit orientation reader, deliver scene feedback and apply one mask per window (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
