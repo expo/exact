@@ -658,6 +658,32 @@ impl DevStyleSnapshot {
         exact_plan_kernel_helpers::head::head_of(self.tree.roots(), |id| self.head_node(id))
     }
 
+    /// Visible views in reverse sibling order. A retained subtree bypasses route selection.
+    pub fn visible_views(
+        &self,
+        retain: impl Fn(ViewId, &exact_kernel_style::PropList) -> bool,
+    ) -> Vec<ViewId> {
+        let mut pending: Vec<_> = self.roots().into_iter().map(|id| (id, false)).collect();
+        let mut hidden = std::collections::HashSet::new();
+        let mut views = Vec::new();
+        while let Some((id, retained)) = pending.pop() {
+            let node = self.head_node(id).expect("mounted view");
+            let retained = retained || retain(id, node.1);
+            if !retained {
+                if hidden.contains(&id) {
+                    continue;
+                }
+                hidden.extend(exact_plan_kernel_helpers::head::unselected(
+                    &|id| self.head_node(id),
+                    &node,
+                ));
+            }
+            pending.extend(node.2.iter().map(|id| (id, retained)));
+            views.push(id);
+        }
+        views
+    }
+
     /// Whether `view` lies under a route unselected by its navigation root.
     pub fn inactive(&self, view: ViewId) -> bool {
         exact_plan_kernel_helpers::head::inactive_of(
