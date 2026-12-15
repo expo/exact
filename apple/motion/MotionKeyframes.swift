@@ -281,8 +281,81 @@ extension MotionHost: AppleKeyframeTracks {
     CATransaction.commit()
   }
 
+  func animatePressProp(
+    on layer: CALayer,
+    keyPath: String,
+    key: String,
+    from: Any,
+    to: Any,
+    duration: CFTimeInterval,
+    timing: CAMediaTimingFunction
+  ) {
+    if duration <= 0 {
+      layer.removeAnimation(forKey: key)
+      return
+    }
+    let anim = CABasicAnimation(keyPath: keyPath)
+    anim.fromValue = from
+    anim.toValue = to
+    anim.duration = duration
+    anim.timingFunction = timing
+    layer.add(anim, forKey: key)
+  }
+
+  // Siblings added after touch-up share the control's animation clock.
+  func inheritPressRelease(from source: CALayer, to paint: CALayer?, shadows: [CALayer]) {
+    func copy(_ key: String, to layer: CALayer) {
+      if let curve = source.animation(forKey: key), layer.animation(forKey: key) == nil {
+        layer.add(curve, forKey: key)
+      }
+    }
+    if let paint {
+      copy("exact.press.transform", to: paint)
+      copy("exact.press.opacity", to: paint)
+    }
+    for shadow in shadows { copy("exact.press.transform", to: shadow) }
+  }
+
+  // The box presenter may already have written the new model transform. The
+  // release curve still masks it until the curve reaches its old destination.
+  func cancelStalePressTransform(
+    _ id: UInt32, layer: CALayer, target: CATransform3D, on session: SessionView
+  ) {
+    let key = "exact.press.transform"
+    guard let animation = layer.animation(forKey: key) as? CABasicAnimation,
+      let end = animation.toValue as? NSValue,
+      !CATransform3DEqualToTransform(end.caTransform3DValue, target)
+    else { return }
+    layer.removeAnimation(forKey: key)
+    paintLayerFor(id, on: session)?.removeAnimation(forKey: key)
+    clearShadowPress(id, on: session)
+  }
+
+  func cancelStalePressOpacity(
+    _ id: UInt32, layer: CALayer, target: Float, on session: SessionView
+  ) {
+    let key = "exact.press.opacity"
+    guard let animation = layer.animation(forKey: key) as? CABasicAnimation,
+      let end = animation.toValue as? NSNumber, end.floatValue != target
+    else { return }
+    layer.removeAnimation(forKey: key)
+    paintLayerFor(id, on: session)?.removeAnimation(forKey: key)
+  }
+
+  func removePressAnimations(from layer: CALayer) {
+    layer.removeAnimation(forKey: "exact.press.opacity")
+    layer.removeAnimation(forKey: "exact.press.transform")
+    layer.removeAnimation(forKey: "exact.press.backgroundColor")
+  }
+
+  func pressedAlpha(_ rest: CGFloat, _ row: ExactScenePressFeedback?) -> CGFloat {
+    guard let row, row.flags & MotionPressFlag.hasOpacity != 0 else { return rest }
+    let factor: CGFloat = row.flags & MotionPressFlag.opacityAbsolute != 0 ? 1 : rest
+    return min(max(CGFloat(row.opacity) * factor, 0), 1)
+  }
+
   func makeTransform(
-    for pose: MotionPose, restTransform: MotionRestTransform
+    for pose: MotionPose, restTransform: MotionRestTransform, press: ExactScenePressFeedback? = nil
   ) -> CATransform3D {
     let tr = pose.translate ?? (restTransform.offset, restTransform.depth)
     var t = CATransform3DMakeTranslation(tr.0.x, tr.0.y, tr.1)
@@ -293,7 +366,8 @@ extension MotionHost: AppleKeyframeTracks {
         t, restTransform.angle * .pi / 180, restTransform.axisX, restTransform.axisY,
         restTransform.axisZ)
     }
-    let scale = pose.scale ?? restTransform.scale
+    var scale = pose.scale ?? restTransform.scale
+    if let press, press.flags & MotionPressFlag.hasScale != 0 { scale *= CGFloat(press.scale) }
     return CATransform3DScale(t, scale, scale, 1)
   }
 
@@ -690,12 +764,33 @@ extension MotionHost: AppleKeyframeTracks {
     return .zero
   }
 
+  // A spring sample is a presentation value. Only a change to its authored
+  // target can supersede a completed keyframe on the same channel.
+  func authoredTransform(
+    for id: UInt32, size: CGSize, on session: SessionView
+  ) -> MotionRestTransform {
+    guard var box = boxTransform(for: id, size: size, on: session) else {
+      return gestureMotionTarget(session, id) ?? MotionRestTransform()
+    }
+    // A gesture encodes a planar rotation as signed degrees around positive z.
+    if box.axisX == 0 && box.axisY == 0 {
+      box.angle = box.zDegrees
+      box.axisZ = 1
+    }
+    return box
+  }
+
   func restingTransform(
     for id: UInt32, size: CGSize, on session: SessionView
   ) -> MotionRestTransform {
-    guard let tr: ExactSceneTransform = session.snapshot?.row(id, .transform) else {
-      return MotionRestTransform()
-    }
+    boxTransform(for: id, size: size, on: session)
+      ?? gestureMotionPose(session, id)?.transform ?? MotionRestTransform()
+  }
+
+  private func boxTransform(
+    for id: UInt32, size: CGSize, on session: SessionView
+  ) -> MotionRestTransform? {
+    guard let tr: ExactSceneTransform = session.snapshot?.row(id, .transform) else { return nil }
     let dx = CGFloat(tr.tx) + CGFloat(tr.tx_pct) * 0.01 * size.width
     let dy = CGFloat(tr.ty) + CGFloat(tr.ty_pct) * 0.01 * size.height
     return MotionRestTransform(

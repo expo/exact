@@ -3,6 +3,19 @@ use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
 use serde_json::Value;
 
+pub fn test(request: &Request) -> Outcome {
+    exact_session::cli::test_with_builder(request, |app, declarations, expected| {
+        exact_js_ts_build::app_bytecode(
+            app,
+            declarations,
+            expected,
+            exact_js_ts_build::BuildMode::Development {
+                skip_typecheck: false,
+            },
+        )
+    })
+}
+
 pub fn verify(request: &Request) -> Outcome {
     with_replays(exact_session::cli::verify(request))
 }

@@ -91,6 +91,7 @@ pub(super) fn start_process_app(
         CompileMode::Development,
         carriers,
         plan,
+        SuiteModule::default(),
         app_calls,
     );
 }
@@ -109,18 +110,22 @@ pub(super) fn start_chosen(
 ) -> Result<Started, String> {
     begin_prepared(Some(app), dir, hosts, move |app| {
         let carriers = carrying.into();
-        let plan = match suite.and_then(SuitePlan::get) {
+        let shared = suite.and_then(|s| s.plan.as_ref());
+        let plan = match shared.and_then(std::cell::OnceCell::get) {
             Some((plan, map)) => AppPlan::Ordinary(plan.clone(), map.clone()),
             None => {
                 let plan = prepare(app.expect("app session"), data, mode, &carriers)?;
-                if let (Some(suite), AppPlan::Ordinary(plan, map)) = (suite, &plan) {
-                    suite.set((plan.clone(), map.clone())).ok();
+                if let (Some(cell), AppPlan::Ordinary(plan, map)) = (shared, &plan) {
+                    cell.set((plan.clone(), map.clone())).ok();
                 }
                 plan
             }
         };
+        let module = suite.map(|s| s.module.clone()).unwrap_or_default();
         Ok(move |begun, ready| {
-            start_process(begun, ready, None, faults, mode, carriers, plan, calls)
+            start_process(
+                begun, ready, None, faults, mode, carriers, plan, module, calls,
+            )
         })
     })
 }
@@ -134,6 +139,7 @@ fn start_process(
     mode: CompileMode,
     carriers: AppCarriers,
     plan: AppPlan,
+    module: SuiteModule,
     calls: fn(&CoreEngine, &Path) -> bool,
 ) {
     let app = begun.app.clone().expect("app session");
@@ -156,7 +162,6 @@ fn start_process(
         Ok(compiled) => compiled,
         Err(e) => return ready.send(Err(e)).unwrap_or(()),
     };
-    drop(map);
     let session = identity(&app);
     let engine = match mode.start(&compiled, session) {
         Ok(engine) => engine,
@@ -167,14 +172,16 @@ fn start_process(
     }
     let carried = if !calls(&engine, &app) {
         None
-    } else if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
-        match carried::inline_ibex_carrier(&app, compiled.plan().encode(), begun.tell.clone()) {
+    } else if module.selected(&app) {
+        match carried::inline_ibex_carrier(&app, compiled.plan(), &map, module, begun.tell.clone())
+        {
             Ok(carrier) => Some(carrier),
             Err(why) => return drop(ready.send(Err(why))),
         }
     } else {
         Some(carry((carriers.process)(&app), begun.tell.clone()))
     };
+    drop(map);
     drop(compiled);
     let _ = ready.send(Ok(()));
     begun.run(engine, Box::new(move || mode.engine(&app)), carried)
@@ -182,7 +189,36 @@ fn start_process(
 
 /// One test file shares only its ordinary compilation. Collections prepare their
 /// own storage and validate its location on each launch.
-pub(super) type SuitePlan = std::cell::OnceCell<(exact_plan::Plan, contract::SourceMap)>;
+pub(super) struct SuitePlan {
+    plan: Option<std::cell::OnceCell<(exact_plan::Plan, contract::SourceMap)>>,
+    module: SuiteModule,
+}
+
+impl SuitePlan {
+    pub(super) fn new(shared: bool, build: Option<crate::cli::AppBuilder>) -> Self {
+        Self {
+            plan: shared.then(Default::default),
+            module: SuiteModule {
+                build,
+                cache: shared.then(Default::default),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct SuiteModule {
+    pub build: Option<crate::cli::AppBuilder>,
+    pub cache: Option<std::sync::Arc<std::sync::OnceLock<Result<Vec<u8>, String>>>>,
+}
+
+impl SuiteModule {
+    fn selected(&self, app: &Path) -> bool {
+        // The suite keeps its first compilation, including a build diagnostic, across edits.
+        self.cache.as_ref().is_some_and(|cell| cell.get().is_some())
+            || (app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file())
+    }
+}
 
 type Chosen<'a> = (
     Hosts,

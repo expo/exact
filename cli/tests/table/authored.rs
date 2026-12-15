@@ -1,4 +1,74 @@
-use super::{run, Files};
+use super::{finding, finding_sites, run, Files};
+
+#[test]
+fn android_check_locates_rotation_outside_the_canvas_presenter() {
+    let source = br#"component App:
+  view:
+    column:
+      text "Turn" rotate="45deg"
+      text "Reverse" rotate="0 0 -1 30deg"
+      text "Tilt" rotate="x 30deg"
+      input aria-label="Name" rotate="45deg"
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    for key in ["style.rotate", "style.rotate_axis"] {
+        assert!(finding(&out, key).is_none(), "{:?}", out.findings);
+    }
+    for key in ["value.style.rotate", "value.style.rotate_axis"] {
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 6), ("app.contract", 7)]
+        );
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.contains("z axis") && hint.contains("no children"),
+            "{hint}"
+        );
+    }
+}
+
+#[test]
+fn android_motion_requires_a_leaf_after_mounting() {
+    let source = br#"component App:
+  state shown = true
+  view:
+    column:
+      view rotate="30deg" -exact-layout-transition="200ms ease"
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        if shown:
+          input aria-label="Conditional field"
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        for label in ["Repeated field"] key=label:
+          input aria-label=label
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        Editor()
+      Shell():
+        if shown:
+          input aria-label="Slotted field"
+      view rotate="0deg" -exact-layout-transition="none":
+        Editor()
+component Shell:
+  slot
+  view:
+    view rotate="30deg" -exact-layout-transition="200ms ease":
+      children
+component Editor:
+  view:
+    input aria-label="Component field"
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    for key in [
+        "value.style.rotate",
+        "value.style.rotate_axis",
+        "value.style.layout_transition",
+    ] {
+        assert_eq!(
+            finding_sites(&out, key),
+            [6, 9, 12, 22].map(|line| ("app.contract", line)),
+            "{key}"
+        );
+    }
+}
 
 #[test]
 fn hostless_tests_run_actions_on_an_ios_card() {
@@ -322,4 +392,54 @@ fn preview_locates_only_the_refused_literal_link_properties() {
         })
         .collect();
     assert_eq!(ranges, [(6, 12), (8, 12)]);
+}
+
+#[test]
+fn hostless_tests_build_imported_data_in_the_cli() {
+    let files: Files = &[
+        (
+            "app.contract",
+            br#"type Item = { title: string }
+component App:
+  resource item = load() as shape Item else empty(title="Loading")
+  view:
+    text item.title testId="status"
+"#,
+        ),
+        (
+            "app.json",
+            br#"{"app":{"id":"dev.exact.items","name":"Items"}}"#,
+        ),
+        (
+            "app.test.contract",
+            br#"test "read imported item"
+  clock settle
+  expect text "status" == "Hill"
+  expect state item.title == "Hill"
+"#,
+        ),
+        ("app.ts", b"export { load } from './items';"),
+        (
+            "items.ts",
+            b"import item from './item.json'; export const load = () => item;",
+        ),
+        ("item.json", br#"{"title":"Hill"}"#),
+    ];
+    let (out, _) = run("exact test app.test.contract", files);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert_ne!(out.exit_code, 0);
+        let message = &out.findings[0].message;
+        assert!(
+            message.contains("EXACT_TS_TOOLS_DIR") && message.contains("./items"),
+            "{message}"
+        );
+        return;
+    }
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (missing, _) = run("exact test app.test.contract", &files[..files.len() - 1]);
+    assert_ne!(missing.exit_code, 0);
+    assert!(
+        missing.findings[0].message.contains("item.json"),
+        "{missing:?}"
+    );
 }

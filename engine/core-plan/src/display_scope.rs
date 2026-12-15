@@ -42,7 +42,7 @@ fn guard_frames<const SHARED: bool>(
     fills: Option<&FillCallers>,
     mut arm: Option<ArmsId>,
     target: impl Fn(ArmsId, usize) -> bool,
-    accepts: impl Fn(ArmsId, bool) -> bool,
+    mut accepts: impl FnMut(ArmsId, bool) -> bool,
 ) -> bool {
     let mut pending = Vec::new();
     let mut queued = BTreeSet::new();
@@ -94,6 +94,50 @@ pub(super) fn guard_in_scope(p: &Plan, arm: Option<ArmsId>, owner: ArmsId) -> bo
     guard_frames::<false>(p, Some(&fills), arm, |id, _| id == owner, |_, _| true)
 }
 
+fn payload_region<const COMPONENTS: bool>(
+    p: &Plan,
+    id: ArmsId,
+    op: Opcode,
+) -> Option<&exact_plan::RegionsRow> {
+    let region = p.arm(id).region;
+    if COMPONENTS && p.is_component_region(region) {
+        return None;
+    }
+    let row = p.region(region);
+    let carries = if op == Opcode::LoadBound {
+        row.kind == RegionKind::Match && row.arms.start == id.0
+    } else {
+        row.kind == RegionKind::Each
+    };
+    carries.then_some(row)
+}
+
+/// A scalar comparison needs one subject whose item or payload has a known type.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn guard_source(
+    p: &Plan,
+    arm: Option<ArmsId>,
+    depth: u64,
+    op: Opcode,
+) -> Option<&exact_plan::RegionsRow> {
+    let mut fills = FillCallers::new();
+    for (caller, fill) in exact_core_regions::template::component_fills(p) {
+        fills.entry(fill).or_default().push(caller.arm);
+    }
+    let mut source = None;
+    let found = guard_frames::<false>(
+        p,
+        Some(&fills),
+        arm,
+        |_, level| level as u64 == depth,
+        |id, _| {
+            source = payload_region::<true>(p, id, op);
+            source.is_some()
+        },
+    );
+    found.then_some(source).flatten()
+}
+
 pub(super) fn guard_payload<const COMPONENTS: bool>(
     p: &Plan,
     fills: Option<&FillCallers>,
@@ -106,18 +150,7 @@ pub(super) fn guard_payload<const COMPONENTS: bool>(
         fills,
         arm,
         |_, level| level == depth,
-        |id, _| {
-            let region = p.arm(id).region;
-            if COMPONENTS && p.is_component_region(region) {
-                return false;
-            }
-            let row = p.region(region);
-            if op == Opcode::LoadBound {
-                row.kind == RegionKind::Match && row.arms.start == id.0
-            } else {
-                row.kind == RegionKind::Each
-            }
-        },
+        |id, _| payload_region::<COMPONENTS>(p, id, op).is_some(),
     )
 }
 

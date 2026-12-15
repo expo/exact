@@ -416,6 +416,7 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
             StyleId::Opacity,
             StyleId::Translate,
             StyleId::Scale,
+            StyleId::Rotate,
         ]
         .iter()
         .any(|&id| b.id == id as u16))
@@ -623,6 +624,7 @@ pub fn needs_paint_order(counts: &crate::Counts) -> bool {
         "style.opacity",
         "style.translate",
         "style.scale",
+        "style.rotate",
         "prop.backgroundMaterial",
         "prop.buttonStyle",
     ]

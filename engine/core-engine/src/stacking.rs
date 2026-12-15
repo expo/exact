@@ -2,7 +2,10 @@
 use alloc::collections::BTreeMap;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::Display;
-use exact_core_plan::{paint::Reader, Site};
+use exact_core_plan::{
+    paint::{Reader, Rotation},
+    Site,
+};
 use exact_scene::{PaintOrder, Side, Tables};
 use exact_schema::{
     paint_order::{contribution, decide, rank, Child, Own, Potentials, Z_MAX},
@@ -31,6 +34,7 @@ pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
                     S::TintColor,
                     S::Translate,
                     S::Scale,
+                    S::Rotate,
                 ]
                 .iter()
                 .any(|&p| p as u16 == b.id),
@@ -88,9 +92,11 @@ impl Inputs {
                 .as_ref()
                 .and_then(|p| p.opacity)
                 .is_some_and(|v| v < 1.)
-            || paint
-                .as_ref()
-                .is_some_and(|p| p.translate.is_some() || p.scale.is_some());
+            || paint.as_ref().is_some_and(|p| {
+                p.translate.is_some()
+                    || p.scale.is_some()
+                    || matches!(p.rotation, Some(Rotation::Axis(..)))
+            });
         let has_material = row.properties.carried().is_some_and(|c| {
             matches!(
                 c.get(exact_schema::PropId::BackgroundMaterial as u16),

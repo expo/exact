@@ -336,6 +336,19 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectState {
+                name,
+                comparison,
+                value,
+                ..
+            } => {
+                let Answer::TestValue(result) = call(client, Op::TestValue(name.clone()))? else {
+                    return Err("the session did not return a test value".into());
+                };
+                if let Err(why) = crate::test_value::check(result, *comparison, value) {
+                    assertions.push(format!("state {name}: {why}"));
+                }
+            }
             Step::ExpectLayout {
                 target,
                 dimension,

@@ -456,13 +456,8 @@ fn local_values<const COMPONENTS: bool>(
         }
         Opcode::LoadSlot => {
             let slot = SlotsId(i.operand as u32);
-            let row = p.slot(slot);
-            scoped &= !row.late
-                && p.route_hold_slot() != Some(slot)
-                && (!direct || !crate::code::external_slot(p, slot))
-                && row.owner.is_none_or(|owner| {
-                    crate::grid_guard_in_scope::<COMPONENTS>(p, p.node(site).arm, owner)
-                });
+            scoped &= crate::code::guard_slot::<COMPONENTS>(p, p.node(site).arm, slot).is_some()
+                && (!direct || !crate::code::external_slot(p, slot));
         }
         _ => {}
     });

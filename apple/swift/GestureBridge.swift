@@ -142,12 +142,11 @@ private final class GestureDisplayLinkProxy: NSObject {
 final class GestureSessionHost {
   private(set) var raw: UnsafeMutableRawPointer?
   private var bridges: [UInt64: ExactGestureBridge] = [:]
-  private var touchIds: [ObjectIdentifier: UInt32] = [:]
-  private var touchOwners: [ObjectIdentifier: ObjectIdentifier] = [:]
+  private var touches: [ObjectIdentifier: (id: UInt32, owner: ObjectIdentifier)] = [:]
   private var nextTouchId: UInt32 = 1
   private var displayLink: CADisplayLink?
   private var deadlineTimer: Timer?
-  var onCommit: ((UInt64, UInt32, String) -> Void)?
+  let onCommit: ((UInt64, UInt32, String) -> Void)?
   weak var sessionView: SessionView?
   fileprivate var reorderContact = ReorderContact()
   private var reorderRecognizers: [UInt64: ExactReorderRecognizer] = [:]
@@ -158,25 +157,25 @@ final class GestureSessionHost {
   private var autoScrollListId: UInt32?
   private var lastTickTime: Double = 0
   private var initialScrollReported: Set<UInt32> = []
-  private var feedback: HapticFeedback?
 
-  init() {
+  private init(_ host: SessionView) {
+    sessionView = host
+    onCommit = host.gestureCommit
     raw = exact_gesture_session_create()
   }
 
-  static func forHost(_ host: AnyObject) -> GestureSessionHost {
+  static func forHost(_ host: SessionView) -> GestureSessionHost {
     if let existing = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost
     {
       return existing
     }
-    let created = GestureSessionHost()
-    created.sessionView = host as? SessionView
+    let created = GestureSessionHost(host)
     objc_setAssociatedObject(
       host, gestureSessionAssocKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return created
   }
 
-  static func closeHost(_ host: AnyObject) {
+  static func closeHost(_ host: SessionView) {
     if let h = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost {
       h.close()
       objc_setAssociatedObject(host, gestureSessionAssocKey, nil, .OBJC_ASSOCIATION_ASSIGN)
@@ -185,6 +184,13 @@ final class GestureSessionHost {
 
   func register(_ bridge: ExactGestureBridge) { bridges[bridge.nodeId] = bridge }
 
+  static func sample(in view: SessionView, for id: UInt32) -> ExactGestureBridge.Sample? {
+    guard let host = objc_getAssociatedObject(view, gestureSessionAssocKey) as? GestureSessionHost,
+      let bridge = host.bridges[UInt64(id)], bridge.targetDepth == 0
+    else { return nil }
+    return bridge.sample(now: CACurrentMediaTime())
+  }
+
   func unregister(_ bridge: ExactGestureBridge) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
     if let raw { exact_gesture_detach_node(raw, bridge.nodeId) }
@@ -192,27 +198,24 @@ final class GestureSessionHost {
   }
   func claimTouch(_ touch: UITouch, owner: ExactGestureBridge) -> UInt32? {
     let (key, ownerKey) = (ObjectIdentifier(touch), ObjectIdentifier(owner))
-    if let existing = touchOwners[key] { return existing == ownerKey ? touchIds[key] : nil }
-    let id = nextTouchId
-    nextTouchId &+= 1
-    (touchIds[key], touchOwners[key]) = (id, ownerKey)
-    return id
+    if let held = touches[key] { return held.owner == ownerKey ? held.id : nil }
+    defer { nextTouchId &+= 1 }
+    touches[key] = (nextTouchId, ownerKey)
+    return nextTouchId
   }
   func releaseTouch(_ touch: UITouch) {
-    let key = ObjectIdentifier(touch)
-    (touchIds[key], touchOwners[key]) = (nil, nil)
+    touches.removeValue(forKey: ObjectIdentifier(touch))
   }
   func releaseTouches(ownedBy owner: ExactGestureBridge, cancelAt now: Double) {
-    let ownerKey = ObjectIdentifier(owner)
-    for key in touchOwners.filter({ $0.value == ownerKey }).map(\.key) {
-      if let raw, let id = touchIds[key] {
-        _ = exact_gesture_step_pointer(raw, id, 3, 0, 0, now, .infinity, .infinity, nil, 0)
+    for (key, held) in touches where held.owner == ObjectIdentifier(owner) {
+      if let raw {
+        _ = exact_gesture_step_pointer(raw, held.id, 3, 0, 0, now, .infinity, .infinity, nil, 0)
       }
-      (touchIds[key], touchOwners[key]) = (nil, nil)
+      touches.removeValue(forKey: key)
     }
   }
   func hasActiveTouches(for owner: ExactGestureBridge) -> Bool {
-    touchOwners.values.contains(ObjectIdentifier(owner))
+    touches.values.contains { $0.owner == ObjectIdentifier(owner) }
   }
 
   func setDisplayLink(_ active: Bool) {
@@ -251,17 +254,14 @@ final class GestureSessionHost {
   }
 
   func drainHaptics() {
+    guard let view = sessionView else { return }
     withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 8) { kinds in
       while let raw {
         let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
         guard count > 0 else { return }
-        if let view = sessionView ?? bridges.values.first?.view {
-          if feedback == nil {
-            feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
-          }
-          for kind in kinds.prefix(count) {
-            if let cue = HapticCue(gesture: kind) { feedback?.play(cue, in: view) }
-          }
+        let feedback = HapticFeedback.forSession(view)
+        for kind in kinds.prefix(count) {
+          if let cue = HapticCue(gesture: kind) { feedback.play(cue, in: view) }
         }
         if count < kinds.count { return }
       }
@@ -302,8 +302,13 @@ final class GestureSessionHost {
     }
   }
 
-  func observeStyle(nodeId: UInt64, prop: UInt32, x: Double, y: Double, now: Double) {
-    if let raw, exact_gesture_observe_style(raw, nodeId, prop, x, y, now) { setDisplayLink(true) }
+  func observe(_ id: UInt64, mask: UInt32, values: [(Float, Float)], at time: Double?) {
+    guard let raw else { return }
+    for (i, pair) in values.enumerated() where mask & (1 << i) != 0 {
+      let active = exact_gesture_observe_style(
+        raw, id, UInt32(i), Double(pair.0), Double(pair.1), time ?? 0)
+      if time != nil && active { setDisplayLink(true) }
+    }
   }
 
   func scheduleDeadline(now: Double) {
@@ -333,10 +338,11 @@ final class GestureSessionHost {
   }
 
   fileprivate func noAnim(_ body: () -> Void) {
-    CATransaction.begin()
+    // A per-view commit can display a gesture before the rest of its frame.
+    let previous = CATransaction.disableActions()
     CATransaction.setDisableActions(true)
+    defer { CATransaction.setDisableActions(previous) }
     body()
-    CATransaction.commit()
   }
 
   func rejectReorderHold() {
@@ -347,10 +353,11 @@ final class GestureSessionHost {
   }
 
   func resetRecycledRow(_ view: UIView) {
+    ExactGestureBridge.detach(view)
     let id = UInt32(clamping: view.tag)
     if hiddenRowId == id { hiddenRowId = nil }
     reorderDisplaced.remove(id)
-    for g in (view.gestureRecognizers ?? []).compactMap({ $0 as? ExactReorderRecognizer }) {
+    for case let g as ExactReorderRecognizer in view.gestureRecognizers ?? [] {
       if reorderRecognizers[g.handleNode] === g {
         reorderRecognizers.removeValue(forKey: g.handleNode)
       }
@@ -367,7 +374,6 @@ final class GestureSessionHost {
   }
 
   func syncReorder(in sv: SessionView) {
-    sessionView = sv
     for bridge in bridges.values where bridge.targetDepth != 0 { bridge.syncPhoto(in: sv) }
     guard let raw, let snap = sv.snapshot else { return }
     var ctx = SyncCtx(sv: sv, reported: initialScrollReported)
@@ -596,8 +602,6 @@ final class GestureSessionHost {
   }
 
   func close() {
-    if sessionView == nil { feedback?.stop() }
-    feedback = nil
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)
@@ -605,12 +609,11 @@ final class GestureSessionHost {
       clearOverlay(in: sv)
       for id in reorderDisplaced { setRowDisplacement(id, dy: 0, in: sv) }
     }
-    reorderRecognizers.values.forEach { $0.view?.removeGestureRecognizer($0) }
+    for grip in reorderRecognizers.values { grip.view?.removeGestureRecognizer(grip) }
     reorderRecognizers.removeAll()
     reorderDisplaced.removeAll()
     bridges.removeAll()
-    touchIds.removeAll()
-    touchOwners.removeAll()
+    touches.removeAll()
     if let ptr = raw {
       raw = nil
       exact_gesture_session_free(ptr)
@@ -628,7 +631,6 @@ final class GestureSessionHost {
 @MainActor
 final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private let hostSession: GestureSessionHost
-  private let ownsSession: Bool
   let nodeId: UInt64
   let dsl: String
   private var primaryGestureId: UInt32 = 1
@@ -657,9 +659,10 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     photo = target
     paintLayer = host.reorderPaintLayer(id)
     let transform: ExactSceneTransform? = snap.row(id, .transform)
-    applyAuthoredStyle(
-      mask: 3, tx: Double(transform?.tx ?? 0), ty: Double(transform?.ty ?? 0),
-      scale: Double(transform?.scale ?? 1), rotate: 0, opacity: 1, height: 0, immediate: false)
+    hostSession.observe(
+      nodeId, mask: 3,
+      values: [(transform?.tx ?? 0, transform?.ty ?? 0), (transform?.scale ?? 1, 0)],
+      at: max(lastTime, CACurrentMediaTime()))
     let size = [Double(clip.width), Double(clip.height), Double(image.width), Double(image.height)]
     guard size != geometry else { return }
     geometry = size
@@ -678,16 +681,10 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
   weak var paintLayer: CALayer?
 
-  init(nodeId: UInt64, dsl: String, sessionHost: GestureSessionHost? = nil) {
+  private init(nodeId: UInt64, dsl: String, session: GestureSessionHost) {
     self.nodeId = nodeId
     self.dsl = dsl
-    if let sessionHost {
-      self.hostSession = sessionHost
-      self.ownsSession = false
-    } else {
-      self.hostSession = GestureSessionHost()
-      self.ownsSession = true
-    }
+    hostSession = session
     super.init(target: nil, action: nil)
     if let raw = hostSession.raw {
       var copy = dsl
@@ -704,138 +701,140 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     cancelsTouchesInView = false
   }
 
-  static func sync(
-    _ view: UIView, in host: AnyObject? = nil, nodeId: UInt64, dsl: String?,
-    paintLayer: CALayer? = nil, onCommit: ((UInt64, UInt32, String) -> Void)? = nil,
-    styleMask: UInt32 = 0, tx: Double = 0, ty: Double = 0, scale: Double = 1,
-    rotate: Double = 0, opacity: Double = 1, height: Double = 0, targetDepth: UInt32 = 0
-  ) {
-    if let host, let onCommit {
-      GestureSessionHost.forHost(host).onCommit = onCommit
+  static func sync(_ view: UIView, in host: SessionView, row: ExactSceneGesture, dsl: String) {
+    let session = GestureSessionHost.forHost(host)
+    let id = UInt64(row.node)
+    let depth = row.target_depth
+    let recognizers = (view.gestureRecognizers ?? []).filter {
+      $0 is ExactHeightDrag || $0 is ExactGestureBridge
     }
-    let sheet = targetDepth != 0 && dsl == ""
-    for pan in (view.gestureRecognizers ?? []).compactMap({ $0 as? ExactHeightDrag }) {
-      if sheet && pan.node == nodeId && pan.depth == targetDepth { return }
-      pan.cancelHold()
-      view.removeGestureRecognizer(pan)
-    }
-    if sheet, let host {
+    let only = recognizers.count == 1 ? recognizers.first : nil
+    if depth != 0 && dsl.isEmpty {
+      if let pan = only as? ExactHeightDrag, pan.session === session, pan.node == id,
+        pan.depth == depth
+      {
+        return
+      }
       detach(view)
-      view.addGestureRecognizer(
-        ExactHeightDrag(GestureSessionHost.forHost(host), nodeId, targetDepth))
+      view.addGestureRecognizer(ExactHeightDrag(session, id, depth))
       return
     }
-    let existing = (view.gestureRecognizers ?? []).compactMap { $0 as? ExactGestureBridge }
-    if let dsl, existing.count == 1, existing[0].nodeId == nodeId, existing[0].dsl == dsl,
-      existing[0].targetDepth == targetDepth
+    let values: [(Float, Float)]
+    if row.style_mask == 0 {
+      values = []
+    } else {
+      values = [
+        (row.tx, row.ty), (row.scale, 0), (row.rotate, 0), (row.opacity, 0), (row.height, 0),
+      ]
+    }
+    let current = only as? ExactGestureBridge
+    let bridge: ExactGestureBridge
+    if let current, current.hostSession === session, current.nodeId == id, current.dsl == dsl,
+      current.targetDepth == depth
     {
-      if targetDepth != 0 { return }
-      existing[0].paintLayer = paintLayer
-      existing[0].applyAuthoredStyle(
-        mask: styleMask, tx: tx, ty: ty, scale: scale, rotate: rotate, opacity: opacity,
-        height: height, immediate: false)
-      return
-    }
-    detach(view)
-    if let dsl {
+      bridge = current
+    } else {
+      detach(view)
       view.isMultipleTouchEnabled = true
-      let sessionHost = host.map(GestureSessionHost.forHost)
-      if let onCommit { sessionHost?.onCommit = onCommit }
-      let bridge = ExactGestureBridge(nodeId: nodeId, dsl: dsl, sessionHost: sessionHost)
-      bridge.targetDepth = targetDepth
+      // Seed the pose before registration installs the spring for later edits.
+      if depth == 0 { session.observe(id, mask: row.style_mask & 15, values: values, at: nil) }
+      bridge = ExactGestureBridge(nodeId: id, dsl: dsl, session: session)
+      bridge.targetDepth = depth
       view.addGestureRecognizer(bridge)
-      if targetDepth != 0 { return }
-      bridge.paintLayer = paintLayer
-      bridge.applyAuthoredStyle(
-        mask: styleMask, tx: tx, ty: ty, scale: scale, rotate: rotate, opacity: opacity,
-        height: height, immediate: true)
     }
+    guard depth == 0 else { return }
+    bridge.paintLayer = host.reorderPaintLayer(row.node)
+    guard row.style_mask != 0 else { return }
+    let now = max(bridge.lastTime, CACurrentMediaTime())
+    session.observe(id, mask: row.style_mask, values: values, at: now)
+    if current !== bridge || row.style_mask & 16 != 0 { bridge.sampleAndApply(now: now) }
   }
 
-  private func applyAuthoredStyle(
-    mask: UInt32, tx: Double, ty: Double, scale: Double, rotate: Double, opacity: Double,
-    height: Double, immediate: Bool
-  ) {
-    guard mask != 0 else { return }
-    let now = max(lastTime, CACurrentMediaTime())
-    let props: [(UInt32, UInt32, Double, Double)] = [
-      (1, 0, tx, ty), (2, 1, scale, 0), (4, 2, rotate, 0), (8, 3, opacity, 0), (16, 4, height, 0),
-    ]
-    for (bit, p, x, y) in props where mask & bit != 0 {
-      hostSession.observeStyle(nodeId: nodeId, prop: p, x: x, y: y, now: now)
-    }
-    if immediate || (mask & 16 != 0) { sampleAndApply(now: now) }
-  }
-
-  static func detach(_ view: UIView) {
-    for pan in (view.gestureRecognizers ?? []).compactMap({ $0 as? ExactHeightDrag }) {
+  static func detach(_ view: UIView, returningTo host: SessionView? = nil) {
+    for case let pan as ExactHeightDrag in view.gestureRecognizers ?? [] {
       pan.cancelHold()
       view.removeGestureRecognizer(pan)
     }
-    for bridge in (view.gestureRecognizers ?? []).compactMap({ $0 as? ExactGestureBridge }) {
-      bridge.close()
+    for case let bridge as ExactGestureBridge in view.gestureRecognizers ?? [] {
+      bridge.close(returningTo: host)
       view.removeGestureRecognizer(bridge)
     }
   }
 
-  static func syncReorder(in host: SessionView, onCommit: ((UInt64, UInt32, String) -> Void)? = nil)
-  {
-    let sh = GestureSessionHost.forHost(host)
-    if let onCommit { sh.onCommit = onCommit }
-    sh.syncReorder(in: host)
-  }
-  static func rejectReorderHold(in host: AnyObject) {
-    GestureSessionHost.forHost(host).rejectReorderHold()
-  }
-  static func resetRecycled(_ view: UIView, in host: AnyObject) {
-    detach(view)
-    GestureSessionHost.forHost(host).resetRecycledRow(view)
-  }
-  static func closeSession(_ host: AnyObject) { GestureSessionHost.closeHost(host) }
-
-  private func setVisual(_ transform: CGAffineTransform, alpha: CGFloat) {
+  private func setVisual(_ transform: CATransform3D?, alpha: CGFloat) {
     hostSession.noAnim {
-      visual?.transform = transform
-      paintLayer?.setAffineTransform(transform)
+      if let transform {
+        visual?.layer.transform = transform
+        paintLayer?.transform = transform
+      }
       guard targetDepth == 0 else { return }
+      if let transform { syncGestureShadow(hostSession, nodeId, transform) }
       if let view, abs(view.alpha - alpha) > 1e-4 { view.alpha = alpha }
       paintLayer?.opacity = Float(alpha)
     }
   }
 
-  func close() {
+  func close(returningTo host: SessionView? = nil) {
     (handoffScroll, dragOriginCenter) = (nil, nil)
-    setVisual(.identity, alpha: 1.0)
+    let id = UInt32(nodeId)
+    // Style may have created or recycled the paint layer earlier in this revision.
+    if targetDepth == 0, let owner = hostSession.sessionView, let view {
+      paintLayer = owner.views[id] === view ? owner.reorderPaintLayer(id) : nil
+    }
+    // A live box applies its matrix later in this revision. Resetting opacity
+    // to one in the meantime would expose a fully opaque frame.
+    let snapshot = targetDepth == 0 ? host?.snapshot : nil
+    let box: ExactSceneTransform? = snapshot?.row(id, .transform)
+    let effect: ExactSceneEffect? = snapshot?.row(id, .effect)
+    setVisual(box == nil ? CATransform3DIdentity : nil, alpha: CGFloat(effect?.opacity ?? 1))
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     hostSession.unregister(self)
-    if ownsSession { hostSession.close() }
+  }
+
+  struct Sample {
+    let offset: CGPoint
+    let scale: CGFloat
+    let angle: CGFloat
+    let alpha: CGFloat
+    let height: CGFloat
+    let active: Bool
+  }
+
+  fileprivate func sample(now: Double) -> Sample? {
+    guard let raw = hostSession.raw, view != nil else { return nil }
+    var vals = [Double](repeating: 0.0, count: 6)
+    let active = exact_gesture_sample_transform(raw, nodeId, now, &vals)
+    currentTy = vals[1]
+    return Sample(
+      offset: CGPoint(x: vals[0], y: vals[1] + reorderOffsetY), scale: CGFloat(vals[2]),
+      angle: CGFloat(vals[3]), alpha: CGFloat(min(1.0, max(0.0, vals[4]))),
+      height: CGFloat(vals[5]), active: active
+    )
   }
 
   @discardableResult
   fileprivate func sampleAndApply(now: Double) -> Bool {
-    guard let raw = hostSession.raw, view != nil else { return false }
-    var vals = [Double](repeating: 0.0, count: 6)
-    let active = exact_gesture_sample_transform(raw, nodeId, now, &vals)
-    currentTy = vals[1]
-    let transform = CGAffineTransform(
-      translationX: CGFloat(vals[0]), y: CGFloat(vals[1] + reorderOffsetY)
-    )
-    .rotated(by: CGFloat(vals[3] * .pi / 180.0))
-    .scaledBy(x: CGFloat(vals[2]), y: CGFloat(vals[2]))
-    setVisual(transform, alpha: CGFloat(min(1.0, max(0.0, vals[4]))))
-    if let view, vals[5].isFinite, vals[5] >= 0 {
-      let h = CGFloat(vals[5])
-      let dh = h - view.bounds.size.height
-      if dh != 0 {
-        hostSession.noAnim {
-          view.bounds.size.height = h
-          view.center.y += dh * 0.5
-          paintLayer?.bounds.size.height = h
-          paintLayer?.position.y += dh * 0.5
-        }
+    guard let pose = sample(now: now) else { return false }
+    if targetDepth == 0,
+      let (matrix, alpha) = gestureMotionVisual(hostSession.sessionView, nodeId, pose)
+    {
+      setVisual(matrix, alpha: alpha)
+    } else {
+      let transform = CGAffineTransform(translationX: pose.offset.x, y: pose.offset.y)
+        .rotated(by: pose.angle * .pi / 180.0)
+        .scaledBy(x: pose.scale, y: pose.scale)
+      setVisual(CATransform3DMakeAffineTransform(transform), alpha: pose.alpha)
+    }
+    if let view, pose.height.isFinite, pose.height >= 0, pose.height != view.bounds.height {
+      let offset = (pose.height - view.bounds.height) / 2
+      hostSession.noAnim {
+        view.bounds.size.height = pose.height
+        view.center.y += offset
+        paintLayer?.bounds.size.height = pose.height
+        paintLayer?.position.y += offset
       }
     }
-    return active
+    return pose.active
   }
 
   private func ancestorHitChain() -> [UInt64] {

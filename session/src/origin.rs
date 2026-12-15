@@ -959,6 +959,9 @@ impl<D: Door> Resolved for Collected<D> {
     fn state_schema(&self) -> Result<String, String> {
         self.engine.engine().state_schema()
     }
+    fn test_value(&self, path: &str) -> Result<api::TestValue, String> {
+        self.engine.engine().test_value(path)
+    }
     fn screen(&self) -> Result<Vec<String>, String> {
         self.engine.engine().screen()
     }

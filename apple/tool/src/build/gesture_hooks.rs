@@ -56,6 +56,42 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
     )
 }
 
+pub(super) fn emit_face(out: &mut String, transform: bool) {
+    out.push_str(
+        r#"  @MainActor func gestureFace(_ id: UInt32) {
+    guard let view = views[id], let s = snapshot else { return }
+    guard let row: ExactSceneGesture = s.row(id, .gesture) else {
+      ExactGestureBridge.detach(view, returningTo: self)
+      return
+    }
+"#,
+    );
+    if transform {
+        out.push_str(
+            "    if row.target_depth == 0, row.style_mask & 7 != 0 {\n      TransformHost.attached(to: self)?.release(id)\n    }\n",
+        );
+    }
+    out.push_str(
+        r#"    let dsl = stringBytes { exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }
+    ExactGestureBridge.sync(view, in: self, row: row, dsl: dsl)
+  }
+"#,
+    );
+}
+
+pub(super) fn emit_shadow(out: &mut String, hooks: &super::SwiftHooks) {
+    if !hooks.gestures {
+        return;
+    }
+    out.push_str("@MainActor @inline(__always) func syncGestureShadow(_ host: GestureSessionHost, _ node: UInt64, _ transform: CATransform3D) {\n");
+    if hooks.box_shadow {
+        out.push_str(
+            "  guard let id = UInt32(exactly: node) else { return }\n  host.sessionView?.syncBoxShadowTransform(id, transform)\n",
+        );
+    }
+    out.push_str("}\n");
+}
+
 pub(super) fn emit_pan(out: &mut String, layout_pan: bool) {
     out.push_str("@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {\n");
     if layout_pan {

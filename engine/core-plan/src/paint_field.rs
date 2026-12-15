@@ -20,6 +20,7 @@ pub enum PaintField {
     TranslatePercent,
     TranslateZ,
     Scale,
+    Rotate,
     Transition,
     TransformOrigin,
     ColorScheme,
@@ -34,9 +35,9 @@ pub enum PaintField {
     Animation,
     ExitAnimation,
     ScrollEdgeHidden,
-    Border(usize),
-    Corner(usize),
-    VectorMetric(usize),
+    Border(u8),
+    Corner(u8),
+    VectorMetric(u8),
 }
 
 impl PaintField {
@@ -106,6 +107,8 @@ pub fn field<const VECTOR_METRICS: bool>(name: &str) -> Option<PaintField> {
         Some(PaintField::TranslatePercent)
     } else if name == "translate_z" {
         Some(PaintField::TranslateZ)
+    } else if name == "rotate" {
+        Some(PaintField::Rotate)
     } else if name == "transform_origin" {
         Some(PaintField::TransformOrigin)
     } else if matches!(name, "transition" | "layout_transition") {
@@ -140,12 +143,12 @@ pub fn field<const VECTOR_METRICS: bool>(name: &str) -> Option<PaintField> {
         SIDES
             .iter()
             .position(|&s| s == side)
-            .map(PaintField::Border)
+            .map(|i| PaintField::Border(i as u8))
     } else {
         let corner = name.strip_prefix("border_radius_")?;
         CORNERS
             .iter()
             .position(|&s| s == corner)
-            .map(PaintField::Corner)
+            .map(|i| PaintField::Corner(i as u8))
     }
 }

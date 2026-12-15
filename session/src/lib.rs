@@ -49,6 +49,7 @@ mod startup;
 mod state;
 pub mod test_driver;
 mod test_faults;
+mod test_value;
 
 pub use carried::{
     built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
@@ -109,6 +110,9 @@ pub fn copy_app(from: &Path, to: &Path) -> io::Result<()> {
 pub trait Resolved {
     fn state(&self, paths: &[String]) -> Result<Vec<String>, String>;
     fn state_schema(&self) -> Result<String, String>;
+    fn test_value(&self, _path: &str) -> Result<api::TestValue, String> {
+        Err("the engine cannot read authored test values".into())
+    }
     fn screen(&self) -> Result<Vec<String>, String>;
     /// The scene as a whole snapshot would carry it; none before the app has a root.
     fn resolved(&self) -> Result<Option<Tables>, String>;
@@ -265,6 +269,9 @@ impl Resolved for CoreEngine {
     }
     fn state_schema(&self) -> Result<String, String> {
         CoreEngine::state_schema(self)
+    }
+    fn test_value(&self, path: &str) -> Result<api::TestValue, String> {
+        test_value::read(self, path)
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         CoreEngine::screen(self)

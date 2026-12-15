@@ -8,6 +8,14 @@ use exact_plan::Value;
 
 const MAX_SCHEMA_DEPTH: usize = 64;
 
+/// Read a serialized property by its decoded key. The last value of a repeated key wins.
+pub fn string_property(input: &str, key: &str) -> Option<String> {
+    if !input.contains('\\') && !input.contains(key) {
+        return None;
+    }
+    parse_json(input)?.get(key)?.as_str().map(String::from)
+}
+
 pub fn serialize(pairs: &[Value]) -> Option<String> {
     let mut out = String::from("{");
     for pair in pairs.chunks(2) {

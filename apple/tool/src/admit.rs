@@ -34,9 +34,16 @@ impl IosAdmissionRefusal {
     }
 }
 
+const ROTATION_HINT: &str = "On macOS, use a literal rotation around z. On iOS, use one rotate declaration with a literal angle or a Boolean choice between literal angles. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. On a gesture node, rotate around the z axis. Move nonzero rotations off the transformDragFor handle and its ancestors.";
+
+const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("value.style.rotate_axis", ROTATION_HINT),
+        ("value.style.rotate", ROTATION_HINT),
+        ("value.style.transform_origin", SCALE_ORIGIN_HINT),
         ("value.style.control_size", "choose among small, regular and large on a native plain, bordered, bordered-prominent or glass button"),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
@@ -428,6 +435,13 @@ pub fn check_ios_plan(
             message: format!("UIKit cannot present {name} on plan node {site}"),
             guidance: Some(if name.ends_with("DragFor") {
                 format!("Give {name} one literal ancestor id and bind its release action on the handle. A photo also needs transformgeometry and a clipping parent.")
+            } else if canvas && matches!(name, "rotate" | "rotate_axis" | "layout_transition") {
+                let attr = if name == "layout_transition" { "-exact-layout-transition" } else { "rotate" };
+                format!("Remove {attr} from this node or use a product without a Canvas drawer.")
+            } else if matches!(name, "rotate" | "rotate_axis") {
+                ROTATION_HINT.into()
+            } else if name == "transform_origin" {
+                SCALE_ORIGIN_HINT.into()
             } else {
                 format!("remove {name} from this node")
             }),
@@ -485,7 +499,7 @@ pub fn check_ios_plan(
         || plan
             .bindings
             .iter()
-            .any(|b| exact_core_plan::presentation::selects(&b))
+            .any(|b| exact_core_plan::presentation::resolves_policy(&b))
         || scene_admission
         || crate::selection::alerts(plan)
         || exact_core_link::dialog_commands_required(plan)

@@ -210,6 +210,9 @@ fn hover_source(fixture: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+#[path = "appearance/gesture.rs"]
+mod gesture;
+
 #[path = "appearance/paint.rs"]
 mod paint;
 
@@ -268,7 +271,11 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 
     let probe_swift = r#"import UIKit
 
+// Gesture input
+private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
+
 typealias SceneScrollBase = SceneTapScroll
+extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
@@ -280,6 +287,7 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
 }
 func syncBoxShadowTransformHook(_: SessionView, _: UInt32, _: CATransform3D) {}
 func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
+func presentsTransforms(_: SessionView) -> Bool { true }
 
 func nativeSearchField(_ view: UIView?) -> Bool { false }
 @MainActor
@@ -313,6 +321,7 @@ final class Snapshot {
     var orderList: [UInt32] = []
     var gradient: ExactSceneLinearGradient?
     var transform: ExactSceneTransform?
+    var paint: ExactScenePaint?
     func tier(_ node: ExactSceneNode) -> SceneTier { .view }
 
     var all: [UInt32] { orderList }
@@ -339,6 +348,7 @@ final class Snapshot {
         if table == .lineargradient, id == gradient?.node { return gradient as? T }
         if table == .effect { return effects[id] as? T }
         if table == .transform, id == transform?.node { return transform as? T }
+        if table == .paint, id == paint?.node { return paint as? T }
         return nil
     }
     func add(_ id: UInt32, parent: Int64, kind: SceneKind, flags: UInt32, frame: CGRect,
@@ -728,12 +738,94 @@ final class SessionView: UIView {
               (rotated?.toValue as? NSNumber)?.doubleValue == 0.5,
               "rotation changed the scale endpoints")
 
-        // An action can remove a transition on its very first movement.
+        // A gesture takes the layer before the transform removal arrives.
+        let outgoing = box.layer.transform
+        check(presenter.release(id), "the box lost its rotation before handoff")
+        check(CATransform3DEqualToTransform(box.layer.transform, outgoing),
+              "releasing the transform reset the pose")
+        s.transform = nil
+        layers[id] = CALayer()
+        let gesture = GestureProbe(self, id)
+        let shadow = gesture.hostSession.shadow
+        shadow.frame = box.bounds
+        layer.addSublayer(shadow)
+        let disabled = CATransaction.disableActions()
+        CATransaction.flush()
+        shadow.draws = 0
+        gesture.sampleAndApply(now: 1)
+        if CommandLine.arguments.contains("--flush-gesture") { CATransaction.flush() }
+        check(shadow.draws == 0, "gesture drew before the rest of the frame")
+        check(CATransaction.disableActions() == disabled, "gesture changed animation policy")
+        let pose = CGAffineTransform(rotationAngle: -.pi / 4).scaledBy(x: 2, y: 2)
+        check(box.transform == pose && gesture.paintLayer?.affineTransform() == pose,
+              "first gesture sample lost the rotation or scale")
+        check(box.alpha == 0.5 && gesture.paintLayer?.opacity == 0.5,
+              "first gesture sample lost the opacity")
+        check(shadow.affineTransform() == pose,
+              "outer shadow missed the first gesture sample")
+        struct Removal: SceneRevision {
+            let row: UnsafeRawPointer
+            func rows(_ array: SceneArray, _ count: inout Int) -> UnsafeRawPointer? {
+                guard array == .removals else { return nil }
+                count = 1
+                return row
+            }
+        }
+        var removal = ExactSceneRemoval(key: UInt64(id), table: SceneTable.transform.rawValue)
+        withUnsafePointer(to: &removal) { pointer in
+            presenter.applyDelta(Removal(row: UnsafeRawPointer(pointer)), on: self)
+        }
+        CATransaction.flush()
+        check(shadow.draws == 1, "gesture shadow did not draw with the frame")
+        shadow.removeFromSuperlayer()
+        check(box.transform == pose, "retiring the box erased the gesture transform")
+
+        s.transform = row
+        var effect = ExactSceneEffect()
+        effect.opacity = 0.375
+        s.effects[id] = effect
+        gesture.close(returningTo: self)
+        check(box.transform == pose && gesture.paintLayer?.affineTransform() == pose,
+              "detaching the gesture reset the pose before the box applied")
+        check(box.alpha == 0.375 && gesture.paintLayer?.opacity == 0.375,
+              "detaching the gesture reset the opacity")
+        s.effects.removeValue(forKey: id)
+        layers.removeValue(forKey: id)
+
+        // A border can add a paint layer without changing the view's transform.
         var node = ExactSceneNode()
         node.node = id
         node.generation = 1
+        node.width = Float(box.bounds.width)
+        node.height = Float(box.bounds.height)
         s.nodesMap[id] = node
         defer { s.nodesMap.removeValue(forKey: id) }
+        var border = ExactScenePaint()
+        border.node = id
+        border.top = 1
+        s.paint = border
+        style(id)
+        check(layers[id]?.affineTransform() == pose, "new paint lost the current transform")
+        s.paint = nil
+        style(id)
+        check(layers[id] == nil && box.transform == pose, "removing paint changed the pose")
+
+        // Style runs before the old gesture departs or its recognizer is replaced.
+        s.transform = nil
+        for removed in [true, false] {
+            let old = GestureProbe(self, id)
+            old.sampleAndApply(now: 2)
+            s.paint = border
+            style(id)
+            check(layers[id]?.affineTransform() == pose, "the border missed the gesture pose")
+            old.close(returningTo: removed ? self : nil)
+            check(box.transform == .identity && layers[id]?.affineTransform() == .identity &&
+                  layers[id]?.opacity == 1, "the new border kept a retired gesture pose")
+            s.paint = nil
+            style(id)
+        }
+
+        // An action can remove a transition on its very first movement.
         row.touch_action = 4 | 8
         s.transform = row
         presenter.sync(id, on: self)
@@ -909,6 +1001,7 @@ final class SessionView: UIView {
     }
 }
 "#;
+    let probe_swift = probe_swift.replace("// Gesture input", &gesture::swift());
     fs::write(dir.join("Probe.swift"), probe_swift).map_err(|e| e.to_string())?;
 
     let sdk = exact_apple_tool::sdk_tool(
@@ -1050,6 +1143,14 @@ final class SessionView: UIView {
         device.install(&product)?;
         for (arguments, expected) in [
             (&[][..], serde_json::json!([])),
+            (
+                &["--flush-gesture"][..],
+                serde_json::json!(["gesture drew before the rest of the frame"]),
+            ),
+            (
+                &["--omit-gesture-shadow"][..],
+                serde_json::json!(["outer shadow missed the first gesture sample"]),
+            ),
             (
                 &["--scroll-surface-occludes"][..],
                 serde_json::json!(["front scroller hides overflowing control behind it"]),

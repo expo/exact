@@ -111,42 +111,25 @@ pub fn selection(plan: &Plan) -> u8 {
 /// independent of whether the build tool itself was compiled with `--cfg exact_native`.
 pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
     plan.bindings.iter().fold(handlers(plan), |mask, b| {
-        mask | binding_for(&b, scene_admission)
+        mask | binding_for(&b, |id| {
+            crate::support::native_reader_for(id, scene_admission)
+        })
     })
-}
-
-fn binding_for(b: &exact_plan::BindingsRow, scene_admission: bool) -> u8 {
-    #[cfg(not(exact_core_no_std))]
-    if crate::presentation::selects(b) {
-        return PRESENTATION;
-    }
-    use exact_schema::StyleId;
-    match b.kind {
-        BindingKind::Prop => crate::support::native_reader_for(b.id, scene_admission),
-        BindingKind::Style
-            if b.id == StyleId::Opacity as u16 || b.id == StyleId::PointerEvents as u16 =>
-        {
-            EFFECT
-        }
-        BindingKind::Style
-            if b.id == StyleId::ScrollSnapType as u16
-                || b.id == StyleId::ScrollSnapAlign as u16 =>
-        {
-            SNAP
-        }
-        _ => 0,
-    }
 }
 
 #[cfg(exact_native)]
 pub(crate) fn binding(b: &exact_plan::BindingsRow) -> u8 {
+    binding_for(b, crate::support::native_reader)
+}
+
+fn binding_for(b: &exact_plan::BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::selects(b) {
+    if crate::presentation::resolves_policy(b) {
         return PRESENTATION;
     }
     use exact_schema::StyleId;
     match b.kind {
-        BindingKind::Prop => crate::support::native_reader(b.id),
+        BindingKind::Prop => reader(b.id),
         BindingKind::Style
             if b.id == StyleId::Opacity as u16 || b.id == StyleId::PointerEvents as u16 =>
         {

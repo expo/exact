@@ -1,8 +1,12 @@
-//! Apple timings are resolved once per plan and gated per mounted row. Dynamic scale, opacity and
-//! dimensions continue to come from the mounted row, including in keyed lists.
+//! Apple timings are resolved once per plan and gated per mounted row. Rotation, scale,
+//! opacity and dimensions come from the mounted row, including in keyed lists.
+pub use crate::paint::rotates;
 use crate::sites::{enclosing, literal_prop};
+use crate::AdmissionHost;
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
-use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
+use exact_plan::{
+    BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId,
+};
 use exact_scene::TransitionTiming;
 use exact_schema::{PropId, StyleId};
 use std::collections::BTreeMap;
@@ -15,7 +19,6 @@ pub struct Presentation {
     pub continuous: bool,
     /// A local selection boundary. Unspecified children inherit from their owner.
     pub selection: Option<bool>,
-    pub rotation: Option<([f32; 3], f32)>,
     /// Low two bits select auto, none, pan-x or pan-y. Bits 2 and 3
     /// request incremental pan deltas and the matching release velocity.
     pub touch: u32,
@@ -37,7 +40,86 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
-pub fn selects(b: &BindingsRow) -> bool {
+pub(crate) struct RotationChecks {
+    pub binding: fn(&Plan, &BindingsRow, AdmissionHost) -> bool,
+    pub node: fn(&Plan, &NodesRow, AdmissionHost) -> bool,
+    pub photo: Option<fn(&Plan, NodesId) -> Option<(NodesId, BindingsId)>>,
+}
+
+impl crate::paint::PaintUnit {
+    /// `CHOICES` links guard checks for computed rotations. `PHOTO` links the
+    /// ancestor check for a plan with a `transformDragFor` handle.
+    pub const fn with_rotation<const CHOICES: bool, const PHOTO: bool>(mut self) -> Self {
+        self.rotation = Some(
+            &const {
+                RotationChecks {
+                    binding: |p, b, host| {
+                        if host == AdmissionHost::AppKit {
+                            planar_rotation(p, b).is_some()
+                        } else {
+                            rotation_choices::<CHOICES>(p, b, false).is_some()
+                        }
+                    },
+                    node: |p, node, host| match host {
+                        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas => {
+                            paired_rotations(p, node, |_, _| true)
+                        }
+                        _ => rotation_on_node::<CHOICES>(p, node),
+                    },
+                    photo: if PHOTO {
+                        Some(photo_rotation::<CHOICES>)
+                    } else {
+                        None
+                    },
+                }
+            },
+        );
+        self
+    }
+
+    pub const fn with_scale_origin(mut self) -> Self {
+        self.scale_origin = Some(scale_origin);
+        self
+    }
+}
+
+/// Repeated literals pair in declaration order, including on planar hosts.
+fn paired_rotations(
+    p: &Plan,
+    node: &NodesRow,
+    mut accepts: impl FnMut(usize, &BindingsRow) -> bool,
+) -> bool {
+    let fields = |style| {
+        node.bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(move |b| b.kind == BindingKind::Style && b.id == style as u16)
+    };
+    let mut axes = fields(StyleId::RotateAxis);
+    fields(StyleId::Rotate).enumerate().all(|(index, angle)| {
+        axes.next()
+            .is_some_and(|axis| p.code(axis.expr) == p.code(angle.expr))
+            && accepts(index, &angle)
+    }) && axes.next().is_none()
+}
+
+/// Each UIKit mount has one choice index for rotation, so a computed
+/// declaration must stand alone. The gesture presenter needs a planar pose.
+pub fn rotation_on_node<const CHOICES: bool>(p: &Plan, node: &NodesRow) -> bool {
+    let Some(gesture) = gesture_owner::<false>(p, node) else {
+        return false;
+    };
+    let mut computed = false;
+    paired_rotations(p, node, |index, angle| {
+        computed |= CHOICES && crate::literal_value(p, angle).is_none();
+        (!computed || (index == 0 && crate::code::scalar_choice(p, node.arm, angle)))
+            && (gesture == Gesture::Absent || rotation_choices::<CHOICES>(p, angle, true).is_some())
+    })
+}
+
+/// These declarations need a plan-wide presentation policy. Each mounted
+/// row supplies its rotation directly from paint.
+pub fn resolves_policy(b: &BindingsRow) -> bool {
     match b.kind {
         BindingKind::Prop => matches!(
             PropId::from_wire(b.id),
@@ -50,30 +132,41 @@ pub fn selects(b: &BindingsRow) -> bool {
                     | StyleId::TouchAction
                     | StyleId::Transition
                     | StyleId::LayoutTransition
-                    | StyleId::Rotate
-                    | StyleId::RotateAxis
                     | StyleId::TransformOrigin
             )
         ),
     }
 }
 
-impl Presentation {
-    /// The gesture presenter owns an affine transform and accepts rotation around z.
-    pub fn planar_rotation(self) -> Option<f32> {
-        let ([x, y, z], angle) = self.rotation?;
-        if x != 0. || y != 0. {
-            return None;
-        }
-        Some(if z < 0. { -angle } else { angle })
+// Dynamic paint resolves token names before parsing. In a decoded plan, a
+// token named "1turn" could move a container admitted for an identity pose.
+fn rotation_value(plan: &Plan, value: &exact_plan::Value) -> Option<([f32; 3], f32)> {
+    if value
+        .as_str()
+        .is_some_and(|s| crate::theme::any_token(plan, s).is_some())
+    {
+        return None;
     }
+    crate::paint::rotation(value)
+}
 
+/// Signed degrees for a literal rotation on AppKit or the Android canvas.
+pub fn planar_rotation(plan: &Plan, binding: &BindingsRow) -> Option<f32> {
+    if !rotates(binding) {
+        return None;
+    }
+    let value = crate::literal_value(plan, binding)?;
+    planar_degrees(rotation_value(plan, &value)?)
+}
+
+/// Affine presenters turn a negative z axis into the opposite angle.
+pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
+    (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
+}
+
+impl Presentation {
     pub fn styled(self) -> bool {
-        self.rotation.is_some_and(|(_, degrees)| degrees != 0.)
-            || self.continuous
-            || self.touch != 0
-            || self.transitions != 0
-            || self.target
+        self.continuous || self.touch != 0 || self.transitions != 0 || self.target
     }
 
     fn timing(row: &Transition) -> Option<TransitionTiming> {
@@ -151,18 +244,6 @@ impl Presentation {
 
     fn style(&mut self, plan: &Plan, b: &BindingsRow) -> Option<()> {
         let id = StyleId::from_bit(b.id.into())?;
-        if matches!(id, StyleId::Rotate | StyleId::RotateAxis) {
-            let rotation = match crate::code::Scan::default()
-                .literal(plan.code(b.expr))
-                .ok()?
-            {
-                crate::code::Value::Str(id) => exact_schema::rotation::parse(plan.str(id))?,
-                crate::code::Value::Number(n) if (n as f32).is_finite() => ([0., 0., 1.], n as f32),
-                _ => return None,
-            };
-            self.rotation = Some(rotation);
-            return Some(());
-        }
         if matches!(id, StyleId::Transition | StyleId::LayoutTransition)
             && crate::direct(plan.code(b.expr), Opcode::Str).is_none()
         {
@@ -211,10 +292,45 @@ impl Presentation {
     }
 }
 
+/// Check all choices and report whether any can move the box.
+fn rotation_choices<const CHOICES: bool>(
+    plan: &Plan,
+    b: &BindingsRow,
+    planar: bool,
+) -> Option<bool> {
+    let ty =
+        crate::direct(plan.code(b.expr), Opcode::LoadDerive).map(|id| plan.derives[id as usize].ty);
+    let mut moves = false;
+    let mut check = |value: exact_plan::Value| {
+        if ty.is_some_and(|ty| !value.conforms(plan, ty)) {
+            return None;
+        }
+        let rotation = rotation_value(plan, &value)?;
+        moves |= rotation.1 != 0.;
+        (!planar || planar_degrees(rotation).is_some()).then_some(())
+    };
+    if let Some(value) = crate::literal_value(plan, b) {
+        check(value)?;
+    } else if CHOICES {
+        // Persisted or host-supplied state can select an angle but cannot bound its values.
+        let expr = crate::code::value_expr(plan, b)?;
+        if crate::direct(plan.code(expr), Opcode::LoadSlot).is_some() {
+            return None;
+        }
+        crate::code::guarded_values::<0>(plan, b, check)?;
+    } else {
+        return None;
+    }
+    Some(moves)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
+    if rotates(binding) {
+        return rotation_choices::<true>(plan, binding, false).is_some();
+    }
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
-            || (selects(binding) && Presentation::default().style(plan, binding).is_some()))
+            || (resolves_policy(binding) && Presentation::default().style(plan, binding).is_some()))
 }
 
 fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
@@ -261,24 +377,14 @@ pub(crate) fn android_motion_refusal(
 }
 
 /// AppKit plays layout, scale, opacity, translation and background color on native layers.
-pub(crate) fn appkit_transition(plan: &Plan, binding: &BindingsRow) -> bool {
+pub(crate) fn transition_supported(
+    plan: &Plan,
+    binding: &BindingsRow,
+    host: AdmissionHost,
+) -> bool {
     let mut policy = Presentation::default();
-    policy.style(plan, binding).is_some() && policy.transitions & !(64 | 16 | 0b111) == 0
-}
-
-/// Signed degrees that an affine presenter can apply around the z axis.
-pub fn planar_rotation(plan: &Plan, binding: &BindingsRow) -> Option<f32> {
-    if binding.kind != BindingKind::Style
-        || !matches!(
-            StyleId::from_bit(binding.id.into()),
-            Some(StyleId::Rotate | StyleId::RotateAxis)
-        )
-    {
-        return None;
-    }
-    let mut policy = Presentation::default();
-    policy.style(plan, binding)?;
-    policy.planar_rotation()
+    policy.style(plan, binding).is_some()
+        && (host != AdmissionHost::AppKit || policy.transitions & !(64 | 16 | 0b111) == 0)
 }
 
 fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
@@ -314,6 +420,29 @@ fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
     found
 }
 
+/// Photo drags use an unrotated coordinate system from the handle to the root.
+/// The target receives translation and scale from the gesture presenter.
+fn photo_rotation<const CHOICES: bool>(
+    plan: &Plan,
+    handle: NodesId,
+) -> Option<(NodesId, BindingsId)> {
+    crate::ancestor_nodes(plan, Some(handle), None)
+        .into_iter()
+        .find_map(|node| {
+            let (id, angle) = plan
+                .node(node)
+                .bindings
+                .iter()
+                .filter_map(|id| {
+                    let b = plan.binding(id);
+                    (b.kind == BindingKind::Style && b.id == StyleId::Rotate as u16)
+                        .then_some((id, b))
+                })
+                .last()?;
+            (rotation_choices::<CHOICES>(plan, &angle, false) == Some(true)).then_some((node, id))
+        })
+}
+
 /// A missing, ambiguous or computed target must not leave an inert handle.
 pub fn invalid_handles(plan: &Plan) -> impl Iterator<Item = (u32, &'static str)> + '_ {
     plan.nodes.iter().enumerate().filter_map(|(i, node)| {
@@ -343,6 +472,9 @@ pub fn invalid_handles(plan: &Plan) -> impl Iterator<Item = (u32, &'static str)>
                 },
             ));
         }
+        if photo {
+            return photo_rotation::<true>(plan, handle).map(|(node, _)| (node.0, "rotate"));
+        }
         None
     })
 }
@@ -356,7 +488,7 @@ pub fn resolve(plan: &Plan) -> Policies {
             .bindings
             .iter()
             .map(|id| plan.binding(id))
-            .filter(selects)
+            .filter(resolves_policy)
         {
             if b.kind == BindingKind::Style {
                 row.style(plan, &b);
@@ -401,7 +533,7 @@ pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style
         && b.id == StyleId::TransformOrigin as u16
         && crate::direct(plan.code(b.expr), Opcode::Str).is_some()
-        && !has_gesture(plan, node)
+        && !may_have_gesture(plan, node)
         && !node
             .bindings
             .iter()
@@ -423,50 +555,174 @@ pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
 }
 
 pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {
-    node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
-        b.kind == BindingKind::Prop
-            && b.id == exact_schema::PropId::Dataset as u16
-            && gesture_dataset(plan, b.expr)
-    })
+    matches!(
+        gesture_owner::<false>(plan, node),
+        Some(Gesture::Optional | Gesture::Present)
+    )
 }
 
-// Dataset keys are unconditional literals. Follow one path through each value
-// expression and track which stack entries still hold the reserved literal.
-fn gesture_dataset(plan: &Plan, code: exact_plan::Code) -> bool {
-    use exact_plan::{bytecode::instructions, Opcode as Op, Stdlib, TypesId};
+/// An opaque dataset can still publish a gesture. Keep the bridge available
+/// and leave its translation channel free.
+pub fn may_have_gesture(plan: &Plan, node: &NodesRow) -> bool {
+    gesture_owner::<false>(plan, node) != Some(Gesture::Absent)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gesture {
+    Absent,
+    Optional,
+    Present,
+}
+
+/// A gesture row takes the transform while its key is present. NativeProps
+/// omits an absent optional value, so a changing gesture can need both presenters.
+pub fn uses_box_transform(plan: &Plan, node: &NodesRow, vector: bool) -> bool {
+    let (mut rotation, mut scale) = (None, None);
+    for b in node.bindings.iter().map(|id| plan.binding(id)) {
+        if resolves_policy(&b) {
+            return true;
+        }
+        if b.kind == BindingKind::Style {
+            match StyleId::from_bit(b.id.into()) {
+                Some(StyleId::Rotate) => rotation = Some(b),
+                Some(StyleId::Scale) if !vector => scale = Some(b),
+                _ => {}
+            }
+        }
+    }
+    let moves = rotation.is_some_and(|b| rotation_choices::<true>(plan, &b, false) != Some(false))
+        || scale.is_some_and(|b| {
+            !matches!(crate::literal_value(plan, &b), Some(exact_plan::Value::Number(n)) if n as f32 == 1.)
+        });
+    moves && gesture_owner::<true>(plan, node) != Some(Gesture::Present)
+}
+
+/// A decoded dataset can supply the serialized value directly. An open
+/// string cannot establish which presenter owns the transform.
+/// Only product selection needs to prove that a key is always present.
+fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<Gesture> {
+    let mut datasets = node
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Dataset as u16);
+    let Some(dataset) = datasets.next() else {
+        return Some(Gesture::Absent);
+    };
+    if datasets.next().is_some() {
+        return None;
+    }
+    if let Some(id) = crate::direct(plan.code(dataset.expr), Opcode::Str) {
+        return Some(if gesture_spec(plan.str(StrId(id))).is_some() {
+            Gesture::Present
+        } else {
+            Gesture::Absent
+        });
+    }
+    gesture_dataset::<PRESENCE>(plan, node.arm, dataset.expr)
+}
+
+pub fn gesture_spec(dataset: &str) -> Option<String> {
+    exact_core_eval::native_props::string_property(dataset, "exact-gesture")
+}
+
+// Dataset keys are unconditional literals. A branch may compute a value,
+// but a key written on just one path cannot establish gesture ownership.
+fn gesture_dataset<const PRESENCE: bool>(
+    plan: &Plan,
+    arm: Option<exact_plan::ArmsId>,
+    code: exact_plan::Code,
+) -> Option<Gesture> {
+    use exact_plan::{bytecode::instructions, Opcode as Op, Stdlib, TypeKind, TypesId};
+    #[derive(Clone, Copy, PartialEq)]
+    enum Input {
+        Literal(bool),
+        Present,
+        Optional,
+    }
+    use Input::*;
+    fn merge(stack: &mut [Input], other: &[Input]) -> Option<()> {
+        if stack.len() != other.len() {
+            return None;
+        }
+        for (a, b) in stack.iter_mut().zip(other) {
+            if a != b {
+                *a = if *a == Optional || *b == Optional {
+                    Optional
+                } else {
+                    Present
+                };
+            }
+        }
+        Some(())
+    }
+    let scalar = |kind| matches!(kind, TypeKind::String | TypeKind::Bool | TypeKind::Number);
     let mut stack = Vec::new();
-    let mut next = 0;
-    for instruction in instructions(plan.code(code)) {
-        let Ok(op) = instruction else { return false };
-        if op.pc < next {
+    let mut joins: BTreeMap<usize, Vec<Input>> = BTreeMap::new();
+    let mut callback_end = 0;
+    let mut falls_through = true;
+    let mut ops = instructions(plan.code(code));
+    while let Some(instruction) = ops.next() {
+        let op = instruction.ok()?;
+        if op.pc < callback_end {
+            continue;
+        }
+        if let Some(incoming) = joins.remove(&op.pc) {
+            if falls_through {
+                merge(&mut stack, &incoming)?;
+            } else {
+                stack = incoming;
+                falls_through = true;
+            }
+        } else if !falls_through {
             continue;
         }
         let id = op.args[0] as usize;
         let pop = match op.op {
             Op::NativeProps => {
-                return stack.len() == 2 * id && stack.iter().step_by(2).any(|&key| key)
+                if !joins.is_empty()
+                    || stack.len() != 2 * id
+                    || ops.next()?.ok()?.op != Op::Return
+                    || ops.next().is_some()
+                {
+                    return None;
+                }
+                let mut gesture = Gesture::Absent;
+                for pair in stack.chunks_exact(2) {
+                    let Literal(key) = pair[0] else { return None };
+                    if key && gesture != Gesture::Present {
+                        gesture = if pair[1] == Optional {
+                            Gesture::Optional
+                        } else {
+                            Gesture::Present
+                        };
+                    }
+                }
+                return Some(gesture);
             }
-            Op::Jump | Op::Map | Op::Filter => {
-                next = id;
+            Op::Jump | Op::JumpIfFalse | Op::JumpIfNone => {
+                if op.op == Op::JumpIfFalse {
+                    stack.pop()?;
+                }
+                if let Some(incoming) = joins.get_mut(&id) {
+                    merge(incoming, &stack)?;
+                } else {
+                    joins.insert(id, stack.clone());
+                }
+                falls_through = op.op != Op::Jump;
                 continue;
             }
-            Op::JumpIfNone
-            | Op::DropLocal
-            | Op::Some
-            | Op::Unwrap
-            | Op::Field
-            | Op::Neg
-            | Op::Not => continue,
-            Op::JumpIfFalse | Op::Pop | Op::BindLocal => {
-                stack.pop();
+            Op::Map | Op::Filter => {
+                callback_end = id;
+                1
+            }
+            Op::DropLocal => continue,
+            Op::Some | Op::Unwrap | Op::Field | Op::Neg | Op::Not => 1,
+            Op::Pop | Op::BindLocal => {
+                stack.pop()?;
                 continue;
             }
-            Op::Call => {
-                let Some(f) = Stdlib::from_wire(id as u8) else {
-                    return false;
-                };
-                f.arity()
-            }
+            Op::Call => Stdlib::from_wire(id as u8)?.arity(),
             Op::List => id,
             Op::Record => plan.type_(TypesId(id as u32)).fields.len as usize,
             Op::Add
@@ -487,7 +743,7 @@ fn gesture_dataset(plan: &Plan, code: exact_plan::Code) -> bool {
             | Op::StoreSlot
             | Op::Refresh
             | Op::MoreResource
-            | Op::RetryResource => return false,
+            | Op::RetryResource => return None,
             Op::Number
             | Op::Bool
             | Op::Str
@@ -514,11 +770,31 @@ fn gesture_dataset(plan: &Plan, code: exact_plan::Code) -> bool {
             | Op::FailedMutation
             | Op::FailureMutation => 0,
         };
-        let Some(start) = stack.len().checked_sub(pop) else {
-            return false;
-        };
+        let start = stack.len().checked_sub(pop)?;
         stack.truncate(start);
-        stack.push(op.op == Op::Str && plan.str(StrId(id as u32)) == "exact-gesture");
+        stack.push(match op.op {
+            Op::Str if joins.is_empty() => Literal(plan.str(StrId(id as u32)) == "exact-gesture"),
+            Op::Str | Op::Bool | Op::Number | Op::Some | Op::Concat => Present,
+            Op::LoadSlot if PRESENCE && scalar(plan.type_(plan.slots.get(id)?.ty).kind) => Present,
+            Op::LoadItem | Op::LoadBound | Op::LoadIndex
+                if PRESENCE
+                    && crate::code::frame_kind(plan, arm, op.op, op.args[0])
+                        .is_some_and(scalar) =>
+            {
+                Present
+            }
+            // At-read derives and component arguments can bypass settlement's type check.
+            Op::LoadDerive
+                if PRESENCE
+                    && plan
+                        .derives
+                        .get(id)
+                        .is_some_and(|d| !d.unsettled && scalar(plan.type_(d.ty).kind)) =>
+            {
+                Present
+            }
+            _ => Optional,
+        });
     }
-    false
+    None
 }

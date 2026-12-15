@@ -592,20 +592,47 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
     carrier.arm(false);
 }
 
-/// Compile and launch an in-process `ibex3` carrier for an app's `app.ts` in hostless sessions
-/// (e.g. `exact test`) without requiring external `esbuild`/`tsc` tooling (`LLP 1208`).
-pub(crate) fn inline_ibex_carrier(
+fn app_bytecode(
     app: &Path,
-    plan_bytes: Vec<u8>,
-    tell: std::sync::mpsc::Sender<crate::Msg>,
-) -> Result<Hostless, String> {
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    build: Option<crate::cli::AppBuilder>,
+) -> Result<Vec<u8>, String> {
+    use exact_js_ibex_compile::{compile_app_entry, AppEntry};
+
     let source =
         std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
-    let compiled = exact_js_ibex_compile::compile_module("app.ts", &source)
-        .map_err(|e| format!("compile app.ts: {e}"))?;
+    match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
+        AppEntry::Standalone(bytes) => Ok(bytes),
+        AppEntry::NeedsBundle(import) => {
+            let build = build.ok_or_else(|| format!("compile app.ts importing {import:?}: run exact test with the TypeScript build tools"))?;
+            let declarations = map
+                .publication_declarations(plan, true, false)?
+                .ok_or("missing TypeScript declarations for app.ts")?;
+            let expected =
+                exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
+            build(app, &declarations.text, &expected)
+                .map_err(|e| format!("compile app.ts importing {import:?}: {e}"))
+        }
+    }
+}
+
+/// A suite can reuse immutable bytecode. Each case gets a new module instance.
+pub(super) fn inline_ibex_carrier(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    module: crate::startup::SuiteModule,
+    tell: std::sync::mpsc::Sender<crate::Msg>,
+) -> Result<Hostless, String> {
+    let compile = || app_bytecode(app, plan, map, module.build);
+    let bytes = match module.cache {
+        Some(cell) => cell.get_or_init(compile).clone()?,
+        None => compile()?,
+    };
     let worker = Arc::new(exact_js_ibex::IbexCarrierWorker::start(
-        plan_bytes,
-        compiled.bytes,
+        plan.encode(),
+        bytes,
         exact_js_api::EngineConfig::default(),
         "exact-test-ibex",
     )?);

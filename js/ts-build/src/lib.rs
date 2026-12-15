@@ -231,6 +231,28 @@ pub fn build_with_public_env(
     build_snapshot(tools, req, public_env, output, None)
 }
 
+/// Build the app module used by native products and hostless tests with dependencies.
+pub fn app_bytecode(
+    app: &Path,
+    contract_dts: &str,
+    expected_sources: &[String],
+    mode: BuildMode,
+) -> Result<Vec<u8>, String> {
+    let app = app.canonicalize().map_err(|e| e.to_string())?;
+    let request = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts,
+        expected_sources,
+        dep_root: None,
+        grants: Default::default(),
+        mode,
+    };
+    build_with_hoisted_packages(&request)
+        .and_then(|bundle| compile_to_ibc(&bundle))
+        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+}
+
 /// Opt in to one application-level installation per package, searching the
 /// app and then its ancestors. Other build paths retain their explicit root.
 pub fn build_with_hoisted_packages(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {

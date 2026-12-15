@@ -526,6 +526,10 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         || exact_core_link::plan_uses_gradient(plan)
         || fields::content_insets(plan, exact_schema::NodeType::Text)
         || exact_core_link::plan_uses_foreground_blur(plan)
+        || plan
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::presentation::rotates(&b))
         || press_haptics(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -737,17 +741,11 @@ pub(crate) fn uses_box_transforms(plan: &exact_plan::Plan) -> bool {
     }
     let vectors = vector_sites(plan);
     plan.nodes.iter().enumerate().any(|(site, node)| {
-        node.bindings.iter().any(|id| {
-            let binding = plan.binding(id);
-            if binding.kind != exact_plan::BindingKind::Style
-                || binding.id != exact_schema::StyleId::Scale as u16
-            {
-                return exact_core_plan::presentation::selects(&binding);
-            }
-            !vectors.contains(&(site as u32))
-                && !matches!(exact_core_plan::literal_value(plan, &binding), Some(exact_plan::Value::Number(n)) if n as f32 == 1.0)
-                && !exact_apple_stamp::gesture::has_gesture(plan, &node)
-        })
+        exact_core_plan::presentation::uses_box_transform(
+            plan,
+            &node,
+            vectors.contains(&(site as u32)),
+        )
     })
 }
 
@@ -834,12 +832,11 @@ pub(crate) fn style_refusals_for_product(
                 .extend(ancestor_nodes(plan, Some(exact_plan::NodesId(site)), None).map(|id| id.0));
         }
     }
-    plan.nodes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !vectors.contains(&(*i as u32)))
-        .flat_map(|(i, n)| {
+    exact_apple_stamp::classify::uikit_style_nodes(plan, vectors)
+        .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
+            let mut style =
+                exact_apple_stamp::classify::uikit_node_style(plan, exact_plan::NodesId(i as u32));
             let reorder_handle = has_reorder_handle(plan, &n);
             let (parents, promoted) = (&parents, &promoted);
             let competing_pan = n
@@ -847,7 +844,7 @@ pub(crate) fn style_refusals_for_product(
                 .iter()
                 .any(|h| plan.handler(h).event == exact_plan::EventKind::Pan)
                 && (canvas
-                    || gesture
+                    || exact_core_plan::presentation::may_have_gesture(plan, &n)
                     || reorder_handle
                     || n.bindings.iter().any(|id| {
                         let b = plan.binding(id);
@@ -861,10 +858,7 @@ pub(crate) fn style_refusals_for_product(
                             )
                     }));
             let is_input = n.node_type == NodeType::TextInput as u8;
-            n.bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|b| b.kind == exact_plan::BindingKind::Style)
+            styles
                 .filter_map(move |b| {
                     let id = b.id as u32;
                     let conflicts = (id == StyleId::Hyphens as u32
@@ -873,15 +867,11 @@ pub(crate) fn style_refusals_for_product(
                         && (parents.contains(&(i as u32))
                             || ancestor_nodes(plan, n.parent, n.arm)
                                 .any(|id| promoted.contains(&id.0)));
-                    let (name, carried) = exact_apple_stamp::classify::uikit_node_style(
-                        plan,
-                        exact_plan::NodesId(i as u32),
-                        &b,
-                        gesture,
-                        conflicts,
-                    );
+                    let (name, carried) = style(&b, conflicts);
                     if canvas
                         && (id == StyleId::BackgroundImage as u32
+                            || id == StyleId::Rotate as u32
+                            || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)
                             || exact_core_plan::selection_binding(plan, &b))
                     {

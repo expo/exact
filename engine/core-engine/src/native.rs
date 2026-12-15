@@ -1214,29 +1214,6 @@ pub(super) fn field(
     Ok(())
 }
 
-fn gesture_spec(dataset: &str) -> Option<String> {
-    // NativeProps emits compact JSON and escapes quotes inside dataset values.
-    let (_, rest) = dataset.split_once("\"exact-gesture\":\"")?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            },
-            other => out.push(other),
-        }
-    }
-    None
-}
-
 pub(super) fn press_feedback(
     sides: &mut Sides,
     node: u32,
@@ -1263,7 +1240,10 @@ pub(super) fn present<const SELECT: u32>(
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
-    if SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0 {
+    // AppKit has no gesture presenter. Its box keeps the authored transform.
+    if !cfg!(exact_host_appkit)
+        && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
+    {
         record_gesture(sides, node, row, style, paint, presentation);
     }
     if SELECT & exact_core_plan::STYLED != 0 && kind.flags() & exact_scene::flag::SCROLLS != 0 {
@@ -1332,7 +1312,11 @@ fn record_gesture(
         let Some(Value::Str(raw)) = columns.get(PropId::Dataset as u16) else {
             return;
         };
-        let Some(spec) = raw.try_string().ok().and_then(|text| gesture_spec(&text)) else {
+        let Some(spec) = raw
+            .try_string()
+            .ok()
+            .and_then(|text| exact_core_plan::presentation::gesture_spec(&text))
+        else {
             return;
         };
         spec
@@ -1352,10 +1336,14 @@ fn record_gesture(
         }
         None => 1.0,
     };
-    let rotate = presentation.planar_rotation().map_or(0., |angle| {
-        mask |= 1 << 2;
-        angle
-    });
+    let rotate = paint
+        .and_then(|p| p.rotation)
+        .map(exact_core_plan::paint::Rotation::transform)
+        .and_then(exact_core_plan::presentation::planar_degrees)
+        .map_or(0., |angle| {
+            mask |= 1 << 2;
+            angle
+        });
     let opacity = match paint.and_then(|p| p.opacity) {
         Some(o) => {
             mask |= 1 << 3;

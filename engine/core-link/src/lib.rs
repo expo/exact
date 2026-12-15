@@ -194,10 +194,16 @@ fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
 
 /// The paint unit of a session that can load any plan: its walk passes by every row of
 /// the admission table with no unit.
-const BOUND_PAINT: paint::PaintUnit = paint::dynamic_bound_with::<BOUND_ROWS>();
+const BOUND_PAINT: paint::PaintUnit = loader_paint::<BOUND_ROWS>();
 const BOUND_ROWS: u32 =
     exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::ROOT_FONT;
 const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
+
+const fn loader_paint<const ROWS: u32>() -> paint::PaintUnit {
+    paint::dynamic_bound_with::<ROWS>()
+        .with_rotation::<true, true>()
+        .with_scale_origin()
+}
 
 /// The columns a session may be given.
 const METRIC_COLUMNS: [StyleColumn; 6] = [
@@ -236,7 +242,7 @@ const fn dynamic_for<const ROWS: u32>(column: StyleColumn) -> Links {
     const fn unit<const COLUMN: usize, const ROWS: u32>() -> StyleUnit {
         StyleUnit {
             parse: parse_in::<COLUMN>,
-            paint: Some(&const { paint::dynamic_bound_with::<ROWS>() }),
+            paint: Some(&const { loader_paint::<ROWS>() }),
             ..DYNAMIC_STYLES
         }
     }
@@ -397,46 +403,40 @@ fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool, tier2: bool) -> &'sta
 
 pub(crate) use exact_core_plan::literal_value;
 
+// The Android build uses the general emitters. Its compiled configuration
+// selects the canvas tables. An explicit terminal or Apple target takes precedence.
+fn emit_current(p: &Plan, images: bool, tier2: bool, development: bool) -> Result<String, String> {
+    let canvas = (cfg!(exact_native) && AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas)
+        .then_some(NativeTarget {
+            host: AdmissionHost::AndroidCanvas,
+            scene_admission: None,
+        });
+    let images = images || exact_core_plan::IMAGE_NODES;
+    emit_for(p, false, images, tier2, canvas, false, development).map(|(src, _)| src)
+}
+
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(
-        p,
-        false,
-        exact_core_plan::IMAGE_NODES,
-        false,
-        None,
-        false,
-        false,
-    )
-    .map(|(src, _)| src)
+    emit_current(p, false, false, false)
 }
 
 /// Emit product-scoped runtime links for a host whose scene catalogue carries
 /// image nodes and sources (`exact_canvas_images`), even when the build tool
 /// itself is compiled without that cfg.
 pub fn emit_images(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, false, None, false, false).map(|(src, _)| src)
+    emit_current(p, true, false, false)
 }
 
 /// Emit product-scoped Tier-2 runtime links selecting `driver_*_tier2` for `p`'s exact
 /// solver set (`LLP 1236.000` D1, `P9`, `P18`).
 pub fn emit_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(
-        p,
-        false,
-        exact_core_plan::IMAGE_NODES,
-        true,
-        None,
-        false,
-        false,
-    )
-    .map(|(src, _)| src)
+    emit_current(p, false, true, false)
 }
 
 /// Emit product-scoped Tier-2 runtime links with image nodes enabled (`LLP 1236.000` D1).
 pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, true, None, false, false).map(|(src, _)| src)
+    emit_current(p, true, true, false)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -520,37 +520,7 @@ fn emit_for_with_sites(
     base_links = base_links.with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
-    if native_target.and_then(|t| t.scene_admission).is_none()
-        && exact_core_plan::uses_text_selection(p)
-    {
-        return Err("selectable paragraphs require a native Apple text presenter".into());
-    }
-    if native_target.and_then(|t| t.scene_admission).is_none() && plan_uses_gradient(p) {
-        return Err("linear backgrounds require a native LinearGradient presenter".into());
-    }
-    let has_presenter = native_target.is_some_and(|target| {
-        target.scene_admission.is_some() || target.host == AdmissionHost::UIKit
-    });
-    if !has_presenter && plan_uses_refresh(p) {
-        return Err(
-            "pull-to-refresh (`refresh=` / `refreshing=`) requires a native Table::Refresh presenter"
-                .into(),
-        );
-    }
-    if !has_presenter {
-        if plan_uses_press_feedback(p) {
-            return Err(
-                "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
-                    .into(),
-            );
-        }
-        if plan_uses_animations(p) {
-            return Err(
-                "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"
-                    .into(),
-            );
-        }
-    }
+    native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
@@ -926,6 +896,9 @@ fn style_entries(
     let mut paints = false;
     let mut bound_paint = false;
     let mut open_paint = false;
+    let mut rotation = None;
+    let mut photo = false;
+    let mut scale_origin = false;
     let mut root_paint = false;
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
@@ -941,6 +914,7 @@ fn style_entries(
         }
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
+            photo |= b.id == exact_kernel_style::PropId::TransformDragFor as u16;
             styled |= b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_kernel_style::PropId::FontShorthand as u16;
             continue;
@@ -1069,6 +1043,10 @@ fn style_entries(
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
                         (F::Scale, V::Points(n)) => format!("scale({n})"),
+                        (F::Rotate, V::None) => "clear_rotation()".into(),
+                        (F::Rotate, V::Rotation(axis, degrees)) => {
+                            format!("rotation({axis:?}, {degrees})")
+                        }
                         (F::Transition, V::Fit(i)) => format!("skip_transition({})", i != 0),
                         (F::TransformOrigin, V::Origin(pair, axes)) => {
                             format!("transform_origin({pair:?}, {axes})")
@@ -1123,6 +1101,10 @@ fn style_entries(
             continue;
         }
         styled = true;
+        if id == exact_kernel_style::StyleId::Rotate {
+            *rotation.get_or_insert(false) |= exact_core_plan::literal_value(p, &b).is_none();
+        }
+        scale_origin |= id == exact_kernel_style::StyleId::TransformOrigin;
         borders |= style_operand(id).is_some_and(|p| p.border_style_side().is_some());
         let paint = paint::field(id.name()).is_some()
             || id == exact_kernel_style::StyleId::PlaceholderColor;
@@ -1416,20 +1398,27 @@ fn style_entries(
     if guarded && bound_paint {
         selection |= exact_core_plan::GUARD_CALLS;
     }
-    let paint = if open_paint {
-        format!("Some(const {{ &exact_core_plan::paint::dynamic_bound_with::<{selection}>() }})")
-    } else {
-        match (bound_paint, paints, selection) {
-            (false, false, _) => "None".to_owned(),
-            (true, _, 0) => "Some(&exact_core_plan::paint::BOUND)".to_owned(),
-            (false, true, 0) => "Some(&exact_core_plan::paint::FIXED)".to_owned(),
-            (true, _, selection) => {
-                format!("Some(const {{ &exact_core_plan::paint::bound_with::<{selection}>() }})")
-            }
-            (false, ..) => {
-                format!("Some(const {{ &exact_core_plan::paint::fixed_with::<{selection}>() }})")
-            }
+    let paint = if paints {
+        let mut unit = match (open_paint, bound_paint, selection) {
+            (true, ..) => format!("dynamic_bound_with::<{selection}>()"),
+            (_, true, 0) => "BOUND".into(),
+            (_, false, 0) => "FIXED".into(),
+            (_, true, _) => format!("bound_with::<{selection}>()"),
+            (_, false, _) => format!("fixed_with::<{selection}>()"),
+        };
+        if let Some(choices) = rotation {
+            write!(unit, ".with_rotation::<{choices}, {photo}>()").unwrap();
         }
+        if scale_origin {
+            unit.push_str(".with_scale_origin()");
+        }
+        if unit == "FIXED" || unit == "BOUND" {
+            format!("Some(&exact_core_plan::paint::{unit})")
+        } else {
+            format!("Some(const {{ &exact_core_plan::paint::{unit} }})")
+        }
+    } else {
+        "None".to_owned()
     };
     let offsets = if offsets {
         "Some(&exact_core_plan::OFFSET_BASES)"

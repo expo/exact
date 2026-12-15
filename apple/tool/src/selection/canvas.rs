@@ -199,29 +199,6 @@ fn canvas_selection(
             }
         }
     }
-    if !selected.is_empty() {
-        for (site, node) in plan.nodes.iter().enumerate() {
-            for b in node
-                .bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|b| b.kind == exact_plan::BindingKind::Style)
-            {
-                if let Some(
-                    id @ (exact_schema::StyleId::Rotate | exact_schema::StyleId::LayoutTransition),
-                ) = exact_schema::StyleId::from_bit(b.id.into())
-                {
-                    refusals.push((
-                        site,
-                        format!(
-                            "The UIKit canvas drawer cannot present {} on plan node {site}",
-                            id.name()
-                        ),
-                    ));
-                }
-            }
-        }
-    }
     Ok(CanvasSelection {
         drawers: selected,
         has_undrawn,

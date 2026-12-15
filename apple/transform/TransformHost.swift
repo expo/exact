@@ -147,13 +147,7 @@ final class TransformHost {
     guard let snapshot = session.snapshot,
       let row: ExactSceneTransform = snapshot.row(id, .transform)
     else {
-      clear(id)
-      if active.remove(id) != nil {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        applyMatrix(CATransform3DIdentity, to: id, on: session)
-        CATransaction.commit()
-      }
+      retire(id, on: session)
       return
     }
     CATransaction.begin()
@@ -187,9 +181,7 @@ final class TransformHost {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for id in removedIds {
-      clear(id)
-      active.remove(id)
+    for id in removedIds where release(id) {
       applyMatrix(CATransform3DIdentity, to: id, on: session)
     }
     for row in upserts {
@@ -198,9 +190,15 @@ final class TransformHost {
     CATransaction.commit()
   }
 
-  func retire(_ id: UInt32, on session: SessionView) {
+  /// A gesture can take the layer before the old transform row is removed.
+  @discardableResult
+  func release(_ id: UInt32) -> Bool {
     clear(id)
-    if active.remove(id) != nil {
+    return active.remove(id) != nil
+  }
+
+  func retire(_ id: UInt32, on session: SessionView) {
+    if release(id) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       applyMatrix(CATransform3DIdentity, to: id, on: session)
@@ -209,8 +207,7 @@ final class TransformHost {
   }
 
   func resetRecycled(_ id: UInt32, _ view: UIView) {
-    clear(id)
-    active.remove(id)
+    release(id)
     if !CATransform3DIsIdentity(view.layer.transform) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)

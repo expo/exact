@@ -103,77 +103,6 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
 }
 
 #[test]
-fn android_check_locates_rotation_outside_the_canvas_presenter() {
-    let source = br#"component App:
-  view:
-    column:
-      text "Turn" rotate="45deg"
-      text "Reverse" rotate="0 0 -1 30deg"
-      text "Tilt" rotate="x 30deg"
-      input aria-label="Name" rotate="45deg"
-"#;
-    let (out, _) = run("exact check android", &[("app.contract", source)]);
-    for key in ["style.rotate", "style.rotate_axis"] {
-        assert!(
-            !out.findings
-                .iter()
-                .any(|f| f.actual.as_deref() == Some(key)),
-            "{:?}",
-            out.findings
-        );
-    }
-    for key in ["value.style.rotate", "value.style.rotate_axis"] {
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 6), ("app.contract", 7)]
-        );
-    }
-}
-
-#[test]
-fn android_motion_requires_a_leaf_after_mounting() {
-    let source = br#"component App:
-  state shown = true
-  view:
-    column:
-      view rotate="30deg" -exact-layout-transition="200ms ease"
-      view rotate="30deg" -exact-layout-transition="200ms ease":
-        if shown:
-          input aria-label="Conditional field"
-      view rotate="30deg" -exact-layout-transition="200ms ease":
-        for label in ["Repeated field"] key=label:
-          input aria-label=label
-      view rotate="30deg" -exact-layout-transition="200ms ease":
-        Editor()
-      Shell():
-        if shown:
-          input aria-label="Slotted field"
-      view rotate="0deg" -exact-layout-transition="none":
-        Editor()
-component Shell:
-  slot
-  view:
-    view rotate="30deg" -exact-layout-transition="200ms ease":
-      children
-component Editor:
-  view:
-    input aria-label="Component field"
-"#;
-    let (out, _) = run("exact check android", &[("app.contract", source)]);
-    for key in [
-        "value.style.rotate",
-        "value.style.rotate_axis",
-        "value.style.layout_transition",
-    ] {
-        assert_eq!(
-            finding_sites(&out, key),
-            [6, 9, 12, 22].map(|line| ("app.contract", line)),
-            "{key}"
-        );
-    }
-}
-
-#[test]
 fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let app = br#"component App:
   state x = 0
@@ -198,12 +127,14 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     }
 }
 
-fn finding_sites<'a>(out: &'a Envelope, key: &str) -> Vec<(&'a str, usize)> {
-    let finding = out
-        .findings
+fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
+    out.findings
         .iter()
         .find(|f| f.actual.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("missing {key}: {:?}", out.findings));
+}
+
+fn finding_sites<'a>(out: &'a Envelope, key: &str) -> Vec<(&'a str, usize)> {
+    let finding = finding(out, key).unwrap_or_else(|| panic!("missing {key}: {:?}", out.findings));
     finding
         .range
         .iter()
@@ -312,10 +243,7 @@ fn ios_check_locates_each_unpresented_control_alongside_engine_refusals() {
         uses("host.ios.unpresented-control.datetime-local"),
         [("app.contract", 4), ("app.contract", 6)]
     );
-    assert!(!out
-        .findings
-        .iter()
-        .any(|finding| { finding.actual.as_deref() == Some("host.ios.unpresented-control.file") }));
+    assert!(finding(&out, "host.ios.unpresented-control.file").is_none());
     assert_eq!(uses("value.style.user_select"), [("app.contract", 7)]);
     assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
 }

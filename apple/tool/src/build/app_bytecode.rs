@@ -1,5 +1,5 @@
 use contract::SourceMap;
-use exact_js_ts_build::{build_with_hoisted_packages, compile_to_ibc, BuildMode, BuildRequest};
+use exact_js_ts_build::{app_bytecode, BuildMode};
 use exact_plan::Plan;
 use std::{fs, path::Path};
 
@@ -22,28 +22,16 @@ pub(super) fn resolve(
         let declarations = map
             .publication_declarations(plan, true, false)?
             .ok_or("missing TypeScript declarations for app.ts")?;
-        let app = dir.canonicalize().map_err(|e| e.to_string())?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let request = BuildRequest {
-            app_dir: &app,
-            entry_file: "app.ts",
-            contract_dts: &declarations.text,
-            expected_sources: &expected,
-            dep_root: None,
-            grants: Default::default(),
-            mode: if development {
-                BuildMode::Development {
-                    skip_typecheck: false,
-                }
-            } else {
-                BuildMode::Release
-            },
+        let mode = if development {
+            BuildMode::Development {
+                skip_typecheck: false,
+            }
+        } else {
+            BuildMode::Release
         };
-        return build_with_hoisted_packages(&request)
-            .and_then(|bundle| compile_to_ibc(&bundle))
-            .map(Some)
-            .map_err(|e| format!("app.ts [{}]: {e}", e.code()));
+        return app_bytecode(dir, &declarations.text, &expected, mode).map(Some);
     }
     if !authored && sidecar.is_file() {
         return fs::read(&sidecar)

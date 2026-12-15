@@ -38,59 +38,63 @@ pub(super) fn enclosing_row(p: &Plan, node: &exact_plan::NodesRow) -> Option<Nod
     None
 }
 
-/// Walk every ancestor `NodesId` reachable from `(start, start_arm)`, traversing regions,
-/// compiled-once `component_defs`/`component_uses`, and `component_slots` call-site boundaries
-/// (`LLP 1243.002` D1/D4).
+/// Nodes above a mounted site, including the starting node. A definition can
+/// mount at every use. A fill mounts only at the outlets of its own caller.
 pub fn ancestor_nodes(
-    plan: &Plan,
+    p: &Plan,
     start: Option<NodesId>,
     start_arm: Option<exact_plan::ArmsId>,
 ) -> Vec<NodesId> {
     use alloc::collections::BTreeSet;
-    let mut visited_nodes = BTreeSet::new();
-    let mut visited_arms = BTreeSet::new();
+    let mut nodes = BTreeSet::new();
+    let mut arms = BTreeSet::new();
     let mut out = Vec::new();
-    let mut stack = alloc::vec![(start, start_arm)];
-    while let Some((node, arm)) = stack.pop() {
+    let mut stack = alloc::vec![(start, start_arm, false)];
+    let mut fills = None;
+    while let Some((node, arm, outlet)) = stack.pop() {
         if let Some(id) = node {
-            if visited_nodes.insert(id.0) {
-                out.push(id);
-                let row = plan.node(id);
-                stack.push((row.parent, row.arm));
+            if nodes.insert((id.0, outlet)) {
+                if !nodes.contains(&(id.0, !outlet)) {
+                    out.push(id);
+                }
+                let n = p.node(id);
+                stack.push((n.parent, n.arm, outlet));
             }
             continue;
         }
-        let Some(arm_id) = arm else { continue };
-        if !visited_arms.insert(arm_id.0) {
+        let Some(arm) = arm else { continue };
+        if !arms.insert((arm.0, outlet)) {
             continue;
         }
-        let region_id = plan.arm(arm_id).region;
-        let region = plan.region(region_id);
-        if region.parent.is_some() || region.arm.is_some() {
-            stack.push((region.parent, region.arm));
+        let r = p.region(p.arm(arm).region);
+        if r.parent.is_some() || r.arm.is_some() {
+            stack.push((r.parent, r.arm, outlet));
             continue;
         }
-        for (def_idx, def) in plan.component_defs.iter().enumerate() {
-            if plan.arm(def.arm).region == region_id {
-                for u in &plan.component_uses {
-                    if u.def.0 == def_idx as u32 {
-                        stack.push((u.parent, u.arm));
-                    }
+        // Stop an outlet walk at its definition. The enclosing caller is
+        // already on the stack, even when the outlet forwards another fill.
+        if !outlet {
+            for u in &p.component_uses {
+                if p.component_def(u.def).arm == arm {
+                    stack.push((u.parent, u.arm, false));
                 }
             }
         }
-        for uf in &plan.component_use_frames {
-            if uf
-                .slot_arm
-                .is_some_and(|slot_arm| plan.arm(slot_arm).region == region_id)
-            {
-                let u = plan.component_use(uf.use_id);
-                for sl in &plan.component_slots {
-                    if sl.def == u.def {
-                        stack.push((sl.parent, sl.arm));
-                    }
-                }
-                stack.push((u.parent, u.arm));
+        let callers = fills.get_or_insert_with(|| {
+            exact_core_regions::template::component_fills(p).collect::<Vec<_>>()
+        });
+        for &(u, fill) in callers.iter() {
+            if fill != arm {
+                continue;
+            }
+            let mut slots = p
+                .component_slots
+                .iter()
+                .filter(|s| s.def == u.def)
+                .peekable();
+            if slots.peek().is_some() {
+                stack.push((u.parent, u.arm, outlet));
+                stack.extend(slots.map(|s| (s.parent, s.arm, true)));
             }
         }
     }

@@ -615,11 +615,12 @@ fn uikit_carries_literal_rotation_and_rejects_unresolved_angles() {
 "#,
     )
     .unwrap();
-    let rows = presentation::resolve(&plan);
-    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [1, 2, 4]);
-    assert_eq!(rows[2].1.rotation, rows[1].1.rotation);
-    assert_eq!(rows[0].1.rotation, Some(([0., 0., 1.], -45.)));
-    assert_eq!(rows[1].1.rotation, Some(([1., 2., 3.], 90.)));
+    assert!(crate::selection::uses_box_transforms(&plan));
+    assert!(presentation::resolve(&plan).is_empty());
+    assert_eq!(
+        exact_core_plan::native_tables::selection_for_native(&plan, true),
+        0
+    );
     assert!(style_refusals(&plan).is_empty());
     let links = exact_core_link::DYNAMIC;
     assert!(exact_core_link::admit_ios(&plan, false).is_ok());
@@ -641,9 +642,13 @@ fn uikit_carries_literal_rotation_and_rejects_unresolved_angles() {
     };
     let planar = gesture("0 0 -1 30deg");
     assert!(style_refusals(&planar).is_empty());
+    assert!(exact_core_link::admit_ios(&planar, false).is_ok());
     assert!(exact_core_link::emit_appkit(&planar, false, false, true, true).is_ok());
     assert_eq!(
-        presentation::resolve(&planar)[0].1.planar_rotation(),
+        planar
+            .bindings
+            .iter()
+            .find_map(|b| presentation::planar_rotation(&planar, &b)),
         Some(-30.)
     );
     assert_eq!(
@@ -656,6 +661,267 @@ fn uikit_carries_literal_rotation_and_rejects_unresolved_angles() {
     .unwrap();
     assert!(!style_refusals(&bound).is_empty());
     assert!(exact_core_link::admit_ios(&bound, false).is_err());
+}
+
+#[test]
+fn uikit_rotation_checks_every_axis_against_the_selected_presenter() {
+    for (gesture, angle, transform, accepted) in [
+        ("", "x 40deg", true, true),
+        (r#"gesture="pan""#, "x 40deg", false, false),
+        (r#"gesture="pan""#, "none", false, true),
+        ("gesture=spec", "x 40deg", true, false),
+        ("gesture=spec", "none", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state tilted = false
+  state spec: string? = none
+  view:
+    view {gesture} rotate=(tilted ? "{angle}" : "0 0 -1 30deg")
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::uses_box_transforms(&plan), transform);
+        let expected = if accepted {
+            vec![]
+        } else {
+            vec![(0, "rotate"), (0, "rotate_axis")]
+        };
+        assert_eq!(style_refusals(&plan), expected);
+        assert_eq!(
+            exact_apple_stamp::classify::uikit_style_refusals(&plan),
+            expected
+        );
+        assert_eq!(
+            crate::admit::ios_links(&plan, false, false, true, false).is_ok(),
+            accepted
+        );
+    }
+}
+
+#[test]
+fn uikit_reserves_geometry_when_a_dataset_can_publish_a_gesture() {
+    use exact_plan::{BindingKind, Plan, Value};
+    let plan = contract::compile(
+        r#"component App:
+  state raw = "{}"
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  view:
+    view gesture="pan" pan=shift -exact-layout-transition="120ms ease"
+"#,
+    )
+    .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let empty = builder.constant(&Value::str("{}"));
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_slot(exact_plan::SlotsId(0));
+    let open = builder.code(asm);
+    let mut plan = builder.finish().unwrap();
+    let dataset = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Prop && b.id == exact_schema::PropId::Dataset as u16)
+        .unwrap();
+    for (name, expr, possible) in [
+        ("empty", empty, false),
+        ("fixed", plan.bindings.get(dataset).unwrap().expr, true),
+        ("open", open, true),
+    ] {
+        plan.bindings.to_mut()[dataset].expr = expr;
+        let wire = Plan::decode(&plan.encode()).unwrap();
+        assert_eq!(
+            exact_apple_stamp::gesture::needs_gesture_bridge(&wire),
+            possible
+        );
+        let stamp = exact_apple_stamp::classify::uikit_style_refusals(&wire);
+        let tool = style_refusals(&wire);
+        let expected = if possible {
+            (
+                vec![(0, "layout_transition")],
+                vec![(0, "layout_transition"), (0, "pan")],
+            )
+        } else {
+            (vec![], vec![])
+        };
+        assert_eq!((stamp, tool), expected, "{name}");
+    }
+}
+
+#[test]
+fn uikit_requires_an_unambiguous_owner_for_a_scale_origin() {
+    use exact_plan::{BindingKind, Plan};
+    let source = r#"component App:
+  state raw = "{}"
+  view:
+    view gesture="pan" transform-origin="left" scale=2
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    let is_data = |b: &exact_plan::BindingsRow| {
+        b.kind == BindingKind::Prop && b.id == exact_schema::PropId::Dataset as u16
+    };
+    let data = plan.bindings.iter().find(is_data).unwrap();
+    plan.bindings.to_mut().push(data);
+    plan.nodes.to_mut()[0].bindings.len += 1;
+    let duplicate = Plan::decode(&plan.encode()).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_slot(exact_plan::SlotsId(0));
+    let expr = builder.code(asm);
+    let mut plan = builder.finish().unwrap();
+    plan.nodes.to_mut()[0].bindings.len -= 1;
+    plan.bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| is_data(b))
+        .unwrap()
+        .expr = expr;
+    let open = Plan::decode(&plan.encode()).unwrap();
+    for plan in [duplicate, open] {
+        assert!(exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
+        let expected = vec![(0, "transform_origin")];
+        assert_eq!(style_refusals(&plan), expected);
+        assert_eq!(
+            exact_apple_stamp::classify::uikit_style_refusals(&plan),
+            expected
+        );
+        assert!(exact_core_link::admit_ios(&plan, false).is_err());
+    }
+}
+
+#[test]
+fn uikit_scale_and_rotation_keep_the_box_only_for_an_optional_gesture() {
+    for (spec, needs_box) in [
+        ("fixed", false),
+        ("alias", false),
+        (r#"(idle ? "pan" : "tap")"#, false),
+        (r#"(idle ? fixed : "tap")"#, false),
+        ("optional", true),
+        (r#"(idle ? some("pan") : none)"#, true),
+        (r#"(idle ? optional : some("pan"))"#, true),
+    ] {
+        for style in ["scale=2", r#"rotate="30deg""#] {
+            let plan = contract::compile(&format!(
+                r#"component App:
+  state idle = false
+  state fixed = "pan"
+  state optional: string? = none
+  derive alias = fixed
+  view:
+    view data-a=(idle ? "left" : "right") gesture={spec} {style}
+"#
+            ))
+            .unwrap();
+            assert!(style_refusals(&plan).is_empty(), "{spec} {style}");
+            assert!(exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
+            assert_eq!(
+                crate::selection::uses_box_transforms(&plan),
+                needs_box,
+                "{spec} {style}"
+            );
+        }
+    }
+}
+
+#[test]
+fn uikit_rotation_and_scale_select_box_fallback_for_optional_rows_only() {
+    for (subject, fallback) in [
+        (r#"["pan", "tap"]"#, false),
+        ("fixed", false),
+        ("filtered", false),
+        ("optional", true),
+    ] {
+        for style in ["scale=2", r#"rotate=(turned ? "30deg" : "none")"#] {
+            let plan = contract::compile(&format!(
+                r#"component App:
+  state turned = true
+  state fixed = ["pan", "tap"]
+  state optional = [some("pan"), none]
+  derive filtered = fixed.filter(name => name != "")
+  view:
+    column:
+      for spec, i in {subject} key=i:
+        view gesture=spec {style}
+"#
+            ))
+            .unwrap();
+            assert!(style_refusals(&plan).is_empty(), "{subject} {style}");
+            assert!(exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
+            assert_eq!(
+                crate::selection::uses_box_transforms(&plan),
+                fallback,
+                "{subject} {style}"
+            );
+            exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+        }
+    }
+    let plan = contract::compile(
+        r#"component App:
+  state selected = some("pan")
+  view:
+    column:
+      match selected:
+        some(spec):
+          view gesture=spec rotate="30deg"
+        none:
+          text "Choose"
+"#,
+    )
+    .unwrap();
+    assert!(exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
+    assert!(!crate::selection::uses_box_transforms(&plan));
+}
+
+#[test]
+fn uikit_rotation_selects_the_last_literal_override() {
+    let mut plan = contract::compile(
+        "component App:\n  view:\n    column:\n      view rotate=\"30deg\"\n      view rotate=\"none\"\n",
+    ).unwrap();
+    let source = plan.node(exact_plan::NodesId(1)).bindings;
+    let target = plan.node(exact_plan::NodesId(2)).bindings;
+    assert_eq!(source.start + source.len, target.start);
+    assert!(crate::selection::uses_box_transforms(&plan));
+    plan.nodes.to_mut()[1].bindings.len = 0;
+    plan.nodes.to_mut()[2].bindings = exact_plan::BindingsRange {
+        start: source.start,
+        len: source.len + target.len,
+    };
+    let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    exact_core_link::admit_ios(&wire, false).unwrap();
+    assert!(!crate::selection::uses_box_transforms(&wire));
+}
+
+#[test]
+fn uikit_rotation_selects_only_the_presenters_that_can_publish_a_row() {
+    for (attrs, transform, gesture) in [
+        (r#"rotate="none""#, false, false),
+        (r#"rotate="x 0deg""#, false, false),
+        (r#"rotate=(idle ? "none" : "0deg")"#, false, false),
+        (r#"rotate="x 45deg""#, true, false),
+        (r#"gesture="pan" rotate="45deg""#, false, true),
+        (r#"gesture=spec rotate="45deg""#, true, true),
+        (r#"gesture="pan" rotate="none" scale=2"#, false, true),
+        (r#"gesture=spec rotate="none" scale=2"#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state spec: string? = none\n  state idle = false\n  view:\n    view {attrs}\n"
+        ))
+        .unwrap();
+        assert!(style_refusals(&plan).is_empty(), "{attrs}");
+        assert_eq!(
+            crate::selection::uses_box_transforms(&plan),
+            transform,
+            "{attrs}"
+        );
+        assert_eq!(
+            exact_apple_stamp::gesture::needs_gesture_bridge(&plan),
+            gesture,
+            "{attrs}"
+        );
+        assert!(crate::selection::native_hints(&plan), "{attrs}");
+        exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    }
 }
 
 #[test]

@@ -22,6 +22,7 @@ exact-static-web = { path = "../web", features = ["packed-toolchain"] }
 exact-toolchain = { path = "../toolchain" }
 exact-toolchain-api = { path = "../toolchain/api" }
 exact-diag = { path = "../diag" }
+exact-js-ts-build = { path = "../js/ts-build" }
 exact-location = { path = "../location" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
@@ -55,7 +56,6 @@ exact-session-web = { path = "../session/web" }
 [dev-dependencies]
 exact-trust = { path = "../trust" }
 ring = "0.17"
-exact-js-ts-build = { path = "../js/ts-build" }
 exact-studio-api = { path = "../studio/api" }
 exact-session-host = { path = "../session/host" }
 

@@ -17,10 +17,18 @@ impl crate::Links {
         {
             return false;
         }
-        // These findings require a style lowering or a host feedback presenter.
+        // Controls cannot supply missing alternatives, motion or haptic feedback.
         if matches!(
             key,
-            "regions.style-binding.computed" | "style.value-unlinked" | "value.style.press_haptic"
+            "regions.style-binding.computed"
+                | "style.value-unlinked"
+                | "style.rotate"
+                | "style.rotate_axis"
+                | "value.style.layout_transition"
+                | "value.style.press_haptic"
+                | "value.style.rotate"
+                | "value.style.rotate_axis"
+                | "value.style.transform_origin"
         ) {
             return false;
         }

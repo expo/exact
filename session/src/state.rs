@@ -473,6 +473,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return Ok(Answer::PublishedSite(self.published_site(target)));
             }
             Op::State(read) => Answer::State(self.read_state(&read)),
+            Op::TestValue(path) => {
+                return Ok(Answer::TestValue(match self.test_work {
+                    Some(_) => self.engine.test_value(&path),
+                    None => Err("reading test values requires an authored test session".into()),
+                }))
+            }
             Op::Screen => Answer::Screen(self.engine.screen()),
             Op::Layout(measures) => Answer::Layout(self.layout(&measures)),
             Op::Show(target) => return Ok(Answer::Shown(self.show(target))),

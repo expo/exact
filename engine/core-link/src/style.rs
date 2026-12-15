@@ -201,6 +201,19 @@ fn set(
         style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps,
     };
     let id = K::from_bit(u32::from(binding.id))?;
+    if id == K::RotateAxis {
+        return None;
+    }
+    if id == K::Rotate {
+        let (axis, degrees) = super::paint::rotation(value)?;
+        if unsets(binding.id, value) {
+            return Some(Declaration::Paint(super::paint::PaintOp::clear_rotation()));
+        }
+        return Some(Declaration::Paint(super::paint::PaintOp::rotation(
+            axis.map(f32::to_bits),
+            degrees.to_bits(),
+        )));
+    }
     if matches!(id, K::Transition | K::LayoutTransition) {
         if value.as_str()?.trim() != "none" {
             return Some(Declaration::Clear);

@@ -36,6 +36,10 @@ const PROCESS: [Column; 6] = [
 #[test]
 fn a_hostless_session_is_in_the_column_it_is_given() {
     let plan = contract::compile(SOURCE).unwrap();
+    let rotation = contract::compile(
+        "component App:\n  state turned = false\n  view:\n    text \"Arrow\" rotate=(turned ? \"90deg\" : \"none\")\n",
+    )
+    .unwrap();
     let space = Constraints::new(320 * 64, 640 * 64);
     // What a session of each column shows, by the inputs an engine gives its session.
     let own = |column: Column| {
@@ -51,6 +55,16 @@ fn a_hostless_session_is_in_the_column_it_is_given() {
     // Each session is booted in its column while the process shows every column in turn.
     for process in PROCESS {
         set_column(process);
+        let uikit = exact_core_link::emit_uikit(&rotation, false, false, true, false);
+        let portable = exact_core_link::emit(&rotation);
+        let native = [false, true].map(|selected| {
+            exact_core_link::emit_native(&rotation, false, false, selected, false).is_ok()
+        });
+        assert_eq!(
+            (uikit.is_ok(), portable.is_ok(), native),
+            (true, false, [false, false]),
+            "{process:?}"
+        );
         for (column, expected) in [(Column::Web, web), (Column::Ios, ios), (Column::Mac, mac)] {
             let session = exact_core_link::boot(&plan, 1, space, column).unwrap();
             assert_eq!(shown(&session), expected, "{column:?} under {process:?}");

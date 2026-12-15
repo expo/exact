@@ -1,3 +1,7 @@
+#[path = "../appearance/gesture.rs"]
+mod gesture;
+#[path = "gesture_motion.rs"]
+mod gesture_motion;
 #[path = "probe_round3.rs"]
 mod round3;
 
@@ -67,6 +71,9 @@ fn anim_op(
 }
 
 pub(crate) fn run_ios_simulator_motion_host_probe() {
+    let gesture_input = gesture::swift();
+    let gesture_hooks = include_str!("../../../motion/GestureMotion.swift");
+    let gesture_checks = gesture_motion::checks();
     let enter_wire = wire(
         &[WireAnim {
             name: "onboardingIn".into(),
@@ -504,6 +511,7 @@ enum SceneTable: UInt32 {{
   case transform = 3
   case pressfeedback = 4
   case keyframeanim = 5
+  case gesture = 6
 }}
 
 struct ExactSceneNode {{
@@ -536,6 +544,14 @@ struct ExactSceneTransform {{
   var axis_x: Float = 0
   var axis_y: Float = 0
   var axis_z: Float = 1
+}}
+
+struct ExactSceneGesture {{
+  var target_depth: UInt32 = 0
+  var tx: Float = 0
+  var ty: Float = 0
+  var scale: Float = 1
+  var rotate: Float = 0
 }}
 
 struct ExactScenePressFeedback {{
@@ -590,6 +606,7 @@ final class Snapshot {{
   var paints: [UInt32: ExactScenePaint] = [:]
   var effects: [UInt32: ExactSceneEffect] = [:]
   var transforms: [UInt32: ExactSceneTransform] = [:]
+  var gestures: [UInt32: ExactSceneGesture] = [:]
   var pressFeedback: [UInt32: ExactScenePressFeedback] = [:]
   var keyframeAnims: [UInt32: ExactSceneKeyframeAnim] = [:]
   var keyframeWires: [UInt32: [UInt8]] = [:]
@@ -606,6 +623,7 @@ final class Snapshot {{
     case .paint: return paints[id] as? T
     case .effect: return effects[id] as? T
     case .transform: return transforms[id] as? T
+    case .gesture: return gestures[id] as? T
     case .pressfeedback: return pressFeedback[id] as? T
     case .keyframeanim: return keyframeAnims[id] as? T
     }}
@@ -655,6 +673,8 @@ final class SessionView: UIView {{
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
   var departingLayers: Set<CALayer> = []
   var shadowTransforms: [UInt32: CATransform3D] = [:]
+  var pressShadows: [UInt32: CALayer] = [:]
+  fileprivate var gesture: GestureProbe?
   var activateCount = 0
 
   @objc func onActivate(_ sender: UIControl) {{
@@ -662,9 +682,22 @@ final class SessionView: UIView {{
   }}
 }}
 
+{gesture_input}
+typealias ExactGestureBridge = GestureProbe
+enum GestureSessionHost {{
+  @MainActor static func sample(in view: SessionView, for id: UInt32) -> GestureProbe.Sample? {{
+    guard let gesture = view.gesture, gesture.nodeId == id else {{ return nil }}
+    return gesture.sample(now: CACurrentMediaTime())
+  }}
+}}
+{gesture_hooks}
+@MainActor func pressShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
+  view.pressShadows[id].map {{ [$0] }} ?? []
+}}
 @MainActor @inline(__always)
 func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) {{
   view.shadowTransforms[id] = transform
+  for layer in pressShadowLayers(view, id) {{ layer.transform = transform }}
 }}
 
 func check(_ cond: Bool, _ msg: String) {{
@@ -869,6 +902,7 @@ func runProbe() {{
   triggerEvent(control, .touchCancel)
   check(abs(control.layer.transform.m12 - 2) < 0.001 && abs(paintLayer.transform.m12 - 2) < 0.001,
     "cancel restores rotation and scale on both layers")
+{gesture_checks}
   snap.transforms[btnId] = newTr
 
   // --- 2. Row Recycling cleans BOTH view.layer AND paintLayer + evicts paintCache ---

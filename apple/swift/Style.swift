@@ -418,20 +418,23 @@ extension SessionView {
       return
     }
     clearDirectBackground()
+    let current = layers[id]
     #if COLOUR_SCOPES
       let layer =
-        (layers[id] as? ScopedPaintLayer) ?? (takePooledLayer() as? ScopedPaintLayer)
+        (current as? ScopedPaintLayer) ?? (takePooledLayer() as? ScopedPaintLayer)
         ?? ScopedPaintLayer()
       layer.traitOwner = views[id] ?? placement(id)?.0 ?? self
     #else
-      let layer = layers[id] ?? takePooledLayer() ?? CALayer()
+      let layer = current ?? takePooledLayer() ?? CALayer()
     #endif
     suppressLayerActions(layer)
     layers[id] = layer
-    let (frame, scale) = (
-      placement(id)?.1 ?? n.frame, window?.screen.scale ?? UIScreen.main.scale
-    )
-    frameLayer(layer, frame)
+    frameLayer(layer, placement(id)?.1 ?? n.frame)
+    let scale = window?.screen.scale ?? UIScreen.main.scale
+    // A border can create a sibling layer without a transform edit or a gesture tick.
+    if presentsTransforms(self), current !== layer, let view = views[id] {
+      layer.transform = view.layer.transform
+    }
     if layer.contentsScale != scale { layer.contentsScale = scale }
     if layer.zPosition != z { layer.zPosition = z }
     if let view = views[id], let parent = view.layer.superlayer {
@@ -696,6 +699,8 @@ private func clipMaterialCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func refreshHeaderGrounds<T: UIView>(_: T) {}
 @inline(__always)
 private func refreshMaterialAppearanceHook<T: UIView>(_: T) {}
+@inline(__always)
+private func presentsTransforms<T: UIView>(_: T) -> Bool { false }
 @inline(__always)
 private func boxShadowFaceHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)

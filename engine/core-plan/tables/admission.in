@@ -190,6 +190,8 @@ admission! {
         ("style.margin_bottom", Style(P::MARGIN_BOTTOM)),
         ("style.margin_left", Style(P::MARGIN_LEFT)),
         ("style.placeholder_color", PlaceholderColour),
+        // The angle's paint operand carries the axis from the same expression.
+        ("style.rotate_axis", Metadata),
         ("style.overflow_x", Style(P::OVERFLOW_X)),
         ("style.overflow_y", Style(P::OVERFLOW_Y)),
         ("layout.positioned-paint-order", Metadata),

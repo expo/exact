@@ -41,6 +41,10 @@ fn verification_replay_opens_the_origin_notes_collection() {
         Answer::Opened(Ok(_))
     ));
     assert!(find(&client, "add").unwrap().is_some());
+    assert!(matches!(
+        call(&client, Op::TestValue("draft".into())).unwrap(),
+        Answer::TestValue(Err(_))
+    ));
     let sources = crate::authored::Sources::read(&app).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
@@ -124,6 +128,7 @@ answer fetch "https://fixture.example/item" method POST with 404
 answer fetch "https://fixture.example/item" method GET with 200 {"title":"Saved meal"}
 test "shared":
   clock data
+  expect state item.title == "Saved meal"
   expect request GET "https://fixture.example/item"
   expect no requests
   expect text "status" == "Saved meal"
@@ -262,7 +267,7 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let suite = crate::startup::SuitePlan::new();
+    let suite = crate::startup::SuitePlan::new(true, None);
     for (index, test) in tests.iter().enumerate() {
         run_case(
             &dir.0,
@@ -731,7 +736,7 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "3 tests, 0 failed");
+    assert_eq!(outcome.text, "4 tests, 0 failed");
 }
 
 #[test]
@@ -902,6 +907,131 @@ test "missing request body explains JSON body":
 }
 
 #[test]
+fn committed_state_assertions_read_the_live_plan() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Row = { title: string, score: number? }
+
+component App:
+  state rows = [Row(title="Hill", score=some(-1.5)), Row(title="Bay", score=none)]
+  state visits = 1
+  state selected = false
+  state blank: string[] = []
+  derive cols = some(rows)
+  action select:
+    selected = true
+    visits = visits + 1
+  view:
+    button "Select" press=select testId="select"
+"#,
+    )
+    .unwrap();
+    let script = r#"test "see committed state"
+  expect state visits == 1
+  expect state cols.0 .title in "Hill" "Peak"
+  expect state rows.0 .score >= -1.5
+  expect state cols.0 .score <= -1
+  expect state cols.1 .score == none
+  expect state blank == []
+  tap "select"
+  expect state selected == true
+  expect state visits == 2
+"#;
+    let mode = CompileMode::Authored;
+    let test = parse(&dir.0, script, mode).unwrap().remove(0);
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &test,
+        mode,
+        |client, observed| {
+            assert!(
+                observed.assertions.is_empty() && observed.failures.is_empty(),
+                "{observed:?}"
+            );
+            let at = client.checkpoint();
+            let answer = call(client, Op::TestValue("visits".into()))?;
+            assert!(matches!(
+                answer,
+                Answer::TestValue(Ok(crate::api::TestValue::Number(2.0)))
+            ));
+            for path in [
+                "rows.01",
+                "rows.+0",
+                "rows.1.",
+                "rows.999999999999999999999999",
+            ] {
+                assert!(matches!(
+                    call(client, Op::TestValue(path.into()))?,
+                    Answer::TestValue(Err(_))
+                ));
+            }
+            assert_eq!(client.checkpoint(), at);
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    for condition in [
+        "visits == \"1\"",
+        "rows.0 .score <= -2",
+        "cols.1 .score == \"none\"",
+        "visits >= 2",
+        "visits <= 0",
+        "selected == true",
+        "rows == []",
+        "cols.0 .title in \"Bay\" \"Peak\"",
+        "cols.1 .score.extra == none",
+        "rows.1 .missing == none",
+        "rows.2 == none",
+        "unknown == none",
+    ] {
+        let text = format!("test \"bad observation\"\n  expect state {condition}\n");
+        let test = parse(&dir.0, &text, mode).unwrap().remove(0);
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &test,
+            mode,
+            |_, observed| {
+                assert!(observed.failures.is_empty(), "{condition}: {observed:?}");
+                assert_eq!(observed.assertions.len(), 1, "{condition}: {observed:?}");
+                if condition == "visits == \"1\"" {
+                    assert_eq!(
+                        observed.assertions[0],
+                        r#"state visits: expected == "1", got 1"#
+                    );
+                }
+                assert!(
+                    observed.assertions[0].contains(condition.split_whitespace().next().unwrap())
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn committed_state_assertions_read_the_collection_engine() {
+    let dir = Dir::fresh().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/origin-notes");
+    let app = dir.0.join("app");
+    crate::copy_app(&fixture, &app).unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "draft"
+  type "draft" "Hill"
+  expect state draft == "Hill"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&app, "app.test.contract");
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+}
+
+#[test]
 fn layout_assertions_read_the_published_scene_after_a_resize() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
@@ -1019,5 +1149,84 @@ test "held while displayed":
         format!("{:?}", outcome.findings).contains("expected wakelock held"),
         "{:?}",
         outcome.findings
+    );
+}
+
+#[test]
+fn hostless_app_imports_use_fresh_modules_for_each_case() {
+    let dir = Dir::fresh().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.items","name":"Items"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Item = {
+  title: string,
+}
+
+component App:
+  resource item = load() as shape Item else empty(title="Loading")
+  view:
+    text item.title testId="status"
+"#,
+    );
+    let entry = "export { load } from './items';";
+    write("app.ts", entry);
+    write(
+        "items.ts",
+        r#"let reads = 0;
+export function load() { return {title: "Hill " + (++reads)}; }"#,
+    );
+    let source = r#"test "first"
+  clock settle
+  expect text "status" == "Hill 1"
+test "second"
+  clock settle
+  expect text "status" == "Hill 1"
+"#;
+    write("app.test.contract", source);
+    fn build(app: &Path, declarations: &str, sources: &[String]) -> Result<Vec<u8>, String> {
+        assert!(declarations.contains("load"));
+        assert_eq!(sources, ["load"]);
+        let source =
+            std::fs::read_to_string(app.join("items.ts")).map_err(|_| "missing items.ts")?;
+        Ok(exact_js_ibex_compile::compile_module("items.ts", &source)
+            .unwrap()
+            .bytes)
+    }
+    let suite = crate::startup::SuitePlan::new(true, Some(build));
+    let mode = CompileMode::Authored;
+    let tests = parse(&dir.0, source, mode).unwrap();
+    assert_eq!(tests.len(), 2);
+    for (index, test) in tests.iter().enumerate() {
+        run_case(
+            &dir.0,
+            crate::built_carrier(),
+            test,
+            mode,
+            Some(&suite),
+            |_, result| {
+                assert!(
+                    result.failures.is_empty() && result.assertions.is_empty(),
+                    "{result:?}"
+                );
+                assert_eq!(result.carrier_asks, 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+        if index == 0 {
+            std::fs::remove_file(dir.0.join("app.ts")).unwrap();
+            std::fs::remove_file(dir.0.join("items.ts")).unwrap();
+        }
+    }
+
+    write("app.ts", entry);
+    let refused = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), build);
+    assert!(
+        refused.findings[0].message.contains("missing items.ts"),
+        "{refused:?}"
     );
 }

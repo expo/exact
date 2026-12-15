@@ -601,9 +601,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             _ => {}
                         }
                     }
-                } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY)) {
-                    // A design edit preserves the selected keywords and template offsets.
-                    // Replaying a row guard here would lose its caller or item scope.
+                } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
+                    || crate::presentation::rotates(&b)
+                {
+                    // Design edits preserve the mounted choices and their operands.
+                    // Replaying a guard here would lose its caller or item scope.
                     continue;
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())

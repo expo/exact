@@ -491,24 +491,8 @@ impl SwiftHooks {
         }
         if self.gestures {
             let paint = if self.appearance { "layers[id]" } else { "nil" };
-            let commit_arg = if self.gesture_commits {
-                ", onCommit: { [weak self] nid, wire, payload in self?.dispatchGestureCommit(nid, wire, payload) }"
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                out,
-                "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let row: ExactSceneGesture? = s.row(id, .gesture); let dsl: String? = row.map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}, styleMask: row?.style_mask ?? 0, tx: Double(row?.tx ?? 0), ty: Double(row?.ty ?? 0), scale: Double(row?.scale ?? 1), rotate: Double(row?.rotate ?? 0), opacity: Double(row?.opacity ?? 1), height: Double(row?.height ?? 0), targetDepth: row?.target_depth ?? 0) }}"
-            );
-            let _ = writeln!(
-                out,
-                "  @MainActor func syncReorderScene() {{ ExactGestureBridge.syncReorder(in: self{}) }}",
-                if self.gesture_commits {
-                    ", onCommit: { [weak self] nid, wire, payload in self?.dispatchGestureCommit(nid, wire, payload) }"
-                } else {
-                    ""
-                }
-            );
+            gesture_hooks::emit_face(out, self.transform);
+            out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
             let _ = writeln!(
                 out,
                 "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
@@ -520,36 +504,36 @@ impl SwiftHooks {
             }
             if self.gesture_commits {
                 out.push_str(
-                    r#"  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {
+                    r#"  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? {
+    { [weak self] node, wire, payload in self?.dispatchGestureCommit(node, wire, payload) }
+  }
+  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {
     guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else {
-      if wire == 17 { ExactGestureBridge.rejectReorderHold(in: self) }
+      if wire == 17 { GestureSessionHost.forHost(self).rejectReorderHold() }
       return
     }
     let ok = nativeInput(target, kind, value: payload, reportError: false)
     if ok && kind == .transformrelease { GestureSessionHost.forHost(self).reconcilePhoto(nodeId) }
-    if wire == 17 && !ok { ExactGestureBridge.rejectReorderHold(in: self) }
+    if wire == 17 && !ok { GestureSessionHost.forHost(self).rejectReorderHold() }
   }
 "#,
                 );
+            } else {
+                out.push_str(
+                    "  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? { nil }\n",
+                );
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { ExactGestureBridge.resetRecycled(view, in: self) }\n");
-            let _ = writeln!(
-                out,
-                "  @MainActor func syncGestureBridge(_ id: UInt32, dsl: String?) {{ if let view = views[id] {{ ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}) }} }}"
-            );
+            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.forHost(self).resetRecycledRow(view) }\n");
             out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
-            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; ExactGestureBridge.closeSession(self) }\n");
+            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self) }\n");
         } else {
             out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func syncReorderScene() {}\n");
             out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
-            out.push_str(
-                "  @inline(__always) func syncGestureBridge(_ id: UInt32, dsl: String?) {}\n",
-            );
             out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
         }
-        if self.gestures || self.transform || self.motion {
+        if super::motion::presents_transforms(self) {
             out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if CATransform3DIsIdentity(v.layer.transform) { if v.frame != f { v.frame = f } } else { (v.bounds.size, v.center) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
             out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
         } else {
@@ -845,6 +829,7 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        gesture_hooks::emit_shadow(out, self);
         if self.appearance && !self.colour_scopes {
             out.push_str("extension SceneBox { @inline(__always) func refreshScopedPaint(after _: UITraitCollection?) {} }\n");
         }
@@ -1142,13 +1127,6 @@ impl SwiftHooks {
         } else {
             out.push_str("  @inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }\n");
             out.push_str("  @inline(__always) func closeIbexCarrier(_ carrier: AnyObject?) {}\n");
-        }
-        if self.gestures {
-            out.push_str("  @MainActor func attachGestureBridge(_ view: UIView, nodeId: UInt64, dsl: String) -> AnyObject { let g = ExactGestureBridge(nodeId: nodeId, dsl: dsl); view.addGestureRecognizer(g); return g }\n");
-            out.push_str("  @MainActor func detachGestureBridge(_ bridge: AnyObject?) { (bridge as? ExactGestureBridge)?.close() }\n");
-        } else {
-            out.push_str("  @inline(__always) func attachGestureBridge(_ view: UIView, nodeId: UInt64, dsl: String) -> AnyObject? { nil }\n");
-            out.push_str("  @inline(__always) func detachGestureBridge(_ bridge: AnyObject?) {}\n");
         }
         if self.tabs_acceptance {
             out.push_str("  @inline(__always) func shouldAttachTransport() -> Bool { false }\n");

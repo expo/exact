@@ -1,6 +1,37 @@
 //! Per-plan Tier-2 driver selection and shared Tier-2 promotion checks (`LLP 1236.000` D1).
 
 #[test]
+fn rotation_keeps_its_presenter_across_tiers_and_development_builds() {
+    use exact_core_link as link;
+    use exact_core_plan::AdmissionHost;
+
+    let canvas = cfg!(exact_native) && AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas;
+    for (angle, planar) in [("45deg", true), ("x 45deg", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Arrow\" rotate=\"{angle}\"\n"
+        ))
+        .unwrap();
+        for (images, tier2, release) in [
+            (false, false, link::emit(&plan)),
+            (true, false, link::emit_images(&plan)),
+            (false, true, link::emit_tier2(&plan)),
+            (true, true, link::emit_images_tier2(&plan)),
+        ] {
+            let dev = link::emit_module_development(&plan, images, tier2);
+            assert_eq!(release.is_ok(), canvas && planar, "{release:?}");
+            assert_eq!(
+                dev.is_ok(),
+                release.is_ok(),
+                "{angle} {images} {tier2} {dev:?}"
+            );
+            assert!(link::emit_uikit_development(&plan, images, tier2, true, false).is_ok());
+            let mac = link::emit_appkit_development(&plan, images, tier2, true, false);
+            assert_eq!(mac.is_ok(), planar, "{mac:?}");
+        }
+    }
+}
+
+#[test]
 fn emit_tier2_selects_per_plan_solver_driver_and_shared_predicate_matches() {
     // Block-only Tier-2 plan must select `driver_block_tier2` (NOT `driver_all_tier2`).
     let block_tier2 = contract::compile(

@@ -62,6 +62,17 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
 
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
+    run_tests(request, None)
+}
+
+/// The CLI owns the TypeScript toolchain. Device session libraries never link it.
+pub type AppBuilder = fn(&Path, &str, &[String]) -> Result<Vec<u8>, String>;
+
+pub fn test_with_builder(request: &Request, build: AppBuilder) -> Outcome {
+    run_tests(request, Some(build))
+}
+
+fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
     let raw_target = request.target.as_deref().unwrap_or("app.test.contract");
     let raw_path = request.cwd.join(raw_target);
     let (file, path) = if raw_path.is_dir() {
@@ -117,7 +128,7 @@ pub fn authored_test(request: &Request) -> Outcome {
         Ok(tests) => tests,
         Err(why) => return refused(why),
     };
-    let suite = (tests.len() > 1).then(crate::startup::SuitePlan::new);
+    let suite = crate::startup::SuitePlan::new(tests.len() > 1, build);
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut findings = Vec::new();
@@ -137,7 +148,7 @@ pub fn authored_test(request: &Request) -> Outcome {
     let carrier = crate::built_carrier();
     for test in tests {
         let result =
-            crate::test_driver::run_case(&app, carrier.clone(), &test, mode, suite.as_ref(), read);
+            crate::test_driver::run_case(&app, carrier.clone(), &test, mode, Some(&suite), read);
         let (mut result, inputs, checkpoint, said) = match result {
             Ok(((result, inputs, checkpoint), said)) => (result, inputs, Some(checkpoint), said),
             Err(why) => {

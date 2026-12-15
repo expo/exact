@@ -38,6 +38,66 @@ pub fn compile_module(module_name: &str, source: &str) -> Result<CompiledModule,
     })
 }
 
+/// Only a request for a dependency after type erasure selects the app bundler.
+#[derive(Debug)]
+pub enum AppEntry {
+    Standalone(Vec<u8>),
+    NeedsBundle(String),
+}
+
+pub fn compile_app_entry(source: &str) -> Result<AppEntry, RuntimeFault> {
+    struct Entry<'a> {
+        source: &'a str,
+        dependency: Option<String>,
+    }
+    impl ModuleResolver for Entry<'_> {
+        fn resolve(&mut self, req: ResolveRequest<'_>) -> Result<ResolvedModule, ResolveError> {
+            if req.importer_id.is_some() {
+                if req.import_kind != ibex_compile::ImportKind::Esm {
+                    return Err(ResolveError::new(format!(
+                        "unsupported app import {:?}",
+                        req.specifier
+                    )));
+                }
+                self.dependency = Some(req.specifier.to_owned());
+                return Err(ResolveError::new("app dependency needs bundling"));
+            }
+            Ok(esm(req.specifier, self.source))
+        }
+    }
+
+    check_forbidden_globals(source)?;
+    let opts = CompileOptions {
+        filename: "app.ts".into(),
+        is_typescript: true,
+        return_module_namespace: true,
+        ..CompileOptions::default()
+    };
+    let mut entry = Entry {
+        source,
+        dependency: None,
+    };
+    let result = compile_with_resolver("app.ts", &mut entry, &opts);
+    match (result, entry.dependency) {
+        (Ok(bytes), _) => Ok(AppEntry::Standalone(bytes)),
+        (Err(_), Some(path)) => Ok(AppEntry::NeedsBundle(path)),
+        (Err(e), None) => Err(invalid_bytecode(format!(
+            "ibex-compile failed for app.ts: {e}"
+        ))),
+    }
+}
+
+fn esm(id: &str, source: &str) -> ResolvedModule {
+    ResolvedModule {
+        id: id.to_owned(),
+        source: source.to_owned(),
+        format: ModuleFormat::Esm,
+        package_id: "app".into(),
+        side_effects: true,
+        inject_globals: Vec::new(),
+    }
+}
+
 /// A formatted Rolldown/esbuild bundle that has passed native admission, with its export metadata.
 ///
 /// Matches the admission contract used by `exact-engine-js-carrier`.
@@ -115,14 +175,7 @@ pub fn compile_module_graph(
                 .iter()
                 .find(|(id, _)| *id == req.specifier)
                 .ok_or_else(|| ResolveError::new(format!("no module {:?}", req.specifier)))?;
-            Ok(ResolvedModule {
-                id: (*id).to_string(),
-                source: (*source).to_string(),
-                format: ModuleFormat::Esm,
-                package_id: "app".into(),
-                side_effects: true,
-                inject_globals: Vec::new(),
-            })
+            Ok(esm(id, source))
         }
     }
     let opts = CompileOptions {
@@ -154,6 +207,26 @@ fn missing_export_range() -> RuntimeFault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_runtime_dependencies_select_the_app_bundler() {
+        let source = "import type { T } from './types'; export const a: T = 1;";
+        let AppEntry::Standalone(bytes) = compile_app_entry(source).unwrap() else {
+            panic!("type imports do not need the toolchain");
+        };
+        assert_eq!(bytes, compile_module("app.ts", source).unwrap().bytes);
+        for source in ["import './data';", "export { load } from './data';"] {
+            assert!(
+                matches!(compile_app_entry(source).unwrap(), AppEntry::NeedsBundle(id) if id == "./data")
+            );
+        }
+        assert!(compile_app_entry("export const broken = ;").is_err());
+        assert!(compile_app_entry("export const lazy = () => import('./other');").is_err());
+        assert!(matches!(
+            compile_app_entry("import './data'; export const x = window;"),
+            Err(RuntimeFault::ForbiddenGlobal { .. })
+        ));
+    }
 
     #[test]
     fn seeded_compile_module_refuses_escaped_quote_forbidden_global_bypass() {

@@ -165,9 +165,10 @@ final class BoxShadowHost {
     entries[id] = entry
   }
 
+  func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
+
   func syncTransform(_ transform: CATransform3D, for id: UInt32) {
-    guard let outer = entries[id]?.outer else { return }
-    for layer in outer {
+    for layer in outerLayers(for: id) {
       layer.transform = transform
     }
   }

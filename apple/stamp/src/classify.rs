@@ -13,7 +13,7 @@ use contract::PortCompiled;
 use exact_module_schema::closure::{
     check_ota_containment, ArtifactKind, ArtifactSurfaceSet, SurfaceEntry,
 };
-use exact_plan::{BindingKind, NodesId, Plan};
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1004,52 +1004,76 @@ fn trim_label(plan: &Plan, site: NodesId) -> bool {
             })
 }
 
-/// UIKit styles carried by both per-app and stampable presenters.
+/// The vector record draws the contents of an SVG. Its root view still
+/// owns rotation, the scale pivot and layout transitions.
+pub fn uikit_style_nodes(
+    plan: &Plan,
+    vectors: BTreeSet<u32>,
+) -> impl Iterator<Item = (usize, NodesRow, impl Iterator<Item = BindingsRow> + '_)> + '_ {
+    plan.nodes.iter().enumerate().filter_map(move |(i, n)| {
+        let vector = vectors.contains(&(i as u32));
+        if vector && n.node_type != exact_schema::NodeType::Svg as u8 {
+            return None;
+        }
+        let styles = n
+            .bindings
+            .iter()
+            .map(|id| plan.binding(id))
+            .filter(move |b| {
+                b.kind == BindingKind::Style
+                    && (!vector
+                        || exact_core_plan::presentation::rotates(b)
+                        || b.id == exact_schema::StyleId::TransformOrigin as u16
+                        || b.id == exact_schema::StyleId::LayoutTransition as u16)
+            });
+        Some((i, n, styles))
+    })
+}
+
+/// Both UIKit preflights reuse a node’s rotation check for its angle and axis.
 pub fn uikit_node_style(
     plan: &Plan,
     site: NodesId,
-    binding: &exact_plan::BindingsRow,
-    gesture: bool,
-    glyph_conflict: bool,
-) -> (&'static str, bool) {
+) -> impl FnMut(&BindingsRow, bool) -> (&'static str, bool) + '_ {
+    use exact_core_plan::presentation;
     let node = plan.node(site);
-    let id = binding.id.into();
-    let (name, carried, heading_only, _) =
-        exact_scene_images::uikit_style(id).expect("plan style row");
-    let carried = carried
-        || crate::gesture::presentation_style(plan, binding, gesture)
-        || exact_core_plan::presentation::scale_origin(plan, &node, binding)
-        || exact_scene::uikit_style(id).is_some_and(|r| r.1)
-        || native_row_default(plan, &node, binding, glyph_conflict)
-        || (id == exact_schema::StyleId::TextBoxTrim as u32
-            && !glyph_conflict
-            && trim_label(plan, site))
-        || exact_core_plan::plain_text_style(plan, &node, binding) == Some(true)
-        || exact_core_plan::selectable_group(plan, site, binding)
-        || (exact_core_plan::selection_binding(plan, binding)
-            && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
-        || exact_core_plan::visibility::carried(plan, &node, binding)
-        || (heading_only && has_heading(plan, &node));
-    (name, carried)
+    let mut rotation = None;
+    move |binding, glyph_conflict| {
+        let id = binding.id.into();
+        let (name, carried, heading_only, _) =
+            exact_scene_images::uikit_style(id).expect("plan style row");
+        let eligible = if presentation::rotates(binding) {
+            *rotation.get_or_insert_with(|| presentation::rotation_on_node::<true>(plan, &node))
+        } else {
+            binding.id != exact_schema::StyleId::LayoutTransition as u16
+                || !presentation::may_have_gesture(plan, &node)
+        };
+        let carried = carried
+            || (eligible && presentation::carries(plan, binding))
+            || presentation::scale_origin(plan, &node, binding)
+            || exact_scene::uikit_style(id).is_some_and(|r| r.1)
+            || native_row_default(plan, &node, binding, glyph_conflict)
+            || (id == exact_schema::StyleId::TextBoxTrim as u32
+                && !glyph_conflict
+                && trim_label(plan, site))
+            || exact_core_plan::plain_text_style(plan, &node, binding) == Some(true)
+            || exact_core_plan::selectable_group(plan, site, binding)
+            || (exact_core_plan::selection_binding(plan, binding)
+                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
+            || exact_core_plan::visibility::carried(plan, &node, binding)
+            || (heading_only && has_heading(plan, &node));
+        (name, carried)
+    }
 }
 
 pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
-    let vectors = authored_vector_sites(plan);
-    plan.nodes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !vectors.contains(&(*i as u32)))
-        .flat_map(|(i, n)| {
-            let gesture = crate::gesture::has_gesture(plan, &n);
-            n.bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|b| b.kind == BindingKind::Style)
-                .filter_map(move |b| {
-                    let (name, carried) =
-                        uikit_node_style(plan, NodesId(i as u32), &b, gesture, false);
-                    (!carried).then_some((i as u32, name))
-                })
+    uikit_style_nodes(plan, authored_vector_sites(plan))
+        .flat_map(|(i, _, styles)| {
+            let mut style = uikit_node_style(plan, NodesId(i as u32));
+            styles.filter_map(move |b| {
+                let (name, carried) = style(&b, false);
+                (!carried).then_some((i as u32, name))
+            })
         })
         .chain(exact_core_plan::presentation::invalid_handles(plan))
         .collect()

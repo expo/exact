@@ -21,6 +21,8 @@ use tempfile::TempDir;
 
 #[path = "stamp_tests/fresh_entry.rs"]
 mod fresh_entry;
+#[path = "stamp_tests/rotation.rs"]
+mod rotation;
 
 const COMMIT_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMMIT_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -434,71 +436,6 @@ fn seeded_gesture_feedback_needs_a_per_app_host() {
             let error = stamp(&req, |_| {}).unwrap_err();
             assert_eq!(error.code, "stamp.not-stampable");
             assert_eq!(fs::read(&plan).unwrap(), before);
-        }
-    }
-}
-
-#[test]
-fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"com.example.diary","name":"Diary"}}),
-    );
-    let source = r#"component App:
-  view:
-    column rotate="45deg":
-      text "Hello" filter="blur(2px)"
-      text "Diary entry" user-select="text"
-      button "Save" -exact-press-haptic="impact-light"
-"#;
-    let path = app.path().join("app.contract");
-    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let manifest = HostPackManifest::default_for(sdk);
-        let req = ClassifyRequest {
-            app_dir: app.path(),
-            overrides: Default::default(),
-            sdk,
-            host_target: Target::LinuxX64,
-            host_env: HostEnvironment::default(),
-            development_host: Some(DevelopmentHost {
-                manifest: &manifest,
-                part_pin: None,
-            }),
-        };
-        fs::write(&path, source).unwrap();
-        let result = classify(&req).unwrap();
-        assert!(result.stampable, "{sdk:?}: {:?}", result.native_reasons);
-
-        for (refused, style) in [
-            (source.replace("blur(2px)", "brightness(2)"), "filter"),
-            (
-                source.replace(
-                    "button \"Save\"",
-                    "button \"Save\" -exact-control-size=\"small\"",
-                ),
-                "-exact-control-size",
-            ),
-            (
-                source.replace("text \"Hello\"", "button \"Hello\""),
-                "filter",
-            ),
-            (
-                source.replace("text \"Diary entry\"", "button \"Diary entry\""),
-                "user_select",
-            ),
-        ] {
-            fs::write(&path, &refused).unwrap();
-            let result = classify(&req).unwrap();
-            assert!(!result.stampable, "{sdk:?}: {refused}");
-            assert!(
-                result
-                    .native_reasons
-                    .iter()
-                    .any(|r| r.detail.contains(style)),
-                "{:?}",
-                result.native_reasons
-            );
         }
     }
 }

@@ -21,6 +21,18 @@ pub struct Request {
     pub seq: u64,
     pub op: Op,
 }
+/// A single leaf observed by an authored test. A list reveals only whether it is empty.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestValue {
+    Number(f64),
+    Text(String),
+    Bool(bool),
+    None,
+    EmptyList,
+    NonemptyList,
+}
+
 /// The engine's methods (LLP 1172.005), one each, then what the session adds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +60,8 @@ pub enum Op {
     Sync(Question),
     /// The committed values of these root state paths, in the persisted text form.
     State(exact_session_host::StateRead),
+    /// Only available in an authored test session.
+    TestValue(String),
     Screen,
     /// Read the requested test IDs and dimensions from one settled hostless scene.
     Layout(Vec<(String, String)>),
@@ -226,6 +240,7 @@ pub enum Answer {
     Selected(Result<exact_session_host::Answered, String>),
     PublishedSite(Result<(String, exact_engine_api::Site, String), String>),
     State(Result<Vec<String>, String>),
+    TestValue(Result<TestValue, String>),
     Screen(Result<Vec<String>, String>),
     Layout(Result<Vec<f64>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),

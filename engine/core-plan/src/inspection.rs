@@ -462,6 +462,12 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         inputs: None,
     };
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
+    #[cfg(not(exact_core_no_std))]
+    let uikit = native_tables::uikit_scene(host, links.style_column);
+    #[cfg(not(exact_core_no_std))]
+    let apple = uikit || host == AdmissionHost::AppKit;
+    #[cfg(not(exact_core_no_std))]
+    let rotations = styles.and_then(|unit| unit.paint?.rotation);
     let mut refused_layout = 0;
     let binding_gap = |paint: bool, closed: bool| {
         if SELECT & BOUND_STYLE == 0 || links.product.is_none() {
@@ -512,26 +518,17 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         let rule = *rule;
         #[cfg(not(exact_core_no_std))]
-        if native_tables::uikit_scene(host, links.style_column)
-            && matches!(
-                key.strip_prefix("style."),
-                Some("rotate" | "rotate_axis" | "layout_transition" | "transition")
-            )
-            && !presentation::carries(p, &b)
+        // Android checks the angle on the node because only a painted leaf can move.
+        if (apple || host == AdmissionHost::AndroidCanvas)
+            && presentation::rotates(&b)
+            && rotations.is_none_or(|check| apple && !(check.binding)(p, &b, host))
         {
             mapped(format!("value.{key}"), 1);
         }
         #[cfg(not(exact_core_no_std))]
-        if host == AdmissionHost::AppKit
-            && match key.as_str() {
-                "style.transition" | "style.layout_transition" => {
-                    !presentation::appkit_transition(p, &b)
-                }
-                "style.rotate" | "style.rotate_axis" => {
-                    presentation::planar_rotation(p, &b).is_none()
-                }
-                _ => false,
-            }
+        if apple
+            && matches!(key.as_str(), "style.transition" | "style.layout_transition")
+            && !presentation::transition_supported(p, &b, host)
         {
             mapped(format!("value.{key}"), 1);
         }
@@ -770,7 +767,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
-                            && (theme::contextual(links)
+                            && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
                         && exact_core_eval::supported_opcode(op)
@@ -889,23 +887,6 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         .iter()
         .any(|style| rules.contains_key(&(BindingKind::Style, *style as u16)));
     for (i, n) in p.nodes.iter().enumerate() {
-        #[cfg(not(exact_core_no_std))]
-        if android_motion {
-            use crate::vocab::NodeType;
-            let painted_leaf = is_leaf(i)
-                && matches!(
-                    NodeType::from_wire(n.node_type),
-                    Some(NodeType::Text | NodeType::Image | NodeType::View | NodeType::Pressable)
-                );
-            for id in n.bindings.iter() {
-                if let Some(key) =
-                    presentation::android_motion_refusal(p, &p.binding(id), painted_leaf)
-                {
-                    site(AdmissionSite::Binding(id), key);
-                    mapped(key.into(), 1);
-                }
-            }
-        }
         if filters {
             for id in n.bindings.iter().filter(|id| {
                 let b = p.binding(*id);
@@ -1129,70 +1110,91 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             mapped(key, 1)
         });
+        #[cfg(not(exact_core_no_std))]
+        let mut rotation = None;
+        #[cfg(not(exact_core_no_std))]
+        let painted_leaf = android_motion
+            && is_leaf(i)
+            && matches!(name, Some("Text" | "Image" | "View" | "Pressable"));
         for id in n.bindings.iter() {
+            use vocab::StyleId;
             let b = p.binding(id);
+            let is_style =
+                |property: StyleId| b.kind == BindingKind::Style && b.id == property as u16;
             let location = AdmissionSite::NodeBinding(exact_plan::NodesId(i as u32), id);
+            let mut refuse = |at, key: String| {
+                site(at, &key);
+                mapped(key, 1);
+            };
             #[cfg(any(not(exact_core_product), exact_button_metrics))]
-            if b.kind == BindingKind::Style
-                && b.id == exact_schema::StyleId::ControlSize as u16
+            if is_style(StyleId::ControlSize)
                 && native_tables::uikit_scene(host, links.style_column)
                 && !sites::button_sizing(p, &n, &b)
             {
-                let key = "value.style.control_size";
-                site(location, key);
-                mapped(key.into(), 1);
+                refuse(location, "value.style.control_size".into());
             }
-            if b.kind == BindingKind::Style
-                && (b.id == exact_schema::StyleId::FieldSizing as u16
-                    || b.id == exact_schema::StyleId::Resize as u16)
+            if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))
                 && bindings[id.0 as usize].rule.is_some()
                 && !sites::editor_sizing(p, &n, &b)
             {
-                let key = format!("value.{}", bindings[id.0 as usize].name);
-                site(location, &key);
-                mapped(key, 1);
+                refuse(location, format!("value.{}", bindings[id.0 as usize].name));
             }
             if bindings[id.0 as usize].check_press_target
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {
-                let key = "value.style.press_haptic";
-                site(location, key);
-                mapped(key.into(), 1);
+                refuse(location, "value.style.press_haptic".into());
             }
-            if name != Some("View")
-                && b.kind == BindingKind::Style
-                && b.id == exact_schema::StyleId::BackgroundImage as u16
-            {
-                let key = String::from("value.style.background_image");
-                site(location, &key);
-                mapped(key, 1);
+            if name != Some("View") && is_style(StyleId::BackgroundImage) {
+                refuse(location, "value.style.background_image".into());
             }
             #[cfg(not(exact_core_no_std))]
-            if b.kind == BindingKind::Style && b.id == exact_schema::StyleId::TransformOrigin as u16
-            {
-                if !(host == AdmissionHost::AppKit
-                    || native_tables::uikit_scene(host, links.style_column))
-                    || !presentation::scale_origin(p, &n, &b)
-                {
-                    let key = String::from("value.style.transform_origin");
-                    site(location, &key);
-                    mapped(key, 1);
+            if android_motion {
+                if let Some(key) = presentation::android_motion_refusal(p, &b, painted_leaf) {
+                    refuse(AdmissionSite::Binding(id), key.into());
                 }
+            }
+            #[cfg(not(exact_core_no_std))]
+            if let Some(check) = rotations.filter(|_| {
+                uikit
+                    && b.kind == BindingKind::Prop
+                    && b.id == exact_schema::PropId::TransformDragFor as u16
+            }) {
+                let failure = match check.photo {
+                    Some(photo) => photo(p, exact_plan::NodesId(i as u32)).map(|(node, angle)| {
+                        (
+                            AdmissionSite::NodeBinding(node, angle),
+                            "value.style.rotate",
+                        )
+                    }),
+                    None => Some((location, "style.value-unlinked")),
+                };
+                if let Some((at, key)) = failure {
+                    refuse(at, key.into());
+                }
+            }
+            #[cfg(not(exact_core_no_std))]
+            if (apple || android_motion)
+                && presentation::rotates(&b)
+                && rotations.is_some_and(|check| {
+                    !*rotation.get_or_insert_with(|| (check.node)(p, &n, host))
+                })
+            {
+                refuse(location, format!("value.{}", bindings[id.0 as usize].name));
+            }
+            #[cfg(not(exact_core_no_std))]
+            if is_style(StyleId::TransformOrigin)
+                && (!apple
+                    || !styles
+                        .and_then(|unit| unit.paint?.scale_origin)
+                        .is_some_and(|check| check(p, &n, &b)))
+            {
+                refuse(location, "value.style.transform_origin".into());
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
-                && b.kind == BindingKind::Style
-                && matches!(
-                    crate::vocab::StyleId::from_bit(b.id.into()),
-                    Some(
-                        crate::vocab::StyleId::SymbolRendering
-                            | crate::vocab::StyleId::SymbolPalette
-                    )
-                )
+                && (is_style(StyleId::SymbolRendering) || is_style(StyleId::SymbolPalette))
             {
-                let key = format!("value.{}", bindings[id.0 as usize].name);
-                site(location, &key);
-                mapped(key, 1);
+                refuse(location, format!("value.{}", bindings[id.0 as usize].name));
             }
             // Several nodes can share a binding. Report its missing link once.
             if let Some(gap) = bindings[id.0 as usize].refused_axis.take() {
@@ -1211,8 +1213,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             if SELECT & BOUND_STYLE != 0
                 && bindings[id.0 as usize].computed
-                && b.kind == BindingKind::Style
-                && b.id == crate::vocab::StyleId::OverflowX as u16
+                && is_style(StyleId::OverflowX)
             {
                 // A scroll view can be a cell even when no list binds its own axis.
                 // Native frames omit the end padding the list adds at mount.
@@ -1259,8 +1260,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 ..
             } = bindings[id.0 as usize];
             if SELECT & BOUND_STYLE != 0 && computed && b.kind == BindingKind::Style {
-                let grid = b.id == crate::vocab::StyleId::GridTemplateColumns as u16;
-                let display = b.id == crate::vocab::StyleId::Display as u16;
+                let grid = b.id == StyleId::GridTemplateColumns as u16;
+                let display = b.id == StyleId::Display as u16;
                 // The block reader checks its own narrower set of root guards and theme names.
                 if display
                     && block_choice.is_none()
@@ -1306,7 +1307,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 && computed
                 && b.kind == BindingKind::Style
                 && styles.is_some_and(|unit| {
-                    crate::vocab::StyleId::from_bit(u32::from(b.id))
+                    StyleId::from_bit(u32::from(b.id))
                         .and_then(|sid| paint::field(sid.name()))
                         .is_some_and(|f| {
                             if let paint::PaintField::Border(side) = f {
