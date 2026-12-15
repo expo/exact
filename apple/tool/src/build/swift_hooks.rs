@@ -52,6 +52,18 @@ pub(super) fn account_delivery_hooks() -> String {
     super::account_origin::DELIVERY_HOOKS.to_owned()
 }
 
+/// Emit fold Swift hooks for test fixtures compiled without a full `Links.swift`.
+pub fn emit_fold_hooks(appearance: bool) -> String {
+    let mut out = String::from("import UIKit\n");
+    SwiftHooks {
+        fold_env: true,
+        appearance,
+        ..Default::default()
+    }
+    .emit_fold_hooks_body(&mut out);
+    out
+}
+
 /// Emit image-loader Swift hooks into `source` for test fixtures compiled without a session.
 pub fn emit_image_loader_hooks(source: &mut String) {
     SwiftHooks {
