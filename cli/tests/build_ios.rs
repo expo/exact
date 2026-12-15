@@ -285,6 +285,21 @@ fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
 }
 
 #[test]
+fn app_drop_release_points_native_previews_to_the_payload_guide() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    fs::write(app.path().join("delivery.json"), "{}").unwrap();
+    let preview = mobile(app.path(), "build ios --profile app-drop --plan", false);
+    assert_eq!(preview["result"]["stampable"], false);
+    let release = mobile(app.path(), "build ios --profile app-drop --release", false);
+    let finding = &release["findings"][0];
+    assert_eq!(finding["id"], "build.release-requires-catalogue-link");
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains("toolchain/guides/store.md"), "{message}");
+    assert!(message.contains("ios-payload"), "{message}");
+}
+
+#[test]
 fn mobile_plans_admit_the_source_without_running_a_builder() {
     let dir = TempDir::new().unwrap();
     let app = dir.path();
