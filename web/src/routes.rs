@@ -30,12 +30,15 @@ pub(crate) mod requests;
 #[path = "route_split.rs"]
 pub(crate) mod split;
 
+pub(crate) fn has_navigate_handler(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Navigate)
+}
+
 pub(crate) fn input(plan: &Plan) -> bool {
     plan.router.is_some()
-        && (plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Navigate)
+        && (has_navigate_handler(plan)
             || plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_kernel_style::PropId::Href as u16
@@ -215,10 +218,7 @@ fn navigation_helpers(
     fragments: bool,
     literal_regions: bool,
 ) -> Result<String, String> {
-    let authored = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Navigate);
+    let authored = has_navigate_handler(plan);
     let (mode, reset) = if scroll {
         ("scroll:'manual',", "routeScrollRestore(false);")
     } else {
@@ -365,10 +365,7 @@ pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
-        && (plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Navigate)
+        && (has_navigate_handler(plan)
             || expanded(plan) && crate::route_scroll::client(plan)
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
