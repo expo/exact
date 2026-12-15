@@ -35,7 +35,22 @@ pub fn root() -> PathBuf {
 
 fn tool_command(program: impl AsRef<OsStr>) -> Command {
     raise_open_file_limit();
-    Command::new(program)
+    Command::new(tool_program(
+        program.as_ref(),
+        std::env::var_os("EXACT_APPLE_TOOLS").as_deref(),
+    ))
+}
+
+/// The program a build runs for `program`. `tools` (`EXACT_APPLE_TOOLS`) names a directory
+/// whose `xcrun` and `codesign` replace the system's, so a host without Xcode supplies its own.
+fn tool_program(program: &OsStr, tools: Option<&OsStr>) -> PathBuf {
+    let program = Path::new(program);
+    match (tools, program.file_name()) {
+        (Some(dir), Some(name)) if name == "xcrun" || name == "codesign" => {
+            Path::new(dir).join(name)
+        }
+        _ => program.to_path_buf(),
+    }
 }
 
 /// Raises the soft limit of open files that this process's children inherit. A build that

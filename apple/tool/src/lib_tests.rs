@@ -18,6 +18,23 @@ fn plain_label_styles_agree_in_per_app_and_stamped_hosts() {
     }
 }
 
+#[test]
+fn apple_tools_directory_replaces_only_xcrun_and_codesign() {
+    let tools = Some(OsStr::new("/opt/apple-tools"));
+    for (program, expected) in [
+        ("xcrun", "/opt/apple-tools/xcrun"),
+        ("/usr/bin/codesign", "/opt/apple-tools/codesign"),
+        ("cargo", "cargo"),
+        ("/usr/bin/lipo", "/usr/bin/lipo"),
+    ] {
+        assert_eq!(
+            tool_program(OsStr::new(program), tools),
+            Path::new(expected)
+        );
+    }
+    assert_eq!(tool_program(OsStr::new("xcrun"), None), Path::new("xcrun"));
+}
+
 #[cfg(target_os = "macos")]
 const LIMIT_PROBE: &str = "EXACT_TEST_OPEN_FILE_LIMIT";
 
