@@ -361,7 +361,7 @@ pub(super) fn check_source(
         if host == "android" {
             if exact_core_plan::any_command(&plan, admit::element_reveal) {
                 refuse(
-                    "Android supports `scrollIntoView` only for virtual list rows.".into(),
+                    "Android does not support `scrollIntoView(id)` for elements.".into(),
                     Some("command.scrollIntoView".into()),
                     None,
                     Default::default(),
