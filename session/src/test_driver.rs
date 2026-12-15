@@ -336,6 +336,17 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectDisabled {
+                target, disabled, ..
+            } => {
+                let Answer::Disabled(actual) = call(client, Op::Disabled(target.clone()))? else {
+                    return Err(format!("could not read the disabled state of {target:?}"));
+                };
+                if actual? != *disabled {
+                    let expected = if *disabled { "disabled" } else { "enabled" };
+                    assertions.push(format!("expected {expected} {target:?}"));
+                }
+            }
             Step::ExpectState {
                 name,
                 comparison,

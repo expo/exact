@@ -1218,6 +1218,7 @@ interface = "session/api/src/lib.rs"
 interim = "session/host/engine"
 ceiling = 31500
 grow = [
+  [25, "Read the published disabled flag for authored control assertions (LLP 1172.025 A2)."],
   [25, "Report missing hostless provider answers without issuing a receipt (LLP 1172.025 A8)."],
     [82, "Resolve session paths without storage work and prepare shared storage only at origin startup."],
     [136, "Resolve the session socket, select the carrier from plan rows, check the collection identity before building the carrier, and observe publication after the writer drains."],

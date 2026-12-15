@@ -1101,6 +1101,39 @@ test "a container supplies no text baseline":
     }
 }
 
+#[test]
+fn disabled_assertions_follow_the_control_after_input() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state query = ""
+  action edit(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=edit aria-label="Query" testId="query"
+      button "Search" disabled=(query == "") testId="search"
+
+test "enabled after typing":
+  expect disabled "search"
+  type "query" "hello"
+  expect enabled "search"
+test "wrong state":
+  expect enabled "search"
+test "missing":
+  expect enabled "absent"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.contract");
+    assert_eq!(outcome.text, "3 tests, 2 failed", "{:?}", outcome.findings);
+    let rows = failures(&outcome);
+    assert!(rows[0].1.is_empty());
+    assert!(rows[1].1[0].contains("expected enabled"));
+    assert!(rows[2].1[0].contains("absent"));
+}
+
 /// LLP 1172.008.001 D2: `expect wakelock` reads the session's committed wake result.
 #[test]
 fn expect_wakelock_reads_the_committed_wake_result() {
