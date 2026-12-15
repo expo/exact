@@ -213,6 +213,7 @@ pub(crate) struct Facts {
     pub(crate) joined: OnceCell<bool>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
+    pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
     pub(crate) route_options: crate::routes::codec::Options,
     pub(crate) url_prelude: OnceCell<String>,
@@ -322,6 +323,7 @@ impl<'p> Plan<'p> {
     pub(crate) fn unselected(&self) -> Plan<'p> {
         let mut plan = Plan::new(self.plan);
         plan.facts.indexed.clone_from(&self.facts.indexed);
+        plan.facts.url_input.clone_from(&self.facts.url_input);
         plan.facts
             .viewport_reads
             .clone_from(&self.facts.viewport_reads);
