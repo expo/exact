@@ -3554,6 +3554,8 @@ grow = [
   [58, "Admit local scripted frames and emit their declared AppKit listeners (LLP 1253.002 D4)."],
   [115, "Select and schedule one unused reader per opted-in session and retire it on close (LLP 1253.002 D5)."],
   [42, "Keep the last Mac list row visible through bottom inset changes (LLP 1252 D3)."],
+  [2, "Keep automatic text checking off read-only selectable Mac paragraphs (LLP 1252 D3)."],
+  [5, "Install the initial selectable paragraph as populated TextKit storage (LLP 1252 D3)."],
 ]
 
 [[piece]]
