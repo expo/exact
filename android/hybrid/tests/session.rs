@@ -462,59 +462,67 @@ fn apk_contract_build_selects_android_package_admission() {
 #[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
-    let start = script.find("run_locked_cdylib_build() {").unwrap();
-    let end = script[start..].find("\n}").unwrap();
-    let helper = &script[start..start + end + 2];
-    let commands = script
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("run_locked_cdylib_build "))
-        .map(|l| l.strip_suffix('\\').unwrap())
+    let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
+    let helper = &helper[..helper.find("\n}").unwrap() + 2];
+    let flags = &script[script
+        .find("rustflags=\"--cfg exact_android_canvas")
+        .unwrap()..script.find("\nlink_extra_flags=").unwrap()];
+    let builds = script
+        .split("\n    (\n")
+        .filter_map(|block| block.split_once("\n    )"))
+        .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
+        .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
-    assert_eq!(commands.len(), 3);
+    assert_eq!(builds.len(), 3);
     let probe = format!(
-        r#"set -eu
+        r#"set -e
 {helper}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cd -P "$stage"
 stage=$PWD
-mkdir unstripped
-android_lock="$stage/android.lock"
-world_lock="$stage/world.lock"
+root="$stage/Project SDK"
+storage="$root/target/android"
+mkdir -p "$storage" unstripped
+has_native_views=0
+has_local_calls=0
+{flags}
+set -u
+android_lock="$storage/android.lock"
+world_lock="$storage/world.lock"
+pkg=test
+clang=clang
+ar_bin=ar
 links=""
-jni_map_file="$stage/Project SDK/jni.map"
 cat >probe.py <<'PY'
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
-plain = os.environ.get("RUSTFLAGS")
-if sys.argv[1] == "surface":
-    if encoded is not None or plain != "--cfg exact_baked_shaders":
-        sys.exit(f"surface flags changed: {{encoded!r}} {{plain!r}}")
-else:
-    flags = encoded.split("\x1f") if encoded else (plain or "").split()
-    expected = ["--cfg", "exact_native"]
-    if sys.argv[1] == "web":
-        expected.extend(["-Zunstable-options", "-C", "panic=immediate-abort"])
-    expected.extend(["-C", f"link-arg=-Wl,--version-script={{Path.cwd()}}/Project SDK/jni.map"])
-    if flags != expected:
-        sys.exit(f"incorrect linker arguments: {{flags!r}}")
-path = Path("library.so")
-path.touch()
-print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=[str(path)])))
+flags = encoded.split("\x1f") if encoded else os.environ["RUSTFLAGS"].split()
+maps = [f for f in flags if "--version-script" in f]
+if "--profile" in sys.argv:
+    path = Path.cwd() / "Project SDK/target/android/jni.map"
+    if maps != [f"link-arg=-Wl,--version-script={{path}}"] or flags[flags.index(maps[0])-1] != "-C":
+        sys.exit(f"incorrect JNI map arguments: {{maps!r}}")
+    web = sys.argv[sys.argv.index("--profile")+1] == "web"
+    if ("panic=immediate-abort" in flags) != web or "exact_native" not in flags:
+        sys.exit(f"incorrect Android flags: {{flags!r}}")
+elif maps or "exact_baked_shaders" not in flags:
+    sys.exit(f"incorrect surface flags: {{flags!r}}")
+Path("library.so").touch()
+print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
-export RUSTFLAGS="--cfg exact_native -Zunstable-options -C panic=immediate-abort"
-{}python3 probe.py web
-export RUSTFLAGS="--cfg exact_native"
-{}python3 probe.py release
-export RUSTFLAGS="--cfg exact_baked_shaders"
-{}python3 probe.py surface
+profile=web
+({})
+profile=release
+({})
+({})
 "#,
-        commands[0], commands[1], commands[2]
+        builds[0], builds[1], builds[2]
     );
     let out = std::process::Command::new("/bin/sh")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
         .args(["-c", &probe])
         .output()
         .unwrap();
