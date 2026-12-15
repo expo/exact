@@ -1352,6 +1352,7 @@ grow = [
   [22, "Use the mounted search editor’s keyboard and correction defaults when the app leaves them open (LLP 1263.002 D1)."],
   [42, "Reveal an inline editor’s native caret when a docked keyboard changes the visible area (LLP 1263.002 D2)."],
   [12, "Keep the material on the text view’s bounds and leave its scrolling content under UIKit (LLP 1053.000)."],
+  [51, "Anchor live monotonic uptime at session creation with IEEE-754 deadline rounding guards across captured, worker, and canvas Apple Ibex sessions."],
 ]
 
 [[piece]]
