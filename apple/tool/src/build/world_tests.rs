@@ -828,3 +828,12 @@ fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn world_isolation_renames_every_definition_but_the_world_exports() {
+    let defined = "\nstd-1.o:\n_rust_eh_personality\n_exact_world_step\n\nalloc-2.o:\n__RNvCs1_5alloc3foo\n_rust_eh_personality\n";
+    assert_eq!(
+        rename_map(defined),
+        "__RNvCs1_5alloc3foo _xworld$_RNvCs1_5alloc3foo\n_rust_eh_personality _xworld$rust_eh_personality\n"
+    );
+}

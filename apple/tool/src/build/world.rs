@@ -848,9 +848,66 @@ pub(super) fn build_archive_with_options(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (&verified_bundles, &world_dirs);
-        Ok(archive)
+        let _ = (&verified_bundles, &world_dirs, target);
+        isolate_by_renaming(&archive, out_dir)
     }
+}
+
+/// Isolates the world staticlib without `ld -r`, which `ld64.lld` lacks: every symbol the
+/// archive defines, except the `_exact_world_*` exports, is renamed in its definitions and
+/// references alike, so its `std` and allocator no longer meet the root UI archive's.
+#[cfg(not(target_os = "macos"))]
+fn isolate_by_renaming(archive: &Path, out_dir: &Path) -> Result<PathBuf> {
+    let run = |args: &[&std::ffi::OsStr]| -> Result<Vec<u8>> {
+        let output = crate::tool_command("xcrun")
+            .args(args)
+            .output()
+            .map_err(|e| format!("failed to spawn xcrun {:?}: {e}", args[0]))?;
+        if !output.status.success() {
+            return Err(format!(
+                "xcrun {:?} failed on the world archive: {}",
+                args[0],
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+            .into());
+        }
+        Ok(output.stdout)
+    };
+    let names = run(&[
+        "llvm-nm".as_ref(),
+        "--no-llvm-bc".as_ref(),
+        "--defined-only".as_ref(),
+        "--extern-only".as_ref(),
+        "-j".as_ref(),
+        archive.as_os_str(),
+    ])?;
+    let map = out_dir.join("world-table-renames.txt");
+    fs::write(&map, rename_map(&String::from_utf8_lossy(&names)))
+        .map_err(|e| format!("write {}: {e}", map.display()))?;
+    let isolated = out_dir.join("libworld-table-isolated.a");
+    let redefine = format!("--redefine-syms={}", map.display());
+    run(&[
+        "llvm-objcopy".as_ref(),
+        redefine.as_ref(),
+        archive.as_os_str(),
+        isolated.as_os_str(),
+    ])?;
+    Ok(isolated)
+}
+
+/// `llvm-objcopy --redefine-syms` lines for `llvm-nm -j` output of an archive's defined
+/// external symbols: each one except `_exact_world_*` gets a prefix of its own, once.
+#[cfg(any(not(target_os = "macos"), test))]
+fn rename_map(defined: &str) -> String {
+    let names: std::collections::BTreeSet<&str> = defined
+        .lines()
+        .filter(|name| !name.is_empty() && !name.ends_with(':'))
+        .filter(|name| !name.starts_with("_exact_world_"))
+        .collect();
+    names
+        .iter()
+        .map(|name| format!("{name} _xworld${}\n", &name[1..]))
+        .collect()
 }
 
 #[cfg(test)]
