@@ -1204,6 +1204,7 @@ grow = [
   [20, "Link displayed subtree capture only for UIKit products with motion and box shadows (LLP 1258.003 D2)."],
   [174, "Cache and draw fitted UIKit dashes and dots for selected plans and scene fixtures (LLP 1172.023.000)."],
   [1, "Join outer shadows added during button release to the control’s transform curve (LLP 1172.012 E1)."],
+  [27, "Preserve dynamic UIKit editor traits through scene updates and recycling (LLP 1172.015 E3)."],
   [6, "Retain worker activation for a mouse press with a sample (LLP 1252 D3)."],
 ]
 

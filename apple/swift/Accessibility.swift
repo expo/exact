@@ -170,7 +170,7 @@ import UIKit
         let selected = traits.contains(.selected)
         if button.isSelected != selected { button.isSelected = selected }
       }
-      view.accessibilityTraits = traits
+      setSceneTraits(self, view, traits)
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
@@ -610,3 +610,8 @@ import UIKit
 }
 
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
+
+@MainActor @inline(__always)
+private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
+  view.accessibilityTraits = traits
+}

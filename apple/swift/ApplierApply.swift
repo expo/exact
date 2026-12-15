@@ -835,7 +835,7 @@ extension SessionView {
       view.accessibilityLabel =
         (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
     }
-    view.accessibilityTraits = role.traits.union(disabled ? .notEnabled : [])
+    setSceneTraits(self, view, role.traits.union(disabled ? .notEnabled : []))
     if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
@@ -1397,3 +1397,8 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func refreshTextSelection<T: UIView>(_: T) {}
 
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
+
+@MainActor @inline(__always)
+private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
+  view.accessibilityTraits = traits
+}

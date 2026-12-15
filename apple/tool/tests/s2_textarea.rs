@@ -362,6 +362,11 @@ final class SessionView: UIView {
   func textInputAlignmentFor(_ id: UInt32) -> NSTextAlignment? { .natural }
 }
 
+@MainActor
+private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
+  view.accessibilityTraits = traits
+}
+
 @main
 @MainActor
 struct TextAreaProbeMain {
@@ -379,6 +384,24 @@ struct TextAreaProbeMain {
     window.isHidden = false
     window.layoutIfNeeded()
     let s = host.snapshot!
+
+    // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
+    for editor in [SceneTextArea(frame: .zero), GrowingTextArea(frame: .zero)] {
+      editor.accessibilityTraits = .header
+      setSceneTraits(host, editor, [])
+      check(editor.accessibilityTraits.contains(.header), "scene replaced native editor traits")
+      editor.textInputApplyEnabled(false, editable: true, readonly: false)
+      setSceneTraits(host, editor, .notEnabled)
+      check(editor.accessibilityTraits.contains([.header, .notEnabled]), "disabled editor traits")
+      setSceneTraits(host, editor, [])
+      check(!editor.accessibilityTraits.contains(.notEnabled), "inert alone is not disabled")
+      editor.textInputApplyEnabled(true, editable: true, readonly: true)
+      check(!editor.accessibilityTraits.contains(.notEnabled), "readonly editor reported disabled")
+      setSceneTraits(host, editor, .notEnabled)
+      editor.textInputResetRecycled()
+      check(editor.accessibilityTraits.contains(.header) && !editor.accessibilityTraits.contains(.notEnabled),
+        "recycled editor kept scene traits")
+    }
 
     // 1. Mount both UITextField (id=1) and SceneTextArea/UITextView (id=2) side by side.
     let single = UITextField(frame: CGRect(x: 16, y: 20, width: 300, height: 40))
@@ -708,6 +731,20 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         &seed_ro_bin,
     );
 
+    let seed_traits = tmp.path().join("TextAreaSeedTraits.swift");
+    let traits_bin = tmp.path().join("s2_textarea_seed_traits");
+    let overwritten = area_src.replace(
+        "area.sceneTraits = traits",
+        "area.accessibilityTraits = traits",
+    );
+    assert_ne!(overwritten, area_src);
+    fs::write(&seed_traits, overwritten).unwrap();
+    compile_swift(
+        &[&field_path, &seed_traits, &harness_path],
+        &defines,
+        &traits_bin,
+    );
+
     let Some(sim) = acquire_simulator() else {
         eprintln!("no iOS Simulator runtime available; verified compilation only");
         return;
@@ -734,6 +771,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr)
         .contains("single-line field must deliver only the subscribed focus event"));
+
+    let traits = run_on_sim(&sim, &traits_bin);
+    assert!(!traits.status.success());
+    assert!(String::from_utf8_lossy(&traits.stderr).contains("scene replaced native editor traits"));
 
     let res_ime = run_on_sim(&sim, &seed_ime_bin);
     assert!(

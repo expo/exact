@@ -5,6 +5,13 @@ import UIKit
 class SceneTextArea: UITextView, TextInputView {
   let placeholderLabel = UILabel()
   private var editingActive = false
+  fileprivate var sceneTraits: UIAccessibilityTraits = []
+
+  // Even an empty assignment to UIKit suppresses the live keyboard focus trait.
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get { super.accessibilityTraits.union(sceneTraits) }
+    set { super.accessibilityTraits = newValue }
+  }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
@@ -64,6 +71,7 @@ class SceneTextArea: UITextView, TextInputView {
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputResetRecycled() {
     editingActive = false
+    sceneTraits = []
     isEditable = true
     isUserInteractionEnabled = true
     contentOffset = .zero
@@ -140,5 +148,14 @@ extension SessionView: UITextViewDelegate {
     guard let area = textView as? SceneTextArea else { return }
     area.setEditingActive(false)
     textInputDidEnd(area)
+  }
+}
+
+@MainActor
+func setSceneTraits(_: SessionView, _ view: UIView, _ traits: UIAccessibilityTraits) {
+  if let area = view as? SceneTextArea {
+    area.sceneTraits = traits
+  } else {
+    view.accessibilityTraits = traits
   }
 }
