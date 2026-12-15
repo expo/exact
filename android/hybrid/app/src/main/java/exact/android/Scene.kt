@@ -288,6 +288,7 @@ private class SavedScroll(
 class SceneState {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
+    internal val gradients = ExactGradients()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
@@ -418,6 +419,7 @@ class SceneState {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
+        if (EXACT_GRADIENTS_ENABLED) gradients.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -489,6 +491,7 @@ class SceneState {
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
                 if (transforms.removeNode(id)) gesturesChanged = true
+                if (EXACT_GRADIENTS_ENABLED) gradients.removeNode(id)
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (trackAx) _liveRegionIds?.remove(id)
@@ -1201,6 +1204,7 @@ class SceneState {
             if (trackNativeViews) nvLayoutTouched = true
             if (trackAx) axTopologyChanged = true
         }
+        if (EXACT_GRADIENTS_ENABLED) gradients.applyTail(buf, this)
         dialogTailHook?.invoke(buf)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)

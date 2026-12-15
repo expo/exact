@@ -270,13 +270,13 @@ private fun SceneState.subtreeCovers(
     if (skipInert && !hasActiveModal) return false
     val solid = !skipInert && (!requirePointerOpaque || !n.isPointerNone) && if (strictOpaqueUnrounded) {
         n.kind != KIND_VIDEO &&
-            (n.bgColor ushr 24) == 255 &&
+            ((n.bgColor ushr 24) == 255 || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(id))) &&
             n.radiusTL <= 0f &&
             n.radiusTR <= 0f &&
             n.radiusBR <= 0f &&
             n.radiusBL <= 0f
     } else {
-        (n.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD
+        (n.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(id))
     }
     val maxNonInertDepth = if (EXACT_NATIVE_VIEWS_ENABLED && (forAccessibility || strictOpaqueUnrounded)) {
         MAX_SCENE_DEPTH

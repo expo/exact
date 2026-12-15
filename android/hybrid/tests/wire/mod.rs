@@ -19,6 +19,7 @@ const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
 const VECTOR_TAIL_MAGIC: u32 = 0x4558_5643;
 const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
+const GRADIENT_TAIL_MAGIC: u32 = 0x4558_4752;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
 
@@ -84,6 +85,8 @@ pub struct Mirror {
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
     pub glyph_lines: HashMap<u32, String>,
+    #[cfg(all(exact_native, exact_gradients))]
+    pub gradients: Option<exact_android::gradients::GradientTail>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -412,6 +415,40 @@ impl Mirror {
                 let _ = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32());
                 if angles {
                     r.f32();
+                }
+            }
+        }
+        #[cfg(all(exact_native, exact_gradients))]
+        {
+            self.gradients = None;
+            if r.at + 4 <= bytes.len()
+                && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
+                    == GRADIENT_TAIL_MAGIC
+            {
+                let (tail, consumed) =
+                    exact_android::gradients::decode_gradient_tail_prefix(&bytes[r.at..])
+                        .expect("valid EXGR gradient tail");
+                self.gradients = Some(tail);
+                r.at += consumed;
+            }
+        }
+        #[cfg(not(all(exact_native, exact_gradients)))]
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GRADIENT_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _flags = r.u8();
+            let rems = r.u32() as usize;
+            for _ in 0..rems {
+                let _ = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _ = (r.f32(), r.f32(), r.f32(), r.f32());
+                let stops = r.u8() as usize;
+                for _ in 0..stops {
+                    let _ = (r.f32(), r.u32());
                 }
             }
         }

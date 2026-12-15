@@ -1161,6 +1161,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
@@ -1416,6 +1417,7 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
     for required in [
         "ibex/ExactIbexBoot.kt",
         "transforms/ExactTransforms.kt",
+        "gradients/ExactGradients.kt",
         "links/ExactExternalLink.kt",
         "colours/ExactDynamicPalette.kt",
         "vectors/ExactVectorRenderer.kt",

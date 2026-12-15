@@ -533,10 +533,8 @@ component App:
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if !apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-            for key in ["style.background_image", "style.field_sizing"] {
-                assert!(expected.remove(key), "{key}");
-                assert!(lookup(key).is_none(), "{key}");
-            }
+            assert!(expected.remove("style.field_sizing"));
+            assert!(lookup("style.field_sizing").is_none());
         } else {
             expected.extend(pan.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
@@ -549,6 +547,7 @@ component App:
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
             for key in [
+                "style.background_image",
                 "style.layout_transition",
                 "style.rotate",
                 "style.rotate_axis",
@@ -557,7 +556,11 @@ component App:
                 assert!(lookup(key).is_none(), "{key}");
             }
         } else {
-            for key in ["style.layout_transition", "style.rotate"] {
+            for key in [
+                "style.background_image",
+                "style.layout_transition",
+                "style.rotate",
+            ] {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             }
             assert!(matches!(lookup("style.rotate_axis"), Some(Lower::Metadata)));

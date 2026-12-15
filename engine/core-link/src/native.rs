@@ -338,11 +338,16 @@ pub(super) fn require_presenters(
     if scene.is_none() && exact_core_plan::uses_text_selection(p) {
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }
-    if scene.is_none() && super::plan_uses_gradient(p) {
+    let host = native_target.map(|t| t.host);
+    let presents_gradient = match host {
+        Some(AdmissionHost::UIKit | AdmissionHost::AppKit) => scene.is_some(),
+        Some(AdmissionHost::AndroidCanvas) => true,
+        _ => false,
+    };
+    if !presents_gradient && super::plan_uses_gradient(p) {
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
     // The metric column alone cannot supply a transform presenter.
-    let host = native_target.map(|t| t.host);
     let presents_rotation = match host {
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit) => scene.is_some(),
         Some(AdmissionHost::AndroidCanvas) => true,

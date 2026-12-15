@@ -42,10 +42,11 @@ internal class CanvasPrimitives(
     private val tmpPath = Path()
     private val tmpRadii = FloatArray(8)
 
-    fun isInvisibleLeaf(node: SceneNode): Boolean =
+    fun isInvisibleLeaf(node: SceneNode, scene: SceneState): Boolean =
         node.kind == KIND_BOX &&
             node.children.isEmpty() &&
             node.bgColor == 0 &&
+            (!EXACT_GRADIENTS_ENABLED || !scene.gradients.hasGradient(node.id)) &&
             node.borderTop == 0f &&
             node.borderRight == 0f &&
             node.borderBottom == 0f &&
@@ -72,7 +73,7 @@ internal class CanvasPrimitives(
         if (depth < MAX_SCENE_DEPTH) {
             for (id in node.children) {
                 val child = scene.nodes[id] ?: continue
-                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0) continue
+                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(child.id))) continue
                 val colour = contentColour(scene, child, fallbackInk, depth + 1)
                 if (colour != 0) return colour
             }
@@ -128,20 +129,24 @@ internal class CanvasPrimitives(
         canvas.restoreToCount(save)
     }
 
-    fun drawBackground(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        val filter = if (node.hasTextColor) tintFilter(node.textColor) else null
-        if (hasRadius) {
-            fillPaint.color = node.bgColor
-            if (uniformRadius(node)) {
-                val r = node.radiusTL * density
-                canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, fillPaint)
+    fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
+        if (!EXACT_GRADIENTS_ENABLED || node.bgColor != 0) {
+            if (hasRadius) {
+                fillPaint.color = node.bgColor
+                if (uniformRadius(node)) {
+                    val r = node.radiusTL * density
+                    canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, fillPaint)
+                } else {
+                    fillRoundPath(node, wPx, hPx)
+                    canvas.drawPath(tmpPath, fillPaint)
+                }
             } else {
-                fillRoundPath(node, wPx, hPx)
-                canvas.drawPath(tmpPath, fillPaint)
+                rectFillPaint.color = node.bgColor
+                canvas.drawRect(0f, 0f, wPx, hPx, rectFillPaint)
             }
-        } else {
-            rectFillPaint.color = node.bgColor
-            canvas.drawRect(0f, 0f, wPx, hPx, rectFillPaint)
+        }
+        if (EXACT_GRADIENTS_ENABLED) {
+            scene.gradients.draw(canvas, node, wPx, hPx, density, hasRadius, tmpRectF, tmpPath, tmpRadii)
         }
     }
 
