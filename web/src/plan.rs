@@ -146,6 +146,7 @@ pub(crate) struct Facts {
     pub(crate) member_collection: Cell<bool>,
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
+    pub(crate) binding_instances: OnceCell<bool>,
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
