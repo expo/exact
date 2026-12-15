@@ -154,11 +154,11 @@ run_locked_cdylib_build() {
 import fcntl, json, os, shutil, subprocess, sys
 from pathlib import Path
 lock_path, dest_so, links, version_script, *cmd = sys.argv[1:]
+# Cargo splits RUSTFLAGS at spaces. Clang splits -Wl arguments at commas.
+flags = os.environ.pop("RUSTFLAGS").split()
 if version_script:
-    # Cargo splits RUSTFLAGS at spaces, including spaces in the checkout path.
-    flags = os.environ.pop("RUSTFLAGS").split()
-    flags.extend(["-C", f"link-arg=-Wl,--version-script={version_script}"])
-    os.environ["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    flags.extend(["-C", "link-arg=-Xlinker", "-C", f"link-arg=--version-script={version_script}"])
+os.environ["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
 os.makedirs(os.path.dirname(lock_path), exist_ok=True)
 with open(lock_path, "w") as lf:
     fcntl.flock(lf.fileno(), fcntl.LOCK_EX)

@@ -481,7 +481,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cd -P "$stage"
 stage=$PWD
-root="$stage/Project SDK"
+root="$stage/Project SDK, copy"
 storage="$root/target/android"
 mkdir -p "$storage" unstripped
 has_native_views=0
@@ -498,22 +498,25 @@ cat >probe.py <<'PY'
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
-flags = encoded.split("\x1f") if encoded else os.environ["RUSTFLAGS"].split()
+flags = encoded.split("\x1f") if encoded is not None else os.environ["RUSTFLAGS"].split()
 maps = [f for f in flags if "--version-script" in f]
 if "--profile" in sys.argv:
-    path = Path.cwd() / "Project SDK/target/android/jni.map"
-    if maps != [f"link-arg=-Wl,--version-script={{path}}"] or flags[flags.index(maps[0])-1] != "-C":
+    path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
+    arg = f"link-arg=--version-script={{path}}"
+    if maps != [arg] or flags[-4:] != ["-C", "link-arg=-Xlinker", "-C", arg]:
         sys.exit(f"incorrect JNI map arguments: {{maps!r}}")
     web = sys.argv[sys.argv.index("--profile")+1] == "web"
-    if ("panic=immediate-abort" in flags) != web or "exact_native" not in flags:
+    if (("panic=immediate-abort" in flags) != web or ("-Zunstable-options" in flags) != web
+            or "exact_native" not in flags):
         sys.exit(f"incorrect Android flags: {{flags!r}}")
-elif maps or "exact_baked_shaders" not in flags:
+elif maps or "exact_baked_shaders" not in flags or "link-arg=-Wl,-z,max-page-size=16384" not in flags:
     sys.exit(f"incorrect surface flags: {{flags!r}}")
 Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
 profile=web
 ({})
+export CARGO_ENCODED_RUSTFLAGS="--cfg=inherited"
 profile=release
 ({})
 ({})
