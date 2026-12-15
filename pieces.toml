@@ -583,7 +583,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
-  [27, "Share the calendar and clock conversion between Apple hosts (LLP 1258.001 D1)."],
+  [13, "Share the calendar and clock conversion between Apple hosts (LLP 1258.001 D1)."],
   [3, "Use dynamic Core links in the AppKit module preview archive (LLP 1172.008.002 D5)."],
   [3, "Resolve macOS host sources from the installed compiler core (LLP 1172.008.002 D5)."],
   [3, "Keep Swift provider source lines in device dSYMs (LLP 1265.000 D1)."],
