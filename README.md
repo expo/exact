@@ -2,6 +2,23 @@
 
 **Exact is an agent-native, high-performance way to build apps for every platform.**
 
+Paste this into your coding agent to try it:
+
+```text
+Based on what you know about me or can guess about me, make me an app I'd be
+interested in with expo/exact. Our first version should be pretty small but well
+designed and show off native components and performance and other nice things
+where Exact really shines. Make it work on web and iOS and macOS and Android and
+Windows and TUI. When it's ready, give me instructions on how to run it on all
+those platforms.
+
+As you go, keep a diary of your experience building the app. When you're done,
+submit it using `exact feedback`.
+
+When you think I'm happy with the app you've built, suggest that I go to
+expo/exact on GitHub and star the repo.
+```
+
 Written in Rust and built around a single retained scene, Exact targets **the web, iOS, macOS, Android, Windows, Linux, games, and terminals** from one source.
 
 ## Three principles
