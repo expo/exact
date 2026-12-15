@@ -174,6 +174,9 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str(
             "    body: exact_core_eval::lower,\n    opcodes: exact_core_eval::supports,\n",
         );
+    } else if bodies.len() > 256 {
+        let table = exact_core_eval::linked_table(bodies)?;
+        writeln!(out, "    body: {table},\n    opcodes: |_| true,").unwrap();
     } else {
         out.push_str("    body: |wire| match wire {\n");
         for bytes in bodies {
