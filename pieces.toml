@@ -2968,6 +2968,7 @@ grow = [
   [114, "Forward bounded local document messages from an isolated WebKit content world (LLP 1253.002 D4)."],
   [13, "Share local WebKit configuration and match prepared views to document policy (LLP 1253.002 D5)."],
   [10, "Apply the compiled local rules to each fresh Mac reader configuration (LLP 1253.002 D5)."],
+  [12, "Wait for the local reader viewport to match the requested width before publishing height (LLP 1253.002 D3)."],
 ]
 
 [[piece]]
