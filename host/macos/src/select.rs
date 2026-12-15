@@ -89,6 +89,7 @@ pub struct SelectedPlan {
     pub layout_transitions: bool,
     pub hover: bool,
     pub pointer: bool,
+    pub mouse_press: bool,
     pub field_keys: bool,
     pub editor_keys: bool,
     pub key_capture: bool,
@@ -299,6 +300,37 @@ fn plan_uses_prop(plan: &Plan, prop: PropId) -> bool {
         .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == prop as u16)
 }
 
+// An action prop can forward a press through several component uses.
+// Only the shortest bound prefix for each action can expose a trailing parameter.
+fn takes_mouse_record(plan: &Plan) -> bool {
+    let mut pending: Vec<_> = plan
+        .handlers
+        .iter()
+        .filter(|h| h.event == exact_plan::EventKind::Press)
+        .map(|h| (h.action, h.args.len))
+        .collect();
+    let mut seen = std::collections::BTreeMap::new();
+    while let Some((action, bound)) = pending.pop() {
+        if seen.get(&action.0).is_some_and(|&prior| prior <= bound) {
+            continue;
+        }
+        seen.insert(action.0, bound);
+        if let Some((def, slot)) = plan.component_action_prop(action) {
+            for frame in plan.component_use_frames.iter() {
+                if plan.component_use(frame.use_id).def == def {
+                    if let Some(id) = frame.action_args.iter().nth(slot as usize) {
+                        let arg = plan.component_use_action(id);
+                        pending.push((arg.target, bound.saturating_add(arg.curried.len)));
+                    }
+                }
+            }
+        } else if plan.action(action).params.len > bound {
+            return true;
+        }
+    }
+    false
+}
+
 /// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
 pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
     use exact_apple_tool::build::native_views::local;
@@ -383,6 +415,7 @@ pub(crate) fn select_with_modules(
     let reader_loads = crate::reader::load_listeners(plan);
     let video = exact_core_link::plan_uses_video(plan);
     let viewport = selection::appkit_viewport(plan);
+    let mouse_press = takes_mouse_record(plan);
     let pointer = plan.handlers.iter().any(|h| {
         use exact_plan::EventKind::{Pan, Pointerdown, Pointermove, Pointerup};
         matches!(h.event, Pan | Pointerdown | Pointermove | Pointerup)
@@ -459,6 +492,7 @@ pub(crate) fn select_with_modules(
         || viewport
         || hover
         || pointer
+        || mouse_press
         || field_keys;
     let scroll = selection::native(plan, "Scroll");
     let field = selection::native(plan, "Field");
@@ -480,12 +514,21 @@ pub(crate) fn select_with_modules(
             || context_menus
             || hover
             || pointer
+            || mouse_press
             || field_keys
             || hrefs,
     );
     let transport = !plan.fetches.is_empty();
     let piece = match captured {
-        Some(c) if c.clock || scroll || hover || pointer || field_keys || dialog_commands => {
+        Some(c)
+            if c.clock
+                || scroll
+                || hover
+                || pointer
+                || mouse_press
+                || field_keys
+                || dialog_commands =>
+        {
             "inputs"
         }
         Some(_) => "shown",
@@ -710,6 +753,7 @@ pub(crate) fn select_with_modules(
         layout_transitions,
         hover,
         pointer,
+        mouse_press,
         field_keys,
         key_capture,
         editor_keys,
@@ -842,6 +886,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         layout_transitions: true,
         hover: true,
         pointer: true,
+        mouse_press: true,
         field_keys: true,
         editor_keys: true,
         key_capture: true,

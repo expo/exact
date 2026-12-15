@@ -18,6 +18,12 @@ pub(super) fn gesture(event: &Event) -> bool {
         Event::Press { .. } => true,
         #[cfg(exact_native)]
         Event::Submit { .. } => true,
+        #[cfg(exact_native)]
+        Event::Native {
+            kind: exact_scene::NativeEvent::Activate,
+            ref value,
+            ..
+        } if !value.is_empty() => true,
         _ => false,
     }
 }

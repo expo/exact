@@ -242,7 +242,12 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      wraps using that selection. In plans with choices, remember native
      value assignments too, including values of a different type. Clear
      the value before assigning the next role. An unchecked radio button
-     reports false. A plain button has no value. The tab and caption
+     and an unselected option both report false. A plain button has no
+     value. AppKit presents a listbox as an accessible list even when
+     it has no label or paint. Keep its view so the options have a
+     common parent. Each pressable option retains its own name, press
+     and selection state as a filter changes. The native field windows
+     check a listbox that mounts while typing. The tab and caption
      windows check both radio states, direct selection and reuse as a
      plain button. Painting and applying an unchanged choice read and
      write neither native property.
@@ -565,6 +570,16 @@ Start a window hit at the top of the AppKit view hierarchy in window coordinates
 When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
 
 The document and its route sheets share one primary pointer capture. Only the foreground input window can begin one. Its viewport is the session view in a document and the flipped content pane in a route sheet. Accept only hits inside that viewport. Leave unclaimed events and separate native dialog windows to AppKit.
+
+Link mouse delivery when a press action can accept an argument after
+its bound values. Follow action properties through component uses and
+count the arguments bound at each use. On release, send the viewport
+position in points and the Shift, Control, Option and Command bits on
+the shown activation. Ordinary buttons, dialog controls and presses
+after pointer capture use the same release sample. A cancelled drag
+never creates a press. A worker preserves the activation for module
+calls made by the handler. The pointer exercises cover direct and
+worker delivery, including a following press without a mouse.
 
 A primary mouse press captures the nearest enabled listener under the pointer. A nested button owns its press. Keep the original view, node and generation through layout changes. Measure offsets from the target and client coordinates from the viewport, both from the top left in points. Safe-area padding stays in both coordinate spaces. Schedule motion on that viewport's display. Ignore releases and key loss from other windows. Discard capture when a publication hides, replaces or makes the owner inert, even if it becomes visible again before release. Cancel on presentation or dismissal of the top dialog too. Both can occur between publications. Keep the contact cancellable through the last movement, pan release and pointer up. Stop the sequence if a callback transfers input. Keep the captured cursor while dragging. From the start of release, let the view under the pointer choose the cursor, including during a synchronous update from the release handler. A literal `cursor="col-resize"` on a clear divider uses the horizontal resize cursor.
 

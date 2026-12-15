@@ -215,7 +215,7 @@ final class MacDialogHost {
   func handleInvokerOrPart(
     buttonId: UInt32,
     invTarget: UInt32?, invCommand: UInt32?,
-    partOwner: UInt32?, partKind: UInt32?,
+    partOwner: UInt32?, partKind: UInt32?, mouseValue: String,
     snapshot: Snapshot
   ) -> Bool {
     guard let host, let session = host.session, let node = snapshot.node(buttonId) else {
@@ -229,7 +229,7 @@ final class MacDialogHost {
       revision: snapshot.header.revision, node: buttonId, generation: node.generation)
     let opening = partOwner.flatMap { id in stack.first { $0.node == id } }
     // Native event wire: activate = 0.
-    if postAppNativeEvent(session, target, 0, "", snapshot) {
+    if postAppNativeEvent(session, target, 0, mouseValue, snapshot) {
       host.take()
     }
     if hasPart, let owner = partOwner {

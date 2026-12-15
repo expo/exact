@@ -11,7 +11,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         if Date() > deadline {
           fatalError(
-            "waiting for \(label), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state"))"
+            "waiting for \(label), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -56,6 +56,29 @@ extension ExactMacAppDelegate {
     }
     checkRotation("thumb", 1)
     checkRotation("slider", -1)
+    let pick = midpoint(host.views[find("pick")!]!)
+    let x = floor(pick.x)
+    let yPick = floor(pick.y)
+    // A background window does not forward ordinary clicks to its first responder.
+    // Use the hit view for an ordinary click and the window for pointer capture.
+    let location = point(x, yPick)
+    guard let hit = host.contentHit(at: location), hit === host.views[find("pick")!] else {
+      fatalError("missing pick control at \(location)")
+    }
+    func edge(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: location, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 3, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 0.5)!
+    }
+    hit.mouseDown(with: edge(.leftMouseDown))
+    hit.mouseUp(with: edge(.leftMouseUp, flags: [.command, .shift, .option]))
+    until("modified press at release") {
+      text("detail") == "pickSAM/\(Int(x))/\(Int(yPick))"
+    }
+    precondition(host.performAccessiblePress(find("pick")!))
+    until("accessibility clears the mouse record") { text("detail") == "pick/0/0" }
+
     let origin = midpoint(thumb)
     let t = floor(ProcessInfo.processInfo.systemUptime)
     send(.leftMouseDown, origin.x, y: origin.y, at: t)
@@ -149,8 +172,8 @@ extension ExactMacAppDelegate {
     guard let button = host.views[find("drag")!] else { fatalError("missing drag button") }
     let center = midpoint(button)
     send(.leftMouseDown, center.x, y: center.y)
-    send(.leftMouseUp, center.x, y: center.y)
-    until("press after up") { text("edges") == "DU/1" }
+    send(.leftMouseUp, center.x, [.shift], y: center.y)
+    until("press after up") { text("edges") == "DU/1" && text("detail").hasPrefix("dragS/") }
     send(.leftMouseDown, center.x, y: center.y, at: t)
     send(.leftMouseDragged, center.x + 15, y: center.y, at: t + 0.0625)
     send(.leftMouseUp, center.x + 15, y: center.y, at: t + 0.25)

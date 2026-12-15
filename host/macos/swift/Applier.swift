@@ -703,8 +703,8 @@ extension SessionView {
       linkText.syncAccessibility(
         role: role, label: name, identifier: testIds[id] ?? "", enabled: !disabled && !inert,
         hidden: axHidden)
-      linkText.onPress = { [weak self] in
-        _ = self?.performAccessiblePress(id)
+      linkText.onPress = { [weak self] mouse in
+        _ = self?.performAccessiblePress(id, mouse: mouse)
       }
       return
     }
@@ -818,8 +818,8 @@ extension SessionView {
         bindDragLink(control, node, snapshot)
         bindSpringLink(control, node, snapshot)
         syncMacChoice(control, snapshot)
-        control.onPress = { [weak self] in
-          _ = self?.performAccessiblePress(id)
+        control.onPress = { [weak self] mouse in
+          _ = self?.performAccessiblePress(id, mouse: mouse)
         }
         if let caption {
           let owner = caption.owner
@@ -1025,7 +1025,7 @@ private func mapAppKitRole(_ role: SceneRole, pressable: Bool) -> NSAccessibilit
   case .heading: return .staticText
   case .text: return .staticText
   case .textbox: return .textField
-  case .list: return .list
+  case .list, .listbox: return .list
   case .listitem: return .row
   case .checkbox: return .checkBox
   case .radio: return .radioButton

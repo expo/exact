@@ -581,7 +581,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
-            let (action, args, context) = s.invocation(target, kind, payload)?;
+            // A component can bind more arguments on the way to its caller.
+            // Only the resolved action determines whether a press takes a record.
+            let (bound, mouse) = if kind == EventKind::Press {
+                (None, payload)
+            } else {
+                (payload, None)
+            };
+            let (action, mut args, context) = s.invocation(target, kind, bound)?;
+            if kind == EventKind::Press && args.len() < s.plan.action(action).params.len as usize {
+                args.push(mouse.unwrap_or_else(|| mouse_record(0, 0., 0.)));
+            }
             s.invoke(action, &args, context, |_, _| Ok(()))
         })
     }
@@ -1475,3 +1485,15 @@ mod remount_tests;
 mod settings_tests;
 #[cfg(test)]
 mod update_wait_tests;
+
+/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
+pub fn mouse_record(flags: u8, x: f64, y: f64) -> Value {
+    Value::record(vec![
+        Value::Bool(flags & 1 != 0),
+        Value::Bool(flags & 2 != 0),
+        Value::Bool(flags & 4 != 0),
+        Value::Bool(flags & 8 != 0),
+        Value::Number(x),
+        Value::Number(y),
+    ])
+}
