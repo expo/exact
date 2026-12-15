@@ -1053,9 +1053,7 @@ fn link_and_finalize(
         .extend(ctx.own.packages.purposes.clone());
     opts.authentication_schemes = ctx.own.packages.callbacks.iter().cloned().collect();
     for scheme in ctx.own.packages.url_schemes() {
-        if !opts.url_schemes.contains(&scheme) {
-            opts.url_schemes.push(scheme);
-        }
+        opts.add_url_scheme(&scheme);
     }
     let plist = ctx
         .own
