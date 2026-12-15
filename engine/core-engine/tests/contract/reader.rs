@@ -17,6 +17,11 @@ fn reader_policy_and_height_follow_the_shown_frame() {
     let target = Target::new(scene.header.revision, node, row.generation);
     let resource = engine.webview_policy(12, target).unwrap();
     assert_eq!(resource, 1);
+    #[cfg(exact_native)]
+    {
+        assert!(engine.webview_source_matches(12, target, "/message.html"));
+        assert!(!engine.webview_source_matches(12, target, "/old.html"));
+    }
     assert_eq!(engine.webview_policy(13, target), None);
     for stale in [
         Target::new(target.revision, node, row.generation + 1),

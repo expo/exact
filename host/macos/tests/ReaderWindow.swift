@@ -154,6 +154,40 @@ extension ExactMacAppDelegate {
     waitFor("replace a refused height") { accepted == 1 }
     precondition(attempts == stopped)
     probe.detach()
+    press("start")
+    func read(_ name: String) -> String? {
+      host.testIds.first { $0.value == name }.flatMap { host.snapshot?.text($0.key) }
+    }
+    waitFor("receive a string from the active document") {
+      read("answer") == "first ✓" && read("finished") == "1"
+    }
+    let guest = host.testIds.first { $0.value == "guest" }!.key
+    let box = host.views[guest] as! ExactWebViewReader
+    let oldGuest = box.subviews.first as! WKWebView
+    precondition(oldGuest.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    precondition(!oldGuest.configuration.websiteDataStore.isPersistent)
+    precondition(!oldGuest.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+    precondition(!oldGuest.allowsLinkPreview)
+    precondition(!web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    press("reply")
+    waitFor("receive the replacement document") {
+      read("answer") == "first ✓second" && read("finished") == "2"
+    }
+    let newGuest = box.subviews.first as! WKWebView
+    precondition(oldGuest !== newGuest && oldGuest.superview == nil)
+    oldGuest.evaluateJavaScript("parent.postMessage('stale','*')")
+    newGuest.evaluateJavaScript(
+      """
+      parent.postMessage({note:'object'}, '*');
+      parent.postMessage('x'.repeat(4097), '*');
+      parent.postMessage('end', '*');
+      """)
+    waitFor("only bounded strings reach the current frame") {
+      read("answer") == "first ✓secondend"
+    }
+    newGuest.uiDelegate?.webViewDidClose?(newGuest)
+    waitFor("guest close reached its handler") { host.views[guest] == nil }
+    precondition(read("answer") == "first ✓secondend" && read("finished") == "2")
     print(
       "Checked document sources, reader sizing, replacement, remount and height retries. Worker \(macCoreOffMain)"
     )

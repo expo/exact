@@ -98,6 +98,8 @@ pub struct SelectedPlan {
     pub video: bool,
     pub webview: bool,
     pub reader_loads: Vec<usize>,
+    pub reader_messages: Vec<usize>,
+    pub reader_closes: Vec<usize>,
     pub native_views: bool,
     pub launch: Vec<String>,
     pub worlds: bool,
@@ -413,7 +415,7 @@ pub(crate) fn select_with_modules(
         });
     let native_views = local_views || exact_core_link::plan_uses_native_views(plan);
     let webview = crate::reader::selected(plan);
-    let reader_loads = crate::reader::load_listeners(plan);
+    let reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
     let video = exact_core_link::plan_uses_video(plan);
     let viewport = selection::appkit_viewport(plan);
     let mouse_press = takes_mouse_record(plan);
@@ -765,6 +767,8 @@ pub(crate) fn select_with_modules(
         video,
         webview,
         reader_loads,
+        reader_messages: crate::reader::listeners(plan, exact_plan::EventKind::Message),
+        reader_closes: crate::reader::listeners(plan, exact_plan::EventKind::Close),
         native_views,
         launch: config.launch.clone(),
         worlds: false,
@@ -902,6 +906,8 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         video: true,
         webview: false,
         reader_loads: Vec::new(),
+        reader_messages: Vec::new(),
+        reader_closes: Vec::new(),
         native_views: false,
         launch: Vec::new(),
         worlds: false,

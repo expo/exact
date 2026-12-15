@@ -278,6 +278,10 @@ impl WorkerCore {
                 let Some(identity) = self.pending_shown.lock().unwrap().pop_front() else {
                     return Verdict::WrongSession;
                 };
+                #[cfg(exact_mac_reader)]
+                if !self.reader_event_current(&input) {
+                    return Verdict::Dropped;
+                }
                 return self
                     .loaded
                     .engine

@@ -628,6 +628,37 @@ mod reader {
         }
     }
 
+    impl WorkerCore {
+        pub(crate) fn reader_event_current(&self, input: &Event) -> bool {
+            use exact_scene::NativeEvent;
+            let Event::Native {
+                target,
+                kind: NativeEvent::Message | NativeEvent::Load | NativeEvent::Close,
+                ..
+            } = input
+            else {
+                return true;
+            };
+            let (session, source) = {
+                let meta = self.meta.0.lock().unwrap();
+                let Some(frame) = meta.appkit.visible.as_ref() else {
+                    return false;
+                };
+                let readers = &frame.readers;
+                if !readers.documents.contains_key(&target.node) {
+                    return true;
+                }
+                let Some(doc) = readers.lookup(readers.session, *target) else {
+                    return false;
+                };
+                (readers.session, doc.source.clone())
+            };
+            self.loaded
+                .engine
+                .webview_source_matches(session, *target, &source)
+        }
+    }
+
     pub(crate) struct ReaderSize {
         session: u64,
         target: Target,

@@ -66,6 +66,7 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private let policy: ExactWebViewPolicy
   private var detached = false
   private var local = false
+  fileprivate var terminated: (() -> Void)?
   private var initialRequest = true
   private var finished = false
   private var probe: UInt64 = 0
@@ -105,6 +106,11 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     onLoadCommit = nil
     onContentHeight = nil
     asyncPolicyDecider = nil
+    terminated = nil
+  }
+
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    terminated?()
   }
 
   public func webView(
@@ -392,7 +398,92 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
 #endif
 
 #if canImport(AppKit) && !canImport(UIKit)
-  /// A single script-free document. The host resolves its declaration in the live session.
+  /// Only the host's isolated world can reach the native message handler.
+  /// A new document gets its own controller, listener and pending deliveries.
+  @MainActor
+  private final class LocalReaderEvents: NSObject, WKScriptMessageHandler, WKUIDelegate {
+    private weak var view: WKWebView?
+    private let world = WKContentWorld.world(name: "exact.webview.reader")
+    private let receive: @MainActor (String?) -> Bool
+    private var waiting: [String?] = []
+    private var retry: Task<Void, Never>?
+    private var closed = false
+
+    init(receive: @escaping @MainActor (String?) -> Bool) {
+      self.receive = receive
+    }
+
+    func attach(_ view: WKWebView) {
+      self.view = view
+      view.uiDelegate = self
+      view.allowsLinkPreview = false
+      let controller = view.configuration.userContentController
+      controller.add(self, contentWorld: world, name: "reader")
+      let listener = """
+        (() => {
+          const channel = window.webkit.messageHandlers.reader;
+          let start = performance.now(), count = 0;
+          addEventListener("message", event => {
+            if (!event.isTrusted || event.source !== window ||
+                typeof event.data !== "string" || event.data.length > 4096) return;
+            const now = performance.now();
+            if (now - start >= 1000) { start = now; count = 0; }
+            if (++count <= 64) channel.postMessage(event.data);
+          });
+        })();
+        """
+      controller.addUserScript(
+        WKUserScript(
+          source: listener, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    }
+
+    func detach() {
+      retry?.cancel()
+      retry = nil
+      waiting.removeAll()
+      view?.configuration.userContentController.removeScriptMessageHandler(
+        forName: "reader", contentWorld: world)
+      view?.uiDelegate = nil
+      view = nil
+    }
+
+    func userContentController(
+      _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+      guard let view, message.webView === view, message.frameInfo.isMainFrame, !closed,
+        let value = message.body as? String, value.utf8.count <= 4096, waiting.count < 64
+      else { return }
+      post(value)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+      guard view === webView, !closed else { return }
+      closed = true
+      post(nil)
+    }
+
+    private func post(_ value: String?) {
+      if retry != nil {
+        waiting.append(value)
+        return
+      }
+      guard !receive(value), view != nil else { return }
+      waiting.append(value)
+      retry = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(nanoseconds: 1_000_000) } catch { return }
+          guard let self, self.view != nil, !self.waiting.isEmpty else { return }
+          if self.receive(self.waiting[0]) && !self.waiting.isEmpty { self.waiting.removeFirst() }
+          if self.waiting.isEmpty {
+            self.retry = nil
+            return
+          }
+        }
+      }
+    }
+  }
+
+  /// A single local document. The host resolves its declaration in the live session.
   @MainActor
   final class ExactWebViewReader: NSView {
     nonisolated static func decode(_ source: String) -> String? {
@@ -429,6 +520,7 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?
     private var content: WKWebView?
+    private var events: LocalReaderEvents?
     private var refusal: NSTextField?
 
     // A full engine queue can defer a height. Only retry the latest measurement
@@ -508,6 +600,8 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       current = nil
       height = nil
       gate?.detach()
+      events?.detach()
+      events = nil
       content?.stopLoading()
       refusal?.removeFromSuperview()
       refusal = nil
@@ -521,7 +615,8 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       width: Float,
       policy: @escaping @MainActor () -> Bool,
       resized: @escaping @MainActor (Float, Float) -> Bool,
-      loaded: (@MainActor () -> Bool)? = nil, csp: String, rules: String
+      loaded: (@MainActor () -> Bool)? = nil, receive: (@MainActor (String?) -> Bool)? = nil,
+      csp: String, rules: String
     ) {
       let key = Document(
         session: session, node: node, generation: generation, resource: document, source: source)
@@ -584,10 +679,29 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
             self.refuse(resized)
             return
           }
-          let config = webConfiguration(scripts: false)
+          let config = webConfiguration(scripts: receive != nil)
+          config.preferences.javaScriptCanOpenWindowsAutomatically = false
+          config.mediaTypesRequiringUserActionForPlayback = .all
           config.userContentController.add(list)
           let view = WKWebView(frame: self.bounds, configuration: config)
           view.navigationDelegate = gate
+          if let receive {
+            let events = LocalReaderEvents { [weak self] message in
+              guard let self, self.gate === gate, policy() else { return true }
+              return receive(message)
+            }
+            self.events = events
+            events.attach(view)
+            gate.terminated = { [weak self, weak view] in
+              guard let self, let view, self.content === view else { return }
+              self.events?.webViewDidClose(view)
+              if self.content === view {
+                view.removeFromSuperview()
+                self.content = nil
+                self.refuse(resized)
+              }
+            }
+          }
           self.content = view
           self.addSubview(view)
           let policyMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"

@@ -105,6 +105,13 @@ where
         width: f32,
         height: f32,
     ) -> bool {
+        self.webview_source_matches(session, target, source)
+            && self.webview_size(session, target, resource, width, height)
+    }
+
+    /// A shown document can still be delivering events while its replacement is pending.
+    #[cfg(exact_native)]
+    pub fn webview_source_matches(&self, session: u64, target: Target, source: &str) -> bool {
         use exact_core::scene_delta::columns::Value;
         use exact_core_plan::vocab::PropId;
         let Some((slot, _)) = self.webview_target(session, target) else {
@@ -123,10 +130,7 @@ where
         let Some(Value::Str(current)) = columns.get(PropId::Src as u16) else {
             return false;
         };
-        if current.try_string().ok().as_deref() != Some(source) {
-            return false;
-        }
-        self.webview_size(session, target, resource, width, height)
+        current.try_string().ok().as_deref() == Some(source)
     }
 
     /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).

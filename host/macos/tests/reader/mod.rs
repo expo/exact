@@ -27,6 +27,20 @@ fn exercise_reader(worker: bool) {
     let mut source = r#"component App:
   state loads = 0
   state showing = true
+  state active = false
+  state answer = ""
+  state finished = 0
+  state letter = "<script>parent.postMessage('first ✓','*')</script>"
+  action start:
+    active = true
+  action reply:
+    letter = "<script>parent.postMessage('second','*')</script>"
+  action heard(data: string):
+    answer = answer + data
+  action finishedLoad:
+    finished = finished + 1
+  action closed:
+    active = false
   state body = "data:text/html,%3Cstyle%3Ebody{margin:0;height:90px}%3C/style%3EShort"
   action reveal:
     loads = loads + 1
@@ -52,6 +66,14 @@ fn exercise_reader(worker: bool) {
       iframe src=body sandbox="" width="100%" testId="inline" load=reveal
       if showing:
         iframe "/message.html" sandbox="" width="100%" testId="message"
+      button press=start testId="start":
+        text "Start"
+      button press=reply testId="reply":
+        text "Reply"
+      text answer testId="answer"
+      text `${finished}` testId="finished"
+      if active:
+        iframe `data:text/html;charset=utf-8,${encodeURIComponent(letter)}` sandbox="allow-scripts" message=heard close=closed load=finishedLoad testId="guest" width=320 height=64
 "#.to_owned();
     if worker {
         source = source.replace(

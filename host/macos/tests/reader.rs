@@ -106,6 +106,48 @@ fn seeded_reader_reports_load_without_granting_guest_messages() {
 }
 
 #[test]
+fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state note = "Waiting"
+  state body = "data:text/html,First"
+  action receive(data: string):
+    note = data
+  action closed:
+    note = "Closed"
+  view:
+    column:
+      text note
+      iframe src=body sandbox="allow-scripts" message=receive close=closed
+      iframe "data:text/html,Passive" sandbox=""
+"#;
+    let plan = contract::compile(source).unwrap();
+    admit_plan(&plan, dir.path(), false).unwrap();
+    let cfg = MacosAppConfig::defaults_for("reader");
+    let selected = select_for_plan(&plan, &cfg, true);
+    let (_, swift) = emit_links(&selected);
+    assert!(selected.native_hints);
+    assert!(swift.contains("SceneNativeEvent.message"));
+    assert!(swift.contains("SceneNativeEvent.close"));
+    assert!(!swift.contains("SceneNativeEvent.load"));
+    let (_, passive) = emit_links(&select_for_plan(
+        &frame(r#""data:text/html,Passive" sandbox="""#),
+        &cfg,
+        true,
+    ));
+    assert!(!passive.contains("SceneNativeEvent.message"));
+    for other in [
+        source.replace("allow-scripts", ""),
+        source.replace("allow-scripts", "allow-scripts allow-same-origin"),
+        source.replace("src=body", r#""https://example.invalid""#),
+        source.replace(" message=receive", ""),
+    ] {
+        let plan = contract::compile(&other).unwrap();
+        assert!(admit_plan(&plan, dir.path(), false).is_err(), "{other}");
+    }
+}
+
+#[test]
 fn seeded_unsupported_frames_are_refused_before_build() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("message.html"), "<p>Hello</p>").unwrap();

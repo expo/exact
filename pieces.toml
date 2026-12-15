@@ -1206,6 +1206,7 @@ grow = [
   [1, "Join outer shadows added during button release to the control’s transform curve (LLP 1172.012 E1)."],
   [27, "Preserve dynamic UIKit editor traits through scene updates and recycling (LLP 1172.015 E3)."],
   [6, "Retain worker activation for a mouse press with a sample (LLP 1252 D3)."],
+  [34, "Check local reader events against the displayed and live document on the worker (LLP 1253.002 D4)."],
 ]
 
 [[piece]]
@@ -1845,6 +1846,7 @@ grow = [
   [3, "Use the operation tag for root-relative corners alongside rotation operands (LLP 1190 C5 and LLP 1172.012 E1)."],
   [58, "Bind optional press records after resolving component actions and validate AppKit samples (LLP 1190 C10)."],
   [20, "Resolve computed AppKit icon tokens when publishing image fields (LLP 1190 C7)."],
+  [2, "Share the live document check between height observations and reader events (LLP 1253.002 D4)."],
 ]
 
 [[piece]]
@@ -2962,6 +2964,7 @@ grow = [
   [16, "Measure the full height of local HTML in the AppKit reader. LLP 1253.002 D3."],
   [14, "Fence wake expiration and completion in the same store section as an outbox claim."],
   [13, "Report a measured local document after its height and retry only pending delivery (LLP 1253.002 D3)."],
+  [114, "Forward bounded local document messages from an isolated WebKit content world (LLP 1253.002 D4)."],
 ]
 
 [[piece]]
@@ -3547,6 +3550,7 @@ grow = [
   [40, "Select load listeners on local frames and verify one notification per measured document (LLP 1253.002 D3)."],
   [63, "Select mouse delivery for press actions that take the event and carry the release sample (LLP 1252 D3)."],
   [1, "Expose an unnamed list container and option selection through AppKit (LLP 1252 D3)."],
+  [58, "Admit local scripted frames and emit their declared AppKit listeners (LLP 1253.002 D4)."],
 ]
 
 [[piece]]
