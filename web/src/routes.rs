@@ -357,6 +357,12 @@ fn navigation_helpers(
     }
     Ok(js)
 }
+pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
+    plan.routes.iter().any(|r| {
+        plan.str(r.pattern).contains(':') && !crate::static_pages::is_static_pages_route(plan, r)
+    })
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
         && (plan
@@ -368,10 +374,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
                 && !plan.handlers.is_empty()
             || crate::admission::clock::enabled(plan)
             || crate::window_mode::enabled(plan)
-            || plan.routes.iter().any(|r| {
-                plan.str(r.pattern).contains(':')
-                    && !crate::static_pages::is_static_pages_route(plan, r)
-            })
+            || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
