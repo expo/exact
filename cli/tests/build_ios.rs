@@ -90,6 +90,24 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
 }
 
 #[test]
+fn build_ios_plan_identifies_an_invalid_toolchain_root() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    let output = Command::new(exact_bin())
+        .current_dir(app.path())
+        .env("EXACT_TOOLCHAIN_ROOT", app.path())
+        .args(["build", "ios", "--plan", "--json"])
+        .output()
+        .unwrap();
+    let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{env}");
+    let finding = &env["findings"][0];
+    assert_eq!(finding["id"], "build.host-unavailable");
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains("manifest.json") && message.contains("unset EXACT_TOOLCHAIN_ROOT"));
+}
+
+#[test]
 fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
     let app = TempDir::new().unwrap();
     let pack = TempDir::new().unwrap();

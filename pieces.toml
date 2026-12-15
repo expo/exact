@@ -377,6 +377,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [16, "Identify an invalid EXACT_TOOLCHAIN_ROOT before loading toolchain parts (LLP 1172.025 A5)."],
   [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
   [73, "Resolve installed Android and macOS host parts and prepare AppDrop APKs (LLP 1172.008.002)."],
   [41, "Build local Swift providers and device IPAs from installed parts (LLP 1242)."],

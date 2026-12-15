@@ -57,7 +57,14 @@ fn parts() -> exact_toolchain::Result<()> {
         return Ok(());
     };
     let root = std::path::PathBuf::from(root);
-    let core = exact_toolchain::manifest(&root)?;
+    let core = exact_toolchain::manifest(&root).map_err(|error| {
+        let path = root.join("manifest.json");
+        let fix = "For a source build, unset EXACT_TOOLCHAIN_ROOT.";
+        exact_toolchain::Refusal::new(
+            "toolchain.invalid-root",
+            format!("Cannot use {} ({}). {fix}", path.display(), error.reason),
+        )
+    })?;
     // A bootstrap that names no app launched this command in its app: the command's own
     // directory is the one a part is separated from and whose record admits a complete one
     // (a command that opens nothing asks for no part, and its app is not read).
@@ -100,6 +107,7 @@ fn parts() -> exact_toolchain::Result<()> {
 }
 
 fn refused(error: exact_toolchain::Refusal) -> i32 {
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
     use exact_op::{Envelope, Outcome, Receipt};
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -109,9 +117,17 @@ fn refused(error: exact_toolchain::Refusal) -> i32 {
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
     let diagnostic = if error.code == "toolchain.browser-missing" {
-        exact_diag::Diagnostic::new(exact_diag::ids::CLI_HOST_UNSUPPORTED, error.to_string())
+        Diagnostic::new(ids::CLI_HOST_UNSUPPORTED, error.to_string())
             .lost("No browser started.")
             .host_fact("web", "an installed browser is required")
+    } else if error.code == "toolchain.invalid-root" {
+        Diagnostic::new(ids::BUILD_HOST_UNAVAILABLE, error.reason)
+            .actual(error.code)
+            .fix(Fix::command(
+                "Check the host after correcting EXACT_TOOLCHAIN_ROOT",
+                Applicability::None,
+                ["exact", "setup", "--check", "--json"],
+            ))
     } else {
         exact_cli::internal(&error.to_string(), None)
     };
