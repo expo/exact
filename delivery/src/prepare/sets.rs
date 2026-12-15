@@ -199,10 +199,13 @@ impl Output {
         }
         for (name, route) in &index.routes {
             let head = route.heads.last().ok_or_else(|| invalid("empty history"))?;
-            fs::hard_link(
-                root.join("archive").join(head),
-                serving.join(format!("{name}.json")),
-            )?;
+            let linked = serving.join(format!("{name}.json"));
+            fs::hard_link(root.join("archive").join(head), &linked)?;
+            if digest(&input(&linked)?) != *head {
+                return Err(invalid(format!(
+                    "route {name}: linked head differs from index"
+                )));
+            }
         }
         symlink("../../blobs", serving.join("blobs"))?;
         record::sync_dir(&serving)?;

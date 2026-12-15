@@ -502,3 +502,28 @@ fn partial_archive_is_private_and_reusable_after_an_interrupted_publication() {
     assert_eq!(fs::read(origin.join("current/shop-0.json")).unwrap(), head);
     assert_ne!(fs::read_link(origin.join("current")).unwrap(), prior);
 }
+
+#[test]
+fn an_excluded_route_cannot_be_replaced_by_a_damaged_archive_link() {
+    let (dir, plan) = inputs(2);
+    let dir = &dir.0;
+    run(dir, &plan, Some(&check(dir, &plan)), true);
+    let partial = json!({"fleet":"fleet.json","changes":[{"route":"shop-0","candidate":"shop-0-3.json"}],"exclude":["shop-1"]});
+    let approved = check(dir, &partial);
+    let origin = dir.join("origin");
+    let current = origin.join("current");
+    let before = fs::read_link(&current).unwrap();
+    let public = current.join("shop-1.json");
+    let old = fs::read(&public).unwrap();
+    let archived = origin.join("archive").join(encode_hex(blob(&old).sha256));
+    let other = dir.join("incomplete");
+    fs::write(&other, b"damaged").unwrap();
+    fs::rename(other, &archived).unwrap();
+    assert_eq!(fs::read(&public).unwrap(), old);
+    run(dir, &partial, Some(&approved), false);
+    assert_eq!(fs::read_link(&current).unwrap(), before);
+    assert_eq!(fs::read(&public).unwrap(), old);
+    fs::write(archived, &old).unwrap();
+    run(dir, &partial, Some(&approved), true);
+    assert_eq!(fs::read(&public).unwrap(), old);
+}

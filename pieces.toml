@@ -3102,6 +3102,7 @@ interface = "delivery/src/lib.rs"
 ceiling = 2705
 grow = [
   [624, "Check signed fleet histories, switch origin snapshots and adopt a pinned mount (LLP 1265.006 D4 and LLP 1265.006.000 D2)."],
+  [3, "Verify every linked head before switching a release set (LLP 1265.006 D4)."],
   [234, "Add directional EvolutionManifest admission, Beta sourced-collection OTA refusal, RollbackEvent, and SafeModeRefusal (LLP 1209.000 D3, LLP 1209.004 D2)."],
   [243, "Add opt-in release fault capture, offline sidecar symbolication, and bounded RUM/game field telemetry (LLP 1209.004 D1, D3)."],
   [558, "Add shared session-scoped HostSession controller, unified DeliveryBootstrap schema, and streaming metadata/blob staging per LLP 1172.014 and LLP 1193."],
