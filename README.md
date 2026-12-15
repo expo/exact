@@ -1,16 +1,60 @@
 # Exact
 
-**Exact** is a framework for building apps for the web, iOS, Android, and later desktop and embedded hosts from one source. App authoring follows the `Contract → .ts → Rust` ladder ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1229](llp/1229-rust-reload-policy.rfc.md)): UI, schemas, queries, and closed synced writes are declared in Contract with CSS layout and styling; ordinary app logic is written in TypeScript (compiled to `.ibc` on `ibex3` on mobile and plain ESM on the web); custom Rust is reserved for deterministic games in `game/`, codecs, and native bindings. Each host presents the shared scene through the platform's own views and controls (the DOM on the web, UIKit on iOS, HWUI and native views on Android).
+**Exact is an agent-native, high-performance way to build apps for every platform.**
 
-**exact3** holds the properties of [LLP 1172](llp/1172-exact-at-full-speed.rfc.md) from the start:
+Written in Rust and built around a single retained scene, Exact targets **the web, iOS, macOS, Android, Windows, Linux, games, and terminals** from one source.
 
-- one retained scene in Rust (`scene/`) as every presenter's model, applied by native hosts (`apple/`, `android/`), rendered by painted hosts (`painted/`, `host/linux/`, `host/terminal/`), and compiled to zero-default-script documents on the web (`web/`);
-- a main thread that never waits on the engine, with one typed door for every completion and one record per turn;
-- an app built from what it uses (`P9`), so a feature an app does not use costs it no bytes, launch time, or runtime work;
-- every navigable state a URL (`P10`);
-- source provenance for every fact (`P19`), and tools designed for agents from the start.
+## Three principles
 
-Public beta is scoped to **the web, iOS, and Android** around two real apps (`apps/shop` and an authenticated, offline `apps/notes` with TypeScript logic on `ibex3`, a declared collection on Exact's byte store, and 13 locked Beta device packages) plus two in-tree games across the same three platforms ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)). Desktop app hosts (macOS, Windows, Linux, watchOS, tvOS) follow the beta; an ahead-of-schedule Wayland/panel Linux host (`host/linux/`, [LLP 1231](llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)) and terminal host (`host/terminal/`) live in the tree behind `P9` link boundaries.
+1. **Speed is king.** Static-site load times on the web with zero JavaScript shipped by default, locked 120 fps scrolling on mobile, and instant first-frame launch with Rust drawing the opening screen before app JavaScript even starts. No virtual DOM, no re-rendering, and no separate hydration pass.
+2. **Agent native.** UI, state, and data flow live in **Contract**, an indentation-based, strongly typed language built so agents can write it cleanly and the compiler can analyze it completely. Compiler errors teach syntax on demand instead of bloating context windows, and built-in tools let agents control the clock, inspect layout and state, and capture screenshots without racing timers.
+3. **No compromises; build exactly what you want.** Use native platform controls where users expect them (the DOM on the web, UIKit on iOS, AppKit on macOS, native controls on Android) and Exact's own renderer where you want full pixel control. Reach straight into underlying host views with **access hatches**, mix TypeScript and Rust for business logic, drop into GPU shaders, and pay only for the features your app actually uses (`P9`).
+
+## How it works
+
+### Contract: UI and data flow in one analyzable language
+
+You declare UI, schemas, queries, and synced writes in **Contract**, with CSS layout and styling solved in Rust. Contract is deliberately constrained—no recursive loops, no hidden effect chains, no re-render cliffs—so the compiler knows every dependency at build time and updates only what changed.
+
+- **Instant iteration and OTA updates.** Contract edits apply live in milliseconds while keeping state, and ship over the air.
+- **On-demand docs in every error.** When an agent guesses at a rule, the compiler refuses loudly and shows the exact idiom to use instead.
+- **Every navigable state is a URL (`P10`).** Deep links, back navigation, and relaunches open the same state on every host.
+
+### TypeScript and Rust, on your terms
+
+App authoring follows the `Contract → .ts → Rust` ladder ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1229](llp/1229-rust-reload-policy.rfc.md)):
+
+- **Contract** for views, state, routes, queries, and closed synced writes.
+- **TypeScript** for ordinary app logic—compiled to `.ibc` on `ibex3` on mobile for fast reloads and OTA updates, and plain ESM on the web.
+- **Rust** for hotspots, codecs, native bindings, and deterministic games—or skip the JS VM completely if you want a pure-Rust binary.
+
+Even when a screen loads data from TypeScript, Exact bakes the first screen at build time and draws the first frame from Rust without waiting on the JS VM.
+
+### Native feel, pixel control, and access hatches
+
+Every host presents the same retained Rust scene (`scene/`) without forcing a lowest common denominator:
+
+- **Native where it matters:** the DOM on the web (`web/`), UIKit on iOS (`apple/`), AppKit on macOS (`host/macos/`), and HWUI + native controls on Android (`android/`).
+- **Painted where you want it:** Exact's own pixel renderer and layout/text stack (`layout/`, `text/`, `painted/`, `host/linux/`, `host/windows/`, `host/terminal/`) for desktop, embedded, and terminal UIs.
+- **Access hatches:** go beyond rectangular escape-hatch views—reach into the actual native view or element Exact emitted to set properties, hook synchronous callbacks, or nail platform details down to the last pixel.
+- **GPU and games built in:** rich animations, shaders over live UI, and a deterministic agent-native game engine (`gpu/`, `game/`) targeting Metal, Vulkan, and WebGPU.
+
+### Built for agents—both as authors and as users
+
+- **Deterministic clock and state inspection.** Agents advance the clock directly instead of sleeping through transitions, then inspect the UI tree, layout geometry, source provenance (`P19`), and screenshots in a tight loop.
+- **Accessible by default.** Exact apps expose structured accessibility trees and APIs so agents can drive and verify them from outside the process.
+
+## Status
+
+Exact is an early preview under active development, released under the [MIT License](LICENSE).
+
+- **Most mature:** iOS, the web, and macOS (active bring-up).
+- **In progress:** Android, plus early Windows, Linux, and terminal hosts.
+- **Beta focus:** two real apps (`apps/shop` and offline-capable `apps/notes` with `ibex3` TypeScript logic, Exact's byte store, and 13 locked device packages) plus two in-tree games across the web, iOS, and Android ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)).
+- **Templates:** starter apps live at [github.com/expo/exact-templates](https://github.com/expo/exact-templates).
+- **Preview post:** read the walkthrough and see demos at [ccheever.expo.app](https://ccheever.expo.app/).
+
+Exact is developed alongside Expo and is designed to work with Expo's cloud services for building, updating, hosting, and observing apps. Issues, feature requests, and agent authoring diaries (see below) are the fastest way to help shape it.
 
 ## Building
 
