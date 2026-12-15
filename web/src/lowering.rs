@@ -351,6 +351,7 @@ fn callable(f: Stdlib) -> bool {
         Stdlib::ToString
             | Stdlib::Trim
             | Stdlib::EscapeHtml
+            | Stdlib::FormatDay
             | Stdlib::Length
             | Stdlib::IndexOf
             | Stdlib::Slice
@@ -635,7 +636,13 @@ fn lower_at(
             }
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
-                let value = call(plan, f, operands(&mut frame.stack, f.arity())?);
+                let args = operands(&mut frame.stack, f.arity())?;
+                if f.localized()
+                    && !matches!(args.last().map(|v| &**v), Some(Expr::Text(s)) if s.is_empty())
+                {
+                    return Err(format!("Call lowering ({f:?}) in a format locale's table"));
+                }
+                let value = call(plan, f, args);
                 if checked && matches!(value, Expr::Function(Stdlib::EscapeHtml, _)) {
                     let id = temporary(used, i.pc);
                     frame.staging.push(Stage::Value(id, value.clone()));

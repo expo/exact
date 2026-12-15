@@ -409,6 +409,24 @@ fn regions_reading_local_state_choose_their_publication() {
 }
 
 #[test]
+fn an_interactive_day_label_publishes_in_the_scalar_page() {
+    let (_temp, mut request) = fixture(
+        r#"component App:
+  state day = 86400000
+  action next:
+    day = day + 86400000
+  view:
+    button formatDay(day, 0, 0, "section") press=next
+"#,
+    );
+    request.development = false;
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("Tomorrow") && html.contains("function $day("));
+}
+
+#[test]
 fn repeated_static_sites_still_ship_no_script() {
     let (_temp, request) = fixture("component App\n  view\n    column\n      for item in [1, 2] key=item\n        text \"Static\"\n");
     let mut request = request;

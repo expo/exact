@@ -472,6 +472,10 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
+    (F(Stdlib::FormatDay), Ty::S, r#"formatDay(r.n * 86400000, 0, 0, "section")"#),
+    (F(Stdlib::FormatDay), Ty::S, r#"formatDay(-r.m * 86400000, 0, 60, "list")"#),
+    (F(Stdlib::FormatDay), Ty::S, r#"formatDay(r.m * 86400000, 0, -60, "day")"#),
+    (F(Stdlib::FormatDay), Ty::S, r#"formatDay(r.n, 0, 330, "day-time")"#),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -889,7 +893,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 9] {
+fn helper_rows() -> [(&'static str, &'static str); 11] {
     use super::expr::Helper::*;
     [
         ("equal", Equal),
@@ -899,6 +903,8 @@ fn helper_rows() -> [(&'static str, &'static str); 9] {
         ("$fixed", Fixed),
         ("$range", Range),
         ("$time", Time),
+        ("$date", Date),
+        ("$day", Day),
         ("$sort", Sort),
         ("$escapeHtml", EscapeHtml),
     ]

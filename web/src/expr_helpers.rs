@@ -68,6 +68,7 @@ pub(crate) enum Helper {
     Finite,
     Data,
     Date,
+    Day,
     SelectIds,
 }
 
@@ -76,7 +77,7 @@ impl Helper {
         measure_value!()
     }
 
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::Equal,
         Self::Slice,
         Self::Number,
@@ -95,6 +96,7 @@ impl Helper {
         Self::Finite,
         Self::Data,
         Self::Date,
+        Self::Day,
         Self::SelectIds,
     ];
 
@@ -144,6 +146,7 @@ impl Helper {
             ),
             Self::Finite => include_str!("finite.js"),
             Self::Date => include_str!("format-date.js"),
+            Self::Day => include_str!("format-day.js"),
             Self::SelectIds => include_str!("select-ids.js"),
             Self::Data => include_str!("dataset.js"),
         }
@@ -157,6 +160,7 @@ pub(crate) fn function_helper(f: Stdlib) -> Option<Helper> {
         Stdlib::ToFixed => Some(Helper::Fixed),
         Stdlib::Range => Some(Helper::Range),
         Stdlib::FormatTime => Some(Helper::Time),
+        Stdlib::FormatDay => Some(Helper::Day),
         Stdlib::SortBy => Some(Helper::Sort),
         Stdlib::EscapeHtml => Some(Helper::EscapeHtml),
         _ => None,
@@ -200,6 +204,11 @@ impl Helpers {
         };
         let selected = if selected.has(CheckedConcat) || selected.has(CheckedText) {
             selected.with(StringExtent)
+        } else {
+            selected
+        };
+        let selected = if selected.has(Day) {
+            selected.with(Date).with(Time)
         } else {
             selected
         };
