@@ -1521,8 +1521,12 @@ scrolling clear the old target before recycling and wait until settlement
 to hit-test for a new hover target. The mail test moves onto Archive,
 crosses into a sibling row and scrolls that row out of view and back.
 
-Raster images, system symbols and SVG can appear in a worker list. AppKit
-clears the old bitmap on a source change. It batches natural sizes at the
+Raster images, system symbols and SVG can appear in a worker list.
+An option whose icon comes from data shows the same system symbol as a
+literal reference to the icon. Check the first mount and reuse of a
+keyed row with a different icon (LLP 1190 C7).
+
+AppKit clears the old bitmap on a source change. It batches natural sizes at the
 end of the turn so a cache hit during scene application cannot reenter the
 presenter. A full queue leaves the batch pending for retry. A replacement
 measurement supersedes the previous one for that node, and Core checks the

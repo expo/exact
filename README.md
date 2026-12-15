@@ -1,4 +1,4 @@
-# exact3
+# Exact
 
 **Exact** is a framework for building apps for the web, iOS, Android, and later desktop and embedded hosts from one source. App authoring follows the `Contract → .ts → Rust` ladder ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1229](llp/1229-rust-reload-policy.rfc.md)): UI, schemas, queries, and closed synced writes are declared in Contract with CSS layout and styling; ordinary app logic is written in TypeScript (compiled to `.ibc` on `ibex3` on mobile and plain ESM on the web); custom Rust is reserved for deterministic games in `game/`, codecs, and native bindings. Each host presents the shared scene through the platform's own views and controls (the DOM on the web, UIKit on iOS, HWUI and native views on Android).
 
