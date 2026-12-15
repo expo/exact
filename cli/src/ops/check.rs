@@ -359,6 +359,25 @@ pub(super) fn check_source(
             ));
         };
         if host == "android" {
+            if exact_core_plan::any_command(&plan, admit::element_reveal) {
+                refuse(
+                    "Android supports `scrollIntoView` only for virtual list rows.".into(),
+                    Some("command.scrollIntoView".into()),
+                    None,
+                    Default::default(),
+                );
+            }
+            let files: std::collections::BTreeSet<_> = exact_core_plan::file_inputs(&plan)
+                .map(exact_core_plan::AdmissionSite::Node)
+                .collect();
+            if !files.is_empty() {
+                refuse(
+                    "Android has no document picker for `input type=\"file\"`.".into(),
+                    Some("input.file".into()),
+                    None,
+                    files,
+                );
+            }
             if let Err(message) =
                 exact_core_link::app_clipboard_writer(&plan, &app_dir.join("app.json"))
             {

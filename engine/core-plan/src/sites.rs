@@ -447,6 +447,13 @@ pub(super) fn form_control(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutK
     })
 }
 
+/// File inputs need a document picker on the target host.
+pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    p.nodes.iter().enumerate().filter_map(|(i, n)| {
+        (form_control(p, &n) == Some(LayoutKind::File)).then_some(NodesId(i as u32))
+    })
+}
+
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
         && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
