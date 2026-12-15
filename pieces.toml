@@ -3224,6 +3224,7 @@ grow = [
   [81, "Borrow consecutive displacements and test missing, repeated, reordered and wrapping node numbers (LLP 1197 D4)."],
   [11, "Select the swap chain alpha mode once from the window’s animation and initial timer (LLP 1197 D4)."],
   [37, "Sample a bounded run of queued wheel input and keep the next distinct event for dispatch (LLP 1197 D1)."],
+  [31, "Compile the native tally shaders during the Windows build and share their entry points with cross builds (LLP 1197 D4)."],
 ]
 
 [[piece]]
