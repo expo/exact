@@ -9,7 +9,7 @@
 import { afterAll, describe, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { stat, utimes } from 'node:fs/promises';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BODIES, main as command, NAMES } from '../tool.mjs';
 import { assertLock, cargoEnv, engineState, holds, INPUTS, OUTPUTS, readGame, Refusal } from '../line.mjs';
@@ -23,11 +23,17 @@ const main = (argv, options = {}) => command(argv, { ...scratched, ...options })
 
 const root = scratch('line'), read = (...path) => readFileSync(join(...path), 'utf8');
 afterAll(root.remove);
-let made = 0;
-/** A scratch engine and a game on it, of this case alone. */
-function fresh(lock = copiedLock) {
-  const at = join(root.dir, String(made++)), engine = scratchEngine(at);
-  return { at, engine, game: scaffold({ engine, dir: join(at, 'skiff'), lock, env: {} }).dir };
+/** Every checkout starts at the same commit. Copy the scaffold and link each case to its own checkout. */
+function fresh() {
+  const at = mkdtempSync(join(root.dir, 'case-')), engine = scratchEngine(at);
+  const template = join(root.dir, 'skiff'), game = join(at, 'skiff');
+  if (!existsSync(template)) {
+    scaffold({ engine, dir: template, lock: copiedLock, env: {} });
+    rmSync(join(template, 'engine'));
+  }
+  cpSync(template, game, { recursive: true });
+  symlinkSync(engine, join(game, 'engine'), 'dir');
+  return { at, engine, game };
 }
 const edit = (file, from, to) => { const text = read(file); assert(text.includes(from), `${file} holds ${from}`); writeFileSync(file, text.replace(from, to)); };
 /** A crate the engine's lock names once and takes from a registry, with a version it does not name. */
