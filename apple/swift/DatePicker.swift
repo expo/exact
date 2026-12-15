@@ -1,7 +1,6 @@
 import UIKit
 
 final class SceneDatePicker: UIDatePicker {
-  private let iso = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
   private var applying = false
   private weak var host: SessionView?
 
@@ -17,72 +16,22 @@ final class SceneDatePicker: UIDatePicker {
     if host == nil {
       host = view
       preferredDatePickerStyle = .compact
-      var gregorian = Calendar(identifier: .gregorian)
-      gregorian.timeZone = .gmt
-      calendar = gregorian
+      calendar = PickerValue.calendar
       timeZone = .gmt
       addAction(UIAction { [weak self] _ in self?.changed() }, for: .valueChanged)
     }
 
     // ColourScopes applies accent-color to tintColor, including inherited and dynamic colours.
     accessibilityLabel = snapshot.name(id)
-    let bounds: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
-    func bound(_ bit: UInt32, _ raw: Float?) -> Date? {
-      guard let raw, let bounds, bounds.flags & bit != 0 else { return nil }
-      return Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400))
-    }
-    let lower = bound(8, bounds?.min)
-    var upper = bound(16, bounds?.max)
-    if let lower, let end = upper, end < lower { upper = nil }
-    if minimumDate != lower || maximumDate != upper {
+    let value = PickerValue(
+      isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+    if minimumDate != value.lower || maximumDate != value.upper {
       minimumDate = nil
-      maximumDate = upper
-      minimumDate = lower
+      maximumDate = value.upper
+      minimumDate = value.lower
     }
-
-    let value = snapshot.text(id)
-    let valid = isTime ? parseTime(value) : parseDay(value)
-    func localNow() -> Date? {
-      var local = Calendar(identifier: .gregorian)
-      local.timeZone = Calendar.current.timeZone
-      if isTime {
-        let now = Date()
-        return clock(local.component(.hour, from: now), local.component(.minute, from: now))
-      }
-      return calendar.date(from: local.dateComponents([.year, .month, .day], from: Date()))
-    }
-    guard var chosen = valid ?? localNow() else { return }
-    if let lower { chosen = max(chosen, lower) }
-    if let upper { chosen = min(chosen, upper) }
-    if date != chosen { setDate(chosen, animated: false) }
-    accessibilityValue = valid == nil ? nil : display(chosen)
-  }
-
-  private func parseDay(_ value: String) -> Date? {
-    guard value.utf8.count == 10, !value.hasPrefix("0000"), let day = try? iso.parse(value),
-      iso.format(day) == value
-    else { return nil }
-    return day
-  }
-
-  // Anchor wall times and their bounds on the same UTC day, even across DST transitions.
-  private func clock(_ hour: Int, _ minute: Int) -> Date {
-    Date(timeIntervalSince1970: Double(hour * 60 + minute) * 60)
-  }
-
-  private func parseTime(_ value: String) -> Date? {
-    guard value.utf8.count == 5, let h = Int(value.prefix(2)), let m = Int(value.suffix(2)),
-      (0..<24).contains(h), (0..<60).contains(m)
-    else { return nil }
-    let time = clock(h, m)
-    return display(time) == value ? time : nil
-  }
-
-  private func display(_ value: Date) -> String {
-    guard datePickerMode == .time else { return iso.format(value) }
-    return String(
-      format: "%02d:%02d", calendar.component(.hour, from: value),
-      calendar.component(.minute, from: value))
+    if date != value.chosen { setDate(value.chosen, animated: false) }
+    accessibilityValue = value.valid ? PickerValue.display(value.chosen, isTime: isTime) : nil
   }
 
   private func changed() {
@@ -91,7 +40,7 @@ final class SceneDatePicker: UIDatePicker {
       let input = snapshot.nativeTarget(id),
       snapshot.acceptsTarget(id, generation: input.target.generation)
     else { return }
-    let value = display(date)
+    let value = PickerValue.display(date, isTime: datePickerMode == .time)
     accessibilityValue = value
     guard host.nativeInput(input, .controlinput, value: value) else { return }
     host.nativeInput(input, .controlchange, value: value)

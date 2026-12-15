@@ -77,6 +77,7 @@ fn date_picker_round_trips_iso_days_without_feedback() {
     let binary = dir.path().join("date-test");
     assert!(Command::new("xcrun")
         .arg("swiftc")
+        .arg(exact_apple_tool::root().join("apple/swift/PickerValue.swift"))
         .arg(&source)
         .arg("-o")
         .arg(&binary)
