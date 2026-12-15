@@ -2965,6 +2965,7 @@ grow = [
   [14, "Fence wake expiration and completion in the same store section as an outbox claim."],
   [13, "Report a measured local document after its height and retry only pending delivery (LLP 1253.002 D3)."],
   [114, "Forward bounded local document messages from an isolated WebKit content world (LLP 1253.002 D4)."],
+  [13, "Share local WebKit configuration and match prepared views to document policy (LLP 1253.002 D5)."],
 ]
 
 [[piece]]
@@ -3551,6 +3552,7 @@ grow = [
   [63, "Select mouse delivery for press actions that take the event and carry the release sample (LLP 1252 D3)."],
   [1, "Expose an unnamed list container and option selection through AppKit (LLP 1252 D3)."],
   [58, "Admit local scripted frames and emit their declared AppKit listeners (LLP 1253.002 D4)."],
+  [115, "Select and schedule one unused reader per opted-in session and retire it on close (LLP 1253.002 D5)."],
 ]
 
 [[piece]]
