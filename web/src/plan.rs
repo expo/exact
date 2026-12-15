@@ -407,7 +407,7 @@ impl<'p> Plan<'p> {
                     work.metadata.fetch_add(1, Relaxed);
                     work.table_checks.fetch_add(1, Relaxed);
                 }
-                Routes::new(self.plan).map(|r| Some(Rc::new(r)))
+                Routes::with_index(self.plan, true).map(|r| Some(Rc::new(r)))
             })
             .clone()
     }
@@ -468,20 +468,9 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {
-        self.facts.route_table.get_or_init(|| exact_route::Table {
-            routes: self
-                .routes
-                .iter()
-                .map(|r| exact_route::Route {
-                    name: self.str(r.name).into(),
-                    pattern: self.str(r.pattern).into(),
-                    parent: r.parent.map(|p| p.0 as usize),
-                    tab: r.tab,
-                    notfound: r.notfound,
-                    allowed_values: self.route_static_pages(r),
-                })
-                .collect(),
-        })
+        self.facts
+            .route_table
+            .get_or_init(|| exact_core_route::route_table(self.plan))
     }
 
     fn count_route_node(&self) {
