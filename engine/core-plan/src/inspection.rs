@@ -35,6 +35,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
 ) -> Result<Admission, String> {
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
+    let list_host = host;
+    let host = host.presenter();
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let (shape, styles, clips) = (
         links.selected_regions::<SELECT>(p).map(|r| r.shape),
@@ -838,7 +840,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     for (index, n) in p.nodes.iter().enumerate() {
         if SELECT & LISTS != 0 && links.property_mask & LISTS != 0 {
             let id = exact_plan::NodesId(index as u32);
-            lists::inspect::<SELECT>(p, id, links, host, &mut |key, row| {
+            lists::inspect::<SELECT>(p, id, links, list_host, &mut |key, row| {
                 site(row, &key);
                 mapped(key, 1);
             });

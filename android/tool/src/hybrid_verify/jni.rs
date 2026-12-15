@@ -6,8 +6,10 @@ pub(super) fn verify(
     classes: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
+    let placement = exact_core_plan::lists::places(plan);
     let wake = exact_core_plan::wakelock_required(plan);
     for (name, required) in [
+        ("exact.android.PlacementNative", placement),
         ("exact.android.LocalCalls", calls),
         ("exact.android.app.GeneratedLocalCalls", calls),
         ("exact.android.power.WakeNative", wake),
@@ -19,6 +21,9 @@ pub(super) fn verify(
         }
     }
     for (name, required) in [
+        ("Java_exact_android_PlacementNative_scale", placement),
+        ("Java_exact_android_PlacementNative_answer", placement),
+        ("Java_exact_android_PlacementNative_scroll", placement),
         ("Java_exact_android_LocalCalls_take", calls),
         ("Java_exact_android_LocalCalls_complete", calls),
         ("Java_exact_android_LocalCalls_sample", calls),

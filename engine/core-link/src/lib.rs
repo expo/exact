@@ -416,9 +416,10 @@ pub(crate) use exact_core_plan::literal_value;
 // The Android build uses the general emitters. Its compiled configuration
 // selects the canvas tables. An explicit terminal or Apple target takes precedence.
 fn emit_current(p: &Plan, images: bool, tier2: bool, development: bool) -> Result<String, String> {
-    let canvas = (cfg!(exact_native) && AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas)
+    let canvas = (cfg!(exact_native)
+        && AdmissionHost::CURRENT.presenter() == AdmissionHost::AndroidCanvas)
         .then_some(NativeTarget {
-            host: AdmissionHost::AndroidCanvas,
+            host: AdmissionHost::CURRENT,
             scene_admission: None,
         });
     let images = images || exact_core_plan::IMAGE_NODES;
@@ -524,13 +525,13 @@ fn emit_for_with_sites(
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
-    let clipboard_writer = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) && exact_core_plan::clipboard_writer_required(p);
+    use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    let presenter = host.presenter();
+    let clipboard_writer = matches!(presenter, UIKit | AppKit | AndroidCanvas)
+        && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
-    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
-        && exact_core_plan::wakelock_required(p);
+    let wakelock =
+        matches!(presenter, UIKit | AndroidCanvas) && exact_core_plan::wakelock_required(p);
     base_links = base_links.with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;

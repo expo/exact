@@ -84,6 +84,8 @@ pub struct Mirror {
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
     pub glyph_lines: HashMap<u32, String>,
+    #[cfg(all(exact_native, exact_android_placement))]
+    pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -424,6 +426,20 @@ impl Mirror {
                     .expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
             r.at += consumed;
+        }
+        #[cfg(all(exact_native, exact_android_placement))]
+        {
+            assert_eq!(r.take(4), b"EXLP");
+            self.placements.clear();
+            for _ in 0..r.u32() {
+                let id = r.u32();
+                assert_eq!(self.nodes[&id].generation, r.u32());
+                let sequence = r.u32();
+                if sequence != 0 {
+                    let row = [sequence, r.u32(), r.u32(), r.u32(), r.u32()];
+                    assert!(self.placements.insert(id, row).is_none());
+                }
+            }
         }
         #[cfg(all(exact_native, exact_native_views))]
         {

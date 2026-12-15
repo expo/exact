@@ -29,6 +29,29 @@ fn android_refuses_element_reveals_and_file_inputs_but_keeps_list_seeks() {
 }
 
 #[test]
+fn android_check_accepts_initial_end_only_on_the_standalone_host() {
+    let source =
+        include_bytes!("../../../android/hybrid/tests/fixtures/list-placement/app.contract");
+    let (checked, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+    let origin = include_str!("../../../contract/corpus/origin-collection.contract")
+        .replace("virtualized=true", "virtualized=true scroll-start=\"end\"");
+    let (refused, _) = run(
+        "exact check android",
+        &[("app.contract", origin.as_bytes())],
+    );
+    assert!(
+        refused.exit_code != 0
+            && refused
+                .findings
+                .iter()
+                .any(|d| d.message.contains("lower-collection-port")),
+        "{:?}",
+        refused.findings
+    );
+}
+
+#[test]
 fn android_check_locates_rotation_outside_the_canvas_presenter() {
     let source = br#"component App:
   view:
@@ -264,7 +287,7 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
                 "list.window-policy",
                 "scroll-start",
                 "scroll-start=\"start\"",
-                host != "ios",
+                host == "macos",
             ),
             ("prop.wakelock", "wakelock", "awake", host == "macos"),
             (

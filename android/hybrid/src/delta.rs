@@ -339,6 +339,15 @@ impl Session {
                     }
                 }
             }
+            #[cfg(all(exact_native, exact_android_placement))]
+            {
+                touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
+                for removed in &rev.removals {
+                    if removed.table == Table::ScrollExtent as u32 {
+                        touched_scrolls.insert(removed.key as u32);
+                    }
+                }
+            }
             let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
             for id in scrollable_ids {
                 if snapshot.item(id).is_some() {
@@ -1073,6 +1082,15 @@ impl Session {
             if mask & MASK_SCROLL != 0 {
                 let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
                     let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
+                    // The mounted children can end before the list's trailing padding.
+                    #[cfg(all(exact_native, exact_android_placement))]
+                    let eh = if self.engine.list_placement(id).is_some() {
+                        self.snapshot
+                            .row::<exact_scene::ScrollExtent>(id)
+                            .map_or(eh, |(row, _)| row.height)
+                    } else {
+                        eh
+                    };
                     let (lo, hi) = self
                         .quiet_interval(id)
                         .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -1269,6 +1287,8 @@ impl Session {
                 &mut self.dialogs,
             );
         }
+        #[cfg(all(exact_native, exact_android_placement))]
+        self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
         {
             let live_set_changed = crate::native_views::encode_native_views_tail(

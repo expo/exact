@@ -285,7 +285,7 @@ private class SavedScroll(
     val y: Float,
 )
 
-class SceneState {
+class SceneState : PlacementOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     var revision: Long = 0L
@@ -375,6 +375,7 @@ class SceneState {
 
     /** Clear a partially mutated scene after a decode failure before requesting a whole snapshot (`LLP 1247.000` D2). */
     fun resetOnDecodeFailure() {
+        if (LIST_PLACEMENT) placements.resetOnDecodeFailure()
         revision = 0L
         generation = 0
         roots = SceneNode.EMPTY_INTS
@@ -611,6 +612,7 @@ class SceneState {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) node.mountedAt = revision
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
+                if (LIST_PLACEMENT && node.generation != nextGeneration) node.scrollY = 0f
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
@@ -861,7 +863,9 @@ class SceneState {
                 val prevScrollX = node.scrollX
                 val prevScrollY = node.scrollY
                 node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
-                node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
+                if (!LIST_PLACEMENT || !placements.owns(node)) {
+                    node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
+                }
                 if (node.scrollX != prevScrollX || node.scrollY != prevScrollY) {
                     if (trackAx) axTopologyChanged = true
                     if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
@@ -1202,6 +1206,7 @@ class SceneState {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
+        if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

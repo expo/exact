@@ -203,6 +203,11 @@ impl Session {
         if self.flight.is_in_flight() {
             return None;
         }
+        #[cfg(all(exact_native, exact_android_placement))]
+        if let Err(verdict) = self.engine.prepare_list_viewports() {
+            self.error = format!("preparing list viewports: {verdict:?}");
+            return None;
+        }
         let rev = {
             let mut chosen = None;
             for _attempt in 0..2 {

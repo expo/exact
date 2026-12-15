@@ -327,10 +327,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs --has-wakelock \
+    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs --has-wakelock --has-list-placement \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_ibc has_video has_transforms has_layout_motion has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs has_wakelock < "$stage/plan-flags"
+    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs has_wakelock has_placement < "$stage/plan-flags"
 rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
@@ -390,6 +390,9 @@ if [ "$has_colour_roles" = "1" ]; then
     rustflags="--cfg exact_dynamic_colours $rustflags"
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
+fi
+if [ "$has_placement" = "1" ]; then
+    rustflags="--cfg exact_android_placement $rustflags"
 fi
 if [ "$has_layout_motion" = "1" ]; then
     rustflags="--cfg exact_layout_motion $rustflags"
@@ -465,10 +468,16 @@ fi
 if [ "$has_wakelock" = 1 ]; then
     jni_map_file="${jni_map_file%.map}-wake.map"
 fi
+if [ "$has_placement" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-placement.map"
+fi
 {
     echo "{"
     echo "  global:"
     echo "    Java_exact_android_Native_*;"
+    if [ "$has_placement" = "1" ]; then
+        echo "    Java_exact_android_PlacementNative_*;"
+    fi
     if [ "$has_wakelock" = 1 ]; then
         echo "    Java_exact_android_power_WakeNative_takeDelta;"
     fi
@@ -525,6 +534,9 @@ fi
 # links no native table and the product refuses every plan with a native property at
 # boot. Each selection builds in its own directory, apart from the other host builds' flags.
 link_cfg="--cfg exact_android_canvas --cfg exact_native"
+if [ "$has_placement" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_android_placement"
+fi
 if [ -n "$vector_cfg" ]; then link_cfg="$link_cfg $vector_cfg"; fi
 if [ "$has_images" = "1" ]; then
     link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
@@ -541,7 +553,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}"
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_placement}"
 link_dir="$root/target/android/core-link-$selection"
 if [ "$installed" = 1 ]; then
     key=$(python3 -I -c 'import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$link_cfg")
@@ -687,6 +699,9 @@ echo "[3/6] Compiling Kotlin/Java sources..."
 set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = PlacementStub.kt ] && [ "$has_placement" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/placement/ListPlacement.kt"
+    fi
     if [ "$base" = WakeActivityStub.kt ] && [ "$has_wakelock" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/power/WakeActivity.kt"
     fi
@@ -991,6 +1006,11 @@ compile_host() {
     # The default activity base is a compile-time Kotlin type alias.
     rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
         "$stage/classes/exact/android/power/WakeActivityStubKt.class"
+    if [ "$has_placement" = 0 ]; then
+        rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
+            "$stage/classes/exact/android/PlacementStub.class" \
+            "$stage/classes/exact/android/PlacementNative.class"
+    fi
     if [ "$has_local_calls" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class"
     fi

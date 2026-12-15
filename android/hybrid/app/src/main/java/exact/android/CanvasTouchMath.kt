@@ -3,6 +3,7 @@ package exact.android
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.widget.EdgeEffect
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal typealias NativeViewPreLayerPunch = (
@@ -332,4 +333,22 @@ internal fun shouldWakeCanvasForScroll(
     if (quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY) return false
     if (force) return true
     return y < quietLo || y > quietHi
+}
+
+internal fun shouldFirePressOnUp(
+    dragging: Boolean,
+    downTargetId: Int,
+    downTargetGen: Int,
+    scene: SceneState,
+    downX: Float,
+    downY: Float,
+    upX: Float,
+    upY: Float,
+    touchSlopPx: Float,
+): Boolean {
+    if (dragging || downTargetId == 0) return false
+    // The down point passed the transformed hit test. Motion within slop stays a tap.
+    if (ExactCanvasView.exceededTouchSlop(abs(upX - downX), abs(upY - downY), touchSlopPx)) return false
+    val live = scene.nodes[downTargetId] ?: return false
+    return !live.inert && !live.isDisabled && !live.isPointerNone && live.isPressable && live.generation == downTargetGen
 }

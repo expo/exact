@@ -342,7 +342,7 @@ pub(super) fn require_presenters(
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
     // The metric column alone cannot supply a transform presenter.
-    let host = native_target.map(|t| t.host);
+    let host = native_target.map(|t| t.host.presenter());
     let presents_rotation = match host {
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit) => scene.is_some(),
         Some(AdmissionHost::AndroidCanvas) => true,

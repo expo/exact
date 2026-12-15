@@ -217,6 +217,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
     run_checked(
         Command::new(&kotlinc)
@@ -393,6 +394,9 @@ object PlainStubParityTest {
             .arg(&plain_test_classes),
         "kotlinc PlainStubParityTest against stub_classes",
     );
+    for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
+        fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
+    }
     let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
@@ -471,6 +475,10 @@ object PlainStubParityTest {
     assert!(
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
+    );
+    run_checked(
+        Command::new("java").args(["-cp", &run_cp, "exact.android.ListPlacementTest"]),
+        "java ListPlacementTest",
     );
     let video_stdout = run_checked(
         Command::new("java").args(["-cp", &run_cp, "exact.android.VideoCanvasTest"]),
