@@ -572,7 +572,9 @@ When the window loses key status, end the drag and the hover independently. Send
 The document and its route sheets share one primary pointer capture. Only the foreground input window can begin one. Its viewport is the session view in a document and the flipped content pane in a route sheet. Accept only hits inside that viewport. Leave unclaimed events and separate native dialog windows to AppKit.
 
 Link mouse delivery when a press action can accept an argument after
-its bound values. Follow action properties through component uses and
+its bound values. Resolve the activation code in the selected link.
+A plain press works without the native event table.
+Follow action properties through component uses and
 count the arguments bound at each use. On release, send the viewport
 position in points and the Shift, Control, Option and Command bits on
 the shown activation. Ordinary buttons, dialog controls and presses
