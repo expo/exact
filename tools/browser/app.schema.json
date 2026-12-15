@@ -2026,8 +2026,8 @@
             },
             "callback": {
               "type": "string",
-              "pattern": "^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+:/[^/#\\\\\\s\\x00-\\x1f\\x7f-\\x9f][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])",
-              "x-hint": "use a private-use reverse-DNS scheme and a nonempty path, such as com.example.app:/oauth"
+              "pattern": "^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+:/(?:[^/#\\\\\\s\\ufeff\\x00-\\x1f\\x7f-\\x9f][^#\\\\\\s\\ufeff\\x00-\\x1f\\x7f-\\x9f]*|/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?:[/?][^#\\\\\\s\\ufeff\\x00-\\x1f\\x7f-\\x9f]*)?)(?![\\s\\S])",
+              "x-hint": "use a private-use reverse-DNS scheme and a nonempty path or a DNS host, such as com.example.app:/oauth or com.example.app://oauth"
             },
             "secret": {
               "type": "string",
