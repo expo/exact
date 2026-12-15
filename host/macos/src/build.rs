@@ -210,6 +210,9 @@ fn compile_presented_app(
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
     let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
     refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
+    if envelope.is_some() {
+        refusals.extend(crate::admit::check_list_placement(&plan, true, false).err());
+    }
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,
@@ -337,6 +340,9 @@ fn build_compiled(
         selected.tier2 = false;
         selected.custom_fonts = false;
     }
+    // The same rule as `exact check macos`, on the selection this build links.
+    let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
+    crate::admit::check_list_placement(&plan, selected.origin, linked).map_err(|r| r.message)?;
 
     let baked_vectors = if selected.vectors {
         Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)

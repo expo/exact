@@ -141,6 +141,25 @@ pub(crate) fn check_clipboard(
     })
 }
 
+/// Opening a list at its end needs the scene consumer of placement requests, which only a
+/// standalone product with a captured session links (LLP 1172.002.001). Following later
+/// appends needs no consumer.
+pub(crate) fn check_list_placement(
+    plan: &Plan,
+    is_origin: bool,
+    linked: bool,
+) -> Result<(), MacosAdmissionRefusal> {
+    if (linked && !is_origin) || !exact_core_plan::lists::starts_at_end(plan) {
+        return Ok(());
+    }
+    Err(MacosAdmissionRefusal {
+        key: Some("list.window-policy".into()),
+        sites: BTreeSet::new(),
+        message: r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#.into(),
+        guidance: None,
+    })
+}
+
 /// Check AppKit presentation even when shared engine diagnostics already explain a link refusal.
 pub fn check_macos_plan(
     plan: &Plan,
@@ -181,8 +200,13 @@ pub fn check_macos_plan(
     }
     let (mut refusals, has_motion_refusal) = presentation_refusals(plan);
     refusals.extend(check_clipboard(plan, app_dir, is_origin).err());
+    if is_origin {
+        refusals.extend(check_list_placement(plan, true, false).err());
+    }
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);
+        let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
+        refusals.extend(check_list_placement(plan, false, linked).err());
         if let Err(err) = exact_core_link::emit_appkit(
             plan,
             selected.archive_plan.images,

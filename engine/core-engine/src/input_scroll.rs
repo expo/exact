@@ -54,14 +54,25 @@ where
         Ok(())
     }
 
-    /// Publish the logical count, keyed displacement and end policy from the same list.
-    pub fn list_placement(&self, node: u32) -> Option<exact_core_plan::ListPlacement> {
+    /// A list's logical row count and end tolerance, for a host's native inset rules.
+    /// Its placement reaches the host as scene requests (LLP 1172.002.001).
+    pub fn list_rows(&self, node: u32) -> Option<exact_core_plan::ListRows> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return None;
         }
         let session = self.session.as_ref()?;
         let id = self.view.numbers.resolve(&session.reader(), node)?;
-        session.list_placement(id)
+        session.list_rows(id)
+    }
+
+    /// The reading row's cumulative displacement across keyed edits and measurements.
+    pub fn list_shift(&self, node: u32) -> Option<f64> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let id = self.view.numbers.resolve(&session.reader(), node)?;
+        session.list_shift(id)
     }
 
     /// Mark whether subsequent scroll reports come from active user interaction.
@@ -353,7 +364,7 @@ where
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
                 };
-                let placement = native.and_then(|_| session.list_placement(id));
+                let shift = native.and_then(|_| session.list_shift(id));
                 let mut maximum = maximum;
                 if remeasures && reaches {
                     // Measure the current rows before clamping a jump to a stale extent.
@@ -378,9 +389,9 @@ where
                     let shown = native.unwrap_or(current);
                     // A reach action can move the reading row before the scroll
                     // listener runs. Preserve the host's extra trailing travel.
-                    let shown = match placement.and_then(|before| {
-                        let after = self.session.as_ref()?.list_placement(id)?;
-                        (after.shift != before.shift).then_some(after.shift - before.shift)
+                    let shown = match shift.and_then(|before| {
+                        let after = self.session.as_ref()?.list_shift(id)?;
+                        (after != before).then_some(after - before)
                     }) {
                         Some(shift) => {
                             let maximum = (shown.maximum + current.maximum - maximum).max(0.);

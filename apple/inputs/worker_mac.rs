@@ -192,6 +192,11 @@ pub(super) fn apply_window(
             core.refresh_meta();
             result
         }
+        #[cfg(exact_native)]
+        WindowEvent::PlaceLists(pixel) => {
+            core.loaded.engine.set_list_placement(true, pixel);
+            Verdict::Accepted
+        }
         WindowEvent::TextScale(scale) => {
             let result = core.loaded.engine.set_text_scale(scale);
             #[cfg(exact_native)]
@@ -294,6 +299,13 @@ pub(super) struct WindowRequests {
 #[cfg(all(exact_native, exact_host_appkit))]
 impl WorkerCore {
     pub(super) fn post_window_input(&mut self, event: Event) -> Verdict {
+        // Each report sets the gesture it belongs to, as main does before a direct post.
+        if let Event::Observed { record, .. } = &event {
+            if record.kind == exact_scene::Observed::Scroll as u32 {
+                let live = record.interaction != 0;
+                self.loaded.engine.set_scroll_interactive(live);
+            }
+        }
         let request = match &event {
             Event::Shown { input, .. } => match **input {
                 Event::Native {
@@ -813,7 +825,7 @@ pub(super) struct Frame {
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
     #[cfg(exact_host_appkit)]
-    list_placements: BTreeMap<u32, exact_apple_session::ListPlacement>,
+    list_rows: BTreeMap<u32, exact_apple_session::ListRows>,
     #[cfg(all(exact_core_product, exact_tier2_text))]
     fonts: exact_apple_session::tier2_text::appkit::DrawFonts,
     pub(super) quiet: BTreeMap<u32, (f64, f64)>,
@@ -915,31 +927,90 @@ pub unsafe extern "C" fn exact_worker_font_ref(
 
 /// # Safety
 /// Supply the live worker session for the presenting window and a null
-/// or writable pointer for each placement output.
+/// or writable end tolerance.
 #[cfg(exact_host_appkit)]
 #[no_mangle]
-pub unsafe extern "C" fn exact_worker_list_placement_v2(
+pub unsafe extern "C" fn exact_worker_list_rows(
     raw: *mut c_void,
     node: u32,
-    shift: *mut f64,
     end_slack: *mut f64,
 ) -> usize {
     let s = &*raw.cast::<WorkerSession>();
     let meta = s.meta.0.lock().unwrap();
-    let placement = meta
+    let rows = meta
         .appkit
         .visible
         .as_ref()
-        .and_then(|frame| frame.list_placements.get(&node))
+        .and_then(|frame| frame.list_rows.get(&node))
         .copied()
         .unwrap_or_default();
-    if !shift.is_null() {
-        *shift = placement.shift;
-    }
     if !end_slack.is_null() {
-        *end_slack = placement.end_slack;
+        *end_slack = rows.end_slack;
     }
-    placement.count
+    rows.count
+}
+
+/// # Safety
+/// The caller owns this live worker session on the main thread. The host
+/// applies list placement requests; `pixel` is its points per physical pixel,
+/// or zero when unknown (LLP 1172.002.001).
+#[cfg(all(exact_host_appkit, exact_native))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_place_lists(raw: *mut c_void, pixel: f64) -> bool {
+    let session = &mut *raw.cast::<WorkerSession>();
+    let Some(worker) = &session.worker else {
+        return false;
+    };
+    match worker.place_lists(pixel) {
+        Ok(_) => true,
+        Err(error) => {
+            session.error = format!("list placement refused ({error:?})");
+            false
+        }
+    }
+}
+
+/// # Safety
+/// The caller owns this live worker session on the main thread and supplies a
+/// readable target. Answers a list's placement request, or with sequence 0
+/// reports a gesture's input epoch (LLP 1172.002.001 D2, D3). A full queue
+/// records no error: the worker wakes the host when the answer fits, even
+/// after a quiet turn, and the host answers again.
+#[cfg(all(exact_host_appkit, exact_native))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_placed(
+    raw: *mut c_void,
+    session: u64,
+    publication_generation: u32,
+    target: *const Target,
+    sequence: u32,
+    epoch: u32,
+    run: u32,
+    applied: f64,
+    offset: f64,
+    cancelled: bool,
+) -> bool {
+    let s = &mut *raw.cast::<WorkerSession>();
+    let Some(ref worker) = s.worker else {
+        return false;
+    };
+    let (record, value) = exact_engine_api::placement_observation(
+        session,
+        publication_generation,
+        *target,
+        [sequence, epoch, run],
+        applied,
+        offset,
+        cancelled,
+    );
+    match worker.post_scroll_or_wake(Event::Observed { record, value }) {
+        Ok(_) => true,
+        Err(Verdict::QueueFull) => false,
+        Err(error) => {
+            s.error = format!("worker placement {error:?}");
+            false
+        }
+    }
 }
 
 impl Projection {
@@ -963,11 +1034,11 @@ impl WorkerCore {
             shown: Some(self.loaded.engine.shown_identity()),
             quiet: self.quiet_intervals(),
             #[cfg(exact_host_appkit)]
-            list_placements: self
+            list_rows: self
                 .live_scroll_nodes
                 .iter()
                 .copied()
-                .filter_map(|node| Some((node, self.loaded.engine.list_placement(node)?)))
+                .filter_map(|node| Some((node, self.loaded.engine.list_rows(node)?)))
                 .collect(),
             #[cfg(exact_native)]
             revision: revision.header.revision,

@@ -264,7 +264,7 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
                 "list.window-policy",
                 "scroll-start",
                 "scroll-start=\"start\"",
-                host != "ios",
+                host == "android",
             ),
             ("prop.wakelock", "wakelock", "awake", host == "macos"),
             (

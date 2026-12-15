@@ -280,6 +280,7 @@ final class SessionView: NSView {
     }
     session = raw
     updateWindowTextScale()
+    enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
     applyAppFixturesIfRequested(raw)
     if !installAppInputs(raw) {

@@ -137,17 +137,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).map(List::len)
     }
 
-    pub fn list_placement(&self, id: SlotId) -> Option<crate::ListPlacement> {
+    pub fn list_rows(&self, id: SlotId) -> Option<crate::ListRows> {
         let list = self.list(id)?;
-        Some(crate::ListPlacement {
+        Some(crate::ListRows {
             count: list.len(),
-            shift: list.anchor_shift,
             end_slack: if list.options.follow_end {
                 crate::lists::index::END_SLACK
             } else {
                 0.
             },
         })
+    }
+
+    /// The reading row's cumulative displacement across keyed edits and measurements.
+    pub fn list_shift(&self, id: SlotId) -> Option<f64> {
+        self.list(id).map(|list| list.anchor_shift)
     }
 
     /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.

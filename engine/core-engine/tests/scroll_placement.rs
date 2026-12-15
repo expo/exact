@@ -262,18 +262,21 @@ fn a_host_that_does_not_place_lists_receives_no_request() {
     assert_eq!(lab.row(), None);
 }
 
-/// A host without a placement consumer refuses `scroll-start="end"`; the
-/// hostless session here is one, so only the iOS admission accepts it.
+/// A host without a placement consumer refuses `scroll-start="end"`. UIKit and
+/// AppKit consume the table; this hostless session does not, unless it is built
+/// as the AppKit host.
 #[test]
-fn only_ios_admits_a_list_that_starts_at_its_end() {
+fn only_placing_hosts_admit_a_list_that_starts_at_its_end() {
     let plan = contract::compile(&source(r#"scroll-start="end""#, 20)).unwrap();
     assert!(exact_core_link::admit_ios(&plan, false)
         .unwrap()
         .missing
         .is_empty());
+    exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
     let hostless = exact_core_link::admit(&plan).unwrap();
-    assert!(
+    assert_eq!(
         hostless.missing.contains_key("list.window-policy"),
+        !cfg!(exact_host_appkit),
         "{:?}",
         hostless.missing
     );

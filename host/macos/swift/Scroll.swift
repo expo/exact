@@ -177,12 +177,26 @@ final class SceneScrollView: NSScrollView {
   }
   private struct ListAnchor {
     let generation: UInt32
-    let shift: Double
     let top, endSlack: CGFloat
     var liveStart: (insets: ListInsets, reading: Bool)?
   }
   private var listAnchor: ListAnchor?
   private var pendingShift = 0.0
+  /// What this view applied of its list's placement requests in one node generation
+  /// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
+  private struct AppliedPlacement {
+    let generation: UInt32
+    var sequence: UInt32 = 0
+    var run: UInt32 = 0
+    var total = 0.0
+    var epoch: UInt32 = 0
+    var gesture = false
+    /// The clip offset when a gesture deferred a displacement.
+    var deferred: (run: UInt32, offset: CGFloat)?
+  }
+  private var placement: AppliedPlacement?
+  /// A movement outside a gesture sent its epoch notice and awaits its report.
+  fileprivate var movementNoticed = false
   private var roundedClip: (mask: CAShapeLayer, radius: CGFloat, border: NSEdgeInsets)?
   private var observers: [NSObjectProtocol] = []
   private var axHidden = false
@@ -590,6 +604,7 @@ final class SceneScrollView: NSScrollView {
     }
     revealTimer?.invalidate()
     isLiveScrolling = true
+    beginPlacementGesture()
     if NSApp.currentEvent?.type == .leftMouseDown {
       isKnobDragging = true
       knobShownOrigin = contentView.bounds.origin
@@ -628,6 +643,10 @@ final class SceneScrollView: NSScrollView {
     let releasing = isKnobDragging && NSApp.currentEvent?.type == .leftMouseUp
     if releasing && pendingPosition != nil { return }
     if !adjustingGeometry { pendingPosition = nil }
+    // A wheel or key moves the clip without a live scroll. Its report is the reader's.
+    if !adjustingGeometry && !revealing && !isLiveScrolling && !movementNoticed {
+      movementNoticed = beginPlacementGesture(live: false)
+    }
     if isKnobDragging {
       if releasing {
         let m = mainAxis()
@@ -724,6 +743,9 @@ final class SceneScrollView: NSScrollView {
   }
 
   private func finishScrollSettle(scripted: Bool) {
+    // Rest releases what the gesture deferred, combined with the padding it saw.
+    let placed = settlePlacement()
+    pendingShift += placed.shift
     let shift = takeReadingShift()
     let align = scripted || movedGeneration != nil || shift != 0
     let original = pendingPosition
@@ -733,7 +755,7 @@ final class SceneScrollView: NSScrollView {
         original.limit != contentView.scrollRange.height
           || original.bottom != contentView.contentInsets.bottom
       {
-        if let session = host.session, appListPlacement(session, nodeId, nil, nil) == listRowCount {
+        if let session = host.session, appListRows(session, nodeId, nil) == listRowCount {
           moveToMeasuredEnd()
         }
       } else {
@@ -744,6 +766,7 @@ final class SceneScrollView: NSScrollView {
     } else if shift != 0 {
       shiftReadingRow(contentView.scrollPosition, by: shift)
     }
+    if placed.end { moveToMeasuredEnd() }
     if align && macosHasSnap && snapAxis != 0, let host {
       let cur = contentView.scrollPosition
       let snapped = snapMacScrollTarget(host, nodeId, self, cur)
@@ -784,6 +807,91 @@ final class SceneScrollView: NSScrollView {
     reflectScrolledClipView(contentView)
   }
 
+  /// Take this list's new placement request: a displacement less what this view
+  /// applied for its run, or the measured end. A gesture defers either until rest;
+  /// an end published before the gesture began is cancelled (LLP 1172.002.001 D3).
+  private func takePlacement(_ generation: UInt32, resting: Bool) -> (shift: Double, end: Bool) {
+    guard let host, let snapshot = host.snapshot,
+      let row: ExactSceneScrollPlacement = snapshot.row(nodeId, .scrollplacement)
+    else { return (0, false) }
+    var state =
+      placement.flatMap { $0.generation == generation ? $0 : nil }
+      ?? AppliedPlacement(generation: generation)
+    defer { placement = state }
+    guard row.sequence > state.sequence else { return (0, false) }
+    let stale = row.kind == 0 && row.input_epoch < state.epoch
+    if state.deferred?.run != row.run { state.deferred = nil }
+    if isLiveScrolling && !resting && !stale {
+      if row.kind == 1, state.deferred == nil {
+        state.deferred = (row.run, contentView.scrollPosition.y)
+      }
+      return (0, false)
+    }
+    // A reader who moved more than a viewport has left the anchor's window.
+    let departed =
+      state.deferred.map {
+        abs(contentView.scrollPosition.y - $0.offset) > contentView.bounds.height
+      }
+      ?? false
+    state.deferred = nil
+    let cancelled = stale || (row.kind == 1 && departed)
+    var placed = (shift: 0.0, end: false)
+    if !cancelled && row.kind == 0 {
+      placed.end = true
+    } else if !cancelled {
+      let done = state.run == row.run ? state.total : 0
+      placed.shift = Double(row.total) - done
+      (state.run, state.total) = (row.run, Double(row.total))
+    }
+    state.sequence = row.sequence
+    host.answerMacPlacement(
+      MacPlacementAnswer(
+        view: self, node: nodeId, generation: generation, sequence: row.sequence,
+        epoch: state.epoch, run: state.run, applied: state.total, cancelled: cancelled))
+    return placed
+  }
+
+  /// A gesture begins a new input epoch for its list, which core stamps on later requests.
+  /// A movement without a live scroll ends with its report instead of a rest notice.
+  @discardableResult private func beginPlacementGesture(live: Bool = true) -> Bool {
+    guard let host, listAnchor != nil, let generation = host.snapshot?.node(nodeId)?.generation
+    else { return false }
+    var state =
+      placement.flatMap { $0.generation == generation ? $0 : nil }
+      ?? AppliedPlacement(generation: generation)
+    state.epoch &+= 1
+    state.gesture = live
+    placement = state
+    noticePlacement(state)
+    return true
+  }
+
+  /// A script moves the clip as a gesture would.
+  func beginScriptedScroll() {
+    guard !isLiveScrolling else { return }
+    isLiveScrolling = true
+    beginPlacementGesture()
+  }
+
+  private func noticePlacement(_ state: AppliedPlacement) {
+    host?.answerMacPlacement(
+      MacPlacementAnswer(
+        view: self, node: nodeId, generation: state.generation, sequence: 0, epoch: state.epoch,
+        run: 0, applied: 0, cancelled: false))
+  }
+
+  /// End the gesture's input epoch, then apply what it deferred.
+  private func settlePlacement() -> (shift: Double, end: Bool) {
+    guard var state = placement, host?.snapshot?.node(nodeId)?.generation == state.generation
+    else { return (0, false) }
+    if state.gesture {
+      state.gesture = false
+      placement = state
+      noticePlacement(state)
+    }
+    return takePlacement(state.generation, resting: true)
+  }
+
   private func shiftReadingRow(_ position: CGPoint, by shift: Double) {
     guard position.y > 0 else { return }
     let adjusting = adjustingGeometry
@@ -806,11 +914,11 @@ final class SceneScrollView: NSScrollView {
       height: size.height.isFinite ? max(0, size.height) : 0)
     let prev = flippedDoc.frame.size
     // A replacement can have the same estimated height with a different row count.
-    var shift = 0.0
     var endSlack = 0.0
-    let rows = host?.session.map { appListPlacement($0, nodeId, &shift, &endSlack) } ?? 0
+    let rows = host?.session.map { appListRows($0, nodeId, &endSlack) } ?? 0
     let previous = listAnchor?.generation
     var paddingChanged = false
+    var placed = (shift: 0.0, end: false)
     if rows > 0 || endSlack > 0, let snapshot = host?.snapshot,
       let generation = snapshot.node(nodeId)?.generation
     {
@@ -818,9 +926,10 @@ final class SceneScrollView: NSScrollView {
       // start immediately after the list's resolved top padding.
       let first = snapshot.firstChild(nodeId).flatMap { snapshot.node($0) }
       let top = CGFloat(first?.y ?? 0)
-      var next = ListAnchor(generation: generation, shift: shift, top: top, endSlack: endSlack)
+      var next = ListAnchor(generation: generation, top: top, endSlack: endSlack)
+      placed = takePlacement(generation, resting: false)
       if let listAnchor, listAnchor.generation == generation {
-        pendingShift += shift - listAnchor.shift
+        pendingShift += placed.shift
         paddingChanged = top != listAnchor.top
         next.liveStart = listAnchor.liveStart
         if paddingChanged, next.liveStart == nil, isLiveScrolling || !primary {
@@ -844,18 +953,17 @@ final class SceneScrollView: NSScrollView {
     }
     let continued = rows > 0 && previous != nil && previous == listAnchor?.generation
     let sameCount = continued && rows == listRowCount
-    let follows = continued && endSlack > 0
     listRowCount = rows
-    if !sameCount && !follows { pendingPosition = nil }
+    if !sameCount { pendingPosition = nil }
     let correction = isLiveScrolling ? 0 : pendingShift
     if prev != target || correction != 0 || paddingChanged {
       let position = contentView.scrollPosition
       if primary && !isLiveScrolling { beforeResize = ClipPosition(self) }
-      // Only an opted-in list follows a changed row count or its first overflow.
+      // Core moves a list to its end after a count change. The same rows can
+      // still grow under a reader at the end, within the list's tolerance.
       // Sample the clip before the document grows, including native insets.
       let end =
-        target.height > prev.height && (sameCount || follows)
-        ? listPosition(sameCount: sameCount) : nil
+        target.height > prev.height && sameCount ? listPosition(sameCount: true) : nil
       if prev != target { flippedDoc.frame = CGRect(origin: .zero, size: target) }
       if correction != 0 {
         pendingShift = 0
@@ -884,6 +992,8 @@ final class SceneScrollView: NSScrollView {
         host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
       }
     }
+    // Core holds the list at its measured end once the document has its new extent.
+    if placed.end { moveToMeasuredEnd() }
     if prev != target || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()
     }
@@ -962,6 +1072,8 @@ final class SceneScrollView: NSScrollView {
     listRowCount = 0
     listAnchor = nil
     pendingShift = 0
+    placement = nil
+    movementNoticed = false
     pendingPosition = nil
     nodeId = newId
     incarnation &+= 1
@@ -978,6 +1090,15 @@ final class SceneScrollView: NSScrollView {
     }
     applyRoundedClip(radius: 0, border: NSEdgeInsets())
   }
+}
+
+/// A list's answer to a placement request, or with sequence 0 a notice of its gesture's
+/// input epoch. The offset is sampled when it is sent.
+struct MacPlacementAnswer {
+  weak var view: SceneScrollView?
+  let node, generation, sequence, epoch, run: UInt32
+  let applied: Double
+  let cancelled: Bool
 }
 
 struct MacScrollReport {
@@ -1003,6 +1124,7 @@ final class MacScrollReports {
   }
 
   var pending: [UInt32: MacScrollReport] = [:]
+  var answers: [MacPlacementAnswer] = []
   var observer: CFRunLoopObserver?
   var needsFlushAfterDrain = false
   var flushingAfterDrain = false
@@ -1021,6 +1143,7 @@ final class MacScrollReports {
 
   func removeNode(_ id: UInt32) {
     pending.removeValue(forKey: id)
+    answers.removeAll { $0.node == id }
     quiet.removeValue(forKey: id)
     skipped.remove(id)
     settle.remove(id)
@@ -1029,7 +1152,7 @@ final class MacScrollReports {
 
 func flushAppScrollReports(_ host: SessionView) {
   guard let reports = host.scrollReportsStorage as? MacScrollReports,
-    reports.needsFlushAfterDrain, !reports.flushingAfterDrain
+    reports.needsFlushAfterDrain || !reports.answers.isEmpty, !reports.flushingAfterDrain
   else { return }
   reports.flushingAfterDrain = true
   defer { reports.flushingAfterDrain = false }
@@ -1139,6 +1262,17 @@ extension SessionView {
       target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
       offset: offset, maximum: axis.maximum, across: axis.across, interactive: live,
       completed: completed)
+    armMacScrollFlush()
+  }
+
+  /// Answer after the revision that carried the request is accepted, before the
+  /// position reports its move causes.
+  func answerMacPlacement(_ answer: MacPlacementAnswer) {
+    scrollReports.answers.append(answer)
+    armMacScrollFlush()
+  }
+
+  private func armMacScrollFlush() {
     guard scrollReports.observer == nil else { return }
     let obs = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
@@ -1161,8 +1295,35 @@ extension SessionView {
     refreshPointerTarget()
   }
 
+  /// Send placement answers in order with the offset a report of each list carries,
+  /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
+  private func flushMacListPlacements() -> Bool {
+    guard let session, let snapshot, !scrollReports.answers.isEmpty else { return false }
+    var sent = false
+    while let answer = scrollReports.answers.first {
+      guard let view = answer.view, views[answer.node] === view, view.nodeId == answer.node,
+        snapshot.node(answer.node)?.generation == answer.generation
+      else {
+        scrollReports.answers.removeFirst()
+        continue
+      }
+      let h = snapshot.header
+      var target = ExactSceneTarget(
+        revision: h.revision, node: answer.node, generation: answer.generation)
+      let placed = appListPlaced(
+        session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
+        answer.applied, view.mainAxis().offset, answer.cancelled)
+      // A direct session records its refusal for the next take.
+      guard placed || !macCoreOffMain else { break }
+      scrollReports.answers.removeFirst()
+      sent = sent || placed
+    }
+    return sent
+  }
+
   func flushMacScrollReports(finishedOnly: Bool = false) {
-    let pending: [UInt32: MacScrollReport]
+    let answered = flushMacListPlacements()
+    var pending: [UInt32: MacScrollReport]
     // Finish jumps against the same scene before take can acknowledge
     // a replacement. Other live positions can still coalesce.
     if finishedOnly && scrollReports.pending.count > 1 {
@@ -1173,7 +1334,16 @@ extension SessionView {
       scrollReports.pending.removeAll(keepingCapacity: true)
     }
     if scrollReports.pending.isEmpty { scrollReports.cancel() }
-    guard let session, !pending.isEmpty else { return }
+    // A full worker queue kept these answers. Their lists' reports wait behind them:
+    // a report must not reach core before the epoch notice of its gesture.
+    for id in Set(scrollReports.answers.map(\.node)) {
+      scrollReports.needsFlushAfterDrain = true
+      if let report = pending.removeValue(forKey: id) { scrollReports.pending[id] = report }
+    }
+    guard let session, !pending.isEmpty else {
+      if answered { take() }
+      return
+    }
     var sent = false
     let scene = pending.count < 2 ? nil : snapshot
     let placed = pending.map { (scene?.place($0.key) ?? Int.max, $0.key, $0.value) }
@@ -1210,6 +1380,7 @@ extension SessionView {
         report.completed && !revised)
       {
         sent = true
+        scroll.movementNoticed = false
         scroll.lastReportedOffset = offset
         scroll.reportedRange = (across, maximum)
         scrollReports.postedCount += 1
@@ -1222,6 +1393,6 @@ extension SessionView {
       }
     }
     setAppScrollInteractive(session, false)
-    if sent { take() }
+    if sent || answered { take() }
   }
 }

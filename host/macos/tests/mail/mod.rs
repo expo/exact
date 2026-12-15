@@ -316,6 +316,71 @@ fn exercise_scroll_actions(worker: bool) {
 }
 
 #[test]
+#[ignore = "opens and follows list ends from scene placement requests on the AppKit worker"]
+fn list_placement_on_appkit() {
+    exercise_list_placement(true);
+}
+
+#[test]
+#[ignore = "checks list placement with the worker disabled"]
+fn list_placement_on_main() {
+    exercise_list_placement(false);
+}
+
+fn exercise_list_placement(worker: bool) {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App
+  state count = 0
+  state lines = 40
+  action add(n: number)
+    count = count + n
+  action say
+    lines = lines + 1
+  view
+    column width="100%" height="100%"
+      list virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 estimated-item-height=40 scroll-start="end" testId="history"
+        for i in range(lines) key=i
+          row width="100%" height=40
+            text `Line ${i}`
+      list virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 estimated-item-height=40 scrollFollowEnd=true testId="chat"
+        for i in range(count) key=i
+          row width="100%" height=40
+            text `Message ${i}`
+      button "Fill" press=add(14) testId="fill"
+      button "Add" press=add(3) testId="add"
+      button "Say" press=say testId="say"
+      text `${count}:${lines}` testId="counts"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "app":{"name":"ListPlacement","id":"org.example.listplacement"},
+            "host":{"macos":{"workerEngine":worker}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = if worker {
+        "target/macos-list-placement"
+    } else {
+        "target/macos-list-placement-direct"
+    };
+    let fixture = include_str!("PlacementWindow.swift");
+    let _home = exercise_window(
+        dir,
+        &workspace_root().join(out),
+        "ListPlacement",
+        &format!("private let expectsWorker = {worker}\n{fixture}"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "exercises AppKit route changes, Back and toolbar insets on the worker"]
 fn list_navigation_on_appkit() {
     exercise_list_navigation(true);

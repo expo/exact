@@ -5,10 +5,9 @@ use exact_scroll_placement::{
     Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
 
-/// Whether this build's host applies placement requests. AppKit keeps its own
-/// placement bridge, and Android and the web do not consume the table.
-pub const PLACES: bool =
-    !cfg!(exact_host_appkit) && !cfg!(exact_android_canvas) && !cfg!(target_family = "wasm");
+/// Whether this build's host applies placement requests. UIKit and AppKit consume
+/// the table; Android and the web do not.
+pub const PLACES: bool = !cfg!(exact_android_canvas) && !cfg!(target_family = "wasm");
 
 /// Points per physical pixel when the host does not say: a 2x display.
 pub const PIXEL: f64 = 0.5;

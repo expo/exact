@@ -55,6 +55,10 @@ pub enum WindowEvent {
     Owner(ContentOwnerId, Option<OwnerSample>),
     #[cfg(exact_host_appkit)]
     TextScale(f32),
+    /// The host applies list placement requests, at this many points per
+    /// physical pixel (LLP 1172.002.001).
+    #[cfg(exact_host_appkit)]
+    PlaceLists(f64),
     PresentedDialogs(Vec<Node>),
 }
 enum Call<C> {
@@ -537,8 +541,9 @@ where
     pub fn post_scroll_coalesced(&self, event: Event) -> Result<Sequence, Verdict> {
         self.enqueue(Call::Post(event, None), Admission::CoalesceScroll)
     }
-    /// Like post_scroll_coalesced, but on QueueFull wake the host to sample
-    /// the live view again when another input fits, even after a quiet turn.
+    /// Like post_scroll_coalesced, but on QueueFull wake the host when another
+    /// input fits, even after a quiet turn: it samples the live view again, or
+    /// sends again a placement answer, which nothing later replaces.
     pub fn post_scroll_or_wake(&self, event: Event) -> Result<Sequence, Verdict> {
         self.enqueue(Call::Post(event, None), Admission::ReserveOrWake)
     }
@@ -594,6 +599,13 @@ where
     pub fn set_text_scale(&self, scale: f32) -> Result<Sequence, Verdict> {
         self.enqueue(
             Call::Window(WindowEvent::TextScale(scale)),
+            Admission::ReserveSettlement,
+        )
+    }
+    #[cfg(exact_host_appkit)]
+    pub fn place_lists(&self, pixel: f64) -> Result<Sequence, Verdict> {
+        self.enqueue(
+            Call::Window(WindowEvent::PlaceLists(pixel)),
             Admission::ReserveSettlement,
         )
     }

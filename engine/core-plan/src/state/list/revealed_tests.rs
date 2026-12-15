@@ -77,7 +77,7 @@ fn late_row_heights_preserve_the_reading_row_in_the_native_placement() {
     );
     let id = s.target("list").unwrap();
     settle(&mut s, id, 405.);
-    let initial = s.list_placement(id).unwrap().shift;
+    let initial = s.list_shift(id).unwrap();
     for extra in [18., 7., 0.] {
         s.action(exact_plan::ActionsId(0), &[Value::Number(extra)])
             .unwrap();
@@ -90,9 +90,9 @@ fn late_row_heights_preserve_the_reading_row_in_the_native_placement() {
             s.first_visible_row(id, offset, 100.),
             Some((Value::some(Value::str("20")), 5.))
         );
-        assert_eq!(s.list_placement(id).unwrap().shift - initial, extra);
+        assert_eq!(s.list_shift(id).unwrap() - initial, extra);
         settle(&mut s, id, 405. + extra);
-        assert_eq!(s.list_placement(id).unwrap().shift - initial, extra);
+        assert_eq!(s.list_shift(id).unwrap() - initial, extra);
     }
 }
 
@@ -155,9 +155,9 @@ fn mac_reading_row_tracks_keyed_edits_between_scroll_reports() {
         drain(s);
     };
     let placement = |s: &Session| {
-        let p = s.list_placement(id).unwrap();
-        assert_eq!(p.end_slack, 0.);
-        (p.count, p.shift)
+        let rows = s.list_rows(id).unwrap();
+        assert_eq!(rows.end_slack, 0.);
+        (rows.count, s.list_shift(id).unwrap())
     };
     settle(&mut s, id, 0.);
     replace(&mut s, -2..80);

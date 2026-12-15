@@ -1150,15 +1150,23 @@ fn worker_scroll_nodes_follow_replacements_and_flag_changes() {
 
 #[test]
 fn malformed_range_cannot_replace_pending_worker_scroll() {
-    held_scroll(false);
+    held_scroll(false, false);
 }
 
 #[test]
 fn a_full_scroll_queue_is_not_a_session_error() {
-    held_scroll(true);
+    held_scroll(true, false);
 }
 
-fn held_scroll(fill_queue: bool) {
+/// Nothing later replaces a placement answer or a gesture's epoch notice, so the
+/// worker owes the host a wake when one fits again (LLP 1172.002.001 D2).
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
+fn a_refused_placement_answer_wakes_the_host_after_a_quiet_drain() {
+    held_scroll(true, true);
+}
+
+fn held_scroll(fill_queue: bool, answer: bool) {
     let bytes = contract::compile(
         r#"component App
   state reading = ""
@@ -1233,21 +1241,42 @@ fn held_scroll(fill_queue: bool) {
                 })
                 .unwrap();
             }
+            #[cfg(all(exact_host_appkit, exact_native))]
+            let notice = || {
+                exact_worker_placed(
+                    raw,
+                    h.session,
+                    h.generation,
+                    &target,
+                    0,
+                    1,
+                    0,
+                    0.,
+                    45.,
+                    false,
+                )
+            };
+            #[cfg(not(all(exact_host_appkit, exact_native)))]
+            let notice = || false;
             let before = *hold;
-            let admitted = report(45., 90.);
+            let admitted = if answer { notice() } else { report(45., 90.) };
             let error = (*raw.cast::<WorkerSession>()).error.clone();
             drop(hold);
             let s = &mut *raw.cast::<WorkerSession>();
             s.worker.as_ref().unwrap().turns(0).unwrap();
             let wakes = *wake.count.lock().unwrap() - before;
             s.drain_mailbox();
-            assert_eq!(admitted, !cfg!(exact_host_appkit));
+            assert_eq!(admitted, !answer && !cfg!(exact_host_appkit));
             assert!(
                 error.is_empty(),
                 "transient pressure refused the window: {error}"
             );
             if cfg!(exact_host_appkit) {
                 assert!(wakes >= 2, "missing wake after the held resize");
+            }
+            if answer {
+                assert!(notice(), "the answer did not fit after the drain");
+            } else if cfg!(exact_host_appkit) {
                 assert!(report(60., 90.));
                 let seen = wait_revision(raw, &wake);
                 assert!(revision_texts(&seen).iter().any(|t| t == "60/90"));
@@ -1273,6 +1302,10 @@ fn held_scroll(fill_queue: bool) {
         assert!(shown.unwrap().iter().any(|s| s == "60/90"));
     }
 }
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[path = "worker_placement_tests.rs"]
+mod placement;
 
 #[cfg(all(exact_button_metrics, exact_native, not(exact_host_appkit)))]
 #[test]

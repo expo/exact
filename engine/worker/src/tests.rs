@@ -172,6 +172,8 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
             } => probe.record(format!("page {focused} {kept} {restores}")),
             #[cfg(exact_host_appkit)]
             WindowEvent::TextScale(scale) => probe.record(format!("scale {scale}")),
+            #[cfg(exact_host_appkit)]
+            WindowEvent::PlaceLists(pixel) => probe.record(format!("place {pixel}")),
             WindowEvent::Owner(id, report) => probe.record(format!(
                 "owner {} {} {:?}",
                 id.node,

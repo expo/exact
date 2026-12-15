@@ -526,6 +526,8 @@ pub struct WorkerSession {
     #[cfg(any(exact_host_appkit, test))]
     edits: BTreeMap<u32, (u32, u64)>,
     last_scroll_offset: BTreeMap<u32, f64>,
+    /// Whether a gesture moves the reports main posts next.
+    scroll_interactive: bool,
     viewport_height: f64,
 }
 
@@ -556,6 +558,7 @@ impl WorkerSession {
             #[cfg(any(exact_host_appkit, test))]
             edits: BTreeMap::new(),
             last_scroll_offset: BTreeMap::new(),
+            scroll_interactive: false,
             viewport_height: 844.0,
         }
     }
@@ -696,6 +699,7 @@ impl WorkerSession {
                 #[cfg(any(exact_host_appkit, test))]
                 edits: BTreeMap::new(),
                 last_scroll_offset: BTreeMap::new(),
+                scroll_interactive: false,
                 viewport_height,
             },
             Err(e) => Self::failed(format!("start Apple worker thread: {e}")),
@@ -1061,7 +1065,7 @@ pub unsafe extern "C" fn exact_worker_scrolled(
         return false;
     }
     let t = *target;
-    let (record, value) = scroll_observation(
+    let (mut record, value) = scroll_observation(
         session,
         publication_generation,
         t,
@@ -1069,6 +1073,9 @@ pub unsafe extern "C" fn exact_worker_scrolled(
         maximum,
         completed,
     );
+    // The worker reads a report after main has moved on, so the report says
+    // itself whether a gesture moved it. A scroll has no other interaction.
+    record.interaction = u32::from(cfg!(exact_host_appkit) && s.scroll_interactive);
     let event = Event::Observed { record, value };
     let result = if cfg!(exact_host_appkit) && !completed {
         worker.post_scroll_or_wake(event)
@@ -1119,8 +1126,10 @@ pub unsafe extern "C" fn exact_worker_scroll_quiet(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn exact_worker_scroll_interactive(_raw: *mut c_void, _active: bool) {
+pub unsafe extern "C" fn exact_worker_scroll_interactive(raw: *mut c_void, active: bool) {
     // The worker detects jumps from the accepted samples in exact_worker_scrolled.
+    // A list's planner needs the gesture itself (LLP 1172.002.001 D3).
+    (*raw.cast::<WorkerSession>()).scroll_interactive = active;
 }
 
 #[no_mangle]
