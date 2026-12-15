@@ -68,6 +68,7 @@ seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 46250
 grow = [
+  [18, "Include local type imports in web signature checks without emitting browser modules (LLP 1172.011)."],
   [19, "Bind local calls to the active resource and dispatch typed providers alongside browser module exports (LLP 1172.008.003 D2)."],
   [79, "Cancel idle streams and retire per-resource TypeScript calls while keeping local code out of legacy hosts (LLP 1172.008.003 D4)."],
   [28, "Keep eligible local providers on shared route documents and guard pinned imports (LLP 1172.008.003 D5–D6)."],

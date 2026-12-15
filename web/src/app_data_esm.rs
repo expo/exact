@@ -160,14 +160,23 @@ pub(crate) fn prepare(
     let mut modules = Vec::new();
     let mut local = false;
     let mut required = vec![(0, required_exports.to_vec())];
-    while modules.len() < files.len() {
-        let file = files[modules.len()].clone();
+    // Finish the runtime graph first. A file reached both ways still gets one ESM index.
+    let mut types = BTreeSet::new();
+    while let Some(file) = files
+        .get(modules.len())
+        .cloned()
+        .or_else(|| types.pop_first())
+    {
         let name = file
             .strip_prefix(root)
             .map_err(|_| "module is outside the app")?
             .to_str()
             .ok_or("TypeScript module paths must be UTF-8")?
             .replace('\\', "/");
+        let type_only = modules.len() == files.len();
+        if type_only && inputs.contains_key(&name) {
+            continue;
+        }
         let bytes = match entry_bytes.take() {
             Some(bytes) => bytes,
             None => read_module(&file, &name)?,
@@ -175,7 +184,31 @@ pub(crate) fn prepare(
         let source =
             std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
         let parent = file.parent().expect("canonical app file");
-        let module = transpile_and_admit(source, |specifier, names| {
+        let allocator = oxc_allocator::Allocator::default();
+        let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
+        if let Some(error) = parsed.diagnostics.first() {
+            return Err(format!("{name} failed to parse: {error}"));
+        }
+        let mut collect = |specifier: &str| -> Result<(), String> {
+            if specifier.starts_with("./") || specifier.starts_with("../") {
+                types.insert(relative_module(root, parent, specifier, resolve)?);
+            }
+            Ok(())
+        };
+        if type_only {
+            // Imports and re-exports below a type-only edge are all checker inputs.
+            for specifier in parsed.module_record.requested_modules.keys() {
+                collect(specifier)?;
+            }
+            inputs.insert(name, bytes);
+            continue;
+        }
+        for entry in &parsed.module_record.import_entries {
+            if entry.is_type {
+                collect(&entry.module_request.name)?;
+            }
+        }
+        let module = transpile_and_admit(source, &parsed.program, |specifier, names| {
             if specifier.starts_with("local/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
@@ -446,19 +479,14 @@ fn check_object_pattern_purity(
 
 fn transpile_and_admit(
     source: &str,
+    program: &ast::Program<'_>,
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
 ) -> Result<(String, BTreeSet<String>), String> {
-    let allocator = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("app.ts failed to parse: {error}"));
-    }
-
     let mut exports = BTreeSet::new();
     let mut remove: Vec<(usize, usize)> = Vec::new();
     let mut replace: Vec<(usize, usize, String)> = Vec::new();
 
-    for stmt in &parsed.program.body {
+    for stmt in &program.body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
                 if import.import_kind.is_type() {
@@ -570,7 +598,7 @@ fn transpile_and_admit(
 
     let built = oxc_semantic::SemanticBuilder::new()
         .with_build_nodes(true)
-        .build(&parsed.program);
+        .build(program);
     let semantic = &built.semantic;
     let scoping = semantic.scoping();
 
