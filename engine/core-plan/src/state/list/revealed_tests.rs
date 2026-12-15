@@ -351,9 +351,9 @@ fn a_measured_zero_height_gap_does_not_spend_a_mac_row_on_a_jump() {
     }
 }
 
-#[cfg(exact_host_appkit)]
+#[cfg(any(exact_host_appkit, target_os = "windows"))]
 #[test]
-fn mac_matching_measurements_leave_mounted_keys_alone() {
+fn matching_measurements_leave_mounted_keys_alone() {
     let measure = |len| {
         let source = r#"component App
   view
@@ -389,6 +389,10 @@ fn mac_matching_measurements_leave_mounted_keys_alone() {
     let (short_calls, short) = measure(8);
     let (long_calls, long) = measure(1024);
     eprintln!("matching measurement: {short_calls}/{short} vs {long_calls}/{long}");
+    assert!(
+        long <= 32 * 1024,
+        "rebuilt the measured window in {long} bytes"
+    );
     assert!(long <= short + 512, "copied row keys: {short} to {long}");
 }
 
