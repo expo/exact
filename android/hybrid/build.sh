@@ -327,10 +327,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs --has-wakelock \
+    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs --has-wakelock --has-field-sizing \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_ibc has_video has_transforms has_layout_motion has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs has_wakelock < "$stage/plan-flags"
+    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs has_wakelock has_field_sizing < "$stage/plan-flags"
 rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
@@ -382,6 +382,9 @@ if [ "$has_video" = "1" ]; then
 fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
+fi
+if [ "$has_field_sizing" = "1" ]; then
+    rustflags="--cfg exact_field_sizing $rustflags"
 fi
 if [ "$has_predictive_back" = "1" ]; then
     rustflags="--cfg exact_back_fence $rustflags"
@@ -744,6 +747,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
+        continue
+    fi
     if [ "$has_predictive_back" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
         continue
     fi
@@ -790,6 +796,9 @@ if [ "$has_dialogs" = "1" ]; then
     set -- "$@" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
+fi
+if [ "$has_field_sizing" = "1" ]; then
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt"
 fi
 if [ "$has_predictive_back" = "1" ]; then
     for pbf in "$root"/android/hybrid/app/src/main/java/exact/android/predictiveback/*.kt; do
@@ -998,6 +1007,9 @@ compile_host() {
         # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
         # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
+    fi
+    if [ "$has_field_sizing" = "0" ]; then
+        rm -f "$stage/classes/exact/android/GrowingFieldStubKt.class"
     fi
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }

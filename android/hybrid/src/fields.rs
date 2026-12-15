@@ -4,9 +4,13 @@
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
 use exact_scene::Snapshot;
+#[cfg(all(exact_native, exact_field_sizing))]
+use exact_scene::{FieldHints, FieldInsets, Revision, Table};
+#[cfg(all(exact_native, exact_field_sizing))]
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
-/// `MASK_META_STR` (`scene/tables/scene.json`, `LLP 1246.000` D2).
+/// `MASK_META_STR` (`scene/tables/scene.json`, `LLP 1246.000` D2, `LLP 1245.001` D3).
 ///
 /// - bits `0..=2`  (3 bits): `capitalization` (`0..=3`)
 /// - bits `3..=5`  (3 bits): `keyboard` (`0..=7`)
@@ -16,6 +20,7 @@ use exact_scene::Snapshot;
 /// - bit  `16`     (1 bit):  `spelling_off` (`0..=1`)
 /// - bit  `17`     (1 bit):  `secure` (`0..=1`)
 /// - bit  `18`     (1 bit):  `placeholder_coloured` (`0..=1`)
+/// - bit  `19`     (1 bit):  `content_sizing` (`0..=1`)
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -27,6 +32,19 @@ pub const CORRECTION_OFF_BIT: u32 = 1 << 15;
 pub const SPELLING_OFF_BIT: u32 = 1 << 16;
 pub const SECURE_BIT: u32 = 1 << 17;
 pub const PLACEHOLDER_COLOURED_BIT: u32 = 1 << 18;
+pub const CONTENT_SIZING_BIT: u32 = 1 << 19;
+
+/// 4-byte magic (`"EXFI"`) identifying the optional trailing `Table::FieldInsets` table in a delta
+/// frame for content-sized textareas (`LLP 1245.001` D2, `P9`).
+pub const FIELD_INSETS_TAIL_MAGIC: u32 = 0x4558_4649;
+
+/// Decoded `EXFI` field-insets tail (`[top, right, bottom, left]` in dp).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldInsetsTail {
+    pub whole: bool,
+    pub removals: Vec<u32>,
+    pub upserts: Vec<(u32, [f32; 4])>,
+}
 
 /// Unpacked editor traits carried over `delta_buf` (`MASK_META_STR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +57,7 @@ pub struct DecodedFieldHints {
     pub spelling_off: bool,
     pub secure: bool,
     pub placeholder_coloured: bool,
+    pub content_sizing: bool,
     pub placeholder_color: u32,
 }
 
@@ -54,6 +73,7 @@ pub const fn pack_traits(
     spelling_off: bool,
     secure: bool,
     placeholder_coloured: bool,
+    content_sizing: bool,
 ) -> u32 {
     (capitalization & CAP_MASK)
         | ((keyboard & KEYBOARD_MASK) << KEYBOARD_SHIFT)
@@ -71,6 +91,11 @@ pub const fn pack_traits(
         } else {
             0
         }
+        | if content_sizing {
+            CONTENT_SIZING_BIT
+        } else {
+            0
+        }
 }
 
 /// Unpack a `packed_traits` word and resolved ARGB placeholder colour.
@@ -85,6 +110,7 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
         spelling_off: packed & SPELLING_OFF_BIT != 0,
         secure: packed & SECURE_BIT != 0,
         placeholder_coloured: packed & PLACEHOLDER_COLOURED_BIT != 0,
+        content_sizing: packed & CONTENT_SIZING_BIT != 0,
         placeholder_color,
     }
 }
@@ -108,7 +134,8 @@ pub fn encode_field_hints(
         if !seed_drop {
             if let Some((h, _)) = snapshot.row::<exact_scene::FieldHints>(node) {
                 let coloured = h.coloured != 0;
-                let packed = pack_traits(
+                #[allow(unused_mut)]
+                let mut packed = pack_traits(
                     h.capitalization,
                     h.keyboard,
                     h.returnkey,
@@ -117,7 +144,12 @@ pub fn encode_field_hints(
                     h.spelling_off != 0,
                     h.secure != 0,
                     coloured,
+                    false,
                 );
+                #[cfg(exact_field_sizing)]
+                if h.content_sizing != 0 {
+                    packed |= CONTENT_SIZING_BIT;
+                }
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
@@ -136,6 +168,171 @@ pub fn encode_field_hints(
         let _ = (snapshot, node, dark, seed_drop, dynamic_placeholder_argb);
         buf.push(0);
     }
+}
+
+/// Encode optional incremental or whole `Table::FieldInsets` rows for content-sized textareas
+/// into `buf` (`LLP 1245.001` D2, `P9`). Writes 0 bytes when no non-zero insets exist or changed.
+#[cfg(all(exact_native, exact_field_sizing))]
+pub(crate) fn encode_field_insets_tail(
+    buf: &mut Vec<u8>,
+    whole: bool,
+    rev: Option<&Revision>,
+    snapshot: &Snapshot,
+    node_entries: &[(u32, u8)],
+    live_insets: &mut BTreeSet<u32>,
+) {
+    let mut upserts: BTreeMap<u32, [f32; 4]> = BTreeMap::new();
+    let mut removals: BTreeSet<u32> = BTreeSet::new();
+    let is_content_sized = |id: u32| {
+        snapshot
+            .row::<FieldHints>(id)
+            .is_some_and(|(h, _)| h.content_sizing != 0)
+    };
+    let read_insets = |id: u32| {
+        snapshot
+            .row::<FieldInsets>(id)
+            .map(|(ins, _)| [ins.top, ins.right, ins.bottom, ins.left])
+            .filter(|edges| *edges != [0.0; 4])
+    };
+
+    if whole {
+        live_insets.clear();
+        for &(id, _) in node_entries {
+            if is_content_sized(id) {
+                if let Some(edges) = read_insets(id) {
+                    live_insets.insert(id);
+                    upserts.insert(id, edges);
+                }
+            }
+        }
+        if upserts.is_empty() {
+            return;
+        }
+    } else {
+        if let Some(rev) = rev {
+            for changed in &rev.field_insets {
+                let id = changed.node;
+                if is_content_sized(id) {
+                    if let Some(edges) = read_insets(id) {
+                        live_insets.insert(id);
+                        upserts.insert(id, edges);
+                    } else if live_insets.remove(&id) {
+                        removals.insert(id);
+                    }
+                } else if live_insets.remove(&id) {
+                    removals.insert(id);
+                }
+            }
+            for r in &rev.removals {
+                if r.table == Table::FieldInsets as u32
+                    || r.table == Table::FieldHints as u32
+                    || r.table == Table::Node as u32
+                {
+                    let id = r.key as u32;
+                    if live_insets.contains(&id)
+                        && (!is_content_sized(id) || read_insets(id).is_none())
+                    {
+                        live_insets.remove(&id);
+                        removals.insert(id);
+                    }
+                }
+            }
+        }
+        for &(id, mask) in node_entries {
+            if upserts.contains_key(&id) {
+                continue;
+            }
+            if is_content_sized(id) {
+                if mask == crate::delta::MASK_ALL || !live_insets.contains(&id) {
+                    if let Some(edges) = read_insets(id) {
+                        live_insets.insert(id);
+                        removals.remove(&id);
+                        upserts.insert(id, edges);
+                    }
+                }
+            } else if live_insets.remove(&id) {
+                removals.insert(id);
+            }
+        }
+        if upserts.is_empty() && removals.is_empty() {
+            return;
+        }
+    }
+
+    buf.extend_from_slice(&FIELD_INSETS_TAIL_MAGIC.to_le_bytes());
+    buf.push(u8::from(whole));
+    buf.extend_from_slice(&(removals.len() as u32).to_le_bytes());
+    for id in removals {
+        buf.extend_from_slice(&id.to_le_bytes());
+    }
+    buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
+    for (id, edges) in upserts {
+        buf.extend_from_slice(&id.to_le_bytes());
+        for value in edges {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+/// Decode an `EXFI` tail prefix starting at its 4-byte magic, returning the decoded tail and
+/// consumed byte length. Returns `None` on magic mismatch, truncation, or non-finite/negative edges.
+pub fn decode_field_insets_tail_prefix(bytes: &[u8]) -> Option<(FieldInsetsTail, usize)> {
+    if bytes.len() < 13 {
+        return None;
+    }
+    let mut at = 0usize;
+    let take_u8 = |at: &mut usize| -> Option<u8> {
+        let b = *bytes.get(*at)?;
+        *at += 1;
+        Some(b)
+    };
+    let take_u32 = |at: &mut usize| -> Option<u32> {
+        let s: [u8; 4] = bytes.get(*at..*at + 4)?.try_into().ok()?;
+        *at += 4;
+        Some(u32::from_le_bytes(s))
+    };
+    let take_f32 = |at: &mut usize| -> Option<f32> { Some(f32::from_bits(take_u32(at)?)) };
+    if take_u32(&mut at)? != FIELD_INSETS_TAIL_MAGIC {
+        return None;
+    }
+    let whole_byte = take_u8(&mut at)?;
+    if whole_byte > 1 {
+        return None;
+    }
+    let rem_count = take_u32(&mut at)? as usize;
+    if rem_count > (bytes.len() - at) / 4 {
+        return None;
+    }
+    let mut removals = Vec::with_capacity(rem_count);
+    for _ in 0..rem_count {
+        removals.push(take_u32(&mut at)?);
+    }
+    let upsert_count = take_u32(&mut at)? as usize;
+    if upsert_count > (bytes.len() - at) / 20 {
+        return None;
+    }
+    let mut upserts = Vec::with_capacity(upsert_count);
+    for _ in 0..upsert_count {
+        let id = take_u32(&mut at)?;
+        let edges = [
+            take_f32(&mut at)?,
+            take_f32(&mut at)?,
+            take_f32(&mut at)?,
+            take_f32(&mut at)?,
+        ];
+        if !edges.iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return None;
+        }
+        upserts.push((id, edges));
+    }
+    Some((
+        FieldInsetsTail {
+            whole: whole_byte != 0,
+            removals,
+            upserts,
+        },
+        at,
+    ))
 }
 
 /// Lossless UTF-16 slice decoder used by the JNI bridge (`GetStringLength`/`GetStringRegion`)
@@ -224,7 +421,7 @@ mod field_unit_tests {
 
     #[test]
     fn packed_traits_round_trip_and_preserve_transparent_colour() {
-        let packed = pack_traits(3, 7, 5, 38, true, true, true, true);
+        let packed = pack_traits(3, 7, 5, 38, true, true, true, true, true);
         let decoded = unpack_traits(packed, 0x0000_0000);
         assert_eq!(
             decoded,
@@ -237,9 +434,47 @@ mod field_unit_tests {
                 spelling_off: true,
                 secure: true,
                 placeholder_coloured: true,
+                content_sizing: true,
                 placeholder_color: 0,
             }
         );
+        let fixed = pack_traits(1, 0, 1, 0, false, false, false, false, false);
+        assert!(!unpack_traits(fixed, 0).content_sizing);
+    }
+
+    #[test]
+    fn field_insets_tail_round_trips_and_rejects_malformed_payloads() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&FIELD_INSETS_TAIL_MAGIC.to_le_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&7u32.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&9u32.to_le_bytes());
+        for edge in [3.0f32, 8.0, 7.0, 12.0] {
+            buf.extend_from_slice(&edge.to_le_bytes());
+        }
+        let (tail, consumed) = decode_field_insets_tail_prefix(&buf).expect("valid EXFI tail");
+        assert_eq!(consumed, buf.len());
+        assert_eq!(
+            tail,
+            FieldInsetsTail {
+                whole: false,
+                removals: vec![7],
+                upserts: vec![(9, [3.0, 8.0, 7.0, 12.0])],
+            }
+        );
+        // Truncated tail, bad whole flag, negative edge, and NaN edge must all fail closed.
+        assert!(decode_field_insets_tail_prefix(&buf[..buf.len() - 1]).is_none());
+        let mut bad_whole = buf.clone();
+        bad_whole[4] = 2;
+        assert!(decode_field_insets_tail_prefix(&bad_whole).is_none());
+        let mut neg_edge = buf.clone();
+        neg_edge[21..25].copy_from_slice(&(-1.0f32).to_le_bytes());
+        assert!(decode_field_insets_tail_prefix(&neg_edge).is_none());
+        let mut nan_edge = buf;
+        nan_edge[21..25].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode_field_insets_tail_prefix(&nan_edge).is_none());
     }
 
     #[test]

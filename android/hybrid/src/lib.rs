@@ -194,6 +194,8 @@ pub struct Session {
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
+    #[cfg(all(exact_native, exact_field_sizing))]
+    pub(crate) live_field_insets: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -398,6 +400,8 @@ impl Session {
                 dialog_commands_enabled,
                 ..Default::default()
             },
+            #[cfg(all(exact_native, exact_field_sizing))]
+            live_field_insets: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]

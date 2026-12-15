@@ -317,6 +317,7 @@ class SceneState {
     val gestureNodeIds = HashSet<Int>(8)
     val gestureAncestors = HashSet<Int>(32)
     internal var overflowState: Any? = null
+    internal var fieldInsetsState: Any? = null
     val reorderLists = ArrayList<ReorderListMeta>(4)
     val reorderHandles = ArrayList<ReorderHandleMeta>(32)
     val entries = ArrayList<SceneEntry>(8)
@@ -411,6 +412,7 @@ class SceneState {
         gestureNodeIds.clear()
         gestureAncestors.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowClear(this)
+        if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateClear(this)
         reorderLists.clear()
         reorderHandles.clear()
         tier2.clear()
@@ -496,6 +498,7 @@ class SceneState {
                     if (trackNativeViews) nativeViewIds?.remove(id)
                     sceneOverflowOnRemove(this, id)
                 }
+                if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateRemove(this, id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -1202,6 +1205,7 @@ class SceneState {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
+        if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateApplyTail(this, buf)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

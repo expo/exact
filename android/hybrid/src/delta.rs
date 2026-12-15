@@ -1269,6 +1269,15 @@ impl Session {
                 &mut self.dialogs,
             );
         }
+        #[cfg(all(exact_native, exact_field_sizing))]
+        crate::fields::encode_field_insets_tail(
+            &mut buf,
+            whole,
+            _rev,
+            &self.snapshot,
+            node_entries,
+            &mut self.live_field_insets,
+        );
         #[cfg(all(exact_native, exact_native_views))]
         {
             let live_set_changed = crate::native_views::encode_native_views_tail(

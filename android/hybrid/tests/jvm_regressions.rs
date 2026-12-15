@@ -272,6 +272,7 @@ object PlainStubParityTest {
     @JvmStatic
     fun main(args: Array<String>) {
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
+        check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
         val s = SceneState()
         val p = SceneNode(1).apply {
             kind = KIND_BOX
@@ -397,6 +398,10 @@ object PlainStubParityTest {
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
     }
+    let growing_stub_facade = stub_classes.join("exact/android/GrowingFieldStubKt.class");
+    if growing_stub_facade.exists() {
+        fs::remove_file(&growing_stub_facade).unwrap();
+    }
     let plain_run_cp = format!(
         "{}:{}:{}:{}:{}",
         stub_android_classes.display(),
@@ -439,6 +444,11 @@ object PlainStubParityTest {
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
         fs::remove_file(&stub_video_facade).unwrap();
+    }
+    let stub_video_growing_facade =
+        stub_video_classes.join("exact/android/GrowingFieldStubKt.class");
+    if stub_video_growing_facade.exists() {
+        fs::remove_file(&stub_video_growing_facade).unwrap();
     }
     let stub_video_run_cp = format!(
         "{}:{}:{}:{}",

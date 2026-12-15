@@ -533,21 +533,21 @@ component App:
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if !apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-            for key in ["style.background_image", "style.field_sizing"] {
-                assert!(expected.remove(key), "{key}");
-                assert!(lookup(key).is_none(), "{key}");
-            }
+            assert!(
+                expected.remove("style.background_image"),
+                "style.background_image"
+            );
+            assert!(
+                lookup("style.background_image").is_none(),
+                "style.background_image"
+            );
         } else {
             expected.extend(pan.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
-            assert!(matches!(
-                lookup("style.field_sizing"),
-                Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::FIELD_SIZING
-                ))
-            ));
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
+            assert!(expected.remove("style.field_sizing"), "style.field_sizing");
+            assert!(lookup("style.field_sizing").is_none(), "style.field_sizing");
             for key in [
                 "style.layout_transition",
                 "style.rotate",
@@ -557,6 +557,12 @@ component App:
                 assert!(lookup(key).is_none(), "{key}");
             }
         } else {
+            assert!(matches!(
+                lookup("style.field_sizing"),
+                Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::FIELD_SIZING
+                ))
+            ));
             for key in ["style.layout_transition", "style.rotate"] {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             }

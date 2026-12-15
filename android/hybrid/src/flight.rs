@@ -86,6 +86,8 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
+        #[cfg(all(exact_native, exact_field_sizing))]
+        self.live_field_insets.clear();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_scopes.clear();
         #[cfg(exact_dynamic_colours)]

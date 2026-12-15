@@ -110,16 +110,16 @@ pub(crate) fn named(field: Field) -> Option<&'static str> {
 }
 
 /// Both Apple hosts read property transitions. Android canvas also presents
-/// layout transitions and planar rotations on painted leaves.
+/// layout transitions, planar rotations on painted leaves, and content-sized textareas.
 pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> Option<Lower> {
     let apple = uikit || host == crate::AdmissionHost::AppKit;
+    let mobile = apple || host == crate::AdmissionHost::AndroidCanvas;
     match key {
         "style.transition" if !apple => Some(Metadata),
-        "style.field_sizing" if !apple => None,
         "style.resize" if host != crate::AdmissionHost::AppKit => None,
         "style.background_image" if !apple => None,
-        "style.layout_transition" | "style.rotate" | "style.rotate_axis"
-            if !apple && host != crate::AdmissionHost::AndroidCanvas =>
+        "style.field_sizing" | "style.layout_transition" | "style.rotate" | "style.rotate_axis"
+            if !mobile =>
         {
             None
         }

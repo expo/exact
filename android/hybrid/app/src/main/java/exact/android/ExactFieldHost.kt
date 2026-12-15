@@ -81,7 +81,7 @@ internal class ExactFieldHost(
     private var predictiveBackClipRect: Rect? = null
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
-    internal class ExactEditText(context: Context) : EditText(context) {
+    internal open class ExactEditText(context: Context) : EditText(context) {
         var onCompositionChanged: (() -> Unit)? = null
         var axHidden: Boolean = false
         private var imeBatchDepth: Int = 0
@@ -322,6 +322,9 @@ internal class ExactFieldHost(
             syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             reconcileEngineText(binding, node.text)
+            if (EXACT_FIELD_SIZING_ENABLED) {
+                syncGrowingField(scene, node, binding.view, density)
+            }
 
             if (isNewBinding) {
                 installListeners(id, binding)
@@ -474,7 +477,7 @@ internal class ExactFieldHost(
     }
 
     private fun createBinding(id: Int, node: SceneNode, axHidden: Boolean, density: Float): FieldBinding {
-        val edit = ExactEditText(context).apply {
+        val edit = createGrowingEditText(context) { ExactEditText(context) }.apply {
             this.axHidden = axHidden
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 private fun isAxSuppressed(host: View): Boolean =
