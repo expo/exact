@@ -161,6 +161,47 @@ test "fresh":
 }
 
 #[test]
+fn reload_restores_only_committed_settings_in_the_same_test() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state draft = "" persist
+  state initial = draft
+  state edits = 0
+  action edit(value: string):
+    draft = value
+    edits = edits + 1
+  view:
+    column testId="root":
+      input value=draft input=edit aria-label="Note" testId="note"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "restore before initialization":
+  type "note" "tea"
+  expect state edits == 1
+  resize 320x500
+  reload
+  expect layout "root" width == 320
+  expect state initial == "tea"
+  expect state edits == 0
+  type "note" "coffee"
+  reload
+  expect state draft == "coffee"
+test "fresh install":
+  reload
+  expect state draft == ""
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn data_wait_does_not_advance_the_virtual_clock() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(

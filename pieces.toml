@@ -1257,6 +1257,7 @@ grow = [
     [7, "Verify the mounted declaration’s design snapshot before locating inspected tokens"],
   [17, "Select authored test admission for apps, standalone components and collections."],
   [238, "Share compiled app modules across fresh workers and read committed values during authored tests (LLP 1172.025.000)."],
+  [73, "Relaunch hostless tests on their own committed root settings and viewport (LLP 1172.025 A2, LLP 1116 D5)."],
 ]
 
 [[piece]]
