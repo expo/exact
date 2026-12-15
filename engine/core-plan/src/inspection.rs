@@ -953,6 +953,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 if b.id == crate::vocab::PropId::SemanticTag as u16
                     && direct(p.code(b.expr), Opcode::Str)
                         .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
+                    && (host != AdmissionHost::UIKit || !native_tables::foreground_audio(p, &n))
                 {
                     mapped("node.Audio".into(), 1);
                 }

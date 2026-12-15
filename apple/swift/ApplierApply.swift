@@ -899,7 +899,7 @@ extension SessionView {
       if n.kind == SceneKind.canvas.rawValue, let canvasType = canvasViewType() {
         type = canvasType
       }
-      if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self) {
+      if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self, id) {
         type = videoType
       }
       if n.kind == SceneKind.nativeview.rawValue, let nativeType = nativeViewType(self) {
@@ -1288,7 +1288,7 @@ private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
 func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always)
-private func videoViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+private func videoViewType<T: UIView>(_: T, _: UInt32) -> UIView.Type? { nil }
 @inline(__always)
 private func videoFace<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)

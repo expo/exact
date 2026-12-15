@@ -59,6 +59,7 @@ pub(super) struct Selected {
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
+    pub(super) audio: bool,
     pub(super) bar_menus: bool,
     pub(super) file_picker: bool,
     pub(super) bound_path: bool,
@@ -218,6 +219,7 @@ impl Selected {
             worker_haptics: false,
             clipboard_writer: false,
             wakelock: false,
+            audio: false,
             bar_menus: false,
             file_picker: false,
             bound_path: false,
@@ -246,6 +248,11 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.audio = crate::admit::audio(
+            plan,
+            manifest,
+            standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore)),
+        )?;
         self.button_metrics = super::button_metrics::sized(plan);
         if self.button_metrics
             && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)))
@@ -264,7 +271,8 @@ impl Selected {
             }
             self.wakelock = true;
         }
-        if !local && !self.clipboard_writer && !self.wakelock && !self.button_metrics {
+        if !self.audio && !local && !self.clipboard_writer && !self.wakelock && !self.button_metrics
+        {
             return Ok(());
         }
         match self.own {
@@ -550,6 +558,7 @@ impl Selected {
             worker_haptics: self.worker_haptics,
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
+            audio: self.audio,
             bar_menus: self.bar_menus,
             file_picker: self.file_picker,
             bound_path: self.bound_path,
@@ -824,6 +833,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_picker, "exact_file_input"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ] {
@@ -967,6 +977,7 @@ pub struct CoreArchivePlan {
     pub worker_haptics: bool,
     pub clipboard_writer: bool,
     pub wakelock: bool,
+    pub audio: bool,
     pub bar_menus: bool,
     pub file_picker: bool,
     pub bound_path: bool,
@@ -1155,3 +1166,7 @@ pub(super) fn artifact_archive(messages: &str, library: &str) -> Option<PathBuf>
 #[cfg(test)]
 #[path = "core_product_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod audio_tests;

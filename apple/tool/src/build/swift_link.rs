@@ -118,6 +118,9 @@ pub(super) fn select_opt_in_hosts(
     sources: &mut Vec<PathBuf>,
     own: &mut core_product::Selected,
 ) -> Result<OptInHosts> {
+    if own.audio {
+        sources.push(root().join("apple/video/Audio.swift"));
+    }
     let uses_video = exact_core_link::plan_uses_video(plan);
     if canvas && uses_video {
         return Err("plans combining Canvas and <video> are not yet supported on Apple".into());
@@ -820,7 +823,7 @@ fn link_and_finalize(
         }
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
-    if ctx.video {
+    if ctx.video || ctx.own.audio {
         args.extend(strings(&[
             "-framework",
             "AVFoundation",
@@ -934,6 +937,9 @@ fn link_and_finalize(
     }
     if !ctx.date_picker && symbols.contains("SceneDatePicker") {
         return Err("an app without date or time inputs reaches SceneDatePicker".into());
+    }
+    if symbols.contains("SceneAudioView") != ctx.own.audio {
+        return Err("SceneAudioView must link exactly when the plan declares audio".into());
     }
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());

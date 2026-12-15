@@ -648,6 +648,12 @@ fn main() {
             .map(Value::String)
             .collect(),
     );
+    if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        audio_headers(&table, &out);
+    }
+    if env::var_os("CARGO_CFG_EXACT_AUDIO").is_none() {
+        omit(&mut table, &["tables"], "audio");
+    }
     let mut vectors_base = table.clone();
     omit(&mut vectors_base, &["tables"], "tier2_text");
     for (flavor, suffix) in [
@@ -767,6 +773,7 @@ impl Runtime {
 #[cfg(test)]
 pub(crate) fn selected_android(source: Value, runtime: &Runtime) -> Value {
     let mut selected = runtime.vectors(&source);
+    omit(&mut selected, &["tables"], "audio");
     runtime.filter(&mut selected);
     runtime.reader_table(selected)
 }
@@ -828,6 +835,36 @@ fn focus_extension_layouts(table: &Value) {
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("scene-focus-layouts.rs"), rust).unwrap();
+}
+
+// Audio has a side row only in per-app UIKit archives. Generate the matching
+// header selector alongside its catalogues so the two cannot disagree.
+fn audio_headers(source: &Value, out: &std::path::Path) {
+    let mut arms = String::new();
+    for vectors in [false, true] {
+        for admission in [false, true] {
+            for tier2 in [false, true] {
+                for images in [false, true] {
+                    let runtime = Runtime {
+                        admission,
+                        native: true,
+                        typography: true,
+                        images,
+                        vectors,
+                        tier2_text: tier2,
+                    };
+                    let mut selected = runtime.vectors(source);
+                    runtime.filter(&mut selected);
+                    let table = runtime.reader_table(selected);
+                    let key = format!("{admission},{vectors},{images},{tier2}");
+                    let suffix = format!("-audio-{}", key.replace(',', "-"));
+                    generate(&table, &suffix);
+                    w!(arms, "({key}) => scene_header_pair!({suffix:?}),\n");
+                }
+            }
+        }
+    }
+    fs::write(out.join("audio_headers.rs"), format!("match selection {{ {arms} }}")).unwrap();
 }
 
 fn generate_tier2_headers(source: &Value) {
@@ -924,7 +961,10 @@ fn generate(table: &Value, suffix: &str) {
     }
 }
 fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
-    let version = &table["version"];
+    let mut version = table["version"].as_u64().unwrap();
+    if list(&table["tables"]).iter().any(|row| row["feature"] == "audio") {
+        version |= table["audio_version_bit"].as_u64().unwrap();
+    }
     let mut rust = format!("pub const SCHEMA: u32 = {version};\n");
     let mut c = String::from("#pragma once\n#include <stdint.h>\n");
     let mut swift = format!(

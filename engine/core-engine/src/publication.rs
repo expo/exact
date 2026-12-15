@@ -1223,6 +1223,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if kind == Kind::Video {
+            #[cfg(exact_audio)]
+            if let Some(audio) = crate::carried::audio_playback(node, &row.properties) {
+                side(sides, audio);
+            }
             if let Some(video) = crate::carried::video_props(&row.properties) {
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);
                 insert(

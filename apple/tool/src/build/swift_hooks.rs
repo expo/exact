@@ -185,6 +185,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,
+    pub audio: bool,
     pub native_views: bool,
     pub app_modules: bool,
     pub select_control: bool,
@@ -965,15 +966,36 @@ impl SwiftHooks {
         if self.switch_control {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
         }
+        if self.video || self.audio {
+            let kind = match (self.audio, self.video) {
+                (true, true) => "view.audioType(id) ?? SceneVideoView.self",
+                (true, false) => "SceneAudioView.self",
+                _ => "SceneVideoView.self",
+            };
+            let (sync, stop, dispose) = if self.audio {
+                (
+                    "view.syncAudio(id)\n",
+                    "(child as? SceneAudioView)?.stop()\n",
+                    "for case let audio as SceneAudioView in view.views.values { audio.stop() }\n",
+                )
+            } else {
+                ("", "", "")
+            };
+            let on_video = |body: &'static str| if self.video { body } else { "" };
+            writeln!(out, "@MainActor @inline(__always) func videoViewType(_ view: SessionView, _ id: UInt32) -> UIView.Type? {{ {kind} }}
+@MainActor @inline(__always) func videoFace(_ view: SessionView, _ id: UInt32) {{ {sync}{} }}
+@MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView, keepingDisplay: Bool) {{ {stop}{} }}
+@MainActor @inline(__always) func disposeVideoViews(_ view: SessionView) {{ {dispose}{} }}
+@MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) {{ {stop}{} }}",
+                on_video("view.syncVideoFace(id)"),
+                on_video("view.retireVideoView(child, keepingDisplay: keepingDisplay)"),
+                on_video("view.disposeAllVideoViews()"),
+                on_video("view.resetRecycledVideoView(child)")).unwrap();
+        }
         if self.video {
             out.push_str(
-                "@MainActor @inline(__always) func videoViewType(_ view: SessionView) -> UIView.Type? { SceneVideoView.self }\n\
-                 @MainActor @inline(__always) func videoFace(_ view: SessionView, _ id: UInt32) { view.syncVideoFace(id) }\n\
-                 @MainActor @inline(__always) func clipVideoCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipVideoCorners(id, layer) }\n\
-                 @MainActor @inline(__always) func isVideoViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVideoView }\n\
-                 @MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView, keepingDisplay: Bool) { view.retireVideoView(child, keepingDisplay: keepingDisplay) }\n\
-                 @MainActor @inline(__always) func disposeVideoViews(_ view: SessionView) { view.disposeAllVideoViews() }\n\
-                 @MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) { view.resetRecycledVideoView(child) }\n",
+                "@MainActor @inline(__always) func clipVideoCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipVideoCorners(id, layer) }\n\
+                 @MainActor @inline(__always) func isVideoViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVideoView }\n",
             );
         }
         if self.material {

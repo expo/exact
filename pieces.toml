@@ -1261,6 +1261,7 @@ grow = [
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
   [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
+  [263, "Link the foreground audio presenter and scene reader only in standalone UIKit apps that declare audio (LLP 1042)."],
 ]
 
 [[piece]]
@@ -1962,6 +1963,7 @@ grow = [
   [39, "Publish host canvas arguments with the display when a material changes without a draw or scene edit (LLP 1231.000 D30)."],
   [12, "Identify default route and scroll backgrounds on split primaries (LLP 1263.001 D1)."],
   [49, "Read the mounted link offer during authored assertions (LLP 1263.003 D1)."],
+  [47, "Admit and publish foreground audio playback rows only when exact_audio is selected (LLP 1042)."],
 ]
 
 [[piece]]

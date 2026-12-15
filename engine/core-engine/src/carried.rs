@@ -141,17 +141,43 @@ pub(super) struct VideoRow {
     pub(super) src: String,
 }
 
-/// Read `<video>` playback attributes from carried columns (skipping `<audio>` nodes).
+#[cfg(all(exact_native, exact_audio))]
+pub(super) fn audio_playback(
+    node: u32,
+    properties: &exact_core::scene_delta::Properties,
+) -> Option<exact_scene::AudioPlayback> {
+    use exact_core::scene_delta::{columns::Value, StringProperty};
+    use exact_core_plan::vocab::PropId;
+    if properties.string(StringProperty::SemanticTag)? != "audio" {
+        return None;
+    }
+    let set = properties.carried()?;
+    let number = |id: PropId| match set.get(id as u16) {
+        Some(Value::Float(bits)) if f64::from_bits(*bits).is_finite() => {
+            f64::from_bits(*bits) as f32
+        }
+        Some(Value::Int(n)) => *n as f32,
+        _ => 1.,
+    };
+    Some(exact_scene::AudioPlayback::new(
+        node,
+        number(PropId::Volume).clamp(0., 1.),
+        number(PropId::PlaybackRate).clamp(0.25, 4.),
+    ))
+}
+
+/// Both media elements share source and transport flags.
 #[cfg(exact_native)]
 pub(super) fn video_props(properties: &exact_core::scene_delta::Properties) -> Option<VideoRow> {
     use exact_core::scene_delta::{columns::Value, StringProperty};
     use exact_core_plan::vocab::PropId;
-    if properties
-        .owned(StringProperty::SemanticTag)
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some("audio")
+    if !cfg!(exact_audio)
+        && properties
+            .owned(StringProperty::SemanticTag)
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("audio")
     {
         return None;
     }

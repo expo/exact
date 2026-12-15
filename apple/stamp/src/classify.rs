@@ -587,6 +587,7 @@ fn module_link(plan: &Plan, reasons: &[NativeReason]) -> bool {
             .nodes
             .iter()
             .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
+        || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
         || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
@@ -620,6 +621,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     ))
 }
 
+pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::uses_audio(plan).then_some((
+        "node.Audio",
+        "Omit audio or build a standalone UIKit app for foreground playback.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
@@ -636,6 +644,7 @@ fn classify_plan(
 ) -> Result<(), StampError> {
     for (kind, unsupported) in [
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("audio_unlinked", unlinked_audio(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
         if let Some((_, message)) = unsupported {

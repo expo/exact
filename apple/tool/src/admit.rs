@@ -279,6 +279,34 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
+pub(crate) fn audio(
+    plan: &Plan,
+    manifest: &serde_json::Value,
+    standalone: bool,
+) -> Result<bool, &'static str> {
+    let Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) else {
+        return Ok(false);
+    };
+    if !standalone {
+        return Err(unlinked);
+    }
+    if manifest["host"]["ios"]["backgroundModes"]
+        .as_array()
+        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"))
+    {
+        return Err(
+            "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
+        );
+    }
+    if plan.nodes.iter().any(|n| {
+        exact_core_plan::native_tables::is_audio(plan, &n)
+            && !exact_core_plan::native_tables::foreground_audio(plan, &n)
+    }) {
+        return Err("Use foreground audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate.");
+    }
+    Ok(true)
+}
+
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
@@ -356,6 +384,15 @@ pub fn check_ios_plan(
             key: Some("prop.orientationlock".into()),
             message: "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.".into(),
             guidance: None,
+        });
+    }
+    if let Err(message) = audio(plan, &manifest.json, !is_origin && !canvas && !has_world) {
+        refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
+            binding: None,
+            key: Some("node.Audio".into()),
+            message: message.into(),
+            guidance: Some(message.into()),
         });
     }
     let wake = if is_origin || canvas || has_world {
@@ -517,6 +554,7 @@ pub fn check_ios_plan(
         || exact_core_link::plan_uses_scroll_edge(plan)
         || exact_core_link::plan_uses_press_feedback(plan)
         || exact_core_link::plan_uses_animations(plan)
+        || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
         || exact_core_link::plan_uses_native_views(plan)
         || exact_core_link::plan_uses_refresh(plan)
