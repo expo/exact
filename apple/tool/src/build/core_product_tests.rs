@@ -1238,3 +1238,32 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         }
     }
 }
+
+#[test]
+fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
+    for (marker, expected) in [(" persist", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+        let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_root_settings")),
+            expected
+        );
+        assert_eq!(archive.uses_no_std(), !expected);
+    }
+}

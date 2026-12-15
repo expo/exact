@@ -65,6 +65,7 @@ pub(super) struct Selected {
     pub(super) date_picker: bool,
     select_control: bool,
     pub(super) button_metrics: bool,
+    root_settings: bool,
     links: Option<String>,
 }
 
@@ -202,6 +203,7 @@ impl Selected {
             date_picker: false,
             select_control: false,
             button_metrics: false,
+            root_settings: false,
             links: None,
         }
     }
@@ -398,6 +400,7 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
+            self.root_settings = exact_core_plan::root_settings_required(plan);
             let mut gaps = Vec::new();
             let development = self.development && self.packages.can_reuse_host();
             self.links = Some(
@@ -530,6 +533,7 @@ impl Selected {
             date_picker: self.date_picker,
             select_control: self.select_control,
             button_metrics: self.button_metrics,
+            root_settings: self.root_settings,
             mac_store: None,
             mac_store_package: None,
             mac_store_sources: Vec::new(),
@@ -787,6 +791,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
+        if plan.root_settings {
+            flags.extend(["--cfg", "exact_root_settings"]);
+        }
         if plan.button_metrics {
             flags.extend(["--cfg", "exact_button_metrics"]);
         }
@@ -953,6 +960,7 @@ pub struct CoreArchivePlan {
     pub date_picker: bool,
     pub select_control: bool,
     pub button_metrics: bool,
+    pub root_settings: bool,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
@@ -965,6 +973,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.host_requires_std
+            && !self.root_settings
             && !self.button_metrics
             && !self.images
             && !self.worlds

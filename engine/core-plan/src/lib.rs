@@ -64,7 +64,7 @@ mod queries;
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, dialog_commands_required,
     haptic_commands_required, has_app_sources, list_seek_required, needs_dialogs, never_wakes,
-    root_font_command_required, surface_resource_reads, wakelock_required,
+    root_font_command_required, root_settings_required, surface_resource_reads, wakelock_required,
 };
 mod regions;
 mod sites;

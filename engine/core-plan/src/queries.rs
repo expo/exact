@@ -3,6 +3,11 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, StrId};
 use exact_schema::{PropId, StyleId};
 
+/// Only saved root slots need a host preference store.
+pub fn root_settings_required(plan: &Plan) -> bool {
+    plan.slots.iter().any(|s| s.persist && s.owner.is_none())
+}
+
 /// Inspect the command name and argument count, including compiled action bodies.
 pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
     let (mut hit, mut scan) = (false, Scan::default());
