@@ -791,32 +791,20 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if plan.root_settings {
-            flags.extend(["--cfg", "exact_root_settings"]);
-        }
-        if plan.button_metrics {
-            flags.extend(["--cfg", "exact_button_metrics"]);
-        }
-        if plan.select_control {
-            flags.extend(["--cfg", "exact_select_control"]);
-        }
-        if plan.bar_menus {
-            flags.extend(["--cfg", "exact_bar_menus"]);
-        }
-        if plan.file_picker {
-            flags.extend(["--cfg", "exact_file_input"]);
-        }
-        if plan.bound_path {
-            flags.extend(["--cfg", "exact_bound_path"]);
-        }
-        if plan.date_picker {
-            flags.extend(["--cfg", "exact_date_input"]);
-        }
-        if plan.wakelock {
-            flags.extend(["--cfg", "exact_wakelock"]);
-        }
-        if plan.uses_no_std() {
-            flags.extend(["--cfg", NO_STD]);
+        for (enabled, flag) in [
+            (plan.root_settings, "exact_root_settings"),
+            (plan.button_metrics, "exact_button_metrics"),
+            (plan.select_control, "exact_select_control"),
+            (plan.bar_menus, "exact_bar_menus"),
+            (plan.file_picker, "exact_file_input"),
+            (plan.bound_path, "exact_bound_path"),
+            (plan.date_picker, "exact_date_input"),
+            (plan.wakelock, "exact_wakelock"),
+            (plan.uses_no_std(), NO_STD),
+        ] {
+            if enabled {
+                flags.extend(["--cfg", flag]);
+            }
         }
         args.push("--config".into());
         args.push("profile.release.panic=\"abort\"".into());

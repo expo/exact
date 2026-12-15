@@ -466,6 +466,7 @@ pub(crate) fn select_with_modules(
             .any(|node| exact_core_plan::suppress_focus_ring::<{ u32::MAX }>(plan, &node));
     let growing_textarea = selection::growing_textarea(plan);
     let image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
+    let pointer_or_field_keys = hover || pointer || mouse_press || field_keys;
     let native_hints = native_views
         || image_events.any()
         || growing_textarea
@@ -493,13 +494,9 @@ pub(crate) fn select_with_modules(
         || fades
         || transform
         || webview
-        || native_views
         || video
         || viewport
-        || hover
-        || pointer
-        || mouse_press
-        || field_keys;
+        || pointer_or_field_keys;
     let scroll = selection::native(plan, "Scroll");
     let field = selection::native(plan, "Field");
     let textarea = selection::textarea(plan);
@@ -514,29 +511,11 @@ pub(crate) fn select_with_modules(
         clock || dialog_commands,
         scroll,
         false,
-        native_views
-            || dialogs
-            || form_controls
-            || context_menus
-            || hover
-            || pointer
-            || mouse_press
-            || field_keys
-            || hrefs,
+        native_views || dialogs || form_controls || context_menus || pointer_or_field_keys || hrefs,
     );
     let transport = !plan.fetches.is_empty();
     let piece = match captured {
-        Some(c)
-            if c.clock
-                || scroll
-                || hover
-                || pointer
-                || mouse_press
-                || field_keys
-                || dialog_commands =>
-        {
-            "inputs"
-        }
+        Some(c) if c.clock || scroll || pointer_or_field_keys || dialog_commands => "inputs",
         Some(_) => "shown",
         None if transport => "transport",
         None => "session",
