@@ -118,8 +118,16 @@ final class ControlSession: XCTestCase {
             field.tap()
             field.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
             XCTAssertTrue(app.staticTexts["Key 1 ArrowDown|ArrowDown|false"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Route capture field bubble"].waitForExistence(timeout: 5))
             field.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: [])
             XCTAssertTrue(app.staticTexts["Key 2 ArrowUp|ArrowUp|false"].waitForExistence(timeout: 5))
+            field.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: .shift)
+            XCTAssertTrue(app.staticTexts["Route stop"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Key 2 ArrowUp|ArrowUp|false"].exists)
+            let editor = app.textFields["Authored editable"]
+            editor.tap()
+            editor.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+            XCTAssertTrue(app.staticTexts["Route capture bubble"].waitForExistence(timeout: 5))
             app.buttons["Open prompt"].tap()
             let alert = app.alerts["Prompt"]
             let prompt = alert.textFields["Prompt field"]

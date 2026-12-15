@@ -45,6 +45,7 @@ impl CapturedInputs {
                             | EventKind::Input
                             | EventKind::Change
                             | EventKind::Key
+                            | EventKind::Keycapture
                             | EventKind::Hover
                             | EventKind::Load
                             | EventKind::Error

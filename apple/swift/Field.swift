@@ -130,7 +130,7 @@ extension SessionView: UITextFieldDelegate {
     func textFieldDidEndEditing(_ field: UITextField) {
       #if FIELD_KEYS
         let id = UInt32(clamping: field.tag)
-        heldKeys = heldKeys.filter { $0.value != id }
+        clearTextInputHeldKeys(id)
         if let window = field.window as? KeyWindow, window.editing === field {
           window.editing = nil
         }
@@ -253,9 +253,7 @@ extension SessionView: UITextFieldDelegate {
       fieldCompletion(field, .cancel)
       changeDrafts[id] = nil
     #endif
-    #if FIELD_KEYS
-      heldKeys = heldKeys.filter { $0.value != id }
-    #endif
+    clearTextInputHeldKeys(id)
     #if DEVELOPMENT
       privateFieldCaptures.remove(id)
     #endif

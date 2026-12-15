@@ -1238,3 +1238,43 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         }
     }
 }
+
+#[test]
+fn a_window_listener_selects_a_shown_key_session_without_fields() {
+    for (event, expect) in [
+        ("", false),
+        ("keydown=read", true),
+        ("keycapture=read", true),
+    ] {
+        let source = format!(
+            "component App:\n  state last = \"\"\n  action read(k: string):\n    last = k\n  view:\n    column {event}:\n      text \"Page\"\n"
+        );
+        let app = contract::compile(&source).unwrap();
+        let hints = crate::selection::native_hints(&app);
+        let shown = crate::build::captured_inputs::CapturedInputs::for_plan(
+            &app, false, false, false, false,
+        );
+        assert_eq!(hints, expect);
+        assert_eq!(shown.is_some_and(|inputs| inputs.shown), expect);
+        assert_eq!(
+            crate::build::session_archive::SessionArchive::for_plan(&app, false)
+                .is_some_and(|archive| archive.key_routes),
+            expect
+        );
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.register(
+            &app,
+            None,
+            false,
+            false,
+            hints,
+            true,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(args.iter().any(|a| a.contains("exact_key_routes")), expect);
+    }
+}

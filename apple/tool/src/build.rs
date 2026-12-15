@@ -636,8 +636,7 @@ fn build_at(
             prompt_fields = alerts && field && crate::selection::prompt_fields(&plan);
             field_change = resident.is_some()
                 || crate::selection::field_handles(&plan, exact_plan::EventKind::Change);
-            field_keys = resident.is_some()
-                || crate::selection::field_handles(&plan, exact_plan::EventKind::Key);
+            field_keys = resident.is_some() || crate::selection::window_keys(&plan);
             hover = resident.is_some()
                 || plan
                     .handlers

@@ -60,6 +60,7 @@ pub(super) struct Selected {
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
     pub(super) bar_menus: bool,
+    pub(super) key_routes: bool,
     pub(super) file_picker: bool,
     pub(super) bound_path: bool,
     pub(super) date_picker: bool,
@@ -197,6 +198,7 @@ impl Selected {
             clipboard_writer: false,
             wakelock: false,
             bar_menus: false,
+            key_routes: false,
             file_picker: false,
             bound_path: false,
             date_picker: false,
@@ -398,6 +400,7 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
+            self.key_routes = crate::selection::window_keys(plan);
             let mut gaps = Vec::new();
             let development = self.development && self.packages.can_reuse_host();
             self.links = Some(
@@ -525,6 +528,7 @@ impl Selected {
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
             bar_menus: self.bar_menus,
+            key_routes: self.key_routes,
             file_picker: self.file_picker,
             bound_path: self.bound_path,
             date_picker: self.date_picker,
@@ -793,6 +797,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         if plan.select_control {
             flags.extend(["--cfg", "exact_select_control"]);
         }
+        if plan.key_routes {
+            flags.extend(["--cfg", "exact_key_routes"]);
+        }
         if plan.bar_menus {
             flags.extend(["--cfg", "exact_bar_menus"]);
         }
@@ -845,6 +852,7 @@ fn dynamic_recipe(
         "exact_date_input",
     ];
     if !extra_cfgs.contains(&"exact_host_appkit") {
+        flags.extend(["--cfg", "exact_key_routes"]);
         if catalogue.starts_with("rust-vectors") {
             flags.extend(["--cfg", "exact_bound_path"]);
         }
@@ -948,6 +956,7 @@ pub struct CoreArchivePlan {
     pub clipboard_writer: bool,
     pub wakelock: bool,
     pub bar_menus: bool,
+    pub key_routes: bool,
     pub file_picker: bool,
     pub bound_path: bool,
     pub date_picker: bool,

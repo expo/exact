@@ -27,7 +27,7 @@ pub use code::{
     resource_evaluation_order, ClipboardSite,
 };
 mod code;
-#[cfg(exact_host_appkit)]
+#[cfg(any(exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 pub use code::{
     active_press_cue, binding_closed_values, binding_literal_value, closed_string_words,
@@ -279,6 +279,7 @@ impl Links {
     ) -> impl Fn(&str) -> Option<Lower> {
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
+        let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
         move |key| {
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
@@ -295,10 +296,11 @@ impl Links {
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| self.wake_lookup(host, key))
                 .or_else(|| ((uikit || appkit) && key == "handlers.event.error").then_some(Lower::Metadata))
+                .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| {
                     (appkit && matches!(key,
                         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"
-                        | "command.stopPropagation" | "timers.wait.2"))
+                        | "timers.wait.2"))
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| {

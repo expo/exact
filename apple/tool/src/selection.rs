@@ -502,6 +502,7 @@ fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
     assert!(!separator_keys(&passive));
     let active = plan(r#"view role="separator" tabindex=0 keydown=move"#);
     assert!(separator_keys(&active));
+    assert!(!window_keys(&active));
     assert!(!field_handles(&active, exact_plan::EventKind::Key));
     assert!(separator_keys(&plan("view role=last keydown=move")));
     assert!(!separator_keys(&plan(
@@ -522,6 +523,7 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         .nth(1)
         .is_some()
         || field_insets(plan)
+        || window_keys(plan)
         || exact_core_plan::uses_text_selection(plan)
         || exact_core_link::plan_uses_gradient(plan)
         || fields::content_insets(plan, exact_schema::NodeType::Text)
@@ -954,6 +956,24 @@ pub fn accessibility(plan: &exact_plan::Plan) -> bool {
 
 pub fn landmarks(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, Some("LANDMARKS"))
+}
+
+/// A separator already gets its adjustment keys from the accessibility presenter.
+pub(crate) fn window_keys(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::{BindingKind, EventKind};
+
+    plan.nodes.iter().any(|node| {
+        node.handlers.iter().any(|h| match plan.handler(h).event {
+            EventKind::Keycapture => true,
+            EventKind::Key => !node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.kind == BindingKind::Prop
+                    && binding.id == PropId::AccessibilityRole as u16
+                    && literal_string(plan, binding.expr) == Some("separator")
+            }),
+            _ => false,
+        })
+    })
 }
 
 // Keyboard-backed separators have no text editor. Select a key receiver without

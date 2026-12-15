@@ -8,6 +8,7 @@ pub(super) struct SessionArchive {
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub select_control: bool,
+    pub key_routes: bool,
 }
 
 /// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
@@ -28,7 +29,9 @@ impl SessionArchive {
     pub(super) fn for_plan(plan: &exact_plan::Plan, ibex_carrier: bool) -> Option<Self> {
         let gestures = swift_hooks::needs_gesture_bridge(plan);
         let select_control = crate::selection::select_control(plan, false, false);
-        (gestures || ibex_carrier || select_control).then_some(Self {
+        let key_routes = crate::selection::window_keys(plan);
+        (gestures || ibex_carrier || select_control || key_routes).then_some(Self {
+            key_routes,
             gestures,
             ibex_carrier,
             select_control,
@@ -55,6 +58,10 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         if catalogue.ends_with("-images") {
             flags.extend(["--cfg", "exact_vector_images"]);
+        }
+        if self.key_routes {
+            dir.push_str("-keys");
+            flags.extend(["--cfg", "exact_key_routes"]);
         }
         if self.select_control {
             dir.push_str("-select");

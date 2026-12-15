@@ -1,41 +1,94 @@
 import UIKit
 
-// The window sees the press before UIKit edits, including presses for alert-owned fields.
+// Observe one hardware press before UIKit edits, including presses for alert-owned fields.
 final class KeyWindow: UIWindow {
-  weak var editing: (any TextInputView)?
+  weak var editing: UIView?
 
   override func sendEvent(_ event: UIEvent) {
     if let keys = event as? UIPressesEvent {
       for press in keys.allPresses where press.key != nil {
-        var responder = press.responder
-        while let current = responder, !(current is any TextInputView) {
-          responder = current.next
-        }
-        let field = (responder as? any TextInputView) ?? editing
-        if let field, field.isFirstResponder, let host = field.textInputHost {
-          host.receiveKey(press, field)
-        }
+        route(press)
       }
     }
     super.sendEvent(event)
   }
+
+  private func route(_ press: UIPress) {
+    var responder = press.responder
+    while let current = responder, !(current is any UIKeyInput) {
+      responder = current.next
+    }
+    #if FIELD
+      if let field = (responder as? any TextInputView) ?? (editing as? any TextInputView),
+        field.isFirstResponder
+      {
+        let id = UInt32(clamping: field.tag)
+        guard let host = field.textInputHost, host.views[id] === field, field.textInputIsEnabled,
+          let scene = host.snapshot, !scene.fieldInert(id), let node = scene.node(id),
+          node.flags & SceneFlag.disabled == 0,
+          node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id)
+        else { return }
+        // Keep the field as the event target so the recorder masks secure edits.
+        host.receiveKey(press, id, scene, composing: field.markedTextRange != nil)
+        return
+      }
+    #endif
+    // Another editor or a presented controller owns its own shortcuts.
+    guard responder == nil, isKeyWindow, let screen = rootViewController as? ScreenController,
+      screen.presentedViewController == nil, screen.sessions.count == 1,
+      let host = screen.sessions.first, host.window === self, let scene = host.snapshot,
+      let id = host.keyListener(press.responder as? UIView, scene)
+    else { return }
+    host.receiveKey(press, id, scene, composing: false)
+  }
+}
+
+extension Snapshot {
+  fileprivate func capturesKey(above id: UInt32) -> Bool {
+    var current = UInt32(exactly: parent(id))
+    while let at = current, let item = node(at) {
+      if item.flags & (SceneFlag.keyCapture | SceneFlag.disabled) == SceneFlag.keyCapture {
+        return true
+      }
+      current = UInt32(exactly: parent(at))
+    }
+    return false
+  }
 }
 
 extension SessionView {
-  func receiveKey(_ press: UIPress, _ field: any TextInputView) {
+  fileprivate func keyListener(_ responder: UIView?, _ scene: Snapshot) -> UInt32? {
+    func eligible(_ id: UInt32) -> Bool {
+      guard let node = scene.node(id), node.kind != SceneKind.field.rawValue,
+        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey
+      else { return false }
+      return !scene.inert(id)
+    }
+    var view = responder
+    while let current = view, current !== self {
+      if let id = UInt32(exactly: current.tag), views[id] === current {
+        var next: UInt32? = id
+        while let at = next {
+          if eligible(at) { return at }
+          next = UInt32(exactly: scene.parent(at))
+        }
+        break
+      }
+      view = current.superview
+    }
+    guard !scene.hasModal else { return nil }
+    return mountedRoots.first(where: eligible)
+  }
+
+  fileprivate func receiveKey(_ press: UIPress, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
     guard let key = press.key else { return }
-    let id = UInt32(clamping: field.tag)
     switch press.phase {
     case .ended, .cancelled:
-      if heldKeys[key.keyCode] == id { heldKeys[key.keyCode] = nil }
+      heldKeys[key.keyCode] = nil
     case .began, .changed:
-      guard views[id] === field, field.textInputIsEnabled, let snapshot, !snapshot.fieldInert(id),
-        let node = snapshot.node(id),
-        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
-        let target = snapshot.nativeTarget(id)
-      else { return }
+      guard let target = scene.nativeTarget(id) else { return }
       let repeated = heldKeys[key.keyCode] == id
-      let value = keyboardPayload(key, repeated: repeated, composing: field.markedTextRange != nil)
+      let value = keyboardPayload(key, repeated: repeated, composing: composing)
       guard nativeInput(target, .key, value: value) else { return }
       heldKeys[key.keyCode] = id
     default:
