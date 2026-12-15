@@ -1,5 +1,6 @@
 //! A plan supplies each subject's compiled rule set. One immutable program can
 //! be shared by all instances of a row template.
+const INHERITS_COLOR: u16 = 1;
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 
 mod compute;
@@ -887,11 +888,12 @@ impl TextPresentation {
         let stopped = |p: StylePropId| control && written & bit(p) == 0;
         let unauthored =
             |p: StylePropId, bounded: bool| implied & bit(p) != 0 || (bounded && stopped(p));
-        if unauthored(P::COLOR, true) {
+        // An implied colour still supplies currentColor, as on a separator.
+        if implied & bit(P::COLOR) != 0 {
             self.presence &= !2;
-        }
-        if stopped(P::COLOR) {
-            *inherits &= !1;
+        } else if stopped(P::COLOR) {
+            self.presence &= !(2 | 16 | 32);
+            *inherits &= !INHERITS_COLOR;
         }
         if unauthored(P::FONT_SIZE, true) {
             self.presence &= !1;
@@ -1382,7 +1384,7 @@ impl ComputedStyle {
         match (p, v) {
             (P::COLOR, _) => {
                 self.text.presence |= 2;
-                self.inherits &= !1;
+                self.inherits &= !INHERITS_COLOR;
             }
             (P::TEXT_ALIGN, _) => self.inherits &= !16,
             (P::WEIGHT, _) => self.inherits &= !32,
