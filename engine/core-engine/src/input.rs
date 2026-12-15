@@ -345,7 +345,7 @@ where
                 } else {
                     if session.handler(id, Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties);
+                            let target = carried::target_prop(&row.properties).unwrap_or_default();
                             let href = row
                                 .properties
                                 .owned(exact_core::scene_delta::StringProperty::Href)
@@ -360,14 +360,15 @@ where
                             None
                         };
                         if let Some((href, link_target)) = href_and_target {
-                            let target = link_target.as_deref();
-                            if href.starts_with('/') && !href.starts_with("//") {
-                                return self.navigate_link(id, &href, target, writes);
-                            }
-                            if let Some(verdict) =
-                                target.and_then(|t| self.open_link_target(&href, t))
-                            {
+                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
                                 return verdict;
+                            }
+                            if href.starts_with('/')
+                                && !href.starts_with("//")
+                                && (link_target.is_empty()
+                                    || link_target.eq_ignore_ascii_case("_self"))
+                            {
+                                return self.navigate_link(id, &href, None, writes);
                             }
                         }
                         #[cfg(not(exact_core_no_std))]
