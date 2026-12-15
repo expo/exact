@@ -3557,6 +3557,7 @@ grow = [
   [115, "Select and schedule one unused reader per opted-in session and retire it on close (LLP 1253.002 D5)."],
   [42, "Keep the last Mac list row visible through bottom inset changes (LLP 1252 D3)."],
   [2, "Keep automatic text checking off read-only selectable Mac paragraphs (LLP 1252 D3)."],
+  [18, "Share the box opacity and its Core Animation fade with AppKit outer shadows (LLP 1258.003 D2)."],
   [5, "Install the initial selectable paragraph as populated TextKit storage (LLP 1252 D3)."],
   [19, "Keep initialized WebKit settings in the Mac session for consecutive local documents (LLP 1253.002 D5)."],
 ]
