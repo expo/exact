@@ -878,11 +878,13 @@ fn isolate_by_renaming(archive: &Path, out_dir: &Path) -> Result<PathBuf> {
         "--no-llvm-bc".as_ref(),
         "--defined-only".as_ref(),
         "--extern-only".as_ref(),
+        "--print-file-name".as_ref(),
         "-j".as_ref(),
         archive.as_os_str(),
     ])?;
     let map = out_dir.join("world-table-renames.txt");
-    fs::write(&map, rename_map(&String::from_utf8_lossy(&names)))
+    let prefix = format!("{}:", archive.display());
+    fs::write(&map, rename_map(&prefix, &String::from_utf8_lossy(&names))?)
         .map_err(|e| format!("write {}: {e}", map.display()))?;
     let isolated = out_dir.join("libworld-table-isolated.a");
     let redefine = format!("--redefine-syms={}", map.display());
@@ -895,19 +897,32 @@ fn isolate_by_renaming(archive: &Path, out_dir: &Path) -> Result<PathBuf> {
     Ok(isolated)
 }
 
-/// `llvm-objcopy --redefine-syms` lines for `llvm-nm -j` output of an archive's defined
-/// external symbols: each one except `_exact_world_*` gets a prefix of its own, once.
+/// `llvm-objcopy --redefine-syms` lines for `llvm-nm --print-file-name -j` output of an
+/// archive's defined external symbols, each line `<archive>:<member>: <name>`: every name
+/// except `_exact_world_*` gets the prefix `_xworld$` before its whole self, once, so no two
+/// names meet. A name the map file cannot hold (whitespace, `#`) is refused, never skipped.
 #[cfg(any(not(target_os = "macos"), test))]
-fn rename_map(defined: &str) -> String {
-    let names: std::collections::BTreeSet<&str> = defined
-        .lines()
-        .filter(|name| !name.is_empty() && !name.ends_with(':'))
-        .filter(|name| !name.starts_with("_exact_world_"))
-        .collect();
-    names
+fn rename_map(archive: &str, defined: &str) -> Result<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for line in defined.lines().filter(|line| !line.is_empty()) {
+        let name = line
+            .strip_prefix(archive)
+            .and_then(|rest| rest.split_once(": "))
+            .map(|(_, name)| name)
+            .ok_or_else(|| format!("unexpected llvm-nm line for the world archive: {line:?}"))?;
+        if name.contains(char::is_whitespace) || name.contains('#') {
+            return Err(
+                format!("world archive symbol {name:?} cannot be renamed for isolation").into(),
+            );
+        }
+        if !name.starts_with("_exact_world_") {
+            names.insert(name);
+        }
+    }
+    Ok(names
         .iter()
-        .map(|name| format!("{name} _xworld${}\n", &name[1..]))
-        .collect()
+        .map(|name| format!("{name} _xworld${name}\n"))
+        .collect())
 }
 
 #[cfg(test)]

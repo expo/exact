@@ -831,9 +831,22 @@ fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
 
 #[test]
 fn world_isolation_renames_every_definition_but_the_world_exports() {
-    let defined = "\nstd-1.o:\n_rust_eh_personality\n_exact_world_step\n\nalloc-2.o:\n__RNvCs1_5alloc3foo\n_rust_eh_personality\n";
+    let nm = "w.a:std-1.o: _rust_eh_personality\n\
+              w.a:std-1.o: _exact_world_step\n\
+              w.a:alloc-2.o: _foo\n\
+              w.a:alloc-2.o: xfoo\n\
+              w.a:alloc-2.o: _ends_with_colon:\n\
+              w.a:core-3.o: _rust_eh_personality\n";
+    // `_foo` and `xfoo` stay apart, the colon is part of a name, and each name is renamed once.
     assert_eq!(
-        rename_map(defined),
-        "__RNvCs1_5alloc3foo _xworld$_RNvCs1_5alloc3foo\n_rust_eh_personality _xworld$rust_eh_personality\n"
+        rename_map("w.a:", nm).unwrap(),
+        "_ends_with_colon: _xworld$_ends_with_colon:\n\
+         _foo _xworld$_foo\n\
+         _rust_eh_personality _xworld$_rust_eh_personality\n\
+         xfoo _xworld$xfoo\n"
     );
+    for name in ["_with space", "_with#hash"] {
+        let line = format!("w.a:std-1.o: {name}\n");
+        assert!(rename_map("w.a:", &line).is_err(), "{name}");
+    }
 }
