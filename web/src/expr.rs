@@ -304,7 +304,7 @@ struct Entry {
     fragments: Option<std::rc::Rc<Vec<String>>>,
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
-    choice: Option<Box<(Condition, Entry, Entry)>>,
+    choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
     negates: Option<Condition>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
