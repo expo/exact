@@ -3568,6 +3568,7 @@ grow = [
   [19, "Keep initialized WebKit settings in the Mac session for consecutive local documents (LLP 1253.002 D5)."],
   [25, "Wait for the latest Mac document to finish before starting a spare WebKit process (LLP 1253.002 D5)."],
   [55, "Keep opening keystrokes through the first local Mac store answers (LLP 1258.001 D2.1)."],
+  [31, "Read current sheet geometry on worker retry and retire covered page measurements (LLP 1263.000 D3)."],
 ]
 
 [[piece]]
