@@ -80,7 +80,9 @@ pub struct DialogTailRow {
     pub commanded: bool,
     pub closedby: u8,
     pub open: bool,
+    pub grabber: u8,
     pub title: String,
+    pub detents: String,
     pub message: String,
     pub actions: Vec<DialogTailAction>,
 }
@@ -375,7 +377,7 @@ fn build_dialog_tail(
 ) -> DialogTail {
     let mut rows: Vec<DialogTailRow> = Vec::with_capacity(state.hidden_roots.len());
     for &id in &state.hidden_roots {
-        let Some((dlg, title)) = snapshot.row::<Dialog>(id) else {
+        let Some((dlg, text)) = snapshot.row::<Dialog>(id) else {
             continue;
         };
         if dlg.commanded == 0 {
@@ -383,6 +385,12 @@ fn build_dialog_tail(
         }
         let Some(item) = snapshot.item(id) else {
             continue;
+        };
+        let has_detents = dlg.kind == 1 && dlg.has_detents != 0;
+        let (title, detents) = if has_detents {
+            (String::new(), text.clone())
+        } else {
+            (text.clone(), String::new())
         };
         let (message, actions) = if dlg.kind == 0 || dlg.kind == 2 {
             collect_dialog_message_and_actions(snapshot, id, test_ids)
@@ -396,7 +404,9 @@ fn build_dialog_tail(
             commanded: true,
             closedby: dlg.closedby.min(u32::from(u8::MAX)) as u8,
             open: state.is_open(id),
-            title: title.clone(),
+            grabber: dlg.grabber.min(2) as u8,
+            title,
+            detents,
             message,
             actions,
         });
@@ -459,7 +469,9 @@ pub(crate) fn encode_dialog_tail(
         buf.push(u8::from(row.commanded));
         buf.push(row.closedby);
         buf.push(u8::from(row.open));
+        buf.push(row.grabber);
         push_str(buf, &row.title);
+        push_str(buf, &row.detents);
         push_str(buf, &row.message);
         buf.extend_from_slice(&(row.actions.len() as u32).to_le_bytes());
         for act in &row.actions {
@@ -519,7 +531,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         return None;
     }
     let count = take_u32(&mut off)? as usize;
-    if count > slice.len().saturating_sub(off) / 12 {
+    if count > slice.len().saturating_sub(off) / 13 {
         return None;
     }
     let mut dialogs = Vec::with_capacity(count.min(256));
@@ -530,7 +542,12 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let commanded = take_u8(&mut off)? != 0;
         let closedby = take_u8(&mut off)?;
         let open = take_u8(&mut off)? != 0;
+        let grabber = take_u8(&mut off)?;
+        if grabber > 2 {
+            return None;
+        }
         let title = take_str(&mut off)?;
+        let detents = take_str(&mut off)?;
         let message = take_str(&mut off)?;
         let act_count = take_u32(&mut off)? as usize;
         if act_count > slice.len().saturating_sub(off) / 10 {
@@ -560,7 +577,9 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             commanded,
             closedby,
             open,
+            grabber,
             title,
+            detents,
             message,
             actions,
         });

@@ -1446,13 +1446,14 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(
             p,
-            native_tables::uikit_scene(host, links.style_column),
+            native_tables::dialog_sheets(host, links.style_column),
             &mut a,
         );
     }
     #[cfg(not(any(exact_native, exact_core_no_std)))]
     if a.used.contains_key("prop.navigationDetent") || a.used.contains_key("prop.navigationGrabber")
     {
+        let sheet_host = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas);
         for node in p.nodes.iter() {
             for b in node
                 .bindings
@@ -1460,7 +1461,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 .map(|id| p.binding(id))
                 .filter(|b| b.kind == BindingKind::Prop)
             {
-                native_tables::check_sheet(p, &node, &b, host == AdmissionHost::UIKit, &mut a);
+                native_tables::check_sheet(p, &node, &b, sheet_host, &mut a);
             }
         }
     }

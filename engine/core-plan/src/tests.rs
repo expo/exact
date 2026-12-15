@@ -1046,7 +1046,7 @@ fn spellcheck_selects_the_native_field_reader() {
 }
 
 #[test]
-fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
+fn uikit_and_android_dialog_sheets_admit_closed_heights_and_grabbers() {
     let compile = |node: &str, attrs: &str| {
         contract::compile(&format!(
             "component App\n  view\n    column\n      {node} {attrs}\n        text \"Contents\"\n"
@@ -1055,7 +1055,7 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     };
     let inspect = |plan: &Plan, host| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
     let dialog = r#"dialog id="sheet""#;
-    let uikit = AdmissionHost::UIKit;
+    let sheet_hosts = [AdmissionHost::UIKit, AdmissionHost::AndroidCanvas];
     let mask = |attrs| native_tables::selection_for_native(&compile(dialog, attrs), false);
     let reader = mask(r#"closedby="none""#);
     assert_ne!(mask(""), reader);
@@ -1063,30 +1063,57 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     assert_eq!(mask(r#"navigationDetent="large""#), reader);
     for heights in [
         "",
+        "medium",
+        "large",
         "medium large",
         "  medium   large  ",
         "fit-content",
         "fit-content large",
+        "45% large",
         "20% medium 100%",
         "128.5 300 large",
     ] {
-        let plan = compile(
-            dialog,
-            &format!(r#"navigationDetent="{heights}" navigationGrabber="auto""#),
-        );
-        let gaps = inspect(&plan, uikit);
-        assert!(gaps.is_empty(), "{heights}: {gaps:?}");
+        for grabber in ["auto", "visible", "hidden"] {
+            let plan = compile(
+                dialog,
+                &format!(r#"navigationDetent="{heights}" navigationGrabber="{grabber}""#),
+            );
+            for host in sheet_hosts {
+                let gaps = inspect(&plan, host);
+                assert!(gaps.is_empty(), "{heights}/{grabber}: {gaps:?}");
+            }
+        }
     }
     let attrs = r#"navigationDetent="medium large" navigationGrabber="hidden""#;
     for (node, host) in [
-        ("column", uikit),
-        (r#"column navigationKey="route""#, uikit),
+        ("column", AdmissionHost::UIKit),
+        ("column", AdmissionHost::AndroidCanvas),
+        (r#"column navigationKey="route""#, AdmissionHost::UIKit),
+        (
+            r#"column navigationKey="route""#,
+            AdmissionHost::AndroidCanvas,
+        ),
+        (r#"dialog id="sheet" popover="auto""#, AdmissionHost::UIKit),
+        (
+            r#"dialog id="sheet" popover="auto""#,
+            AdmissionHost::AndroidCanvas,
+        ),
         (dialog, AdmissionHost::AppKit),
-        (dialog, AdmissionHost::AndroidCanvas),
+        (dialog, AdmissionHost::Portable),
     ] {
         let gaps = inspect(&compile(node, attrs), host);
         for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
             assert_eq!(gaps.get(key), Some(&1), "{node}: {gaps:?}");
+        }
+    }
+    let alert_plan = contract::compile(&format!(
+        "component App\n  view\n    column\n      dialog id=\"sheet\" role=\"alertdialog\" {attrs}\n        text \"Title\"\n        text \"Contents\"\n        button \"OK\" commandfor=\"sheet\" command=\"close\"\n"
+    ))
+    .unwrap();
+    for host in sheet_hosts {
+        let gaps = inspect(&alert_plan, host);
+        for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
+            assert_eq!(gaps.get(key), Some(&1), "alertdialog: {gaps:?}");
         }
     }
     let mut branch = contract::compile(
@@ -1104,18 +1131,22 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     .unwrap();
     let index = branch.strings.iter().position(|s| s == "240").unwrap();
     branch.strings.set(index, "-1");
-    assert_eq!(
-        inspect(&branch, uikit).get("value.prop.navigationDetent"),
-        Some(&1)
-    );
+    for host in sheet_hosts {
+        assert_eq!(
+            inspect(&branch, host).get("value.prop.navigationDetent"),
+            Some(&1)
+        );
+    }
     // Seed malformed plan literals after lowering, which also checks authored literals.
     let plan = compile(dialog, attrs);
     let reject = |word: &str, bad: &str, key: &str| {
         let mut seeded = plan.clone();
         let index = plan.strings.iter().position(|s| s == word).unwrap();
         seeded.strings.set(index, bad);
-        let gaps = inspect(&seeded, uikit);
-        assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
+        for host in sheet_hosts {
+            let gaps = inspect(&seeded, host);
+            assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
+        }
     };
     for bad in [
         "medium, large",
