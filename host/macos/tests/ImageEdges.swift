@@ -231,6 +231,25 @@ extension MacImageLoader {
     let size = CGSize(width: 64, height: 64)
     let first = loader.cachedImage(CacheKey(url, size, 2))!
     let second = loader.cachedImage(CacheKey(url, size, 3))!
+    let missing = "assets/retry.png"
+    let retry = CacheKey(missing, size, 2, bundled: true)
+    loader.assetWaiters[retry] = [{ _ in }]
+    var results: [CGSize?] = []
+    func request(_ generation: UInt32) {
+      view.configure(
+        source: missing, kind: 1, fit: 2, tint: nil, generation: generation, label: "Retry",
+        hintSize: size, scale: 1, loader: loader
+      ) { results.append($0) }
+    }
+    request(1)
+    for reply in loader.assetWaiters.removeValue(forKey: retry)! {
+      reply(.failure(CocoaError(.fileReadUnknown)))
+    }
+    loader.remember(first, retry)
+    request(1)
+    precondition(results == [nil], "an unchanged image repeated a failed request")
+    request(2)
+    precondition(results == [nil, natural], "a replacement must retry the failed image")
     let a = "caf\u{e9}.png"
     let b = "cafe\u{301}.png"
     precondition(a == b && !a.utf8.elementsEqual(b.utf8))

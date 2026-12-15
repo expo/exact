@@ -792,6 +792,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if imageGeneration != generation {
       imageGeneration = generation
       needsMeasurement = true
+      if currentImage == nil && !loadingRaster { rasterTarget = nil }
     }
     if !axLabel.utf8.elementsEqual(label.utf8) {
       axLabel = label

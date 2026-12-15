@@ -1523,6 +1523,7 @@ neither a new load nor a terminal failure. Retirement drops pending results.
 When the same image view and source survive a generation change, send
 the natural size once for the new generation. The view can reuse a
 matching bitmap. A pending decode reports only to the current generation.
+If the previous decode failed and left no pixels, retry for the new generation.
 If a requested symbol cannot be drawn, keep the previous pixels visible
 and wait for a successful drawing to report the size. Changes in backing
 resolution alone do not repeat a measurement.
