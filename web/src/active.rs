@@ -37,6 +37,28 @@ struct DeriveGuard {
 }
 
 impl Handler {
+    fn dependencies(&self, guards: &[DeriveGuard], slots: &mut BTreeSet<u32>) {
+        for (id, expr) in &self.writes {
+            slots.insert(*id);
+            expr.slots(slots);
+        }
+        if let Some(argument) = &self.argument {
+            argument.value.slots(slots);
+            for stage in &argument.staging {
+                stage.dependencies(slots);
+            }
+        }
+        for stage in &self.staging {
+            stage.dependencies(slots);
+        }
+        for check in &self.checks {
+            check.slots(slots);
+        }
+        for id in &self.derives {
+            slots.extend(&guards[*id].reads);
+        }
+    }
+
     fn input(&self) -> bool {
         self.event == EventKind::Input
     }
@@ -49,6 +71,7 @@ pub(crate) struct Active {
     slots: BTreeMap<u32, Expr>,
     empty_text: BTreeSet<u32>,
     derive_guards: Option<Vec<DeriveGuard>>,
+    guards_by_slot: BTreeMap<u32, Vec<usize>>,
     /// Managed text inputs, each with its literal starting value when it has one.
     controls: BTreeMap<u32, Option<String>>,
 }
@@ -349,26 +372,10 @@ impl Active {
         if !matches!(body.value, Expr::Unit) || body.writes.is_empty() {
             return Err("an event handler needs state assignments".into());
         }
-        let mut slots = BTreeSet::new();
-        for (id, expr) in &body.writes {
-            slots.insert(*id);
-            expr.slots(&mut slots);
-        }
         checks.extend(body.checks);
-        if let Some(argument) = &argument {
-            argument.value.slots(&mut slots);
-            for stage in &argument.staging {
-                stage.dependencies(&mut slots);
-            }
-        }
-        for stage in &body.staging {
-            stage.dependencies(&mut slots);
-        }
-        for check in &checks {
-            check.slots(&mut slots);
-        }
         let guards = self.derive_guards.get_or_insert_with(|| {
-            plan.derives
+            let guards: Vec<_> = plan
+                .derives
                 .iter()
                 .enumerate()
                 .filter(|(_, d)| d.owner.is_none() && !d.unsettled)
@@ -391,27 +398,34 @@ impl Active {
                         numeric,
                     })
                 })
-                .collect()
+                .collect();
+            for (id, guard) in guards.iter().enumerate() {
+                for slot in &guard.reads {
+                    self.guards_by_slot.entry(*slot).or_default().push(id);
+                }
+            }
+            guards
         });
-        let derives: Vec<_> = guards
+        let derives: BTreeSet<_> = body
+            .writes
             .iter()
-            .enumerate()
-            .filter(|(_, guard)| body.writes.iter().any(|(id, _)| guard.reads.contains(id)))
-            .map(|(id, guard)| {
-                slots.extend(&guard.reads);
-                id
-            })
+            .filter_map(|(slot, _)| self.guards_by_slot.get(slot))
+            .flatten()
+            .copied()
             .collect();
-        self.keep(plan, &slots)?;
-        Ok(Handler {
+        let handler = Handler {
             event: handler.event,
             writes: body.writes,
             checks,
             argument,
             staging: body.staging,
             temporaries: body.temporaries,
-            derives,
-        })
+            derives: derives.into_iter().collect(),
+        };
+        let mut slots = BTreeSet::new();
+        handler.dependencies(guards, &mut slots);
+        self.keep(plan, &slots)?;
+        Ok(handler)
     }
 
     fn keep(&mut self, plan: &Plan, ids: &BTreeSet<u32>) -> Result<(), String> {
@@ -439,46 +453,32 @@ impl Active {
             return Ok(String::new());
         }
         let guards = self.derive_guards.as_deref().unwrap_or_default();
-        let written: BTreeSet<_> = self
-            .handlers
-            .values()
-            .flat_map(|handler| &handler.writes)
-            .map(|(id, _)| *id)
-            .collect();
-        let bindings: BTreeMap<_, _> = self
-            .bindings
-            .iter()
-            .filter(|((node, prop), value)| {
-                let mut reads = BTreeSet::new();
-                value.slots(&mut reads);
-                !reads.is_disjoint(&written)
-                    || (*prop == PropId::Value && self.controls.contains_key(node))
-            })
-            .collect();
+        let mut readers = BTreeMap::new();
         let mut reached = BTreeSet::new();
-        for (id, value) in self.handlers.values().flat_map(|handler| &handler.writes) {
-            reached.insert(*id);
-            value.slots(&mut reached);
+        let mut nodes: BTreeSet<_> = self.controls.keys().collect();
+        for ((node, _), handler) in &self.handlers {
+            nodes.insert(node);
+            for (id, _) in &handler.writes {
+                readers.entry(*id).or_insert_with(Vec::new);
+            }
+            handler.dependencies(guards, &mut reached);
         }
-        for handler in self.handlers.values() {
-            if let Some(argument) = &handler.argument {
-                argument.value.slots(&mut reached);
-                for stage in &argument.staging {
-                    stage.dependencies(&mut reached);
+        let mut images = false;
+        for (key @ (node, prop), value) in &self.bindings {
+            let mut reads = BTreeSet::new();
+            value.slots(&mut reads);
+            let mut live = *prop == PropId::Value && self.controls.contains_key(node);
+            for slot in &reads {
+                if let Some(bindings) = readers.get_mut(slot) {
+                    bindings.push((key, value));
+                    live = true;
                 }
             }
-            for check in &handler.checks {
-                check.slots(&mut reached);
+            if live {
+                reached.extend(reads);
+                nodes.insert(node);
+                images |= *prop == PropId::ImageSource;
             }
-            for stage in &handler.staging {
-                stage.dependencies(&mut reached);
-            }
-            for id in &handler.derives {
-                reached.extend(&guards[*id].reads);
-            }
-        }
-        for value in bindings.values() {
-            value.slots(&mut reached);
         }
         let mut helpers = crate::expr::Helpers::default();
         let mut js = "const r=document.currentScript.parentElement;".to_string();
@@ -508,23 +508,13 @@ impl Active {
             js.push_str(&hooks.activation()?);
             js.push_str(&hooks.bootstrap(false, false)?);
         }
-        if bindings
-            .keys()
-            .any(|(_, prop)| *prop == PropId::ImageSource)
-        {
+        if images {
             js.push_str(&crate::projection::props::image_runtime(plan));
         }
         for (id, init) in self.slots.iter().filter(|(id, _)| reached.contains(id)) {
             census.record(format!("slot {id}"), "script");
             js.push_str(&format!("let s{id}={};", init.js()));
         }
-        let nodes: BTreeSet<_> = self
-            .handlers
-            .keys()
-            .map(|(node, _)| node)
-            .chain(bindings.keys().map(|(node, _)| node))
-            .chain(self.controls.keys())
-            .collect();
         for id in nodes {
             js.push_str(&format!(
                 "const n{id}=r.querySelector('[data-{}=\"{id}\"]');",
@@ -725,50 +715,50 @@ impl Active {
                     .as_ref()
                     .is_some_and(crate::control::Hooks::input_text);
             let delivery_node = node;
-            for ((node, prop), value) in &bindings {
-                let mut reads = BTreeSet::new();
-                value.slots(&mut reads);
-                if writes.iter().any(|(id, _)| reads.contains(id)) {
-                    value.helpers(&mut helpers);
-                    if *prop == PropId::Value && settling_text && node == delivery_node {
-                        // The input door repairs its own element when this callback returns.
-                        js.push_str(&format!("n{node}.model=String({});", value.js()));
-                    } else if *prop == PropId::Value {
-                        js.push_str(&format!(
+            let updates: BTreeMap<_, _> = writes
+                .iter()
+                .flat_map(|(id, _)| readers[id].iter().copied())
+                .collect();
+            for ((node, prop), value) in updates {
+                value.helpers(&mut helpers);
+                if *prop == PropId::Value && settling_text && node == delivery_node {
+                    // The input door repairs its own element when this callback returns.
+                    js.push_str(&format!("n{node}.model=String({});", value.js()));
+                } else if *prop == PropId::Value {
+                    js.push_str(&format!(
                             "{{const v=String({});if(n{node}.model!==v)controlPublish(n{node},v,false);}}",
                             value.js()
                         ));
-                    } else if *prop == PropId::ImageSource {
-                        js.push_str(&format!(
+                } else if *prop == PropId::ImageSource {
+                    js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={})n{node}.setAttribute('src',$image({}));",
                             value.js(),value.js()
                         ));
-                    } else if matches!(prop, PropId::Src | PropId::AccessibilityInvalid) {
-                        let crate::projection::props::Disposition::Attribute(name, _, _) =
-                            crate::projection::props::disposition(*prop)
-                        else {
-                            unreachable!("src and aria-invalid are attributes");
-                        };
-                        let text = format!("String({})", value.js());
-                        js.push_str(&format!(
+                } else if matches!(prop, PropId::Src | PropId::AccessibilityInvalid) {
+                    let crate::projection::props::Disposition::Attribute(name, _, _) =
+                        crate::projection::props::disposition(*prop)
+                    else {
+                        unreachable!("src and aria-invalid are attributes");
+                    };
+                    let text = format!("String({})", value.js());
+                    js.push_str(&format!(
                             "{{const value={text};if(n{node}.getAttribute('{name}')!==value)n{node}.setAttribute('{name}',value);}}"
                         ));
-                    } else if compact_form {
-                        js.push_str(&format!(
+                } else if compact_form {
+                    js.push_str(&format!(
                             "{{const text={};if(n{node}.firstChild.data!==text)n{node}.firstChild.data=text;}}",
                             value.js()
                         ));
-                    } else {
-                        if input {
-                            js.push_str(&format!("if(n{node}.firstChild.data!=={})", value.js()));
-                        }
-                        js.push_str(&format!("n{node}.firstChild.data={};", value.js()));
+                } else {
+                    if input {
+                        js.push_str(&format!("if(n{node}.firstChild.data!=={})", value.js()));
                     }
-                    for id in plan.node(NodesId(*node)).bindings.iter() {
-                        let binding = plan.binding(id);
-                        if binding.kind == BindingKind::Prop && binding.id == *prop as u16 {
-                            census.record(format!("binding {}", id.0), "script");
-                        }
+                    js.push_str(&format!("n{node}.firstChild.data={};", value.js()));
+                }
+                for id in plan.node(NodesId(*node)).bindings.iter() {
+                    let binding = plan.binding(id);
+                    if binding.kind == BindingKind::Prop && binding.id == *prop as u16 {
+                        census.record(format!("binding {}", id.0), "script");
                     }
                 }
             }
