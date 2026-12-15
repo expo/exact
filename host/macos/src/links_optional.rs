@@ -923,14 +923,14 @@ func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) 
   let open = (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? []
   return !open.contains(id)
 }
-func handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+func handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool {
   guard let dh = host.dialogHostStorage as? MacDialogHost else { return false }
   let inv: ExactSceneInvocation? = snapshot.row(id, .invocation)
   let part: ExactSceneDialogPart? = snapshot.row(id, .dialogpart)
   return dh.handleInvokerOrPart(
     buttonId: id,
     invTarget: inv?.target, invCommand: inv?.command,
-    partOwner: part?.owner, partKind: part?.part,
+    partOwner: part?.owner, partKind: part?.part, mouseValue: mouseValue,
     snapshot: snapshot)
 }
 func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
@@ -996,7 +996,7 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
 @inline(__always) func syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot) {}
 @inline(__always) func applyAppDialogCommands(_ host: SessionView, _ commands: [(UInt32, Bool)]) {}
 @inline(__always) func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
-@inline(__always) func handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool { false }
 @inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }
 "#,
         );

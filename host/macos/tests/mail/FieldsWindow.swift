@@ -547,10 +547,19 @@ extension ExactMacAppDelegate {
     guard let filter = host.views[find("filter")!] as? SceneTextField,
       let editing = filter.activeEditor
     else { fatalError("missing painted filter") }
+    guard let list = host.views[find("matches")!], list.isAccessibilityElement(),
+      list.accessibilityRole() == .list,
+      let match = host.views[find("match")!] as? SceneControlView,
+      match.isDescendant(of: list), match.isAccessibilityElement(),
+      match.accessibilityRole() == .button,
+      match.accessibilityLabel() == "Inbox", match.isAccessibilitySelected(),
+      match.accessibilityValue() as? Bool == true
+    else { fatalError("missing filter choices or initial selection") }
     checkEditor(filter, editing, inset: 11)
     checkCaret(editing, 0xcc22_88ff)
     editing.insertText("x", replacementRange: NSRange(location: 2, length: 0))
     until("update padding during typing") { text("filter-value") == "inx" }
+    precondition(!match.isAccessibilitySelected() && match.accessibilityValue() as? Bool == false)
     checkEditor(filter, editing, inset: 17)
     checkCaret(editing, 0x5773_dfff)
     guard filter.activeEditor === editing,
@@ -558,6 +567,7 @@ extension ExactMacAppDelegate {
     else { fatalError("updating the active box lost the insertion point") }
     editing.insertText("", replacementRange: NSRange(location: 2, length: 1))
     until("restore padding during typing") { text("filter-value") == "in" }
+    precondition(match.isAccessibilitySelected() && match.accessibilityValue() as? Bool == true)
     checkEditor(filter, editing, inset: 11)
     checkCaret(editing, 0xcc22_88ff)
     func mark(_ view: NSTextView, _ value: String) {

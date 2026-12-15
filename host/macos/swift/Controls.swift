@@ -328,7 +328,8 @@ class SceneBoxView: SceneIdentifiedView {
 
   override func isAccessibilityElement() -> Bool {
     guard !axHidden else { return false }
-    return isPressable || axRole == .button || axRole == .checkBox || axRole == .radioButton
+    return isPressable || axRole == .list || axRole == .button || axRole == .checkBox
+      || axRole == .radioButton
       || !axLabel.isEmpty
   }
 
@@ -451,7 +452,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 /// Interactive pressable control (`Kind::Pressable` / `Kind::Button`). Never installs per-node
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
 class SceneControlView: MacChoiceBox {
-  var onPress: (() -> Void)?
+  var onPress: ((NSEvent?) -> Void)?
   private var pressed = false
   private var face: MacButtonFace?
   private(set) var choiceSelected = false
@@ -550,7 +551,7 @@ class SceneControlView: MacChoiceBox {
     let wasPressed = pressed
     setPressed(false)
     if wasPressed && acceptsPointerPress(at: event.locationInWindow) {
-      onPress?()
+      onPress?(event)
     }
   }
 
@@ -565,7 +566,7 @@ class SceneControlView: MacChoiceBox {
       && (event.keyCode == 49 || (enter && (axRole == .link || macReturnPresses(self))))
     {
       enclosingSessionView()?.flushPendingFocusOut()
-      onPress?()
+      onPress?(nil)
       return
     }
     super.keyDown(with: event)

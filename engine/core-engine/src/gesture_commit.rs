@@ -62,6 +62,34 @@ fn height_owner(
     (style.border_box && points.is_finite() && points >= 0.).then_some(owner)
 }
 
+fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
+    if s.len() > 256 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(expected);
+    for part in s.split(',') {
+        let v = part.parse::<f64>().ok()?;
+        if !v.is_finite() {
+            return None;
+        }
+        out.push(v);
+    }
+    (out.len() == expected).then_some(out)
+}
+
+pub(super) fn mouse(value: &str) -> Option<Value> {
+    let nums = parse_n(value, 3)?;
+    let [x, y, flags] = nums[..] else { return None };
+    if !(x as f32).is_finite()
+        || !(y as f32).is_finite()
+        || !(0.0..=15.0).contains(&flags)
+        || flags.fract() != 0.0
+    {
+        return None;
+    }
+    Some(exact_core_plan::mouse_record(flags as u8, x, y))
+}
+
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
@@ -69,20 +97,6 @@ pub(super) fn parse_core_gesture_commit(
     use exact_plan::EventKind;
     use exact_scene::NativeEvent;
     let pixel = |v: f64| v.is_finite() && (v as f32).is_finite();
-    let parse_n = |s: &str, expected: usize| -> Option<Vec<f64>> {
-        if s.len() > 256 {
-            return None;
-        }
-        let mut out = Vec::with_capacity(expected);
-        for part in s.split(',') {
-            let v = part.parse::<f64>().ok()?;
-            if !v.is_finite() {
-                return None;
-            }
-            out.push(v);
-        }
-        (out.len() == expected).then_some(out)
-    };
     match kind {
         NativeEvent::SwipeRight => value
             .is_empty()
@@ -190,6 +204,26 @@ pub(super) fn parse_core_gesture_commit(
 mod tests {
     use super::*;
     use exact_scene::NativeEvent;
+
+    #[test]
+    fn press_records_preserve_coordinates_and_only_four_modifier_bits() {
+        for value in [
+            "", "1,2", "1,2,3,4", "1,2,-1", "1,2,16", "1,2,1.5", "1,NaN,0", "1e80,2,1",
+        ] {
+            assert!(mouse(value).is_none(), "{value}");
+        }
+        assert_eq!(
+            mouse("-17,2.5,6"),
+            Some(Value::record(vec![
+                Value::Bool(false),
+                Value::Bool(true),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Number(-17.),
+                Value::Number(2.5),
+            ]))
+        );
+    }
 
     #[test]
     #[cfg(exact_host_appkit)]

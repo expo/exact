@@ -298,7 +298,7 @@ extension SessionView {
   }
 
   func performAccessiblePress(
-    _ id: UInt32, shortcut: Bool = false, queuedGeneration: UInt32? = nil,
+    _ id: UInt32, shortcut: Bool = false, queuedGeneration: UInt32? = nil, mouse: NSEvent? = nil,
     stillEligible: () -> Bool = { true }
   ) -> Bool {
     flushPendingFocusOut()
@@ -319,8 +319,15 @@ extension SessionView {
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
+    let mouseValue: String
+    if macPressMouse, let mouse {
+      let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
+      mouseValue = "\(p.x),\(p.y),\(macMouseModifiers(mouse))"
+    } else {
+      mouseValue = ""
+    }
     // 1. Check dialog invoker or dialog action part first (`apps/apple-alerts`).
-    if macosHasDialogs && handleAppDialogPress(self, id, snapshot) {
+    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) {
       return true
     }
     // 2. Check authored `href` internal/external navigation (`apps/apple-navigation`).
@@ -331,6 +338,11 @@ extension SessionView {
       revision: snapshot.header.revision, node: id, generation: node.generation)
     if shortcut {
       guard shortcutInput.post(session, target, snapshot) else { return false }
+    } else if !mouseValue.isEmpty {
+      guard
+        postAppNativeEvent(
+          session, target, SceneNativeEvent.activate.rawValue, mouseValue, snapshot)
+      else { return false }
     } else if !postAppPress(session, target, snapshot) {
       return false
     }
@@ -338,6 +350,16 @@ extension SessionView {
     take()
     return true
   }
+}
+
+func macMouseModifiers(_ event: NSEvent) -> Int {
+  let flags = event.modifierFlags
+  var modifiers = 0
+  if flags.contains(.shift) { modifiers |= 1 }
+  if flags.contains(.control) { modifiers |= 2 }
+  if flags.contains(.option) { modifiers |= 4 }
+  if flags.contains(.command) { modifiers |= 8 }
+  return modifiers
 }
 
 /// Format macOS `NSEvent` into the canonical 4-line Exact native key event wire payload:

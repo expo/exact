@@ -28,7 +28,7 @@ class MacChoiceBox: SceneBoxView {
   let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
   let on = ((authored?.state ?? 0) & macChoiceMask) != 0
   let role = snapshot.role(id)
-  let hasValue = on || role == .radio || role == .checkbox || role == .tab
+  let hasValue = on || role == .radio || role == .checkbox || role == .tab || role == .option
   if view.choiceSelected != on { view.setAccessibilitySelected(on) }
   view.applyChoiceValue(hasValue ? NSNumber(value: on) : nil)
 }

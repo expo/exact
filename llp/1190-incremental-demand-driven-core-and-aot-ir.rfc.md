@@ -931,6 +931,15 @@ A dropped scroll is compared as a taken one is: `compare_scroll` requires an abs
 
 AppKit admits a layout `pan` without a gesture program or pointer handler. The transform row carries the scroll axis and listener bits. Use the native two-number intake for movement and release (LLP 1215.003 D3).
 
+A press may take a trailing `MouseEvent`. Resolve the mounted component
+action and its bound arguments before checking whether the action needs
+this record. Two uses of one row can have different signatures. Fill an
+unsupplied record with false modifiers and zero client coordinates for
+keyboard or assistive activation. An AppKit mouse activation carries
+finite client x and y followed by the four integral modifier bits. Check
+the payload before action delivery. Bind the fields in declaration order
+and retain the original input for replay.
+
 AppKit admits `pointerdown`, `pointermove` and `pointerup` on the native input path. Validate the shown slot, generation and listener for each event. Decode seven finite numbers in at most 256 bytes and reject invalid button transitions, pressure outside 0 through 1 and modifier masks outside four bits. The primary mouse has pointer id 1. Its button is 0 on down and up and −1 on motion. Supply the typed `PointerEvent` only when the resolved handler has a parameter after its bound arguments.
 
 Measure the old AppKit list window and restore the anchor before choosing its next bounds. Use the same bounds for mounting and feedback. For a step up to one viewport, use at most one viewport of any buffer clipped by the document edge to keep rows already mounted at the opposite edge.

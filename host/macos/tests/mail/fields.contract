@@ -126,9 +126,11 @@ component App:
           id="filter", bind=filterText,
           padding-left=(filterText == "inx" ? 16 : 10), padding-right=(filterText == "inx" ? 16 : 10),
           box-sizing="border-box", border-width=1, border-style="solid", border-color="#555555",
-          aria-label="Filter", testId="filter", width=320, height=30
+          aria-label="Filter", testId="filter", width=320, height=30, flex="none"
         )
-        text(filterText, testId="filter-value")
+        row role="listbox" testId="matches":
+          view role="option" tabindex=-1 aria-label="Inbox" aria-selected=(filterText == "in") press=editQuery("in") testId="match":
+            text(filterText, testId="filter-value")
         if draftPrompt == "":
           input(
             type="email", multiple=true, bind=addresses, placeholder="To", text-align=(addresses == "" ? "right" : "center"), font-family="ui-rounded", font-size=14, appearance="none", box-sizing="border-box",

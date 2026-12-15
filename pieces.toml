@@ -377,6 +377,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
   [73, "Resolve installed Android and macOS host parts and prepare AppDrop APKs (LLP 1172.008.002)."],
   [41, "Build local Swift providers and device IPAs from installed parts (LLP 1242)."],
   [3, "List app URL handlers in the linked package inspection (LLP 1172.008.003 D6)."],
@@ -1203,6 +1204,7 @@ grow = [
   [20, "Link displayed subtree capture only for UIKit products with motion and box shadows (LLP 1258.003 D2)."],
   [174, "Cache and draw fitted UIKit dashes and dots for selected plans and scene fixtures (LLP 1172.023.000)."],
   [1, "Join outer shadows added during button release to the control’s transform curve (LLP 1172.012 E1)."],
+  [6, "Retain worker activation for a mouse press with a sample (LLP 1252 D3)."],
 ]
 
 [[piece]]
@@ -1840,6 +1842,7 @@ grow = [
   [8, "Publish a border pattern row only for sides that draw dots or dashes (LLP 1172.023.000)."],
   [19, "Expand implied style metrics before selecting the border painter for open, dotted or dashed styles."],
   [3, "Use the operation tag for root-relative corners alongside rotation operands (LLP 1190 C5 and LLP 1172.012 E1)."],
+  [58, "Bind optional press records after resolving component actions and validate AppKit samples (LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -3104,6 +3107,8 @@ seeded = "cargo test -p exact-delivery --test seeds -- --ignored --nocapture"
 interface = "delivery/src/lib.rs"
 ceiling = 2705
 grow = [
+  [624, "Check signed fleet histories, switch origin snapshots and adopt a pinned mount (LLP 1265.006 D4 and LLP 1265.006.000 D2)."],
+  [3, "Verify every linked head before switching a release set (LLP 1265.006 D4)."],
   [234, "Add directional EvolutionManifest admission, Beta sourced-collection OTA refusal, RollbackEvent, and SafeModeRefusal (LLP 1209.000 D3, LLP 1209.004 D2)."],
   [243, "Add opt-in release fault capture, offline sidecar symbolication, and bounded RUM/game field telemetry (LLP 1209.004 D1, D3)."],
   [558, "Add shared session-scoped HostSession controller, unified DeliveryBootstrap schema, and streaming metadata/blob staging per LLP 1172.014 and LLP 1193."],
@@ -3538,6 +3543,8 @@ grow = [
   [224, "Bind a routed header search to its AppKit toolbar editor. LLP 1252 D3."],
   [-29, "Use scene positions for split entries and remove the second placement. LLP 1252 D3."],
   [40, "Select load listeners on local frames and verify one notification per measured document (LLP 1253.002 D3)."],
+  [63, "Select mouse delivery for press actions that take the event and carry the release sample (LLP 1252 D3)."],
+  [1, "Expose an unnamed list container and option selection through AppKit (LLP 1252 D3)."],
 ]
 
 [[piece]]

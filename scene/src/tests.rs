@@ -221,6 +221,10 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
     assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
     assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
+    assert!(Role::Listbox.presented(Host::Appkit));
+    assert!(!Role::Listbox.presented(Host::Uikit));
+    assert!(Role::Listbox.contains().contains(&Role::Option));
+    assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).

@@ -449,8 +449,8 @@ where
                     | exact_scene::NativeEvent::Close
                     | exact_scene::NativeEvent::RequestClose),
                 request,
-                ..
-            } => self.dispatch_native_dialog(*target, *kind, *request, writes),
+                value,
+            } => self.dispatch_native_dialog(*target, *kind, *request, value, writes),
             #[cfg(exact_native)]
             Event::Native {
                 target,
@@ -983,6 +983,7 @@ where
         target: Target,
         kind: exact_scene::NativeEvent,
         request: u64,
+        value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let Some(id) = self.live_native_slot(target, kind == exact_scene::NativeEvent::Activate)
@@ -991,6 +992,14 @@ where
         };
         let (verdict, allowed) = match kind {
             exact_scene::NativeEvent::Activate => {
+                let mouse = if cfg!(exact_host_appkit) && !value.is_empty() {
+                    let Some(record) = gesture_commit::mouse(value) else {
+                        return Verdict::AppRefused;
+                    };
+                    Some(record)
+                } else {
+                    None
+                };
                 let event = exact_plan::EventKind::Press;
                 let has = self
                     .session
@@ -999,7 +1008,7 @@ where
                     .handler(id, event)
                     .is_some();
                 let verdict = if has {
-                    self.deliver_action(id, event, None, writes)
+                    self.deliver_action(id, event, mouse, writes)
                 } else {
                     Verdict::Accepted
                 };

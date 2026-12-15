@@ -153,12 +153,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let event = c.last
     let offset = box.convert(event.locationInWindow, from: nil)
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
-    let flags = event.modifierFlags
-    var modifiers = 0
-    if flags.contains(.shift) { modifiers |= 1 }
-    if flags.contains(.control) { modifiers |= 2 }
-    if flags.contains(.option) { modifiers |= 4 }
-    if flags.contains(.command) { modifiers |= 8 }
+    let modifiers = macMouseModifiers(event)
     let pressed = kind != .pointerup && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0
     let payload =
@@ -293,7 +288,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
           box.isPressable,
           box.acceptsPointerPress(at: p)
         {
-          _ = host.performAccessiblePress(c.node)
+          _ = host.performAccessiblePress(c.node, mouse: event)
         }
       } else {
         c.record(event)
