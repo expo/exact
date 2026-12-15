@@ -164,6 +164,10 @@ pub(super) struct Case {
     pub(super) settings: Option<Arc<Settings>>,
 }
 
+pub(super) fn reloads(test: &TestDecl) -> bool {
+    test.steps.iter().any(|s| matches!(s, Step::Reload { .. }))
+}
+
 pub(crate) fn run_case<T>(
     app: &Path,
     carrying: Carrying,
@@ -181,22 +185,19 @@ pub(crate) fn run_case<T>(
     let dir = Dir::fresh()?;
     let case = Case {
         faults: Faults::default(),
-        settings: test
-            .steps
-            .iter()
-            .any(|s| matches!(s, Step::Reload { .. }))
-            .then(Arc::default),
+        settings: reloads(test).then(Arc::default),
     };
-    let close = |handle: crate::Handle| {
+    let mut warnings = Vec::new();
+    let mut close = |handle: crate::Handle| -> Result<(), String> {
         let ended = crate::close(&dir.0).map_err(|refusal| refusal.message)?;
         handle.join();
-        Ok(ended)
+        warnings.extend(crate::after_close(Ok(()), Ok(ended))?.1);
+        Ok(())
     };
     let mut handle = None;
-    let mut warnings = Vec::new();
     let mut launch = || {
         if let Some(previous) = handle.take() {
-            warnings.extend(crate::after_close(Ok(()), close(previous))?.1);
+            close(previous)?;
         }
         let started = crate::start_chosen(
             &dir.0,
@@ -208,26 +209,28 @@ pub(crate) fn run_case<T>(
         let Started::New(session) = started else {
             return Err("a session already answered at a fresh test directory".into());
         };
-        handle = Some(session);
-        Client::connect(&dir.0).map_err(|error| error.to_string())
+        match Client::connect(&dir.0) {
+            Ok(client) => {
+                handle = Some(session);
+                Ok(client)
+            }
+            Err(error) => {
+                close(session)?;
+                Err(error.to_string())
+            }
+        }
     };
-    let result = (|| {
-        let mut client = launch()?;
-        let mut assertions = Vec::new();
-        let refused = run_lines(
-            &mut client,
-            test,
-            &case.faults,
-            app,
-            &mut assertions,
-            launch,
-        )
-        .err();
-        read(&mut client, report(&case.faults, assertions, refused))
-    })();
-    let closing = handle.map_or_else(|| Ok(Default::default()), close);
-    let (value, last) = crate::after_close(result, closing)?;
-    warnings.extend(last);
+    let mut client = launch()?;
+    let faults = &case.faults;
+    let mut assertions = Vec::new();
+    let steps = run_lines(&mut client, test, faults, app, &mut assertions, launch);
+    let Some(handle) = handle else {
+        return Err(steps.expect_err("only a failed reload leaves no live session"));
+    };
+    let result = read(&mut client, report(faults, assertions, steps.err()));
+    let closed = close(handle);
+    let value = result?;
+    closed?;
     Ok((value, warnings))
 }
 
