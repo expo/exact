@@ -300,6 +300,9 @@ pub(super) fn check_source(
             target,
             host,
         };
+        let android_url = (host == "android")
+            .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
+            .and_then(Result::err);
         if host != "linux" && (preview || !is_origin) {
             let mut admission_sites = admit::Sites::new();
             let column = if host == "ios" {
@@ -317,6 +320,7 @@ pub(super) fn check_source(
                 exact_core_link::dynamic_images(column)
                     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan))
                     .with_wakelock(matches!(host, "ios" | "android"))
+                    .with_android_open_url(host == "android")
             };
             let admission_host = match host {
                 "macos" => AdmissionHost::AppKit,
@@ -337,6 +341,9 @@ pub(super) fn check_source(
                     &admission_sites,
                     |k| match (preview, host, k) {
                         (true, _, _) => None,
+                        (_, "android", "command.openURL.reply") => {
+                            android_url.as_ref().map(|(_, message)| message.clone())
+                        }
                         (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
                             Some(CANVAS_ROTATION.into())
                         }
@@ -397,6 +404,11 @@ pub(super) fn check_source(
                     None,
                     files,
                 );
+            }
+            if let Some((key, message)) = android_url {
+                if is_origin || key != "command.openURL.reply" {
+                    refuse(message, Some(key.into()), None, Default::default());
+                }
             }
             if let Err(message) =
                 exact_core_link::app_clipboard_writer(&plan, &app_dir.join("app.json"))

@@ -384,6 +384,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [12, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1258.001 D3)."],
   [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
   [73, "Resolve installed Android and macOS host parts and prepare AppDrop APKs (LLP 1172.008.002)."],
   [41, "Build local Swift providers and device IPAs from installed parts (LLP 1242)."],
@@ -1317,6 +1318,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [100, "Admit standalone Android openURL commands, reject replies and select the bridge links (LLP 1258.001 D3)."],
   [35, "Keep typed provider delivery and conditional clipboard admission alongside native list feedback and its checks (LLP 1172.008.003 D4)."],
   [120, "Select development evaluation while preserving platform-specific admission, settings and measurements (LLP 1172.008.002 D1)."],
   [2, "Guard the terminal wake and dispose of caught callback payloads."],
@@ -3141,6 +3143,7 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
+  [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1258.001 D3)."],
   [-3, "Consolidate Android window entry points for app-owned previews and products (LLP 1172.008.003 D4)."],
   [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
   [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
@@ -3211,6 +3214,7 @@ seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
 grow = [
+  [22, "Stage Android URL grants and verify both sides of the selected JNI bridge (LLP 1258.001 D3)."],
   [13, "Require cold and warm URL entry points when verifying a protocol route (LLP 1172.008.003 D4)."],
   [22, "Resolve Rust tools only for a source build or world verification (LLP 1172.008.002 D5)."],
   [62, "Check callback routes against the plan before staging and during APK verification (LLP 1172.008.003 D4)."],

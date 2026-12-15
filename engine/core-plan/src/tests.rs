@@ -1201,3 +1201,36 @@ fn clip_rule_needs_a_literal_on_a_vector_node() {
         );
     }
 }
+
+#[test]
+fn android_open_url_needs_the_bridge_and_the_command_drain() {
+    let compile = |args: &str| {
+        contract::compile(&format!(
+            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
+        )).unwrap()
+    };
+    let open = compile("\"app-settings:\"");
+    let reply = compile("\"https://example.com\", \"status\"");
+    assert!(open_url_required(&open) && !open_url_required(&reply));
+    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
+        for linked in [false, true] {
+            let mut links = DYNAMIC.with_android_open_url(linked);
+            for drain in [false, true] {
+                if drain {
+                    links.property_mask |= HOST_COMMANDS;
+                }
+                let missing = |plan: &exact_plan::Plan| {
+                    links.admit_on(host, plan, |_, _| {}).unwrap().missing
+                };
+                let bridge = linked && host == AdmissionHost::AndroidCanvas;
+                assert_eq!(
+                    missing(&open).contains_key("command.openURL"),
+                    !(bridge && drain)
+                );
+                let refused = missing(&reply);
+                assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
+                assert_eq!(refused.contains_key("command.openURL"), !bridge);
+            }
+        }
+    }
+}

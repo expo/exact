@@ -64,11 +64,14 @@ pub fn appkit_command(name: &str) -> bool {
 
 #[cfg(not(exact_core_no_std))]
 mod queries;
+
+/// The hybrid builder selects the same bridge for the emitter and the Android library.
+pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, dialog_commands_required,
     haptic_commands_required, has_app_sources, list_seek_required, needs_dialogs, never_wakes,
-    root_font_command_required, surface_resource_reads, wakelock_required,
+    open_url_required, root_font_command_required, surface_resource_reads, wakelock_required,
 };
 mod regions;
 mod sites;
@@ -117,13 +120,14 @@ pub use exact_core_data::viewport as viewport_data;
 pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender,
-    RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS,
-    BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS, COMPONENTS,
-    CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, GUARD_CALLS, HIDDEN_TEXT, HOST_COMMANDS,
-    HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS, MOUNTED_STYLE,
-    NATIVE_BAR, OPTIONAL_DISPLAY, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
-    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
-    TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink,
+    ANDROID_OPEN_URL, BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION,
+    CLIPBOARD_WRITER, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, GUARD_CALLS,
+    HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS,
+    LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAGINATED, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS,
+    SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA,
+    WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
@@ -188,12 +192,28 @@ pub fn sets_root_font(used: &Counts) -> bool {
     used.contains_key(support::ROOT_FONT_KEY)
 }
 
+#[inline]
+fn android_opener(host: AdmissionHost, mask: u32) -> bool {
+    cfg!(any(exact_android_open_url, not(target_os = "android")))
+        && host == AdmissionHost::AndroidCanvas
+        && mask & ANDROID_OPEN_URL != 0
+}
+
 impl Links {
     pub const fn with_clipboard_writer(mut self, linked: bool) -> Self {
         if linked {
             self.property_mask |= CLIPBOARD_WRITER;
         } else {
             self.property_mask &= !CLIPBOARD_WRITER;
+        }
+        self
+    }
+
+    pub const fn with_android_open_url(mut self, linked: bool) -> Self {
+        if linked {
+            self.property_mask |= ANDROID_OPEN_URL;
+        } else {
+            self.property_mask &= !ANDROID_OPEN_URL;
         }
         self
     }
@@ -314,6 +334,7 @@ impl Links {
                     (SELECT & self.property_mask & HOST_COMMANDS != 0
                         && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
                             || ((appkit || uikit) && matches!(key, "command.scrollIntoView" | "command.openURL"))
+                            || (android_opener(host, self.property_mask) && key == "command.openURL")
                             || (uikit && key == "command.scrollBy")
                             || (appkit && key == "command.selectText")
                             || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))

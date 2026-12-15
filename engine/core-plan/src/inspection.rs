@@ -219,13 +219,14 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 let dormant_copy = copy && !writer;
                 let name = if copy && writer { "copyText" } else { name };
                 if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {
-                    // Apple hosts can open a URL but cannot yet send `opened`
+                    // The native openers cannot yet send `opened`
                     // or `failed` back to a named element.
                     if SELECT & HOST_COMMANDS != 0
                         && name == "openURL"
                         && i.second == 2
                         && (host == AdmissionHost::AppKit
-                            || native_tables::uikit_scene(host, links.style_column))
+                            || native_tables::uikit_scene(host, links.style_column)
+                            || android_opener(host, links.property_mask))
                     {
                         mapped("command.openURL.reply".into(), 1);
                     } else {

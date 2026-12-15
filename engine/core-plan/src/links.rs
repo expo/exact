@@ -470,6 +470,8 @@ pub const CLIPBOARD_WRITER: u32 = 4;
 /// test that asserts it (LLP 1172.008.001 D2). Admission-only; the style link selects
 /// STYLED at this position in the engine mask.
 pub const WAKELOCK: u32 = 8;
+/// Admission only. The style link selects BOUND_STYLE at this position in the engine mask.
+pub const ANDROID_OPEN_URL: u32 = 16;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -546,7 +548,14 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         i += 1;
     }
     assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
-    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | CLIPBOARD_WRITER | WAKELOCK) == 0);
+    assert!(
+        mask & (LITERAL_COLOURS
+            | DECODE_COMPONENTS
+            | CLIPBOARD_WRITER
+            | WAKELOCK
+            | ANDROID_OPEN_URL)
+            == 0
+    );
     assert!(
         mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0

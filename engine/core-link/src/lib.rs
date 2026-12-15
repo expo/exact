@@ -15,6 +15,8 @@ use exact_core_plan::{
     binding_closed_values, grid_column_count, grid_guard_in_scope, grid_template_id,
     grid_templates, paint, parse_scalar_open, style_operand, theme_fixed_literal, THEME,
 };
+mod android_url;
+pub use android_url::android_open_url;
 mod development;
 mod fonts;
 mod grid;
@@ -531,7 +533,10 @@ fn emit_for_with_sites(
     base_links = base_links.with_clipboard_writer(clipboard_writer);
     let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
         && exact_core_plan::wakelock_required(p);
-    base_links = base_links.with_wakelock(wakelock);
+    let android_url = host == AdmissionHost::AndroidCanvas && exact_core_plan::ANDROID_URL_BRIDGE;
+    base_links = base_links
+        .with_wakelock(wakelock)
+        .with_android_open_url(android_url);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     native::require_presenters(p, native_target)?;
@@ -796,36 +801,28 @@ fn emit_for_with_sites(
     }
     // The navigation choices, by what the plan sets and declares.
     property_mask |= rows | exact_core_plan::native_bar(p) | exact_core_plan::tabs(p);
-    if exact_core_plan::needs_paint_order(&admission.used) {
-        property_mask |= exact_core_plan::PAINT_ORDER;
-    }
-    if admission
-        .used
-        .contains_key(exact_core_plan::POSITIONED_VIEWPORT_GEOMETRY)
-    {
-        property_mask |= exact_core_plan::VIEWPORT_MINIMA;
-    }
-    if !p.timers.is_empty() {
-        property_mask |= exact_core_plan::TIMERS;
-    }
-    if !p.resource_pages.is_empty() {
-        property_mask |= exact_core_plan::PAGINATED;
-    }
-    if p.uses_components_format() {
-        property_mask |= exact_core_plan::DECODE_COMPONENTS;
-    }
-    if plan_uses_host_commands(p)
+    use exact_core_plan as cp;
+    let used = &admission.used;
+    let bit = |on, flag| if on { flag } else { 0 };
+    let host_commands = plan_uses_host_commands(p)
         || (host == AdmissionHost::UIKit && plan_uses_element_scroll(p))
-        || (host == AdmissionHost::AppKit && admission.used.contains_key("command.scrollIntoView"))
+        || (host == AdmissionHost::AppKit && used.contains_key("command.scrollIntoView"))
         || (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-            && (admission.used.contains_key("command.share")
-                || admission.used.contains_key("command.openURL")))
-    {
-        property_mask |= exact_core_plan::HOST_COMMANDS;
-    }
-    if exact_core_plan::sets_root_font(&admission.used) {
-        property_mask |= exact_core_plan::ROOT_FONT;
-    }
+            && (used.contains_key("command.share") || used.contains_key("command.openURL")));
+    property_mask |= bit(cp::needs_paint_order(used), cp::PAINT_ORDER)
+        | bit(
+            used.contains_key(cp::POSITIONED_VIEWPORT_GEOMETRY),
+            cp::VIEWPORT_MINIMA,
+        )
+        | bit(!p.timers.is_empty(), cp::TIMERS)
+        | bit(!p.resource_pages.is_empty(), cp::PAGINATED)
+        | bit(p.uses_components_format(), cp::DECODE_COMPONENTS)
+        | bit(
+            android_url && used.contains_key("command.openURL"),
+            cp::ANDROID_OPEN_URL | cp::HOST_COMMANDS,
+        )
+        | bit(host_commands, cp::HOST_COMMANDS)
+        | bit(cp::sets_root_font(used), cp::ROOT_FONT);
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"

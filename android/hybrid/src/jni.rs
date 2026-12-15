@@ -1443,3 +1443,21 @@ pub unsafe extern "C" fn Java_exact_android_LocalCalls_sample(
     (&mut *(handle as *mut Session)).publish_local_sample(ticket as u64, sequence as u64, &bytes)
         as JBoolean
 }
+
+#[cfg(exact_android_open_url)]
+#[no_mangle]
+pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
+    env: JNIEnv,
+    _: JClass,
+    handle: JLong,
+) -> JObjectArray {
+    let Some(session) = (handle as *mut Session).as_mut() else {
+        return ptr::null_mut();
+    };
+    if session.open_urls.is_empty() {
+        return ptr::null_mut();
+    }
+    let urls = new_string_array(env, &session.open_urls);
+    session.open_urls.clear();
+    urls
+}

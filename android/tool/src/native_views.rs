@@ -208,10 +208,13 @@ pub fn stage_android_native_views(
     let mut sources = 0;
     let has_views = exact_core_link::plan_uses_native_views(plan);
     let routes = local::protocol_routes(app)?;
+    let open_url = exact_core_link::android_open_url(plan, app, false)
+        .map_err(|(key, message)| format!("{key}: {message}"))?;
     let orientation = crate::activity::orientation(app)?;
     protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
-    if !has_views && !has_local && routes.is_empty() && orientation.is_none() {
+    if !has_views && !has_local && routes.is_empty() && orientation.is_none() && open_url.is_none()
+    {
         return Ok(0);
     }
     let root = app.canonicalize().map_err(|e| e.to_string())?;
@@ -327,6 +330,24 @@ pub fn stage_android_native_views(
         if name == "nosensor" {
             write(dir, "natural-orientation", "")?;
         }
+    }
+    if let Some(grants) = open_url {
+        // Direct startActivity needs no package queries, even on Android 11+.
+        // Only registered inbound protocols also get a VIEW filter.
+        let schemes = grants.iter().chain(routes.keys()).collect::<BTreeSet<_>>();
+        let names = schemes
+            .into_iter()
+            .map(|s| protocol::literal(s))
+            .collect::<Result<Vec<_>>>()?;
+        fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
+        write(
+            dir,
+            "url/OpenUrlGrants.kt",
+            &format!(
+                "package exact.android\n\ninternal val openUrlGrants: Set<String> = setOf({})\n",
+                names.join(", ")
+            ),
+        )?;
     }
     let manifest = protocol::stage(dir, manifest, &routes)?;
     write(dir, "AndroidManifest.xml", &manifest)?;

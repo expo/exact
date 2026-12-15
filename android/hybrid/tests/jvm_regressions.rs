@@ -2,6 +2,8 @@
 //! stub configurations against `android-36/android.jar` and running
 //! `exact.android.AndroidHybridRegressionTest` (`LLP 1177.010` W1 executable check).
 
+#[cfg(exact_android_open_url)]
+mod wire;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -215,6 +217,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
@@ -479,5 +482,76 @@ object PlainStubParityTest {
     assert!(
         video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
         "unexpected VideoCanvasTest output: {video_stdout}"
+    );
+}
+
+// Build and test exact-android with --cfg exact_android_canvas --cfg exact_android_open_url.
+// Point EXACT_ANDROID_JNI at the resulting host cdylib.
+#[cfg(exact_android_open_url)]
+#[test]
+#[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
+fn open_url_across_jni() {
+    let lib = PathBuf::from(std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI"));
+    let root = repo_root().join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-url-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let jar = stage.0.join("url.jar");
+    let mut sources = Vec::new();
+    collect_files(&root.join("tests/jvm/url"), "kt", None, &mut sources);
+    run_checked(
+        Command::new(find_kotlinc().unwrap())
+            .args(["-jvm-target", "17", "-include-runtime", "-cp"])
+            .arg(find_android_jar().unwrap())
+            .arg(root.join("app/src/main/java/exact/android/url/OpenUrl.kt"))
+            .args(sources)
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc OpenUrlTest",
+    );
+    let mut ids = Vec::new();
+    for (name, update) in [("command", ""), ("update", "    label = \"Done\"\n")] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state label = "Open"
+  action go:
+{update}    openURL("app-settings:")
+    openURL("https://example.com")
+    openURL("EDITOR://item/🚀")
+  view:
+    button press=go testId="open":
+      text label
+"#
+        ))
+        .unwrap();
+        let bytes = plan.encode();
+        fs::write(stage.0.join(format!("{name}.plan")), &bytes).unwrap();
+        let mut session = exact_android::Session::boot(
+            &bytes,
+            1,
+            exact_engine_api::Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            Default::default(),
+            exact_android::FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(session.take_delta().unwrap());
+        let id = mirror.by_test_id("open").unwrap();
+        ids.push((id, mirror.nodes[&id].generation));
+    }
+    assert_eq!(ids[0], ids[1]);
+    run_checked(
+        Command::new("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([jar, find_android_jar().unwrap()]).unwrap())
+            .arg("exact.android.OpenUrlTest")
+            .arg(lib.canonicalize().unwrap())
+            .arg(&stage.0)
+            .arg(ids[0].0.to_string())
+            .arg(ids[0].1.to_string()),
+        "java OpenUrlTest",
     );
 }

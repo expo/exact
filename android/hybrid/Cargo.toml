@@ -62,6 +62,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_wakelock)',
+  'cfg(exact_android_open_url)',
   'cfg(exact_video)',
   'cfg(exact_dialogs)',
   'cfg(exact_vectors)',

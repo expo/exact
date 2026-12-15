@@ -6,11 +6,13 @@ pub(super) fn verify(
     classes: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
+    let open_url = exact_core_plan::open_url_required(plan);
     let wake = exact_core_plan::wakelock_required(plan);
     for (name, required) in [
         ("exact.android.LocalCalls", calls),
         ("exact.android.app.GeneratedLocalCalls", calls),
         ("exact.android.power.WakeNative", wake),
+        ("exact.android.OpenUrlNative", open_url),
     ] {
         if classes.contains(name) != required {
             return Err(format!(
@@ -23,6 +25,7 @@ pub(super) fn verify(
         ("Java_exact_android_LocalCalls_complete", calls),
         ("Java_exact_android_LocalCalls_sample", calls),
         ("Java_exact_android_power_WakeNative_takeDelta", wake),
+        ("Java_exact_android_OpenUrlNative_take", open_url),
     ] {
         let exported = symbols
             .lines()
