@@ -550,7 +550,7 @@ pub(crate) fn select_with_modules(
         app_modules,
         app_module_views: local_views,
         worker_haptics: false,
-        wakelock: false,
+        wakelock: exact_core_plan::wakelock_required(plan),
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         file_picker: false,

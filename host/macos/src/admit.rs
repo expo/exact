@@ -99,14 +99,37 @@ fn motion_refusals(plan: &Plan) -> Vec<MacosAdmissionRefusal> {
     out
 }
 
-pub(super) fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>, bool) {
+pub(super) fn presentation_refusals(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+) -> (Vec<MacosAdmissionRefusal>, bool) {
     let motion = motion_refusals(plan);
     let has_motion = !motion.is_empty();
     let refusals = pull_to_refresh_refusal(plan)
         .into_iter()
         .chain(motion)
+        .chain(check_clipboard(plan, app_dir, is_origin).err())
+        .chain(wakelock_refusal(plan, app_dir, is_origin))
         .collect();
     (refusals, has_motion)
+}
+
+fn wakelock_refusal(plan: &Plan, app_dir: &Path, is_origin: bool) -> Option<MacosAdmissionRefusal> {
+    if !exact_core_plan::wakelock_required(plan) {
+        return None;
+    }
+    let message = match crate::build::app_has_worlds(app_dir) {
+        Ok(false) if !is_origin => return None,
+        Ok(_) => "This macOS host has no screen wake reader".into(),
+        Err(error) => error,
+    };
+    Some(MacosAdmissionRefusal {
+        key: Some("prop.wakelock".into()),
+        sites: BTreeSet::new(),
+        message,
+        guidance: Some("Omit `wakelock` or build a standalone AppKit app without a world.".into()),
+    })
 }
 
 /// Checks whether `plan` at `app_dir` is admitted for native macOS without invoking Cargo or Swift.
@@ -179,8 +202,7 @@ pub fn check_macos_plan(
     if config.store {
         crate::calls::store_package(app_dir, false).map_err(general)?;
     }
-    let (mut refusals, has_motion_refusal) = presentation_refusals(plan);
-    refusals.extend(check_clipboard(plan, app_dir, is_origin).err());
+    let (mut refusals, has_motion_refusal) = presentation_refusals(plan, app_dir, is_origin);
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);
         if let Err(err) = exact_core_link::emit_appkit(

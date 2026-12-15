@@ -141,3 +141,25 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
         assert_eq!(run.stdout, format!("{}\n", bound + label).as_bytes());
     }
 }
+
+#[test]
+fn wakelock_requires_a_standalone_window_in_check_and_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = "component App:\n  view:\n    column wakelock=\"screen\":\n      text \"Play\"\n";
+    fs::write(app.join("app.contract"), source).unwrap();
+    let plan = contract::compile(source).unwrap();
+    crate::admit_plan(&plan, app, false).unwrap();
+    super::compile_presented_app(app, None).unwrap();
+    let origin = crate::admit_plan(&plan, app, true).unwrap_err();
+    assert_eq!(origin[0].key.as_deref(), Some("prop.wakelock"));
+
+    fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let check = crate::admit_plan(&plan, app, false).unwrap_err();
+    let Err(super::BuildError::Presentation(build)) = super::compile_presented_app(app, None)
+    else {
+        panic!("a world has no wake reader");
+    };
+    assert_eq!(check, build.refusals);
+    assert_eq!(check, origin);
+}

@@ -607,6 +607,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [38, "Publish the committed wake record on the Apple worker and share the reader declaration across Apple hosts (LLP 1172.008.001 D2)."],
   [3, "Use dynamic Core links in the AppKit module preview archive (LLP 1172.008.002 D5)."],
   [3, "Resolve macOS host sources from the installed compiler core (LLP 1172.008.002 D5)."],
   [3, "Keep Swift provider source lines in device dSYMs (LLP 1265.000 D1)."],
@@ -3466,6 +3467,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [100, "Select a standalone AppKit wake reader and share one display assertion across visible windows (LLP 1172.008.001 D2)."],
   [86, "Match installed development and release archives to the native recipe (LLP 1172.008.002 D5)."],
   [5, "Bind delivery to the compiled local providers (LLP 1172.008.003 D6)."],
   [2, "Link the clipboard adapter separately from the reusable host (LLP 1172.008.002 D5)."],

@@ -208,8 +208,7 @@ fn compile_presented_app(
 ) -> Result<PresentedApp, BuildError> {
     let (plan, map, envelope) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
-    let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
-    refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
+    let (refusals, _) = crate::admit::presentation_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,
@@ -1125,6 +1124,7 @@ pub fn build_dev_generation_observing(
     let has_worlds = app_has_worlds(&app_dir)?;
     // These capabilities need a per-app archive or generated bindings (LLP 1258.002 D2).
     if needs_tier2
+        || exact_core_plan::wakelock_required(plan)
         || exact_core_plan::clipboard_writer_required(plan)
         || crate::reader::selected(plan)
         || compiled.packages.selected()

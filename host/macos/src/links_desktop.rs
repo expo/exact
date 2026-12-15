@@ -5,12 +5,19 @@
 use crate::build::SelectedPlan;
 
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    let prefix = if selected.worker_engine {
+        "exact_worker_"
+    } else {
+        selected.captured.map_or("exact_session_", |c| c.prefix())
+    };
+    if selected.archive_plan.wakelock {
+        exact_apple_tool::build::wakelock::register(prefix, header, swift);
+        swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));
+        swift.push_str(include_str!("../swift/Wakelock.swift"));
+    } else {
+        swift.push_str("@inline(__always) func syncMacWakelock(_: SessionView) {}\n@inline(__always) func closeMacWakelock(_: SessionView) {}\n");
+    }
     if selected.archive_plan.clipboard_writer {
-        let prefix = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            selected.captured.map_or("exact_session_", |c| c.prefix())
-        };
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainClipboardWrites(_: SessionView) {}\n@inline(__always) func closeClipboardWriter(_: SessionView) {}\n");

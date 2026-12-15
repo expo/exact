@@ -1159,8 +1159,7 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
                 .unwrap()
                 .missing
                 .contains_key("prop.wakelock");
-            let admitted = linked && host != AdmissionHost::AppKit;
-            assert_eq!(missing, !admitted, "{name} linked={linked}");
+            assert_eq!(missing, !linked, "{name} linked={linked}");
         }
     }
     // The column holds the request's string; no other carried property changes its kind.
