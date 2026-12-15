@@ -1144,6 +1144,13 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 refuse(location, "value.style.press_haptic".into());
             }
+            if is_style(StyleId::FlexDirection)
+                && matches!(name, Some("ScrollView" | "List"))
+                && sites::reverses_scroll(p, &b)
+            {
+                let key = exact_core::layout_seam::LayoutRefusalKey::ReverseScroll;
+                refuse(location, key.key().into());
+            }
             if name != Some("View") && is_style(StyleId::BackgroundImage) {
                 refuse(location, "value.style.background_image".into());
             }

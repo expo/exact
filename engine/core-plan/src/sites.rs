@@ -715,6 +715,23 @@ pub(super) fn horizontal_ports<const LISTS: bool>(p: &Plan, children: &[usize]) 
     heights.into_iter().map(|h| h.is_some()).collect()
 }
 
+// Hosts apply nonnegative offsets from the physical origin. Open values
+// are checked when the driver converts the resolved style.
+pub(super) fn reverses_scroll(p: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    use exact_core::style_ir::FlexDirection;
+    let mut reversed = false;
+    // An omitted declaration in a conditional class clears the property.
+    // Keep visiting the other arms after that non-string value.
+    crate::code::binding_closed_values(p, binding, |v| {
+        reversed |= v
+            .as_str()
+            .and_then(FlexDirection::from_word)
+            .is_some_and(FlexDirection::reversed);
+        Some(())
+    });
+    reversed
+}
+
 // Scroll input takes the horizontal extent of a flex row. A literal hidden Y
 // keeps the published clip on both axes for either scrolling X keyword.
 fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Option<bool>) -> bool {

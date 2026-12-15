@@ -288,8 +288,8 @@ pub(super) fn material_row(
         // other non-flex/non-grid displays select 0.
         match style.display {
             Display::Flex => match style.flex_direction {
-                FlexDirection::Row => gap_px(style.gap[1]),
-                FlexDirection::Column => gap_px(style.gap[0]),
+                FlexDirection::Row | FlexDirection::RowReverse => gap_px(style.gap[1]),
+                FlexDirection::Column | FlexDirection::ColumnReverse => gap_px(style.gap[0]),
             },
             Display::Grid => gap_px(style.gap[0]).min(gap_px(style.gap[1])),
             Display::Block | Display::None => 0.0,
@@ -1321,20 +1321,24 @@ mod material_tests {
 
     #[test]
     fn auto_glass_spacing_selects_gap_by_display_for_grid_block_and_flex() {
-        let src = r#"component App
-  view
-    column
-      box testId="grid-rc" display="grid" row-gap=4 column-gap=12 glassGroup="auto"
+        let src = r#"component App:
+  view:
+    column:
+      box testId="grid-rc" display="grid" row-gap=4 column-gap=12 glassGroup="auto":
         box width=40 height=20
         box width=40 height=20
-      box testId="grid-cr" display="grid" row-gap=12 column-gap=4 glassGroup="auto"
+      box testId="grid-cr" display="grid" row-gap=12 column-gap=4 glassGroup="auto":
         box width=40 height=20
         box width=40 height=20
-      box testId="blk" display="block" gap=14 glassGroup="auto"
+      box testId="blk" display="block" gap=14 glassGroup="auto":
         box width=40 height=20
-      row testId="flex-row" row-gap=4 column-gap=12 glassGroup="auto"
+      row testId="flex-row" row-gap=4 column-gap=12 glassGroup="auto":
         box width=40 height=20
-      column testId="flex-col" row-gap=4 column-gap=12 glassGroup="auto"
+      column testId="flex-col" row-gap=4 column-gap=12 glassGroup="auto":
+        box width=40 height=20
+      row testId="back-row" flex-direction="row-reverse" row-gap=4 column-gap=12 glassGroup="auto":
+        box width=40 height=20
+      column testId="back-col" flex-direction="column-reverse" row-gap=4 column-gap=12 glassGroup="auto":
         box width=40 height=20
 "#;
         let (mut engine, snap) = boot_engine(src);
@@ -1360,37 +1364,34 @@ mod material_tests {
             "block with gap=14 must publish automatic spacing 0"
         );
 
-        let flex_row = material_for_test_id(&mut engine, &snap, "flex-row");
-        assert_eq!(flex_row.group, 1);
-        assert_eq!(
-            flex_row.group_spacing, 12.0,
-            "flex row must publish column-gap (12)"
-        );
-
-        let flex_col = material_for_test_id(&mut engine, &snap, "flex-col");
-        assert_eq!(flex_col.group, 1);
-        assert_eq!(
-            flex_col.group_spacing, 4.0,
-            "flex column must publish row-gap (4)"
-        );
+        for (id, spacing) in [
+            ("flex-row", 12.),
+            ("back-row", 12.),
+            ("flex-col", 4.),
+            ("back-col", 4.),
+        ] {
+            let material = material_for_test_id(&mut engine, &snap, id);
+            assert_eq!(material.group, 1);
+            assert_eq!(material.group_spacing, spacing, "{id}");
+        }
     }
 
     #[test]
     fn bound_negative_glass_spacing_treats_only_minus_one_as_auto() {
-        let src = r#"component App
+        let src = r#"component App:
   state sNegTwo = -2
   state sMinusOne = -1
   state sZero = 0
   state sPos = 8
-  view
-    column
-      row testId="g-neg2" gap=14 glassGroup=sNegTwo
+  view:
+    column:
+      row testId="g-neg2" gap=14 glassGroup=sNegTwo:
         box width=20 height=20
-      row testId="g-auto" gap=14 glassGroup=sMinusOne
+      row testId="g-auto" gap=14 glassGroup=sMinusOne:
         box width=20 height=20
-      row testId="g-zero" gap=14 glassGroup=sZero
+      row testId="g-zero" gap=14 glassGroup=sZero:
         box width=20 height=20
-      row testId="g-pos" gap=14 glassGroup=sPos
+      row testId="g-pos" gap=14 glassGroup=sPos:
         box width=20 height=20
 "#;
         let (mut engine, snap) = boot_engine(src);
