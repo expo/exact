@@ -793,17 +793,27 @@ fn manifest_id_reaches_the_bundle_and_both_keychain_sections() -> exact_apple_to
         "<key>CFBundleIdentifier</key><string>{id}</string>"
     )));
     let bytes = fs::read(&product.executable).unwrap();
-    for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
-        let section = fs::read(product.bundle.parent().unwrap().join(file)).unwrap();
+    let commands = exact_apple_tool::sdk_tool(
+        "xcrun",
+        &exact_apple_tool::strings(&["otool", "-l", product.executable.to_str().unwrap()]),
+    )?;
+    let fields: Vec<_> = commands.split_whitespace().collect();
+    for name in ["__entitlements", "__ents_der"] {
+        let section = fields
+            .windows(10)
+            .find(|entry| entry[..4] == ["sectname", name, "segname", "__TEXT"])
+            .unwrap_or_else(|| panic!("missing Simulator section {name}"));
+        assert_eq!((section[6], section[8]), ("size", "offset"));
+        let size = usize::from_str_radix(section[7].trim_start_matches("0x"), 16).unwrap();
+        let offset = section[9].parse::<usize>().unwrap();
+        let data = &bytes[offset..offset + size];
         assert_eq!(
-            section
-                .windows(id.len())
+            data.windows(id.len())
                 .filter(|s| *s == id.as_bytes())
                 .count(),
             2,
-            "{file}"
+            "{name}"
         );
-        assert!(bytes.windows(section.len()).any(|s| s == section), "{file}");
     }
     Ok(())
 }

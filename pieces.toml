@@ -1112,6 +1112,7 @@ grow = [
   [12, "Keep the detail stack during split collapse and release the inspector before sheet presentation. LLP 1263."],
   [-27, "Share field edit start and completion with the text input handlers while preserving end-of-edit delivery."],
   [19, "Use the app minimum for Swift compilation, linking and bundle metadata. LLP 1242 D3."],
+  [64, "Select the declared app identity before linking standalone Simulator bundles and Keychain groups (LLP 1242 D3)."],
   [34, "Expose the visible inspector before the overlapping detail in UIKit automation. LLP 1263."],
   [3, "Ignore document metadata when checking for a stable native menu anchor. LLP 1172.007."],
   [94, "Trim native label measurements and restore the full lines before painting, including when the style clears (LLP 1172.001 E11)."],
@@ -1210,7 +1211,6 @@ grow = [
   [6, "Retain worker activation for a mouse press with a sample (LLP 1252 D3)."],
   [34, "Check local reader events against the displayed and live document on the worker (LLP 1253.002 D4)."],
   [9, "Resolve xcrun and codesign from the selected directory before changing a child’s working directory (LLP 1199 D2)."],
-  [64, "Select the declared app identity before linking standalone Simulator bundles and Keychain groups (LLP 1242 D3)."],
 ]
 
 [[piece]]
