@@ -131,3 +131,85 @@ fn a_list_populated_and_revealed_in_one_turn_publishes_the_requested_row() {
         )]
     );
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
+    use super::failure_tests::test_host;
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(
+        path.join("app.json"),
+        r#"{"app":{"id":"dev.test.icons","name":"Icons"},"host":{"macos":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(path.join("app.forma"), "forma t\n\ntheme\n  ink = #000000\n\nicons\n  icon.reply = icon(sf \"bubble.left\")\n  icon.saved = icon(sf \"star.fill\")\n").unwrap();
+    let source = path.join("app.contract");
+    std::fs::write(
+        &source,
+        r#"component App
+  state name = "reply"
+  action save
+    name = "saved"
+  view
+    column
+      button press=save testId="save"
+        text "Save"
+      image "symbol:icon.reply"
+      image `symbol:icon.${name}`
+      for i in range(2) key=i
+        image `symbol:icon.${i == 0 ? name : "saved"}`
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    assert_eq!(plan.icons.len(), 2);
+    let mut host = CoreEngine::new(
+        &plan,
+        7,
+        test_host(Viewport {
+            width: 320.,
+            height: 480.,
+            font: 16.,
+        }),
+    )
+    .unwrap();
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    assert_eq!(
+        host.acknowledge(Acknowledgement::new(7, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+    let sources = |host: &CoreEngine| {
+        let mut icons: Vec<_> = host
+            .image_and_vector_rows()
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|im| im.source)
+            .collect();
+        icons.sort();
+        icons
+    };
+    assert_eq!(
+        sources(&host),
+        ["bubble.left", "bubble.left", "bubble.left", "star.fill"]
+    );
+    let Answered::Node(Some(node)) = host
+        .sync(Question::Find {
+            test_id: "save".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing Save")
+    };
+    assert_eq!(host.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(host.run(), Verdict::Accepted);
+    #[cfg(exact_canvas_images)]
+    assert!(host.take_revision().unwrap().is_some());
+    assert_eq!(
+        sources(&host),
+        ["bubble.left", "star.fill", "star.fill", "star.fill"]
+    );
+}

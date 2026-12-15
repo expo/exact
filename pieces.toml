@@ -1843,6 +1843,7 @@ grow = [
   [19, "Expand implied style metrics before selecting the border painter for open, dotted or dashed styles."],
   [3, "Use the operation tag for root-relative corners alongside rotation operands (LLP 1190 C5 and LLP 1172.012 E1)."],
   [58, "Bind optional press records after resolving component actions and validate AppKit samples (LLP 1190 C10)."],
+  [20, "Resolve computed AppKit icon tokens when publishing image fields (LLP 1190 C7)."],
 ]
 
 [[piece]]
