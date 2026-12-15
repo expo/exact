@@ -391,6 +391,17 @@ fn exercise_list_video(worker: bool) {
 }
 
 #[test]
+#[ignore = "shows, toggles and retires AVKit playback controls on bundled video"]
+fn video_controls_on_appkit() {
+    exercise_list_fixture(
+        true,
+        "VideoControls",
+        include_str!("video_controls.contract"),
+        include_str!("VideoControlsWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "exercises focus, blur and native field editing on the worker"]
 fn list_fields_on_appkit() {
     exercise_fields(true);
@@ -632,7 +643,7 @@ fn exercise_list_fixture(
         )
         .unwrap();
     }
-    if case == "Video" {
+    if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
     }

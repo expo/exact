@@ -632,7 +632,7 @@ extension SessionView {
       return
     }
 
-    if configureMacVideoView(view, id, snapshot, testIds[id]) {
+    if configureMacVideoView(view, id, snapshot, testIds[id], disabled || inert || pointerNone) {
       return
     }
 

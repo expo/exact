@@ -208,7 +208,7 @@ fn compile_presented_app(
 ) -> Result<PresentedApp, BuildError> {
     let (plan, map, envelope) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
-    let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
+    let (mut refusals, _) = crate::admit::presentation_refusals(&plan, envelope.is_some());
     refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
@@ -659,6 +659,9 @@ fn build_compiled(
     if selected.video {
         swift_sources.push(swift_dir.join("VideoView.swift"));
     }
+    if selected.video_controls {
+        swift_sources.push(swift_dir.join("VideoControls.swift"));
+    }
     if selected.worlds {
         swift_sources.push(ws.join("apple/world/swift/WorldAudio.swift"));
         swift_sources.push(ws.join("apple/world/swift/WorldGamepads.swift"));
@@ -806,6 +809,9 @@ fn build_compiled(
     }
     if selected.video || selected.worlds {
         swift_args.extend(strings(&["-framework", "AVFoundation"]));
+    }
+    if selected.video_controls {
+        swift_args.extend(strings(&["-framework", "AVKit"]));
     }
     if selected.worlds {
         swift_args.extend(strings(&[
@@ -1126,6 +1132,7 @@ pub fn build_dev_generation_observing(
     // These capabilities need a per-app archive or generated bindings (LLP 1258.002 D2).
     if needs_tier2
         || exact_core_plan::clipboard_writer_required(plan)
+        || exact_core_link::plan_uses_video_controls(plan)
         || crate::reader::selected(plan)
         || compiled.packages.selected()
         || !compiled.resources.is_empty()

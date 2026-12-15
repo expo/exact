@@ -6,17 +6,25 @@ import QuartzCore
 /// Native macOS `<video>` player view (`LLP 1042`, `LLP 1252` Slice 3, `P9` opt-in, `P12` session-owned).
 /// Hosts an `AVPlayerLayer` sublayer preserving `object-fit` `fill`, `contain`, `cover`, `none`,
 /// and `scale-down`, and loading bundled `.mp4`/`.m4v` from `Contents/Resources/`.
+/// A plan that can show `controls` links AVKit's inline transport through `Links.swift`.
 final class SceneVideoView: NSView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   var nodeId: UInt32
   var incarnation: UInt64 = 1
-  private let playerLayer = AVPlayerLayer()
+  let playerLayer = AVPlayerLayer()
   private let snapshotStillLayer = CALayer()
-  private var player: AVQueuePlayer?
+  private(set) var player: AVQueuePlayer?
+  /// AVKit's player view while the video shows native controls.
+  var controls: NSView?
+  /// A disabled or inert video, or one without pointer events, hands the transport no click.
+  var blocked = false
+  private var wantsControls = false
   private var looper: AVPlayerLooper?
   private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
-  private var source = ""
+  /// The playhead to give the next current item after a change to `loop`.
+  private var resumeAt: CMTime?
+  private(set) var source = ""
   private var isBundled = false
   private var isPaused = true
   private var isLooping = false
@@ -46,12 +54,16 @@ final class SceneVideoView: NSView, MacBorderSurface {
     preconditionFailure("create SceneVideoView programmatically")
   }
 
+  // AppKit releases the transport's view with this one.
   deinit {
-    stopPlayback()
+    releasePlayer()
   }
 
   override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  // The picture passes clicks through. AVKit's transport takes its own.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    blocked ? nil : controls?.hitTest(convert(point, from: superview))
+  }
 
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
@@ -73,6 +85,11 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   func stopPlayback() {
+    releasePlayer()
+    placePicture()
+  }
+
+  private func releasePlayer() {
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     sizeObserver?.invalidate()
@@ -83,6 +100,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     player?.removeAllItems()
     playerLayer.player = nil
     player = nil
+    resumeAt = nil
     snapshotStillLayer.contents = nil
   }
 
@@ -93,26 +111,34 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let loop = (flags & (1 << 1)) != 0
     let muted = (flags & (1 << 2)) != 0
     let bundled = (flags & (1 << 4)) != 0
+    let showsControls = (flags & (1 << 5)) != 0
 
     boxPaint = paint
     applyBoxChrome()
     setAccessibilityLabel(label.isEmpty ? nil : label)
     setAccessibilityRole(.group)
-    if self.fit != fit {
-      self.fit = fit
-      updateVideoLayout()
-    }
+    let layoutChanged = self.fit != fit || wantsControls != showsControls
     let sourceChanged = self.source != source || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
+    let pausedChanged = self.isPaused != paused
+    let mutedChanged = self.isMuted != muted
+    self.fit = fit
+    wantsControls = showsControls
     self.isPaused = paused
     self.isLooping = loop
     self.isMuted = muted
-    if sourceChanged || loopChanged {
+    if sourceChanged {
       self.source = source
       self.isBundled = bundled
       rebuildPlayer()
-    } else if let player {
-      player.isMuted = muted
+      return
+    }
+    if loopChanged { requeue() }
+    if layoutChanged { updateVideoLayout() }
+    // The transport owns play state and volume between authored changes.
+    guard let player else { return }
+    if mutedChanged { player.isMuted = muted }
+    if pausedChanged {
       if paused { player.pause() } else { player.play() }
     }
   }
@@ -193,6 +219,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     sizeObserver?.invalidate()
     sizeObserver = nil
     guard let item else { return }
+    if let resumeAt {
+      self.resumeAt = nil
+      item.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+    }
     sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.updateVideoLayout() }
     }
@@ -202,16 +232,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     stopPlayback()
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return }
-    let item = AVPlayerItem(url: url)
     let queuePlayer = AVQueuePlayer()
     queuePlayer.isMuted = isMuted
-    if isLooping {
-      looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
-    } else {
-      queuePlayer.insert(item, after: nil)
-    }
+    fillQueue(queuePlayer, url)
     player = queuePlayer
-    playerLayer.player = queuePlayer
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
       DispatchQueue.main.async {
@@ -221,6 +245,30 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
     updateVideoLayout()
     if !isPaused { queuePlayer.play() }
+  }
+
+  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
+    // Keep a finished item so that the transport can replay it.
+    queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
+    let item = AVPlayerItem(url: url)
+    if isLooping {
+      looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
+    } else {
+      queuePlayer.insert(item, after: nil)
+    }
+  }
+
+  /// Change looping under the live player, which keeps its rate, mute and volume. A looper
+  /// fills the queue later, so the item that becomes current takes the playhead. A change
+  /// that arrives before that item keeps the playhead already held for it.
+  private func requeue() {
+    guard let player, let url = resolvedAssetURL else { return }
+    let time = player.currentTime()
+    if resumeAt == nil, time.isNumeric { resumeAt = time }
+    looper?.disableLooping()
+    looper = nil
+    player.removeAllItems()
+    fillQueue(player, url)
   }
 
   override func layout() {
@@ -274,6 +322,21 @@ final class SceneVideoView: NSView, MacBorderSurface {
       snapshotStillLayer.contentsGravity = .resizeAspect
       snapshotStillLayer.frame = bounds
     }
+    placePicture()
+  }
+
+  /// Give the picture to AVKit's view while it shows controls and take it back afterwards.
+  private func placePicture() {
+    presentMacVideoControls(self, wantsControls)
+    guard controls == nil, let layer else {
+      // AVKit's view lies below this layer's sublayers, where a still would cover it.
+      snapshotStillLayer.contents = nil
+      return
+    }
+    if playerLayer.superlayer !== layer {
+      layer.insertSublayer(playerLayer, above: snapshotStillLayer)
+    }
+    if playerLayer.player !== player { playerLayer.player = player }
   }
 
   override func isAccessibilityElement() -> Bool {

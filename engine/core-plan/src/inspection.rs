@@ -960,7 +960,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 {
                     mapped("node.Audio".into(), 1);
                 }
-                if host != AdmissionHost::UIKit
+                if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
                     && b.id == crate::vocab::PropId::Controls as u16
                     && literal_value(p, &b) != Some(exact_plan::Value::Bool(false))
                 {

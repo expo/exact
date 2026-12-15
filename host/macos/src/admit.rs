@@ -39,6 +39,21 @@ fn pull_to_refresh_refusal(plan: &Plan) -> Option<MacosAdmissionRefusal> {
     })
 }
 
+/// Only the standalone AppKit product links the AVKit presenter of `controls` (`P9`).
+fn video_controls_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRefusal> {
+    let sites: BTreeSet<_> = exact_core_link::video_control_bindings(plan)
+        .map(AdmissionSite::Binding)
+        .collect();
+    (is_origin && !sites.is_empty()).then(|| MacosAdmissionRefusal {
+        sites,
+        key: Some("host.macos.video-controls".into()),
+        message:
+            "macOS Origin products do not yet present native video playback controls (`controls`)"
+                .into(),
+        guidance: Some("set `controls=false` or remove `controls` in a macOS Origin app".into()),
+    })
+}
+
 fn opacity_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
     use exact_core_plan::Declaration;
     let supported = |d: &Declaration| match d {
@@ -99,11 +114,15 @@ fn motion_refusals(plan: &Plan) -> Vec<MacosAdmissionRefusal> {
     out
 }
 
-pub(super) fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>, bool) {
+pub(super) fn presentation_refusals(
+    plan: &Plan,
+    is_origin: bool,
+) -> (Vec<MacosAdmissionRefusal>, bool) {
     let motion = motion_refusals(plan);
     let has_motion = !motion.is_empty();
     let refusals = pull_to_refresh_refusal(plan)
         .into_iter()
+        .chain(video_controls_refusal(plan, is_origin))
         .chain(motion)
         .collect();
     (refusals, has_motion)
@@ -179,7 +198,7 @@ pub fn check_macos_plan(
     if config.store {
         crate::calls::store_package(app_dir, false).map_err(general)?;
     }
-    let (mut refusals, has_motion_refusal) = presentation_refusals(plan);
+    let (mut refusals, has_motion_refusal) = presentation_refusals(plan, is_origin);
     refusals.extend(check_clipboard(plan, app_dir, is_origin).err());
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);

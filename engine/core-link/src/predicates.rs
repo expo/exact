@@ -566,6 +566,23 @@ pub fn plan_uses_video(p: &Plan) -> bool {
     })
 }
 
+/// Whether a `controls` binding of `p` can ask a host for native playback controls (`P9`).
+pub fn plan_uses_video_controls(p: &Plan) -> bool {
+    video_control_bindings(p).next().is_some()
+}
+
+/// The `controls` bindings of `p` that are not the literal `false`.
+pub fn video_control_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let controls = exact_kernel_style::generated::PropId::Controls as u16;
+    let bindings = p.bindings.iter().enumerate();
+    let shown = bindings.filter(move |(_, b)| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == controls
+            && exact_core_plan::literal_value(p, b) != Some(Value::Bool(false))
+    });
+    shown.map(|(index, _)| exact_plan::BindingsId(index as u32))
+}
+
 /// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).
 pub fn plan_uses_native_views(p: &Plan) -> bool {
     let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;

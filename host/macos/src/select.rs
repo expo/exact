@@ -97,6 +97,8 @@ pub struct SelectedPlan {
     pub key_capture: bool,
     pub focus_ring_override: bool,
     pub video: bool,
+    /// The plan can show AVKit's inline transport on a video.
+    pub video_controls: bool,
     pub webview: bool,
     pub prewarm_reader: bool,
     pub reader_loads: Vec<usize>,
@@ -419,6 +421,7 @@ pub(crate) fn select_with_modules(
     let webview = crate::reader::selected(plan);
     let reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
     let video = exact_core_link::plan_uses_video(plan);
+    let video_controls = video && exact_core_link::plan_uses_video_controls(plan);
     let viewport = selection::appkit_viewport(plan);
     let mouse_press = takes_mouse_record(plan);
     let pointer = plan.handlers.iter().any(|h| {
@@ -752,6 +755,7 @@ pub(crate) fn select_with_modules(
         editor_keys,
         focus_ring_override,
         video,
+        video_controls,
         webview,
         prewarm_reader: webview && config.prewarm_reader,
         reader_loads,
@@ -895,6 +899,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         key_capture: true,
         focus_ring_override: true,
         video: true,
+        video_controls: false,
         webview: false,
         prewarm_reader: false,
         reader_loads: Vec::new(),

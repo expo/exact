@@ -212,8 +212,9 @@ func closeMacVideos(_ host: SessionView) {
 func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
   (view as? SceneVideoView)?.resetForRecycle(newId: newId)
 }
-func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool {
+func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ blocked: Bool) -> Bool {
   guard let vid = view as? SceneVideoView else { return false }
+  vid.blocked = blocked
   let row: ExactSceneVideoMedia? = snapshot.row(id, .videomedia)
   let src = row == nil ? "" : stringBytes {
     exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
@@ -230,6 +231,12 @@ func prepareMacVideoSnapshot(_ view: NSView) {
 }
 "#,
         );
+        // AVKit enters only a product whose plan can show `controls` (`P9`).
+        swift.push_str(if selected.video_controls {
+            "func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) { view.presentPlaybackControls(shown) }\n"
+        } else {
+            "@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"
+        });
     } else {
         swift.push_str(
             r#"@inline(__always) func isVideoSceneKind(_ kind: UInt32) -> Bool { false }
@@ -238,7 +245,7 @@ func prepareMacVideoSnapshot(_ view: NSView) {
 @inline(__always) func retireMacVideo(_ view: NSView) {}
 @inline(__always) func closeMacVideos(_ host: SessionView) {}
 @inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
-@inline(__always) func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool { false }
+@inline(__always) func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ blocked: Bool) -> Bool { false }
 @inline(__always) func prepareMacVideoSnapshot(_ view: NSView) {}
 "#,
         );

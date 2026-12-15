@@ -127,6 +127,26 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     }
 }
 
+#[test]
+fn macos_check_admits_video_controls_that_android_refuses() {
+    let app = br#"component App:
+  state shown = false
+  view:
+    column:
+      video src="https://media.example/clip.mp4" controls=shown width=320 height=180
+      video src="https://media.example/clip.mp4" controls=false width=320 height=180
+"#;
+    let files: Files = &[("app.contract", app)];
+    let (mac, _) = run("exact check macos", files);
+    assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
+    let (android, _) = run("exact check android", files);
+    assert!(
+        finding(&android, "value.prop.controls").is_some(),
+        "{:?}",
+        android.findings
+    );
+}
+
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
     out.findings
         .iter()

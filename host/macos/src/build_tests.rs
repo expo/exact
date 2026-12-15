@@ -34,6 +34,17 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 }
 
 #[test]
+fn seeded_shared_development_host_links_no_playback_controls() {
+    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(shared.video && !shared.video_controls);
+    let (_, links) = super::emit_links(&shared);
+    assert!(
+        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
+    );
+    assert!(!links.contains("presentPlaybackControls"));
+}
+
+#[test]
 fn seeded_mac_swift_job_requires_all_cache_options() {
     let work = std::path::Path::new("/work/one");
     let flags = [

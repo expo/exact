@@ -1919,6 +1919,7 @@ grow = [
   [9, "Answer a disabled-state query by test ID from the same flag that guards input (LLP 1172.005 E4)."],
   [11, "Keep relative labels and their refresh deadlines correct on scroll."],
   [51, "Resolve a unique visible control by accessible name when a test ID is absent."],
+  [13, "Share the video `controls` predicate and binding sites across UIKit and AppKit (LLP 1042)."],
 ]
 
 [[piece]]
@@ -3740,6 +3741,7 @@ grow = [
   [2, "Keep the standalone iOS wall clock out of both AppKit archive recipes."],
   [-97, "Use the shared document catalogue in the macOS host (LLP 1231.000)."],
   [112, "Draw the visible separators in one card shape and omit the presenter when unused (LLP 1263.004 D4)."],
+  [86, "Show AVKit's inline playback controls on standalone AppKit videos that request them, linked only for those plans, refuse them in Origin products and keep the live player across a loop change (LLP 1042)."],
 ]
 
 [[piece]]
