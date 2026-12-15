@@ -7,6 +7,17 @@ use crate::vocab::{NodeType, PropId};
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
+pub(super) fn literal_clip_rule(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+) -> bool {
+    NodeType::from_wire(n.node_type)
+        .is_some_and(|ty| matches!(ty, NodeType::Svg | NodeType::SvgGroup) || ty.is_svg_shape())
+        && crate::literal_value(p, b)
+            .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")))
+}
+
 /// Whole minutes since midnight for a canonical HH:mm control value.
 pub fn clock_minutes(value: &str) -> Option<u16> {
     let [a @ b'0'..=b'2', b @ b'0'..=b'9', b':', c @ b'0'..=b'5', d @ b'0'..=b'9'] =

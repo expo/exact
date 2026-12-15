@@ -1165,3 +1165,33 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
         Some(exact_core::scene_delta::columns::Kind::Str)
     ));
 }
+
+#[test]
+fn clip_rule_needs_a_literal_on_a_vector_node() {
+    let inspect = |body: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state rule = \"evenodd\"\n  view:\n    {body}\n"
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::AppKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    let svg = |rule| {
+        format!(
+            r#"svg width=24 height=24 viewBox="0 0 24 24" clip-rule="nonzero":
+      path d="M0 0H1V1Z" clip-rule={rule}"#
+        )
+    };
+    let accepted = inspect(&svg(r#""evenodd""#));
+    assert!(accepted.is_empty(), "{accepted:?}");
+    for body in [svg("rule"), r#"view clip-rule="nonzero""#.into()] {
+        let missing = inspect(&body);
+        assert_eq!(
+            missing.get("value.style.clip_rule"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+}
