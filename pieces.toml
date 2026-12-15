@@ -1357,6 +1357,7 @@ grow = [
   [333, "Derive linked Apple app bundle, executable, and Swift module names from the manifest, classify Mach-O nm symbols via swift-demangle without module-prefix false hits, preserve dotted dSYM paths, preserve rerun argv on linked findings, and attribute confirmed Swift objects in link-map ledgers."],
   [205, "Sort declared sheet detents for UIKit, keep bar refresh (via selected hook) and readout animations off frame acknowledgments, and share container autoresizing masks between NativeMount and TabBarHost."],
   [157, "Keep UIKit configured button state, disabled fills, blank large titles across chrome and arranged panes, and selected context or edit menu hit targets sound."],
+  [181, "Mount passive header status readouts as custom UIKit bar items via plan-selected ChromeReadout hooks, preserve their accessibility, announcements, and lifecycle across updates, uncover, controller pruning, and removals, and invalidate the bar when a node leaves."],
 ]
 
 [[piece]]
@@ -2121,6 +2122,7 @@ grow = [
   [5, "Keep controller minimum policy independent of view promotion and layout (LLP 1263.000 D5.3)."],
   [13, "Publish listener axes with native scroll extents including short documents (LLP 1172.002 E7)."],
   [10, "Keep explicit keyboard and autocorrection requests distinct from implicit search field hints (LLP 1263.002 D1)."],
+  [13, "Project passive leaf header status readouts into ChromeItem rows with bit 5."],
 ]
 
 [[piece]]
