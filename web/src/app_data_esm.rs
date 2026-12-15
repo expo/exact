@@ -189,26 +189,14 @@ pub(crate) fn prepare(
         if let Some(error) = parsed.diagnostics.first() {
             return Err(format!("{name} failed to parse: {error}"));
         }
-        let mut collect = |specifier: &str| -> Result<(), String> {
-            if specifier.starts_with("./") || specifier.starts_with("../") {
-                types.insert(relative_module(root, parent, specifier, resolve)?);
-            }
-            Ok(())
-        };
-        if type_only {
-            // Imports and re-exports below a type-only edge are all checker inputs.
-            for specifier in parsed.module_record.requested_modules.keys() {
-                collect(specifier)?;
-            }
-            inputs.insert(name, bytes);
-            continue;
-        }
-        for entry in &parsed.module_record.import_entries {
-            if entry.is_type {
-                collect(&entry.module_request.name)?;
-            }
-        }
-        let module = transpile_and_admit(source, &parsed.program, |specifier, names| {
+        let semantic = oxc_semantic::SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(&parsed.program)
+            .semantic;
+        // Linking consumes runtime imports. Only the checker needs the rest.
+        let mut imports = parsed.module_record.requested_modules;
+        let link = |specifier: &str, names: Vec<String>| {
+            imports.remove(specifier);
             if specifier.starts_with("local/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
@@ -227,16 +215,31 @@ pub(crate) fn prepare(
             });
             required.push((index, names));
             Ok(format!("./m{index}.mjs"))
-        })
-        .map_err(|reason| {
-            if modules.is_empty() {
-                reason
-            } else {
-                format!("{name}: {reason}")
+        };
+        if !type_only {
+            let module = transpile_and_admit(&semantic, link).map_err(|reason| {
+                if modules.is_empty() {
+                    reason
+                } else {
+                    format!("{name}: {reason}")
+                }
+            })?;
+            modules.push(module);
+        }
+        // Inline import("./file").Type has no static module request.
+        let inline = semantic
+            .nodes()
+            .iter()
+            .filter_map(|node| match node.kind() {
+                AstKind::TSImportType(t) => t.source.value.as_str(),
+                _ => None,
+            });
+        for specifier in imports.keys().map(|s| s.as_str()).chain(inline) {
+            if specifier.starts_with("./") || specifier.starts_with("../") {
+                types.insert(relative_module(root, parent, specifier, resolve)?);
             }
-        })?;
+        }
         inputs.insert(name, bytes);
-        modules.push(module);
     }
     let grouped = !local && required.len() > 1;
     for (index, names) in required {
@@ -478,15 +481,15 @@ fn check_object_pattern_purity(
 }
 
 fn transpile_and_admit(
-    source: &str,
-    program: &ast::Program<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
 ) -> Result<(String, BTreeSet<String>), String> {
+    let source = semantic.source_text();
     let mut exports = BTreeSet::new();
     let mut remove: Vec<(usize, usize)> = Vec::new();
     let mut replace: Vec<(usize, usize, String)> = Vec::new();
 
-    for stmt in &program.body {
+    for stmt in &semantic.nodes().program().body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
                 if import.import_kind.is_type() {
@@ -596,10 +599,6 @@ fn transpile_and_admit(
         }
     }
 
-    let built = oxc_semantic::SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(program);
-    let semantic = &built.semantic;
     let scoping = semantic.scoping();
 
     // Reject unresolved references to forbidden/impure host globals.

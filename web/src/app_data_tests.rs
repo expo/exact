@@ -434,9 +434,13 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     std::fs::write(root.join("types.ts"), "export type {Name} from './name'").unwrap();
     std::fs::write(root.join("name.ts"), "export type Name = string").unwrap();
-    for import in ["import type {Name}", "import {type Name}"] {
-        let source =
-            format!("{import} from './types';\nexport function greet(n: Name) {{ return n }}");
+    for import in [
+        "import type {Name} from './types'",
+        "import {type Name} from './types'",
+        "type Name = import('./types').Name",
+        "import type {} from './types'; type Name = string",
+    ] {
+        let source = format!("{import};\nexport function greet(n: Name) {{ return n }}");
         let (inputs, module) = esm::prepare(
             &root,
             &root.join("app.ts"),
