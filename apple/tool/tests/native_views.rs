@@ -778,3 +778,32 @@ fn check_native_fixture(
     device.delete()?;
     result
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links the native view fixture for Simulator"]
+fn manifest_id_reaches_the_bundle_and_both_keychain_sections() -> exact_apple_tool::Result<()> {
+    let source = repo_root().join("apple/tool/tests/diary_preferences/app.contract");
+    let name = format!("diary-identity-{}", std::process::id());
+    let product = exact_apple_tool::build::build_simulator_app(&name, &source)?;
+    let id = "dev.exact.diary.preferences";
+    assert_eq!(product.identifier, id);
+    let plist = fs::read_to_string(product.bundle.join("Info.plist")).unwrap();
+    assert!(plist.contains(&format!(
+        "<key>CFBundleIdentifier</key><string>{id}</string>"
+    )));
+    let bytes = fs::read(&product.executable).unwrap();
+    for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
+        let section = fs::read(product.bundle.parent().unwrap().join(file)).unwrap();
+        assert_eq!(
+            section
+                .windows(id.len())
+                .filter(|s| *s == id.as_bytes())
+                .count(),
+            2,
+            "{file}"
+        );
+        assert!(bytes.windows(section.len()).any(|s| s == section), "{file}");
+    }
+    Ok(())
+}
