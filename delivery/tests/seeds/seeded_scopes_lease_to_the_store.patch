@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -269,6 +269,7 @@
+@@ -328,6 +328,7 @@
      }
 
      fn launch_lease(&self, activation: u64) -> Result<Option<record::Lock>> {
