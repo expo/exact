@@ -650,6 +650,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                     for (slot, field, val) in dynamic {
                         crate::field::publish::<SELECT>(
+                            p,
                             columns,
                             field,
                             turn,

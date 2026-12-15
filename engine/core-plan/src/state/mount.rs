@@ -871,6 +871,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         None => value,
                     };
                     if let Err(err) = crate::field::publish::<SELECT>(
+                        p,
                         links.selected_columns::<SELECT>(),
                         field,
                         turn,

@@ -11,6 +11,7 @@ use exact_plan::Value;
 /// only a product whose plan sets one gives, and its line is read from the turn's writes.
 #[inline(never)]
 pub(super) fn publish<const SELECT: u32>(
+    plan: &exact_plan::Plan,
     columns: Option<&'static crate::ColumnLink>,
     field: Field,
     turn: &mut Turn<'_>,
@@ -82,6 +83,21 @@ pub(super) fn publish<const SELECT: u32>(
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),
         None => None,
     };
+    // A literal arrives resolved. A computed token still names a plan row.
+    let symbol = match (field, value) {
+        (
+            Field::String(exact_core::scene_delta::StringProperty::ImageSource),
+            Some(Operand::Text(src)),
+        ) if cfg!(exact_host_appkit) && (crate::IMAGE_NODES || SELECT & crate::IMAGES != 0) => src
+            .strip_prefix("symbol:")
+            .filter(|name| name.starts_with("icon."))
+            .and_then(|name| plan.icons.iter().find(|row| plan.str(row.name) == name))
+            .map(|row| plan.str(row.sf))
+            .filter(|sf| !sf.is_empty())
+            .map(|sf| format!("symbol:sf/{sf}")),
+        _ => None,
+    };
+    let value = symbol.as_deref().map(Operand::Text).or(value);
     let result = if SELECT & crate::STYLED != 0 {
         field.publish(turn, names, id, value, ROLES)
     } else {
@@ -141,6 +157,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
                 .publish_host_style(plan, decl, style_id, val, turn, node);
         }
         publish::<SELECT>(
+            plan,
             columns,
             field,
             turn,

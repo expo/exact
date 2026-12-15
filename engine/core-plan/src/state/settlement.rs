@@ -563,6 +563,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             None => value,
                         };
                         if let Err(err) = crate::field::publish::<SELECT>(
+                            &self.plan,
                             state.columns::<SELECT>(),
                             field,
                             turn,
