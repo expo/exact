@@ -52,8 +52,10 @@ public struct ExactWebViewPolicy: Sendable, Equatable {
 }
 
 @MainActor
-private func webConfiguration(scripts: Bool) -> WKWebViewConfiguration {
-  let config = WKWebViewConfiguration()
+private func webConfiguration(
+  scripts: Bool, base: WKWebViewConfiguration? = nil
+) -> WKWebViewConfiguration {
+  let config = base ?? WKWebViewConfiguration()
   config.defaultWebpagePreferences.allowsContentJavaScript = scripts
   config.websiteDataStore = .nonPersistent()
   return config
@@ -484,11 +486,17 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   }
 
   @MainActor
-  func localReaderView(scripts: Bool, rules: String) async throws -> WKWebView? {
+  func localReaderRules(_ rules: String) async throws -> WKContentRuleList? {
     let list = try await WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: "exact.webview.reader", encodedContentRuleList: rules)
-    guard !Task.isCancelled, let list else { return nil }
-    let config = webConfiguration(scripts: scripts)
+    return Task.isCancelled ? nil : list
+  }
+
+  @MainActor
+  func localReaderView(
+    scripts: Bool, list: WKContentRuleList, base: WKWebViewConfiguration? = nil
+  ) -> WKWebView {
+    let config = webConfiguration(scripts: scripts, base: base)
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     config.mediaTypesRequiringUserActionForPlayback = .all
     config.userContentController.add(list)
@@ -689,7 +697,9 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
           if let prepared = prepared?(receive != nil, rules) {
             candidate = prepared
           } else {
-            candidate = try await localReaderView(scripts: receive != nil, rules: rules)
+            candidate = try await localReaderRules(rules).map {
+              localReaderView(scripts: receive != nil, list: $0)
+            }
           }
           guard let self, !Task.isCancelled, self.gate === gate, policy() else { return }
           guard let view = candidate else {
