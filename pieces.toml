@@ -3231,6 +3231,7 @@ grow = [
   [11, "Select the swap chain alpha mode once from the window’s animation and initial timer (LLP 1197 D4)."],
   [37, "Sample a bounded run of queued wheel input and keep the next distinct event for dispatch (LLP 1197 D1)."],
   [31, "Compile the native tally shaders during the Windows build and share their entry points with cross builds (LLP 1197 D4)."],
+  [2, "Use verified static input rows in the Windows hardware trial (LLP 1197 D4)."],
 ]
 
 [[piece]]
@@ -3260,6 +3261,8 @@ grow = [
   [39, "Skip line breaking far above the clip while preserving visible wrapped overflow (LLP 1231 D3)."],
   [24, "Prepare windowed list viewports before publishing the first or resized frame (LLP 1231 D2)."],
   [22, "Resolve consecutive turns on one displayed scrollport before reporting its position (LLP 1231 D11)."],
+  [163, "Measure ink bounds on static control lists and preserve the ordinary paint loop for other content (LLP 1231 D3)."],
+  [119, "Stream lines with their measured widths and compare all whitespace modes with a complete-line oracle (LLP 1231 D5)."],
 ]
 
 [[piece]]
