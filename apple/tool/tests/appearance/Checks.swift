@@ -464,6 +464,12 @@ final class AppearanceChecks {
       let expected = UIFont.systemFont(ofSize: 17, weight: stage == 0 ? .semibold : .regular)
       check(font == expected, "run font \(String(describing: font))")
       for offset in [0, 6] {
+        let fill = runs.attribute(.backgroundColor, at: offset, effectiveRange: nil) as? UIColor
+        let background = colour(fill, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
+        let highlighted = offset == 6 && stage == 0
+        check(
+          highlighted ? background == [255, 221, 0, 255] : (background?.last ?? 0) == 0,
+          "run background at \(offset) in stage \(stage): \(String(describing: background))")
         let ink = runs.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor
         let rgba = colour(ink, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
         let expected =

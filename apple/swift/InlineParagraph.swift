@@ -53,19 +53,6 @@ func inlineParagraph(
       return false
     #endif
   }
-  func ink(_ child: UInt32, _ linked: Bool) -> UIColor {
-    #if HREFS
-      if linked {
-        let run: ExactSceneTextColour? = snapshot.row(child, .textcolour)
-        return run.map { host.packedControlColour($0.light, $0.dark) } ?? .link
-      }
-    #endif
-    #if APPEARANCE
-      return host.labelInk(snapshot.row(child, .textcolour))
-    #else
-      return .label
-    #endif
-  }
   let content = NSMutableAttributedString(string: "")
   var spoken: String?
   let ownerIsLink = isLink(id)
@@ -100,7 +87,24 @@ func inlineParagraph(
       host.platformFont(child), height, label.textAlignment, label.lineBreakMode,
       CGFloat(run?.spacing ?? 0), direction, hyphenate: hyphenate)
     attributes.merge(textDecoration(run?.decoration ?? 0)) { _, new in new }
-    attributes[.foregroundColor] = ink(child, linked)
+    #if HREFS
+      if linked {
+        let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+        attributes[.foregroundColor] =
+          ink.map { host.packedControlColour($0.light, $0.dark) } ?? UIColor.link
+      }
+    #endif
+    #if APPEARANCE
+      if !linked {
+        attributes[.foregroundColor] = host.labelInk(snapshot.row(child, .textcolour))
+      }
+      if let paint: ExactScenePaint = snapshot.row(child, .paint) {
+        attributes[.backgroundColor] =
+          host.packedColour(paint.background_light, paint.background_dark)
+      }
+    #else
+      if !linked { attributes[.foregroundColor] = UIColor.label }
+    #endif
     content.append(NSAttributedString(string: text, attributes: attributes))
   }
   let final = paragraphText(content, white)

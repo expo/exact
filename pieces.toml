@@ -1250,6 +1250,7 @@ grow = [
   [25, "Apply the authored foreground to a retained UIKit bar item and restore inherited tint on removal."],
   [27, "Measure the sample in a UIKit text field and keep label measurements separate."],
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
+  [4, "Paint the background of each inline word on its owning UIKit label."],
 ]
 
 [[piece]]
