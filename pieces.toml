@@ -1257,6 +1257,7 @@ grow = [
   [65, "Give the projected empty detail a navigation item for the sidebar control without adding a visit (LLP 1263.001 D1)."],
   [1, "Read the kind of a synthesized heading for its UIKit traits (LLP 1263.004 D9)."],
   [2, "Size control clips from the same publication as their paint (LLP 1263 R26)."],
+  [80, "Let an overflowing UIKit strip draw through side padding paid by its vertical parent (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
