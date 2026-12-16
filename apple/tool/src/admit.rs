@@ -453,17 +453,21 @@ pub fn check_ios_plan(
     if exact_core_link::plan_uses_native_views(plan)
         || crate::build::native_views::local::has_calls(plan)
     {
-        if let Err(err) = crate::build::native_views::select(plan, app_dir, false, false) {
-            refusals.push(IosAdmissionRefusal {
-                nodes: Vec::new(),
+        if let Err(errors) = crate::build::native_views::local::check(
+            plan,
+            app_dir,
+            exact_module_schema::Target::Ios,
+        ) {
+            refusals.extend(errors.into_iter().map(|error| IosAdmissionRefusal {
+                nodes: error.node.into_iter().collect(),
                 binding: None,
                 key: Some("host.ios.native-views.missing-module".into()),
-                message: err,
+                message: error.message,
                 guidance: Some(
                     "add the Swift provider under `modules/<slug>/ios/` or a legacy view under `modules/apple/`"
                         .into(),
                 ),
-            });
+            }));
         }
     }
 
@@ -833,7 +837,16 @@ pub(crate) fn bar_menu_nodes(plan: &Plan) -> BTreeSet<NodesId> {
             if NodeType::from_wire(plan.node(id).node_type).is_some_and(NodeType::is_metadata) {
                 continue;
             }
-            if plan.node(id).arm != node.arm
+            // A single optional search field has its own native slot. Showing it
+            // does not move the menu button or change the heading.
+            let optional_search = shape.search == Some(id)
+                && plan.node(id).arm.is_some_and(|arm| {
+                    let region = plan.region(plan.arm(arm).region);
+                    region.kind == exact_plan::RegionKind::When
+                        && region.parent == Some(shape.header)
+                        && region.arm == node.arm
+                });
+            if (plan.node(id).arm != node.arm && !optional_search)
                 || !visible(id)
                 || [
                     Type,

@@ -262,15 +262,8 @@ impl<const SELECT: u32> Sites<SELECT> {
     pub(super) fn control(&self, site: Site) -> Option<&str> {
         site.control(&self.plan)
     }
-    /// Whether a row's site has a press handler, which an alert's close button reads.
-    #[cfg(exact_native)]
-    pub(super) fn pressed(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        host: &HostRow,
-    ) -> bool {
-        self.site(core, host.row.id)
-            .is_some_and(|(_, site)| site.press)
+    fn has_press(&self, core: &exact_core::CoreSession, slot: SlotId) -> bool {
+        self.site(core, slot).is_some_and(|(_, site)| site.press)
     }
     #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
     pub(super) fn button_caption(&self, core: &exact_core::CoreSession, row: &TextNode) -> bool {
@@ -288,22 +281,21 @@ impl<const SELECT: u32> Sites<SELECT> {
         kind: u32,
         ink: Option<[u32; 2]>,
         tint: Option<exact_core_plan::paint::Tint>,
-    ) -> (bool, Option<exact_core_plan::paint::Tint>) {
+    ) -> Option<exact_core_plan::paint::Tint> {
         use exact_core_plan::paint::Tint;
         if kind != 2 {
-            return (false, tint);
+            return tint;
         }
         let caption = self.button_caption(core, row);
         // Only a native button face accepts a symbol tint. With no tint,
         // leave the template image to the control, including its pressed state.
         if caption && tint != Some(Tint::Current) {
-            (true, tint)
+            tint
         } else {
-            let ink = match row.layout {
+            match row.layout {
                 Some(l) if l.text.role_ink() && ink.is_some() => Some(Tint::Role(l.color as u8)),
                 _ => ink.map(Tint::Pair),
-            };
-            (caption, ink)
+            }
         }
     }
 
@@ -348,7 +340,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
-        let mut navigation = self.navigation.then(crate::native::Navigation::default);
+        let mut navigation = self
+            .navigation
+            .then(|| crate::native::Navigation::new(&self.plan));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]
@@ -386,7 +380,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.visit(&host, self.pressed(core, &host), native_links)?;
+                dialogs.visit(&host, self.has_press(core, host.row.id), native_links)?;
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -416,7 +410,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             core.table_work().count(|c| c.sites_projected += 1);
         }
         if self.back_guards && !tables.sides.entries.is_empty() {
-            structure::apply_back_guards(&reader, |n| numbers.id(n), &mut tables.sides.entries);
+            structure::apply_back_guards(
+                &reader,
+                |n| numbers.id(n),
+                |slot| self.has_press(core, slot),
+                &mut tables.sides.entries,
+            );
         }
         #[cfg(exact_native)]
         if let Some(emit) = native_links.and_then(|t| t.snap) {
@@ -647,7 +646,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                let pressed = self.pressed(core, &host);
+                let pressed = self.has_press(core, host.row.id);
                 next.dialogs.visit(&host, pressed, self.native.copied())?;
             }
             next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
@@ -725,7 +724,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if self.dialogs {
                 let entry = crate::native::Dialogs::entry(
                     &host,
-                    self.pressed(core, &host),
+                    self.has_press(core, host.row.id),
                     self.native.copied(),
                 )?;
                 if !last.dialogs.independent(scene, node, Some(&entry)) {
@@ -923,7 +922,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 extended.map_or_else(Default::default, |e| e.border),
                 style,
                 paint.as_ref(),
-                matches!(kind, Kind::Text | Kind::Field),
+                matches!(kind, Kind::Text | Kind::Field)
+                    || (cfg!(exact_native) && kind == Kind::Button),
                 symbol,
             )? {
                 side(sides, paint);
@@ -935,7 +935,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
             .map(|index| self.presentation[index].1)
             .unwrap_or_default();
-        #[cfg(all(exact_native, exact_host_appkit))]
+        #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         if presentation.grouped_edges != 0 {
             let mut record = exact_scene::Site::new(node, site.declaration);
             record.grouped_edges = presentation.grouped_edges;
@@ -1005,6 +1005,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
+        #[cfg(all(exact_native, target_os = "ios"))]
+        let rtl = rtl
+            || (presentation.grouped_edges != 0
+                && row
+                    .layout
+                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
         let indicators = match extended.map(|e| e.scrollbar_width()) {
             Some(1) => exact_scene::flag::SCROLLBARTHIN,
             Some(2) => exact_scene::flag::SCROLLBARHIDDEN,
@@ -1140,7 +1146,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
         let item = Node::new(node, generation, kind as u32, flags, x, y, width, height);
         if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
-            publish_overflow::<SELECT>(sides, &host, site.clips, extended, &item)?;
+            publish_overflow::<SELECT>(
+                sides,
+                &host,
+                site.clips,
+                extended,
+                &item,
+                computed_style.as_deref(),
+            )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
         #[cfg(exact_canvas_images)]
@@ -1151,9 +1164,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 exact_schema::apple_symbol_name
             };
             if let Some(image) = row.image(resolve).map_err(fault)? {
-                // AppKit sizes a symbol at its own point size before placing it.
-                // A native button also uses the symbol's weight beside the title.
-                let (caption, tint) = self.image_paint(
+                let tint = self.image_paint(
                     core,
                     row,
                     image.kind,
@@ -1165,7 +1176,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         side(sides, Font::new(node, layout.text.size(layout.font_size)));
                     }
                     let weight = layout.text.scene_weight(false);
-                    if caption && weight != 0 {
+                    if weight != 0 {
                         side(
                             sides,
                             TextStyle {

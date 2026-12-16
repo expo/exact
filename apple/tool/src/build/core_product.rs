@@ -70,6 +70,16 @@ pub(super) struct Selected {
     links: Option<String>,
 }
 
+impl Options {
+    pub(super) fn release(simulator: bool) -> Self {
+        Self {
+            simulator,
+            development: false,
+            reference: false,
+        }
+    }
+}
+
 fn product_for(
     options: Options,
     app: &str,
@@ -132,6 +142,19 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
     product_for(options, app, source, Own::Core, false)
 }
 
+/// Link a standalone Simulator app under the identity declared in its manifest.
+pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
+    app_product_at(
+        Options::release(true),
+        (app, source),
+        true,
+        false,
+        None,
+        BuildAction::LinkSimulatorApp,
+        None,
+    )
+}
+
 /// The paired build of any app on the current engine using the core product's own recipe.
 #[doc(hidden)]
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
@@ -158,11 +181,7 @@ pub fn build_dev_device() -> Result<Product> {
 /// first: release products under identifiers of their own, unsigned. The shipping pair
 /// links none of it.
 pub fn build_observed_pair() -> Result<[Product; 2]> {
-    let device = Options {
-        simulator: false,
-        development: false,
-        reference: false,
-    };
+    let device = Options::release(false);
     Ok([
         hello(device, Own::Core, true)?,
         hello(device, Own::Seed, true)?,
@@ -180,6 +199,7 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
+            BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             _ => (None, false),

@@ -1,12 +1,17 @@
 //! Installed Linux application format and admission (LLP 1231.000 D1–D2).
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "activities")]
+pub mod activity;
 mod artwork;
+#[cfg(feature = "queries")]
+pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod images;
 mod metadata;
 pub use metadata::check_dataset;
+#[cfg(feature = "queries")]
 pub mod live;
 #[cfg(feature = "providers")]
 pub mod providers;
@@ -65,6 +70,11 @@ pub struct Row {
 pub enum Payload {
     #[cfg(feature = "providers")]
     Providers([u8; 32]),
+    #[cfg(feature = "activities")]
+    Activities(Vec<activity::Placement>),
+    #[cfg(feature = "activity-queries")]
+    ActivityQueries(Vec<activity::Placement>, live::Receipt),
+    #[cfg(feature = "queries")]
     Queries(live::Receipt),
     #[cfg(feature = "script")]
     Script(Vec<u8>),
@@ -79,7 +89,14 @@ pub enum Payload {
 pub enum Provider {
     #[cfg(feature = "providers")]
     Providers,
+    #[cfg(feature = "activities")]
+    Activities,
+    #[cfg(feature = "activity-queries")]
+    ActivityQueries,
+    #[cfg(feature = "queries")]
     Queries,
+    #[cfg(feature = "query-clock")]
+    TimedQueries,
     #[cfg(feature = "account")]
     Account,
     #[cfg(feature = "script")]
@@ -154,7 +171,12 @@ impl App {
         match &self.payload {
             #[cfg(feature = "providers")]
             Some(Payload::Providers(_)) => return Provider::Providers,
-            Some(Payload::Queries(_)) => return Provider::Queries,
+            #[cfg(feature = "activities")]
+            Some(Payload::Activities(_)) => return Provider::Activities,
+            #[cfg(feature = "activity-queries")]
+            Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
+            #[cfg(feature = "queries")]
+            Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(_)) => return Provider::Script,
             #[cfg(feature = "script")]
@@ -190,11 +212,23 @@ impl App {
 }
 
 impl Provider {
+    #[cfg(feature = "activity-queries")]
+    pub fn has_activities(self) -> bool {
+        matches!(self, Self::Activities | Self::ActivityQueries)
+    }
+
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
             Self::Providers => "rust-module-v2",
+            #[cfg(feature = "activities")]
+            Self::Activities => "local-activities-v1",
+            #[cfg(feature = "activity-queries")]
+            Self::ActivityQueries => "activity-queries-v1",
+            #[cfg(feature = "queries")]
             Self::Queries => "rust-queries-v1",
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => "timed-rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
             Self::Origin => "origin-v1",
@@ -223,7 +257,14 @@ impl Provider {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => "exact-linux-provider",
+            #[cfg(feature = "activities")]
+            Self::Activities => "exact-linux-activities",
+            #[cfg(feature = "activity-queries")]
+            Self::ActivityQueries => "exact-linux-activity-queries",
+            #[cfg(feature = "queries")]
             Self::Queries => "exact-linux-queries",
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => "exact-linux-timed-queries",
             Self::Regions => "exact-linux-regions",
             Self::World(world) => world.runner(),
             Self::Origin => "exact-linux-origin",
@@ -678,6 +719,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     let links = match &app.payload {
         #[cfg(feature = "account")]
         Some(Payload::Account(_)) => account::links(p),
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(_)) => providers::links(p),
         _ => desktop_links(),
     };
     let admission = links.admit(p)?;
@@ -1043,6 +1086,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                     }
                     continue;
                 }
+                #[cfg(feature = "query-clock")]
+                if matches!(prop, Datetime | TimeFormat) && live::receipt(app).is_some() {
+                    continue;
+                }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {
                     continue;
                 }
@@ -1167,6 +1214,20 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     if linked {
         return providers::validate(app, p);
     }
+    #[cfg(feature = "activities")]
+    if activity::present(app) {
+        if !DATA
+            || app.world.is_some()
+            || app.regions.is_some()
+            || app.workspace.is_some()
+            || !app.images.empty()
+            || !app.vectors.is_empty()
+        {
+            return Err("use only local controls in an activity app".into());
+        }
+        return Ok(());
+    }
+    #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {
         if !DATA {
             return Err("wrong Linux query presenter".into());
@@ -1284,6 +1345,14 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
             body.extend_from_slice(id);
             body.extend_from_slice(&plan.encode());
         }
+        #[cfg(feature = "activities")]
+        Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
+        #[cfg(feature = "activity-queries")]
+        Some(Payload::ActivityQueries(entry, r)) => {
+            r.write(&mut body)?;
+            activity::encode(&mut body, entry, plan)?;
+        }
+        #[cfg(feature = "queries")]
         Some(Payload::Queries(r)) => live::encode(&mut body, r, plan)?,
         Some(Payload::Device(bytes)) => body.extend_from_slice(bytes),
         #[cfg(feature = "account")]

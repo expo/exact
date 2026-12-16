@@ -418,6 +418,94 @@ fn check_controller_margins(column: Column) {
 }
 
 #[test]
+fn inset_section_labels_follow_the_card_and_keep_authored_edges() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner":
+          list listStyle="inset-grouped" width="100%" height=480:
+            section:
+              header position="sticky" top=0 testId="header":
+                text "Metadata" testId="heading"
+              row:
+                text "Map" testId="label"
+              footer testId="footer":
+                text "Notes below" testId="note"
+            section:
+              header padding-left=7 testId="custom":
+                text "Choices" testId="override"
+              row:
+                text "More"
+"#,
+    );
+    let mut inputs = host(sample_at(466., 678.).viewport());
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        #[cfg(exact_native)]
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
+        ),
+        #[cfg(not(exact_native))]
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let report = OwnerSample {
+        width: 466.,
+        height: 678.,
+        cover: 1,
+        safe_area: SafeAreaInsets {
+            left: 0.,
+            right: 84.,
+            top: 0.,
+            bottom: 34.,
+        },
+    };
+    for margins in [Some([20., 0.]), Some([0., 20.]), Some([16., 16.]), None] {
+        if let Some(sides) = margins {
+            assert_eq!(
+                engine.update_controller(owner, report, None, sides),
+                Verdict::Accepted
+            );
+        } else {
+            assert_eq!(engine.update_owner(owner, None), Verdict::Accepted);
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let [left, right] = margins.unwrap_or([16., 16.]);
+        for (parent, text, start) in [
+            ("header", "heading", left + 20.),
+            ("footer", "note", left + 20.),
+            ("custom", "override", 7.),
+        ] {
+            let frame = node_frame(&mut engine, &scene, parent);
+            let (x, _, w, _) = node_frame(&mut engine, &scene, text);
+            assert_eq!(x, start, "{text} at {margins:?}");
+            assert_eq!(
+                frame.2 - x - w,
+                right + 20.,
+                "{text} trailing at {margins:?}"
+            );
+        }
+        assert_eq!(node_frame(&mut engine, &scene, "label").0, 20.);
+        if let Some(sides) = margins {
+            assert_eq!(
+                engine.update_controller(owner, report, None, sides),
+                Verdict::Idle
+            );
+        }
+    }
+}
+
+#[test]
 fn ordinary_lists_ignore_reported_controller_minimums() {
     for (column, style) in [
         (Column::Web, "grouped"),
@@ -934,6 +1022,55 @@ component App:
 }
 
 #[test]
+fn grouped_row_label_clears_the_controller_edge_and_leading_symbol() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    column flex=1:
+      list listStyle="inset-grouped" height=360:
+        section:
+          row testId="first":
+            text "Map" testId="title"
+          row testId="second":
+            image "symbol:sf/star" testId="star"
+            text "Favorites" testId="favorite"
+          row border-top-width=0 border-bottom-width=0 padding-left=31 testId="custom":
+            text "Trail" testId="trail"
+          row testId="last":
+            text "Notes" testId="notes"
+"#,
+    );
+    let mut inputs = host(Viewport {
+        width: 466.,
+        height: 678.,
+        font: 17.,
+    });
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        #[cfg(exact_native)]
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
+        ),
+        #[cfg(not(exact_native))]
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (name, x) in [
+        ("title", 20.),
+        ("favorite", 60.),
+        ("trail", 31.),
+        ("notes", 20.),
+    ] {
+        assert_eq!(node_frame(&mut engine, &scene, name).0, x, "{name}");
+    }
+}
+
+#[test]
 fn grouped_headers_inherit_the_host_label_colour() {
     // UIKit products can share the web metrics. Exercise AppKit's header
     // role on a plain section without requesting a platform card material.
@@ -1201,6 +1338,102 @@ component App:
                 );
                 assert!(avatar.1 >= pad, "{column:?} font={font} AX avatar top");
             }
+        }
+    }
+}
+
+#[cfg(all(exact_canvas_images, not(exact_no_scene_colours)))]
+#[test]
+fn grouped_symbol_uses_the_row_metric_unless_coloured() {
+    let plan = compile(
+        r##"
+component App:
+  view:
+    main accent-color="#8844cc":
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first" min-height=52:
+            image "symbol:sf/book.closed" testId="lead"
+            text "Books"
+            image "symbol:forward-chevron" testId="arrow"
+          link href="/second" min-height=52:
+            image "symbol:sf/map" color="#cc4411" testId="explicit"
+            text "Map"
+            image "symbol:forward-chevron"
+"##,
+    );
+    let mut inputs = host(sample_at(402., 874.).viewport());
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        #[cfg(exact_native)]
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
+        ),
+        #[cfg(not(exact_native))]
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let mut ink = |key| {
+        let id = node_id(&mut engine, key);
+        let s = scene.row::<exact_scene::ImageStyle>(id).unwrap().0;
+        (s.tint, s.symbol_ink, s.light, s.dark)
+    };
+    assert_eq!(ink("explicit"), (1, 0, 0xcc4411ff, 0xcc4411ff));
+    let arrow = ink("arrow");
+    let lead = ink("lead");
+    assert_ne!(lead, arrow);
+    assert!(lead.1 > 0 && exact_kernel_style::style::roles::is_tint_role((lead.1 - 1) as u8));
+}
+
+#[test]
+fn grouped_image_size_belongs_to_the_cell_only_when_implicit() {
+    for (attrs, automatic) in [
+        ("", true),
+        (r##"color="#cc4411""##, true),
+        ("width=15", false),
+        ("height=14", false),
+        ("font-size=24", false),
+        ("font-weight=600", false),
+        (r#"object-fit="contain""#, false),
+    ] {
+        let plan = compile(&format!(
+            r#"
+component App:
+  view:
+    column:
+      image "symbol:sf/map"
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first":
+            image "symbol:sf/book.closed" {attrs}
+            text "Books"
+            image "symbol:forward-chevron"
+"#,
+        ));
+        let policy = exact_core_plan::presentation::resolve(&plan);
+        let images: Vec<_> = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+            .map(|(i, _)| {
+                policy
+                    .iter()
+                    .any(|(id, row)| *id == i as u32 && row.grouped_edges & 8 != 0)
+            })
+            .collect();
+        use exact_core_plan::AdmissionHost;
+        if matches!(
+            AdmissionHost::CURRENT,
+            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+        ) {
+            assert_eq!(images, [false; 3], "{attrs}");
+        } else {
+            assert_eq!(images, [false, automatic, false], "{attrs}");
         }
     }
 }

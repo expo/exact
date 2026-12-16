@@ -965,6 +965,12 @@ impl<D: Door> Resolved for Collected<D> {
     fn screen(&self) -> Result<Vec<String>, String> {
         self.engine.engine().screen()
     }
+    fn drag_offer(&self, node: u32) -> Result<Vec<exact_core_engine::Offered>, String> {
+        self.engine.engine().offered(node)
+    }
+    fn named(&self, name: &str) -> Result<Vec<u32>, String> {
+        self.engine.engine().named_controls(name)
+    }
     fn resolved(&self) -> Result<Option<Tables>, String> {
         self.engine.engine().walk()
     }

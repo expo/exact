@@ -78,7 +78,7 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     failures.len()
                 );
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 114, "{row}");
+                    assert_eq!(row["comparisons"], 126, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(
@@ -589,10 +589,12 @@ final class SessionView: UIView {
 
     private func checkGradient(_ s: Snapshot, _ check: (Bool, String) -> Void) {
         let id: UInt32 = 89
-        let box = SceneBox(frame: CGRect(x: 0, y: 0, width: 64, height: 80))
-        s.add(id, parent: -1, kind: .box, flags: 0, frame: box.frame)
+        let initial = CGRect(x: 12, y: 8, width: 64, height: 80)
+        let box = SceneBox(frame: .zero)
+        let stale = CommandLine.arguments.contains("--stale-gradient")
+        s.add(id, parent: -1, kind: .box, flags: 0, frame: stale ? box.frame : initial)
         views[id] = box
-        let parent = UIView(frame: box.frame)
+        let parent = UIView(frame: initial)
         addSubview(parent)
         parent.addSubview(box)
         defer {
@@ -617,6 +619,7 @@ final class SessionView: UIView {
             check(false, "missing gradient layer")
             return
         }
+        box.frame = initial
         check(gradient.frame == box.bounds && gradient.startPoint.y == 1 && gradient.endPoint.y == 0,
               "the gradient reversed or missed the box")
         check(gradient.locations == [0,0.5,1], "the transparent half lost its stop")
@@ -630,8 +633,10 @@ final class SessionView: UIView {
         }
         check(box.traitCollection.userInterfaceStyle == .dark, "the box did not inherit dark mode")
         check((gradient.colors as? [CGColor])?.first?.alpha == 1, "the gradient missed inherited appearance")
-        box.bounds.size.width = 120
+        let wider = CGRect(x: 14, y: 11, width: 120, height: 88)
+        s.add(id, parent: -1, kind: .box, flags: 0, frame: wider)
         style(id)
+        box.frame = wider
         check(box.layer.sublayers?.count == 1 && gradient.frame == box.bounds,
               "resize replaced the gradient or left it behind")
         check((gradient.colors as? [CGColor])?.first?.alpha == 1, "the gradient ignored the local appearance")
@@ -683,6 +688,17 @@ final class SessionView: UIView {
         check(box.layer.transform.m41 == -72, "scale pivot kept the old width")
         check(box.layer.animation(forKey: "exact.transform.translation.x") == nil,
               "resizing started a second scale transition")
+
+        row.transitions = 128
+        row.axis_z = 1
+        row.rotate_timing.duration = 0.25
+        present(1)
+        row.angle = 90
+        present(1)
+        let turn = box.layer.animation(forKey: "exact.transform.rotation.z") as? CABasicAnimation
+        check((turn?.fromValue as? NSNumber)?.doubleValue == 0, "rotation missed the initial angle")
+        check((turn?.toValue as? NSNumber)?.doubleValue == Double.pi / 2, "rotation needs radians")
+        row.angle = 0
 
         let name = "exact.backgroundColor"
         let red = UIColor.red.cgColor
@@ -1143,6 +1159,10 @@ final class SessionView: UIView {
         device.install(&product)?;
         for (arguments, expected) in [
             (&[][..], serde_json::json!([])),
+            (
+                &["--stale-gradient"][..],
+                serde_json::json!(["the gradient reversed or missed the box"]),
+            ),
             (
                 &["--flush-gesture"][..],
                 serde_json::json!(["gesture drew before the rest of the frame"]),
