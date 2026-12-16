@@ -657,6 +657,7 @@ impl List {
         within(&frames, scope, |scope| {
             let prepared = self.prepare(site, program, p, scope, changed, writes)?;
             let realized = prepared.next.realize(
+                prepared.next.children()?,
                 self,
                 program,
                 p,
@@ -1125,6 +1126,7 @@ impl List {
 
     fn realize(
         &self,
+        window: Vec<Child>,
         old: &List,
         program: &rows::Program<'_>,
         p: &Plan,
@@ -1147,7 +1149,7 @@ impl List {
         #[cfg(debug_assertions)]
         let mut item_comparisons = 0;
         let mut children = Vec::new();
-        for child in self.children()? {
+        for child in window {
             let prior = kept.get(&self.mount_key(child)).copied();
             let held = prior.map(|at| &old.mounted[at]);
             let update = match (held.map(|m| m.child), child) {

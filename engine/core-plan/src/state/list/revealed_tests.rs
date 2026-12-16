@@ -351,7 +351,6 @@ fn a_measured_zero_height_gap_does_not_spend_a_mac_row_on_a_jump() {
     }
 }
 
-#[cfg(any(exact_host_appkit, target_os = "windows"))]
 #[test]
 fn matching_measurements_leave_mounted_keys_alone() {
     let measure = |len| {
@@ -384,6 +383,18 @@ fn matching_measurements_leave_mounted_keys_alone() {
         assert!(s.take_revision().is_none());
         let (lo, hi) = s.window_quiet_interval(id).unwrap();
         assert!(lo <= 102. && hi > 102.);
+        let (_, moved) = super::super::work_tests::allocation_work(|| {
+            let next = s.report_window(id, 102.25).unwrap();
+            assert!(next.measured);
+            assert_eq!(next.offset, 102.25);
+        });
+        assert_eq!(s.window_position(id), Some((102.25, 904.)));
+        assert_eq!(s.target("row-45"), Some(row));
+        assert!(s.take_revision().is_none());
+        assert!(
+            moved <= 32 * 1024,
+            "rebuilt the window on a small step: {moved}"
+        );
         (calls, bytes)
     };
     let (short_calls, short) = measure(8);
@@ -396,9 +407,8 @@ fn matching_measurements_leave_mounted_keys_alone() {
     assert!(long <= short + 512, "copied row keys: {short} to {long}");
 }
 
-#[cfg(exact_host_appkit)]
 #[test]
-fn mac_changed_row_heights_still_refill_a_nested_window_at_rest() {
+fn changed_row_heights_still_refill_a_nested_window_at_rest() {
     let mut s = boot(
         r#"component App
   state short = false
@@ -421,10 +431,11 @@ fn mac_changed_row_heights_still_refill_a_nested_window_at_rest() {
     assert!(s.window_quiet_interval(id).is_none());
     settle(&mut s, id, 0.);
     assert_eq!(s.target("row-0"), Some(first));
-    assert!(s.target("row-50").is_some());
-    assert!(s.target("row-51").is_none());
+    let count = if cfg!(exact_host_appkit) { 51 } else { 48 };
+    assert_eq!(mounted_rows(&s, id), (0..count).collect::<Vec<_>>());
     assert!(s.window_quiet_interval(id).is_some());
-    assert_eq!(s.window_position(id), Some((0., 1300.)));
+    let extent = 200. * 8. - count as f64 * 4. - 96.;
+    assert_eq!(s.window_position(id), Some((0., extent)));
 }
 
 #[cfg(exact_host_appkit)]

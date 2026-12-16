@@ -284,6 +284,7 @@ impl<'a> Sites<'a> {
         &mut self,
         id: SlotId,
         next: List,
+        window: Vec<Child>,
         armed: IndexTurn,
         p: &Plan,
         scope: &mut dyn Scope,
@@ -293,6 +294,7 @@ impl<'a> Sites<'a> {
         budget.remove(old.list.bytes)?;
         let realized = within(&next.site.frames, scope, |scope| {
             next.realize(
+                window,
                 &old.list,
                 &self.program,
                 p,
@@ -404,6 +406,7 @@ impl<'a> Sites<'a> {
                 .prepare(Some(site), &self.program, p, scope, self.changed, &inside)?;
         pending.enclosing_changed |= refresh_rows;
         let realized = pending.next.realize(
+            pending.next.children()?,
             &old.list,
             &self.program,
             p,
@@ -499,6 +502,7 @@ impl<'a> Sites<'a> {
                 old.list
                     .prepare(site.cloned(), &self.program, p, scope, self.changed, writes)?;
             let realized = prepared.next.realize(
+                prepared.next.children()?,
                 &old.list,
                 &self.program,
                 p,
@@ -600,6 +604,7 @@ impl<'a> Sites<'a> {
                         prior.count_superseded(turn.table_work());
                         let realized = within(&prepared.next.site.frames, scope, |scope| {
                             prepared.next.realize(
+                                prepared.next.children()?,
                                 &old.list,
                                 &self.program,
                                 p,
