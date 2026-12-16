@@ -69,8 +69,10 @@ struct Mount {
     initial: Arc<str>,
 }
 
+type FormHost = Host<(), (), false, false, { cfg!(feature = "apps") }>;
+
 pub struct Form {
-    host: Host<(), (), false, false, false>,
+    host: FormHost,
     fields: Vec<Mount>,
     buttons: Vec<(ButtonId, usize)>,
     initial: u64,
@@ -80,8 +82,8 @@ pub struct Form {
 
 impl FormPlan {
     pub fn open(self, size: (u32, u32)) -> Result<Form, String> {
-        let host: Host<(), (), false, false, false> =
-            Host::boot_product(self.plan, "/", (), (), size, admit::LINKS)?;
+        let url = self.url.as_deref().unwrap_or("/");
+        let host = FormHost::boot_product(self.plan, url, (), (), size, admit::LINKS)?;
         let snap = host.snapshot();
         let header = &snap.header;
         let mut fields = Vec::new();
@@ -173,6 +175,13 @@ impl Form {
 
     fn displayed(&self, revision: u64) -> bool {
         revision >= self.initial && self.shown.is_some_and(|shown| revision <= shown)
+    }
+
+    pub fn back(&mut self) -> Result<(), String> {
+        if cfg!(feature = "apps") {
+            self.host.key(display::Key::Back)?;
+        }
+        Ok(())
     }
 
     pub fn press(&mut self, id: ButtonId, displayed: u64) -> Result<(), String> {

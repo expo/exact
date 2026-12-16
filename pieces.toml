@@ -3381,6 +3381,7 @@ grow = [
   [24, "Keep deletion and line breaks in key order while the Windows editor waits for wrapped rows (LLP 1197 D2)."],
   [12, "Share a lazy hardware text target across ordinary fields of a Windows form (LLP 1197 D2)."],
   [59, "Admit stable read-only Windows fields, restrict editing commands and expose their policy to UI Automation (LLP 1197 D2)."],
+  [63, "Open routed forms at a deep link and queue Back alongside native edits without replacing field mounts (LLP 1197 D2)."],
 ]
 
 [[piece]]

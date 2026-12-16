@@ -12,7 +12,11 @@ pub(super) const LINKS: Links = Links {
     data: None,
     fetches: None,
     regions: None,
-    routes: None,
+    routes: if cfg!(feature = "apps") {
+        Some(exact_core_plan::ROUTES)
+    } else {
+        None
+    },
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
@@ -57,10 +61,7 @@ impl AppPlan {
             .iter()
             .any(|node| node.node_type == NodeType::TextInput as u8)
         {
-            if url != "/" {
-                return Err("a fixed Windows form opens only at /".into());
-            }
-            FormPlan::admit(plan, false).map(|form| Self::Form(Box::new(form)))
+            FormPlan::admit(plan, Entry::App(url)).map(|form| Self::Form(Box::new(form)))
         } else {
             exact_windows::Program::admit(plan, url).map(Self::Display)
         }
@@ -72,7 +73,14 @@ fn decode_plan(bytes: &[u8]) -> Result<Plan, String> {
         .map_err(|e| format!("rebuild with contract build --target windows: {e:?}"))
 }
 
+enum Entry<'a> {
+    Profile,
+    Fixed,
+    App(&'a str),
+}
+
 pub struct FormPlan {
+    pub(super) url: Option<String>,
     pub(super) plan: Plan,
     pub(super) fields: usize,
     pub(super) buttons: usize,
@@ -82,23 +90,34 @@ impl FormPlan {
     pub fn profile() -> Result<Self, String> {
         Self::admit(
             decode_plan(include_bytes!(concat!(env!("OUT_DIR"), "/profile.plan")))?,
-            true,
+            Entry::Profile,
         )
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        Self::admit(decode_plan(bytes)?, false)
+        Self::admit(decode_plan(bytes)?, Entry::Fixed)
     }
 
-    fn admit(plan: Plan, embedded: bool) -> Result<Self, String> {
-        if !plan.regions.is_empty()
-            || !plan.routes.is_empty()
-            || !plan.component_uses.is_empty()
-            || !plan.surfaces.is_empty()
-            || plan.router.is_some()
+    pub fn routed(&self) -> bool {
+        self.url.is_some()
+    }
+
+    fn admit(plan: Plan, entry: Entry<'_>) -> Result<Self, String> {
+        if !plan.regions.is_empty() || !plan.component_uses.is_empty() || !plan.surfaces.is_empty()
         {
-            return Err("use a fixed form without regions, routes or embedded components".into());
+            return Err("use a fixed form without regions or embedded components".into());
         }
+        let embedded = matches!(entry, Entry::Profile);
+        let url = match entry {
+            Entry::App(url) if cfg!(feature = "apps") && plan.router.is_some() => Some(url.into()),
+            _ if plan.router.is_some() || !plan.routes.is_empty() => {
+                return Err("open a routed form with the apps feature".into());
+            }
+            Entry::App(url) if url != "/" => {
+                return Err("a fixed Windows form opens only at /".into())
+            }
+            _ => None,
+        };
         if !plan.sources.is_empty()
             || !plan.resources.is_empty()
             || !plan.fetches.is_empty()
@@ -153,6 +172,7 @@ impl FormPlan {
         }
         LINKS.admit_selected::<false>(&plan)?.require_supported()?;
         Ok(Self {
+            url,
             plan,
             fields,
             buttons,

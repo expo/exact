@@ -304,6 +304,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     let (send, received) = sync_channel(1);
     let window = Window {
         hwnd,
+        routed: plan.routed(),
         outbox: RefCell::new(queue),
         received,
         fields: OnceCell::new(),

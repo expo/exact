@@ -445,3 +445,64 @@ component Draft:
     );
     assert!(AppPlan::decode(&inactive, "/").is_err_and(|e| e.contains("fixed form")));
 }
+
+#[test]
+fn seeded_route_requires_the_app_runner_and_stable_fields() {
+    let src = include_str!("../journal.contract");
+    let bytes = contract::compile(src).unwrap().encode();
+    assert!(FormPlan::decode(&bytes).is_err());
+    #[cfg(not(feature = "apps"))]
+    assert!(AppPlan::decode(&bytes, "/").is_err());
+    #[cfg(feature = "apps")]
+    {
+        let bad = src.replace("nav = push", "notes = place\n    nav = push");
+        let bad = contract::compile(&bad).unwrap().encode();
+        assert!(AppPlan::decode(&bad, "/stop/Bay").is_err_and(|e| e.contains("live field")));
+    }
+}
+
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_route_keeps_the_draft_through_submit_press_and_back() {
+    let bytes = contract::compile(include_str!("../journal.contract"))
+        .unwrap()
+        .encode();
+    let AppPlan::Form(plan) = AppPlan::decode(&bytes, "/stop/Bay").unwrap() else {
+        panic!("a routed editor needs a form")
+    };
+    let mut form = plan.open((640, 480)).unwrap();
+    let page = form.stage().unwrap();
+    assert!(page.labels.iter().any(|l| l.text == "Bay"));
+    let field = page.fields[0].field;
+    let button = page.buttons[0].id;
+    let shown = page.revision;
+    let mut draft = Document::new(field, shown, "").unwrap();
+    form.present(page.painted).unwrap();
+    form.edit(draft.replace(0..0, "Lake 🦊").unwrap().unwrap())
+        .unwrap();
+    let pending = form.stage().unwrap();
+    form.submit(field, shown, 1).unwrap();
+    form.edit(draft.replace(5..7, "view").unwrap().unwrap())
+        .unwrap();
+    assert!(form.present(pending.painted).unwrap());
+    let check = |form: &mut Form, heading: &str| {
+        let page = form.stage().unwrap();
+        assert_eq!(page.fields[0].field, field);
+        assert_eq!(page.buttons[0].id, button);
+        assert_eq!(page.labels[1].text, heading);
+        assert!(!form.present(page.painted).unwrap());
+    };
+    check(&mut form, "Lake 🦊");
+    form.press(button, shown).unwrap();
+    check(&mut form, "Lake view");
+    form.back().unwrap();
+    check(&mut form, "Lake 🦊");
+    form.back().unwrap();
+    check(&mut form, "Bay");
+    form.edit(draft.replace(4..9, "side").unwrap().unwrap())
+        .unwrap();
+    let pending = form.stage().unwrap();
+    form.submit(field, shown, 3).unwrap();
+    assert!(form.present(pending.painted).unwrap());
+    check(&mut form, "Lakeside");
+}
