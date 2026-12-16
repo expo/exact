@@ -62,10 +62,11 @@ use futures_util::{
     StreamExt,
 };
 use gtk4::{
-    accessible::Property, cairo, gdk, glib, pango, prelude::*, Button, DrawingArea, Entry, Fixed,
-    Label, Widget, Window,
+    accessible::Property, cairo, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*,
+    Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -96,13 +97,39 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
     }
 }
 
+glib::wrapper! {
+    struct Ground(ObjectSubclass<GroundData>)
+        @extends DrawingArea, Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
 #[derive(Default)]
-struct Clock {
+struct GroundData {
+    node: RefCell<Option<gsk::RenderNode>>,
     drawn: Cell<bool>,
     pending: Cell<Option<u64>>,
     first: Cell<bool>,
     aim: RefCell<Vec<(Widget, bool)>>,
 }
+
+#[glib::object_subclass]
+impl ObjectSubclass for GroundData {
+    const NAME: &'static str = "ExactDesktopGround";
+    type Type = Ground;
+    type ParentType = DrawingArea;
+}
+impl ObjectImpl for GroundData {}
+impl DrawingAreaImpl for GroundData {}
+impl WidgetImpl for GroundData {
+    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        // Reuse the same node so GTK can exclude unchanged pixels from damage.
+        if let Some(node) = self.node.borrow().as_ref() {
+            snapshot.append_node(node);
+        }
+        self.drawn.set(true);
+    }
+}
+
 type Gesture = fn(
     &Control,
     &Widget,
@@ -123,8 +150,7 @@ struct WindowState {
     name: String,
     url: String,
     window: Window,
-    ground: DrawingArea,
-    fill: native::Background,
+    ground: Ground,
     #[cfg(feature = "world-trial")]
     picture: Option<gtk4::Picture>,
     fixed: Fixed,
@@ -141,8 +167,28 @@ struct WindowState {
     widgets: HashMap<Target, Native>,
     #[cfg(feature = "providers")]
     views: views::Registry,
-    clock: Rc<Clock>,
     input: Sender<Action>,
+}
+
+impl Ground {
+    fn background(pixels: Vec<u8>, size: (u32, u32)) -> Result<gsk::RenderNode, String> {
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        // Scrolling can allocate more than the painted viewport.
+        let bounds = graphene::Rect::new(0., 0., w as f32, h as f32);
+        if let Ok(pixel) = pixels.as_slice().try_into() {
+            let [_, r, g, b] = u32::from_ne_bytes(pixel).to_be_bytes();
+            let rgb = gdk::RGBA::new(r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.);
+            return Ok(gsk::ColorNode::new(&rgb, &bounds).upcast());
+        }
+        let node = gsk::CairoNode::new(&bounds);
+        let ctx = node.draw_context();
+        let image = cairo::ImageSurface::create_for_data(pixels, cairo::Format::Rgb24, w, h, w * 4)
+            .map_err(|e| e.to_string())?;
+        ctx.set_source_surface(&image, 0., 0.)
+            .and_then(|_| ctx.paint())
+            .map_err(|e| e.to_string())?;
+        Ok(node.upcast())
+    }
 }
 
 impl WindowState {
@@ -155,55 +201,27 @@ impl WindowState {
             None => &self.fixed,
         }
     }
-    fn background(
-        &mut self,
-        pixels: Vec<u8>,
-        size: (u32, u32),
-    ) -> Result<Option<cairo::ImageSurface>, String> {
+    fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
         #[cfg(feature = "world-trial")]
         if let Some(picture) = &self.picture {
-            // The worker supplies opaque 0xffRRGGBB words in native byte order.
-            let format = if cfg!(target_endian = "little") {
-                gdk::MemoryFormat::B8g8r8a8Premultiplied
-            } else {
-                gdk::MemoryFormat::A8r8g8b8Premultiplied
-            };
-            let (width, height) = if pixels.len() == 4 { (1, 1) } else { size };
-            let texture = gdk::MemoryTexture::new(
-                width as i32,
-                height as i32,
-                format,
-                &glib::Bytes::from_owned(pixels),
-                width as usize * 4,
-            );
-            picture.set_paintable(Some(&texture));
-            return Ok(None);
+            world::paint(picture, pixels, size);
+            return Ok(());
         }
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        if let Ok(pixel) = pixels.as_slice().try_into() {
-            // The scrolling allocation may extend beyond the painted viewport.
-            let rgb = u32::from_ne_bytes(pixel) & 0xffffff;
-            let css = format!(
-                "background: linear-gradient(#{rgb:06x}, #{rgb:06x}) no-repeat; background-size: {w}px {h}px;"
-            );
-            self.fill.apply(&self.ground, css);
-            return Ok(None);
-        }
-        self.fill.apply(&self.ground, String::new());
-        cairo::ImageSurface::create_for_data(pixels, cairo::Format::Rgb24, w, h, w * 4)
-            .map(Some)
-            .map_err(|e| e.to_string())
+        let node = Ground::background(pixels, size)?;
+        self.ground.imp().node.replace(Some(node));
+        Ok(())
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
+        let ground = self.ground.imp();
         #[cfg(feature = "account")]
         {
             if frame.screen.expired() {
                 return Ok(());
             }
             if matches!(frame.screen, account::Screen::Waiting) {
-                self.clock.aim.take();
-                self.clock.pending.take();
+                ground.aim.take();
+                ground.pending.take();
                 self.return_to = None;
                 gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
             }
@@ -218,10 +236,9 @@ impl WindowState {
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
         }
-        let update = frame
-            .pixels
-            .map(|p| self.background(p, frame.size))
-            .transpose()?;
+        if let Some(pixels) = frame.pixels {
+            self.set_background(pixels, frame.size)?;
+        }
         self.visit.set(frame.back);
         self.back.set_visible(frame.back.is_some());
         let modal_changed = frame.dialog.is_some() != self.card.is_visible();
@@ -507,30 +524,15 @@ impl WindowState {
                 .iter()
                 .find_map(|(t, n)| (t.node == node).then_some(n))
             {
-                self.clock
-                    .aim
-                    .borrow_mut()
-                    .push((native.widget.clone(), focus));
+                ground.aim.borrow_mut().push((native.widget.clone(), focus));
             }
         }
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);
         }
         self.ground.set_size_request(extent.0, extent.1);
-        let clock = self.clock.clone();
-        clock.drawn.set(false);
-        clock.pending.replace(Some(frame.receipt.id));
-        if let Some(surface) = update {
-            self.ground.set_draw_func(move |_, ctx, _, _| {
-                if surface.as_ref().is_none_or(|image| {
-                    ctx.set_source_surface(image, 0., 0.)
-                        .and_then(|_| ctx.paint())
-                        .is_ok()
-                }) {
-                    clock.drawn.set(true)
-                }
-            });
-        }
+        ground.drawn.set(false);
+        ground.pending.replace(Some(frame.receipt.id));
         self.ground.queue_draw();
         Ok(())
     }
@@ -960,7 +962,7 @@ async fn session(
     }
     #[cfg(feature = "reader-trial")]
     reader::traversal(&window);
-    let ground = DrawingArea::new();
+    let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
     let overlay = gtk4::Overlay::new();
@@ -971,16 +973,8 @@ async fn session(
             .map_err(|_| "game prompt unavailable")?;
     }
     #[cfg(feature = "world-trial")]
-    let picture = matches!(game, Some((world::Transport::Memory, _))).then(|| {
-        let image = gtk4::Picture::builder()
-            .can_target(false)
-            .can_shrink(true)
-            .accessible_role(gtk4::AccessibleRole::Presentation)
-            .content_fit(gtk4::ContentFit::Fill)
-            .build();
-        overlay.add_overlay(&image);
-        image
-    });
+    let picture =
+        matches!(game, Some((world::Transport::Memory, _))).then(|| world::picture(&overlay));
     overlay.add_overlay(&fixed);
     let scroll = gtk4::ScrolledWindow::builder().child(&overlay).build();
     let popup = Fixed::new();
@@ -1122,7 +1116,7 @@ async fn session(
             let _ = send.unbounded_send(Err(e));
         }
     });
-    let clock = Rc::new(Clock::default());
+    let mounted = ground.downgrade();
     let mut state = WindowState {
         #[cfg(feature = "commands")]
         workspace,
@@ -1137,7 +1131,6 @@ async fn session(
         name,
         window: window.clone(),
         ground,
-        fill: native::Background::default(),
         #[cfg(feature = "world-trial")]
         picture,
         fixed,
@@ -1154,7 +1147,6 @@ async fn session(
         widgets: HashMap::new(),
         #[cfg(feature = "providers")]
         views,
-        clock: clock.clone(),
         input,
     };
     #[cfg(feature = "world-trial")]
@@ -1168,7 +1160,7 @@ async fn session(
             &window,
             &overlay,
             &state.fixed,
-            &state.ground,
+            state.ground.upcast_ref(),
             state.receipt.clone(),
             state.input.clone(),
         );
@@ -1199,6 +1191,10 @@ async fn session(
     window.present();
     let receipt_tx = state.input.clone();
     window.frame_clock().unwrap().connect_after_paint(move |_| {
+        let Some(ground) = mounted.upgrade() else {
+            return;
+        };
+        let clock = ground.imp();
         if clock.drawn.replace(false) {
             // Scroll only once GTK has allocated the target in this revision.
             for (widget, focus) in clock.aim.take() {
@@ -1234,7 +1230,7 @@ async fn session(
     #[cfg(feature = "providers")]
     drop(presentation);
     let _ = state.input.send(Action::End);
-    state.clock.pending.take();
+    state.ground.imp().pending.take();
     if drain_on_close {
         gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
         window.set_sensitive(false);
@@ -1245,7 +1241,7 @@ async fn session(
             }
         }
         if let Err(error) = &result {
-            if !dev || state.clock.first.get() {
+            if !dev || state.ground.imp().first.get() {
                 window.set_sensitive(true);
                 let message = "Collection unavailable";
                 #[cfg(feature = "sends")]
