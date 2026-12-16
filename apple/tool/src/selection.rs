@@ -522,9 +522,9 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         .nth(1)
         .is_some()
         || field_insets(plan)
-        || window_keys(plan)
         || exact_core_plan::uses_text_selection(plan)
         || exact_core_link::plan_uses_gradient(plan)
+        || window_keys(plan)
         || fields::content_insets(plan, exact_schema::NodeType::Text)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan

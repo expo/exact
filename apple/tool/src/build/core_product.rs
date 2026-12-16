@@ -71,6 +71,16 @@ pub(super) struct Selected {
     links: Option<String>,
 }
 
+impl Options {
+    pub(super) fn release(simulator: bool) -> Self {
+        Self {
+            simulator,
+            development: false,
+            reference: false,
+        }
+    }
+}
+
 fn product_for(
     options: Options,
     app: &str,
@@ -135,13 +145,8 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
 
 /// Link a standalone Simulator app under the identity declared in its manifest.
 pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
-    let options = Options {
-        simulator: true,
-        development: false,
-        reference: false,
-    };
     app_product_at(
-        options,
+        Options::release(true),
         (app, source),
         true,
         false,
@@ -177,11 +182,7 @@ pub fn build_dev_device() -> Result<Product> {
 /// first: release products under identifiers of their own, unsigned. The shipping pair
 /// links none of it.
 pub fn build_observed_pair() -> Result<[Product; 2]> {
-    let device = Options {
-        simulator: false,
-        development: false,
-        reference: false,
-    };
+    let device = Options::release(false);
     Ok([
         hello(device, Own::Core, true)?,
         hello(device, Own::Seed, true)?,

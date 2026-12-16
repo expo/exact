@@ -1151,7 +1151,9 @@ mod field_observation_selection {
         )));
         assert!(canvas_call.contains(&format!("{NATIVE}(")));
         assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: true)"));
-        assert!(FIELD_SWIFT.contains("textInputFocus(field, focused: false)"));
+        assert!(FIELD_SWIFT.contains("endTextInputFocus(UInt32(clamping: field.tag), field)"));
+        assert!(FIELD_SWIFT.contains("endTextInputFocus(id, input)"));
+        assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: false)"));
         let plan_source = r#"component App
   state text = ""
   action edit(value: string)

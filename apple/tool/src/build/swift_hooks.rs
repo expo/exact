@@ -215,6 +215,7 @@ pub(super) struct SwiftHooks {
     pub scroll: bool,
     pub scroll_touch: bool,
     pub pinned_headers: bool,
+    pub grouped_rows: bool,
     pub chrome_badges: bool,
     pub viewport: bool,
     pub fold_env: bool,
@@ -367,6 +368,12 @@ impl SwiftHooks {
             "SceneTapScroll"
         } else {
             "UIScrollView"
+        };
+        let base = if self.scroll && self.viewport {
+            let _ = writeln!(out, "typealias ViewportScrollBase = {base}");
+            "ViewportScroll"
+        } else {
+            base
         };
         let _ = writeln!(out, "typealias ReportingScrollBase = {base}");
         let scroll = if self.row_recycle
@@ -636,18 +643,18 @@ impl SwiftHooks {
             }
             if self.field_keys {
                 out.push_str(
-                    "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n",
-                );
+                        "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n",
+                    );
+            }
+            if self.development {
+                out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
+                if self.resident {
+                    out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target); hostWitness.delivered() }\n");
+                } else {
+                    out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target) }\n");
+                }
             }
             if self.textarea {
-                if self.development {
-                    out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
-                    if self.resident {
-                        out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target); hostWitness.delivered() }\n");
-                    } else {
-                        out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target) }\n");
-                    }
-                }
                 if self.native_hints {
                     out.push_str(
                         "  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {\n\
