@@ -64,6 +64,9 @@ Check the gallery with no launch argument, then Home with an explicit root and C
 Thirteen original hostless scenarios reached the migrated app’s data module. The entry imported a JSON file, so compiling the entry alone stopped all thirteen before the first observation. Run the original scenario bodies with the app’s own import through the native development build (LLP 1208 D4). Five checks observe badges, the map, gallery, detail and collection layouts. Four more read committed collection edits. The remaining four require a context menu, a search control or a navigation input.
 
 Remove the earned badge from the first landmark in a copy of the data. Opening the badge list must fail the check for `badge-1001`. Restore the data and run the same check again. This distinguishes live fixture data from a constant answer. It does not measure home indicator clearance on a device.
+
+The complete 31-test file stops at the first `keyboard height` step in the hostless runner. Running each original test separately on the same port gave nine passes and four input refusals among the thirteen cases above. Five other tests require a named host. The remaining thirteen stop at the keyboard step or one of twelve transfer scenarios. A platform replay of the search field can establish the visible behavior independently of whether the runner accepts that step.
+
 ### R8. A visible label can outlive a wrong edit
 
 A detail title alone does not tell whether Favorite appended the correct landmark. Read the computed collection after the data turn. Adding and removing a favorite, accepting a picker selection and confirming deletion exercise four original assertions on nested fields. Changing one expected ID must identify the mismatching path. The same read can check the initial query and the depth of an inspector stack. UIKit still owns the side-strip gesture and search field.
@@ -83,6 +86,8 @@ On the open Duo simulator (iOS 27.1, 951 × 669 points), the same search field c
 A separate UIKit double-column split with a transparent navigation bar and a child results controller measured a zero window top inset and a 24-point top inset on the detail and its child. The child’s vertical scroll view reported an adjusted top inset of 24 and an initial vertical offset of −24. Resigning search focus left both values unchanged.
 
 At the default text size the header occupied 40⅓ points. In Landmarks the first row began 40⅓ points below the empty detail’s list top and 64⅓ points below the selected page’s list top. Both positions returned after a 240-point drag, a native clear and a new query. The selected page also kept its adjustment after closing and reopening the device with Info visible and returning to the gallery. The two measurements distinguish the header’s own height from the clearance UIKit supplies (LLP 1263.002, LLP 1263.004).
+
+The release velocity matters for the intermediate assertion at `/`. A simulator replay moved from (600, 315) to (600, 75) at 960 points per second and lifted immediately, matching the original 250 ms movement. The eighth row started 586⅓ points below the list top and settled 93 points above it, satisfying the 340-point upper bound. A second replay moved at 300 points per second and held for 200 ms before lifting. The same row settled 356⅓ points below the list top. Both restored the first row to 40⅓ points after clearing and retyping. Keep the bound for the original gesture. Measure displacement separately when testing a drag that stops before release.
 
 ### R11. What covers the inspector?
 
@@ -116,7 +121,7 @@ LLP 1263.004 D5 uses the measured inner distances. A change in the controller’
 
 ### R15. Where does the section text start?
 
-An inset-grouped table in a navigation controller supplied a default header, a plain text row and a footer. In six simulator runs their leading text edges agreed within one display pixel. In left-to-right layout the phone at 402 × 874 on iOS 27.2 placed the card at 16 points and all three labels at 36. The Duo at 466 × 678 and 951 × 669 on iOS 27.1 placed the card at 20 and the labels at 40. In right-to-left layout the text followed the opposite card edge, including the Duo’s 84-point right safe area.
+An inset-grouped table in a navigation controller supplied a default header, a plain text row and a footer. Six simulator runs measured the leading edges of the three label frames at 3× display scale. In left-to-right layout the phone at 402 × 874 on iOS 27.2 placed the card at 16 points and all three labels at 36. The Duo at 466 × 678 and 951 × 669 on iOS 27.1 placed the card at 20 and the labels at 40. In right-to-left layout the row ended 20 points inside the opposite card edge, including on the Duo with its 84-point right safe area. The footer extended one display pixel beyond the row label and the heading extended two. On the open Duo the three right edges were 847, 847⅓ and 847⅔ points.
 
 In the open Duo inspector the list began at 587 points, the Metadata heading at 619 and the Coordinates row at 627. A fixed 32-point label inset missed the row by eight points on the Duo and four on the phone. LLP 1263.004 D6 follows the card and its text inset independently. This comparison covers the default text size and plain rows. An image can move a row’s title farther inward.
 
