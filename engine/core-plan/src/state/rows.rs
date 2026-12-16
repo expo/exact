@@ -695,7 +695,7 @@ impl Rows {
         let Some(width) = self.width else {
             return Ok(None);
         };
-        let all_readers_dirty = !self.kept.is_empty()
+        let mut all_readers_dirty = !self.kept.is_empty()
             && changed
                 .iter()
                 .any(|&cell| self.readers.count(cell) == self.kept.len());
@@ -777,22 +777,28 @@ impl Rows {
             {
                 if let Ok(forest) = crate::links::forest(program.program) {
                     if all_readers_dirty && program.enclosing.is_empty() {
-                        if let Some(updates) =
+                        if let Some(update) =
                             self.retained_styles(forest, p, turn, scope, previous)?
                         {
-                            if let Some(offsets) = self.offsets(&updates) {
-                                patch.staged.offsets = Some(offsets);
-                            } else {
-                                self.publish_styles(updates, turn, previous, program, &mut patch)?;
+                            match update {
+                                leaves::Update::Offsets(offsets) => {
+                                    patch.staged.offsets = Some(offsets)
+                                }
+                                leaves::Update::Fields(fields) => self
+                                    .publish_styles(fields, turn, previous, program, &mut patch)?,
                             }
                             return Ok(Some(patch));
+                        }
+                        if let Some(changed) = self.changed_styles(forest, p, turn, scope, previous)
+                        {
+                            all_readers_dirty = false;
+                            dirty = changed;
                         }
                     }
                     let mut plans: BTreeMap<
                         u32,
                         Option<exact_core_regions::template::LeafBindingPlan>,
                     > = BTreeMap::new();
-                    let mut all_valid = true;
                     let check_one = |kept: &Kept,
                                      plans: &mut BTreeMap<
                         u32,
@@ -810,22 +816,13 @@ impl Rows {
                             .or_insert_with(|| forest.prepare_leaf_plan(self.region, decl, p))
                             .is_some()
                     };
-                    if all_readers_dirty || dirty.len() == self.kept.len() {
-                        for kept in &self.kept {
-                            if !check_one(kept, &mut plans) {
-                                all_valid = false;
-                                break;
-                            }
-                        }
+                    let all_valid = if all_readers_dirty || dirty.len() == self.kept.len() {
+                        self.kept.iter().all(|kept| check_one(kept, &mut plans))
                     } else {
-                        for &id in &dirty {
-                            let kept = &self.kept[self.at[id]];
-                            if !check_one(kept, &mut plans) {
-                                all_valid = false;
-                                break;
-                            }
-                        }
-                    }
+                        dirty
+                            .iter()
+                            .all(|id| check_one(&self.kept[self.at[*id]], &mut plans))
+                    };
                     if all_valid {
                         let mut publish_err: Option<CoreFault> = None;
                         if all_readers_dirty || dirty.len() == self.kept.len() {

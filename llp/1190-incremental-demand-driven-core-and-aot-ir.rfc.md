@@ -769,8 +769,19 @@ of the changed cells. Collect the other bindings and their reads in order.
 Only numeric replacements preserve the charge without recomputing it. Decide
 that for the whole group before publishing any field, otherwise render the
 rows in full. Publish through the ordinary style cascade and install changed
-subscriptions with the field cache only on commit. A nested child forces
-the ordinary walk (`retained_leaf_keeps_slots_and_updates_the_selected_reader`).
+subscriptions with the field cache only on commit. A nested child excludes
+this numeric refresh (`retained_leaf_keeps_slots_and_updates_the_selected_reader`).
+
+For a fixed keyed collection with one root per item and direct leaf
+children, a shared input can affect only a few rows. When every row
+reads that input, check the root style bindings again in each item frame.
+Require all other fields to depend only on constants, the item and its
+ordinal. Exclude local state, nested regions, themes and enclosing frames.
+Reuse a row and its handlers only when both the style values and the
+set of cells read are unchanged. A mismatch or trap takes the ordinary
+path in field order, including the byte charge and subscription update
+(`seeded_stable_row_reuses_only_unchanged_subtrees`,
+`seeded_stable_row_subscribes_to_the_new_branch_even_for_equal_colors`).
 
 During one such refresh, the evaluator can use the same operand and
 local buffers for successive expressions. Each expression starts with
@@ -809,7 +820,18 @@ operand and conflicting stack types at a join. A projection test
 compares a fractional change and the following turn against ordinary
 layout (`seeded_projection_prepares_only_pure_arithmetic_and_drops_it_on_relayout`).
 
-Stage one number per dynamic binding in row order. Keep an independent
+When every changing axis has a prepared binding, the first step always
+reads the only slot and no later step can read another cell. Each
+item therefore keeps its original subscriptions. Evaluate one item
+at a time and stage only its displacement. Growing a two-axis group
+from 8 to 256 items adds at most four allocations and 12 bytes per
+added item on the second turn. If any displacement fails, discard
+the candidate and replay the pure bindings in full for publication,
+including earlier items and both axes
+(`seeded_prepared_axes_stage_only_displacements`).
+
+For other bindings, stage one number per dynamic binding in row order.
+Keep an independent
 read set for a row only if its subscriptions change. An empty set may
 reuse storage across rows, never a previous read. Materialize fields
 from the original rows and staged numbers on the ordinary path.

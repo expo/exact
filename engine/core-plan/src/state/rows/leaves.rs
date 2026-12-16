@@ -5,6 +5,11 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
+pub(super) enum Update {
+    Offsets(Vec<Position>),
+    Fields(Refresh),
+}
+
 pub(super) struct Refresh {
     bindings: Vec<(usize, Field)>,
     values: Vec<f64>,
@@ -21,19 +26,54 @@ impl Rows {
         turn: &Turn<'_>,
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
-    ) -> Result<Option<Refresh>, Failure> {
+    ) -> Result<Option<Update>, Failure> {
         let Some(mut plan) = forest.retained_styles(self.region, p) else {
             return Ok(None);
         };
         let mut updates = Refresh {
             bindings: plan.bindings().collect(),
-            values: Vec::with_capacity(self.kept.len() * plan.bindings().len()),
+            values: Vec::new(),
             changed_reads: Vec::new(),
         };
         let numbers = self
             .projection
             .as_ref()
             .map_or(&[][..], |x| x.numbers.as_slice());
+        // Only fully prepared axes have a fixed read set. On a late
+        // fractional move, replay their pure arithmetic for publication.
+        if let Some(group) = self
+            .projection
+            .as_ref()
+            .filter(|g| g.numbers.len() == updates.bindings.len())
+        {
+            let mut offsets = Vec::with_capacity(group.bases.len());
+            let mut visited = 0;
+            for (index, kept) in self.kept.iter().enumerate() {
+                updates.values.clear();
+                let ready = plan
+                    .prepared_row(p, scope, &kept.item, index, numbers, &mut updates.values)
+                    .map_err(|e| e.at(exact_core_eval::ReadSite::Region(self.region)))?;
+                if !ready {
+                    return Ok(None);
+                }
+                visited += 1;
+                let Some(offset) = updates.displacement(group.bases[index], &updates.values) else {
+                    break;
+                };
+                offsets.push(offset);
+            }
+            turn.table_work().count(|c| {
+                c.bindings_run += (visited * numbers.len()) as u64;
+                c.rows_visited += visited as u64;
+            });
+            if offsets.len() == self.kept.len() {
+                return Ok(Some(Update::Offsets(offsets)));
+            }
+            updates.values.clear();
+        }
+        updates
+            .values
+            .reserve_exact(self.kept.len() * updates.bindings.len());
         let mut empty = BTreeSet::new();
         for (index, kept) in self.kept.iter().enumerate() {
             let [slot] = kept.slots.as_slice() else {
@@ -72,7 +112,10 @@ impl Rows {
             c.bindings_run += updates.values.len() as u64;
             c.rows_visited += self.kept.len() as u64;
         });
-        Ok(Some(updates))
+        Ok(Some(match self.offsets(&updates) {
+            Some(offsets) => Update::Offsets(offsets),
+            None => Update::Fields(updates),
+        }))
     }
 
     pub(super) fn publish_styles(
@@ -323,27 +366,81 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
+impl Refresh {
+    fn displacement(&self, (id, x, y): Position, values: &[f64]) -> Option<Position> {
+        // Invariant axes stay at their original solver coordinates.
+        let (mut dx, mut dy) = (0, 0);
+        for (&(_, field), &n) in self.bindings.iter().zip(values) {
+            match field {
+                Field::Style(P::LEFT, true) => dx = pixel(n)?.checked_sub(x)?,
+                Field::Style(P::TOP, true) => dy = pixel(n)?.checked_sub(y)?,
+                _ => return None,
+            }
+        }
+        Some((id, dx, dy))
+    }
+}
+
 impl Rows {
-    pub(super) fn offsets(&self, updates: &Refresh) -> Option<Vec<Position>> {
+    fn offsets(&self, updates: &Refresh) -> Option<Vec<Position>> {
         let projection = self.projection.as_ref()?;
         if !updates.changed_reads.is_empty() {
             return None;
         }
         let mut offsets = Vec::with_capacity(projection.bases.len());
         let rows = updates.values.chunks_exact(updates.bindings.len());
-        for (&(id, x, y), values) in projection.bases.iter().zip(rows) {
-            // Invariant axes stay at their original solver coordinates.
-            let (mut dx, mut dy) = (0, 0);
-            for (&(_, field), &n) in updates.bindings.iter().zip(values) {
-                match field {
-                    Field::Style(P::LEFT, true) => dx = pixel(n)?.checked_sub(x)?,
-                    Field::Style(P::TOP, true) => dy = pixel(n)?.checked_sub(y)?,
-                    _ => return None,
-                }
-            }
-            offsets.push((id, dx, dy));
+        for (&base, values) in projection.bases.iter().zip(rows) {
+            offsets.push(updates.displacement(base, values)?);
         }
         Some(offsets)
+    }
+}
+
+impl Rows {
+    /// A changed read set needs a fresh subscription even for equal colors.
+    pub(super) fn changed_styles<'a>(
+        &'a self,
+        forest: &Forest,
+        p: &Plan,
+        turn: &Turn<'_>,
+        scope: &mut dyn Scope,
+        previous: &Instances<Value>,
+    ) -> Option<BTreeSet<&'a str>> {
+        let mut styles = forest.row_styles(self.region, p)?;
+        let mut dirty = BTreeSet::new();
+        let mut empty = BTreeSet::new();
+        let mut checked = 0;
+        for (index, kept) in self.kept.iter().enumerate() {
+            let [slot] = kept.slots.as_slice() else {
+                return None;
+            };
+            let ((same, count), mut reads) = reading_with(scope, empty, |scope| {
+                Ok(styles.unchanged(
+                    p,
+                    scope,
+                    &self.context,
+                    &kept.item,
+                    index,
+                    previous.fields(*slot),
+                ))
+            })
+            .ok()?;
+            checked += count;
+            if !same || reads != kept.reads {
+                dirty.insert(kept.identity.as_str());
+            }
+            empty = if reads.len() <= 1 {
+                reads.pop_first();
+                reads
+            } else {
+                BTreeSet::new()
+            };
+        }
+        turn.table_work().count(|c| {
+            c.bindings_run += checked as u64;
+            c.rows_visited += self.kept.len() as u64;
+        });
+        Some(dirty)
     }
 }
 
