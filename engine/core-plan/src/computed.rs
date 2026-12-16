@@ -445,6 +445,45 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         _ => unreachable!(),
                     }));
                 }
+                PaintField::Shadows => {
+                    use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
+                    use exact_core::style_ir::{literal, StylePropId};
+                    let raw = value.as_str()?.trim();
+                    if raw.eq_ignore_ascii_case("none") {
+                        return Some(Declaration::EmptyShadow);
+                    }
+                    // The open form accepts up to eight outer shadows with fixed colors.
+                    let mut layers = alloc::vec::Vec::new();
+                    for layer in raw.split(',') {
+                        if layers.len() == 8 {
+                            return None;
+                        }
+                        let mut parts = layer.split_ascii_whitespace();
+                        let x = parse_pixel_length_open(parts.next()?)?;
+                        let y = parse_pixel_length_open(parts.next()?)?;
+                        let blur = parse_pixel_length_open(parts.next()?)?;
+                        let color = parts.next()?;
+                        if blur < 0. || parts.next().is_some() {
+                            return None;
+                        }
+                        let StyleValue::Color(c) = literal::value_in(
+                            StylePropId::COLOR,
+                            literal::Literal::Str(color),
+                            None,
+                        )?
+                        else {
+                            return None;
+                        };
+                        layers.push(ShadowLayer {
+                            geometry: [x, y, blur, 0.].map(f32::to_bits),
+                            colour: ShadowColour::Fixed(c),
+                            inset: false,
+                        });
+                    }
+                    return Some(Declaration::Shadows(ShadowList::new(
+                        layers.into_boxed_slice(),
+                    )));
+                }
                 PaintField::Background
                 | PaintField::PressBackgroundColor
                 | PaintField::Border(_) => {
