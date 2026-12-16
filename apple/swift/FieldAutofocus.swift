@@ -39,7 +39,9 @@ extension SessionView {
       let attachment = AutofocusAttachment()
       attachment.isHidden = true
       attachment.onAttach = { [weak self, weak field, weak attachment] in
-        guard let self, let field, let attachment, self.pendingAutofocus === attachment else { return }
+        guard let self, let field, let attachment, self.pendingAutofocus === attachment else {
+          return
+        }
         self.cancelPendingAutofocus()
         guard self.session == owner, self.views[id] === field,
           let node = self.snapshot?.node(id), node.generation == generation,
