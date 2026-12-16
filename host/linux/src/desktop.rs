@@ -120,7 +120,7 @@ struct WindowState {
     card: gtk4::Frame,
     card_background: native::Background,
     popup: Fixed,
-    return_to: Option<u32>,
+    return_to: Option<glib::WeakRef<Widget>>,
     back: Button,
     visit: Rc<Cell<Option<u64>>>,
     serial: Rc<Cell<u64>>,
@@ -205,10 +205,11 @@ impl WindowState {
         self.back.set_visible(frame.back.is_some());
         let modal_changed = frame.dialog.is_some() != self.card.is_visible();
         if modal_changed && frame.dialog.is_some() {
-            self.return_to = self
-                .widgets
-                .iter()
-                .find_map(|(t, n)| n.widget.has_focus().then_some(t.node));
+            // Entries and scrollable editors give focus to an inner widget.
+            self.return_to = gtk4::prelude::GtkWindowExt::focus(&self.window)
+                .filter(|widget| widget.is_ancestor(&self.body))
+                .map(|widget| widget.downgrade());
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         self.card.set_visible(frame.dialog.is_some());
         self.body.set_sensitive(frame.dialog.is_none());
@@ -406,8 +407,8 @@ impl WindowState {
             if modal_changed
                 && c.enabled
                 && focus.is_none()
-                && ((c.modal && native.widget.is_focusable())
-                    || (!c.modal && self.return_to == Some(target.node)))
+                && c.modal
+                && native.widget.is_focusable()
             {
                 focus = Some(native.widget.clone());
             }
@@ -442,6 +443,19 @@ impl WindowState {
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus.or(autofocus).or(focus) {
             widget.grab_focus();
+        } else if modal_changed && frame.dialog.is_none() {
+            if let Some(widget) = self
+                .return_to
+                .take()
+                .and_then(|weak| weak.upgrade())
+                .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
+            {
+                if let Some(field) = widget.downcast_ref::<gtk4::Text>() {
+                    field.grab_focus_without_selecting();
+                } else {
+                    widget.grab_focus();
+                }
+            }
         } else if frame.dialog.is_none()
             && self.back.is_visible()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))

@@ -3381,6 +3381,7 @@ grow = [
   [29, "Share submission lifetime and notices with linked services (LLP 1231.000)."],
   [324, "Mount app-owned GTK children and check each event against its live mount (LLP 1231.000)."],
   [42, "Suspend the covered GTK page without dropping its controls or scroll offsets (LLP 1231.000)."],
+  [13, "Restore focus to the surviving GTK editor and preserve the insertion point after a dialog (LLP 1231.000)."],
 ]
 
 [[piece]]

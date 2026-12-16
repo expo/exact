@@ -17,3 +17,8 @@ component App:
         button press=clear flex=1:
           text "Clear"
       text `Saved: ${saved}` white-space="pre-wrap"
+      button commandfor="help" command="show-modal":
+        text "Show help"
+      dialog id="help" aria-label="Help" width=300 height=130:
+        button commandfor="help" command="close":
+          text "Resume editing"
