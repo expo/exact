@@ -784,6 +784,19 @@ pub(super) fn work<const MOTION: bool, H: Http>(
     let start = windows::start(channels.port.as_ref(), focused);
     #[cfg(not(feature = "commands"))]
     let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
+    #[cfg(feature = "query-clock")]
+    let wall = wall::Clock::new(&plan)?;
+    #[cfg(feature = "query-clock")]
+    let start = (
+        start.0,
+        start.1,
+        |engine: &mut exact_core_engine::CoreEngine| {
+            (start.2)(engine);
+            if let Some(clock) = &wall {
+                clock.boot(engine);
+            }
+        },
+    );
     let routed = plan.router.is_some();
     #[cfg(feature = "clipboard")]
     let links = api::providers::links(&plan);
@@ -804,6 +817,14 @@ pub(super) fn work<const MOTION: bool, H: Http>(
     for url in early {
         host.input(Action::Open(url))?;
     }
+    #[cfg(feature = "query-clock")]
+    let origin = {
+        host.wall = wall;
+        host.wall
+            .as_ref()
+            .map_or_else(Instant::now, |clock| clock.origin)
+    };
+    #[cfg(not(feature = "query-clock"))]
     let origin = Instant::now();
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     host.lend_clock(Box::new(clock))?;

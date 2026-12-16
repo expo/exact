@@ -227,9 +227,20 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         self.take_native_aim()
     }
     fn deadline(&mut self) -> Option<f64> {
-        self.deadline()
+        let due = self.deadline();
+        #[cfg(feature = "query-clock")]
+        if let Some(clock) = &self.wall {
+            return Some(due.map_or(clock.next, |at| at.min(clock.next)));
+        }
+        due
     }
     fn wake(&mut self, now: f64) -> Result<(), String> {
+        #[cfg(feature = "query-clock")]
+        if let Some(clock) = &mut self.wall {
+            if clock.refresh(now, &mut self.engine)? {
+                self.settle()?;
+            }
+        }
         self.wake(now)
     }
 }

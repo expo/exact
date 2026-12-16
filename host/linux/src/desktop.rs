@@ -40,6 +40,8 @@ mod vector;
 pub mod views;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
+#[cfg(feature = "query-clock")]
+pub(crate) mod wall;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -529,8 +531,15 @@ fn package(provider: api::Provider) -> Result<Option<(Vec<u8>, bool)>, String> {
         .with_file_name("app.exact");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(feature = "queries")]
-    if provider == api::Provider::Queries && args.len() == 1 && args[0] == "--verify" {
-        api::live::decode(&bytes, &path.with_file_name(api::live::FILE))?;
+    let queries = match provider {
+        api::Provider::Queries => true,
+        #[cfg(feature = "query-clock")]
+        api::Provider::TimedQueries => true,
+        _ => false,
+    };
+    #[cfg(feature = "queries")]
+    if queries && args.len() == 1 && args[0] == "--verify" {
+        api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider)?;
         return Ok(None);
     }
     #[cfg(feature = "script")]
@@ -549,6 +558,32 @@ fn package(provider: api::Provider) -> Result<Option<(Vec<u8>, bool)>, String> {
         return Err("unexpected Linux host arguments".into());
     }
     Ok(Some((bytes, dev)))
+}
+
+#[cfg(any(feature = "origin", feature = "query-clock"))]
+fn wall_time(
+    start: std::time::Instant,
+) -> Result<(exact_origin_state::time::WallTime, glib::DateTime, f64), String> {
+    let elapsed = || start.elapsed().as_secs_f64() * 1000.;
+    let before = elapsed();
+    let now = glib::DateTime::now_local().map_err(|e| e.to_string())?;
+    let after = elapsed();
+    Ok((wall_at(&now, before, after)?, now, after))
+}
+
+#[cfg(any(feature = "origin", feature = "query-clock"))]
+fn wall_at(
+    now: &glib::DateTime,
+    before: f64,
+    after: f64,
+) -> Result<exact_origin_state::time::WallTime, String> {
+    let unix = now.to_unix() as f64 * 1000. + f64::from(now.microsecond()) / 1000.;
+    let time = exact_origin_state::time::WallTime {
+        epoch_at_zero: unix - (before + after) / 2.,
+        utc_offset: now.utc_offset().as_microseconds() as f64 / 60_000_000.,
+    };
+    time.validate().map_err(|_| "invalid desktop clock")?;
+    Ok(time)
 }
 
 #[cfg(feature = "origin")]
@@ -628,13 +663,23 @@ fn with_sends(
 
 #[cfg(feature = "queries")]
 pub fn run_queries() -> Result<(), String> {
-    let Some((bytes, dev)) = package(api::Provider::Queries)? else {
+    queries(api::Provider::Queries)
+}
+
+#[cfg(feature = "query-clock")]
+pub fn run_timed_queries() -> Result<(), String> {
+    queries(api::Provider::TimedQueries)
+}
+
+#[cfg(feature = "queries")]
+fn queries(provider: api::Provider) -> Result<(), String> {
+    let Some((bytes, dev)) = package(provider)? else {
         return Ok(());
     };
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
-    let (app, plan) = api::live::decode(&bytes, &file)?;
+    let (app, plan) = api::live::decode(&bytes, &file, provider)?;
     let catalogue = vector::decode(&app)?;
     let (calls, supervisor) = crate::live::Queries::start(file)?;
     let result = window(

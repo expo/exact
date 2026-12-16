@@ -479,6 +479,7 @@ grow = [
   [23, "Select GStreamer and the matching SDK lockfile only for a camera package (LLP 1231.000)."],
   [27, "Refuse unsupported Android element reveals and file inputs at their source sites (LLP 1209.002.000)."],
   [8, "Select the Linux clipboard provider and its SDK lockfile only for a callable writer (LLP 1231.000 D29)."],
+  [2, "Verify and reload Linux query apps that read the clock (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3435,6 +3436,7 @@ grow = [
   [472, "Own a camera prompt and its PipeWire stream per package and revoke previews on unmount (LLP 1231.000)."],
   [81, "Bind ordered GTK writes to one foreground interval and retire them on focus loss (LLP 1231.000 D29)."],
   [172, "Route each committed view command to its original GTK child after applying the frame and retire it on focus loss (LLP 1231.000 D29)."],
+  [146, "Keep local time and handle late wakes in a separate GTK query presenter (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3449,6 +3451,7 @@ grow = [
   [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
   [12, "Admit declared standard writes beside Linux package operations (LLP 1231.000 D29)."],
   [23, "Check read-only delivery and activity shapes before a Rust query app opens and refuse update commands (LLP 1231.000 D30)."],
+  [16, "Bind a query plan and worker to the presenter that provides its clock (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

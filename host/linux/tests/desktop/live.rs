@@ -25,27 +25,37 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
         std::fs::write(&path, src).unwrap();
         contract::compile_path(&path).unwrap()
     };
-    let plan = compile(SOURCE);
+    let timed = format!(
+        "type Clock = {{ epochAtZero: number }}\n{}",
+        SOURCE.replace(
+            "  state n",
+            "  resource clock = exactTime() as shape Clock\n  state n"
+        )
+    );
+    let malformed = timed.replace("epochAtZero: number", "epochAtZero: string");
+    assert!(live::describe(root.path(), &compile(&malformed), false, "sample").is_err());
+    let plan = compile(&timed);
     let mut app = live::describe(root.path(), &plan, false, "sample").unwrap();
-    assert_eq!(app.provider(&plan), Provider::Queries);
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-timed-queries");
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file).unwrap();
+    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();
     renamed.id = "org.example.other".into();
     let wrong = encode(&renamed, &plan).unwrap();
-    assert!(live::decode(&wrong, &file).is_err());
-    let other = compile(&SOURCE.replace("n = 1", "n = 2"));
+    assert!(live::decode(&wrong, &file, Provider::TimedQueries).is_err());
+    let other = compile(&timed.replace("n = 1", "n = 2"));
     let wrong = encode(&app, &other).unwrap();
-    assert!(live::decode(&wrong, &file).is_err());
+    assert!(live::decode(&wrong, &file, Provider::TimedQueries).is_err());
     std::fs::write(&file, b"replacement").unwrap();
-    assert!(live::decode(&bytes, &file).is_err());
+    assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
     std::fs::remove_file(&file).unwrap();
-    assert!(live::decode(&bytes, &file).is_err());
+    assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
 }
 
 #[cfg(all(target_os = "linux", feature = "queries"))]
@@ -184,7 +194,10 @@ component App:
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"worker").unwrap();
     live::seal(&mut app, &plan, &file).unwrap();
-    let (_, plan) = live::decode(&encode(&app, &plan).unwrap(), &file).unwrap();
+    assert_eq!(app.provider(&plan), Provider::Queries);
+    let bytes = encode(&app, &plan).unwrap();
+    assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    let (_, plan) = live::decode(&bytes, &file, Provider::Queries).unwrap();
     let mut host: Host<_, ()> = Host::boot_product(
         plan,
         "/",

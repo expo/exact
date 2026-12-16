@@ -12,9 +12,20 @@ pub struct Receipt {
     digest: Option<[u8; 32]>,
 }
 
+pub(super) fn provider(_plan: &Plan) -> Provider {
+    #[cfg(feature = "query-clock")]
+    if exact_origin_state::time::reads_wall_clock(_plan) {
+        return Provider::TimedQueries;
+    }
+    Provider::Queries
+}
+
 fn services(p: &Plan) -> Result<(), String> {
     let mut missing = BTreeSet::new();
-    let status = |name: &str| matches!(name, "exactDelivery" | "exactActivities");
+    let status = |name: &str| {
+        matches!(name, "exactDelivery" | "exactActivities")
+            || (cfg!(feature = "query-clock") && name == "exactTime")
+    };
     for row in &p.sources {
         let name = p.str(row.name);
         if exact_plan::host_owned_source(name) && name != "exactViewport" && !status(name) {
@@ -101,7 +112,7 @@ pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, 
 fn fingerprint(file: &Path, plan: &Plan, package: &str) -> Result<[u8; 32], String> {
     let mut worker = fs::File::open(file).map_err(|e| format!("open {FILE}: {e}"))?;
     let mut hash = Sha256::new();
-    hash.update(Provider::Queries.protocol());
+    hash.update(provider(plan).protocol());
     hash.update(Sha256::digest(package.as_bytes()));
     hash.update(Sha256::digest(plan.encode()));
     let n = std::io::copy(&mut worker, &mut hash).map_err(|e| e.to_string())?;
@@ -127,9 +138,9 @@ pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), Str
     Ok(())
 }
 
-pub fn decode(bytes: &[u8], file: &Path) -> Result<(App, Plan), String> {
+pub fn decode(bytes: &[u8], file: &Path, presenter: Provider) -> Result<(App, Plan), String> {
     let (mut header, body) = unpack(bytes)?;
-    if header.protocol != Provider::Queries.protocol() {
+    if header.protocol != presenter.protocol() {
         return Err("expected Linux query presenter".into());
     }
     let split = body
