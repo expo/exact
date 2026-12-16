@@ -3378,6 +3378,7 @@ grow = [
   [421, "Run typed app services off the GTK thread with bounded admission and generation-scoped replies (LLP 1231.000)."],
   [29, "Share submission lifetime and notices with linked services (LLP 1231.000)."],
   [324, "Mount app-owned GTK children and check each event against its live mount (LLP 1231.000)."],
+  [42, "Suspend the covered GTK page without dropping its controls or scroll offsets (LLP 1231.000)."],
 ]
 
 [[piece]]
