@@ -408,6 +408,23 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectDisabled {
+                target, disabled, ..
+            } => {
+                let question = Question::Disabled {
+                    test_id: target.clone(),
+                };
+                let Answer::Answered(Answered::Disabled(actual)) =
+                    call(client, Op::Sync(question))?
+                else {
+                    return Err(format!("could not read the disabled state of {target:?}"));
+                };
+                let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
+                if actual != *disabled {
+                    let expected = if *disabled { "disabled" } else { "enabled" };
+                    assertions.push(format!("expected {expected} {target:?}"));
+                }
+            }
             Step::ExpectState {
                 name,
                 comparison,
@@ -593,6 +610,22 @@ fn find(client: &Client, target: &str) -> Result<Option<u32>, String> {
     }
 }
 
+/// The control a press names by its accessible name, where no node has that test ID: the
+/// one pressable control so named. With several, the press would have to choose among them.
+fn named(client: &Client, target: &str) -> Result<u32, String> {
+    let Answer::Named(read) = call(client, Op::Named(target.into()))? else {
+        return Err(format!("could not read the controls named {target:?}"));
+    };
+    match read?.as_slice() {
+        [] => Err(format!("the Contract test found no control {target:?}")),
+        [node] => Ok(*node),
+        several => Err(format!(
+            "the Contract test found {} controls named {target:?}; give the one to press a testId",
+            several.len()
+        )),
+    }
+}
+
 fn open(client: &Client, location: &str) -> Result<(), String> {
     match call(client, Op::Open(location.into()))? {
         Answer::Opened(Ok(_)) => settle(client),
@@ -629,8 +662,10 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
             modifiers,
             ..
         } if modifiers.is_empty() => {
-            let node = find(client, target)?
-                .ok_or_else(|| format!("the Contract test found no control {target:?}"))?;
+            let node = match find(client, target)? {
+                Some(node) => node,
+                None => named(client, target)?,
+            };
             Event::Press { node }
         }
         Step::Type {
