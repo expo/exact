@@ -533,6 +533,14 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             );
         }
         out.push_str(r#"@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }
+@MainActor func stripBacking(_ view: UIView, _ frame: CGRect) -> CGRect {
+  guard let strip = view as? ViewportScroll, strip.stripInsets != .zero else { return frame }
+  return strip.stripFrame(frame)
+}
+@MainActor func stripClipWidth(_ view: UIView, _ width: CGFloat) -> CGFloat {
+  guard let strip = view as? ViewportScroll else { return width }
+  return width - strip.stripInsets.left - strip.stripInsets.right
+}
 @MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   guard let session = view.session else { return nil }
   var insets = ExactScrollClearance()

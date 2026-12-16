@@ -736,6 +736,7 @@ import Foundation
 import UIKit
 
 typealias SceneScrollBase = UIScrollView
+extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
 
@@ -908,6 +909,23 @@ struct StyleCornerClipMain {
       box.hitTest(CGPoint(x: 60, y: 40), with: nil) === childBtn,
       "hitTest inside rounded SceneBox interior must hit child control"
     )
+
+    // A link around an image also receives its clip before its frame.
+    host.views[3] = childBtn
+    for width: CGFloat in [120, 196] {
+      let size = CGSize(width: width, height: 80)
+      let rect = CGRect(origin: .zero, size: size)
+      s.nodes[3] = ExactSceneNode(node: 3, flags: SceneFlag.pressable, frame: rect)
+      s.clips[3] = ExactSceneClipRect(width: Float(width), height: 80)
+      s.paints[3] = uniformPaint
+      if width == 120 { childBtn.frame = .zero }
+      host.style(3)
+      childBtn.frame = rect
+      let mask = childBtn.layer.mask as? CAShapeLayer
+      check(mask?.frame == rect, "control clip retained its previous bounds")
+      check(mask?.path?.contains(CGPoint(x: 1, y: 1)) == false, "control lost its corner")
+      check(mask?.path?.contains(CGPoint(x: width - 1, y: 40)) == true, "control lost its edge")
+    }
 
     // 4. Plain SceneScroll with ClipRect and NO border-radius keeps zero masks & zero cornerRadius!
     let plainScroll = SceneScroll(frame: CGRect(x: 150, y: 0, width: 100, height: 48))

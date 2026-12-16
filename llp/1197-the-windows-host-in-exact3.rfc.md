@@ -396,11 +396,22 @@ This keeps mixed text on the worker when typing adds a few Latin letters.
 Keep private input on the window thread.
 
 From 1,024 units, also [use the worker](../host/windows/editor/src/tsf/viewport.rs)
-for frequent switches from ASCII letters to Han or Hangul. Ignore
-other units while counting. Require at least one such switch per
-32 units. Distinct labels can make every layout expensive during
-typing. Schedule them on the same basis as repeating labels.
-This decision alone enables neither font reuse nor shorter searches.
+for frequent switches from ASCII letters or digits to Han or Hangul.
+Ignore other units while counting. Require at least one such switch
+per 32 units. A number between labels can make Windows ask for a
+different font at every character. Schedule distinct and repeating
+labels alike. Keep font reuse and shorter searches independent of
+scheduling. A digit alone cannot enable either.
+
+On Windows 11 x64 build 26300, repeat `第1区 第2区 第3区 第4区 `
+420 times in a 406 × 110 field. Type W and X at the end and ask
+for paint after each. Compare four optimized pairs at 96, 120, 144
+and 192 DPI. Reverse build order in the middle two pairs. Across
+16 pairs, the median time to handle both keys fell from 62.81 to
+0.12 ms. Time through `GdiFlush` fell from 62.82 to 31.12 ms.
+With 420 copies of `1호선 2호선 3호선 4호선 ` the corresponding
+flush times were 29.36 and 14.28 ms. The worker measured only
+the final text. This excludes desktop composition.
 
 [Compare](../host/windows/tests/multiline/reflow/dense.rs) two insertions,
 undo, redo, caret, TSF hit, selection bounds and all 406 × 110 field
@@ -603,9 +614,11 @@ or uncertain cluster. Withhold geometry until paint.
 [Compare selection, active end and side](../host/windows/tests/multiline/reflow.rs)
 with a painted reference.
 
-In plain fields, type directly until a movement needs missing geometry. Save that
-movement and subsequent movements and UTF-16 units in order. Keep the
-original focus binding and use the latest viewport. Check the revision,
+In plain fields, apply edits directly until a movement needs missing
+geometry. Save that movement and subsequent keys in order. Include
+UTF-16 units, Backspace, Delete and line breaks. Record the repeat count
+and whether deletion is by word when the key arrives. Keep the original
+focus binding and use the latest viewport. Check the revision,
 selection, active end and wrap side before accepting more input or
 resuming on paint. Retry the first pending key as each paragraph
 arrives. In the [mounted form](../host/windows/form/tests/desktop/services.rs),
@@ -615,13 +628,13 @@ before the first worker reply. With two long paragraphs require a
 queued Home and character to take effect on the active paragraph's
 reply while its neighbor is still pending.
 
-When typing follows one or more queued arrows, Home or End, use the
-completed rows to locate the insertion before painting. Check the
+When an edit follows one or more queued arrows, Home or End, use the
+completed rows to locate the edit before painting. Check the
 remaining keys against the new selection after each movement. Keep
 the previous pixels and hide the caret while the new text wraps.
 Keep those rows for undo. Withhold screen coordinates from text
 services and publish no layout change until the field paints. If the
-character is refused, show the movement on the original text.
+edit is refused, show the movement on the original text.
 
 In the mounted form, paste 16,384 letters, press Home and type 🦊.
 Sample the field before the worker starts and after the edit reaches
@@ -638,10 +651,20 @@ If a text service changes the target, discard the
 old commands and signal the refusal. Never attach a new character to
 the stale commands. Use no such buffer for the private field.
 
+[Test the draft](../host/windows/form/tests/desktop/reflow.rs) on a separate
+desktop. Paste a long paragraph, press Up and Home, then send two
+presses of an edit key in one message and type 🦊. Check Backspace and
+Delete with and without Ctrl, and Enter. No edit may reach the app before
+the rows arrive. Compare both splices, the caret and two undo steps with
+the same keys on painted rows. Switch fields with Tab while Delete and
+Enter are pending. Require both edits in the original field. At the
+length limit, a refused Enter must leave the caret where Home put it.
+
 Finish pending input before switching focus, transferring text, changing
-history, deleting, starting a paragraph or processing a pointer gesture.
-At 64 commands or units, finish before buffering more. These boundaries
-can require synchronous layout. In the [mounted form](../host/windows/form/tests/desktop/services.rs)
+history, submitting or processing a pointer gesture. Resolve the selection
+before interpreting Shift+Delete as Cut. At 64 commands or units,
+finish before buffering more. These boundaries can require synchronous
+layout. In the [mounted form](../host/windows/form/tests/desktop/services.rs)
 test Home followed immediately by typing, undo after a focus switch,
 arrows and a surrogate pair during a focus switch and an independent TSF
 selection. In an unbounded single-line input, paste a mixed-direction

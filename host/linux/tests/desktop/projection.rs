@@ -120,3 +120,36 @@ fn seeded_canvas_keeps_controls_in_their_local_coordinates() {
         assert!(child.enabled && !child.hidden);
     }
 }
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
+    gtk4::init().unwrap();
+    let ground: Ground = glib::Object::new();
+    let data = ground.imp();
+    let mut frame = crate::Frame::new(3, 2, 0x123456ff);
+    for solid in [true, false, true] {
+        frame.pixels[5] = if solid { 0xff123456 } else { 0xffef9721 };
+        let bytes = background_bytes(&frame, None).unwrap();
+        let node = Ground::background(bytes, (3, 2)).unwrap();
+        data.node.replace(Some(node.clone()));
+        for _ in 0..2 {
+            data.drawn.set(false);
+            let snapshot = gtk4::Snapshot::new();
+            data.snapshot(&snapshot);
+            assert!(data.drawn.get());
+            let shown = snapshot.to_node().unwrap();
+            assert_eq!(shown.as_ptr(), node.as_ptr());
+            let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 4, 3).unwrap();
+            shown.draw(&cairo::Context::new(&image).unwrap());
+            let pixels = image.data().unwrap();
+            for y in 0..3 {
+                for x in 0..4 {
+                    let i = 4 * (y * 4 + x);
+                    let pixel = u32::from_ne_bytes(pixels[i..i + 4].try_into().unwrap());
+                    assert_eq!(pixel, frame.pixel(x as i32, y as i32).unwrap_or(0));
+                }
+            }
+        }
+    }
+}

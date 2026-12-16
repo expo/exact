@@ -439,15 +439,31 @@ mod local {
         let defer = |text: &[u16]| defer_layout(text.len(), text.iter().copied());
         assert!(!defer(&units[..1023]));
         assert!(defer(&units[..1024]));
-        for syllable in [0x4e00, 0xac00] {
-            let mut text = [65; 1024];
-            for i in 0..31 {
-                text[i * 32 + 1] = syllable;
+        for source in [65, 97, 48, 57] {
+            for syllable in [0x4e00, 0xac00] {
+                let mut text = [source; 1024];
+                for i in 0..31 {
+                    text[i * 32 + 1] = syllable;
+                }
+                assert!(!defer(&text));
+                text[1023] = syllable;
+                assert!(defer(&text), "source {source}, label {syllable}");
             }
-            assert!(!defer(&text));
-            text[1023] = syllable;
-            assert!(defer(&text));
         }
+        for phrase in ["第1区 第2区 第3区 第4区 ", "1호선 2호선 3호선 4호선 "] {
+            let text: Vec<_> = phrase.repeat(80).encode_utf16().collect();
+            assert!(!defer(&text[..1023]));
+            assert!(defer(&text));
+            assert!(!frequent(&text));
+            assert!(!dense_fallback(text.len(), text.iter().copied()));
+        }
+        assert!(!defer(&[48; 8191]));
+        assert!(!defer(
+            &"12.5% 3,456.78 "
+                .repeat(256)
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        ));
     }
 
     fn compare_layout(text: &[u16]) -> Result<()> {

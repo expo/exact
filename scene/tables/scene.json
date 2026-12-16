@@ -101,6 +101,7 @@
     {
       "name": "heading",
       "uikit": "header",
+      "uikit_text_trait": "staticText",
       "name_from": "content",
       "control": false
     },
