@@ -7,6 +7,7 @@
 
 use crate::font;
 use crate::frame::{faded, inner, Clip, Frame, Picture, Radii, Rect, SQUARE};
+use crate::navigation::Navigation;
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::text::WhiteSpace;
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
@@ -146,6 +147,7 @@ impl Painted {
 
 pub(crate) fn paint_static<const HARDWARE: bool>(
     view: &View<'_>,
+    navigation: &Navigation,
     pixels: Vec<u32>,
     quads: &mut Vec<Quad>,
     previous: Option<&Painted>,
@@ -165,6 +167,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     });
     let mut painted = paint_with::<HARDWARE>(
         view,
+        navigation,
+        None,
         pixels,
         &mut |_, _, _| false,
         Some(quads),
@@ -181,6 +185,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
 pub struct View<'a> {
     pub snapshot: &'a Snapshot,
     pub companion: &'a TerminalCompanion,
+    pub menus: Option<&'a exact_core_engine::terminal_menus::Menus>,
     /// Each scroller's offset down its content, in pixels.
     pub scroll: &'a HashMap<u32, f32>,
     /// The control the keys are on, where that is shown.
@@ -197,6 +202,7 @@ pub struct View<'a> {
 /// What a subtree inherits from above it.
 #[derive(Clone, Copy)]
 struct Inherited {
+    moving: bool,
     origin: (f32, f32),
     clip: Clip,
     ink: u32,
@@ -206,6 +212,8 @@ struct Inherited {
 pub fn paint(view: &View<'_>) -> Painted {
     paint_with::<false>(
         view,
+        &Navigation::read(view.snapshot, view.companion, None),
+        None,
         Vec::new(),
         &mut |_, _, _| false,
         None,
@@ -250,7 +258,6 @@ fn flush(frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>) {
     }
 }
 
-/// Offer a face to the platform at its final position before drawing its fallback.
 /// Presentation changes for one node in the current snapshot.
 /// Translation carries descendants. Background replaces an existing fill only.
 #[derive(Clone, Copy, Debug, Default)]
@@ -263,6 +270,8 @@ pub struct Effect {
 
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
+    navigation: &Navigation,
+    base: Option<Frame>,
     pixels: Vec<u32>,
     native: &mut impl FnMut(u32, Kind, Rect) -> bool,
     mut batch: Option<&mut Vec<Quad>>,
@@ -277,6 +286,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     };
     if let Some(quads) = &mut batch {
         quads.clear();
+    } else if let Some(base) = base {
+        frame = base;
     } else {
         ground(&mut frame);
     }
@@ -289,6 +300,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     };
     let bounds = out.frame.bounds();
     let whole = Inherited {
+        moving: false,
         origin: (0.0, 0.0),
         clip: Clip::to(bounds),
         ink: INK,
@@ -296,7 +308,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     };
     for &root in view.snapshot.roots() {
         node(
-            view, &mut out, root, whole, false, native, &mut batch, effect, previous,
+            view, &mut out, root, whole, false, navigation, native, &mut batch, effect, previous,
         );
     }
     for dialog in open_dialogs(view) {
@@ -320,6 +332,40 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             dialog,
             Inherited { origin, ..whole },
             true,
+            navigation,
+            native,
+            &mut batch,
+            effect,
+            None,
+        );
+    }
+    for binding in view.menus.into_iter().flat_map(|m| &m.stack) {
+        let Some(anchor) = out
+            .controls
+            .iter()
+            .find(|c| c.node == binding.opener.node)
+            .map(|c| c.rect)
+        else {
+            break;
+        };
+        let id = binding.root.node;
+        let Some(item) = view.snapshot.item(id) else {
+            break;
+        };
+        let record = item.node;
+        let (x, y) = binding.place(
+            [anchor.x, anchor.y, anchor.w, anchor.h],
+            [record.width.round() as i32, record.height.round() as i32],
+            view.size,
+        );
+        let origin = (x as f32 - record.x, y as f32 - record.y);
+        node(
+            view,
+            &mut out,
+            id,
+            Inherited { origin, ..whole },
+            true,
+            navigation,
             native,
             &mut batch,
             effect,
@@ -362,7 +408,8 @@ fn node(
     out: &mut Painted,
     id: u32,
     from: Inherited,
-    in_dialog: bool,
+    top_root: bool,
+    navigation: &Navigation,
     native: &mut impl FnMut(u32, Kind, Rect) -> bool,
     batch: &mut Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
@@ -374,7 +421,9 @@ fn node(
     };
     let meta = view.companion.nodes.get(&id);
     // A covered entry is under the one shown; a dialog is painted when open, above the rest.
-    if snapshot.navigation_covered(id) || (!in_dialog && is_dialog(meta)) {
+    if navigation.covered(snapshot, id)
+        || (!top_root && (is_dialog(meta) || view.companion.menu_root(id)))
+    {
         return;
     }
     out.visited += 1;
@@ -388,25 +437,26 @@ fn node(
     let alpha =
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
-    let own_ink = snapshot
-        .row::<TextColour>(id)
-        .map(|(colour, _)| colour.light);
+    let own_ink = text_ink(snapshot, id);
     let ink = own_ink.unwrap_or(from.ink);
+    let delegated = native(id, kind, rect);
+    // GTK composes the controls over a canvas and moves a gesture subtree.
+    // Baking the same backgrounds underneath would double their opacity.
+    let moving = from.moving
+        || (delegated
+            && (view.companion.menu_root(id)
+                || kind == Kind::Canvas
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut padding) = (SQUARE, (rect, SQUARE));
-    if let Some((paint, _)) = snapshot.row::<Paint>(id) {
-        radii = corners(paint);
-        let tinted;
-        let paint = if let Some(background_light) = sample.background {
-            tinted = Paint {
-                background_light,
-                ..*paint
-            };
-            &tinted
-        } else {
-            paint
-        };
-        padding = boxed(&mut out.frame, paint, rect, radii, from.clip, alpha, batch);
+    if let Some(mut paint) =
+        box_paint(snapshot, id).filter(|_| !moving && !navigation.transparent(id))
+    {
+        radii = corners(&paint);
+        if let Some(background) = sample.background {
+            paint.background_light = background;
+        }
+        padding = boxed(&mut out.frame, &paint, rect, radii, from.clip, alpha, batch);
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
     if let Some(picture) = source.and_then(|source| view.pictures.get(source)) {
@@ -416,7 +466,6 @@ fn node(
     if kind.drawn_by_role() || kind == Kind::Text {
         flush(&mut out.frame, batch);
     }
-    let delegated = native(id, kind, rect);
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
         radii = face(view, out, id, kind, rect, from.clip, alpha, disabled);
@@ -434,7 +483,7 @@ fn node(
         }
     }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if record.flags & reachable != 0 && !snapshot.inert(id) {
+    if record.flags & reachable != 0 && !snapshot.authored_inert(id) {
         out.controls.push(Control {
             node: id,
             rect,
@@ -443,6 +492,7 @@ fn node(
     }
     if !kind.drawn_by_role() {
         let mut below = Inherited {
+            moving,
             origin,
             ink,
             alpha,
@@ -476,7 +526,12 @@ fn node(
                 content,
                 offset,
             });
-            below.origin.1 -= offset.round();
+            if delegated {
+                // A native viewport moves its own backgrounds together with its children.
+                below.clip = Clip::to(Rect::default());
+            } else {
+                below.origin.1 -= offset.round();
+            }
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
@@ -502,14 +557,14 @@ fn node(
                     out.controls.push(target);
                 } else {
                     node(
-                        view, out, child, below, in_dialog, native, batch, effect, None,
+                        view, out, child, below, false, navigation, native, batch, effect, None,
                     );
                 }
             }
         } else {
             for &child in children.iter() {
                 node(
-                    view, out, child, below, in_dialog, native, batch, effect, None,
+                    view, out, child, below, false, navigation, native, batch, effect, None,
                 );
             }
         }
@@ -518,6 +573,31 @@ fn node(
         flush(&mut out.frame, batch);
         out.frame.invert(rect, radii, from.clip);
     }
+}
+
+// Scene role indices are one-based. A literal colour has no role.
+fn neutral(role: exact_scene::ColourRole) -> Option<u32> {
+    let id = (role as u8).checked_sub(1)?;
+    Some(exact_schema::metrics::role_of(id)?.neutral_light)
+}
+
+pub(crate) fn text_ink(scene: &Snapshot, id: u32) -> Option<u32> {
+    scene
+        .row::<exact_scene::ColourRoles>(id)
+        .and_then(|(r, _)| neutral(r.text))
+        .or_else(|| scene.row::<TextColour>(id).map(|(r, _)| r.light))
+}
+
+pub(crate) fn box_paint(scene: &Snapshot, id: u32) -> Option<Paint> {
+    let mut paint = scene.row::<Paint>(id)?.0;
+    if let Some((roles, _)) = scene.row::<exact_scene::ColourRoles>(id) {
+        paint.background_light = neutral(roles.background).unwrap_or(paint.background_light);
+        paint.top_light = neutral(roles.top).unwrap_or(paint.top_light);
+        paint.right_light = neutral(roles.right).unwrap_or(paint.right_light);
+        paint.bottom_light = neutral(roles.bottom).unwrap_or(paint.bottom_light);
+        paint.left_light = neutral(roles.left).unwrap_or(paint.left_light);
+    }
+    Some(paint)
 }
 
 fn corners(paint: &Paint) -> Radii {
@@ -674,7 +754,31 @@ pub(crate) fn field_value<'a>(
     typed.or(published).or(held).unwrap_or("")
 }
 
-/// The text a control's face shows: the text nodes under it, in reading order.
+/// A menu caption can include a trailing disclosure mark. Other
+/// pressables with several labels keep each label's layout and ink.
+pub fn single_caption(scene: &Snapshot, node: u32) -> bool {
+    let Some(it) = scene.item(node) else {
+        return false;
+    };
+    (it.children.len() <= 1 || scene.role(node) == Some(exact_scene::Role::Menuitem))
+        && it.children.iter().all(|&id| {
+            scene
+                .item(id)
+                .is_some_and(|item| Kind::of(item.node.kind) == Some(Kind::Text))
+        })
+}
+
+/// A native button measures its face as one box. Its symbol and caption
+/// can have zero-sized layout boxes even when both should be visible.
+pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> Option<u32> {
+    let [image, caption] = scene.item(node)?.children.as_slice() else {
+        return None;
+    };
+    let source = companion.nodes.get(image)?.image_source.as_deref()?;
+    (source.starts_with("symbol:") && scene.row::<Text>(*caption).is_some()).then_some(*image)
+}
+
+/// A control's text nodes in reading order.
 pub fn label(snapshot: &Snapshot, control: u32) -> String {
     let (mut texts, mut stack) = (Vec::new(), vec![control]);
     while let Some(id) = stack.pop() {

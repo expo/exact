@@ -2,6 +2,9 @@ use super::*;
 use crate::api::Range;
 use exact_engine_api::{FailureKind, Reply};
 
+#[path = "test_driver_tests/clock_real_tests.rs"]
+mod clock_real_tests;
+
 const APP: &str = r#"type Item = {
   title: string,
 }

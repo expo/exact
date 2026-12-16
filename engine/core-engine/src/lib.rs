@@ -30,6 +30,33 @@ mod clock_arm;
 mod covered;
 mod data;
 pub use data::{Capability, DataPath};
+
+/// The source declared by the live owner of a one-shot HTTP capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HttpOwner<'a> {
+    Resource(&'a str),
+    Mutation(&'a str),
+}
+
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<true, EDITS, ROUTES, SELECT>
+{
+    fn live_http(&self, cap: &Capability) -> Option<HttpOwner<'_>> {
+        self.check_reply_admitted(cap).ok()?;
+        let session = self.session.as_ref()?;
+        if !session.is_http(cap.record) {
+            return None;
+        }
+        let target = session.work_target(cap.record)?;
+        let mutation = matches!(target, exact_core_plan::WorkTarget::Mutation { .. });
+        let (name, _) = session.work_source(target);
+        Some(if mutation {
+            HttpOwner::Mutation(name)
+        } else {
+            HttpOwner::Resource(name)
+        })
+    }
+}
 #[cfg(all(
     feature = "development",
     not(exact_core_no_std),
@@ -86,6 +113,10 @@ pub mod ibex_carrier;
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
 pub use image_sizes::{ImageNodeRow, VectorNodeRow};
+#[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
+pub mod drag;
+#[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
+pub mod forms;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
 mod input;
@@ -103,8 +134,12 @@ mod publish;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 mod reorder;
+#[cfg(any(exact_native, all(not(exact_core_no_std), feature = "typed-drag")))]
+mod transfer;
+#[cfg(not(exact_core_no_std))]
+pub use reorder::ReorderPart;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
 mod state;
@@ -128,11 +163,18 @@ pub use submit::ExternalHrefOutcome;
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
+pub mod terminal_height;
+#[cfg(not(exact_core_no_std))]
+pub mod terminal_menus;
+#[cfg(not(exact_core_no_std))]
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
 #[cfg(not(exact_core_no_std))]
-pub use terminal_companion::{TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample};
+pub use terminal_companion::{
+    DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
+    TerminalNodeMeta, TerminalSurfaceSample,
+};
 
 use alloc::collections::VecDeque;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
@@ -210,6 +252,8 @@ pub struct CoreEngine<
     /// The plan as construction admitted it under `links`, which open boots.
     admitted: Admitted<DATA, SELECT>,
     session: Option<Session<DATA, SELECT>>,
+    #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
+    drag_owner: Option<drag::Owner>,
     /// The release queue of a session a launch booted and the routes table refused.
     closed: Option<LayoutRetirement>,
     /// True once `retire_step` has begun closing this engine.
@@ -437,6 +481,8 @@ where
             links,
             admitted,
             session: None,
+            #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
+            drag_owner: None,
             closed: None,
             retired: false,
             url: String::new(),
@@ -825,6 +871,10 @@ where
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
         self.session = Some(session);
+        #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
+        {
+            self.drag_owner = Some(drag::Owner::default());
+        }
         #[cfg(not(exact_core_no_std))]
         {
             self.host.image_intrinsics.clear();

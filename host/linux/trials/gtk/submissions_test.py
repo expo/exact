@@ -1,0 +1,356 @@
+"""Exercise installed HTTP forms with private fixtures at their declared origins."""
+import http.server
+import json
+import os
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from gi.repository import GLib
+
+from desktop_test import interaction, spi, until
+
+
+@contextmanager
+def service(handler, port, context=None):
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+class Json(http.server.BaseHTTPRequestHandler):
+    def body(self):
+        assert self.headers["Content-Type"] == "application/json"
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def reply(self, result, status=200):
+        body = json.dumps(result).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@contextmanager
+def window(executable):
+    with subprocess.Popen([executable]) as app:
+        try:
+            def own():
+                for node in spi.Registry.getDesktop(0):
+                    try:
+                        if node and node.get_process_id() == app.pid:
+                            return node
+                    except GLib.Error:
+                        # The previous process may still be leaving the registry.
+                        continue
+
+            root = until(app, "application owner", own)
+
+            def get(name, role=None):
+                def find(node):
+                    try:
+                        if node.name == name and (role is None or node.getRole() == role):
+                            return node
+                        for child in node:
+                            if child and (item := find(child)):
+                                return item
+                    except GLib.Error:
+                        # Dismissal can retire an alert partway through a traversal.
+                        return None
+                return until(app, name, lambda: find(root))
+
+            _, click, send = interaction(app)
+            yield app, get, click, send
+        finally:
+            if app.poll() is None:
+                app.terminate()
+
+
+def focus(app, send, width=540):
+    wid = subprocess.check_output([
+        "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid), "--name", "."
+    ], text=True, timeout=5).splitlines()[0]
+    send("windowfocus", "--sync", wid)
+    send("windowsize", "--sync", wid, width, 780)
+
+
+def inventory(executable):
+    rows = [dict(id=1, title="Pencils", quantity=3)]
+    effects = []
+    applied = threading.Event()
+    release = threading.Event()
+    refreshed = threading.Event()
+
+    class Inventory(Json):
+        def do_GET(self):
+            if self.path == "/api/items":
+                self.reply(rows)
+                if applied.is_set():
+                    refreshed.set()
+            elif self.path == "/api/items/1":
+                self.reply(rows[0])
+            else:
+                self.send_error(404)
+
+        def do_PATCH(self):
+            assert self.path == "/api/items/1"
+            edit = self.body()
+            assert edit["id"] == "1" and edit["quantity"] == 3
+            rows[0]["title"] = edit["title"]
+            effects.append(edit)
+            applied.set()
+            if mode == "held":
+                assert release.wait(10)
+            elif mode == "confirmed":
+                self.reply(rows[0])
+            elif mode == "gateway":
+                self.reply({}, 504)
+
+    with service(Inventory, 43189):
+        for mode, old, new in [
+            ("lost", "Pencils", "Pens"),
+            ("gateway", "Pens", "Pencils"),
+            ("held", "Pencils", "Pens"),
+            ("confirmed", "Pens", "Brushes"),
+        ]:
+            applied.clear()
+            refreshed.clear()
+            with window(executable) as (app, get, click, send):
+                if effects:
+                    assert get("I understand").queryAction().doAction(0)
+                assert get(old).queryAction().doAction(0)
+                focus(app, send)
+
+                field = get("Title", spi.ROLE_TEXT)
+                until(app, "editable", lambda: field.getState().contains(spi.STATE_EDITABLE))
+                text = field.queryText()
+                until(app, "original title", lambda: text.getText(0, text.characterCount) == old)
+                # The loading status occupies a line above Title. GTK publishes
+                # the new value before the next allocation removes that line.
+                heading = get("Edit item", spi.ROLE_HEADING)
+                label = get("Title", spi.ROLE_LABEL)
+
+                def editor_placed():
+                    def bounds(node):
+                        return node.queryComponent().getExtents(spi.WINDOW_COORDS)
+
+                    header, caption, entry = map(bounds, [heading, label, field])
+                    return (caption.height > 0 and header.y + header.height == caption.y
+                            and abs(entry.y - caption.y - caption.height) <= 2)
+
+                until(app, "editor layout without loading status", editor_placed)
+                click(field)
+                until(app, "title focus", lambda: field.getState().contains(spi.STATE_FOCUSED))
+                send("key", "ctrl+a")
+                until(app, "selected title", lambda: text.getNSelections() == 1
+                      and tuple(text.getSelection(0)) == (0, len(old)))
+                send("type", new)
+                until(app, "updated title", lambda: text.getText(0, text.characterCount) == new)
+                save = get("Save")
+                until(app, "valid draft", lambda: save.getState().contains(spi.STATE_SENSITIVE))
+                assert save.queryAction().doAction(0)
+                assert applied.wait(5)
+                assert effects[-1]["title"] == new, effects
+                if mode == "confirmed":
+                    assert refreshed.wait(5)
+                    assert get("Settings").queryAction().doAction(0)
+                    get("Show item counts")
+                elif mode != "held":
+                    get("I understand")
+            if mode == "held":
+                release.set()
+        assert len(effects) == 4 and effects[0] == effects[2], effects
+        with window(executable) as (_, get, _, _):
+            get("Brushes")
+        assert len(effects) == 4
+        print("Inventory lost reply, gateway timeout, interruption and fresh save passed")
+
+
+def studio(executable):
+    effects = []
+    cards = [dict(name=name, host="Linux", live=False, refreshing=False, current=True,
+                  refused=None, preview=None) for name in ("Paper", "Canvas", "Brush")]
+    board = dict(design="Sketch", bounds=dict(live=1, refreshes=1), cards=cards)
+    reads = []
+
+    class Studio(Json):
+        def do_GET(self):
+            assert self.path == "/board"
+            reads.append(len(effects))
+            cards[-1]["current"] = len(reads) > 1
+            cards[-1]["refused"] = None if len(reads) == 1 else "No brush preview"
+            self.reply(board)
+
+        def do_POST(self):
+            effects.append(self.path)
+            if self.path == "/edit":
+                assert self.body() == dict(token="note.ink", value="indigo")
+                board["design"] = "indigo"
+            else:
+                cards[0]["live"] = self.path == "/select/Paper"
+            self.reply(dict(accepted=True, refused=None))
+
+    with service(Studio, 4740), window(executable) as (app, get, click, send):
+        get("No brush preview")
+        focus(app, send, 940)
+        click(get("Select"))
+        click(get("Deselect"))
+        until(app, "deselection", lambda: 2 in reads)
+        click(get("note.ink"))
+        send("type", "indigo")
+        click(get("Set note.ink"))
+        until(app, "edit", lambda: 3 in reads)
+        assert reads[:2] == [0, 0] and 1 in reads
+        assert effects == ["/select/Paper", "/deselect/Paper", "/edit"]
+        assert board["design"] == "indigo"
+        print("Studio refresh, selection and edit passed")
+
+
+def certificate(folder):
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=folder, check=True, stderr=subprocess.PIPE)
+    key = ["-newkey", "rsa:2048", "-nodes"]
+    openssl("req", "-x509", *key, "-keyout", "ca.key", "-out", "ca.pem", "-days", "1",
+            "-subj", "/CN=Fixture", "-addext", "basicConstraints=critical,CA:TRUE")
+    openssl("req", *key, "-subj", "/CN=shop.example", "-keyout", "leaf.key", "-out", "leaf.csr")
+    (folder / "extensions").write_text(
+        "subjectAltName=DNS:shop.example,IP:127.0.0.1\n"
+        "extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n"
+    )
+    openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-out", "leaf.pem", "-days", "1", "-extfile", "extensions")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "leaf.pem", folder / "leaf.key")
+    return context
+
+
+def check_photo(app, get):
+    from desktop_test import display, X
+    connection = display.Display()
+    try:
+        root = connection.screen().root
+        image = get("Hearthline Jacket, image 1 of 3", spi.ROLE_IMAGE)
+
+        def painted():
+            x, y, w, h = image.queryComponent().getExtents(spi.WINDOW_COORDS)
+            if min(w, h) < 32:
+                return False
+            point = root.get_image(x + w // 2, y + h // 3, 1, 1, X.ZPixmap, 0xFFFFFF)
+            blue, green, red = point.data[:3]
+            # The JPEG encoder rounds samples in the colour conversion.
+            return abs(red - 36) <= 3 and abs(green - 178) <= 3 and abs(blue - 115) <= 3
+
+        until(app, "product JPEG pixels", painted)
+    finally:
+        connection.close()
+
+
+def shop(cli, folder, check_product=check_photo):
+    # Exercise the catalogue and cart separately from the app-owned item scanner.
+    project = Path("apps/shop")
+    operations = []
+    fixtures = {
+        "Home": "home", "CollectionProducts": "collection-1",
+        "Product": "product-hearthline", "CartCreate": "cart-create",
+        "CartLinesUpdate": "cart-update-2",
+    }
+
+    import gi
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+
+    photo = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 32, 24)
+    photo.fill(0x24B273FF)
+    _, jpeg = photo.save_to_bufferv("jpeg", ["quality"], ["100"])
+    served = threading.Event()
+
+    class Shop(Json):
+        def do_GET(self):
+            if self.path != "/images/hearthline-jacket.jpg?width=1080":
+                self.send_error(404)
+                return
+            assert {"image/jpeg", "image/webp", "image/png"} <= set(self.headers["Accept"].split(", "))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.end_headers()
+            self.wfile.write(jpeg)
+            served.set()
+
+        def do_POST(self):
+            assert self.path == "/api"
+            request = self.body()
+            operation = request["operationName"]
+            operations.append(operation)
+            if operation == "CartLinesUpdate":
+                assert request["variables"]["lines"] == [{"id": "line-outer-01", "quantity": 2}]
+            file = project / "data" / (fixtures[operation] + ".json")
+            self.reply(json.loads(file.read_text().replace("https://shop.example", origin)))
+
+    with service(Shop, 0, certificate(folder)) as server:
+        origin = f"https://127.0.0.1:{server.server_port}"
+        root = folder / "shop"
+        root.mkdir()
+        for source in [*project.glob("*.contract"), project / "app.json"]:
+            text = source.read_text().replace("https://shop.example", origin)
+            if source.name == "app.json":
+                manifest = json.loads(text)
+                assert set(manifest.pop("packages")) == {"local/item-entry", "local/item-code"}
+                text = json.dumps(manifest)
+            elif source.name == "app.contract":
+                # The test drives the same five GraphQL operations. The separate
+                # admission test requires refusal of the complete native app.
+                before, code = text.split("  action enterCode(value: string):")
+                text = before + "  action typed" + code.split("  action typed", 1)[1]
+                panel = '          view(padding-left=16, padding-right=16):\n            item-entry('
+                before, entry = text.split(panel)
+                text = before + entry.split("\n", 1)[1]
+                omitted = (
+                    "use normalize as normalizeItemCode ", "use item-entry ",
+                    "mutation itemCode ", "enterCode =", "enterCode:"
+                )
+                text = "\n".join(line for line in text.splitlines() if not line.strip().startswith(omitted))
+            (root / source.name).write_text(text)
+        output = subprocess.check_output(
+            [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=60
+        )
+        assert json.loads(output)["result"]["host"]["runner"] == "exact-linux-sends"
+        executable = json.loads(output)["result"]["product_path"]
+        os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+        with window(executable) as (_, get, _, _):
+            get("Retry")
+            assert not operations
+        os.environ["SSL_CERT_FILE"] = str(folder / "ca.pem")
+        with window(executable) as (app, get, _, _):
+            assert get("Outer Layers").queryAction().doAction(0)
+            # Home and the collection both contain this jacket.
+            get("Featured")
+            for name in ["Hearthline Jacket, $123.58", "Add to cart · $123.58", "Increase quantity"]:
+                action = get(name)
+                if name.startswith("Add to cart"):
+                    until(app, "JPEG request", served.is_set)
+                    check_product(app, get)
+                assert action.queryAction().doAction(0)
+            get("$247.16")
+            assert operations == list(fixtures), operations
+        print("Shop HTTPS trust, collection, product JPEG, cart and quantity passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as data:
+        os.environ["XDG_DATA_HOME"] = data
+        inventory(sys.argv[1])
+        studio(sys.argv[2])
+        if len(sys.argv) > 3:
+            shop(sys.argv[3], Path(data))

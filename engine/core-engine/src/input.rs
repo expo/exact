@@ -662,29 +662,17 @@ where
                 } else {
                     exact_plan::EventKind::Change
                 };
-                let (has_handler, payload, raw_str) = {
-                    let session = self.session.as_ref().expect("displayed document");
-                    let has = session.handler(id, event_kind).is_some();
-                    if !has {
-                        (false, Value::Option(None), String::new())
-                    } else {
-                        let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
-                        let Some((payload, raw_str)) = controls::payload(node_kind, value, || {
-                            session.reader().get(id).map(|row| row.properties)
-                        }) else {
-                            return Verdict::CommitRefused;
-                        };
-                        (true, payload, raw_str)
-                    }
-                };
-                if !has_handler {
+                if self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.handler(id, event_kind))
+                    .is_none()
+                {
                     return Verdict::Accepted;
                 }
-                let input_record = Value::record(vec![
-                    Value::str(&raw_str),
-                    Value::str(""),
-                    Value::Bool(false),
-                ]);
+                let Some((payload, input_record)) = self.control_value(id, value) else {
+                    return Verdict::CommitRefused;
+                };
                 self.deliver_control_event(id, event_kind, payload, input_record, writes)
             }
             #[cfg(exact_native)]
@@ -1489,5 +1477,10 @@ pub(crate) mod input_scroll;
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
 
-#[cfg(any(exact_native, not(exact_core_product), exact_date_input))]
-mod controls;
+#[cfg(any(
+    exact_native,
+    not(exact_core_product),
+    exact_date_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(super) mod controls;
