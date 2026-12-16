@@ -636,7 +636,18 @@ impl Layout {
             } else {
                 (self.bounds.right - self.bounds.left) as f32
             };
-            return next.hit(edge, next_y, GXFPF_NEAREST | GXFPF_ROUND_NEAREST);
+            let hit = next.hit(edge, next_y, GXFPF_NEAREST | GXFPF_ROUND_NEAREST)?;
+            // A row can end inside a grapheme. Finish crossing it in the
+            // direction of the arrow, even on a trailing hit going left.
+            let boundary = store.document.borrow().grapheme_edge(hit.at, right);
+            return Ok(if boundary == hit.at {
+                hit
+            } else {
+                Hit {
+                    at: boundary,
+                    trailing: right,
+                }
+            });
         }
         let forward = right == (m.bidiLevel % 2 == 0);
         let start = row.start + m.textPosition as usize;

@@ -268,6 +268,20 @@ direction. Keep the logical edge of that grapheme for the next paint.
 Test Latin surrounding Hebrew and Arabic, a combining mark, selection
 collapse, deletion, undo and two right-to-left lines separated by CRLF.
 
+When a glyph cluster ends inside a [grapheme](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules),
+align a host hit to the whole character. Use the hit side for a click,
+Home, End and vertical movement. When an arrow crosses a visual row,
+finish the step in the direction of travel. DirectWrite can put part
+of a joined emoji on the following row. Keep text service selections
+and active compositions under service control.
+
+[Select a family emoji and a keycap](../host/windows/tests/multiline/bidi.rs)
+at the end of a mixed paragraph. Use widths of 6, 8, 9 and 12 pixels at
+96, 120, 144 and 192 DPI and 406 pixels at 96 DPI. Check hits at every
+column and every fourth pixel down the field against the shared
+grapheme boundaries. Press Shift+Left and replace the selection.
+Require the full prefix followed by the replacement alone.
+
 Reuse the field bitmap only while the same positioned paragraph layouts,
 DPI, client size, selection ink and marked range still apply. On a move,
 retire screen coordinates immediately. Keep the scroll position and

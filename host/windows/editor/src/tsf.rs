@@ -510,7 +510,7 @@ impl Store {
                     _ => view.edge(point, bias, matches!(motion, LineEnd)),
                 }?;
                 trailing = hit.trailing;
-                hit.at
+                self.document.borrow().grapheme_edge(hit.at, trailing)
             }
             WordLeft | WordRight => self.word_steps(point, matches!(motion, WordRight), steps)?,
             WordAt(p) | ExtendWord(p, _) => {

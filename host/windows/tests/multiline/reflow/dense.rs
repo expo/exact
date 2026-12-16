@@ -1,7 +1,5 @@
 //! Compare interactive font fallback and native layout through selection and undo.
 use super::*;
-#[path = "../../desktop/isolated.rs"]
-mod isolated;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 #[test]

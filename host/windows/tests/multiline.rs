@@ -447,10 +447,14 @@ fn seeded_line_split_cannot_reuse_shifted_offsets_or_old_dpi() -> Result<()> {
 
 #[path = "multiline/bidi.rs"]
 mod bidi;
+#[path = "desktop/isolated.rs"]
+mod isolated;
+
 #[test]
-#[ignore = "needs an interactive Windows desktop"]
+#[ignore = "run alone on a signed-in Windows desktop"]
 fn seeded_hard_break_arrows_match_a_measured_neighbor() -> Result<()> {
     use Motion::*;
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
     show(hwnd)?;
