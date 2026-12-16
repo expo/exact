@@ -464,8 +464,28 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     tbc: UITabBarController, outlet: UInt32, on session: SessionView
   ) {
     let mountTarget: UIView
+    var routeSibling: UIView?
     #if NAVIGATION
-      if let existingNav = session.navigation[outlet], let navParent = existingNav.view.superview,
+      // The adopted stack's superview is a UIKit slot, not its scene parent.
+      // Keep later siblings (such as floating order controls) above the stack.
+      if let scene = session.snapshot, let barParent = session.placement(barNode)?.0,
+        let entry = session.entryGroups()[outlet]?.first
+      {
+        var at = scene.parent(entry.node)
+        while at >= 0 {
+          if let ancestor = session.views[UInt32(at)] {
+            if ancestor === barParent { break }
+            if ancestor.superview === barParent {
+              routeSibling = ancestor
+              break
+            }
+          }
+          at = scene.parent(UInt32(at))
+        }
+      }
+      if let parent = routeSibling?.superview {
+        mountTarget = parent
+      } else if let existingNav = session.navigation[outlet], let navParent = existingNav.view.superview,
         navParent !== tbc.view,
         !slotControllers.contains(where: { $0.view === navParent })
       {
@@ -479,17 +499,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     #endif
 
     mountParent = mountTarget
-    if tbc.view.superview != nil {
-      if tbc.parent == nil, let owner = session.hostViewController() {
-        owner.addChild(tbc)
-        tbc.didMove(toParent: owner)
-      }
-      if tbc.view.superview !== mountTarget {
-        mountTarget.addSubview(tbc.view)
-      }
-      return
-    }
+    // The scene assigns a paint rank to the outlet. Its native replacement must share it.
+    tbc.view.layer.zPosition = routeSibling?.layer.zPosition ?? 0
     let insertInTarget = {
+      if let routeSibling {
+        mountTarget.insertSubview(tbc.view, aboveSubview: routeSibling)
+        return
+      }
       #if NAVIGATION
         if let nav = session.navigation[outlet], nav.view.superview === mountTarget {
           mountTarget.insertSubview(tbc.view, aboveSubview: nav.view)
@@ -497,6 +513,20 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         }
       #endif
       mountTarget.addSubview(tbc.view)
+    }
+    if tbc.view.superview != nil {
+      if tbc.parent == nil, let owner = session.hostViewController() {
+        owner.addChild(tbc)
+        tbc.didMove(toParent: owner)
+      }
+      if tbc.view.superview !== mountTarget {
+        insertInTarget()
+      } else if let routeSibling, let index = mountTarget.subviews.firstIndex(of: routeSibling),
+        mountTarget.subviews.dropFirst(index + 1).first !== tbc.view
+      {
+        insertInTarget()
+      }
+      return
     }
     if let owner = session.hostViewController() {
       owner.addChild(tbc)
