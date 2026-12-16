@@ -82,6 +82,7 @@ impl Modules {
             && !has_native_views
             && !copy_text
             && app_web_entry(app).is_none()
+            && !bundles_app_sources(manifest, app)
         {
             return Ok(());
         }
@@ -208,7 +209,21 @@ impl Modules {
         }
 
         let app_tags = collect_app_native_view_tags(plan, &views);
-        if let Some(entry_rel) = app_web_entry(app) {
+        if bundles_app_sources(manifest, app) {
+            let sources: Vec<String> = plan
+                .sources
+                .iter()
+                .map(|s| plan.str(s.name))
+                .filter(|name| crate::app_data::app_source(plan, name))
+                .map(str::to_owned)
+                .collect();
+            let files = exact_js_ts_build::bundle_app_sources(app, &contract::typescript(plan)?, &sources)
+                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+            for (name, bytes) in files {
+                assets.insert(format!("exact-app-modules/{name}"), bytes);
+            }
+            loaders.insert("app".to_owned(), "exact-app-modules/index.mjs".to_owned());
+        } else if let Some(entry_rel) = app_web_entry(app) {
             if !app_tags.is_empty() || manifest.get("modules").is_some() {
                 bundle_app_web_dir(app, assets)?;
                 loaders.insert("app".to_owned(), format!("exact-app-modules/{entry_rel}"));
@@ -532,6 +547,15 @@ fn app_web_entry(app: &Path) -> Option<&'static str> {
     ["index.mjs", "index.js"]
         .into_iter()
         .find(|name| dir.join(name).is_file())
+}
+
+/// An `app-sources` app without its own `modules/web` gets one bundled from `app.ts`.
+pub(crate) fn bundles_app_sources(manifest: &Value, app: &Path) -> bool {
+    manifest["modules"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
+        && app_web_entry(app).is_none()
+        && app.join("app.ts").is_file()
 }
 
 fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {

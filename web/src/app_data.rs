@@ -145,11 +145,12 @@ pub(crate) fn specialize(
         .as_array()
         .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
     {
-        if !resolve(&app.join("modules/web/index.mjs"))
-            .is_ok_and(|p| p.starts_with(app) && p.is_file())
+        if !crate::modules::bundles_app_sources(manifest, app)
+            && !resolve(&app.join("modules/web/index.mjs"))
+                .is_ok_and(|p| p.starts_with(app) && p.is_file())
         {
             return Err(diagnostic(
-                "needs modules/web/index.mjs",
+                "needs modules/web/index.mjs or app.ts",
                 "Provide the app-sources implementation or remove the opt-in",
             ));
         }
@@ -235,7 +236,7 @@ fn seed_literals(
     Ok(builder)
 }
 
-fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
+pub(crate) fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
     !exact_plan::host_owned_source(name)
         && plan.fetch_named(name).is_none()
         && plan.module_named(name).is_none()

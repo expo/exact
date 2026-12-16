@@ -520,3 +520,51 @@ fn rust_app_data_second_export_matches_the_same_typescript_form() {
         );
     }
 }
+
+/// Without a bundler, `app-sources` needed a hand-written `modules/web`, and the plain ESM path refused
+/// `import()` and module state and shipped every export of each module it reached.
+#[test]
+fn app_sources_bundle_app_ts_without_unused_exports() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, "resource answer = countLetters(\"aaaaaabc\") as shape number");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["LETTER"]}"#,
+    )
+    .unwrap();
+    fs::write(app.join(".env"), "LETTER=a\n").unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "import { count } from './count'\nlet calls = 0\nexport async function countLetters(text: string): Promise<number> {\n  calls++\n  const { letter } = await import('./letter')\n  return count(text, letter()) + calls - 1\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("count.ts"),
+        "export const count = (text: string, letter: string) => text.split(letter).length - 1\nexport const unused = () => 'UNUSED_EXPORT_MARKER'\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("letter.ts"),
+        "/// <reference path=\"./env.d.ts\" />\nexport const letter = () => import.meta.env.LETTER ?? 'LAZY_CHUNK_MARKER'\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("env.d.ts"),
+        "interface ImportMeta { readonly env: { readonly LETTER?: string } }\n",
+    )
+    .unwrap();
+    let out = temp.path().join("out");
+    let result = publish(&app, &out, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let modules = out.join("exact-app-modules");
+    let files: Vec<_> = fs::read_dir(&modules)
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    let index = fs::read_to_string(modules.join("index.mjs")).unwrap();
+    assert!(files.len() > 1, "import() made no chunk");
+    assert!(index.contains("countLetters"));
+    assert!(!files.iter().any(|js| js.contains("UNUSED_EXPORT_MARKER")));
+    assert!(!files.iter().any(|js| js.contains("LAZY_CHUNK_MARKER")), "app.json env was not inlined");
+}

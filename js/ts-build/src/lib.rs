@@ -8,11 +8,13 @@ mod collected;
 mod define;
 mod local;
 mod snapshot;
+mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
+pub use web::bundle_app_sources;
 
 use exact_js_admit::GrantedCapabilities;
 use serde::{Deserialize, Serialize};
