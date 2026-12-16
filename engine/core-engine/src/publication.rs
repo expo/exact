@@ -416,7 +416,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             core.table_work().count(|c| c.sites_projected += 1);
         }
         if self.back_guards && !tables.sides.entries.is_empty() {
-            structure::apply_back_guards(&reader, |n| numbers.id(n), &mut tables.sides.entries);
+            structure::apply_back_guards(
+                &reader,
+                |n| numbers.id(n),
+                |slot| self.site(core, slot).is_some_and(|(_, site)| site.press),
+                &mut tables.sides.entries,
+            );
         }
         #[cfg(exact_native)]
         if let Some(emit) = native_links.and_then(|t| t.snap) {

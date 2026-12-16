@@ -1908,6 +1908,7 @@ grow = [
   [183, "Apply an authored test engine's scrollLeft and scrollTop requests and answer how far each scroller has travelled in engine/core-engine/src/development/authored_scroll.rs."],
   [3, "Expose file inputs from the existing control classification for target checks (LLP 1209.002.000)."],
   [9, "Answer a disabled-state query by test ID from the same flag that guards input (LLP 1172.005 E4)."],
+  [9, "Require a press handler when publishing a navigationBack guard (LLP 1172.023.000)."],
 ]
 
 [[piece]]
