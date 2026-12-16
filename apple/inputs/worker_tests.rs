@@ -633,16 +633,24 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
             node: arm_btn.node,
             generation: arm_btn.generation,
         };
-        let before = *wake.count.lock().unwrap();
+        // Hold the worker inside the no-scene wake so the tap and timer
+        // remain queued while main asks what to schedule next.
+        let meta = (*session.cast::<WorkerSession>()).meta.clone();
+        let hold = wake.count.lock().unwrap();
+        let before = *hold;
         assert!(exact_worker_press(
             session,
             &arm_target,
             id_ptr,
             &mut queued
         ));
-        // Arming does not change the scene. Main must still learn that
-        // a deadline is available without polling the worker.
-        assert!(wake.wait_for_increment(before, Duration::from_secs(5)) > before);
+        let (guard, _) = meta
+            .1
+            .wait_timeout_while(meta.0.lock().unwrap(), Duration::from_secs(5), |m| {
+                m.armed_deadline.is_none()
+            })
+            .unwrap();
+        drop(guard);
         let (mut when, mut leeway) = (0.0, 0.0);
         let mut arm_ptr: *mut ArmedDeadline = ptr::null_mut();
         assert!(exact_worker_deadline(
@@ -683,6 +691,19 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
             assert!(queued);
         };
         fire(arm_ptr);
+        let duplicate = exact_worker_deadline(
+            session,
+            wake_at,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        drop(hold);
+        assert!(
+            !duplicate,
+            "an admitted timer must not be armed again behind the tap"
+        );
+        assert!(wake.wait_for_increment(before, Duration::from_secs(5)) > before);
 
         let rev = wait_revision(session, &wake);
         let texts = revision_texts(&rev);
