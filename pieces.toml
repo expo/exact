@@ -1252,6 +1252,7 @@ grow = [
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
   [35, "Expose the visible scroll area to UIKit accessibility and select the viewport scroll base."],
   [4, "Paint the background of each inline word on its owning UIKit label."],
+  [40, "Keep inline word highlights visible on shaped UIKit paragraphs and clear them on paint updates."],
 ]
 
 [[piece]]

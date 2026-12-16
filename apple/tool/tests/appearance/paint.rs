@@ -237,6 +237,29 @@ fn inline_runs_keep_spacing_weight_and_ink_on_the_owning_label() -> Result<()> {
     check_paint_colours(&flat, "--paint-runs", check)
 }
 
+#[test]
+#[ignore = "renders a shaped paragraph on the iOS simulator"]
+fn shaped_search_match_loses_its_highlight_when_only_the_background_changes() -> Result<()> {
+    let source = r##"component App:
+  state stage = 0
+  action advance:
+    stage = stage + 1
+  view:
+    column:
+      text "Control" text-wrap="balance"
+      text testId="runs" font-size=20:
+        text "Café "
+        text "Match" background-color=(stage == 0 ? "#ffdd00" : "transparent")
+        text " Three"
+      button press=advance:
+        text "Advance"
+"##;
+    check_paint_colours(source, "--paint-glyphs", |row| {
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+        assert_eq!(row["comparisons"], 4, "{row}");
+    })
+}
+
 fn check_paint_colours(fixture: &str, mode: &str, check: impl Fn(&Value)) -> Result<()> {
     let _lease = super::appearance_lease()?;
     super::hourly::catalogue(true)?;
