@@ -195,6 +195,12 @@ A wider native viewport alone lost the start of the strip. UIKit supplied both i
 
 On a folded Duo simulator the prominent glass button over the photograph had black text on all five launches. It turned white after opening the device. A UIKit button in the same parent had white text, the same indigo tint and no explicit foreground. Clearing the configured label’s attributed text in a plain title update reproduced the loss. Leave the label to the configuration under LLP 1258.003 D1. All five launches then showed white text, as did four launches of the reference. The test on iOS 26.5 also checks that recycling releases the configuration.
 
+### R29. A compact card can cover the native sidebar
+
+The Duo simulator on iOS 27.1 placed the first row at (20, 82) in a 320-point primary column. The reference and the port agreed on the 280 by 52 point hit area. The port retained a grouped card, separators and three disclosure symbols over the column material. Clearing only the generated fills and the content backing exposed UIKit’s material without changing the scroll’s 82-point top and bottom insets.
+
+With LLP 1263.001 D1, a fresh expanded root had no selection. The selected trait followed Landmarks, a nested landmark, Collections, Map and Landmarks again. All three link frames stayed fixed. Hiding and showing the sidebar preserved the search field and the detail strip’s position in both builds. Folding the home page brought back the card, separators and arrows. The probe checks duplicate links, a full-width visit key and a change of background ownership while attached. The check covers a grouped list in the shared native split. It leaves other split presentations and desktop sidebars open.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

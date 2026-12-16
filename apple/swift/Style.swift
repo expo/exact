@@ -394,6 +394,7 @@ extension SessionView {
       return
     }
     adjustInspectorPaint(self, id, &p)
+    adjustSidebarPaint(self, id, &p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark
     #else
@@ -737,6 +738,9 @@ private func borderStrokeHook<T: UIView>(
 ) -> BorderStroke? { nil }
 @inline(__always)
 private func adjustInspectorPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
+
+@inline(__always)
+private func adjustSidebarPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
 
 @inline(__always) private func paintGroupedLines<T: UIView>(_: T, _: UInt32) {}
 

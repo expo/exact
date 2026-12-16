@@ -64,3 +64,62 @@ fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
     };
     assert!(update(&mut layers, &mut short, &drawing).is_err());
 }
+
+#[test]
+fn seeded_canvas_projected_buttons_keep_their_mount_and_paint_rank() {
+    let owner = Target {
+        visit: 2,
+        node: 6,
+        generation: 1,
+    };
+    let child = |node| Target {
+        node,
+        generation: 2,
+        ..owner
+    };
+    let pose = Placement {
+        homography: [1., 0., 4., 0., 1., 20., 0., 0.002, 1.],
+        depth: -12.,
+        opacity: 0.82,
+    };
+    let children = [
+        (child(7), [120., 80.]),
+        (child(8), [120., 80.]),
+        (child(9), [120., 80.]),
+    ];
+    let front = Placement { depth: 1., ..pose };
+    let result = ordered(&children, vec![Some(front), None, Some(pose)]).unwrap();
+    let visible = result
+        .iter()
+        .filter_map(|(t, p)| p.as_ref().map(|_| *t))
+        .collect::<Vec<_>>();
+    assert_eq!(visible, [child(9), child(7)]);
+    assert!(result.contains(&(child(8), None)));
+    let tied = ordered(
+        &children[..2],
+        vec![
+            Some(Placement { depth: 0., ..pose }),
+            Some(Placement { depth: -0., ..pose }),
+        ],
+    )
+    .unwrap();
+    assert_eq!(tied[0].0, child(7));
+    assert!(ordered(&children, vec![Some(pose)]).is_err());
+    for (index, bad) in [(0, f32::NAN), (0, 0.), (7, -0.02), (8, 0.)] {
+        let mut broken = pose;
+        broken.homography[index] = bad;
+        assert!(ordered(&children[..1], vec![Some(broken)]).is_err());
+    }
+    for invalid in [
+        Placement {
+            depth: f32::INFINITY,
+            ..pose
+        },
+        Placement {
+            opacity: 0.,
+            ..pose
+        },
+    ] {
+        assert!(ordered(&children[..1], vec![Some(invalid)]).is_err());
+    }
+}

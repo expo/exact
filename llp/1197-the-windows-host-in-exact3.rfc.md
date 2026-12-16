@@ -462,6 +462,32 @@ UTF-16 units. The paragraph number helps choose what to keep. Require
 the same text and formatting checks before reuse. Release unused
 results when the view is complete.
 
+When the pending paragraph no longer qualifies for reuse, signal its
+worker to stop. Keep the request slot until it replies. Check each
+chunk during UTF-16 conversion and check again before `GetMetrics`.
+Where a [font callback](../host/windows/editor/src/tsf/fallback.rs)
+already handles reuse or shorter searches, return `E_ABORT` from
+the next lookup, including requests with font axes. Keep ordinary
+paragraphs on system fallback. A callback added only for cancellation
+increased the median time to measure 65,536 units of mixed Latin,
+Hebrew and Arabic from 88.37 to 108.24 ms on Windows 11 x64. Alternate
+both paths in one process at 406 DIPs over eight warm pairs.
+
+Cancellation can arrive after the final check. Discard the
+entire reply even if measurement succeeded or Undo restored the text.
+Report errors from live requests as usual. [Hold the reply](../host/windows/editor/tests/shaping/worker.rs)
+across an edit and Undo to check both cases.
+
+[Submit W](../host/windows/tests/multiline/reflow/dense.rs) at the
+paragraph end and immediately type X. Start at W and time through
+`GdiFlush` after X. At 96, 120, 144 and 192 DPI, compare four
+optimized pairs with the new editor first in pairs one and four.
+On Windows 11 x64, across 64 pairs of mixed Latin, Hebrew and Arabic,
+numbered Han districts, Hangul with emoji and English, the median
+fell from 68.26 to 34.22 ms. For `Latin עברית كتب ` repeated
+4,096 times it fell from 186.61 to 91.56 ms. Submission can precede
+measurement. These times exclude desktop composition.
+
 If a layout is missing on a new revision, wrapping width or DPI,
 repaint before submitting text so a burst replaces obsolete requests.
 Keep old pixels, hide the caret and report layout unavailable. Notify

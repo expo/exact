@@ -289,6 +289,17 @@ impl WindowState {
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
         let mut covered = std::collections::HashSet::new();
+        #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+        if !frame.projections.is_empty()
+            && self
+                .window
+                .renderer()
+                .is_none_or(|r| r.is::<gsk::CairoRenderer>())
+        {
+            return Err(
+                "projected canvas buttons need a GTK renderer with perspective support".into(),
+            );
+        }
         let controls = frame.controls;
         #[cfg(feature = "commands")]
         let controls = if let Some(workspace) = &mut self.workspace {
@@ -452,6 +463,10 @@ impl WindowState {
             }
             self.widgets.insert(target, native);
         }
+        #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+        for layer in frame.projections {
+            layer.apply(&self.widgets)?;
+        }
         #[cfg(feature = "commands")]
         if let Some(menus) = self.commands.as_mut() {
             menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
@@ -534,6 +549,9 @@ impl WindowState {
         ground.drawn.set(false);
         ground.pending.replace(Some(frame.receipt.id));
         self.ground.queue_draw();
+        if frame.activation {
+            native::draw_activation(&self.window);
+        }
         Ok(())
     }
 }

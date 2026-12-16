@@ -143,6 +143,10 @@ alternate with Han or Hangul. Try a few hundred copies of
 `A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
 `1호선 2호선 3호선 4호선 `. Type two letters at the end, select
 across languages and check the selection after delete and undo.
+When you type again, the editor can drop the earlier draft as it
+prepares the text for Windows. For paragraphs that reuse font choices
+or shorten searches, it can also stop at the next font lookup.
+It measures the entire updated paragraph before showing it.
 
 Paste a few hundred copies of
 👍👍🏾👍🏻❤️🎶🤝 into Notes and immediately type two letters.
@@ -579,9 +583,10 @@ cargo test --release -p exact-windows --test line -- --ignored --nocapture
 
 To check [typing during layout](tests/multiline/reflow/dense.rs)
 alone, run this command in a signed-in Windows session. The test
-uses a separate desktop for its own window. It compares pixels,
-caret position, selection and text service hits with fresh layout
-at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+uses a separate desktop for its own window. It sends a second
+letter both before and after the first goes to the layout worker.
+It compares pixels, caret position, selection and text service hits
+with fresh layout at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
 when running over SSH.
 
 ```powershell
