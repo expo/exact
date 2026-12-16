@@ -1,5 +1,4 @@
-# Linux host over `CoreEngine` + `exact-scene` (LLP 1231). Linked only by Linux
-# binaries and tests; zero bytes in web, iOS, Android and terminal builds (P9).
+# The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
 version.workspace = true
