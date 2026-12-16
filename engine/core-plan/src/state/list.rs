@@ -1075,15 +1075,24 @@ impl List {
         index.invalidate_all()
     }
     fn children(&self) -> Result<Vec<Child>, Trap> {
+        self.window_children().map(|(children, _)| children)
+    }
+    fn window_children(&self) -> Result<(Vec<Child>, Range<usize>), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
                 Trap::Constraint(crate::lists::EXTENT).at(ReadSite::Region(self.site.region))
             );
         }
-        let ranges = match self.port {
-            None => vec![0..self.options.initial.min(index.len())],
-            Some((port, ..)) => self.row_window(&index, port).map_err(corrupt)?.segments,
+        let (ranges, overscan) = match self.port {
+            None => {
+                let initial = 0..self.options.initial.min(index.len());
+                (vec![initial.clone()], initial)
+            }
+            Some((port, ..)) => {
+                let window = self.row_window(&index, port).map_err(corrupt)?;
+                (window.segments, window.overscan)
+            }
         };
         let rows = ranges.iter().map(Range::len).sum::<usize>();
         let mut children = Vec::with_capacity(rows + ranges.len() + 1);
@@ -1101,7 +1110,7 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        Ok(children)
+        Ok((children, overscan))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();

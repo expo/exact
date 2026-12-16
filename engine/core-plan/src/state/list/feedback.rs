@@ -712,7 +712,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changed = BTreeSet::new();
                     // A scroll cannot reorder keys. Even after a move, the same
                     // rows and spacers can stay if subscriptions still match.
-                    let window = next.children()?;
+                    let (window, overscan) = next.window_children()?;
                     let confirmed = old.port == next.port
                         && !next.measured_reads.reset
                         && next.measured_reads.toggled.is_empty()
@@ -721,7 +721,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .copied()
                             .eq(old.mounted.iter().map(|m| m.child));
                     let (change, feedback) = if confirmed {
-                        let feedback = next.feedback(height, before, handles_start, handles_end)?;
+                        let feedback =
+                            next.feedback(height, before, overscan, handles_start, handles_end)?;
                         let patch = Patch {
                             index_turn: Some(armed),
                             #[cfg(test)]
@@ -747,6 +748,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         let feedback = change.edited_list(id).feedback(
                             height,
                             before,
+                            overscan,
                             handles_start,
                             handles_end,
                         )?;
@@ -760,10 +762,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         })?;
                         let mut patch = next.place(old, &program, turn, id, live, realized)?;
                         patch.index_turn = Some(armed);
-                        let feedback =
-                            patch
-                                .list
-                                .feedback(height, before, handles_start, handles_end)?;
+                        let feedback = patch.list.feedback(
+                            height,
+                            before,
+                            overscan,
+                            handles_start,
+                            handles_end,
+                        )?;
                         (FeedbackChange::Window(patch), feedback)
                     };
                     let mut journal = core::mem::take(&mut image.journal);
@@ -1029,27 +1034,31 @@ impl List {
         &mut self,
         height: f64,
         before: (f64, f64),
+        overscan: Range<usize>,
         handles_start: bool,
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
-        let window = self
-            .row_window(&index, height)
-            .map_err(|_| CoreFault::InvalidPlan)?;
-        let measured = window.overscan.is_empty() || index.range_measured(window.overscan);
-        let range = index
-            .window_led(
-                self.offset,
-                height,
-                self.options.margin.resolve(height),
-                [None, None],
-            )
-            .map_err(|_| CoreFault::InvalidPlan)?;
-        let within_start = index.len() > 0 && range.segments.iter().any(|r| r.contains(&0));
-        let within_end = index
-            .len()
-            .checked_sub(1)
-            .is_some_and(|i| range.segments.iter().any(|r| r.contains(&i)));
+        let measured = overscan.is_empty() || index.range_measured(overscan);
+        // Preparation can rearm a consumed edge even when it cannot fire one.
+        let (within_start, within_end) =
+            if handles_start || handles_end || !self.start_armed || !self.edge_armed {
+                let range = index
+                    .window_led(
+                        self.offset,
+                        height,
+                        self.options.margin.resolve(height),
+                        [None, None],
+                    )
+                    .map_err(|_| CoreFault::InvalidPlan)?;
+                let includes = |i| range.segments.iter().any(|r| r.contains(&i));
+                (
+                    includes(0),
+                    index.len().checked_sub(1).is_some_and(includes),
+                )
+            } else {
+                (false, false)
+            };
         if measured && !within_start {
             self.start_armed = true;
         }

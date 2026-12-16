@@ -401,10 +401,34 @@ fn matching_measurements_leave_mounted_keys_alone() {
     let (long_calls, long) = measure(1024);
     eprintln!("matching measurement: {short_calls}/{short} vs {long_calls}/{long}");
     assert!(
-        long <= 12 * 1024,
+        long <= 8 * 1024,
         "rebuilt the measured window in {long} bytes"
     );
     assert!(long <= short + 512, "copied row keys: {short} to {long}");
+}
+
+#[test]
+fn a_small_step_can_cross_a_reach_margin_without_changing_rows() {
+    let mut s = boot(
+        r#"component App
+  state seen = false
+  action reached
+    seen = true
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=96 width=120 reach-margin="2px" reachstart=reached testId="window"
+      for i in range(100) key=i
+        view height=20
+"#,
+    );
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 22.25);
+    let held = mounted_rows(&s, id);
+    assert!(s.report_window(id, 21.75).unwrap().reached_start);
+    assert!(!s.report_window(id, 21.75).unwrap().reached_start);
+    assert!(!s.measure_window(id, 22.25, false).unwrap().reached_start);
+    assert!(s.report_window(id, 21.75).unwrap().reached_start);
+    assert_eq!(mounted_rows(&s, id), held);
+    assert!(s.take_revision().is_none());
 }
 
 #[test]
