@@ -1197,6 +1197,26 @@ dismissal against the picker window itself.
 
 ### D3. DirectWrite on the CPU and production paths, gated by LLP 1172.004 step 16
 
+**Preview comparison.** Give the [compiled-plan runner](../host/windows/README.md#try-native-labels-and-button-titles)
+an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
+and draw plain labels with the same family, size, weight, slant, direction,
+whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
+Use the first run for a paragraph and center a single line on a button.
+Read the first baseline and round the measured extent up to whole layout pixels.
+Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
+with two pixels for rasterization. Draw the visible part in 256 × 256 tiles
+with a fixed 256 KiB color bitmap and 256 KiB readback buffer per window.
+Apply opacity to the premultiplied color and coverage together, inside the
+inherited clip and before the next sibling. Refuse a failed measurement or draw
+before publishing the frame or its targets.
+
+[Check](../host/windows/tests/labels.rs) the globe, Hebrew label and Arabic
+title, a click after wrapping at 150% scale, the tile boundary, a rounded
+clip, half opacity and an opaque sibling over the text. The preview uses
+DirectWrite's own line breaks and scales a 96 DPI frame. Keep the bitmap
+default and the production gate below. Mixed styles, authored fonts, physical
+DPI rasterization and kernel line breaks remain outside this comparison.
+
 Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` E6, E13), gated by `LLP 1172.004` step 16's shaping-contract qualification:
 
 1. **System and bundled font discovery + fallback:** `IDWriteFactory6::GetSystemFontCollection` with `DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC` (so variable families such as `Segoe UI Variable` resolve with `HasVariations() == true`; legacy WWS fallback where Factory6 is unavailable) + `IDWriteInMemoryFontFileLoader` (preserving `exact2`'s `host/ink/src/device/directwrite.rs:14` in-memory loader) + custom `IDWriteFontSet` + `IDWriteFontFallbackBuilder` spanning bundled and system fonts. Resolved font mappings cache per app keyed on font-collection identity and invalidate on `WM_FONTCHANGE`. Retires `exact2`'s static 26-script `fontique` fallback table.

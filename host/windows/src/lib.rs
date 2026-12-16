@@ -17,6 +17,8 @@ pub use win32::run_animated;
 #[cfg(windows)]
 pub use win32::{run, run_program, with_window};
 
+#[cfg(all(windows, feature = "directwrite"))]
+mod labels;
 mod offsets;
 #[path = "win32/wheel.rs"]
 mod wheel;
@@ -104,6 +106,8 @@ pub struct Program {
     app: Arc<ExactApp>,
     next: AtomicU64,
     url: String,
+    #[cfg(all(windows, feature = "directwrite"))]
+    directwrite: bool,
 }
 
 impl Program {
@@ -111,6 +115,13 @@ impl Program {
         let plan = Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
             .map_err(|e| format!("rebuild with contract build --target windows: {e:?}"))?;
         Self::admit(plan, url)
+    }
+
+    /// Compare native paragraph layout with the default bitmap preview.
+    #[cfg(all(windows, feature = "directwrite"))]
+    pub fn with_directwrite(mut self) -> Self {
+        self.directwrite = true;
+        self
     }
 
     pub fn app(&self) -> &ExactApp {
@@ -160,6 +171,8 @@ impl Program {
             app: ExactApp::new(plan),
             next: AtomicU64::new(1),
             url: url.into(),
+            #[cfg(all(windows, feature = "directwrite"))]
+            directwrite: false,
         })
     }
 }
@@ -208,6 +221,8 @@ struct Viewport {
     revision: u64,
     pixels: (u32, u32),
     shown: (u32, u32),
+    #[cfg(all(windows, feature = "directwrite"))]
+    labels: Option<labels::Labels>,
 }
 
 impl Viewport {
@@ -276,7 +291,25 @@ impl Display {
     ) -> Result<Self, String> {
         let size = layout(pixels, dpi)?;
         let id = program.next.fetch_add(1, Ordering::Relaxed);
-        let host = Host::boot_window(&program.app, id, &program.url, ((), ()), size, LINKS, wake)?;
+        #[cfg(all(windows, feature = "directwrite"))]
+        let labels = program
+            .directwrite
+            .then(labels::Labels::new)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        #[cfg(all(windows, feature = "directwrite"))]
+        let platform = labels.as_ref().map(|labels| labels.platform());
+        #[cfg(not(all(windows, feature = "directwrite")))]
+        let platform: Option<Box<dyn exact_scene::text::StyledPlatform>> = None;
+        let host = Host::boot_window_measured(
+            &program.app,
+            (id, &program.url),
+            ((), ()),
+            size,
+            LINKS,
+            wake,
+            platform.unwrap_or_else(|| Box::new(display::font::Measurer)),
+        )?;
         Ok(Self {
             host,
             view: Viewport {
@@ -287,6 +320,8 @@ impl Display {
                 revision: 0,
                 pixels,
                 shown: pixels,
+                #[cfg(all(windows, feature = "directwrite"))]
+                labels,
             },
             spare: Vec::new(),
             batch: Vec::new(),
@@ -514,7 +549,7 @@ fn dispatch_frame<const HARDWARE: bool>(
             Vec::new()
         };
         let mut next = None;
-        let mut painted = if let Some((a, now)) = animation.as_mut() {
+        let effects = if let Some((a, now)) = animation.as_mut() {
             a.effects.clear();
             let effects = if let Some(sample) = &mut a.sample {
                 next = sample(host, *now, &mut a.effects)?;
@@ -529,11 +564,33 @@ fn dispatch_frame<const HARDWARE: bool>(
                     .unwrap_or_default();
                 Effects::rows(rows, &mut a.effects)
             };
-            host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id))
-        } else if batch.is_some() {
-            host.stage_static_layers::<HARDWARE>(pixels, &mut commands)
+            Some(effects)
         } else {
-            host.stage_in(pixels, |_, _, _| false)
+            None
+        };
+        let mut painted = match (effects, view.as_deref_mut()) {
+            #[cfg(all(windows, feature = "directwrite"))]
+            (
+                effects,
+                Some(Viewport {
+                    labels: Some(labels),
+                    ..
+                }),
+            ) => {
+                commands.clear();
+                let painted = host.stage_native(pixels, labels, |id| {
+                    effects.as_ref().map_or_else(Effect::default, |e| e.get(id))
+                });
+                labels.check()?;
+                painted
+            }
+            (Some(effects), _) => {
+                host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id))
+            }
+            (None, _) if batch.is_some() => {
+                host.stage_static_layers::<HARDWARE>(pixels, &mut commands)
+            }
+            (None, _) => host.stage_in(pixels, |_, _, _| false),
         };
         if !painted.has_only_readonly_rows()
             && painted.controls.iter().any(|control| {

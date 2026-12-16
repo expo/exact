@@ -222,6 +222,37 @@ pub fn paint(view: &View<'_>) -> Painted {
     )
 }
 
+/// The current label in paint order. Button titles follow their background
+/// and precede the focus indicator.
+#[derive(Clone, Copy)]
+pub struct Label<'a> {
+    pub id: u32,
+    pub text: &'a str,
+    pub rect: Rect,
+    pub clip: Clip,
+    pub ink: u32,
+    pub button: bool,
+    pub white_space: WhiteSpace,
+}
+
+pub trait Native {
+    /// A separate surface takes the whole face.
+    fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
+        false
+    }
+
+    /// Return true if the platform painted this label into the CPU frame.
+    fn label(&mut self, _view: &View<'_>, _frame: &mut Frame, _label: Label<'_>) -> bool {
+        false
+    }
+}
+
+impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {
+    fn delegate(&mut self, id: u32, kind: Kind, rect: Rect) -> bool {
+        self(id, kind, rect)
+    }
+}
+
 const MAX_QUADS: usize = 65536;
 const MAX_EDGE: i32 = 16384;
 
@@ -295,7 +326,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     navigation: &Navigation,
     base: Option<Frame>,
     pixels: Vec<u32>,
-    native: &mut impl FnMut(u32, Kind, Rect) -> bool,
+    native: &mut impl Native,
     mut batch: Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
     previous: Option<&Painted>,
@@ -432,7 +463,7 @@ fn node<const HARDWARE: bool>(
     from: Inherited,
     top_root: bool,
     navigation: &Navigation,
-    native: &mut impl FnMut(u32, Kind, Rect) -> bool,
+    native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
     previous: Option<&Painted>,
@@ -461,7 +492,7 @@ fn node<const HARDWARE: bool>(
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let own_ink = text_ink(snapshot, id);
     let ink = own_ink.unwrap_or(from.ink);
-    let delegated = native(id, kind, rect);
+    let delegated = native.delegate(id, kind, rect);
     // GTK composes the controls over a canvas and moves a gesture subtree.
     // Baking the same backgrounds underneath would double their opacity.
     let moving = from.moving
@@ -494,19 +525,23 @@ fn node<const HARDWARE: bool>(
     }
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
-        radii = face::<HARDWARE>(view, out, id, kind, rect, from.clip, alpha, disabled, batch);
+        radii = face::<HARDWARE>(
+            view, out, id, kind, rect, from.clip, alpha, disabled, batch, native,
+        );
     } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
-            lines::<HARDWARE>(
-                view,
-                &mut out.frame,
+            let label = Label {
                 id,
                 text,
                 rect,
-                from.clip,
-                faded(ink, alpha),
-                batch,
-            );
+                clip: from.clip,
+                ink: faded(ink, alpha),
+                button: false,
+                white_space: white_space(view, id),
+            };
+            if !native.label(view, &mut out.frame, label) {
+                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
+            }
         }
     }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
@@ -765,6 +800,7 @@ fn face<const HARDWARE: bool>(
     alpha: u32,
     disabled: bool,
     batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
 ) -> Radii {
     let (ground, ink) = match disabled {
         true => (DISABLED_GROUND, DISABLED_INK),
@@ -839,16 +875,24 @@ fn face<const HARDWARE: bool>(
                 frame.border(rect, radii, [1; 4], [ink; 4], clip);
             }
             let label = label(view.snapshot, id);
-            let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
-            caption::<HARDWARE>(
+            let clip = clip.within(rect);
+            if native.label(
+                view,
                 frame,
-                batch,
-                &label,
-                (left, middle),
-                1,
-                clip.within(rect),
-                ink,
-            );
+                Label {
+                    id,
+                    text: &label,
+                    rect,
+                    clip,
+                    ink,
+                    button: true,
+                    white_space: WhiteSpace::Nowrap,
+                },
+            ) {
+                return radii;
+            }
+            let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
+            caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
             radii
         }
     }
@@ -911,31 +955,37 @@ fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
     font::scale(size.unwrap_or(font::SIZE))
 }
 
-/// A text node's lines, broken as layout measured them.
-#[allow(clippy::too_many_arguments)]
-fn lines<const HARDWARE: bool>(
-    view: &View<'_>,
-    frame: &mut Frame,
-    id: u32,
-    text: &str,
-    rect: Rect,
-    clip: Clip,
-    ink: u32,
-    batch: &mut Option<&mut Vec<Quad>>,
-) {
-    // Wrapped text may extend below its box, but never above its first line.
-    if rect.y >= clip.rect.y + clip.rect.h {
-        return;
-    }
-    let snapshot = view.snapshot;
-    let scale = text_scale(snapshot, id);
-    let white_space = match view.companion.nodes.get(&id).map_or(0, |m| m.white_space) {
+fn white_space(view: &View<'_>, id: u32) -> WhiteSpace {
+    match view.companion.nodes.get(&id).map_or(0, |m| m.white_space) {
         1 => WhiteSpace::Nowrap,
         2 => WhiteSpace::Pre,
         3 => WhiteSpace::PreWrap,
         4 => WhiteSpace::PreLine,
         _ => WhiteSpace::Normal,
-    };
+    }
+}
+
+/// A text node's lines, broken as layout measured them.
+fn lines<const HARDWARE: bool>(
+    snapshot: &Snapshot,
+    frame: &mut Frame,
+    label: Label<'_>,
+    batch: &mut Option<&mut Vec<Quad>>,
+) {
+    let Label {
+        id,
+        text,
+        rect,
+        clip,
+        ink,
+        white_space,
+        ..
+    } = label;
+    // Wrapped text may extend below its box, but never above its first line.
+    if rect.y >= clip.rect.y + clip.rect.h {
+        return;
+    }
+    let scale = text_scale(snapshot, id);
     let alignment = snapshot
         .row::<TextStyle>(id)
         .map_or(0, |(style, _)| style.alignment);

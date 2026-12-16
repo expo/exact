@@ -168,7 +168,7 @@ impl Clip {
     }
 
     /// The part of columns `from..to` of row `y` that shows.
-    fn columns(self, y: i32, from: i32, to: i32) -> (i32, i32) {
+    pub fn columns(self, y: i32, from: i32, to: i32) -> (i32, i32) {
         if y < self.rect.y || y >= self.rect.y + self.rect.h {
             return (0, 0);
         }

@@ -12,6 +12,8 @@ fn main() -> Result<(), String> {
     let url = url.to_str().ok_or("expected a Unicode URL")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {path:?}: {e}"))?;
     let plan = exact_windows::Program::decode(&bytes, url).map_err(|e| format!("{path:?}: {e}"))?;
+    #[cfg(feature = "directwrite")]
+    let plan = plan.with_directwrite();
     exact_windows::run_program(plan)
 }
 

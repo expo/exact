@@ -23,6 +23,26 @@ to reset it. Resize the window or move it between displays. The controls should
 still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
 
+## Try native labels and button titles
+
+Build the multilingual sample on Windows. The `directwrite` feature selects
+the reference renderer for the command-line runner.
+
+```powershell
+cargo run -p contract --bin contract -- build host/windows/tests/labels.contract --target windows -o target/labels.plan
+cargo run -p exact-windows --features directwrite -- target/labels.plan
+cargo test -p exact-windows --features directwrite --test labels
+```
+
+Look for a color globe and a heading in French, Greek and Hebrew. Narrow the
+window until the heading wraps. Click the Arabic button below the paragraph.
+Its title should change to **Bonjour** and the greeting below it to Arabic.
+
+This preview uses Segoe UI and Windows font fallback for plain paragraphs
+and single-line button titles. It draws into the CPU frame, including when
+combined with `quads`. At higher DPI the presenter scales that frame.
+The default build uses the bitmap font. Try the separate form below to edit text.
+
 ## Compare Windows presentation on the tally
 
 Build `target/tally.plan` as above. Run each command on the same Windows
