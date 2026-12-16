@@ -79,7 +79,7 @@ pub(super) unsafe fn check_submit(
                     form.press(button, displayed).unwrap();
                     count += 1;
                 }
-                Event::Close => panic!("closed during submit"),
+                Event::Back | Event::Close => panic!("unexpected navigation during submit"),
             }
         }
         count

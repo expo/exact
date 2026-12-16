@@ -996,8 +996,9 @@ dismissal against the picker window itself.
   at build time. The private editor also opens a compiled Contract form.
   With `apps`, [decode the supplied plan once](../host/windows/form/src/admit.rs).
   Inspect every node, including inactive branches. A text field selects
-  fixed-form admission at the root URL. Never retry a rejected form as
-  a general display. With no fields, keep the supplied URL and require
+  form admission. Use the supplied URL for a routed form and require
+  `/` for a form without routes. Never retry a rejected form as a
+  general display. With no fields, keep the supplied URL and require
   the [display checks](../host/windows/src/lib.rs) from D1. Keep Profile
   exclusive to launches without a plan. Omit the general display from
   the default editor executable.
@@ -1007,7 +1008,16 @@ dismissal against the picker window itself.
   and an inactive editor. [Launch the same binary](../host/windows/form/tests/desktop/runner.rs)
   on a private Windows desktop. Open the deep link, replace Subject through
   UI Automation, close the draft and check that the old provider expires.
-  Refuse the same URL on a fixed form before opening an app window.
+  Refuse the same URL on a form without routes before opening a window.
+
+  In [Trip Journal](../host/windows/form/journal.contract), keep the
+  field and button mounts across navigation. Use the shared router for
+  the entry URL, submit, press and Back. Queue Alt+Left and Browser Back
+  after pending edits. Ignore repeats. Keep the current selection, undo
+  history and focus. [Hold a frame](../host/windows/form/tests/plans.rs)
+  while submitting one stop and editing the next. From a second process,
+  check that Back restores the heading and the same text provider still
+  reports the selected draft. Conditional mounts remain outside D2.
 
   Keep the compiler out of the executable. The `host/windows/form`
   ceiling covers the executable, admission, field routing, clipboard,

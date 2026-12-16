@@ -100,6 +100,7 @@ fn engine(
                             revision,
                         } => form.submit(field, displayed, revision)?,
                         Event::Press { button, displayed } => form.press(button, displayed)?,
+                        Event::Back => form.back()?,
                         Event::Paint(size) => pending = Some(size),
                         Event::Close => break 'running,
                     }
@@ -154,6 +155,7 @@ fn engine(
 
 struct Window {
     hwnd: HWND,
+    routed: bool,
     outbox: RefCell<Queue>,
     received: Receiver<PaintReply>,
     fields: OnceCell<Vec<Control>>,
@@ -184,6 +186,28 @@ impl Window {
                 .map_err(|msg| Error::new(E_FAIL, msg))?;
         }
         Ok(())
+    }
+
+    unsafe fn back_key(&self, msg: &MSG) -> Result<bool> {
+        if !self.routed {
+            return Ok(false);
+        }
+        match (msg.message, VIRTUAL_KEY(msg.wParam.0 as u16)) {
+            (WM_SYSKEYDOWN, VK_LEFT) if msg.lParam.0 & (1 << 29) != 0 => (),
+            (WM_KEYDOWN, VK_BROWSER_BACK) => (),
+            _ => return Ok(false),
+        }
+        if msg.hwnd == GetFocus() && msg.lParam.0 & (1 << 30) == 0 {
+            if let Some(field) = self.field(msg.hwnd) {
+                if !field.prepare_back(self)? {
+                    return Ok(true);
+                }
+            } else if self.button(msg.hwnd).is_none() {
+                return Ok(false);
+            }
+            self.post(Event::Back)?;
+        }
+        Ok(true)
     }
 
     unsafe fn request_paint(&self) -> Result<()> {
@@ -457,6 +481,9 @@ unsafe fn pump(window: &Window) -> Result<()> {
         } else if window.button_key(&msg)? {
             continue;
         }
+        if window.back_key(&msg)? {
+            continue;
+        }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -469,6 +496,7 @@ pub(super) unsafe fn run(hwnd: HWND, plan: FormPlan) -> std::result::Result<(), 
     let (publish, received) = sync_channel(1);
     let window = Box::new(Window {
         hwnd,
+        routed: plan.routed(),
         outbox: RefCell::new(queue),
         received,
         fields: OnceCell::new(),

@@ -16,9 +16,11 @@ Use a fresh build of each plan from this checkout.
 ```powershell
 cargo run -p contract --bin contract -- build host/windows/form/letter.contract --target windows -o target/Letter.plan
 cargo run -p contract --bin contract -- build host/windows/tests/reading-list.contract --target windows -o target/Reading.plan
+cargo run -p contract --bin contract -- build host/windows/form/journal.contract --target windows -o target/Journal.plan
 cargo build --release -p exact-windows-form --features apps,exact-windows/directwrite
 .\target\release\exact-windows-form.exe .\target\Letter.plan
 .\target\release\exact-windows-form.exe .\target\Reading.plan /read/navigation
+.\target\release\exact-windows-form.exe .\target\Journal.plan /stop/Bay
 ```
 
 Edit Subject and check the draft heading. Close that window and open
@@ -26,15 +28,22 @@ the reading list at **Navigate by keyboard**. Choose **Bookmark** and
 return to the list. The app keeps each session in memory. With no
 arguments the same executable opens Profile.
 
+[Trip Journal](form/journal.contract) opens at **Bay**. Type a few words
+in **Notes for the whole trip**. In **Next stop**, enter **Lake** and
+press Enter. Try another stop with **Visit**. Press Alt+Left or Browser
+Back to retrace the trip. Only the heading changes. The two fields keep
+their text, selection and undo history.
+
 Add `exact-windows/quads` to the feature list to try hardware D3D11
 for the reading list. Forms keep their native fields and DirectWrite
-layouts. A fixed form accepts only the root URL. A plan with any
+layouts. A form without routes accepts only the root URL. A plan with any
 field, including an inactive one, must meet the [form requirements](#open-a-compiled-form).
 The preview shows an error if it cannot open a plan.
 
-In a signed-in Windows session, [check both launches](form/tests/desktop/runner.rs)
-alone on a private desktop. The test edits Subject through UI Automation
-from another process. It sends no system input.
+In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.rs)
+alone on a private desktop. The test edits fields through UI Automation
+from another process and checks the heading after Back. It sends no
+system input.
 
 ```powershell
 cargo test -p exact-windows-form --features apps,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
@@ -416,6 +425,8 @@ room for every control at the smallest window size, 420 × 446 logical
 pixels. A layout that clips or overlaps controls will close with an error.
 The preview rejects conditional fields, styled or disabled buttons,
 other controls, services and password fields in supplied plans.
+With `apps`, a submit or press action can navigate. Keep every field
+and button mounted on every route. Show the current route in a label.
 
 ## Compare hardware and software field painting
 
@@ -798,7 +809,8 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
 `exact-windows` omits the editor. The default `exact-windows-form` build
-opens fixed forms. Enable `apps` to include the general display.
+opens forms without routes. Enable `apps` for routed forms and the
+general display.
 Images, application functions, HTTP, host commands, native modules and
 explicit link targets remain outside the preview.
 

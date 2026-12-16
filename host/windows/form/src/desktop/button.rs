@@ -101,7 +101,7 @@ impl Drop for PushButton {
 }
 
 impl Window {
-    fn button(&self, hwnd: HWND) -> Option<&PushButton> {
+    pub(super) fn button(&self, hwnd: HWND) -> Option<&PushButton> {
         self.buttons.get()?.iter().find(|b| b.hwnd == hwnd)
     }
 

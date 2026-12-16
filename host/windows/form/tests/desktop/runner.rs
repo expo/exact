@@ -104,6 +104,12 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
     close(draft, root, true)?;
     assert!(value.CurrentValue().is_err());
 
+    fs::write(&fixture.0, encode(include_str!("../../journal.contract"))).unwrap();
+    let (journal, pid) = start("/stop/Bay")?;
+    let root = until("journal", || find(pid));
+    check_journal(&client, root)?;
+    close(journal, root, true)?;
+
     fs::write(&fixture.0, encode(include_str!("../../pickup.contract"))).unwrap();
     let (copy, pid) = start("/")?;
     let root = until("pickup", || find(pid));
@@ -143,4 +149,43 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
         owned(pid, w!("#32770"))
     });
     close(bad, dialog, false)
+}
+
+unsafe fn check_journal(client: &IUIAutomation, root: HWND) -> Result<()> {
+    let place = until("Next stop", || {
+        let child = FindWindowExW(Some(root), None, w!("ExactField"), w!("Next stop")).ok()?;
+        IsWindowVisible(child).as_bool().then_some(child)
+    });
+    let field = client.ElementFromHandle(place)?;
+    let value: IUIAutomationValuePattern = field.GetCurrentPatternAs(UIA_ValuePatternId)?;
+    let text: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId)?;
+    let sample = sampler(root)?;
+    // The middle of the heading sits 71 logical pixels below the client top.
+    let heading = || sample(root, 22, 61);
+    let original = until("initial heading", || {
+        let ink = heading();
+        ink.iter().any(|p| *p != ink[0]).then_some(ink)
+    });
+    let key = |message, key: VIRTUAL_KEY, flags| {
+        PostMessageW(Some(place), message, WPARAM(key.0 as usize), LPARAM(flags))
+    };
+    value.SetValue(&"東京".into())?;
+    key(WM_KEYDOWN, VK_RETURN, 1)?;
+    until("submitted stop", || (heading() != original).then_some(()));
+    text.DocumentRange()?.Select()?;
+    key(WM_SYSKEYDOWN, VK_LEFT, (1 << 29) | 1)?;
+    until("previous stop", || (heading() == original).then_some(()));
+    assert_eq!(
+        text.GetSelection()?.GetElement(0)?.GetText(-1)?.to_string(),
+        "東京"
+    );
+    assert_eq!(value.CurrentValue()?.to_string(), "東京");
+    let visit = FindWindowExW(Some(root), None, w!("Button"), w!("Visit"))?;
+    SendMessageW(visit, BM_CLICK, None, None);
+    until("visited stop", || (heading() != original).then_some(()));
+    key(WM_KEYDOWN, VK_BROWSER_BACK, 1)?;
+    until("browser Back", || (heading() == original).then_some(()));
+    SendMessageW(place, WM_UNDO, None, None);
+    assert_eq!(value.CurrentValue()?.to_string(), "");
+    Ok(())
 }

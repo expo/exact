@@ -738,6 +738,17 @@ impl Control {
         Ok((following, changed))
     }
 
+    pub(super) unsafe fn prepare_back(&self, window: &Window) -> Result<bool> {
+        self.resume(window, true)?;
+        self.flush(window)?;
+        let store = self.store();
+        if GetFocus() != self.hwnd || store.edit_target().is_none() {
+            return Ok(false);
+        }
+        store.stop_group();
+        Ok(true)
+    }
+
     pub unsafe fn key(&self, window: &Window, msg: &MSG) -> Result<bool> {
         if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP) {
             return Ok(false);
