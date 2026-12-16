@@ -3353,6 +3353,7 @@ grow = [
   [287, "Route native button presses through the form edit queue and preserve reading order across fields and buttons (LLP 1197 D2)."],
   [24, "Keep deletion and line breaks in key order while the Windows editor waits for wrapped rows (LLP 1197 D2)."],
   [12, "Share a lazy hardware text target across ordinary fields of a Windows form (LLP 1197 D2)."],
+  [59, "Admit stable read-only Windows fields, restrict editing commands and expose their policy to UI Automation (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3378,6 +3379,7 @@ grow = [
   [24, "Scope Japanese word segmentation to the current Windows apartment and skip neutral tokenization (LLP 1197 D2)."],
   [102, "Reuse normal and highlighted field pixels as a Windows selection crosses its anchor (LLP 1197 D2)."],
   [99, "Paint missing Windows highlight pixels in one clip and retain coverage across rows (LLP 1197 D2)."],
+  [41, "Allow text services to select read-only text and reject writes and composition (LLP 1197 D2)."],
 ]
 
 [[piece]]

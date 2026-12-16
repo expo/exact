@@ -98,10 +98,44 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
     assert_eq!(title.CurrentProcessId()? as u32, pid);
     let value: IUIAutomationValuePattern = title.GetCurrentPatternAs(UIA_ValuePatternId)?;
     assert_eq!(value.CurrentValue()?.to_string(), "Weekend plans");
+    assert!(!value.CurrentIsReadOnly()?.as_bool());
     value.SetValue(&"東京 🦊".into())?;
     assert_eq!(value.CurrentValue()?.to_string(), "東京 🦊");
     close(draft, root, true)?;
     assert!(value.CurrentValue().is_err());
+
+    fs::write(&fixture.0, encode(include_str!("../../pickup.contract"))).unwrap();
+    let (copy, pid) = start("/")?;
+    let root = until("pickup", || find(pid));
+    for (label, kind) in [
+        (w!("Pickup code"), UIA_EditControlTypeId),
+        (w!("Directions"), UIA_DocumentControlTypeId),
+    ] {
+        let hwnd = until("read-only field", || {
+            let child = FindWindowExW(Some(root), None, w!("ExactField"), label).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        let field = client.ElementFromHandle(hwnd)?;
+        assert!(field.CurrentIsKeyboardFocusable()?.as_bool());
+        assert_eq!(field.CurrentControlType()?, kind);
+        if kind == UIA_EditControlTypeId {
+            let value: IUIAutomationValuePattern = field.GetCurrentPatternAs(UIA_ValuePatternId)?;
+            assert!(value.CurrentIsReadOnly()?.as_bool());
+            assert!(value.SetValue(&"wrong".into()).is_err());
+            assert_eq!(value.CurrentValue()?.to_string(), "FERN-204");
+        }
+        let text: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId)?;
+        let range = text.DocumentRange()?;
+        let expected = range.GetText(-1)?;
+        assert!(!expected.is_empty());
+        let id = UIA_IsReadOnlyAttributeId;
+        assert!(bool::try_from(&range.GetAttributeValue(id)?)?);
+        assert!(range.FindAttribute(id, &false.into(), false).is_err());
+        let full = range.FindAttribute(id, &true.into(), true)?;
+        full.Select()?;
+        assert_eq!(text.GetSelection()?.GetElement(0)?.GetText(-1)?, expected);
+    }
+    close(copy, root, true)?;
 
     let (bad, pid) = start("/read/navigation")?;
     let dialog = until("refused form URL", || {

@@ -9,6 +9,47 @@ fn load(src: &str) -> Result<Form, String> {
 }
 
 #[test]
+fn seeded_read_only_fields_keep_their_value_without_an_input_action() {
+    let src = LETTER.replace("input=rename", "readonly=true").replace(
+        "value=body input=edit",
+        r#"readonly=true value="Take 🦊 home""#,
+    );
+    let mut form = load(&src).unwrap();
+    let page = form.stage().unwrap();
+    let [title, body] = &page.fields[..] else {
+        panic!("both fields must be mounted");
+    };
+    assert_eq!(&*title.initial, "Weekend plans");
+    assert_eq!(&*body.initial, "Take 🦊 home");
+    assert!(title.read_only && body.read_only);
+    form.present(page.painted).unwrap();
+    for face in [title, body] {
+        let mut draft = Document::new(face.field, page.revision, &face.initial).unwrap();
+        let edit = draft.replace(0..1, "X").unwrap().unwrap();
+        assert!(form.edit(edit).is_err_and(|e| e.contains("read-only")));
+    }
+    let plan = contract::compile(include_str!("../pickup.contract")).unwrap();
+    let mut mixed = FormPlan::decode(&plan.encode())
+        .unwrap()
+        .open((420, 446))
+        .unwrap();
+    let page = mixed.stage().unwrap();
+    let [code, directions, note] = &page.fields[..] else {
+        panic!("missing pickup fields");
+    };
+    assert!(code.read_only && directions.read_only && !note.read_only);
+    assert_eq!(&*code.initial, "FERN-204");
+    let mut draft = Document::new(note.field, page.revision, "").unwrap();
+    mixed.present(page.painted).unwrap();
+    mixed
+        .edit(draft.replace(0..0, &code.initial).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(&*mixed.stage().unwrap().fields[0].initial, "FERN-204");
+    let editable = LETTER.replace("input value=", "input readonly=false value=");
+    assert!(!load(&editable).unwrap().stage().unwrap().fields[0].read_only);
+}
+
+#[test]
 fn seeded_placeholder_is_separate_from_the_field_value() {
     let src = LETTER
         .replace("Weekend plans", "")
@@ -172,7 +213,23 @@ fn seeded_plans_that_can_diverge_from_a_live_control_are_refused() {
             "input type=\"password\" value=",
             "plain text",
         ),
-        ("input value=", "input readonly=true value=", "Editable"),
+        ("input value=", "input readonly=true value=", "read-only"),
+        (
+            "input=rename",
+            r#"readonly=(body == "")"#,
+            "constant readonly",
+        ),
+        (
+            "value=subject input=rename",
+            "readonly=true value=body",
+            "distinct",
+        ),
+        (
+            "value=subject input=rename",
+            r#"readonly=true value=(body + "!")"#,
+            "state slot",
+        ),
+        ("value=subject", r#"value="literal""#, "state slot"),
         ("input value=", "input disabled=true value=", "Disabled"),
         (
             "textarea value",
@@ -205,6 +262,10 @@ fn seeded_plans_that_can_diverge_from_a_live_control_are_refused() {
 fn seeded_submit_cannot_overwrite_an_editor_even_on_a_later_field() {
     let source = include_str!("../contact.contract");
     load(source).expect("a review can read the draft");
+    let readonly = source.replace("input=address", "readonly=true");
+    load(&readonly).unwrap();
+    let changed = readonly.replace("reviewed = guests", "email = guests");
+    assert!(load(&changed).is_err_and(|err| err.contains("submit")));
     for write in ["guests = \"\"", "amount = guests", "email = guests"] {
         let bad = source.replace(
             "reviewed = guests",

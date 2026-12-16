@@ -148,7 +148,11 @@ impl Control {
                 Keyboard::Search => IS_SEARCH,
             }
         });
-        let store = Store::open(hwnd, document, face.multiline, scope);
+        let store = if face.read_only {
+            Store::read_only(hwnd, document, face.multiline)
+        } else {
+            Store::open(hwnd, document, face.multiline, scope)
+        };
         let access = (!face.secure).then(|| access::Access::new(hwnd, face, store.clone()));
         Ok(Self {
             hwnd,
@@ -582,6 +586,9 @@ impl Control {
             return Ok(());
         };
         let store = self.store();
+        if store.is_read_only() && command != WM_COPY {
+            return Ok(());
+        }
         let Some(target) = store.edit_target() else {
             return Ok(());
         };
@@ -638,6 +645,9 @@ impl Control {
     }
 
     unsafe fn edit_key(&self, window: &Window, key: EditKey, count: u16) -> Result<()> {
+        if self.store.borrow().is_read_only() {
+            return Ok(());
+        }
         if !self.buffer(window, Input::Key(key, count))? {
             key.apply(&self.store(), count)?;
             self.flush(window)?;
@@ -888,7 +898,9 @@ impl Control {
                     Active::Secure(Focus::acquire(self.hwnd)?)
                 } else {
                     let store = self.store();
-                    store.enable_history();
+                    if !store.is_read_only() {
+                        store.enable_history();
+                    }
                     store.repaint_on_service_edit();
                     Active::Plain(Binding::focus(&store)?)
                 };

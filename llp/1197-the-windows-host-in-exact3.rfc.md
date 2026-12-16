@@ -1016,8 +1016,8 @@ dismissal against the picker window itself.
   W3 still needs retained editing surfaces with shared clipping and stacking.
   - Use one admission path for embedded and supplied plans. Before creating
     a window, check the plan against the linked engine and require a fixed
-    tree of views, labels, plain fields and buttons. Each field owns a
-    distinct state slot. Its input action assigns the incoming text
+    tree of views, labels, plain fields and buttons. Each editable field
+    owns a distinct state slot. Its input action assigns the incoming text
     directly to that slot. A supplied single-line input or button may
     invoke a local action without arguments.
     [Check every submit and press body](../host/windows/form/src/admit.rs)
@@ -1025,6 +1025,17 @@ dismissal against the picker window itself.
     including one declared later in the form. Reject other handlers,
     conditional mounts and app services. Only the embedded Profile may
     use a password field during this trial.
+  - Keep [read-only fields](../host/windows/form/pickup.contract)
+    focusable. Accept a constant `readonly=true` with a string literal or
+    a distinct string slot. Reject handlers on that field and any submit
+    or press action that writes its slot. [Check selection and copy](../host/windows/form/tests/desktop/reflow.rs)
+    and refuse changes before accessing the clipboard. Report
+    [read-only status](https://learn.microsoft.com/en-us/windows/win32/api/textstor/ns-textstor-ts_status)
+    to text services. Allow selection under a write lock, refuse
+    composition and [reject text changes](../host/windows/editor/tests/tsf.rs)
+    with `TS_E_READONLY`. Require the same policy in the UI Automation
+    Value and Text patterns. [Check from a second process](../host/windows/form/tests/desktop/runner.rs)
+    that a client can select both fields and cannot replace the code.
   - Publish the submit handler with the field (LLP 1211). Offer Enter to
     TSF first. Never submit from a composition, a locked store or an
     auto-repeat. Keep line breaks in a textarea. When the same field still
@@ -1095,8 +1106,9 @@ dismissal against the picker window itself.
     Use the editor's character and word boundaries. Use visual lines
     where DirectWrite has laid out a paragraph and hard breaks elsewhere.
     Promote format to word and page to document. A [failed move](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-move)
-    leaves both endpoints intact. Report read-only, hidden and italic
-    as false. Return the unsupported value for other attributes.
+    leaves both endpoints intact. Report the field’s read-only setting.
+    Report hidden and italic as false. Return the unsupported value for
+    other attributes.
   - [Check from another process](../host/windows/form/tests/desktop/ranges.rs)
     that scrolling a range leaves the caret in place. At 96 DPI the
     draft's 212-pixel field has 196 pixels between its insets. For 17

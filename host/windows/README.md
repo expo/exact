@@ -369,6 +369,12 @@ Give an input or textarea a constant `placeholder` and a separate
 to set the color of the subject hint. UI Automation exposes the hint
 as `HelpText`. A cleared field still has an empty document.
 
+Build [Pickup](form/pickup.contract) the same way. Tab to **Pickup code**,
+press **Ctrl+A** and **Ctrl+C**, then tab through **Directions** to
+**Your note** and press **Ctrl+V**. The note should read `FERN-204`.
+You can select and copy the code and directions. Typing, cutting
+and pasting leave both fields unchanged.
+
 To try the [reservation](form/contact.contract), build it with the
 same command using `host/windows/form/contact.contract` as the source
 and `target/Contact.plan` as the output. Open the plan and tab through
@@ -401,9 +407,11 @@ The hint leaves typing and paste unrestricted. The preview rejects
 `none` because it cannot suppress the touch keyboard.
 
 For your own form, use a fixed layout of views, text labels, plain
-text fields and buttons. Give each input or textarea its own string state and
-one input action that assigns the incoming value to that state. Labels
-can show expressions. Keep styles and field settings constant. Leave
+text fields and buttons. Give each editable input or textarea its own
+string state and one input action that assigns the incoming value to
+that state. For a read-only field, give `value` a string literal or its
+own string state, set `readonly=true` and omit the input and submit
+actions. Labels can show expressions. Keep styles and field settings constant. Leave
 room for every control at the smallest window size, 420 × 446 logical
 pixels. A layout that clips or overlaps controls will close with an error.
 The preview rejects conditional fields, styled or disabled buttons,
