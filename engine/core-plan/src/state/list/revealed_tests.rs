@@ -426,6 +426,7 @@ fn a_small_step_can_cross_a_reach_margin_without_changing_rows() {
     assert!(s.report_window(id, 21.75).unwrap().reached_start);
     assert!(!s.report_window(id, 21.75).unwrap().reached_start);
     assert!(!s.measure_window(id, 22.25, false).unwrap().reached_start);
+    assert!(!s.measure_window(id, 21.75, false).unwrap().reached_start);
     assert!(s.report_window(id, 21.75).unwrap().reached_start);
     assert_eq!(mounted_rows(&s, id), held);
     assert!(s.take_revision().is_none());
@@ -457,6 +458,8 @@ fn changed_row_heights_still_refill_a_nested_window_at_rest() {
     assert_eq!(s.target("row-0"), Some(first));
     let count = if cfg!(exact_host_appkit) { 51 } else { 48 };
     assert_eq!(mounted_rows(&s, id), (0..count).collect::<Vec<_>>());
+    assert!(s.target(&format!("row-{}", count - 1)).is_some());
+    assert!(s.target(&format!("row-{count}")).is_none());
     assert!(s.window_quiet_interval(id).is_some());
     let extent = 200. * 8. - count as f64 * 4. - 96.;
     assert_eq!(s.window_position(id), Some((0., extent)));
