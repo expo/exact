@@ -473,6 +473,7 @@ grow = [
   [6, "Link GTK factories and select native scene rows for view packages (LLP 1231.000)."],
   [25, "Isolate provider builds across in-place SDK upgrades, including preserved timestamps (LLP 1231.000)."],
   [-3, "Let the module schema check Linux grants (LLP 1231.000)."],
+  [23, "Select GStreamer and the matching SDK lockfile only for a camera package (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -3392,6 +3393,7 @@ grow = [
   [307, "Reserve and dismiss a GTK editor in the originating session with one typed reply (LLP 1231.000)."],
   [26, "Check the calling package before writing to the active GTK clipboard (LLP 1231.000)."],
   [21, "Resolve package storage for Linux workers and expose QR encoding to GTK views (LLP 1231.000)."],
+  [472, "Own a camera prompt and its PipeWire stream per package and revoke previews on unmount (LLP 1231.000)."],
 ]
 
 [[piece]]

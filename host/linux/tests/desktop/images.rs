@@ -125,7 +125,7 @@ fn seeded_button_preserves_a_tab_symbol_and_separate_card_labels() {
 #[test]
 fn seeded_app_owned_views_require_their_native_packages() {
     use exact_module_schema::{codegen, local, Target};
-    for name in ["shop", "badge"] {
+    for name in ["shop", "badge", "stocktake"] {
         let (root, plan) = app(name);
         let why = describe(&root, &plan, false).unwrap_err();
         assert!(why.contains("app-owned modules"), "{name}: {why}");
@@ -152,14 +152,4 @@ fn seeded_clipboard_writes_require_an_active_foreground_press() {
     schema.operations[0].requires_foreground = true;
     schema.operations[0].requires_user_activation = false;
     assert!(codegen::generate_linux(&schema).is_err());
-}
-
-#[test]
-fn seeded_stocktake_count_and_label_require_linux_providers() {
-    use exact_module_schema::{codegen, local, Target};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/stocktake");
-    for package in ["local/stock", "local/labels"] {
-        let schema = local::load(&root, package, Target::Linux).unwrap();
-        codegen::generate_linux(&schema).unwrap();
-    }
 }

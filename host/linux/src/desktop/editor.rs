@@ -20,7 +20,12 @@ use std::{
 
 pub type Factory = fn(&str, &str, &Fields) -> Result<Action, String>;
 
+#[cfg(feature = "camera")]
+pub use super::camera::RequestCamera;
+
 pub enum Action {
+    #[cfg(feature = "camera")]
+    Camera(Box<dyn FnOnce(bool) -> Json>),
     Editor(Editor<Json>),
     WriteText(String),
 }
@@ -51,6 +56,8 @@ impl<T: Into<Json> + 'static> Editor<T> {
 }
 
 pub(super) struct Inbox {
+    #[cfg(feature = "camera")]
+    cameras: BTreeMap<String, super::camera::Device>,
     session: Rc<str>,
     factories: BTreeMap<&'static str, Factory>,
     requests: UnboundedReceiver<Notice>,
@@ -58,7 +65,11 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
-    pub fn connect(calls: &mut Services, bindings: &[Bindings], session: &Rc<str>) -> Option<Self> {
+    pub fn connect(
+        calls: &mut Services,
+        bindings: &[Bindings],
+        registry: &super::views::Registry,
+    ) -> Option<Self> {
         let factories: BTreeMap<_, _> = bindings
             .iter()
             .filter_map(|b| Some((b.package, b.present?)))
@@ -69,7 +80,9 @@ impl Inbox {
         let (tx, requests) = unbounded();
         calls.connect(Box::new(move |notice| tx.unbounded_send(notice).is_ok()));
         Some(Self {
-            session: session.clone(),
+            session: registry.session.clone(),
+            #[cfg(feature = "camera")]
+            cameras: registry.cameras.clone(),
             factories,
             requests,
             foreground: calls.foreground.clone(),
@@ -98,6 +111,17 @@ impl Inbox {
             return Err("presentation is no longer active".into());
         }
         let editor = match (request.access, action) {
+            #[cfg(feature = "camera")]
+            (LinuxAccess::Camera, Action::Camera(reply)) => {
+                let device = self.cameras.get(&request.package).ok_or("no camera view")?;
+                // A system prompt can temporarily take keyboard focus from the parent.
+                let live = || request.live() && parent.is_mapped() && !card.is_visible();
+                let access = Box::pin(device.authorize(eligible, live));
+                return match select(access, self.requests.next()).await {
+                    Either::Left((granted, _)) if live() => guarded(request, || reply(granted)),
+                    _ => Err("camera request retired".into()),
+                };
+            }
             (LinuxAccess::ClipboardWrite, Action::WriteText(text)) => {
                 if text.contains('\0') {
                     return Err("clipboard text contains a null character".into());
