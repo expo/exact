@@ -28,6 +28,26 @@ final class SceneScroll: SceneScrollBase {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
   }
+  // A pop can place UIKit's edge below the retained rows. Move only scene layers,
+  // keeping their order, including backgrounds on wrappers without a view.
+  func lowerBarContent() {
+    guard let host, let snapshot = host.snapshot else { return }
+    var pending = snapshot.children(UInt32(tag))
+    var content = Set<CALayer>()
+    while let id = pending.popLast() {
+      if let backing = host.layers[id] { content.insert(backing) }
+      if let view = host.views[id] {
+        content.insert(view.layer)
+      } else {
+        pending += snapshot.children(id)
+      }
+    }
+    let stack = layer.sublayers ?? []
+    if stack.prefix(while: content.contains).count == content.count { return }
+    for item in stack.reversed() where content.contains(item) {
+      layer.insertSublayer(item, at: 0)
+    }
+  }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
   }

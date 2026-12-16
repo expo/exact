@@ -148,6 +148,7 @@ import Foundation
 import UIKit
 
 typealias SceneScrollBase = UIScrollView
+extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
 
@@ -187,7 +188,7 @@ final class Snapshot {
     table == .paintorder ? ranks[id] as? T : nil
   }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func children(_ id: UInt32) -> [UInt32] { parents.keys.filter { parents[$0] == Int64(id) } }
 }
 final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
@@ -303,6 +304,17 @@ struct StyleHitTestMain {
       let positioned = host.applyPaintOrder(2, scene)
       check(positioned == 0, "positioned content obscures the native scroll edge")
       check(plain < positioned && backing.zPosition == positioned, "scroll order lost a layer")
+      scroll.host = host
+      scroll.tag = 5
+      scroll.layer.insertSublayer(backing, below: lower.layer)
+      let edge = CALayer()
+      scroll.layer.insertSublayer(edge, at: 0)
+      let views = scroll.subviews
+      let offset = scroll.contentOffset
+      scroll.lowerBarContent()
+      let stack = scroll.layer.sublayers!.filter { [edge, backing, lower.layer, elevated.layer].contains($0) }
+      check(stack == [backing, lower.layer, elevated.layer, edge], "retained content covers the edge")
+      check(scroll.subviews == views && scroll.contentOffset == offset, "bar layout moved content")
       check(scroll.hitTest(CGPoint(x: 60, y: 60), with: nil) === lower, "scroll content lost its tap")
       scene.ranks[1] = .init(node: 1, rank: -2)
       host.paintOrderNodes.insert(1)
