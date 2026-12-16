@@ -1420,14 +1420,14 @@ MainActor.assumeIsolated {
     abs((host.ends.last ?? -1) - 30) < 1e-7, "an immediate reveal must deliver scrollend")
   host.changes.removeAll()
   other.revealPosition(CGPoint(x: 0, y: 90))
-  host.flushMacScrollReports()
+  precondition(flushAppScrollReports(host, beforeDrop: true))
   precondition(host.changes == [90], "a scroll listener must see the reveal")
   host.changes.removeAll()
   let beforeBlock = other.lastReportedOffset
   host.full = true
   nc.post(name: start, object: other)
   other.contentView.scrollToPosition(CGPoint(x: 0, y: 150))
-  host.flushMacScrollReports()
+  precondition(!flushAppScrollReports(host, beforeDrop: true))
   precondition(other.lastReportedOffset == beforeBlock && host.changes.isEmpty)
   guard host.scrollReports.pending[5]?.offset == 150 else {
     fatalError("lost scroll under worker pressure")

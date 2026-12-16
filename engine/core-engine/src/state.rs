@@ -648,6 +648,7 @@ pub(super) struct InspectionState {
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct TestState {
+    pub(super) policy_scans: core::cell::Cell<u32>,
     pub(super) seed: Seed,
     pub(super) check: Option<(usize, Vec<String>)>,
     /// The entries that coverage has been read from.

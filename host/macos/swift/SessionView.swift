@@ -243,6 +243,14 @@ final class SessionView: NSView {
 
   var pointerRoot: NSView { routeSheets.front?.contentView ?? self }
 
+  func activePointerRoot(in window: NSWindow?) -> NSView? {
+    guard let window, !retired, !routeSheets.transitioning,
+      macInputWindow(self) === window
+    else { return nil }
+    let root = pointerRoot
+    return root.window === window ? root : nil
+  }
+
   func movePointerTracking(from previous: NSView) {
     let root = pointerRoot
     guard root !== previous else { return }

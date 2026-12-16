@@ -1078,10 +1078,14 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
         .replace(r#"viewport-fit="cover""#, "")
         .replace(r#"h1 "Places""#, r#"h1 "env(safe-area-inset-top)""#)
         .replace(
+            r#" padding-left="var(--exact-safe-area-inset-left, 0px)""#,
+            "",
+        )
+        .replace(
             r#"padding-top="var(--exact-safe-area-inset-top, 0px)""#,
             "STYLE",
         );
-    assert_eq!(source.matches("STYLE").count(), 2);
+    assert_eq!(source.matches("STYLE").count(), 3);
     for (style, reads) in [
         (
             r#"padding-right="var(--exact-safe-area-inset-right)""#,

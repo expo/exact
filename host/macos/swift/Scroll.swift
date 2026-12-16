@@ -441,10 +441,12 @@ final class SceneScrollView: NSScrollView {
     let adjusting = adjustingGeometry
     adjustingGeometry = true
     defer { adjustingGeometry = adjusting }
+    // AppKit can reset automatic adjustment on attachment. Keep the reader's
+    // position only when the document already participates in clearance.
+    let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
     fitRoundedClip()
-    // Moving into a window can reset AppKit's automatic adjustment policy.
-    applyNavigationInsets()
+    applyNavigationInsets(previous: previous)
     refreshReportedRange()
   }
 
@@ -486,7 +488,7 @@ final class SceneScrollView: NSScrollView {
     host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
   }
 
-  private func applyNavigationInsets(previous: NSEdgeInsets? = nil) {
+  private func applyNavigationInsets(previous: NSEdgeInsets?) {
     defer { sectionHeaders.position(self) }
     // An inset can grow from zero before the next measurement arrives.
     // Keep the same writer while the padding still reads that edge.
@@ -1027,13 +1029,15 @@ final class MacScrollReports {
   }
 }
 
-func flushAppScrollReports(_ host: SessionView) {
-  guard let reports = host.scrollReportsStorage as? MacScrollReports,
-    reports.needsFlushAfterDrain, !reports.flushingAfterDrain
-  else { return }
+@discardableResult
+func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool {
+  guard let reports = host.scrollReportsStorage as? MacScrollReports else { return true }
+  guard !reports.flushingAfterDrain else { return false }
+  guard beforeDrop ? !reports.pending.isEmpty : reports.needsFlushAfterDrain else { return true }
   reports.flushingAfterDrain = true
   defer { reports.flushingAfterDrain = false }
   host.flushMacScrollReports()
+  return reports.pending.isEmpty
 }
 
 extension SessionView {
