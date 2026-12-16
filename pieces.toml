@@ -369,6 +369,7 @@ grow = [
   [53, "Share the enclosing row cache across nested scalar text and check the scope of its reads (LLP 1172.011 E4)."],
   [7, "Expose typed preparation alongside the shared app data types (LLP 1231.000)."],
   [28, "Encode the checked tab context directly and test opening and live URLs without query declarations (LLP 1212 D4)."],
+  [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
 ]
 
 [[piece]]
