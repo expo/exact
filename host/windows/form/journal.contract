@@ -5,13 +5,14 @@ routes nav:
 component Journal:
   state place = ""
   state notes = ""
-  derive heading = top(nav).name == "stop" ? top(nav).params.place : "Trip overview"
+  derive chosen = searchParam(top(nav), "place")
+  derive heading = top(nav).name == "stop" ? top(nav).params.place : chosen == "" ? "Trip overview" : chosen
   action rename(value: string):
     place = value
   action write(value: string):
     notes = value
   action visit:
-    nav = push(nav, place == "" ? "/" : path("stop", place))
+    nav = push(nav, place == "" ? "/" : path("trip") + `?place=${encodeURIComponent(place)}`)
   view:
     column height="100%" box-sizing="border-box" padding=22 gap=10 background-color="-exact-secondary-background":
       text "TRIP JOURNAL" color="light-dark(#14675c, #84dbca)" font-size=14 height=20

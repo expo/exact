@@ -505,4 +505,19 @@ fn seeded_route_keeps_the_draft_through_submit_press_and_back() {
     form.submit(field, shown, 3).unwrap();
     assert!(form.present(pending.painted).unwrap());
     check(&mut form, "Lakeside");
+
+    // Slashes and dot segments have special meaning in a path.
+    for name in ["A/B & C+#4", "..", ""] {
+        form.edit(draft.replace(0..draft.units(), name).unwrap().unwrap())
+            .unwrap();
+        let pending = form.stage().unwrap();
+        form.submit(field, shown, draft.revision()).unwrap();
+        assert!(form.present(pending.painted).unwrap());
+        let expected = if name.is_empty() {
+            "Trip overview"
+        } else {
+            name
+        };
+        check(&mut form, expected);
+    }
 }

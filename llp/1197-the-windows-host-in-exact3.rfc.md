@@ -1012,9 +1012,12 @@ dismissal against the picker window itself.
 
   In [Trip Journal](../host/windows/form/journal.contract), keep the
   field and button mounts across navigation. Use the shared router for
-  the entry URL, submit, press and Back. Queue Alt+Left and Browser Back
-  after pending edits. Ignore repeats. Keep the current selection, undo
-  history and focus. [Hold a frame](../host/windows/form/tests/plans.rs)
+  the entry URL, submit, press and Back. Keep `/stop/Bay` as a deep link.
+  Carry typed names in an encoded query value so a slash or `..` cannot
+  change the path. Check that an empty name returns to the trip overview.
+  Queue Alt+Left and Browser Back after pending edits. Ignore repeats.
+  Keep the current selection, undo history and focus.
+  [Hold a frame](../host/windows/form/tests/plans.rs)
   while submitting one stop and editing the next. From a second process,
   check that Back restores the heading and the same text provider still
   reports the selected draft. Conditional mounts remain outside D2.

@@ -175,7 +175,7 @@ unsafe fn check_journal(client: &IUIAutomation, root: HWND) -> Result<()> {
         assert_eq!(info.hwndFocus, target);
         PostMessageW(Some(target), message, WPARAM(key.0 as usize), LPARAM(flags))
     };
-    value.SetValue(&"東京".into())?;
+    value.SetValue(&"東京/東".into())?;
     key(place, WM_KEYDOWN, VK_RETURN, 1)?;
     until("submitted stop", || (heading() != original).then_some(()));
     text.DocumentRange()?.Select()?;
@@ -183,9 +183,9 @@ unsafe fn check_journal(client: &IUIAutomation, root: HWND) -> Result<()> {
     until("previous stop", || (heading() == original).then_some(()));
     assert_eq!(
         text.GetSelection()?.GetElement(0)?.GetText(-1)?.to_string(),
-        "東京"
+        "東京/東"
     );
-    assert_eq!(value.CurrentValue()?.to_string(), "東京");
+    assert_eq!(value.CurrentValue()?.to_string(), "東京/東");
     let visit = FindWindowExW(Some(root), None, w!("Button"), w!("Visit"))?;
     SendMessageW(visit, BM_CLICK, None, None);
     until("visited stop", || (heading() != original).then_some(()));
