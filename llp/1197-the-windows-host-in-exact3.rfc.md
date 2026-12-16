@@ -406,7 +406,7 @@ on software and from 7.12 to 2.51 ms on hardware. Alternate builds
 and measure 400 edits per painter per run through the local window
 copy. Single-line times overlapped. Measure presentation separately.
 
-Defer ordinary paragraphs from 8,192 UTF-16 units and dense ones from 1,024.
+Defer ordinary paragraphs from 4,096 UTF-16 units and dense ones from 1,024.
 Count a paragraph as dense if at least two thirds of its units are in
 U+3400–4DBF, U+4E00–9FFF, U+1F000–1FBFF, U+FE0F or single-unit extended
 pictographs. For each picture unit, including U+FE0F, also count up to
@@ -421,6 +421,26 @@ per 32 units. A number between labels can make Windows ask for a
 different font at every character. Schedule distinct and repeating
 labels alike. Keep font reuse and shorter searches independent of
 scheduling. A digit alone cannot enable either.
+
+[Check the threshold](../host/windows/tests/multiline/reflow/dense.rs)
+with 4,093 letters and a supplementary character. Type X, undo before
+the new text appears, then redo. Require the original text and caret on
+undo and compare the final caret with fresh layout. Also check mixed
+Latin, Hebrew and Arabic, Thai with numbers and Korean at four scales.
+
+On Windows 11 x64, type W then X with a paint request after each key.
+Use 11 paragraphs of 6,560 to 7,680 units, 96, 120, 144 and 192 DPI
+and four pairs of optimized builds. Reverse build order for the middle
+two pairs. Across the 176 comparisons, moving the cutoff from 8,192
+to 4,096 cut median dispatch time from 23.79 to 0.05 ms and time
+through `GdiFlush` from 23.79 to 11.36 ms. The worker can measure
+both edits together.
+
+The handoff can cost time for a single edit. At 96 DPI in a paragraph
+of 4,097 English units, median time through flush rose from 0.89 to
+0.93 ms over 80 separate insertions per build. In 65,536 units of
+Latin, Hebrew and Arabic, both builds already used the worker and p95
+remained above 90 ms. These times exclude physical input and display.
 
 On Windows 11 x64 build 26300, repeat `第1区 第2区 第3区 第4区 `
 420 times in a 406 × 110 field. Type W and X at the end and ask

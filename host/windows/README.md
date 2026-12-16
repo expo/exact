@@ -212,7 +212,7 @@ and caret return. While measuring a paragraph, the editor can
 [reuse a font choice](editor/src/tsf/fallback.rs) when Windows asks
 the same question again. It drops the answers after measurement.
 
-Ordinary fields lay out a paragraph in the background from 8,192
+Ordinary fields lay out a paragraph in the background from 4,096
 UTF-16 units. This can start at 1,024 units when Han characters
 or emoji fill most of the paragraph or ASCII letters or digits often
 alternate with Han or Hangul. Try a few hundred copies of

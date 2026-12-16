@@ -18,7 +18,7 @@ mod runs;
 
 fn background(line: RopeSlice<'_>) -> bool {
     let units = line.len_utf16_cu();
-    units >= 8192 || super::fallback::defer_layout(units, line.chunks().flat_map(str::encode_utf16))
+    units >= 4096 || super::fallback::defer_layout(units, line.chunks().flat_map(str::encode_utf16))
 }
 
 fn content(line: RopeSlice<'_>) -> RopeSlice<'_> {
