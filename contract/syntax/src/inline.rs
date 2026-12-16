@@ -1292,12 +1292,15 @@ pub fn commands(body: &[Stmt], name: &str) -> bool {
     })
 }
 
-/// A lifted body whose same-component calls pass the instance's captures
-/// first, as every lifted action of it takes them (LLP 1089 D9: a call's
-/// arguments are the callee's whole parameter list). Each is bound again
-/// in the call, to the same value.
-fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stmt> {
-    if captures.is_empty() {
+/// A lifted body whose same-component calls pass the captures their callee
+/// takes first, by the callee's lifted name (LLP 1089 D9: a call's arguments
+/// are the callee's whole parameter list). Each is bound again in the call,
+/// to the same value.
+fn with_captures(
+    body: Vec<Stmt>,
+    captures: &BTreeMap<String, Vec<(String, crate::Span)>>,
+) -> Vec<Stmt> {
+    if captures.values().all(Vec::is_empty) {
         return body;
     }
     body.into_iter()
@@ -1352,9 +1355,10 @@ fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stm
                 span,
             } => {
                 let ident = |(name, at): &(String, crate::Span)| Expr::Ident(name.clone(), *at);
-                let mut all: Vec<Expr> = captures.iter().map(ident).collect();
+                let own = captures.get(&action).map_or(&[][..], Vec::as_slice);
+                let mut all: Vec<Expr> = own.iter().map(ident).collect();
                 all.extend(args);
-                let mut inner: Vec<Stmt> = captures
+                let mut inner: Vec<Stmt> = own
                     .iter()
                     .map(|c| Stmt::Let {
                         name: c.0.clone(),

@@ -635,6 +635,13 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
     // in a large root.
     let mut declarations = types.component_scope(c, ct);
     let first_action = declarations.frames[0].names.len() - c.actions.len();
+    // Repeat until fixpoint: an outer component's action may precede its inner
+    // caller in `c.actions` (each use lifts its own actions before expanding
+    // its view), so one pass leaves chained curried captures untyped.
+    let mut round = 0usize;
+    loop {
+        let mut changed = false;
+        round += 1;
     for ai in 0..c.actions.len() {
         if !has_call(&c.actions[ai].body) {
             continue;
@@ -714,8 +721,15 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
         drop(scope);
         refined.sort_unstable();
         refined.dedup();
+        if !refined.is_empty() {
+            changed = true;
+        }
         for ci in refined {
             declarations.retype(first_action + ci, Ty::Action(Some(ct.actions[ci].clone())));
+        }
+    }
+        if !changed || round > c.actions.len() {
+            break;
         }
     }
 }
