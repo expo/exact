@@ -1085,7 +1085,8 @@ impl List {
             None => vec![0..self.options.initial.min(index.len())],
             Some((port, ..)) => self.row_window(&index, port).map_err(corrupt)?.segments,
         };
-        let mut children = vec![];
+        let rows = ranges.iter().map(Range::len).sum::<usize>();
+        let mut children = Vec::with_capacity(rows + ranges.len() + 1);
         let mut cursor = 0;
         let mut space = 0;
         for Range { start, end } in ranges
@@ -1152,7 +1153,7 @@ impl List {
         let replaced_order = !Rc::ptr_eq(&self.items, &old.items);
         #[cfg(debug_assertions)]
         let mut item_comparisons = 0;
-        let mut children = Vec::new();
+        let mut children = Vec::with_capacity(window.len());
         for child in window {
             let prior = kept.get(&self.mount_key(child)).copied();
             let held = prior.map(|at| &old.mounted[at]);

@@ -458,6 +458,10 @@ fn scrolling_one_row_does_not_copy_the_retained_window_keys() {
     let long = cost(1025, false);
     let copied = cost(1025, true);
     eprintln!("one row scroll: {short} short, {long} long, {copied} copied");
+    assert!(
+        short <= 150 * 1024,
+        "one row refill allocated {short} bytes"
+    );
     let bound = short + 32 * 1024;
     assert!(long <= bound && copied > bound);
 }
