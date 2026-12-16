@@ -457,7 +457,7 @@ final class SessionView: NSView {
       viewport.applied(self, session, revision)
       routeSheets.settle(self)
       pointerInput.revalidate(self)
-      acknowledgeAppHostCommands(self, session, &ack)
+      if accepted { acknowledgeAppHostCommands(self, session, &ack) }
       drainClipboardWrites(self)
       drainAppWindowIntents(self)
       guard !retired else { return }

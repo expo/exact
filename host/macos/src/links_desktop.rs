@@ -1233,7 +1233,7 @@ struct MacPointerInput {
     if selected.worker_engine
         && (selected.host_commands || selected.dialogs || selected.ordered_keys)
     {
-        header.push_str("void exact_worker_take_window_updates(void *, void *, void (*)(void *, uint32_t, uint32_t, bool, uint64_t, uint32_t));\n");
+        header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, bool, uint64_t, uint32_t));\n");
         swift.push_str(include_str!("../swift/WorkerWindowUpdates.swift"));
         if !selected.dialogs {
             swift.push_str("@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n");
@@ -1307,6 +1307,14 @@ func acknowledgeAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRaw
 }}
 "#
         ));
+    } else if selected.worker_engine && selected.host_commands {
+        swift.push_str(
+            r#"@inline(__always) func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}
+@MainActor func acknowledgeAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) {
+  _ = host.windowUpdates.drain(host, session, &ack)
+}
+"#,
+        );
     } else {
         swift.push_str(
             "@inline(__always) func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n\

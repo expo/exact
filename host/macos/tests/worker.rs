@@ -738,7 +738,8 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     let edit = select_for_plan(&plan, &opt, true);
     assert!(edit.worker_engine && edit.host_commands && !edit.dialogs);
     let (_, links) = emit_links(&edit);
-    assert!(links.contains("exact_worker_take_window_updates"));
+    assert!(links.contains("exact_worker_take_window_updates(session, shown, buffer)"));
+    assert!(links.contains("host.windowUpdates.drain(host, session, &ack)"));
     assert!(!links.contains("exact_worker_set_presented_dialogs"));
     assert!(!links.contains("exact_clock_shown_"));
     assert!(!links.contains("exact_worker_image_sizes"));

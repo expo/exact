@@ -45,6 +45,26 @@ fn quiet_key_completion_only_wakes_a_registered_waiter() {
     assert!(!keys.needs_wake(4));
 }
 
+#[test]
+fn only_the_matching_shown_frame_releases_its_reveal_once() {
+    let mut view = mac::Projection::default();
+    let a = Acknowledgement::new(4, 9, 1);
+    let b = Acknowledgement::new(4, 10, 1);
+    view.stage_reveals(a, vec![(48, 7), (16, 8)]);
+    assert!(view.take_reveals(a).is_empty());
+    view.take();
+    // The worker can prepare a later frame before AppKit runs its commands.
+    view.stage_reveals(b, vec![(16, 12)]);
+    assert!(view.take_reveals(b).is_empty());
+    assert!(view.take_reveals(Acknowledgement::new(4, 9, 2)).is_empty());
+    assert_eq!(view.take_reveals(a), [(48, 7), (16, 8)]);
+    assert!(view.take_reveals(a).is_empty());
+    view.take();
+    // Refusal skips the drain. A replacement frame discards those effects.
+    view.take();
+    assert!(view.take_reveals(b).is_empty());
+}
+
 struct WakeFlag {
     count: Mutex<usize>,
     cv: Condvar,
