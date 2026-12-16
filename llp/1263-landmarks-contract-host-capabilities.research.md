@@ -143,6 +143,16 @@ Select with zero padding measured 72 by 34 points. The reference measured 48⅓ 
 
 For AppKit push cells the measured width of each of three captions at 13, 17 and 23 points exceeded the rounded text width by 24 points. Keep this allowance on AppKit. LLP 1258.003 D1 distinguishes an axis with two authored insets on UIKit.
 
+### R19. The editor can be taller than its text
+
+The missing 1⅔ points in R18 came from the Name field. A 17 point label measured 20⅓ points high. A borderless UIKit text field with the same font measured 22. With 16 points of padding on each edge the field grew from 52⅓ to 54. The Description field, grid and first tile then began at 282, 462 and 522⅓ points down the window, matching the reference on the 402 by 874 point iOS 27.2 simulator.
+
+At the largest standard text size the field measured 61⅓ points including padding. In both runs the Description field kept its explicit 120 point outer height. Compare the single-line editor with the native control at each size and measure a label with the same sample separately (LLP 1172.006 §1).
+
+### R20. A stable field frame can hide a keyboard difference
+
+Typing in Name left the field and grid at the same coordinates in both hosts. After Return the reference had no keyboard and the port still had one. The single-line field has an Enter hint and no submit handler. Compare first responder ownership as well as the final frames (LLP 1263.002 D3).
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
