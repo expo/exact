@@ -58,7 +58,7 @@ A simulator without a camera can exercise the manual path.
 | --- | --- |
 | `local/camera` | Request access, own the preview, and read a barcode from a live frame. |
 | `local/labels` | Render a QR label without opening the camera. |
-| `local/stock` | Keep a sorted inventory in user defaults, shared preferences, browser storage or a file under `$XDG_DATA_HOME/exact` (default `~/.local/share/exact`) on Linux. |
+| `local/stock` | Keep a sorted inventory in user defaults, shared preferences, browser storage or a file under `$XDG_DATA_HOME/exact` on Linux. If the variable is unset, the Linux host uses `.local/share/exact` in the user’s home directory. |
 | `local/pasteboard` | Write a label with the public module API and the clipboard write grant. |
 
 The scanner uses Vision on Apple, ZXing with a Camera2 surface on Android,
