@@ -21,7 +21,7 @@ struct Handler {
     checks: Vec<Rc<Expr>>,
     argument: Option<Argument>,
     staging: Vec<Stage>,
-    temporaries: Vec<usize>,
+    temporaries: bool,
     derives: Vec<usize>,
 }
 
@@ -385,7 +385,7 @@ impl Active {
                 .filter_map(|(id, d)| {
                     let body = parameters(plan, d.body, &[]).ok()?;
                     let numeric = numeric(plan, d.ty) && body.value.arithmetic();
-                    if !numeric && body.temporaries.is_empty() {
+                    if !numeric && !body.temporaries {
                         return None;
                     }
                     let mut reads = BTreeSet::new();
@@ -604,7 +604,7 @@ impl Active {
                 depends
             });
             let trapping = named_checks
-                || !handler.temporaries.is_empty()
+                || handler.temporaries
                 || handler
                     .argument
                     .as_ref()

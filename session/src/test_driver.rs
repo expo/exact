@@ -336,6 +336,23 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectDisabled {
+                target, disabled, ..
+            } => {
+                let question = Question::Disabled {
+                    test_id: target.clone(),
+                };
+                let Answer::Answered(Answered::Disabled(actual)) =
+                    call(client, Op::Sync(question))?
+                else {
+                    return Err(format!("could not read the disabled state of {target:?}"));
+                };
+                let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
+                if actual != *disabled {
+                    let expected = if *disabled { "disabled" } else { "enabled" };
+                    assertions.push(format!("expected {expected} {target:?}"));
+                }
+            }
             Step::ExpectState {
                 name,
                 comparison,
