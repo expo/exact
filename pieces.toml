@@ -1965,6 +1965,7 @@ grow = [
   [12, "Identify default route and scroll backgrounds on split primaries (LLP 1263.001 D1)."],
   [49, "Read the mounted link offer during authored assertions (LLP 1263.003 D1)."],
   [6, "Check each expansion of a bundled iframe against the same literal entry (LLP 1231.000 D30)."],
+  [279, "Prepare bounded arithmetic for projected positions and resume after the original slot read on a type change (LLP 1190 C9.2)."],
 ]
 
 [[piece]]
@@ -3528,6 +3529,8 @@ grow = [
   [568, "Move the GTK companion and activity lifecycle out of the trial and load it from a verified package (LLP 1231.000 D30)."],
   [36, "Serve live queries and local activity windows in one GTK session with a stable worker file (LLP 1231.000 D30)."],
   [19, "Keep the placement, title and state with each activity ID in the GTK session (LLP 1231.000 D30)."],
+  [20, "Resolve the desktop font while GTK opens a window for text or input (LLP 1231.000 D3)."],
+  [17, "Check current GTK label attributes and child translations before invalidating retained controls (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
