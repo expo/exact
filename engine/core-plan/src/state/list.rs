@@ -41,6 +41,10 @@ enum Child {
 struct Mounted {
     child: Child,
     slot: Option<SlotId>,
+    facts: RowFacts,
+}
+#[derive(Clone)]
+struct RowFacts {
     reads: BTreeSet<usize>,
     style: Option<(usize, Rc<RowStyle>)>,
     bytes: usize,
@@ -249,10 +253,7 @@ struct Patch {
 }
 struct RenderedChild {
     node: Node<Value>,
-    reads: BTreeSet<usize>,
-    style: Option<(usize, Rc<RowStyle>)>,
-    bytes: usize,
-    panels: Option<Rc<crate::tabs::Facts>>,
+    facts: RowFacts,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -275,8 +276,8 @@ impl Realized {
         self.children
             .iter()
             .filter_map(|(_, prior, fresh)| match fresh {
-                Some(row) => row.panels.as_deref(),
-                None => old.mounted[(*prior)?].panels.as_deref(),
+                Some(row) => row.facts.panels.as_deref(),
+                None => old.mounted[(*prior)?].facts.panels.as_deref(),
             })
             .collect()
     }
@@ -298,7 +299,7 @@ impl List {
     pub(crate) fn panel_facts(&self) -> Vec<&crate::tabs::Facts> {
         self.mounted
             .iter()
-            .filter_map(|m| m.panels.as_deref())
+            .filter_map(|m| m.facts.panels.as_deref())
             .collect()
     }
 
@@ -537,13 +538,7 @@ impl List {
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
         for child in window {
-            let RenderedChild {
-                node,
-                reads,
-                style,
-                bytes,
-                panels,
-            } = list.render(
+            let rendered = list.render(
                 child,
                 program,
                 p,
@@ -553,16 +548,13 @@ impl List {
                 live,
                 limit.saturating_sub(list.bytes),
             )?;
-            list.body_reads.extend(&reads);
-            list.bytes = list.charge_row(list.bytes, bytes, limit)?;
-            nodes.push(node);
+            list.body_reads.extend(&rendered.facts.reads);
+            list.bytes = list.charge_row(list.bytes, rendered.facts.bytes, limit)?;
+            nodes.push(rendered.node);
             mounted.push(Mounted {
                 child,
                 slot: None,
-                reads,
-                style,
-                bytes,
-                panels,
+                facts: rendered.facts,
             });
         }
         list.mounted = Rc::new(mounted);
@@ -1190,7 +1182,8 @@ impl List {
                         })
                         || enclosing_changed
                         || self.row_written(b, writes)
-                        || held.is_some_and(|m| m.changed(self, b, program, p, scope, changed))
+                        || held
+                            .is_some_and(|m| m.facts.changed(self, b, program, p, scope, changed))
                 }
                 (a, b) => a != Some(b),
             };
@@ -1202,7 +1195,7 @@ impl List {
             };
             let row = rendered
                 .as_ref()
-                .map_or_else(|| held.unwrap().bytes, |r| r.bytes);
+                .map_or_else(|| held.unwrap().facts.bytes, |r| r.facts.bytes);
             bytes = self.charge_row(bytes, row, limit)?;
             children.push((child, prior, rendered));
         }
@@ -1277,14 +1270,7 @@ impl List {
                 }
                 rank += 1;
             }
-            let (reads, style, bytes, panels) = if let Some(RenderedChild {
-                node,
-                reads,
-                style,
-                bytes,
-                panels,
-            }) = fresh
-            {
+            let facts = if let Some(RenderedChild { node, facts }) = fresh {
                 if let (Some(id), Child::Row(i)) = (slot, child) {
                     removed.push(address(&self.site.path, &self.row(i).identity));
                     updated.push((id, walk.subtree(turn, id).collect::<Vec<_>>()));
@@ -1300,7 +1286,7 @@ impl List {
                 });
                 turn.table_work()
                     .count(|c| c.rows_rendered += u64::from(matches!(child, Child::Row(_))));
-                (reads, style, bytes, panels)
+                facts
             } else {
                 if let (Some(Child::Row(a)), Child::Row(b)) = (held.map(|m| m.child), child) {
                     if a != b || self.len() != old.len() {
@@ -1315,23 +1301,10 @@ impl List {
                         )?;
                     }
                 }
-                let held = held.unwrap();
-                (
-                    held.reads.clone(),
-                    held.style.clone(),
-                    held.bytes,
-                    held.panels.clone(),
-                )
+                held.unwrap().facts.clone()
             };
-            self.body_reads.extend(&reads);
-            mounted.push(Mounted {
-                child,
-                slot,
-                reads,
-                style,
-                bytes,
-                panels,
-            });
+            self.body_reads.extend(&facts.reads);
+            mounted.push(Mounted { child, slot, facts });
         }
         tree::place(
             turn,

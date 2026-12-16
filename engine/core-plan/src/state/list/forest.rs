@@ -1000,8 +1000,12 @@ impl Windows {
     pub(crate) fn waits(&self) -> bool {
         let waits = |facts: Option<&crate::tabs::Facts>| facts.is_some_and(|f| f.waits());
         waits(self.panels.as_ref())
-            || (self.registry.mounted.iter())
-                .any(|(_, w)| w.list.mounted.iter().any(|m| waits(m.panels.as_deref())))
+            || (self.registry.mounted.iter()).any(|(_, w)| {
+                w.list
+                    .mounted
+                    .iter()
+                    .any(|m| waits(m.facts.panels.as_deref()))
+            })
     }
 
     #[cfg(test)]
