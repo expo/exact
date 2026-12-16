@@ -1896,7 +1896,6 @@ grow = [
   [85, "Use the same AppKit paint metrics during admission and emission and build the paired form fixtures (LLP 1258.003 D4)."],
   [3, "Let the first wall clock sample supply the device place before exactTime settles (LLP 1027.000.000)."],
   [31, "Share active navigationBack guard resolution and dispatch with hostless non-product builds."],
-  [17, "Share link navigation between a tap in a test and native input, keeping window requests separate (LLP 1212.002 D3)."],
   [9, "Generate iOS links for the computed line-clamp fixture so it runs with the selected style reader (LLP 1190 C7)."],
 ]
 
