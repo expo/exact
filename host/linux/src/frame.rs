@@ -463,14 +463,13 @@ impl Frame {
     pub fn ppm(&self) -> Vec<u8> {
         let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
         if let Some(ink) = self.solid() {
-            let rgb = ink.to_be_bytes();
             for _ in 0..self.width * self.height {
-                out.extend_from_slice(&rgb[1..]);
+                out.extend_from_slice(&ink.to_be_bytes()[1..]);
             }
-            return out;
-        }
-        for pixel in &self.pixels {
-            out.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+        } else {
+            for pixel in &self.pixels {
+                out.extend_from_slice(&pixel.to_be_bytes()[1..]);
+            }
         }
         out
     }
