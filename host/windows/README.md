@@ -565,6 +565,14 @@ cargo test -p exact-windows-editor
 
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.
+Run with and without Chinese and Japanese language support. With both
+dictionaries present, expect 270 matching movements. When Windows
+reports language-neutral rules for either language, Rich Edit can move
+by character. The test checks those steps and the editor's ICU word
+boundaries independently and reports how many moves differ. It also
+checks Japanese movement after an editor closes and a new thread opens
+another editor.
+
 The second command measures the first Ctrl+Left on a long line and 100
 repeats. A field remembers word positions for one unchanged line, up
 to 65,536 positions. These measurements exclude keyboard delivery,

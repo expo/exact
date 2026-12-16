@@ -3375,6 +3375,7 @@ grow = [
   [5, "Withhold screen geometry from Windows text clients while the field awaits its next layout (LLP 1197 D2)."],
   [14, "Align Windows pointer and keyboard selection with shared grapheme boundaries across glyphs and visual rows (LLP 1197 D2)."],
   [25, "Move across one space, accented letter or emoji at a hard paragraph edge during Windows layout (LLP 1197 D2)."],
+  [24, "Scope Japanese word segmentation to the current Windows apartment and skip neutral tokenization (LLP 1197 D2)."],
 ]
 
 [[piece]]

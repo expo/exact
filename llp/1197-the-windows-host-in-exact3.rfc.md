@@ -1294,9 +1294,28 @@ dismissal against the picker window itself.
     For example, keep `今日は` together in `今日は東京です`. Release the document
     before calling WinRT. Recheck its revision, selection, direction and
     lock afterwards. If the segmenter is unavailable, retain the ICU stops.
+    If [ResolvedLanguage](https://learn.microsoft.com/en-us/uwp/api/windows.data.text.wordssegmenter.resolvedlanguage)
+    reports `und`, keep those stops without copying the line into WinRT.
+    Language-neutral rules supply no Japanese dictionary joins.
+  - Acquire the [activation factory](https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-rogetactivationfactory)
+    for one [segmenter](../host/windows/editor/src/tsf/word/japanese.rs).
+    Release both on the calling thread before
+    [OLE shutdown](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-oleuninitialize).
+    A factory cached across apartments could outlive the first window.
+    Start a second editor on a new thread after the first exits. Require
+    Ctrl+Right in `東京です` to stop after `東京` in both sessions.
   - Treat a password as one unit. Never send its value to either segmenter.
     Compare ordinary word stops against [Rich Edit](https://learn.microsoft.com/en-us/windows/win32/controls/em-findwordbreak)
     at every grapheme boundary in the [test corpus](../host/windows/editor/tests/words.rs).
+    With Chinese and Japanese dictionaries installed, require agreement on
+    all 270 movements. On an English-only Windows 11 ARM64 image, Rich
+    Edit stepped by character in the Chinese and Japanese samples.
+    When Windows reports neutral rules for either language, check those
+    native character steps and the editor's dictionary stops separately.
+    Report the difference count. All other samples still require agreement.
+    On Windows 11 ARM64 build 26200 the same test executable differed
+    on 44 of 270 movements with only English installed and on none after
+    adding basic Chinese and Japanese language support.
     Only the test creates a Rich Edit control. Use the same Windows
     [manifest](../host/windows/Exact.manifest) for the MSVC apps and the
     comparison. Omitting the Windows 10 compatibility declaration can
