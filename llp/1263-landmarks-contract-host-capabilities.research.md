@@ -104,6 +104,16 @@ All 16 captures showed three lines for four visible rows. The card spanned x = 2
 
 The fill belongs to the section. An explicit list colour belongs to the list and an unpainted pinned header borrows it. Test the header’s position and the layer’s fill through a change of appearance with an inset applied. A matching opaque colour cannot establish ownership. LLP 1258.003 D4 governs the selection.
 
+### R14. Which inset belongs to a UIKit row?
+
+Put a five-row inset grouped table in a navigation controller. Use the default content configuration, a star on the second and fourth rows and disclosure indicators on the last three. Capture both reading directions in light and dark appearance. Read the label and cell frames in window coordinates and sample each line at 3×.
+
+On the Duo simulator (iOS 27.1), the 466 and 951 point windows both reported 84 points of right safe area in left-to-right layout. The cards began at x = 20 and measured 362 and 847 points across. On the phone simulator (iOS 27.2), the 402 point window had no side inset and the card began at x = 16 with width 370. These outer margins belong to the controller.
+
+All 48 lines began at the label, 20 points inside the card for plain rows and 60 for rows with the star at the default body size. Each ended 20 points before the trailing edge even beside a disclosure indicator. The distances mirrored in right-to-left layout. Each line occupied the last point of its row. There was no fifth line. Drawing the system separator over the secondary grouped background gave the same sampled sRGB values as the table, (231, 231, 232) in light appearance and (56, 56, 59) in dark appearance.
+
+LLP 1263.004 D5 uses the measured inner distances. A change in the controller’s safe area can move the card without changing those distances. The measurements cover this configuration only. Custom cells, other text sizes and swipe interactions need separate comparisons.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
