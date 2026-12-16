@@ -2,8 +2,8 @@
 
 **Type:** RFC
 **Status:** Draft, 2026-12-08
-**Systems:** the Linux host (`host/linux`, crate `exact-linux`) and its first app (`apps/panel-monitor`)
-**Scope:** `rules/DEFERRED.md` defers Linux app hosts, and that line stays. This is code contributed ahead of the line's removal, for use when it is removed; no beta lane depends on it.
+**Systems:** the Linux host (`host/linux`, crate `exact-linux`), the panel monitor and the Notes desktop trial
+**Scope:** The Linux alpha waiver in `rules/DEFERRED.md` covers staged desktop work and focused checks. No beta lane depends on it.
 **Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/panel-monitor.toml`
 **Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1015 (exact2's Linux host, whose key map and input cases this host takes); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P11, P12, P13, P18
 
@@ -135,41 +135,74 @@ Each is a limit of this slice, stated so that no reader assumes otherwise.
 2. **The other faces.** The panel's interface sets a row at rest and its titles in two more fonts, one of which is share-alike. *Recommendation:* carry the permissively licensed one beside its notice; leave the share-alike face to an app that accepts its terms. *Confidence:* 60.
 3. **Where the engine's driver lives.** This host and the terminal host each hold the loop that settles a session. *Recommendation:* move it to one crate both link, once a second painted host needs it. *Confidence:* 65.
 
-## 5. Post-beta desktop trial
+## 5. Linux desktop alpha
 
-Can GTK 4 present the session's controls over the same painter while it owns the
-caret, selection and accessibility tree? This experiment in `host/linux/trials/gtk`
-(LLP 1177.010 §3) leaves the beta scope unchanged. The Linux desktop decision
-remains open under LLP 1209.010 D3 and LLP 1185.003 E1.
+LLP 1231.000 governs the installed desktop hosts, the CLI and durable
+local resources. The trial below remains an independent comparison.
 
-The worker compiles one Contract file and drives the Linux session. At each leaf
+The runner lane targets Ubuntu 24.04 x86-64 with the unmodified Notes app
+in `apps/notes/app.contract`. The GTK 4 trial in `host/linux/trials/gtk`
+uses the app's sample data to exercise the list, detail route, editor, save
+and refreshed list in one session. Its in-memory HTTP handler answers only
+`notes.example`. Relaunch restores the two original notes.
+
+The worker opens a compiled plan or compiles the form fixture. At each leaf
 the painter can hand its face and final rectangle to a toolkit. The worker sends
 the painted ground and the native leaves together and acknowledges that frame
 after the window's frame clock signals `after-paint`. GTK keeps each surviving
 entry by node id. An edit has a serial so that a publication answering an earlier
 edit cannot overwrite later typing. GTK applies a changed value from the app
-without sending it back as a new edit.
+without sending it back as a new edit. The Back button and Alt+Left post the
+same Back event to the router. The window keeps no history.
 
-On Linux with GTK 4 development libraries, run from the checkout:
+The window measures an entry and a button at startup. Auto-sized rows allow
+at least the taller control's minimum height. A plain button with one text
+child becomes a single unframed GTK button. Its child supplies the label.
+The panel still uses the bitmap font's line height.
+
+### Running the trial
+
+Use the pinned Rust toolchain with a C compiler, pkg-config and GTK 4 development
+files (`build-essential pkg-config libgtk-4-dev` on Ubuntu). From the checkout run
 
 ```sh
-cargo run --locked -p exact-linux --features gtk4 --example gtk-desktop -- host/linux/trials/gtk/form.contract
+cargo build --locked -p exact-linux --features gtk4 --examples
+cargo run --locked -p contract --bin contract -- build apps/notes/app.contract --target linux -o target/debug/examples/notes.plan
+target/debug/examples/gtk-notes
 ```
 
+For a relocatable trial build, run
+`cargo build --locked --release -p exact-linux --features gtk4 --example gtk-notes`.
+Copy `target/release/examples/gtk-notes` and the compiled `notes.plan` into
+one directory. Run `gtk-notes` there on a Linux desktop with GTK 4.
+The program reads the plan beside its executable. It needs neither Rust nor
+the source tree.
+
 With Xvfb, xauth, xdotool, D-Bus, AT-SPI, python3-pyatspi and python3-xlib,
-run this against the built example:
+run both windows through the external reader
 
 ```sh
-xvfb-run -a dbus-run-session -- /usr/bin/python3 host/linux/trials/gtk/desktop_test.py target/debug/examples/gtk-desktop
+xvfb-run -a dbus-run-session -- /usr/bin/python3 host/linux/trials/gtk/desktop_test.py target/debug/examples/gtk-desktop target/debug/examples/gtk-notes
 ```
 
 The test reads the form through AT-SPI, edits and pastes in the field, saves
 by keyboard and pointer, reads the changed ground pixel on the display, checks
-the wider field after resize and closes the window. The panel tests check that
-delegating faces preserves hit targets and leaves no duplicate ink.
+the wider field after resize and closes the window. In Notes it checks that
+the two rows do not overlap, edits Ideas, saves, goes back, reopens the row
+and reads the saved title. The panel tests check that delegating faces
+preserves hit targets and leaves no duplicate ink.
 
-Use flat forms with non-overlapping text, single-line fields and buttons sized
-for the native widgets. Layout retains the panel's text measurements. GTK draws
-the leaves in its own theme above the entire CPU surface. This does not qualify
-clipping, stacking, authored typography, scrolling, dialogs, input methods,
-fractional scale, frame cost or packaging. No renderer is selected by this trial.
+### Proposed alpha release criteria
+
+For alpha, require the same journey from a distributed build on a clean Ubuntu
+machine without Rust. Verify keyboard and pointer input, clipboard, input
+method composition, resize, focus and AT-SPI on Wayland and X11. A second
+machine should repeat the run when available. Record the display backend,
+scale and GPU with each result. Keep the release open until an author can
+build and run through the versioned toolchain and the app can save across
+relaunch using its real data path.
+
+The trial retains bitmap text widths and draws themed controls above the CPU
+surface. Clipping, stacking, authored typography, scrolling, dialogs, fractional
+scale and frame cost remain unqualified. The renderer decision stays with
+LLP 1185.003 E1. Production code follows LLP 1177.010 §3.

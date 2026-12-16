@@ -16,6 +16,7 @@ pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
 pub mod presentation;
+pub mod remote;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
 /// The suffix of the census and ledger recorded for the selected admission catalogue.
@@ -283,7 +284,7 @@ impl Links {
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
                     (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
-                        && (appkit || uikit || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
+                        && (appkit || uikit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
@@ -294,7 +295,7 @@ impl Links {
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| self.wake_lookup(host, key))
-                .or_else(|| ((uikit || appkit) && key == "handlers.event.error").then_some(Lower::Metadata))
+                .or_else(|| ((uikit || appkit || host == AdmissionHost::Gtk) && key == "handlers.event.error").then_some(Lower::Metadata))
                 .or_else(|| {
                     (appkit && matches!(key,
                         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"

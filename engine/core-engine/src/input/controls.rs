@@ -4,8 +4,8 @@ use crate::no_std_prelude::*;
 use exact_plan::Value;
 use exact_scene::Kind;
 
-#[cfg(exact_native)]
-pub(super) fn payload(
+#[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
+pub(crate) fn payload(
     node_kind: Option<Kind>,
     value: &str,
     properties: impl FnOnce() -> Option<exact_core::scene_delta::Properties>,
@@ -55,7 +55,10 @@ pub(super) fn payload(
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
-#[cfg(all(exact_native, any(not(exact_core_product), exact_file_input)))]
+#[cfg(all(
+    any(exact_native, all(feature = "form-controls", not(exact_core_no_std))),
+    any(not(exact_core_product), exact_file_input)
+))]
 fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();

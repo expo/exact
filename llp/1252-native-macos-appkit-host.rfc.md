@@ -900,6 +900,10 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 ### D6. App calls in a Mac window
 
+Use the shared desktop source partition, import tracking and TypeScript
+build from LLP 1231.000 D25. The Mac host owns its store declaration,
+workspace settings and archive selection.
+
 For an ordinary plan, `exact check macos`, `exact dev macos` and
 `exact build macos` use the shared TypeScript build in LLP 1207. The entry
 point is `app.ts`. It can import local modules, types from `./app.contract`
