@@ -483,6 +483,7 @@ grow = [
   [26, "Select the local activity presenter, disclose its lifetime and verify the package before returning it (LLP 1231.000 D30)."],
   [3, "Plan, verify and install a Linux app with both a query worker and activity windows (LLP 1231.000 D30)."],
   [21, "Pass the Linux package version and requested build number to the query presenter (LLP 1231.000 D30)."],
+  [5, "Select and verify the GTK presenter for installed status (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -1264,6 +1265,7 @@ grow = [
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
   [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
+  [126, "Restore sheet focus, inline highlights, tab motion, select insets, header menus and native scroll geometry on UIKit."],
 ]
 
 [[piece]]
@@ -1967,6 +1969,7 @@ grow = [
   [49, "Read the mounted link offer during authored assertions (LLP 1263.003 D1)."],
   [6, "Check each expansion of a bundled iframe against the same literal entry (LLP 1231.000 D30)."],
   [279, "Prepare bounded arithmetic for projected positions and resume after the original slot read on a type change (LLP 1190 C9.2)."],
+  [96, "Keep sheet and scroll geometry local, dispatch Back to actionable controls and carry keyed rotation and field styles."],
 ]
 
 [[piece]]
@@ -3548,6 +3551,7 @@ grow = [
   [20, "Resolve the desktop font while GTK opens a window for text or input (LLP 1231.000 D3)."],
   [17, "Check current GTK label attributes and child translations before invalidating retained controls (LLP 1231.000 D3)."],
   [16, "Seed each Linux query session from the verified release before its first route (LLP 1231.000 D30)."],
+  [37, "Present installed status in Linux apps without a query worker (LLP 1231.000 D30)."],
   [68, "Give a Windows label the current clip, inherited ink and place in the CPU paint walk (LLP 1231 D3)."],
   [106, "Project boxes, borders and clips into a native window while preserving layout coordinates for input (LLP 1231 D3)."],
   [68, "Interleave deferred native labels with hardware fills and replay them before unsupported draws (LLP 1231 D3)."],
@@ -3575,6 +3579,7 @@ grow = [
   [125, "Check both services and bind the worker to the app and its named activity placement (LLP 1231.000 D30)."],
   [121, "Bind multiple named placements and their typed activity sends in the Linux compiler and presenter (LLP 1231.000 D30)."],
   [185, "Bind the requested version and build number to a Linux query receipt (LLP 1231.000 D30)."],
+  [95, "Check the installed status record and share projection checks with query apps (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
