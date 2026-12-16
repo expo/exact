@@ -320,7 +320,7 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
 }
 
 #[test]
-fn only_standalone_images_need_the_empty_list_configuration_hook() {
+fn grouped_rows_and_images_get_only_their_missing_counterpart() {
     use super::super::swift_hooks::SwiftHooks;
     for images in [false, true] {
         for grouped_rows in [false, true] {
@@ -336,6 +336,7 @@ fn only_standalone_images_need_the_empty_list_configuration_hook() {
                 out.contains("func listSymbolConfiguration"),
                 images && !grouped_rows
             );
+            assert_eq!(out.contains("func isSymbolSource"), grouped_rows && !images);
             assert!(!out.contains("UIListContentConfiguration"));
         }
     }

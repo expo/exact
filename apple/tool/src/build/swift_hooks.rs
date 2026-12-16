@@ -1055,6 +1055,8 @@ impl SwiftHooks {
         }
         if self.images && !self.grouped_rows {
             out.push_str("@inline(__always) func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }\n");
+        } else if self.grouped_rows && !self.images {
+            out.push_str("@inline(__always) func isSymbolSource(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
         }
         if self.images && self.symbol_paint {
             out.push_str(exact_scene_images::SYMBOL_INK_SWIFT);

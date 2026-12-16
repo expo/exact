@@ -1274,7 +1274,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     for (name, before, after) in [
         ("positive", "", ""),
         ("direction", "row.flags & SceneFlag.layoutRtl != 0", "false"),
-        ("symbol", "source.kind == 2", "source.kind != 0"),
+        ("symbol", "isSymbolSource(snapshot, id)", "false"),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),

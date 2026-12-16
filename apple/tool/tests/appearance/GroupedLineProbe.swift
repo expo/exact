@@ -4,12 +4,8 @@ let groupedSeparatorEnd: CGFloat = 20
 
 func suppressLayerActions(_ layer: CALayer) {}
 
-enum SceneTable { case site, imagesource }
-struct ExactSceneImageSource {
-  var kind: UInt32
-}
+enum SceneTable { case site }
 enum SceneFlag { static let layoutRtl: UInt32 = 1 }
-enum SceneKind: UInt32 { case box, text, image }
 enum SceneState { static let hidden: UInt32 = 1 }
 
 struct ExactSceneSite {
@@ -18,7 +14,6 @@ struct ExactSceneSite {
 
 struct ExactSceneNode {
   let node: UInt32
-  let kind: UInt32
   var flags: UInt32 = 0
   var frame: CGRect
 }
@@ -36,18 +31,19 @@ final class Snapshot {
     }
   }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  var sourceKind: UInt32 = 2
+  var symbol: UInt32? = 6
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .site: return marks[id].map(ExactSceneSite.init) as? T
-    case .imagesource: return id == 6 ? ExactSceneImageSource(kind: sourceKind) as? T : nil
-    }
+    marks[id].map(ExactSceneSite.init) as? T
   }
   func parent(_ id: UInt32) -> Int64 { 1 }
   func pixelRect(_ rect: CGRect, in parent: Int64) -> CGRect {
     precondition(parent == 1)
     return rect
   }
+}
+
+func isSymbolSource(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  id == snapshot.symbol
 }
 
 final class SessionView: UIView {
@@ -68,15 +64,15 @@ final class SessionView: UIView {
     let painter = host.groupedLines
     for id in scene.rows {
       scene.nodes[id] = ExactSceneNode(
-        node: id, kind: SceneKind.box.rawValue,
+        node: id,
         frame: CGRect(x: 0, y: 53 * Int(id - 2), width: 362, height: 53))
     }
     scene.nodes[5] = ExactSceneNode(
-      node: 5, kind: SceneKind.text.rawValue, frame: CGRect(x: 20, y: 16, width: 322, height: 21))
+      node: 5, frame: CGRect(x: 20, y: 16, width: 322, height: 21))
     scene.nodes[6] = ExactSceneNode(
-      node: 6, kind: SceneKind.image.rawValue, frame: CGRect(x: 20, y: 16, width: 24, height: 21))
+      node: 6, frame: CGRect(x: 20, y: 16, width: 24, height: 21))
     scene.nodes[7] = ExactSceneNode(
-      node: 7, kind: SceneKind.text.rawValue, frame: CGRect(x: 60, y: 16, width: 282, height: 21))
+      node: 7, frame: CGRect(x: 60, y: 16, width: 282, height: 21))
     painter.apply(host, scene, [1, 2, 3, 4], [])
     let shape = card.layer.sublayers!.first as! CAShapeLayer
     @MainActor func check(_ a: Range<Int>?, _ b: Range<Int>?) {
@@ -92,10 +88,10 @@ final class SessionView: UIView {
     let original = shape.path
     painter.apply(host, scene, [99], [98])
     precondition(shape.path === original)
-    scene.sourceKind = 1
+    scene.symbol = nil
     painter.apply(host, scene, [6], [1, 3])
     check(20..<342, 20..<342)
-    scene.sourceKind = 2
+    scene.symbol = 6
     scene.nodes[3]?.flags = SceneFlag.layoutRtl
     scene.nodes[7]?.frame.origin.x = 20
     painter.apply(host, scene, [7], [1, 3])
