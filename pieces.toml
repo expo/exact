@@ -2450,6 +2450,7 @@ grow = [
     [174, "Share the audio stream controller between Android and Linux (LLP 1227 D3)."],
     [285, "Host Plant Life from pinned Vulkan and artwork bundles with keys, stereo output and tap feedback (LLP 1231.000 D11)."],
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
+    [61, "Drive both seats in the 120 Hz arena from ordered player inputs (LLP 1183.022 N6)."],
 ]
 
 [[piece]]
@@ -2629,6 +2630,7 @@ grow = [
     [7, "Distinguish a full game input tick from invalid or oversized messages before encoding (LLP 1183.011 B9)."],
   [14, "Share a capacity promise across blocked inputs and release it on actual progress (LLP 1183.011 B9)."],
   [13, "Defer layout measurements while the worker decides a scale request and remeasure on either outcome (LLP 1183.011)."],
+    [15, "Write incoming control samples and read bridge byte sequences as one block (LLP 1183.022 N6)."],
 ]
 
 [[piece]]
@@ -2670,6 +2672,13 @@ grow = [
   [44, "Add baked-key build_geometry_id_frame_with_shader, geometry_id_selection, geometry_id_vertex_layouts, and IdError::BakedShaderRequired without baking deps (LLP 1233.000 D1.5)."],
   [3, "Skip non-finite screen vertices and NaN triangle areas in id-pass rasterize_items."],
 ]
+
+[[piece]]
+path = "game/net"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-net"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-net seeded_"
+interface = "game/net/src/lib.rs"
+ceiling = 331
 
 [[piece]]
 path = "game/music"
