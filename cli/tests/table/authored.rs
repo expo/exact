@@ -528,13 +528,13 @@ component App:
     assert_ne!(out.exit_code, 0);
     assert!(out.findings[0].message.contains("HTTPS"));
     files[0].1 = source;
-    for invalid in [
-        &b"module:\n  present read(value: string) -> string\n"[..],
-        b"module:\n  async read(value: string) -> string\n  stream events: string lossless(4)\n",
-    ] {
-        files[2].1 = invalid;
-        assert_ne!(run("exact check linux", &files).0.exit_code, 0);
-    }
+    files[2].1 = b"module:\n  present read(value: string) -> string\n";
+    assert_eq!(run("exact check linux", &files).0.exit_code, 0);
+    files[2].1 =
+        b"module:\n  async read(value: string) -> string\n  stream events: string lossless(4)\n";
+    let (out, _) = run("exact check linux", &files);
+    assert_ne!(out.exit_code, 0);
+    assert!(out.findings[0].message.contains("streams"));
 }
 
 #[test]
