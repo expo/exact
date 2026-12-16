@@ -449,15 +449,20 @@ final class SessionView: NSView {
         }
       }
       MacImageResults.begin(self)
-      try apply(revision)
-      let accepted = acknowledgeAppRevision(self, session, &ack)
-      MacImageResults.finish(self, accepted)
-      completeModuleCommands(self, accepted)
-      settleMacAccessory(self)
-      viewport.applied(self, session, revision)
-      routeSheets.settle(self)
-      pointerInput.revalidate(self)
-      if accepted { acknowledgeAppHostCommands(self, session, &ack) }
+      // Commit the selected row and its immediate scroll in the same frame.
+      do {
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        try apply(revision)
+        let accepted = acknowledgeAppRevision(self, session, &ack)
+        MacImageResults.finish(self, accepted)
+        completeModuleCommands(self, accepted)
+        settleMacAccessory(self)
+        viewport.applied(self, session, revision)
+        routeSheets.settle(self)
+        pointerInput.revalidate(self)
+        if accepted { acknowledgeAppHostCommands(self, session, &ack) }
+      }
       drainClipboardWrites(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
