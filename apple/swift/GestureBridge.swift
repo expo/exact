@@ -731,12 +731,14 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       view.addGestureRecognizer(ExactHeightDrag(session, id, depth))
       return
     }
-    let values: [(Float, Float)] =
-      row.style_mask == 0
-      ? []
-      : [
+    let values: [(Float, Float)]
+    if row.style_mask == 0 {
+      values = []
+    } else {
+      values = [
         (row.tx, row.ty), (row.scale, 0), (row.rotate, 0), (row.opacity, 0), (row.height, 0),
       ]
+    }
     let current = only as? ExactGestureBridge
     let bridge: ExactGestureBridge
     if let current, current.hostSession === session, current.nodeId == id, current.dsl == dsl,
