@@ -2072,6 +2072,23 @@ For remote trials [reuse one SSH connection per batch](1197.001-reusing-ssh-for-
 Keep waits on the Windows host. Check for completed results after a
 disconnect before starting another desktop run.
 
+Record separate results for tests on a private desktop and tests that
+require foreground input. A signed-in session can run the former even
+when Windows denies a [foreground request](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow).
+Before sending input, [check](../host/windows/form/tests/mixed.rs)
+that the root is active and in the foreground and its thread has
+focus on the intended field.
+
+If the draft times out waiting for Subject focus, compare a stock
+Win32 edit box on the same kind of runner. Give its top-level window
+the same eight seconds to reach the foreground while dispatching
+messages. On Windows 11 ARM64 a hosted runner reported
+[`UserInteractive`](https://learn.microsoft.com/en-us/dotnet/api/system.environment.userinteractive)
+and passed the private desktop tests. The draft timed out. On a second
+runner the stock window was active and the edit box had thread focus,
+but Windows denied foreground activation. Keep the foreground check
+open until the draft itself passes on an unlocked desktop.
+
 1. **Native Windows MSVC verification, started ahead of W1/W2:** Add native Windows MSVC verification units inside `exact3`'s asynchronous hourly tier (`1177/hourly-3600s`), declaring three explicit capability classes (recording any unavailable capability explicitly in the qualification receipt rather than silently skipping):
    - **`windows-msvc-build` (x64 & ARM64 VMs; starts with the CPU preview):** `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` builds, unit and integration tests, the D3 DirectWrite probe, and CRLF/path/backslash/file-lock hygiene tests; software-adapter (WARP) smoke joins once `exact-ink` is carried at M3.
    - **`windows-interactive-desktop` (unlocked interactive desktop session; disposable Windows 11 and Windows 10 floor VMs):** Real windowed lifecycle drive (first frame, DPI change, hide/show, cancelled shutdown, `ENDSESSION_CLOSEAPP` driven through the Restart Manager API, Windows 10 capability-degrade smoke), out-of-process UI Automation client (`LLP 1172.015` E4), and installed IME / TSF qualification.

@@ -172,6 +172,15 @@ fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
     None
 }
 
+/// A site under a fixed, unselected arm cannot request a UIKit presentation.
+/// Keep the full plan for the engine, including original diagnostic sites.
+pub(crate) fn inactive_site(plan: &Plan, node: NodesId) -> bool {
+    node_scope(plan, node).is_some_and(|(_, arms)| {
+        arms.into_iter()
+            .any(|arm| exact_static_web::rust_snapshot::excludes_arm(plan, arm))
+    })
+}
+
 type TargetScope = (NodesId, Vec<ArmsId>);
 
 fn collect_alertdialog_popover_targets(plan: &Plan) -> Vec<(String, TargetScope)> {
@@ -954,6 +963,9 @@ fn check_uikit_nodes(
         let node_id = NodesId(idx as u32);
         let role_binding = last_prop(plan, &node, PropId::AccessibilityRole);
         let mut refuse = |key: String, message: String, guidance: &str| {
+            if inactive_site(plan, node_id) {
+                return;
+            }
             if let Some(r) = refusals.iter_mut().find(|r| r.key.as_ref() == Some(&key)) {
                 if r.nodes.last() != Some(&node_id) {
                     r.nodes.push(node_id);

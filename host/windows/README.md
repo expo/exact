@@ -6,7 +6,8 @@ app host have separate release criteria.
 
 For remote checks, [reuse one SSH connection](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
 for the build, tests and file transfers. Wait on Windows. Interactive
-tests need the signed-in desktop and run one at a time.
+tests need the signed-in desktop and run one at a time. Record
+[private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
 ## Open a form and a routed app with one executable
 
@@ -489,10 +490,16 @@ cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait 
 ```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
-and run the following test by itself. A separate process opens the draft
-from a Unicode path, edits both fields and checks undo. It tracks text
-and selection events, compares the visible lines with the field bounds
-and checks a held text range after the window closes. In a second draft,
+and run the following test by itself. It sends system input. If it stops
+at `waiting for Subject focus`, check that the draft can reach the
+foreground before investigating UI Automation. The first focus check
+uses Win32 alone. A hosted runner can pass the editing key test above
+and still lack foreground access.
+
+A separate process opens the draft from a Unicode path, edits both
+fields and checks undo. It tracks text and selection events, compares
+the visible lines with the field bounds and checks a held text range
+after the window closes. In a second draft,
 it jumps to the end of a long paragraph, types a letter and undoes the
 edit. At each selection event it checks the system caret before reading
 the visible text. It also verifies the error for a truncated plan.

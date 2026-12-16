@@ -1318,6 +1318,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-static-web",
  "exact-store-file-host",
  "exact-trust",
  "exact-vector",
