@@ -133,6 +133,12 @@ On a 402 by 874 point iPhone simulator, the map and route filled the window. Ope
 
 In the collection editor the name, description and grid each left 26 points at both sides. The Select button began 20 points inside the card. The first tile began 20 points below the button. Check both distances relative to the native button because its intrinsic height can change. These are native view observations, separate from the authored tests in R7.
 
+### R17. A symbol-only command can lose its foreground
+
+On an iPhone 17 Pro simulator with iOS 27.2 the collection editor gave Delete a system red foreground. Its header button had a symbol and an accessible name but no caption. The bar kept the action and lost the colour. The scene needs the button's own foreground independently of the caption. LLP 1172.007 E7 lets UIKit resolve the tint. In light and dark appearances Delete was red both before the alert and after Keep. Back stayed disabled until Done. Opening the collection by URL and pressing Back after Done returned to the home menu.
+
+The editor still shows a separate sizing difference. With zero authored padding, Select measured 72 by 34 points against 48⅓ by 20⅓ in the reference. Both cards left 20 points before and after the button. Check button measurement before changing card spacing or the safe area.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

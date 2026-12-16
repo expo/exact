@@ -922,7 +922,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 extended.map_or_else(Default::default, |e| e.border),
                 style,
                 paint.as_ref(),
-                matches!(kind, Kind::Text | Kind::Field),
+                matches!(kind, Kind::Text | Kind::Field)
+                    || (cfg!(exact_native) && kind == Kind::Button),
                 symbol,
             )? {
                 side(sides, paint);
