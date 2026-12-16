@@ -1276,6 +1276,7 @@ grow = [
   [2, "Resolve UIKit drop points in the viewport that supplies card frames (LLP 1263.003 D1)."],
   [25, "Keep UIKit outer shadows at the box opacity and share the current fade through cancellation (LLP 1258.003 D2)."],
   [6, "Use the document width to choose the reporting axis for extended UIKit strips (LLP 1245.000 S3)."],
+  [48, "Keep an idle UIKit strip reader across an interim width clamp during a split change (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
