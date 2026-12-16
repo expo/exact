@@ -65,7 +65,8 @@ extension SessionView {
     else { return }
     // A presented sheet owns its safe area independently of the window's viewport-fit.
     // Report the full band so route-level safe-area ignores can opt out per edge.
-    let sheet = controller.navigationController?.presentationController is UISheetPresentationController
+    let sheet =
+      controller.navigationController?.presentationController is UISheetPresentationController
     let useControllerInsets = self.viewportCover || rect == bounds
     let cover = !sheet && useControllerInsets
     let safe =
