@@ -1252,6 +1252,7 @@ grow = [
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
   [35, "Expose the visible scroll area to UIKit accessibility and select the viewport scroll base."],
   [36, "Carry the enclosing accent into a routed content view when the product uses colour scopes (LLP 1263.004 D7)."],
+  [23, "Use the list content configuration for those symbols and preserve authored fit and symbol paint (LLP 1263.004 D8)."],
 ]
 
 [[piece]]
@@ -1946,6 +1947,7 @@ grow = [
   [40, "Publish GTK control metadata with each canvas revision and restore it after refusal (LLP 1231.000 D30)."],
   [2, "Publish the submit handler beside existing input facts for Windows fields (LLP 1197 D2)."],
   [16, "Keep the grouped symbol accent live in the UIKit link and select label ink for the Mac (LLP 1263.004 D7)."],
+  [32, "Identify leading grouped symbols whose glyph size belongs to the cell (LLP 1263.004 D8)."],
 ]
 
 [[piece]]

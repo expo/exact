@@ -1053,6 +1053,9 @@ impl SwiftHooks {
                 "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
         }
+        if self.images && !self.grouped_rows {
+            out.push_str("@inline(__always) func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }\n");
+        }
         if self.images && self.symbol_paint {
             out.push_str(exact_scene_images::SYMBOL_INK_SWIFT);
             out.push_str(include_str!("../../../image-pipeline/SymbolPaint.swift"));
