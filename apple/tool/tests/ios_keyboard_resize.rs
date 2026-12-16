@@ -150,6 +150,7 @@ struct ExactSceneNode {
   var generation: UInt32 = 1
 }
 struct FocusScene {
+  var generation: UInt32 = 1
   var flags = 0
   var blocked = false
   func node(_ id: UInt32) -> FocusScene? { id == 7 ? self : nil }
@@ -213,6 +214,7 @@ final class SessionView: UIView {
   #if VIEWPORT
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
+    weak var pendingAutofocus: UIView?
     var snapshot: FocusScene? = FocusScene()
     var calls: [String] = []
     override func endEditing(_ force: Bool) -> Bool {
@@ -341,6 +343,27 @@ struct KeyboardResizeMain {
       session.mockFocus = false
       session.applyAutofocus(candidates, owner: UnsafeMutableRawPointer(bitPattern: 2)!)
       check(session.calls.isEmpty, "stale owner cannot take focus")
+      editor.removeFromSuperview()
+      session.snapshot?.flags = SceneFlag.autofocus
+      session.applyAutofocus(candidates, owner: owner)
+      check(session.calls.isEmpty, "a detached field cannot take focus")
+      session.addSubview(editor)
+      finishQueuedWork()
+      check(session.calls == ["focus"], "a newly presented editor must focus on attachment")
+      session.calls.removeAll()
+      editor.removeFromSuperview()
+      session.applyAutofocus(candidates, owner: owner)
+      session.snapshot?.generation = 2
+      session.addSubview(editor)
+      finishQueuedWork()
+      check(session.calls.isEmpty, "a replacement generation cannot inherit a focus request")
+      editor.removeFromSuperview()
+      session.applyAutofocus(candidates, owner: owner)
+      session.applyEditorCommand(3, 0)
+      session.addSubview(editor)
+      finishQueuedWork()
+      check(session.calls.isEmpty, "dismissal cancels focus before attachment")
+      session.snapshot?.flags = 0
       candidates.removeAll()
       session.collectAutofocus(ExactSceneNode(generation: 2), replacing: first, into: &candidates)
       session.applyAutofocus([8] + candidates + candidates, owner: owner)

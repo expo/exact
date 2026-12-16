@@ -19,7 +19,13 @@ extension SessionView {
 }
 
 extension SessionView {
+  func cancelPendingAutofocus() {
+    pendingAutofocus?.removeFromSuperview()
+    pendingAutofocus = nil
+  }
+
   func applyEditorCommand(_ kind: UInt32, _ argument: UInt32) {
+    cancelPendingAutofocus()
     switch kind {
     case 2:
       focusEditor(argument)

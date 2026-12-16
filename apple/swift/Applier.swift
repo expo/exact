@@ -158,6 +158,7 @@ final class SessionView: UIView {
     var authoredInert: Bool?
   #endif
   #if FIELD
+    weak var pendingAutofocus: UIView?
     var applyingFieldRevision = false
     var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
     #if DEVELOPMENT
