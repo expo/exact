@@ -227,7 +227,14 @@ fn provider_files(
         let pick = match target {
             Target::Web => matches!(name.as_str(), "index.js" | "index.mjs" | "index.ts"),
             Target::Android => name.ends_with(".kt"),
-            Target::Linux | Target::Windows | Target::Tvos => false,
+            Target::Linux if name == "lib.rs" => true,
+            Target::Linux => {
+                return Err(format!(
+                    "{}: Linux providers take only lib.rs, found {name:?}",
+                    dir.display()
+                ));
+            }
+            Target::Windows | Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
         if (folder != "apple"
