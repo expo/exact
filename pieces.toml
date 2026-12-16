@@ -3924,6 +3924,7 @@ grow = [
   [112, "Draw the visible separators in one card shape and omit the presenter when unused (LLP 1263.004 D4)."],
   [2, "Preserve the reading position when a primary AppKit scroll moves between windows (LLP 1252 D3)."],
   [44, "Route local and text drops through the active AppKit window and its field editor (LLPs 1252 D3 and 1263.003 D2)."],
+  [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
 ]
 
 [[piece]]
