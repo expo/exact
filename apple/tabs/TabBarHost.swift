@@ -485,7 +485,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       }
       if let parent = routeSibling?.superview {
         mountTarget = parent
-      } else if let existingNav = session.navigation[outlet], let navParent = existingNav.view.superview,
+      } else if let existingNav = session.navigation[outlet],
+        let navParent = existingNav.view.superview,
         navParent !== tbc.view,
         !slotControllers.contains(where: { $0.view === navParent })
       {
