@@ -36,6 +36,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Transfer an instant reveal batch to the AppKit projection. The presenter
+    /// must discard it on refusal. Keep mixed effects in worker order.
+    #[cfg(exact_host_appkit)]
+    pub fn take_frame_reveals(&mut self, shown: Acknowledgement) -> Vec<HostCommand> {
+        if self
+            .view
+            .dialogs
+            .in_flight
+            .as_ref()
+            .is_some_and(|(_, d)| !d.is_empty())
+        {
+            return Vec::new();
+        }
+        self.window
+            .in_flight_host_commands
+            .take_if(|(ack, commands)| {
+                *ack == shown
+                    && matches!(commands.last(), Some(HostCommand::Reveal(..)))
+                    && commands.iter().all(|cmd| {
+                        matches!(
+                            cmd,
+                            HostCommand::RevealInsets(..)
+                                | HostCommand::Reveal(
+                                    _,
+                                    RevealPosition::Align { smooth: false, .. }
+                                )
+                        )
+                    })
+            })
+            .map(|(_, commands)| commands)
+            .unwrap_or_default()
+    }
+
     /// Select native dialog command presentation (`showModal` / `close`) when the plan uses it,
     /// and enable `navigationBack` guard dispatch whenever the plan declares back guards.
     pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
@@ -226,4 +259,53 @@ where
     fn set_presented_dialogs(&mut self, open: &[Node]) {
         self.view.dialogs.presented = open.to_vec();
     }
+}
+
+#[cfg(all(test, exact_host_appkit))]
+#[test]
+fn frame_reveals_leave_ordered_commands_on_the_worker() {
+    let plan = contract::compile("component App\n  view\n    text \"Row\"\n").unwrap();
+    let viewport = Viewport {
+        width: 300.,
+        height: 180.,
+        font: 16.,
+    };
+    let mut host = CoreEngine::new(&plan, 1, crate::failure_tests::test_host(viewport)).unwrap();
+    let ack = Acknowledgement::new(1, 7, 3);
+    let align = |smooth| {
+        HostCommand::Reveal(
+            2,
+            RevealPosition::Align {
+                block: 1,
+                inline: 3,
+                smooth,
+            },
+        )
+    };
+    for commands in [
+        vec![align(true)],
+        vec![HostCommand::Reveal(2, RevealPosition::Offset(0))],
+        vec![HostCommand::Blur, align(false)],
+        vec![align(false), HostCommand::Focus(5)],
+    ] {
+        host.window.in_flight_host_commands = Some((ack, commands.clone()));
+        assert!(host.take_frame_reveals(ack).is_empty());
+        assert_eq!(host.take_acknowledged_host_commands(ack), commands);
+    }
+    let reveals = vec![HostCommand::RevealInsets(1, [64; 4]), align(false)];
+    host.window.in_flight_host_commands = Some((ack, reveals.clone()));
+    host.view.dialogs.in_flight = Some((
+        ack,
+        vec![DialogCommand {
+            target: 3,
+            action: DialogAction::Close,
+        }],
+    ));
+    assert!(host.take_frame_reveals(ack).is_empty());
+    host.view.dialogs.in_flight = None;
+    assert!(host
+        .take_frame_reveals(Acknowledgement::new(1, 6, 3))
+        .is_empty());
+    assert_eq!(host.take_frame_reveals(ack), reveals);
+    assert!(host.take_acknowledged_host_commands(ack).is_empty());
 }

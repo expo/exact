@@ -481,6 +481,7 @@ pub unsafe extern "C" fn exact_worker_shortcut(
 
 /// # Safety
 /// Main owns the worker session. The receiver only copies updates during the call.
+/// A non-null, readable receipt selects just the instant reveals for that scene.
 /// Kind zero carries a dialog command (request zero) or a close decision.
 /// Kinds 1 to 3 and 5 to 8 are host commands. Kind 4 releases a context menu request.
 /// Kind 9 releases input following a keyboard shortcut.
@@ -488,10 +489,18 @@ pub unsafe extern "C" fn exact_worker_shortcut(
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_take_window_updates(
     raw: *mut c_void,
+    shown: *const Acknowledgement,
     ctx: *mut c_void,
     receive: extern "C" fn(*mut c_void, u32, u32, bool, u64, u32),
 ) {
     let session = &*raw.cast::<WorkerSession>();
+    if let Some(ack) = shown.as_ref() {
+        let wire = session.meta.0.lock().unwrap().appkit.take_reveals(*ack);
+        for (kind, arg) in wire {
+            receive(ctx, kind, arg, false, 0, 0);
+        }
+        return;
+    }
     let updates = std::mem::take(&mut session.meta.0.lock().unwrap().appkit.updates);
     for update in updates {
         match update {
@@ -790,12 +799,19 @@ impl KeyCompletion {
     }
 }
 
+#[cfg(any(exact_native, test))]
+type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
+
 #[derive(Default)]
 pub(super) struct Projection {
     #[cfg(all(exact_host_appkit, exact_core_product))]
     windows: Option<Box<WindowIntents>>,
     pub(super) pending: Option<Arc<Frame>>,
     pub(super) visible: Option<Arc<Frame>>,
+    #[cfg(any(exact_native, test))]
+    pending_reveals: Option<FrameReveals>,
+    #[cfg(any(exact_native, test))]
+    shown_reveals: Option<FrameReveals>,
     #[cfg(exact_native)]
     bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
     #[cfg(exact_native)]
@@ -945,6 +961,23 @@ pub unsafe extern "C" fn exact_worker_list_placement_v2(
 impl Projection {
     pub(super) fn take(&mut self) {
         self.visible = self.pending.take();
+        #[cfg(any(exact_native, test))]
+        {
+            self.shown_reveals = self.pending_reveals.take();
+        }
+    }
+
+    #[cfg(any(exact_native, test))]
+    pub(super) fn stage_reveals(&mut self, ack: Acknowledgement, wire: Vec<(u32, u32)>) {
+        self.pending_reveals = (!wire.is_empty()).then_some((ack, wire));
+    }
+
+    #[cfg(any(exact_native, test))]
+    pub(super) fn take_reveals(&mut self, ack: Acknowledgement) -> Vec<(u32, u32)> {
+        self.shown_reveals
+            .take_if(|(shown, _)| *shown == ack)
+            .map(|(_, wire)| wire)
+            .unwrap_or_default()
     }
 }
 
@@ -990,7 +1023,25 @@ impl WorkerCore {
             names.readers = Readers::project(&self.loaded.engine, visible.as_deref(), revision);
         }
         names.project_identifiers(&self.loaded.engine, visible.as_deref());
-        self.meta.0.lock().unwrap().appkit.pending = Some(Arc::new(names));
+        // A second main-thread wake can paint the selection a row past its
+        // scroll margin. Publish the instant reveal with the row it positions.
+        #[cfg(all(exact_native, exact_host_appkit))]
+        let (ack, wire) = {
+            let h = revision.header;
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            let wire = self
+                .loaded
+                .engine
+                .take_frame_reveals(ack)
+                .into_iter()
+                .flat_map(exact_apple_session::host_command_wire)
+                .collect();
+            (ack, wire)
+        };
+        let mut meta = self.meta.0.lock().unwrap();
+        #[cfg(all(exact_native, exact_host_appkit))]
+        meta.appkit.stage_reveals(ack, wire);
+        meta.appkit.pending = Some(Arc::new(names));
     }
 
     #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
