@@ -6,6 +6,8 @@ import UIKit
 import ExactKit
 
 final class DrawnTabContainer: UIViewController {
+    weak var host: NavigationHost?
+    var appearing: Bool { appearingChild != nil }
     private(set) var controllers: [UIViewController] = []
     private(set) var selectedIndex: Int = 0
     private var visible = false
@@ -54,6 +56,7 @@ final class DrawnTabContainer: UIViewController {
 
     private func finishAppearing(for target: UIViewController? = nil) {
         guard let pending = appearingChild, target == nil || pending === target else { return }
+        host?.finishTabAppearance(self)
         appearingChild = nil
         pending.endAppearanceTransition()
     }
@@ -331,7 +334,7 @@ extension NavigationHost {
     /// Offer a cold-launched or deferred `DrawnTabContainer` to `tabContainer`
     /// (six+ authored tabs with `appearance="none"`).
     func prepareDrawnTabContainerHandoff(_ retiring: DrawnTabContainer, natives: any NativeModuleHosting) -> TabContainerHandoff? {
-        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking,
+        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking, !tabAppearancePending,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let parent = retiring.parent else { return nil }

@@ -26,6 +26,8 @@ struct TabHandoffState {
     var replayPending = false
     var asking = false
     var generation: UInt64 = 0
+    /// A modal can defer the cold offer past the turn in which the module activates.
+    var activatingOwnerTerm: Int?
     var pendingAppContainer = false
     var suppressingSelection = false
     weak var detachingOwner: UIViewController?
@@ -641,6 +643,17 @@ extension NavigationHost {
         for entry in replaced {
             retireUnpinnedOriginal(entry)
         }
+    }
+
+    // Moving an appearing stack during cold activation can lose the next push's safe area.
+    // Direct offers stay synchronous unless this owner already has a cold offer pending.
+    var tabAppearancePending: Bool {
+        guard !tabContainerAsked, tabHandoff.activatingOwnerTerm == tabOwnerTerm else { return false }
+        return (tabOwner as? TabController)?.appearing == true || (tabOwner as? DrawnTabContainer)?.appearing == true
+    }
+
+    func finishTabAppearance(_ owner: UIViewController) {
+        if tabOwner === owner, tabAppearancePending { syncNextTurn() }
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab

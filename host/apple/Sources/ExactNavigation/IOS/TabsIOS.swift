@@ -33,8 +33,7 @@ final class TabController: UITabBarController {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private var appearing = false
-    private var handoffPending = false
+    private(set) var appearing = false
 
     override func viewWillAppear(_ animated: Bool) {
         appearing = true
@@ -52,18 +51,10 @@ final class TabController: UITabBarController {
     }
 
     private func finishAppearance() {
+        host?.finishTabAppearance(self)
         appearing = false
-        guard handoffPending else { return }
-        handoffPending = false
-        if let host, host.tabController === self { host.syncNextTurn() }
     }
 
-    // Cold activation can run between willAppear and didAppear. A stack moved
-    // then can miss its next push's safe area. Direct offers are synchronous.
-    func holdHandoff(activating: Bool) -> Bool {
-        if appearing && activating { handoffPending = true }
-        return handoffPending
-    }
     /// How many of UIKit's changes of these tabs are under way, one within another, how many of their ends are doing what
     /// they left, and how many of those the layout, and what is left (`NavigationHost.whileTabsChange`).
     var changes = 0, ends = 0, layingOut = 0, left = LeftToTabsChange()
@@ -1031,6 +1022,9 @@ extension NavigationHost {
     }
 
     func prepareTabContainerHandoff(natives: any NativeModuleHosting) -> TabContainerHandoff? {
+        if natives.activationQueued, !tabContainerAsked, natives.hasTabContainerHatch {
+            tabHandoff.activatingOwnerTerm = tabOwnerTerm
+        }
         if tabController == nil, let drawn = tabOwner as? DrawnTabContainer {
             return prepareDrawnTabContainerHandoff(drawn, natives: natives)
         }
@@ -1050,11 +1044,10 @@ extension NavigationHost {
                 return nil
             }
         }
-        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking,
+        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking, !tabAppearancePending,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
-              let initialContainer = retiring, let parent = initialContainer.parent,
-              (initialContainer as? TabController)?.holdHandoff(activating: natives.activationQueued) != true else {
+              let initialContainer = retiring, let parent = initialContainer.parent else {
             tabHandoff.priorItems = []
             return nil
         }

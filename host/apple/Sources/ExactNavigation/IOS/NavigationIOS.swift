@@ -274,7 +274,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A refused setter has a retry pending or running (`retryStackWrite`).
     var stackWriteRetry = false
     /// A tab resync, yielded projection or refused-write retry is scheduled.
-    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
+    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry || tabAppearancePending }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
     private var transitionUnsettled: Bool {
@@ -283,7 +283,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     }
     /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || tabAppearancePending || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
             || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
