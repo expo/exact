@@ -1,47 +1,13 @@
 //! Compare interactive font fallback and native layout through selection and undo.
 use super::*;
-use windows::Win32::{
-    System::{StationsAndDesktops::*, Threading::*},
-    UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
-};
-use windows_core::{Owned, HSTRING, PCWSTR};
-
-struct Restore(HDESK);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = SetThreadDesktop(self.0);
-        }
-    }
-}
+#[path = "../../desktop/isolated.rs"]
+mod isolated;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 #[test]
 #[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
-    // Keep the focus and pixel checks on a desktop the user never sees.
-    let thread = unsafe { GetCurrentThreadId() };
-    let prior = unsafe { GetThreadDesktop(thread)? };
-    let name = HSTRING::from(format!("ExactReflow{}x{thread}", std::process::id()));
-    let desktop = unsafe {
-        Owned::new(CreateDesktopW(
-            &name,
-            PCWSTR::null(),
-            None,
-            Default::default(),
-            DESKTOP_CREATEWINDOW.0
-                | DESKTOP_CREATEMENU.0
-                | DESKTOP_READOBJECTS.0
-                | DESKTOP_WRITEOBJECTS.0,
-            None,
-        )?)
-    };
-    let _restore = Restore(prior);
-    unsafe {
-        SetThreadDesktop(*desktop)?;
-        assert_ne!(*desktop, prior);
-        assert_eq!(GetThreadDesktop(thread)?, *desktop);
-    }
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
     unsafe {

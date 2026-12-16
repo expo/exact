@@ -185,6 +185,12 @@ make the next character wait for the new position. A click, shortcut
 or focus change can pause briefly to finish that input. If a text service
 moves the selection first, the field beeps and cancels the waiting keys.
 
+In Notes, paste a long English paragraph. Immediately press Up, Home
+and Delete. The first character on the previous visual line disappears.
+Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
+These keys keep their order while Windows wraps the paragraph. Tab
+finishes the edits before moving focus.
+
 Moving the window keeps a scrolled note in place. In Notes, separate
 two long paragraphs by several screens of short lines. Jump between
 them with **Ctrl+Home** and **Ctrl+End**. Once both have appeared,
@@ -328,6 +334,16 @@ launch the test in the interactive session.
 
 ```powershell
 cargo test -p exact-windows-form --bin exact-windows-form seeded_hidden_submit -- --ignored
+```
+
+Run the [editing key test](form/tests/desktop/reflow.rs) alone in the
+same signed-in session. It creates its own desktop, sets modifiers on
+the [test thread](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate)
+and sends messages to the draft. It compares edits during wrapping with
+the same edits on painted lines, then checks Undo, Tab and a length limit.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait -- --ignored --nocapture
 ```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
