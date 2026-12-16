@@ -159,6 +159,12 @@ On the 402 by 874 point iPhone simulator, the collection editor reached the same
 
 Read the scroll frame, the Name field and the grid at rest, on focus, at the end, after Return and back at the top. With the visible area from LLP 1245.000 S3, the frame began at 116 points throughout. Its five heights were 724, 430, 430, 724 and 724 points, matching the reference. The two content frames kept their positions at each checkpoint. On the Duo simulator, changing just the share of an inset paid by document padding left the accessible edge aligned with the reorder target.
 
+### R22. The accent can stop at a navigation boundary
+
+The grouped list supplied a tint while the symbol renderer read the label colour. Giving the symbol its platform colour exposed a second loss. Resolving the default accent to a literal produced blue even inside a purple view. Keeping the accent live repaired an ordinary list. In a split route both the image and its parent still reported blue. The route content view sits outside the ancestor that supplied the accent. LLP 1263.004 D7 carries that accent across the controller boundary.
+
+On the Duo simulator with iOS 27.1, the most frequent saturated icon colour in Landmarks was RGB (97, 85, 245) in the reference and the repaired build, folded, expanded and folded again. The intermediate literal colour was (0, 136, 255). The glyphs still cover less area in the repaired build. The expanded primary column also retains a grouped card, separators and disclosures. Compare those independently of colour.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
