@@ -2123,6 +2123,7 @@ dependencies = [
 name = "exact-js-ibex"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-data-crypto",
  "exact-engine-api",
  "exact-grants",
