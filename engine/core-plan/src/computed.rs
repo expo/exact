@@ -446,9 +446,26 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                     }));
                 }
                 PaintField::Background
+                | PaintField::AccentColor
+                | PaintField::GlassTint
+                | PaintField::Tint
                 | PaintField::PressBackgroundColor
                 | PaintField::Border(_) => {
                     let raw = value.as_str()?.trim();
+                    use crate::paint::{ScopeColor, Tint};
+                    if matches!(
+                        field,
+                        PaintField::AccentColor | PaintField::GlassTint | PaintField::Tint
+                    ) && (raw.is_empty() || raw.eq_ignore_ascii_case("unset"))
+                    {
+                        return Some(Declaration::Clear);
+                    }
+                    if field == PaintField::AccentColor && raw.eq_ignore_ascii_case("auto") {
+                        return Some(Declaration::Paint(PaintOp::accent_color(ScopeColor::Auto)));
+                    }
+                    if field == PaintField::Tint && raw.eq_ignore_ascii_case("currentcolor") {
+                        return Some(Declaration::Paint(PaintOp::tint(Tint::Current)));
+                    }
                     let resolved = crate::theme::colour(_p, raw).unwrap_or(raw);
                     let lit = exact_core::style_ir::literal::Literal::Str(resolved);
                     let pair = match exact_core::style_ir::literal::value_in(
@@ -462,6 +479,9 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                     };
                     return Some(Declaration::Paint(match field {
                         PaintField::Background => PaintOp::background(pair),
+                        PaintField::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair)),
+                        PaintField::GlassTint => PaintOp::glass_tint(pair),
+                        PaintField::Tint => PaintOp::tint(Tint::Pair(pair)),
                         PaintField::PressBackgroundColor => PaintOp::press_background_color(pair),
                         PaintField::Border(i) => PaintOp::border(i, pair),
                         _ => unreachable!(),

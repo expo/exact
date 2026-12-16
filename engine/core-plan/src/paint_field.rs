@@ -54,6 +54,9 @@ impl PaintField {
                 | Self::TranslatePercent
                 | Self::TranslateZ
                 | Self::Background
+                | Self::AccentColor
+                | Self::GlassTint
+                | Self::Tint
                 | Self::PressOpacity
                 | Self::PressOpacityTo
                 | Self::PressScale
