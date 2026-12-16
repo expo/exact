@@ -167,17 +167,12 @@ pub(super) fn apply_window(
 ) -> Verdict {
     use exact_engine_worker::WindowEvent;
     core.new_input();
-    match event {
+    let result = match event {
         #[cfg(exact_native)]
         WindowEvent::ResizeWithInsets(viewport, insets) => {
             core.apply_pending_fixtures();
             core.advance_loader_clock();
-            let result = core.loaded.engine.resize_with_insets(viewport, insets);
-            core.requests.geometry(result);
-            let now = core.loaded.now();
-            core.loaded.settle(now);
-            core.refresh_meta();
-            result
+            core.loaded.engine.resize_with_insets(viewport, insets)
         }
         #[cfg(exact_native)]
         WindowEvent::Owner(id, sample) => {
@@ -185,38 +180,58 @@ pub(super) fn apply_window(
             if core.loaded.engine.node_generation(id.node) != Some(id.generation) {
                 return Verdict::StaleGeneration;
             }
-            let result = core.loaded.engine.update_owner(id, sample);
-            core.requests.geometry(result);
-            let now = core.loaded.now();
-            core.loaded.settle(now);
-            core.refresh_meta();
-            result
+            core.loaded.engine.update_owner(id, sample)
         }
-        WindowEvent::TextScale(scale) => {
-            let result = core.loaded.engine.set_text_scale(scale);
-            #[cfg(exact_native)]
-            core.requests.geometry(result);
-            let now = core.loaded.now();
-            core.loaded.settle(now);
-            core.refresh_meta();
-            result
-        }
+        WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
             kept,
             restores,
         } if exact_apple_session::PAGE_LINKED => {
-            match core.loaded.engine.set_window_page(focused, kept, restores) {
+            return match core.loaded.engine.set_window_page(focused, kept, restores) {
                 Verdict::Accepted => core.run(),
                 other => other,
-            }
+            };
         }
         #[cfg(exact_native)]
         WindowEvent::PresentedDialogs(open) => {
             core.loaded.engine.set_presented_dialogs(&open);
-            Verdict::Accepted
+            return Verdict::Accepted;
         }
-        _ => Verdict::AppRefused,
+        _ => return Verdict::AppRefused,
+    };
+    #[cfg(exact_native)]
+    core.requests.geometry(result);
+    let now = core.loaded.now();
+    core.loaded.settle(now);
+    core.refresh_meta();
+    result
+}
+
+impl WorkerSession {
+    // Read only the displayed frame. The worker may already have staged the next one.
+    fn frame_value<T: Default>(&self, read: impl FnOnce(&Frame) -> T) -> T {
+        let meta = self.meta.0.lock().unwrap();
+        meta.appkit.visible.as_deref().map(read).unwrap_or_default()
+    }
+
+    fn post_window(
+        &mut self,
+        name: &str,
+        (refused, full): (i32, i32),
+        send: impl FnOnce(&Worker<WorkerCore>) -> Result<u64, Verdict>,
+    ) -> i32 {
+        let Some(worker) = &self.worker else {
+            return refused;
+        };
+        match send(worker) {
+            Ok(_) => 1,
+            Err(Verdict::QueueFull) => full,
+            Err(error) => {
+                self.error = format!("{name} refused ({error:?})");
+                refused
+            }
+        }
     }
 }
 
@@ -226,17 +241,7 @@ pub(super) fn apply_window(
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_text_scale(raw: *mut c_void, scale: f32) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return 0;
-    };
-    match worker.set_text_scale(scale) {
-        Ok(_) => 1,
-        Err(Verdict::QueueFull) => -1,
-        Err(error) => {
-            session.error = format!("text scale refused ({error:?})");
-            0
-        }
-    }
+    session.post_window("text scale", (0, -1), |worker| worker.set_text_scale(scale))
 }
 
 /// # Safety
@@ -250,17 +255,9 @@ pub unsafe extern "C" fn exact_worker_window_page(
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return 0;
-    };
-    match worker.set_window_page(focused, kept, restores) {
-        Ok(_) => 1,
-        Err(Verdict::QueueFull) => -1,
-        Err(error) => {
-            session.error = format!("window page refused ({error:?})");
-            0
-        }
-    }
+    session.post_window("window page", (0, -1), |worker| {
+        worker.set_window_page(focused, kept, restores)
+    })
 }
 
 #[cfg(exact_native)]
@@ -527,22 +524,14 @@ pub unsafe extern "C" fn exact_worker_set_presented_dialogs(
     count: usize,
 ) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return 0;
-    };
-    let open = if count == 0 {
-        Vec::new()
-    } else {
-        slice::from_raw_parts(nodes, count).to_vec()
-    };
-    match worker.set_presented_dialogs(open) {
-        Ok(_) => 1,
-        Err(Verdict::QueueFull) => -1,
-        Err(error) => {
-            session.error = format!("dialog stack refused ({error:?})");
-            0
-        }
-    }
+    session.post_window("dialog stack", (0, -1), |worker| {
+        let open = if count == 0 {
+            Vec::new()
+        } else {
+            slice::from_raw_parts(nodes, count).to_vec()
+        };
+        worker.set_presented_dialogs(open)
+    })
 }
 
 #[cfg(exact_mac_reader)]
@@ -702,12 +691,12 @@ mod reader {
         target: *const Target,
     ) -> u32 {
         let worker = &*raw.cast::<WorkerSession>();
-        let meta = worker.meta.0.lock().unwrap();
-        meta.appkit
-            .visible
-            .as_ref()
-            .and_then(|frame| frame.readers.lookup(session, *target))
-            .map_or(0, |doc| doc.number)
+        worker.frame_value(|frame| {
+            frame
+                .readers
+                .lookup(session, *target)
+                .map_or(0, |doc| doc.number)
+        })
     }
 
     /// # Safety
@@ -723,16 +712,7 @@ mod reader {
     ) -> i32 {
         let worker = &*raw.cast::<WorkerSession>();
         let target = *target;
-        let current = worker
-            .meta
-            .0
-            .lock()
-            .unwrap()
-            .appkit
-            .visible
-            .as_ref()
-            .and_then(|frame| frame.readers.lookup(session, target))
-            .cloned();
+        let current = worker.frame_value(|frame| frame.readers.lookup(session, target).cloned());
         let Some(document) = current.filter(|doc| doc.number == document) else {
             return 0;
         };
@@ -922,11 +902,7 @@ pub unsafe extern "C" fn exact_worker_font_ref(
     size_bits: u32,
 ) -> *const c_void {
     let s = &*raw.cast::<WorkerSession>();
-    let meta = s.meta.0.lock().unwrap();
-    meta.appkit
-        .visible
-        .as_ref()
-        .map_or(ptr::null(), |frame| frame.fonts.get(face, size_bits))
+    s.frame_value(|frame| frame.fonts.get(face, size_bits))
 }
 
 /// # Safety
@@ -941,14 +917,13 @@ pub unsafe extern "C" fn exact_worker_list_placement_v2(
     end_slack: *mut f64,
 ) -> usize {
     let s = &*raw.cast::<WorkerSession>();
-    let meta = s.meta.0.lock().unwrap();
-    let placement = meta
-        .appkit
-        .visible
-        .as_ref()
-        .and_then(|frame| frame.list_placements.get(&node))
-        .copied()
-        .unwrap_or_default();
+    let placement = s.frame_value(|frame| {
+        frame
+            .list_placements
+            .get(&node)
+            .copied()
+            .unwrap_or_default()
+    });
     if !shift.is_null() {
         *shift = placement.shift;
     }
@@ -1256,27 +1231,18 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
     insets: SafeAreaInsets,
 ) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return -1;
+    let viewport = Viewport {
+        width,
+        height,
+        font,
     };
-    match worker.resize_with_insets(
-        Viewport {
-            width,
-            height,
-            font,
-        },
-        insets,
-    ) {
-        Ok(_) => {
-            session.viewport_height = f64::from(height).max(200.);
-            1
-        }
-        Err(Verdict::QueueFull) => -2,
-        Err(error) => {
-            session.error = format!("viewport update refused ({error:?})");
-            -1
-        }
+    let status = session.post_window("viewport update", (-1, -2), |worker| {
+        worker.resize_with_insets(viewport, insets)
+    });
+    if status == 1 {
+        session.viewport_height = f64::from(height).max(200.);
     }
+    status
 }
 
 /// # Safety
@@ -1285,11 +1251,7 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_viewport_cover(raw: *mut c_void) -> bool {
     let session = &*raw.cast::<WorkerSession>();
-    let meta = session.meta.0.lock().unwrap();
-    meta.appkit
-        .visible
-        .as_ref()
-        .is_some_and(|frame| frame.cover)
+    session.frame_value(|frame| frame.cover)
 }
 
 /// The geometry flag belongs to the frame being placed. AppKit may
@@ -1301,11 +1263,7 @@ pub unsafe extern "C" fn exact_worker_viewport_cover(raw: *mut c_void) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_frame_resized(raw: *mut c_void) -> bool {
     let session = &*raw.cast::<WorkerSession>();
-    let meta = session.meta.0.lock().unwrap();
-    meta.appkit
-        .visible
-        .as_ref()
-        .is_some_and(|frame| frame.resized)
+    session.frame_value(|frame| frame.resized)
 }
 
 /// # Safety
@@ -1319,20 +1277,16 @@ pub unsafe extern "C" fn exact_worker_navigation_clearance(
     out: *mut exact_apple_session::NavigationClearance,
 ) -> bool {
     let session = &*raw.cast::<WorkerSession>();
-    let meta = session.meta.0.lock().unwrap();
-    let Some(frame) = meta
-        .appkit
-        .visible
-        .as_ref()
-        .filter(|f| f.revision == revision)
-    else {
-        return false;
-    };
-    let Some((_, value)) = frame.clearance.iter().find(|(id, _)| *id == node) else {
-        return false;
-    };
-    *out = *value;
-    true
+    session.frame_value(|frame| {
+        if frame.revision != revision {
+            return false;
+        }
+        let Some((_, value)) = frame.clearance.iter().find(|(id, _)| *id == node) else {
+            return false;
+        };
+        *out = *value;
+        true
+    })
 }
 
 /// # Safety
@@ -1346,15 +1300,7 @@ pub unsafe extern "C" fn exact_worker_update_owner(
     sample: *const OwnerSample,
 ) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return -1;
-    };
-    match worker.update_owner(owner, sample.as_ref().copied()) {
-        Ok(_) => 1,
-        Err(Verdict::QueueFull) => -2,
-        Err(error) => {
-            session.error = format!("owner update refused ({error:?})");
-            -1
-        }
-    }
+    session.post_window("owner update", (-1, -2), |worker| {
+        worker.update_owner(owner, sample.as_ref().copied())
+    })
 }
