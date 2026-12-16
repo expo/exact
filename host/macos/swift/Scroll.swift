@@ -256,6 +256,12 @@ final class SceneScrollView: NSScrollView {
     axHidden ? nil : super.accessibilityVerticalScrollBar()
   }
 
+  // AppKit reapplies the system style when input devices change. The scene uses the full width.
+  override var scrollerStyle: NSScroller.Style {
+    get { super.scrollerStyle }
+    set { super.scrollerStyle = .overlay }
+  }
+
   func setIndicators(hidden: Bool, thin: Bool) {
     if hasVerticalScroller == hidden { hasVerticalScroller = !hidden }
     if hasHorizontalScroller == hidden { hasHorizontalScroller = !hidden }
