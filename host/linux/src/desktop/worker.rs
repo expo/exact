@@ -159,6 +159,7 @@ fn background_bytes(frame: &crate::Frame, shown: Option<&crate::Frame>) -> Optio
 
 #[derive(Default)]
 pub(super) struct Frame {
+    pub activation: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -907,12 +908,15 @@ pub(super) fn drive<const MOTION: bool>(
         let mut edit = 0;
         let mut previous = None;
         let mut visits = Visits::default();
+        let mut activated = false;
         let mut changed = false;
         let mut draining = false;
         let mut flushing = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
+            // A press with no revision must not advance a later background update.
+            let activation = std::mem::take(&mut activated);
             #[cfg(feature = "commands")]
             if let Some(port) = &mut port {
                 host.report(port);
@@ -1048,6 +1052,7 @@ pub(super) fn drive<const MOTION: bool>(
                 receipt.id += 1;
                 receipt.hold = hold.take();
                 let frame = Frame {
+                    activation,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -1193,6 +1198,7 @@ pub(super) fn drive<const MOTION: bool>(
                     && commands::Bindings::read(&surface, active).owns(*target, key.as_ref())
                 {
                     host.input(Action::Press(*target))?;
+                    activated = true;
                 }
                 continue;
             }
@@ -1333,6 +1339,10 @@ pub(super) fn drive<const MOTION: bool>(
             {
                 changed |= host.provider().documents().is_some();
             }
+            activated = matches!(
+                action,
+                Action::Press(_) | Action::Menu(..) | Action::Back(_)
+            );
             host.input(action)?;
         }
         host.close()

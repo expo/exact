@@ -534,6 +534,9 @@ impl WindowState {
         ground.drawn.set(false);
         ground.pending.replace(Some(frame.receipt.id));
         self.ground.queue_draw();
+        if frame.activation {
+            native::draw_activation(&self.window);
+        }
         Ok(())
     }
 }

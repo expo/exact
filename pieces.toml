@@ -3488,6 +3488,7 @@ grow = [
   [52, "Place native GTK controls over a Canvas 2D backing and keep its pixels out of the input and accessibility trees (LLP 1231.000 D30)."],
   [70, "Track one load receipt per GTK reader mount and test stale, repeated and rejected measurements (LLP 1231.000 D20)."],
   [326, "Serve named first-party files in WebKitGTK and bind the limited message queue to a live page (LLP 1231.000 D30)."],
+  [44, "Advance a pending display cycle for a validated native activation after its reply reaches the window (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
