@@ -1998,6 +1998,7 @@ grow = [
   [77, "Check candidate quiet requirements, share Guard::is_private_workspace_build so private preparations keep EXACT_HOURLY_PRIVATE_TARGET while shared writers require build-directory, and add quiet, missing-cache and private-target W1 tests."],
   [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
   [115, "Key gate receipts by symlink targets and blocking package directories (unit-inputs-v21), enforce per-unit undeclared-input paths, purge leaked ignored files in queue integration, pass -ww to ps, harden file:// and // comment privacy scanning, and decode diff-tree lossily."],
+  [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
 ]
 
 [[piece]]
@@ -3362,9 +3363,12 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [35, "Route supplied Windows plans to the checked display or native form before opening a window (LLP 1197 D1 and D2)."],
   [81, "Submit single-line input in edit order and reject writes to any live field (LLP 1197 D2)."],
   [287, "Route native button presses through the form edit queue and preserve reading order across fields and buttons (LLP 1197 D2)."],
   [24, "Keep deletion and line breaks in key order while the Windows editor waits for wrapped rows (LLP 1197 D2)."],
+  [12, "Share a lazy hardware text target across ordinary fields of a Windows form (LLP 1197 D2)."],
+  [59, "Admit stable read-only Windows fields, restrict editing commands and expose their policy to UI Automation (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3382,6 +3386,15 @@ interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
   [28, "Stop obsolete paragraph measurements during conversion and font lookup and discard late replies (LLP 1197 D2)."],
+  [97, "Try Direct2D hardware on live field layouts and recover on the software target before publishing geometry (LLP 1197 D2, D4)."],
+  [25, "Keep unchanged paragraphs above a local Windows edit and redraw overlapping ink (LLP 1197 D2)."],
+  [5, "Withhold screen geometry from Windows text clients while the field awaits its next layout (LLP 1197 D2)."],
+  [14, "Align Windows pointer and keyboard selection with shared grapheme boundaries across glyphs and visual rows (LLP 1197 D2)."],
+  [25, "Move across one space, accented letter or emoji at a hard paragraph edge during Windows layout (LLP 1197 D2)."],
+  [24, "Scope Japanese word segmentation to the current Windows apartment and skip neutral tokenization (LLP 1197 D2)."],
+  [102, "Reuse normal and highlighted field pixels as a Windows selection crosses its anchor (LLP 1197 D2)."],
+  [99, "Paint missing Windows highlight pixels in one clip and retain coverage across rows (LLP 1197 D2)."],
+  [41, "Allow text services to select read-only text and reject writes and composition (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3409,6 +3422,9 @@ grow = [
   [18, "Link the same Windows compatibility and DPI manifest into the MSVC apps and reference tests (LLP 1197 D2, D6)."],
   [43, "Draw bitmap labels in the D3D11 batch and load the shared strike on first use (LLP 1197 D4)."],
   [-42, "Use the shared displacement lookup for the hardware presenter (LLP 1197 D4)."],
+  [385, "Measure and draw preview labels and button titles with DirectWrite in one window (LLP 1197 D3)."],
+  [28, "Rasterize DirectWrite labels at client resolution and commit the input scale with the presented frame (LLP 1197 D1, D3)."],
+  [283, "Present ordered DirectWrite layouts on the D3D11 back buffer and retain them through expose and retry (LLP 1197 D3, D4)."],
 ]
 
 [[piece]]
@@ -3537,6 +3553,9 @@ grow = [
   [17, "Check current GTK label attributes and child translations before invalidating retained controls (LLP 1231.000 D3)."],
   [16, "Seed each Linux query session from the verified release before its first route (LLP 1231.000 D30)."],
   [37, "Present installed status in Linux apps without a query worker (LLP 1231.000 D30)."],
+  [68, "Give a Windows label the current clip, inherited ink and place in the CPU paint walk (LLP 1231 D3)."],
+  [106, "Project boxes, borders and clips into a native window while preserving layout coordinates for input (LLP 1231 D3)."],
+  [68, "Interleave deferred native labels with hardware fills and replay them before unsupported draws (LLP 1231 D3)."],
 ]
 
 [[piece]]
