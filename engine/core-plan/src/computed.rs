@@ -450,6 +450,11 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                 | PaintField::Border(_) => {
                     let raw = value.as_str()?.trim();
                     let resolved = crate::theme::colour(_p, raw).unwrap_or(raw);
+                    if field == PaintField::PressBackgroundColor
+                        && resolved.eq_ignore_ascii_case("transparent")
+                    {
+                        return Some(Declaration::Paint(PaintOp::press_background_color([0; 2])));
+                    }
                     let lit = exact_core::style_ir::literal::Literal::Str(resolved);
                     let pair = match exact_core::style_ir::literal::value_in(
                         exact_core::style_ir::StylePropId::COLOR,
