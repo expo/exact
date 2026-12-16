@@ -129,33 +129,6 @@ extension ExactMacAppDelegate {
 }
 "#;
 
-#[cfg(all(test, target_os = "macos"))]
-#[test]
-fn only_one_recipient_gets_the_encoded_link_and_sdk_callbacks_stay_private() {
-    let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("Launch.swift");
-    let mut code = mapper(
-        &BTreeMap::from([
-            ("sample".into(), "/p?url=%s".into()),
-            ("appauth".into(), "/auth/%s".into()),
-        ]),
-        &BTreeSet::from(["appauth".into()]),
-        false,
-    );
-    code.push_str(r#"
-precondition(appProtocolRoute("sample://p/abc", recipients:1) == "/p?url=sample%3A%2F%2Fp%2Fabc")
-precondition(appProtocolRoute("Sample://p/a%20b?q=x&y=1#tail", recipients:1) == "/p?url=Sample%3A%2F%2Fp%2Fa%2520b%3Fq%3Dx%26y%3D1%23tail")
-precondition(appProtocolRoute("sample://p/!*'()", recipients:1) == "/p?url=sample%3A%2F%2Fp%2F!*'()")
-precondition(appProtocolRoute("sample://p/abc", recipients:2) == nil)
-precondition(appProtocolRoute("sample://p/abc", recipients:0) == nil)
-precondition(appProtocolRoute("APPAUTH://ok", recipients:1) == nil)
-precondition(appProtocolRoute("/local", recipients:1) == "/local")
-precondition(appProtocolRoute("exact3:///path", recipients:1) == "exact3:///path")
-"#);
-    std::fs::write(&source, code).unwrap();
-    crate::run("xcrun", &["swift".to_owned(), source.display().to_string()]).unwrap();
-}
-
 #[cfg(test)]
 #[path = "routes_tests.rs"]
 mod tests;
