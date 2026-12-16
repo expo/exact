@@ -45,11 +45,9 @@ pub fn documents(
         let mut messages = false;
         let mut closes = false;
         for id in node.handlers.iter() {
-            if !interactive {
-                return Err(refuse("cannot host guest event handlers"));
-            }
             match plan.handler(id).event {
                 EventKind::Load => {}
+                _ if !interactive => return Err(refuse("cannot host guest event handlers")),
                 EventKind::Message => messages = true,
                 EventKind::Close => closes = true,
                 _ => return Err(refuse("has an unsupported event handler")),
