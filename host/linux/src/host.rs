@@ -183,6 +183,8 @@ pub struct Host<
     const SELECT: u32 = { u32::MAX },
 > {
     pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    #[cfg(all(target_os = "linux", feature = "desktop", feature = "query-clock"))]
+    pub(crate) wall: Option<Box<crate::desktop::wall::Clock>>,
     calls: C,
     http: H,
     /// What reaches the session from other threads, until a pass delivers it.
@@ -352,6 +354,8 @@ where
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         Ok(Self {
             engine,
+            #[cfg(all(target_os = "linux", feature = "desktop", feature = "query-clock"))]
+            wall: None,
             calls,
             http,
             mailbox: Arc::default(),

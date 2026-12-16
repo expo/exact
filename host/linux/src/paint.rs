@@ -445,7 +445,7 @@ fn node(
     let moving = from.moving
         || (delegated
             && (view.companion.menu_root(id)
-                || kind == Kind::Canvas
+                || matches!(kind, Kind::Canvas | Kind::Pressable)
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut padding) = (SQUARE, (rect, SQUARE));
