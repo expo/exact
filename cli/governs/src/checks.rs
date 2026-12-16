@@ -62,22 +62,22 @@ const HARNESS_VALUED: &[&str] = &[
 ];
 
 /// Which ignored tests run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Ignored {
+    #[default]
     Excluded,
     Only,
     Included,
 }
 
 /// A `cargo` command, read.
+#[derive(Default)]
 struct Cargo<'a> {
     sub: &'a str,
     packages: Vec<(String, PathBuf)>,
-    lib: bool,
-    bins: Vec<&'a str>,
-    all_bins: bool,
-    tests: Vec<&'a str>,
-    all_tests: bool,
+    kinds: Vec<Kind>,
+    tests: bool,
+    named: Vec<(Kind, &'a str)>,
     runs_nothing: Option<&'a str>,
     filters: Vec<&'a str>,
     skips: Vec<&'a str>,
@@ -156,13 +156,15 @@ impl Workspace {
                         .as_str()
                         .map(str::to_string)
                 });
-                let wanted = c.bins.first().copied().or(default.as_deref());
-                if c.bins.len() <= 1
-                    && match wanted {
-                        Some(w) => bins.iter().any(|b| b.name == w),
-                        None => bins.len() == 1,
-                    }
-                {
+                let wanted = match c.named.as_slice() {
+                    [] => default.as_deref(),
+                    [(Kind::Bin, name)] => Some(*name),
+                    _ => return Err(format!("{name}: expected one binary target")),
+                };
+                if match wanted {
+                    Some(w) => bins.iter().any(|b| b.name == w),
+                    None => bins.len() == 1,
+                } {
                     Ok(())
                 } else {
                     Err(format!(
@@ -179,17 +181,7 @@ impl Workspace {
     fn read_cargo<'a>(&self, words: &[&'a str]) -> Result<Cargo<'a>, String> {
         let mut c = Cargo {
             sub: words.first().copied().unwrap_or(""),
-            packages: Vec::new(),
-            lib: false,
-            bins: Vec::new(),
-            all_bins: false,
-            tests: Vec::new(),
-            all_tests: false,
-            runs_nothing: None,
-            filters: Vec::new(),
-            skips: Vec::new(),
-            exact: false,
-            ignored: Ignored::Excluded,
+            ..Cargo::default()
         };
         let mut packages = Vec::new();
         let mut manifest_path = None;
@@ -226,20 +218,18 @@ impl Workspace {
                 (false, "--manifest-path", Some(v)) => {
                     manifest_path = Some(v);
                 }
-                (false, "--test", Some(v)) => c.tests.push(v),
-                (false, "--bin", Some(v)) => c.bins.push(v),
-                (false, "--lib", _) => c.lib = true,
-                (false, "--bins", _) => c.all_bins = true,
-                (false, "--tests" | "--all-targets", _) => {
-                    c.lib = true;
-                    c.all_bins = true;
-                    c.all_tests = true;
+                (false, "--test", Some(v)) => c.named.push((Kind::Test, v)),
+                (false, "--bin", Some(v)) => c.named.push((Kind::Bin, v)),
+                (false, "--example", Some(v)) => c.named.push((Kind::Example, v)),
+                (false, "--lib", _) => c.kinds.push(Kind::Lib),
+                (false, "--bins", _) => c.kinds.push(Kind::Bin),
+                (false, "--examples", _) => c.kinds.push(Kind::Example),
+                (false, "--tests", _) => c.tests = true,
+                (false, "--all-targets", _) => {
+                    c.kinds
+                        .extend([Kind::Lib, Kind::Bin, Kind::Test, Kind::Example]);
                 }
-                (
-                    false,
-                    "--no-run" | "--doc" | "--bench" | "--benches" | "--example" | "--examples",
-                    _,
-                ) => {
+                (false, "--no-run" | "--doc" | "--bench" | "--benches", _) => {
                     c.runs_nothing.get_or_insert(w);
                 }
                 (true, "--exact", _) => c.exact = true,
@@ -303,30 +293,29 @@ fn runs(c: &Cargo, test: &Test) -> bool {
 
 /// The targets of a package the command builds and runs with the harness.
 fn selected<'t>(c: &Cargo, name: &str, targets: &'t [Target]) -> Result<Vec<&'t Target>, String> {
-    for (kind, wanted, word) in [(Kind::Test, &c.tests, "test"), (Kind::Bin, &c.bins, "bin")] {
-        for w in wanted.iter() {
-            match targets.iter().find(|t| t.kind == kind && t.name == *w) {
-                None => return Err(format!("{name} has no {word} target `{w}`")),
-                Some(t) if !t.harness => {
-                    return Err(format!(
-                    "{name}'s {word} target `{w}` sets `harness = false`; what it runs is not read"
-                ))
-                }
-                Some(_) => {}
-            }
+    for &(kind, wanted) in &c.named {
+        let word = match kind {
+            Kind::Bin => "bin",
+            Kind::Test => "test",
+            Kind::Example => "example",
+            Kind::Lib => "library",
+        };
+        let target = targets
+            .iter()
+            .find(|t| t.kind == kind && t.name == wanted)
+            .ok_or_else(|| format!("{name} has no {word} target `{wanted}`"))?;
+        if !target.harness {
+            return Err(format!("{name}'s {word} target `{wanted}` sets `harness = false`; what it runs is not read"));
         }
     }
-    let narrowed = c.lib || c.all_bins || c.all_tests || !c.tests.is_empty() || !c.bins.is_empty();
+    let defaults = c.tests || (c.kinds.is_empty() && c.named.is_empty());
     Ok(targets
         .iter()
         .filter(|t| t.harness)
         .filter(|t| {
-            !narrowed
-                || match t.kind {
-                    Kind::Lib => c.lib,
-                    Kind::Bin => c.all_bins || c.bins.contains(&t.name.as_str()),
-                    Kind::Test => c.all_tests || c.tests.contains(&t.name.as_str()),
-                }
+            (defaults && t.by_default)
+                || c.kinds.contains(&t.kind)
+                || c.named.contains(&(t.kind, t.name.as_str()))
         })
         .collect())
 }
@@ -445,7 +434,7 @@ mod tests {
     #[test]
     fn options_with_values_are_not_filters() {
         let c = command("test --test it --features=x -- --test-threads 1 --skip slow name");
-        assert_eq!(c.tests, ["it"]);
+        assert_eq!(c.named, [(Kind::Test, "it")]);
         assert_eq!(c.filters, ["name"]);
         assert_eq!(c.skips, ["slow"]);
     }

@@ -25,6 +25,7 @@ pub enum Kind {
     Lib,
     Bin,
     Test,
+    Example,
 }
 
 /// A target `cargo test` builds, with its tests.
@@ -34,6 +35,7 @@ pub struct Target {
     pub name: String,
     /// False for `harness = false`: its own `main` decides what runs.
     pub harness: bool,
+    pub by_default: bool,
     pub tests: Vec<Test>,
 }
 
@@ -50,8 +52,7 @@ fn flag(table: Option<&toml::Value>, key: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
-/// The library, binary and integration-test targets of the package in
-/// `dir`, as its manifest and Cargo's layout declare them.
+/// The package's testable targets, from its manifest and Cargo's layout.
 pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
     let m = manifest(dir)?;
     let package = m.get("package");
@@ -59,11 +60,22 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
         .and_then(|p| p.get("name"))
         .and_then(toml::Value::as_str)
         .ok_or("the manifest names no package")?;
-    let mut roots: Vec<(Kind, String, PathBuf, bool)> = Vec::new();
-    let mut add = |kind: Kind, name: String, root: PathBuf, harness: bool| {
-        if !roots.iter().any(|(_, _, r, _)| *r == root) {
-            roots.push((kind, name, root, harness));
+    let mut roots = Vec::new();
+    let mut targets = Vec::new();
+    let mut add = |kind: Kind, name: String, root: PathBuf, table: Option<&toml::Value>| {
+        if roots.iter().any(|(k, r)| *k == kind && *r == root) {
+            return;
         }
+        let mut tests = Vec::new();
+        read_module(&root, &[], None, &mut tests, 0);
+        roots.push((kind, root));
+        targets.push(Target {
+            kind,
+            name,
+            harness: flag(table, "harness", true),
+            by_default: flag(table, "test", kind != Kind::Example),
+            tests,
+        });
     };
 
     let lib = m.get("lib");
@@ -73,14 +85,7 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
         .map(|p| dir.join(p))
         .or_else(|| Some(dir.join("src/lib.rs")).filter(|p| p.is_file()));
     if let Some(root) = lib_root {
-        if flag(lib, "test", true) {
-            add(
-                Kind::Lib,
-                package_name.replace('-', "_"),
-                root,
-                flag(lib, "harness", true),
-            );
-        }
+        add(Kind::Lib, package_name.replace('-', "_"), root, lib);
     }
 
     let declared = |key: &str| -> Vec<toml::Value> {
@@ -89,7 +94,11 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
             .cloned()
             .unwrap_or_default()
     };
-    for (key, kind, default_dir) in [("bin", Kind::Bin, "src/bin"), ("test", Kind::Test, "tests")] {
+    for (key, kind, default_dir) in [
+        ("bin", Kind::Bin, "src/bin"),
+        ("test", Kind::Test, "tests"),
+        ("example", Kind::Example, "examples"),
+    ] {
         for t in declared(key) {
             let Some(name) = t.get("name").and_then(toml::Value::as_str) else {
                 continue;
@@ -99,44 +108,23 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
                 None if kind == Kind::Bin && name == package_name => dir.join("src/main.rs"),
                 None => dir.join(default_dir).join(format!("{name}.rs")),
             };
-            if flag(Some(&t), "test", true) {
+            add(kind, name.to_string(), root, Some(&t));
+        }
+        if flag(package, &format!("auto{key}s"), true) {
+            if kind == Kind::Bin && dir.join("src/main.rs").is_file() {
                 add(
                     kind,
-                    name.to_string(),
-                    root,
-                    flag(Some(&t), "harness", true),
+                    package_name.to_string(),
+                    dir.join("src/main.rs"),
+                    None,
                 );
             }
-        }
-    }
-    if flag(package, "autobins", true) {
-        let main = dir.join("src/main.rs");
-        if main.is_file() {
-            add(Kind::Bin, package_name.to_string(), main, true);
-        }
-        for (name, root) in auto_targets(&dir.join("src/bin")) {
-            add(Kind::Bin, name, root, true);
-        }
-    }
-    if flag(package, "autotests", true) {
-        for (name, root) in auto_targets(&dir.join("tests")) {
-            add(Kind::Test, name, root, true);
-        }
-    }
-
-    Ok(roots
-        .into_iter()
-        .map(|(kind, name, root, harness)| {
-            let mut tests = Vec::new();
-            read_module(&root, &[], None, &mut tests, 0);
-            Target {
-                kind,
-                name,
-                harness,
-                tests,
+            for (name, root) in auto_targets(&dir.join(default_dir)) {
+                add(kind, name, root, None);
             }
-        })
-        .collect())
+        }
+    }
+    Ok(targets)
 }
 
 /// Cargo's automatic targets in `dir`: each `<name>.rs`, and each
@@ -502,7 +490,17 @@ mod tests {
     #[test]
     fn tests_are_named_by_their_module_path_and_nested_packages_are_not_read() {
         let dir = scratch(&[
-            ("Cargo.toml", "[package]\nname = \"p\"\n"),
+            (
+                "Cargo.toml",
+                r#"[package]
+name = "p"
+[[example]]
+name = "demo"
+test = true
+"#,
+            ),
+            ("examples/demo.rs", "#[test] fn scheduled() {}"),
+            ("examples/extra/main.rs", "#[test] fn optional() {}"),
             (
                 "src/lib.rs",
                 "mod a;\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn root_case() {}\n}\n\
@@ -527,6 +525,10 @@ mod tests {
         lib.sort();
         assert_eq!(lib, ["a::b::waits", "a::inline::deep", "tests::root_case"]);
         assert_eq!(names(&targets, Kind::Test), ["part::integration"]);
+        assert_eq!(names(&targets, Kind::Example), ["scheduled", "optional"]);
+        let scheduled = |name: &str| targets.iter().find(|t| t.name == name).unwrap().by_default;
+        assert!(scheduled("demo"));
+        assert!(!scheduled("extra"));
         let deep = targets[0]
             .tests
             .iter()
