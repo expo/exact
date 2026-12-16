@@ -256,14 +256,20 @@ immediately type X. The note should end in `DoneX.`. Press Ctrl+Z to
 restore the sentence. Repeat with `v2.0`, `(end)` and `東京。`. Look for
 `v2.X0`, `(endX)` and `東京X。`.
 
+Try the same edit after a long paste ending in `Hello 🦊`, `Call 👩‍🚒`
+or `Flag 🇬🇧`. Left steps over the whole emoji. Typing X should give
+`Hello X🦊`, `Call X👩‍🚒` or `Flag X🇬🇧`. Shift+Left selects the whole
+emoji for replacement, even if it spans two visual rows.
+
 At a paragraph boundary, Left from the end or Right from the start
 can move one character into left-to-right text while the lines wrap.
-This works for simple Latin, Greek, Cyrillic, Han and kana letters,
-digits and common punctuation. A bracket next to right-to-left text,
-a trailing space, a combining sequence or a possible soft wrap can
-make the next character wait for the new position. A click, shortcut
-or focus change can pause briefly to finish that input. If a text service
-moves the selection first, the field beeps and cancels the waiting keys.
+This includes simple Latin, Greek, Cyrillic, Han and kana letters,
+nonspacing accents on those letters, spaces, common emoji, digits
+and punctuation. A bracket beside right-to-left text or a possible
+soft wrap can make the next character wait for the new position.
+A click, shortcut or focus change can pause briefly to finish that
+input. If a text service moves the selection first, the field beeps
+and cancels the waiting keys.
 
 In Notes, paste a long English paragraph. Immediately press Up, Home
 and Delete. The first character on the previous visual line disappears.

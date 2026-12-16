@@ -223,8 +223,9 @@ fn seeded_pure_rtl_edges_cross_a_hard_break_only_once() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a focused Windows desktop"]
+#[ignore = "run alone on a signed-in Windows desktop"]
 fn seeded_wrapped_edge_arrows_match_the_painted_selection() -> Result<()> {
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
     show(hwnd)?;
@@ -232,6 +233,16 @@ fn seeded_wrapped_edge_arrows_match_the_painted_selection() -> Result<()> {
     let body = "Latin עברית كتب ".repeat(512);
     for (start, tail) in [
         ("W", "tail"),
+        (" ", " "),
+        ("  א", "א  "),
+        (" 🦊", "end "),
+        ("⚕א", "א✈️"),
+        ("𠀀", "𠀀"),
+        ("🦊", "🦊"),
+        ("🇺🇦", "🇬🇧"),
+        ("👍🏾", "❤️"),
+        ("👩‍🚒", "👨‍👩‍👧‍👦"),
+        ("e\u{301}", "e\u{301}"),
         ("#42", "Done."),
         ("5km", "v2.0"),
         ("(cat", "end)"),

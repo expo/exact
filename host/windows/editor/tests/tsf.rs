@@ -62,6 +62,17 @@ fn seeded_edge_requires_a_direction_inside_the_search_limit() {
     assert_eq!(edge::rtl((bound + ")").chars(), 1, true), None);
 }
 
+#[test]
+fn seeded_paragraph_edge_distinguishes_neutral_emoji_from_digits_and_marks() {
+    for cluster in [" ", "e\u{301}", "𠀀", "🦊", "👩‍🚒", "🇬🇧", "❤️", "👍🏾"]
+    {
+        assert!(edge::outer_grapheme(cluster.chars()), "{cluster:?}");
+    }
+    for cluster in ["", "\t", " \u{301}", "א\u{301}", "1️⃣", "!", "\u{301}"] {
+        assert!(!edge::outer_grapheme(cluster.chars()), "{cluster:?}");
+    }
+}
+
 fn field() -> Document {
     Document::new(
         Field {

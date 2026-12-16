@@ -672,13 +672,41 @@ crossing a bound encloses an L. A pair inside cannot enclose an R.
 to L. Always shape the complete paragraph.
 
 [In a wrapped field](../host/windows/tests/multiline/bidi.rs), Right
-from the paragraph start or Left from its end can enter one visible
-left-to-right grapheme before layout. Require one UTF-16 unit of graphic ASCII,
-listed punctuation or a Latin, Greek, Cyrillic, Han or kana letter.
-Only a document edge or hard break establishes the row. Exclude
-positions inside CRLF. [Check all 95 printable ASCII characters](../host/windows/editor/tests/tsf.rs)
+from the paragraph start or Left from its end can move over one whole
+grapheme before layout. Use the document edge or a hard break. Exclude
+positions inside CRLF. Keep the single-unit rule for graphic ASCII,
+listed punctuation and Latin, Greek, Cyrillic, Han or kana letters
+when crossing from a neighboring row. A final space or wide glyph can
+fall outside the clip used for the hit from that row.
+
+From the edge itself, also admit a space, a regional indicator or flag
+pair, a neutral pictograph sequence with joiners, skin tones or emoji
+presentation selectors, or one of the left-to-right letters above
+with optional nonspacing marks. Limit this check to 64 UTF-16 units.
+In the absence of explicit direction changes, a neutral at a
+level-zero paragraph edge resolves to L under [N1 and N2](https://www.unicode.org/reports/tr9/#N2).
+A [nonspacing mark](https://www.unicode.org/reports/tr9/#W1) follows
+the direction of its base. Keep keycaps and unresolved clusters on
+the measured path.
+
+[Check all 95 printable ASCII characters](../host/windows/editor/tests/tsf.rs)
 beside a Latin letter. Compare both keys with and without Shift at 96,
 120, 144 and 192 DPI against a painted view, including inside a document.
+
+[Paste a mixed paragraph](../host/windows/form/tests/desktop/reflow.rs)
+ending in a space, a fox, a joined firefighter emoji, an accented e
+or a flag. Press Left and type X. Require the edit before the first
+layout reply. Undo, go to the end and repeat on painted text. Compare
+the insertion offset and caret.
+
+On Windows 11 x64, use 4,096 copies of `Latin עברית كتب ` before
+each ending. Time the paste, Left and X through `GdiFlush`. Run four
+pairs of optimized builds with the new build first in pairs one and
+four. In each run discard the first cycle and measure three more.
+Across 60 comparisons, the median fell from 177.36 to 93.18 ms.
+Ending in W already took the shorter path and stayed near 93 ms.
+The final paragraph still needs a full layout. These measurements
+exclude physical input and display presentation.
 
 In the mounted form paste a long mixed paragraph ending in `W`, `Done.`,
 `v2.0`, `end)` or `東京。`. Press Left and type 🦊. Require the insertion

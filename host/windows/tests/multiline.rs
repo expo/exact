@@ -484,6 +484,7 @@ fn seeded_hard_break_arrows_match_a_measured_neighbor() -> Result<()> {
             (Right, "א", false),
             (Down, "א", false),
             (Left, "W ", false),
+            (Left, "🦊", false),
             (Right, "A\u{301}", false),
             (Left, "\u{202e}W", false),
         ] {

@@ -606,7 +606,7 @@ impl Layout {
             }
             doc.adjacent(row.start, false).map_err(super::position)?
         };
-        if inward(&doc, at, start).is_none() || !store.implicit(&doc) {
+        if inward(&doc, at, start, true).is_none() || !store.implicit(&doc) {
             return Err(TS_E_NOLAYOUT.into());
         }
         Ok(Hit {
@@ -976,9 +976,9 @@ impl Layout {
     }
 }
 
-// An inward step from a paragraph edge cannot cross a soft wrap.
+// At a hard edge the inward grapheme is known before the rows are.
 // The position between CR and LF is inside a single break.
-fn inward(doc: &crate::Document, at: usize, forward: bool) -> Option<usize> {
+fn inward(doc: &crate::Document, at: usize, forward: bool, crossing: bool) -> Option<usize> {
     let text = &doc.text;
     let i = text.utf16_cu_to_char(at);
     let previous = || i.checked_sub(1).map(|p| text.char(p));
@@ -996,19 +996,28 @@ fn inward(doc: &crate::Document, at: usize, forward: bool) -> Option<usize> {
         return None;
     }
     let next = doc.adjacent(at, forward).ok()?;
+    let units = next.abs_diff(at);
     let mut outward = text.chars_at(i);
     if !forward {
         outward.reverse();
     }
-    let units = next.abs_diff(at);
-    (units != 0 && !super::edge::rtl(outward, units, true)?).then_some(next)
+    if units != 0 && super::edge::rtl(outward, units, true) == Some(false) {
+        return Some(next);
+    }
+    // Crossing from a neighboring row also needs a hit at the viewport
+    // edge. A wide glyph or trailing space can be clipped.
+    if crossing || !(1..=64).contains(&units) {
+        return None;
+    }
+    let j = text.utf16_cu_to_char(next);
+    super::edge::outer_grapheme(text.slice(i.min(j)..i.max(j)).chars()).then_some(next)
 }
 
 impl Store {
     fn early_arrow(&self, at: usize, right: bool) -> Option<Hit> {
         let doc = self.document.borrow();
         if self.multiline {
-            let next = inward(&doc, at, right)?;
+            let next = inward(&doc, at, right, false)?;
             return self.implicit(&doc).then_some(Hit {
                 at: next,
                 trailing: right,

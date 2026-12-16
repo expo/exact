@@ -82,6 +82,37 @@ pub(super) unsafe fn check(
         assert_eq!(drain(form, None).len(), 1);
         Ok(())
     };
+    let long = "Latin עברית كتب ".repeat(4096);
+    let expected = long.encode_utf16().count();
+    let mut late = Vec::new();
+    for tail in [" ", "🦊", "👩‍🚒", "e\u{301}", "🇬🇧"] {
+        let text = format!("{long}{tail}");
+        let start = Instant::now();
+        paste(form, &text)?;
+        press(VK_LEFT, false, 1)?;
+        note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+        let first = edits().next();
+        if first.is_none() {
+            late.push(tail);
+        }
+        let placed = settle(hwnd)?;
+        GdiFlush().ok()?;
+        println!(
+            "{expected} units before {tail}, through flush {:?}",
+            start.elapsed()
+        );
+        assert_eq!(drain(form, first), [(expected..expected, "X".into())]);
+        assert_eq!(note.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
+        settle(hwnd)?;
+        assert_eq!(drain(form, None), [(expected..expected + 1, String::new())]);
+        press(VK_END, true, 1)?;
+        press(VK_LEFT, false, 1)?;
+        note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+        assert_eq!(settle(hwnd)?, placed);
+        assert_eq!(drain(form, None), [(expected..expected, "X".into())]);
+    }
+    assert!(late.is_empty(), "Left waited for layout before {late:?}");
+
     let mut early = Vec::new();
     let mut times = Vec::new();
     for (index, (key, ctrl)) in [
