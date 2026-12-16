@@ -12,6 +12,9 @@ pub use script::run as run_script;
 mod backend;
 #[cfg(feature = "camera")]
 pub mod camera;
+#[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+#[path = "../trials/gtk/canvas.rs"]
+pub mod canvas;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(feature = "drag-trial")]
@@ -74,6 +77,10 @@ use std::{
 use worker::{Action, Control, Frame, Receipt, Target};
 
 fn drawing_area(widget: &Widget) -> DrawingArea {
+    #[cfg(feature = "canvas-trial")]
+    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
+        return overlay.child().and_downcast().unwrap();
+    }
     if let Some(button) = widget.downcast_ref::<Button>() {
         button
             .child()

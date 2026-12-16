@@ -20,7 +20,18 @@ pub(super) fn provider(_plan: &Plan) -> Provider {
     Provider::Queries
 }
 
-fn services(p: &Plan) -> Result<(), String> {
+/// Check the services for a live query session with locally linked drawers.
+/// Installed query products always have an empty drawer roster.
+pub fn drawing_services(p: &Plan, drawers: &[(String, usize)]) -> Result<(), String> {
+    let complete = p.surfaces.iter().all(|row| {
+        drawers
+            .iter()
+            .any(|(name, arity)| name == p.str(row.name) && *arity == row.args.len as usize)
+    });
+    services(p, complete)
+}
+
+fn services(p: &Plan, supported_surfaces: bool) -> Result<(), String> {
     let mut missing = BTreeSet::new();
     let status = |name: &str| {
         matches!(name, "exactDelivery" | "exactActivities")
@@ -48,7 +59,7 @@ fn services(p: &Plan) -> Result<(), String> {
             missing.insert(name);
         }
     }
-    if !p.surfaces.is_empty() {
+    if !supported_surfaces {
         missing.insert("drawing surfaces");
     }
     if exact_core_link::reader::selected(p)
@@ -97,11 +108,11 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
     {
         return Err("Linux live Rust requires one declared module".into());
     }
-    services(p)
+    services(p, p.surfaces.is_empty())
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, String> {
-    services(p)?;
+    services(p, p.surfaces.is_empty())?;
     let payload = Payload::Queries(Receipt {
         package: package.to_owned(),
         digest: None,

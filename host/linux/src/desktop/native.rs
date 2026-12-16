@@ -125,6 +125,10 @@ fn captioned_symbol(button: &Button, c: &Control) {
 }
 
 fn role(c: &Control) -> Option<Ar> {
+    #[cfg(feature = "canvas-trial")]
+    if c.kind == Kind::Canvas {
+        return Some(Ar::Group);
+    }
     if (c.graphic.is_some() || c.photo.is_some())
         && !matches!(c.kind, Kind::Pressable | Kind::Button)
     {
@@ -313,13 +317,15 @@ impl Native {
         if !self.same_region(c) {
             return false;
         }
+        let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
-            && self.content.is_some() == (c.group && c.kind == Kind::Pressable)
+            && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
             && ((c.photo.is_some() || c.graphic.is_some())
+                && !canvas
                 && !matches!(c.kind, Kind::Pressable | Kind::Button))
                 == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
@@ -363,6 +369,19 @@ impl Native {
         #[cfg(feature = "providers")]
         let mut child = None;
         let widget: Widget = match c.kind {
+            #[cfg(feature = "canvas-trial")]
+            Kind::Canvas => {
+                let layer = gtk4::Overlay::new();
+                let drawing = DrawingArea::new();
+                drawing.set_accessible_role(Ar::Presentation);
+                drawing.set_can_target(false);
+                layer.set_child(Some(&drawing));
+                let children = Fixed::new();
+                layer.add_overlay(&children);
+                layer.set_overflow(gtk4::Overflow::Hidden);
+                content = Some(children);
+                layer.upcast()
+            }
             #[cfg(feature = "providers")]
             Kind::NativeView => {
                 let mount = views.mount(c.child_data()?.0, target, tx.clone())?;

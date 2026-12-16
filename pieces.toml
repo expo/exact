@@ -3474,6 +3474,7 @@ grow = [
   [146, "Keep local time and handle late wakes in a separate GTK query presenter (LLP 1231.000 D30)."],
   [26, "Register each Windows display session with its app before opening the URL (LLP 1197 D1)."],
   [26, "Release old turns and check edits while a display revision waits for presentation (LLP 1197 D2, LLP 1231 D2)."],
+  [52, "Place native GTK controls over a Canvas 2D backing and keep its pixels out of the input and accessibility trees (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3489,6 +3490,7 @@ grow = [
   [12, "Admit declared standard writes beside Linux package operations (LLP 1231.000 D29)."],
   [23, "Check read-only delivery and activity shapes before a Rust query app opens and refuse update commands (LLP 1231.000 D30)."],
   [16, "Bind a query plan and worker to the presenter that provides its clock (LLP 1231.000 D30)."],
+  [8, "Validate every surface name and argument count against the linked trial drawers without admitting surfaces in query products (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
