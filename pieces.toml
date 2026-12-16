@@ -1308,6 +1308,7 @@ grow = [
   [73, "Check persistence across reloads without sharing settings between test cases."],
   [18, "Carry a context gesture through the authored test and its replay record (LLP 1172.025.000 §1.5)."],
   [17, "Record and replay keyboard height and release in authored tests (LLP 1172.025.000 §1.6)."],
+  [31, "Execute authored Step::TapRefusal and Step::TypeRefusal steps and invert verdict checking in session/src/test_driver.rs."],
 ]
 
 [[piece]]
