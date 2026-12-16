@@ -199,3 +199,21 @@ def toggles(app, key, click, pointer):
         until(app, "selected caption text", lambda: caption.queryText().getNSelections() == 1)
     finally:
         pointer(x + width // 5, y, 2)
+
+
+def message(app, get, click, send, press, text):
+    field = get("Draft")
+    assert field.getState().contains(spi.STATE_MULTI_LINE)
+    click(field)
+    send("type", "one")
+    send("key", "Return")
+    until(app, "first line", lambda: text(field) == "one\n")
+    press("Show help")
+    press("Resume editing")
+    until(app, "draft focus", lambda: field.getState().contains(spi.STATE_FOCUSED))
+    send("type", "two")
+    until(app, "line break", lambda: text(field) == "one\ntwo")
+    press("Save")
+    get("Saved: one\ntwo")
+    press("Clear")
+    until(app, "cleared", lambda: text(field) == "")

@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
+    let action = BuildAction::LinkSimulatorApp;
+    assert!(Selected::of(&action).is_core());
+    let manifest = |id: &str| contract::Manifest {
+        id: id.into(),
+        json: serde_json::json!({"app":{"id":id}}),
+        ..Default::default()
+    };
+    for id in ["notes", "org.example_bad", "org..notes"] {
+        assert!(
+            publication::manifest_id(&action, &manifest(id)).is_err(),
+            "{id}"
+        );
+    }
+    let app = manifest("org.example.notes");
+    for directory in ["checkout", "copy"] {
+        let recipe = (directory, "-core", "release");
+        let id = publication::manifest_id(&action, &app).unwrap();
+        let name = publication::identifier(id, recipe, None, None);
+        assert_eq!(name, "org.example.notes");
+        let isolated = publication::manifest_id(&BuildAction::LinkOwn(Own::Core), &app).unwrap();
+        assert_eq!(
+            publication::identifier(isolated, recipe, None, None),
+            format!("org.exact.skeleton.{directory}-core.release")
+        );
+    }
+}
+
+#[test]
 fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
     for development in [false, true] {
         for catalogue in [
@@ -864,6 +893,62 @@ fn ios_hello_links_are_byte_identical_without_semantic_colours() {
 }
 
 #[test]
+fn a_window_listener_selects_a_shown_key_session_without_fields() {
+    for (event, expect) in [
+        ("", false),
+        ("keydown=read", true),
+        ("keycapture=read", true),
+    ] {
+        let source = format!(
+            "component App:\n  state last = \"\"\n  action read(k: string):\n    last = k\n  view:\n    column {event}:\n      text \"Page\"\n"
+        );
+        let app = contract::compile(&source).unwrap();
+        let hints = crate::selection::native_hints(&app);
+        let shown = crate::build::captured_inputs::CapturedInputs::for_plan(
+            &app, false, false, false, false,
+        );
+        assert_eq!(hints, expect);
+        assert_eq!(shown.is_some_and(|inputs| inputs.shown), expect);
+        assert_eq!(
+            crate::build::session_archive::SessionArchive::for_plan(&app, false)
+                .is_some_and(|archive| archive.key_routes),
+            expect
+        );
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.register(
+            &app,
+            None,
+            false,
+            false,
+            hints,
+            true,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(args.iter().any(|a| a.contains("exact_key_routes")), expect);
+    }
+}
+
+#[test]
+fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
+    let plan = contract::compile(
+        r#"component App:
+  action move(k: string):
+    stopPropagation()
+  view:
+    view role="separator" tabindex=0 keydown=move
+"#,
+    )
+    .unwrap();
+    assert!(crate::selection::separator_keys(&plan));
+    let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false).unwrap();
+    assert!(archive.key_routes);
+}
+
+#[test]
 fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
@@ -933,7 +1018,21 @@ component App:
 "#,
     )
     .unwrap();
-    for (app, selected) in [(&hello, false), (&viewport, false), (&wall, true)] {
+    let place = contract::compile(
+        r#"type Place = { timeZone: string, formatLocale: string }
+component App:
+  resource place = exactTime() as shape Place
+  view:
+    text place.timeZone
+"#,
+    )
+    .unwrap();
+    for (app, selected) in [
+        (&hello, false),
+        (&viewport, false),
+        (&wall, true),
+        (&place, true),
+    ] {
         let ordinary = SessionArchive::for_plan(app, false);
         assert_eq!(ordinary.is_some(), selected);
         assert_eq!(ordinary.is_some_and(|archive| archive.wall_clock), selected);
@@ -1028,12 +1127,16 @@ fn button_plan(attributes: &str) -> exact_plan::Plan {
 fn button_metrics_admit_supported_uikit_faces() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let dir = tempfile::tempdir().unwrap();
-    let glass = button_plan(r#"buttonStyle="glass" -exact-control-size="regular""#);
-    let errors = crate::admit_ios_plan(&glass, dir.path(), false).unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains("minimumOS")),
-        "{errors:?}"
-    );
+    for style in ["glass", "prominent-glass", "clear-glass"] {
+        let glass = button_plan(&format!(
+            r#"buttonStyle="{style}" -exact-control-size="regular""#
+        ));
+        let errors = crate::admit_ios_plan(&glass, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("minimumOS")),
+            "{style}: {errors:?}"
+        );
+    }
     std::fs::write(
         dir.path().join("app.json"),
         r#"{"app":{"id":"org.exact.buttons","name":"Buttons"},"host":{"ios":{"minimumOS":"26.0"}}}"#,
@@ -1044,6 +1147,8 @@ fn button_metrics_admit_supported_uikit_faces() {
         ("bordered", 6),
         ("bordered-prominent", 8),
         ("glass", 9),
+        ("prominent-glass", 10),
+        ("clear-glass", 11),
     ] {
         for (size, code) in [("small", 1), ("regular", 2), ("large", 3)] {
             let plan = button_plan(&format!(
@@ -1071,6 +1176,30 @@ fn button_metrics_admit_supported_uikit_faces() {
             }
         }
     }
+    let add = contract::compile(
+        r##"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button press=add buttonStyle="prominent-glass" -exact-control-size="large" accent-color="#245c46":
+      text "Add a little"
+"##,
+    )
+    .unwrap();
+    crate::admit_ios_plan(&add, dir.path(), false).unwrap();
+    let mut registry = String::new();
+    button_metrics::emit(
+        &add,
+        false,
+        &mut Vec::new(),
+        &mut String::new(),
+        &mut registry,
+    );
+    assert!(
+        registry.contains(r#"ButtonFace(style: 10, size: 3): ["Add", "a", "little"]"#),
+        "{registry}"
+    );
     let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
     let errors = crate::admit_ios_plan(&custom, dir.path(), false).unwrap_err();
     assert!(errors
@@ -1106,6 +1235,7 @@ fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
         r#"button "Go" -exact-control-size="mini""#,
         r#"button "Go" -exact-control-size="giant""#,
         r#"button "Go" buttonStyle="filled" -exact-control-size="small""#,
+        r#"button "Go" buttonStyle="prominent-clear-glass" -exact-control-size="small""#,
         r#"button "Go" buttonStyle=(active ? "plain" : "tinted") -exact-control-size="small""#,
         r#"button "Go" appearance="none" -exact-control-size="small""#,
         r#"text "Go" -exact-control-size="small""#,
@@ -1289,57 +1419,30 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
 }
 
 #[test]
-fn a_window_listener_selects_a_shown_key_session_without_fields() {
-    for (event, expect) in [
-        ("", false),
-        ("keydown=read", true),
-        ("keycapture=read", true),
-    ] {
-        let source = format!(
-            "component App:\n  state last = \"\"\n  action read(k: string):\n    last = k\n  view:\n    column {event}:\n      text \"Page\"\n"
-        );
-        let app = contract::compile(&source).unwrap();
-        let hints = crate::selection::native_hints(&app);
-        let shown = crate::build::captured_inputs::CapturedInputs::for_plan(
-            &app, false, false, false, false,
-        );
-        assert_eq!(hints, expect);
-        assert_eq!(shown.is_some_and(|inputs| inputs.shown), expect);
-        assert_eq!(
-            crate::build::session_archive::SessionArchive::for_plan(&app, false)
-                .is_some_and(|archive| archive.key_routes),
-            expect
-        );
+fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
+    for (marker, expected) in [(" persist", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
+        ))
+        .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.register(
-            &app,
+            &plan,
             None,
             false,
             false,
-            hints,
-            true,
+            false,
+            false,
             &mut String::new(),
             &mut String::new(),
         )
         .unwrap();
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(args.iter().any(|a| a.contains("exact_key_routes")), expect);
+        let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_root_settings")),
+            expected
+        );
+        assert_eq!(archive.uses_no_std(), !expected);
     }
-}
-
-#[test]
-fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
-    let plan = contract::compile(
-        r#"component App:
-  action move(k: string):
-    stopPropagation()
-  view:
-    view role="separator" tabindex=0 keydown=move
-"#,
-    )
-    .unwrap();
-    assert!(crate::selection::separator_keys(&plan));
-    let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false).unwrap();
-    assert!(archive.key_routes);
 }

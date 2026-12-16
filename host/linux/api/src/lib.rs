@@ -193,7 +193,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-service-v1",
+            Self::Providers => "rust-module-v2",
             Self::Queries => "rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
@@ -855,7 +855,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                 | NodeType::List
                 | NodeType::Image
                 | NodeType::Head
-        ) && !(app.world.is_some() && kind == NodeType::Canvas)
+        ) && !(linked && kind == NodeType::NativeView)
+            && !(app.world.is_some() && kind == NodeType::Canvas)
         {
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
@@ -1040,6 +1041,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                     {
                         return Err(format!("Linux supports only literal false for {prop:?}"));
                     }
+                    continue;
+                }
+                if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {
                     continue;
                 }
                 if matches!(

@@ -823,17 +823,8 @@ def drive_controls(app, case):
         press("Add a note")
         get("2 actions")
     else:
-        field = get("Draft")
-        assert field.getState().contains(spi.STATE_MULTI_LINE)
-        click(field)
-        send("type", "one")
-        send("key", "Return")
-        send("type", "two")
-        until(app, "line break", lambda: text(field) == "one\ntwo")
-        press("Save")
-        get("Saved: one\ntwo")
-        press("Clear")
-        until(app, "cleared", lambda: text(field) == "")
+        from forms_test import message
+        message(app, get, click, send, press, text)
     close(app, display.Display(), identifier)
     print(case, "passed", flush=True)
 

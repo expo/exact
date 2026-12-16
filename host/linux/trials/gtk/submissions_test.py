@@ -1,7 +1,8 @@
-"""Exercise installed HTTP forms with private fixtures at their declared origins."""
+"""Exercise installed forms and app-owned Linux modules on a private display."""
 import http.server
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import sys
@@ -257,8 +258,152 @@ def check_photo(app, get):
         connection.close()
 
 
+def item_codes(executable, searches):
+    def text(field):
+        value = field.queryText()
+        return value.getText(0, value.characterCount)
+
+    with window(executable) as (app, get, click, send):
+        get("Outer Layers")
+        focus(app, send)
+        assert get("Search").queryAction().doAction(0)
+        for code in ("  jkt-12  ", "wEsT-7"):
+            field = get("Enter item code", spi.ROLE_TEXT)
+            assert text(field) == ""
+            click(field)
+            send("type", "--delay", 10, code)
+            until(app, "item code", lambda: text(field) == code)
+            query = get("Search products", spi.ROLE_TEXT)
+            click(query)
+            assert text(query) == ""
+            click(field)
+            assert text(field) == code
+            send("key", "Return")
+            expected = code.strip().upper()
+            until(app, "normalized search", lambda: text(query) == expected and expected in searches)
+            get("81 results")
+            click(query)
+            send("key", "ctrl+a", "BackSpace")
+        assert text(get("Enter item code", spi.ROLE_TEXT)) == ""
+        assert searches == ["JKT-12", "WEST-7"], searches
+
+
+def build_provider(cli, root):
+    output = subprocess.check_output(
+        [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900
+    )
+    result = json.loads(output)["result"]
+    assert result["host"]["runner"] == "exact-linux-provider"
+    return result["product_path"]
+
+
+def badge(cli, folder):
+    from desktop_test import display, X
+
+    root = folder / "badge"
+    shutil.copytree("apps/badge", root, ignore=shutil.ignore_patterns("target", ".exact"))
+    executable = build_provider(cli, root)
+    with window(executable) as (app, get, click, send):
+        def activate(title):
+            assert get(title, spi.ROLE_PUSH_BUTTON).queryAction().doAction(0)
+
+        def foreground(title):
+            wid = subprocess.check_output([
+                "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
+                "--name", f"^{title}$",
+            ], text=True, timeout=5).strip()
+            send("windowfocus", "--sync", wid)
+            frame = get(title, spi.ROLE_FRAME)
+            until(app, title, lambda: frame.getState().contains(spi.STATE_ACTIVE))
+
+        def edit(title):
+            foreground("Badge")
+            activate(title)
+            get("Done", spi.ROLE_PUSH_BUTTON)
+            foreground("Crop badge")
+
+        def preview(square):
+            x, y, w, h = get("Badge preview", spi.ROLE_IMAGE).queryComponent().getExtents(
+                spi.WINDOW_COORDS
+            )
+            side = min(w, h)
+            if side < 64:
+                return
+            image = connection.screen().root.get_image(
+                x + (w - side) // 2, y + (h - side) // 2, side, side, X.ZPixmap, 0xFFFFFF
+            )
+            # The original has a gold corner. The round preview clips it away.
+            offset = 4 * ((side // 10) * side + side // 10)
+            corner = image.data[offset:offset + 3]
+            center = 4 * ((side // 2) * side + side // 2)
+            if corner == image.data[center:center + 3]:
+                return
+            if square == (corner == bytes([90, 213, 252])):
+                return image.data
+
+        get("Original")
+        focus(app, send, 620)
+        connection = display.Display()
+        try:
+            foreground("Badge")
+            original = until(app, "square original", lambda: preview(True))
+            edit("Crop badge")
+            activate("Cancel")
+            get("Cancelled. Your badge is unchanged.")
+            get("Original")
+            edit("Crop badge")
+            get("Zoom", spi.ROLE_SLIDER).queryValue().currentValue = 2
+            get("480 px")
+            activate("Rotate")
+            area = get("Move the illustration with the arrow keys or drag it", spi.ROLE_IMAGE)
+            click(area)
+            until(app, "crop focus", lambda: area.getState().contains(spi.STATE_FOCUSED))
+            send("key", "Right")
+            activate("Done")
+            get("480 × 480 px")
+            crop = until(app, "round preview", lambda: preview(False))
+            edit("Edit again")
+            send("key", "Escape")
+            get("Cancelled. Your badge is unchanged.")
+            get("480 × 480 px")
+            until(app, "preserved crop", lambda: preview(False) == crop)
+            activate("Reset")
+            get("Original")
+            until(app, "original after reset", lambda: preview(True) == original)
+            edit("Crop badge")
+            # A GTK modal blocks window manager requests to the parent. Use its Close button.
+            activate("Close")
+            assert app.wait(timeout=5) == 0
+        finally:
+            connection.close()
+    with window(executable) as (_, get, _, _):
+        get("Original")
+        get("Crop the illustration into a round badge.")
+    print("Badge crop, cancel, reset and relaunch passed")
+
+
+def stocktake(cli, folder):
+    root = folder / "stocktake"
+    shutil.copytree("apps/stocktake", root, ignore=shutil.ignore_patterns("target", ".exact"))
+    executable = build_provider(cli, root)
+    with window(executable) as (_, get, _, _):
+        get("Scan label", spi.ROLE_PUSH_BUTTON)
+        get("Product code LIME-42", spi.ROLE_IMAGE)
+        assert get("Try LIME-42").queryAction().doAction(0)
+        get("Total units · 1")
+    with window(executable) as (_, get, _, _):
+        assert get("All counts").queryAction().doAction(0)
+        get("LIME-42  ·  1")
+    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v1"
+    path.write_text("damaged\n")
+    with window(executable) as (_, get, _, _):
+        assert get("Try LIME-42").queryAction().doAction(0)
+        get("Use 1–48 letters, digits, dots, underscores or dashes.")
+        assert path.read_text() == "damaged\n"
+
+
 def shop(cli, folder, check_product=check_photo):
-    # Exercise the catalogue and cart separately from the app-owned item scanner.
+    searches = []
     project = Path("apps/shop")
     operations = []
     fixtures = {
@@ -295,38 +440,22 @@ def shop(cli, folder, check_product=check_photo):
             operations.append(operation)
             if operation == "CartLinesUpdate":
                 assert request["variables"]["lines"] == [{"id": "line-outer-01", "quantity": 2}]
-            file = project / "data" / (fixtures[operation] + ".json")
+            if operation == "Search":
+                searches.append(request["variables"]["query"])
+                fixture = "search-1"
+            else:
+                fixture = fixtures[operation]
+            file = project / "data" / (fixture + ".json")
             self.reply(json.loads(file.read_text().replace("https://shop.example", origin)))
 
     with service(Shop, 0, certificate(folder)) as server:
         origin = f"https://127.0.0.1:{server.server_port}"
         root = folder / "shop"
-        root.mkdir()
+        shutil.copytree(project / "modules", root / "modules")
         for source in [*project.glob("*.contract"), project / "app.json"]:
             text = source.read_text().replace("https://shop.example", origin)
-            if source.name == "app.json":
-                manifest = json.loads(text)
-                assert set(manifest.pop("packages")) == {"local/item-entry", "local/item-code"}
-                text = json.dumps(manifest)
-            elif source.name == "app.contract":
-                # The test drives the same five GraphQL operations. The separate
-                # admission test requires refusal of the complete native app.
-                before, code = text.split("  action enterCode(value: string):")
-                text = before + "  action typed" + code.split("  action typed", 1)[1]
-                panel = '          view(padding-left=16, padding-right=16):\n            item-entry('
-                before, entry = text.split(panel)
-                text = before + entry.split("\n", 1)[1]
-                omitted = (
-                    "use normalize as normalizeItemCode ", "use item-entry ",
-                    "mutation itemCode ", "enterCode =", "enterCode:"
-                )
-                text = "\n".join(line for line in text.splitlines() if not line.strip().startswith(omitted))
             (root / source.name).write_text(text)
-        output = subprocess.check_output(
-            [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=60
-        )
-        assert json.loads(output)["result"]["host"]["runner"] == "exact-linux-sends"
-        executable = json.loads(output)["result"]["product_path"]
+        executable = build_provider(cli, root)
         os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
         with window(executable) as (_, get, _, _):
             get("Retry")
@@ -344,7 +473,8 @@ def shop(cli, folder, check_product=check_photo):
                 assert action.queryAction().doAction(0)
             get("$247.16")
             assert operations == list(fixtures), operations
-        print("Shop HTTPS trust, collection, product JPEG, cart and quantity passed")
+        item_codes(executable, searches)
+        print("Shop HTTPS trust, product JPEG, cart, quantity and item codes passed")
 
 
 if __name__ == "__main__":
@@ -353,4 +483,6 @@ if __name__ == "__main__":
         inventory(sys.argv[1])
         studio(sys.argv[2])
         if len(sys.argv) > 3:
+            badge(sys.argv[3], Path(data))
+            stocktake(sys.argv[3], Path(data))
             shop(sys.argv[3], Path(data))

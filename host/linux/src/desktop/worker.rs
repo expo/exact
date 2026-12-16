@@ -29,6 +29,8 @@ impl Receipt {
 }
 
 pub(super) enum Action {
+    #[cfg(feature = "providers")]
+    Child(Target, views::Message),
     #[cfg(feature = "drag-trial")]
     Transfer(Box<drag::Event>),
     #[cfg(feature = "world-trial")]
@@ -72,7 +74,19 @@ pub(super) struct Port {
     pub snap: [scroll::Stops; 2],
 }
 
+#[cfg(feature = "providers")]
+impl Control {
+    pub fn child_data(&self) -> Result<(&str, &str), String> {
+        self.child
+            .as_deref()
+            .and_then(|data| data.split_once('\0'))
+            .ok_or_else(|| "invalid Linux view payload".into())
+    }
+}
+
 pub(super) struct Control {
+    #[cfg(feature = "providers")]
+    child: Option<String>,
     #[cfg(feature = "commands")]
     pub form: Option<Box<exact_core_engine::forms::FormState>>,
     #[cfg(feature = "commands")]
@@ -217,10 +231,50 @@ struct Pictures<'a> {
     images: &'a [exact_core_engine::ImageNodeRow],
 }
 
+#[derive(Clone, Copy, Default)]
+struct Visits {
+    serial: u64,
+    page: u64,
+    active: u64,
+}
+
+impl Visits {
+    fn change(&mut self, new_page: bool, modal: bool) {
+        if new_page {
+            self.serial += 1;
+            self.page = self.serial;
+        }
+        self.active = if modal {
+            self.serial += 1;
+            self.serial
+        } else {
+            self.page
+        };
+    }
+}
+
+#[test]
+fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
+    let mut visits = Visits::default();
+    visits.change(true, false);
+    let page = visits.active;
+    visits.change(false, true);
+    let dialog = visits.active;
+    assert_eq!(visits.page, page);
+    assert_ne!(dialog, page);
+    visits.change(false, false);
+    assert_eq!(visits.active, page);
+    visits.change(false, true);
+    assert_ne!(visits.active, dialog);
+    visits.change(true, true);
+    assert_ne!(visits.page, page);
+    assert_ne!(visits.page, visits.active);
+}
+
 fn project(
     host: &Surface<'_>,
     ground: Option<crate::Frame>,
-    active: u64,
+    visits: Visits,
     routed: bool,
     parts: &HashMap<u32, exact_core_engine::ReorderPart>,
     Pictures {
@@ -236,6 +290,7 @@ fn project(
     }: Pictures<'_>,
     #[cfg(feature = "world-trial")] receipt: &mut Receipt,
 ) -> Result<(crate::Painted, Vec<Control>, Option<Modal>), String> {
+    let active = visits.active;
     let scene = host.view.snapshot;
     let companion = host.view.companion;
     for meta in companion.nodes.values() {
@@ -326,7 +381,9 @@ fn project(
             return true;
         }
         let target = Target {
-            visit: active,
+            // Covering a page suspends its input. Replacing the widgets
+            // would also discard drafts and the GTK scroll adjustments.
+            visit: if in_dialog { active } else { visits.page },
             node,
             generation: item.node.generation,
         };
@@ -414,6 +471,8 @@ fn project(
                 .is_some_and(|name| panes.contains(name));
         let mut runs = Vec::new();
         let title = match kind {
+            #[cfg(feature = "providers")]
+            Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
                 runs = text::runs(scene, companion, node, &mut text);
@@ -591,6 +650,12 @@ fn project(
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         controls.push(Control {
+            #[cfg(all(feature = "providers", not(exact_native)))]
+            child: None,
+            #[cfg(all(feature = "providers", exact_native))]
+            child: scene
+                .row::<exact_scene::NativeViewData>(node)
+                .map(|(_, data)| data.clone()),
             handle: if meta.height_drag {
                 height::resolve(host, node)
             } else {
@@ -797,7 +862,7 @@ pub(super) fn drive<const MOTION: bool>(
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
-        let mut active = 0;
+        let mut visits = Visits::default();
         let mut changed = false;
         let mut draining = false;
         let mut flushing = false;
@@ -857,8 +922,11 @@ pub(super) fn drive<const MOTION: bool>(
                 surface.view.companion.open_modals.last().cloned(),
             );
             if previous.as_ref() != Some(&scope) {
+                let new_page = previous
+                    .as_ref()
+                    .is_none_or(|old| old.0 != scope.0 || old.1 != scope.1);
+                visits.change(new_page, scope.2.is_some());
                 previous = Some(scope);
-                active += 1;
                 #[cfg(feature = "drag-trial")]
                 if transfers.active() {
                     host.transfer(&mut transfers, drag::Event::Close)?;
@@ -866,6 +934,7 @@ pub(super) fn drive<const MOTION: bool>(
                     continue;
                 }
             }
+            let active = visits.active;
             if pending.is_none() && (ground.is_some() || host.stale() || changed) {
                 changed = false;
                 let scene = surface.view.snapshot;
@@ -906,7 +975,7 @@ pub(super) fn drive<const MOTION: bool>(
                 let (staged, controls, dialog) = project(
                     &surface,
                     ground,
-                    active,
+                    visits,
                     routed,
                     &parts,
                     Pictures {
@@ -1113,6 +1182,14 @@ pub(super) fn drive<const MOTION: bool>(
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
                 #[cfg(feature = "reader-trial")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
+                #[cfg(feature = "providers")]
+                Action::Child(t, message)
+                    if message.active()
+                        && live(*t)
+                        && surface.view.snapshot.item(t.node).is_some_and(|i| {
+                            i.node.flags & flag::DISABLED == 0
+                                && Kind::of(i.node.kind) == Some(Kind::NativeView)
+                        }) => {}
                 Action::Size(w, h) if dimensions(*w, *h)? != surface.view.size => {}
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}

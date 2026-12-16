@@ -6,7 +6,7 @@
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
     Admission, Declaration, Direction, GridLink, Links, Session, StyleColumn, StyleUnit,
-    StyleValue, ROUTES,
+    StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES,
 };
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
@@ -136,13 +136,13 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
         | exact_core_plan::VIEWPORT_MINIMA
-        | exact_core_plan::HIDDEN_TEXT
+        | HIDDEN_TEXT
         | exact_core_plan::TIMERS
         | exact_core_plan::CENTERED_CAPTION
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::PAGINATED
-        | exact_core_plan::COMPONENTS
+        | COMPONENTS
         | exact_core_plan::ROOT_FONT
         | exact_core_plan::HOST_COMMANDS,
     style_column: None,
@@ -152,7 +152,7 @@ pub const DYNAMIC: Links = Links {
     styles: Some(&DYNAMIC_STYLES),
     routes: Some(ROUTES),
     regions: Some(exact_core_plan::delivering(
-        exact_core_plan::tab_regions_with::<{ IMAGE_ROWS | exact_core_plan::COMPONENTS }>()
+        exact_core_plan::tab_regions_with::<{ IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT }>()
             .with_descriptions(),
         |program, p, region, scope, kept| {
             exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
@@ -185,6 +185,15 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC
+};
+
+const APPKIT_LITERAL_COLOURS: Links = Links {
+    styles: Some(&StyleUnit {
+        metric: Some(style::appkit_metric),
+        parse: style::parse_literal_colours,
+        ..DYNAMIC_STYLES
+    }),
+    ..DYNAMIC_LITERAL_COLOURS
 };
 
 /// The regions of a delivered list and their resources, found in the plan as it runs: the
@@ -494,23 +503,27 @@ fn emit_for_with_sites(
     module_development: bool,
     paint_gaps: &mut Vec<exact_plan::BindingsId>,
 ) -> Result<(String, bool), String> {
-    // Admitted as a product carries it: a literal a column decides by its answer for each
-    // column, and no other value a column decides. The column is the building process's
-    // (or `StyleColumn::Terminal` for terminal products).
-    let mut base_links = if terminal_surface {
+    let host = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
+    // Admission and product emission must ask the same metric reader.
+    let style_links = if terminal_surface {
         terminal()
+    } else if literal_colours && host == AdmissionHost::AppKit {
+        APPKIT_LITERAL_COLOURS
     } else if literal_colours {
-        // Align Apple literal-colour admission on `StyleColumn::Web` to match live Apple
-        // `apple/src/core_product.rs:49` so build-time admission and live runtime agree
-        // (`LLP 1258.003` D4).
-        DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Web)
+        DYNAMIC_LITERAL_COLOURS
     } else {
-        DYNAMIC.in_column(exact_kernel_style::style::metrics::column())
+        DYNAMIC
+    };
+    let mut base_links = if terminal_surface {
+        style_links
+    } else if literal_colours {
+        style_links.in_column(StyleColumn::Web)
+    } else {
+        style_links.in_column(exact_kernel_style::style::metrics::column())
     };
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
-    let host = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
     let clipboard_writer = matches!(
         host,
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
@@ -563,11 +576,14 @@ fn emit_for_with_sites(
     let choices = style_choices(p);
     let has_components = !p.component_defs.is_empty();
     let mut rows = unread | (choices & exact_core_plan::GUARD_CALLS);
+    if exact_core_plan::visibility::selected(&admission.used) {
+        rows |= HIDDEN_TEXT;
+    }
     if with_images && admission.used.contains_key("node.Image") {
         rows |= exact_core_plan::IMAGES;
     }
     if has_components {
-        rows |= exact_core_plan::COMPONENTS;
+        rows |= COMPONENTS;
     }
     // The keyed regions that match at the places of a fetched list, and the resources they
     // read, are named here, in the decoder and the occurrences: a plan that has none selects
@@ -631,7 +647,7 @@ fn emit_for_with_sites(
         choices,
         exact_core_plan::needs_offset_bases(&admission.used),
         terminal_surface,
-        literal_colours,
+        style_links,
         paint_gaps,
     )
     .unwrap_or_else(|| "None".into());
@@ -789,9 +805,6 @@ fn emit_for_with_sites(
     {
         property_mask |= exact_core_plan::VIEWPORT_MINIMA;
     }
-    if exact_core_plan::visibility::selected(&admission.used) {
-        property_mask |= exact_core_plan::HIDDEN_TEXT;
-    }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
     }
@@ -837,7 +850,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         style_choices(p),
         exact_core_plan::needs_offset_bases(&DYNAMIC.admit(p).ok()?.used),
         false,
-        false,
+        DYNAMIC,
         &mut Vec::new(),
     )
 }
@@ -850,26 +863,13 @@ fn style_entries(
     choices: u32,
     offsets: bool,
     terminal_surface: bool,
-    literal_colours: bool,
+    base_links: Links,
     paint_gaps: &mut Vec<exact_plan::BindingsId>,
 ) -> Option<String> {
     use std::fmt::Write;
-    let base_links = if terminal_surface {
-        terminal()
-    } else if literal_colours {
-        DYNAMIC_LITERAL_COLOURS
-    } else {
-        DYNAMIC
-    };
-    let parse_fn: fn(&Plan, &exact_plan::BindingsRow, &Value) -> Option<Declaration> =
-        if terminal_surface {
-            parse_in::<5>
-        } else if literal_colours {
-            style::parse_literal_colours
-        } else {
-            parse_style
-        };
-    let allow_roles = !literal_colours && style::DEFAULT_ALLOW_ROLES;
+    let styles = base_links.styles?;
+    let parse_fn = styles.parse;
+    let metric = styles.metric?;
     let metric_cols: &[StyleColumn] = if terminal_surface {
         &[StyleColumn::Terminal]
     } else {
@@ -1116,7 +1116,7 @@ fn style_entries(
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
             let mut decided = false;
             for &col in metric_cols {
-                if let Some(decl) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
+                if let Some(decl) = metric(p, &b, &v, col) {
                     named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
                     lengths |= matches!(decl, Declaration::Set(StyleValue::LengthRamp(_)));
                     paints |= paint && matches!(decl, Declaration::Paint(_));

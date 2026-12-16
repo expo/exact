@@ -23,10 +23,15 @@ impl Navigation {
         let mut result = Self::default();
         let mut stack = Vec::new();
         for (entry, _) in scene.entries() {
-            if selected
+            // Native entries number visits within the selected tab. Other
+            // scenes number them across all tabs in declaration order.
+            #[cfg(exact_native)]
+            let inactive = selected.is_some() && entry.stack().is_none();
+            #[cfg(not(exact_native))]
+            let inactive = selected
                 .as_ref()
-                .is_some_and(|range| !range.contains(&entry.stack_order()))
-            {
+                .is_some_and(|range| !range.contains(&entry.stack_order()));
+            if inactive {
                 if entry.node != 0 {
                     result.hidden.insert(entry.node);
                 }

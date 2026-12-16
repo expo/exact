@@ -30,6 +30,8 @@ impl Background {
 }
 
 pub(super) struct Native {
+    #[cfg(feature = "providers")]
+    pub child: Option<views::Mount>,
     pub widget: Widget,
     #[cfg(feature = "commands")]
     pub select: Option<forms::Select>,
@@ -316,6 +318,11 @@ impl Native {
     }
 
     pub fn reusable(&self, c: &Control) -> bool {
+        #[cfg(feature = "providers")]
+        if let Some(child) = &self.child {
+            return self.parent == c.parent
+                && c.child_data().is_ok_and(|(tag, _)| child.tag == tag);
+        }
         #[cfg(feature = "showcase")]
         if !self.same_region(c) {
             return false;
@@ -335,7 +342,12 @@ impl Native {
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
     }
 
-    pub fn create(c: &Control, tx: Sender<Action>, serial: Rc<Cell<u64>>) -> Self {
+    pub fn create(
+        c: &Control,
+        tx: Sender<Action>,
+        serial: Rc<Cell<u64>>,
+        #[cfg(feature = "providers")] views: &views::Registry,
+    ) -> Result<Self, String> {
         let applying = Rc::new(Cell::new(false));
         let pending = Rc::new(Cell::new(0));
         let target = c.target;
@@ -362,7 +374,16 @@ impl Native {
         let reader = (c.kind == Kind::WebView).then(|| reader::Mount::new(tx.clone()));
         #[cfg(feature = "commands")]
         let select = (c.kind == Kind::Select).then(|| forms::Select::new(target, tx.clone()));
+        #[cfg(feature = "providers")]
+        let mut child = None;
         let widget: Widget = match c.kind {
+            #[cfg(feature = "providers")]
+            Kind::NativeView => {
+                let mount = views.mount(c.child_data()?.0, target, tx.clone())?;
+                let widget = mount.frame.clone().upcast();
+                child = Some(mount);
+                widget
+            }
             #[cfg(feature = "commands")]
             Kind::Select => select.as_ref().unwrap().widget.clone().upcast(),
             #[cfg(feature = "commands")]
@@ -465,7 +486,9 @@ impl Native {
         if let Some(role) = role(c) {
             widget.set_accessible_role(role);
         }
-        Self {
+        Ok(Self {
+            #[cfg(feature = "providers")]
+            child,
             #[cfg(feature = "reader-trial")]
             reader,
             #[cfg(feature = "commands")]
@@ -497,7 +520,7 @@ impl Native {
             pending,
             tint: None,
             advance,
-        }
+        })
     }
 
     #[allow(deprecated)]

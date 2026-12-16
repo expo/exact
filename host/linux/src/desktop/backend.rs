@@ -165,6 +165,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.engine.open(&url).map_err(|e| format!("{e:?}"))?;
                 self.settle()
             }
+            #[cfg(all(feature = "providers", exact_native))]
+            Action::Child(t, mut message) => {
+                use exact_engine_api::{Engine, Event};
+                let target =
+                    exact_scene::Target::new(self.snapshot().header.revision, t.node, t.generation);
+                self.engine.post(Event::Native {
+                    target,
+                    kind: exact_scene::NativeEvent::Message,
+                    request: 0,
+                    value: std::mem::take(&mut message.value),
+                });
+                self.settle()
+            }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
             Action::Height(_, e) => self.height_input(&e.binding, e.sequence, e.input),

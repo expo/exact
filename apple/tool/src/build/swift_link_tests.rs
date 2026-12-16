@@ -13,6 +13,22 @@ fn packages_with(views: bool, calls: bool) -> super::native_views::local::Packag
 }
 
 #[test]
+fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
+    use super::native_views::calls::{HEADER, WORKER};
+
+    assert!(WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
+    assert!(!HEADER.contains("exact_mac_calls_transfer"));
+    let carrier = include_str!("../../../native-views/ModuleCarrier.swift");
+    let wake = carrier.split_once("func schedule(").unwrap().1;
+    let (guard, transfer) = wake.split_once("exact_mac_calls_transfer(").unwrap();
+    assert!(guard.contains("carrier.wake === self"));
+    assert!(guard.contains("owner.acknowledgement != nil"));
+    let (forward, _) = transfer.split_once("owner.take()").unwrap();
+    assert!(forward.contains("owner.pumpAppModules()"));
+    assert!(!forward.contains("exact_mac_calls_pump("));
+}
+
+#[test]
 fn simulator_app_modules_embed_and_clean_keychain_entitlements_for_views_and_calls() {
     for (views, calls) in [(true, false), (false, true), (true, true)] {
         let packages = packages_with(views, calls);

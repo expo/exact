@@ -1123,6 +1123,9 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if is_style(StyleId::ControlSize) && uikit && !sites::button_sizing(p, &n, &b) {
                 refuse(location, "value.style.control_size".into());
             }
+            if is_style(StyleId::ClipRule) && !sites::literal_clip_rule(p, &n, &b) {
+                refuse(location, "value.style.clip_rule".into());
+            }
             if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))
                 && bindings[id.0 as usize].rule.is_some()
                 && !sites::editor_sizing(p, &n, &b)
@@ -1133,6 +1136,13 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {
                 refuse(location, "value.style.press_haptic".into());
+            }
+            if is_style(StyleId::FlexDirection)
+                && matches!(name, Some("ScrollView" | "List"))
+                && sites::reverses_scroll(p, &b)
+            {
+                let key = exact_core::layout_seam::LayoutRefusalKey::ReverseScroll;
+                refuse(location, key.key().into());
             }
             if name != Some("View") && is_style(StyleId::BackgroundImage) {
                 refuse(location, "value.style.background_image".into());

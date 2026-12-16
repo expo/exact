@@ -575,7 +575,9 @@ The document and its route sheets share one primary pointer capture. Only the fo
 
 Link mouse delivery when a press action can accept an argument after
 its bound values. Follow action properties through component uses and
-count the arguments bound at each use. On release, send the viewport
+count the arguments bound at each use. Only the selected mouse binding
+names the native activation event. A plain button can therefore compile
+without the native event type. On release, send the viewport
 position in points and the Shift, Control, Option and Command bits on
 the shown activation. Ordinary buttons, dialog controls and presses
 after pointer capture use the same release sample. A cancelled drag

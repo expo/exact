@@ -10,10 +10,14 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod backend;
+#[cfg(feature = "camera")]
+pub mod camera;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(feature = "drag-trial")]
 mod drag;
+#[cfg(feature = "providers")]
+pub mod editor;
 #[cfg(feature = "commands")]
 mod forms;
 mod gesture;
@@ -32,6 +36,8 @@ mod reorder;
 mod scroll;
 mod text;
 mod vector;
+#[cfg(feature = "providers")]
+pub mod views;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 #[cfg(feature = "commands")]
@@ -118,11 +124,13 @@ struct WindowState {
     card: gtk4::Frame,
     card_background: native::Background,
     popup: Fixed,
-    return_to: Option<u32>,
+    return_to: Option<glib::WeakRef<Widget>>,
     back: Button,
     visit: Rc<Cell<Option<u64>>>,
     serial: Rc<Cell<u64>>,
     widgets: HashMap<Target, Native>,
+    #[cfg(feature = "providers")]
+    views: views::Registry,
     clock: Rc<Clock>,
     input: Sender<Action>,
 }
@@ -201,10 +209,11 @@ impl WindowState {
         self.back.set_visible(frame.back.is_some());
         let modal_changed = frame.dialog.is_some() != self.card.is_visible();
         if modal_changed && frame.dialog.is_some() {
-            self.return_to = self
-                .widgets
-                .iter()
-                .find_map(|(t, n)| n.widget.has_focus().then_some(t.node));
+            // Entries and scrollable editors give focus to an inner widget.
+            self.return_to = gtk4::prelude::GtkWindowExt::focus(&self.window)
+                .filter(|widget| widget.is_ancestor(&self.body))
+                .map(|widget| widget.downgrade());
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         self.card.set_visible(frame.dialog.is_some());
         self.body.set_sensitive(frame.dialog.is_none());
@@ -265,7 +274,13 @@ impl WindowState {
             let mut native = if reuse {
                 old.remove(&target).unwrap()
             } else {
-                let mut new = Native::create(&c, self.input.clone(), self.serial.clone());
+                let mut new = Native::create(
+                    &c,
+                    self.input.clone(),
+                    self.serial.clone(),
+                    #[cfg(feature = "providers")]
+                    &self.views,
+                )?;
                 if c.kind == Kind::Field {
                     self.editors
                         .fields
@@ -295,6 +310,10 @@ impl WindowState {
                 new
             };
             native.apply(&c, frame.edit);
+            #[cfg(feature = "providers")]
+            if let Some(child) = &mut native.child {
+                child.apply(c.child_data()?.1)?;
+            }
             if popup {
                 self.widgets.insert(target, native);
                 continue;
@@ -392,8 +411,8 @@ impl WindowState {
             if modal_changed
                 && c.enabled
                 && focus.is_none()
-                && ((c.modal && native.widget.is_focusable())
-                    || (!c.modal && self.return_to == Some(target.node)))
+                && c.modal
+                && native.widget.is_focusable()
             {
                 focus = Some(native.widget.clone());
             }
@@ -428,6 +447,19 @@ impl WindowState {
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus.or(autofocus).or(focus) {
             widget.grab_focus();
+        } else if modal_changed && frame.dialog.is_none() {
+            if let Some(widget) = self
+                .return_to
+                .take()
+                .and_then(|weak| weak.upgrade())
+                .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
+            {
+                if let Some(field) = widget.downcast_ref::<gtk4::Text>() {
+                    field.grab_focus_without_selecting();
+                } else {
+                    widget.grab_focus();
+                }
+            }
         } else if frame.dialog.is_none()
             && self.back.is_visible()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))
@@ -624,6 +656,7 @@ pub fn run_providers(
     identity: [u8; 32],
     release: &[u8],
     packages: Vec<crate::providers::Package>,
+    factories: &[views::Bindings],
 ) -> Result<(), String> {
     let provider = api::Provider::Providers;
     let Some((bytes, dev)) = package(provider)? else {
@@ -636,23 +669,25 @@ pub fn run_providers(
     let catalogue = vector::decode(&app)?;
     let release: exact_module_schema::local::Release =
         serde_json::from_slice(release).map_err(|e| e.to_string())?;
-    if release.target != exact_module_schema::Target::Linux
-        || release.surface.artifact_id != app.id
-        || !release.grants.is_empty()
-        || !release.protocol_routes.is_empty()
-        || !release
-            .implementations
-            .keys()
-            .eq(packages.iter().map(|p| &p.schema.package_id))
-    {
-        return Err("Linux package registry and release disagree".into());
+    if release.surface.artifact_id != app.id {
+        return Err("Linux module application identity changed".into());
     }
-    let calls = crate::providers::Services::start(&plan, packages)?;
+    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
+    let grants = exact_module_door::SessionGrants {
+        capabilities: release.linux_capabilities(&schemas)?,
+        ..Default::default()
+    };
+    let mut calls =
+        crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
+    let views = views::Registry::bind(&plan, &calls, factories)?;
+    let editors = editor::Inbox::connect(&mut calls, factories, &views);
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }
     use api::providers::Transport;
     let options = Options {
+        views,
+        editors,
         dev,
         ..Default::default()
     };
@@ -764,6 +799,10 @@ fn show<const MOTION: bool, H: Http + 'static>(
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "providers")]
+    views: views::Registry,
+    #[cfg(feature = "providers")]
+    editors: Option<editor::Inbox>,
     #[cfg(feature = "commands")]
     member: Option<windows::Member>,
     #[cfg(feature = "account")]
@@ -802,6 +841,10 @@ fn new_window(name: &str) -> Window {
 async fn session(
     name: String,
     Options {
+        #[cfg(feature = "providers")]
+        views,
+        #[cfg(feature = "providers")]
+            editors: presentations,
         #[cfg(feature = "commands")]
         member,
         #[cfg(feature = "account")]
@@ -1033,6 +1076,8 @@ async fn session(
         visit,
         serial: Rc::default(),
         widgets: HashMap::new(),
+        #[cfg(feature = "providers")]
+        views,
         clock: clock.clone(),
         input,
     };
@@ -1073,6 +1118,8 @@ async fn session(
             }
         });
     }
+    #[cfg(feature = "providers")]
+    let mut presentation = Box::pin(editor::serve(presentations, &window, state.card.clone()));
     window.present();
     let receipt_tx = state.input.clone();
     window.frame_clock().unwrap().connect_after_paint(move |_| {
@@ -1090,7 +1137,15 @@ async fn session(
         }
     });
     let mut result = loop {
-        match select(closed.next(), frames.next()).await {
+        let next = select(closed.next(), frames.next());
+        #[cfg(feature = "providers")]
+        let event = match select(next, presentation.as_mut()).await {
+            Either::Left((event, _)) => event,
+            Either::Right(_) => break Ok(()),
+        };
+        #[cfg(not(feature = "providers"))]
+        let event = next.await;
+        match event {
             Either::Left(_) => break Ok(()),
             Either::Right((Some(page), _)) => {
                 if let Err(error) = page.and_then(|frame| state.present(frame)) {
@@ -1100,6 +1155,8 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    #[cfg(feature = "providers")]
+    drop(presentation);
     let _ = state.input.send(Action::End);
     state.clock.pending.take();
     if drain_on_close {
@@ -1142,7 +1199,12 @@ async fn session(
     result
 }
 
-#[cfg(any(feature = "local", feature = "sends", feature = "origin"))]
+#[cfg(any(
+    feature = "local",
+    feature = "sends",
+    feature = "origin",
+    feature = "providers"
+))]
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     let space = if app.dev { "dev" } else { "apps" };
     Ok(data_root()?.join(space).join(&app.id))
@@ -1153,6 +1215,7 @@ pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     feature = "sends",
     feature = "origin",
     feature = "world-trial",
+    feature = "providers",
     feature = "documents"
 ))]
 fn data_root() -> Result<std::path::PathBuf, String> {
