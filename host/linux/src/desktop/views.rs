@@ -3,6 +3,7 @@ use super::{Action, Sender, Target};
 use crate::providers::Services;
 pub use gtk4 as gtk;
 use gtk4::prelude::*;
+pub use qrcodegen;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;

@@ -153,3 +153,13 @@ fn seeded_clipboard_writes_require_an_active_foreground_press() {
     schema.operations[0].requires_user_activation = false;
     assert!(codegen::generate_linux(&schema).is_err());
 }
+
+#[test]
+fn seeded_stocktake_count_and_label_require_linux_providers() {
+    use exact_module_schema::{codegen, local, Target};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/stocktake");
+    for package in ["local/stock", "local/labels"] {
+        let schema = local::load(&root, package, Target::Linux).unwrap();
+        codegen::generate_linux(&schema).unwrap();
+    }
+}

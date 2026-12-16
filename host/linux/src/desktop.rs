@@ -675,7 +675,8 @@ pub fn run_providers(
         capabilities: release.linux_capabilities(&schemas)?,
         ..Default::default()
     };
-    let mut calls = crate::providers::Services::start(&plan, packages, grants)?;
+    let mut calls =
+        crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
     let editors = editor::Inbox::connect(&mut calls, factories, &views.session);
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
@@ -1196,7 +1197,12 @@ async fn session(
     result
 }
 
-#[cfg(any(feature = "local", feature = "sends", feature = "origin"))]
+#[cfg(any(
+    feature = "local",
+    feature = "sends",
+    feature = "origin",
+    feature = "providers"
+))]
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     let space = if app.dev { "dev" } else { "apps" };
     Ok(data_root()?.join(space).join(&app.id))
@@ -1207,6 +1213,7 @@ pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     feature = "sends",
     feature = "origin",
     feature = "world-trial",
+    feature = "providers",
     feature = "documents"
 ))]
 fn data_root() -> Result<std::path::PathBuf, String> {

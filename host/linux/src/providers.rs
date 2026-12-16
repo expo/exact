@@ -8,6 +8,7 @@ use exact_module_schema::{
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -26,10 +27,18 @@ use std::{
 
 pub struct Context {
     pub call: CallContext,
+    data_dir: Option<Arc<Path>>,
     cancelled: Arc<AtomicBool>,
 }
 
 impl Context {
+    /// The package owns this directory. Merely resolving the path creates no files.
+    pub fn data_dir(&self) -> Result<&Path, String> {
+        self.data_dir
+            .as_deref()
+            .ok_or_else(|| "set HOME or XDG_DATA_HOME to an absolute path".into())
+    }
+
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
@@ -67,6 +76,7 @@ mod tests;
 const CAPACITY: usize = 32;
 
 struct Export {
+    data_dir: Option<Arc<Path>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -161,6 +171,7 @@ impl Session {
             key,
             context: Context {
                 call,
+                data_dir: export.data_dir.clone(),
                 cancelled: Arc::default(),
             },
             operation: export.operation.clone(),
@@ -328,6 +339,7 @@ impl Services {
         plan: &Plan,
         packages: Vec<Package>,
         grants: SessionGrants,
+        app_dir: Option<&Path>,
     ) -> Result<Self, String> {
         let mut exports = BTreeMap::new();
         let mut workers = BTreeMap::new();
@@ -335,7 +347,9 @@ impl Services {
         for Package { schema, open } in packages {
             let package = &schema.package_id;
             let access = linux_access(&schema)?;
-            if !package.starts_with("local/") || workers.contains_key(package) {
+            let slug = exact_module_schema::local::slug(package)?;
+            let data_dir = app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)));
+            if workers.contains_key(package) {
                 return Err(format!("invalid Linux module {package}"));
             }
             for row in plan
@@ -372,6 +386,7 @@ impl Services {
                 exports.insert(
                     source.to_string(),
                     Export {
+                        data_dir: data_dir.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,

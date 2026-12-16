@@ -3390,6 +3390,7 @@ grow = [
   [35, "Return validated module records to the engine in field name order (LLP 1231.000)."],
   [307, "Reserve and dismiss a GTK editor in the originating session with one typed reply (LLP 1231.000)."],
   [26, "Check the calling package before writing to the active GTK clipboard (LLP 1231.000)."],
+  [21, "Resolve package storage for Linux workers and expose QR encoding to GTK views (LLP 1231.000)."],
 ]
 
 [[piece]]

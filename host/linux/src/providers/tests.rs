@@ -51,12 +51,14 @@ component App:
     )
 }
 
-struct Meter;
+struct Meter(std::path::PathBuf);
 impl Service for Meter {
     fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
         assert_eq!(operation, "read");
         assert_eq!(ctx.call.session_id, 1);
         assert!(!ctx.cancelled());
+        assert_eq!(ctx.data_dir()?, self.0.join("modules/meter"));
+        assert!(!ctx.data_dir()?.exists());
         let name = args["value"].as_str().unwrap();
         Ok(format!("{} {name}", args["count"].as_f64().unwrap()).into())
     }
@@ -65,13 +67,16 @@ impl Service for Meter {
 #[test]
 fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
     let (plan, schema) = fixture();
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().to_owned();
     let calls = Services::start(
         &plan,
         vec![Package {
             schema,
-            open: Box::new(|| Box::new(Meter)),
+            open: Box::new(move || Box::new(Meter(root))),
         }],
         SessionGrants::default(),
+        Some(data.path()),
     )
     .unwrap();
     let mut host = crate::Host::boot(plan, "/", calls, (), (480, 360)).unwrap();
@@ -230,6 +235,7 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
             open: Box::new(|| panic!("presentations must not start a worker")),
         }],
         SessionGrants::default(),
+        None,
     )
     .unwrap();
     let (tx, rx) = mpsc::channel();
@@ -304,7 +310,7 @@ impl Driver {
             schema,
             open: Box::new(move || Box::new(Held { entered, release })),
         };
-        let services = Services::start(&plan, vec![package], grants).unwrap();
+        let services = Services::start(&plan, vec![package], grants, None).unwrap();
         let source = services.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
