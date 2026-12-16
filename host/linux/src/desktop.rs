@@ -32,6 +32,8 @@ mod reorder;
 mod scroll;
 mod text;
 mod vector;
+#[cfg(feature = "providers")]
+pub mod views;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 #[cfg(feature = "commands")]
@@ -123,6 +125,8 @@ struct WindowState {
     visit: Rc<Cell<Option<u64>>>,
     serial: Rc<Cell<u64>>,
     widgets: HashMap<Target, Native>,
+    #[cfg(feature = "providers")]
+    views: views::Registry,
     clock: Rc<Clock>,
     input: Sender<Action>,
 }
@@ -265,7 +269,13 @@ impl WindowState {
             let mut native = if reuse {
                 old.remove(&target).unwrap()
             } else {
-                let mut new = Native::create(&c, self.input.clone(), self.serial.clone());
+                let mut new = Native::create(
+                    &c,
+                    self.input.clone(),
+                    self.serial.clone(),
+                    #[cfg(feature = "providers")]
+                    &self.views,
+                )?;
                 if c.kind == Kind::Field {
                     self.editors
                         .fields
@@ -295,6 +305,10 @@ impl WindowState {
                 new
             };
             native.apply(&c, frame.edit);
+            #[cfg(feature = "providers")]
+            if let Some(child) = &mut native.child {
+                child.apply(c.child_data()?.1)?;
+            }
             if popup {
                 self.widgets.insert(target, native);
                 continue;
@@ -624,6 +638,7 @@ pub fn run_providers(
     identity: [u8; 32],
     release: &[u8],
     packages: Vec<crate::providers::Package>,
+    factories: &[&[(&str, views::Factory)]],
 ) -> Result<(), String> {
     let provider = api::Provider::Providers;
     let Some((bytes, dev)) = package(provider)? else {
@@ -648,11 +663,13 @@ pub fn run_providers(
         return Err("Linux package registry and release disagree".into());
     }
     let calls = crate::providers::Services::start(&plan, packages)?;
+    let views = views::Registry::bind(&plan, &calls, factories)?;
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }
     use api::providers::Transport;
     let options = Options {
+        views,
         dev,
         ..Default::default()
     };
@@ -764,6 +781,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "providers")]
+    views: views::Registry,
     #[cfg(feature = "commands")]
     member: Option<windows::Member>,
     #[cfg(feature = "account")]
@@ -802,6 +821,8 @@ fn new_window(name: &str) -> Window {
 async fn session(
     name: String,
     Options {
+        #[cfg(feature = "providers")]
+        views,
         #[cfg(feature = "commands")]
         member,
         #[cfg(feature = "account")]
@@ -1033,6 +1054,8 @@ async fn session(
         visit,
         serial: Rc::default(),
         widgets: HashMap::new(),
+        #[cfg(feature = "providers")]
+        views,
         clock: clock.clone(),
         input,
     };

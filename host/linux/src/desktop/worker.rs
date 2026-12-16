@@ -29,6 +29,8 @@ impl Receipt {
 }
 
 pub(super) enum Action {
+    #[cfg(feature = "providers")]
+    Child(Target, views::Message),
     #[cfg(feature = "drag-trial")]
     Transfer(Box<drag::Event>),
     #[cfg(feature = "world-trial")]
@@ -72,7 +74,19 @@ pub(super) struct Port {
     pub snap: [scroll::Stops; 2],
 }
 
+#[cfg(feature = "providers")]
+impl Control {
+    pub fn child_data(&self) -> Result<(&str, &str), String> {
+        self.child
+            .as_deref()
+            .and_then(|data| data.split_once('\0'))
+            .ok_or_else(|| "invalid Linux view payload".into())
+    }
+}
+
 pub(super) struct Control {
+    #[cfg(feature = "providers")]
+    child: Option<String>,
     #[cfg(feature = "commands")]
     pub form: Option<Box<exact_core_engine::forms::FormState>>,
     #[cfg(feature = "commands")]
@@ -414,6 +428,8 @@ fn project(
                 .is_some_and(|name| panes.contains(name));
         let mut runs = Vec::new();
         let title = match kind {
+            #[cfg(feature = "providers")]
+            Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
                 runs = text::runs(scene, companion, node, &mut text);
@@ -591,6 +607,12 @@ fn project(
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         controls.push(Control {
+            #[cfg(all(feature = "providers", not(exact_native)))]
+            child: None,
+            #[cfg(all(feature = "providers", exact_native))]
+            child: scene
+                .row::<exact_scene::NativeViewData>(node)
+                .map(|(_, data)| data.clone()),
             handle: if meta.height_drag {
                 height::resolve(host, node)
             } else {
@@ -1113,6 +1135,14 @@ pub(super) fn drive<const MOTION: bool>(
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
                 #[cfg(feature = "reader-trial")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
+                #[cfg(feature = "providers")]
+                Action::Child(t, message)
+                    if message.active()
+                        && live(*t)
+                        && surface.view.snapshot.item(t.node).is_some_and(|i| {
+                            i.node.flags & flag::DISABLED == 0
+                                && Kind::of(i.node.kind) == Some(Kind::NativeView)
+                        }) => {}
                 Action::Size(w, h) if dimensions(*w, *h)? != surface.view.size => {}
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}

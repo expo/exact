@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import sys
@@ -257,8 +258,38 @@ def check_photo(app, get):
         connection.close()
 
 
+def item_codes(executable, searches):
+    def text(field):
+        value = field.queryText()
+        return value.getText(0, value.characterCount)
+
+    with window(executable) as (app, get, click, send):
+        get("Outer Layers")
+        focus(app, send)
+        assert get("Search").queryAction().doAction(0)
+        for code in ("  jkt-12  ", "wEsT-7"):
+            field = get("Enter item code", spi.ROLE_TEXT)
+            assert text(field) == ""
+            click(field)
+            send("type", "--delay", 10, code)
+            until(app, "item code", lambda: text(field) == code)
+            query = get("Search products", spi.ROLE_TEXT)
+            click(query)
+            assert text(query) == ""
+            click(field)
+            assert text(field) == code
+            send("key", "Return")
+            expected = code.strip().upper()
+            until(app, "normalized search", lambda: text(query) == expected and expected in searches)
+            get("81 results")
+            click(query)
+            send("key", "ctrl+a", "BackSpace")
+        assert text(get("Enter item code", spi.ROLE_TEXT)) == ""
+        assert searches == ["JKT-12", "WEST-7"], searches
+
+
 def shop(cli, folder, check_product=check_photo):
-    # Exercise the catalogue and cart separately from the app-owned item scanner.
+    searches = []
     project = Path("apps/shop")
     operations = []
     fixtures = {
@@ -295,37 +326,25 @@ def shop(cli, folder, check_product=check_photo):
             operations.append(operation)
             if operation == "CartLinesUpdate":
                 assert request["variables"]["lines"] == [{"id": "line-outer-01", "quantity": 2}]
-            file = project / "data" / (fixtures[operation] + ".json")
+            if operation == "Search":
+                searches.append(request["variables"]["query"])
+                fixture = "search-1"
+            else:
+                fixture = fixtures[operation]
+            file = project / "data" / (fixture + ".json")
             self.reply(json.loads(file.read_text().replace("https://shop.example", origin)))
 
     with service(Shop, 0, certificate(folder)) as server:
         origin = f"https://127.0.0.1:{server.server_port}"
         root = folder / "shop"
-        root.mkdir()
+        shutil.copytree(project / "modules", root / "modules")
         for source in [*project.glob("*.contract"), project / "app.json"]:
             text = source.read_text().replace("https://shop.example", origin)
-            if source.name == "app.json":
-                manifest = json.loads(text)
-                assert set(manifest.pop("packages")) == {"local/item-entry", "local/item-code"}
-                text = json.dumps(manifest)
-            elif source.name == "app.contract":
-                # The test drives the same five GraphQL operations. The separate
-                # admission test requires refusal of the complete native app.
-                before, code = text.split("  action enterCode(value: string):")
-                text = before + "  action typed" + code.split("  action typed", 1)[1]
-                panel = '          view(padding-left=16, padding-right=16):\n            item-entry('
-                before, entry = text.split(panel)
-                text = before + entry.split("\n", 1)[1]
-                omitted = (
-                    "use normalize as normalizeItemCode ", "use item-entry ",
-                    "mutation itemCode ", "enterCode =", "enterCode:"
-                )
-                text = "\n".join(line for line in text.splitlines() if not line.strip().startswith(omitted))
             (root / source.name).write_text(text)
         output = subprocess.check_output(
-            [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=60
+            [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900
         )
-        assert json.loads(output)["result"]["host"]["runner"] == "exact-linux-sends"
+        assert json.loads(output)["result"]["host"]["runner"] == "exact-linux-provider"
         executable = json.loads(output)["result"]["product_path"]
         os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
         with window(executable) as (_, get, _, _):
@@ -344,7 +363,8 @@ def shop(cli, folder, check_product=check_photo):
                 assert action.queryAction().doAction(0)
             get("$247.16")
             assert operations == list(fixtures), operations
-        print("Shop HTTPS trust, collection, product JPEG, cart and quantity passed")
+        item_codes(executable, searches)
+        print("Shop HTTPS trust, product JPEG, cart, quantity and item codes passed")
 
 
 if __name__ == "__main__":

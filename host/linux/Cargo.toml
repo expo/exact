@@ -8,6 +8,9 @@ license.workspace = true
 description = "Linux host: the scene painted in whole pixels into a Wayland surface, or headless into a frame"
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+
 [lib]
 bench = false
 

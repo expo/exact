@@ -7,8 +7,11 @@ pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App
 
 pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan) != Provider::Providers
-        || plan.modules.is_empty()
-        || !plan.views.is_empty()
+        || (plan.modules.is_empty() && plan.views.is_empty())
+        || plan
+            .views
+            .iter()
+            .any(|v| !plan.str(v.package).starts_with("local/"))
         || app.workspace.is_some()
         || plan.modules.iter().any(|m| {
             m.live
@@ -17,7 +20,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Linux service presenters require app-local operations without streams or views".into(),
+            "Linux module presenters require app-local operations and views without streams".into(),
         );
     }
     network(app, plan)

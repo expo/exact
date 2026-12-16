@@ -28,7 +28,7 @@ impl Sources {
         }
         for (index, id) in release.implementations.keys().enumerate() {
             let schema = local::load(root, id, Target::Linux)?;
-            let api = codegen::generate_linux_service(&schema)?;
+            let api = codegen::generate_linux(&schema)?;
             syn::parse_file(&api)
                 .map_err(|e| format!("{id} cannot generate Linux bindings: {e}"))?;
             let dir = root.join("modules").join(local::slug(id)?).join("linux");
@@ -70,8 +70,10 @@ impl Sources {
     fn main(&mut self, data: &[u8]) {
         let mut main = String::new();
         let mut packages = String::new();
+        let mut views = String::new();
         for name in &self.packages {
             main.push_str(&format!("mod {name};\n"));
+            views.push_str(&format!("{name}::api::VIEWS,"));
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();
@@ -81,6 +83,7 @@ impl Sources {
         {digest:?},
         include_bytes!("release.json"),
         vec![{packages}],
+        &[{views}],
     )
 }}
 "#
@@ -114,17 +117,17 @@ impl Sources {
 }
 
 const PACKAGE: &str = r#"
-mod api;
+pub mod api;
 mod implementation;
 use exact_linux::providers::Package;
 pub fn package()->Result<Package,String>{
-    Package::linked(include_bytes!("schema.json"),||Box::new(implementation::Provider::default()))
+    Package::linked(include_bytes!("schema.json"),||Box::new(api::Provider::default()))
 }
 "#;
 
 pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, String> {
     if root.join("app.ts").exists() || root.join("app.ibc").exists() {
-        return Err("Linux service packages cannot yet be combined with an app worker".into());
+        return Err("Linux module packages cannot yet be combined with an app worker".into());
     }
     api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
 }
@@ -180,6 +183,33 @@ fn sdk_identity(root: &Path) -> std::io::Result<[u8; 32]> {
     Ok(digest.finalize().into())
 }
 
+fn build_dir(root: &Path, sdk: [u8; 32]) -> std::path::PathBuf {
+    root.join("target/exact-linux/modules")
+        .join(exact_delivery::encode_hex(sdk))
+}
+
+#[test]
+fn seeded_sdk_replacement_cannot_reuse_the_previous_presenter_build() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sdk = root.join("linux-sdk");
+    fs::create_dir(&sdk).unwrap();
+    let source = sdk.join("lib.rs");
+    let write = |bytes: &[u8]| {
+        fs::write(&source, bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        build_dir(root, sdk_identity(&sdk).unwrap())
+    };
+    let first = write(b"pub const REVISION: u8 = 1;");
+    assert_ne!(write(b"pub const REVISION: u8 = 2;"), first);
+    assert_eq!(write(b"pub const REVISION: u8 = 1;"), first);
+}
+
 pub(super) fn link(
     root: &Path,
     app: &api::App,
@@ -223,7 +253,7 @@ pub(super) fn link(
         &version,
         extra.as_bytes(),
         MANIFEST.as_bytes(),
-        &[release as u8],
+        &[release as u8, !plan.views.is_empty() as u8],
     ] {
         hash.update(Sha256::digest(part));
     }
@@ -241,7 +271,7 @@ pub(super) fn link(
     fs::write(cwd.join("Cargo.toml"), manifest).map_err(io)?;
     fs::write(cwd.join("Cargo.lock"), lock).map_err(io)?;
     fs::write(cwd.join("rust-toolchain.toml"), toolchain).map_err(io)?;
-    let target = root.join("target/exact-linux/modules");
+    let target = build_dir(root, version);
     fs::create_dir_all(&target).map_err(io)?;
     let target = target.canonicalize().map_err(io)?;
     let build = fs::File::create(target.join("build.lock")).map_err(io)?;
@@ -255,6 +285,9 @@ pub(super) fn link(
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("CARGO_BUILD_TARGET")
         .env_remove("RUSTUP_TOOLCHAIN");
+    if !plan.views.is_empty() {
+        cargo.env("RUSTFLAGS", "--cfg exact_native");
+    }
     let vendor = sdk.with_file_name("linux-vendor");
     if vendor.is_dir() {
         let path = toml::Value::String(vendor.to_str().ok_or("Linux SDK path needs UTF-8")?.into());

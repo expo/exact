@@ -510,6 +510,49 @@ component App:
 }
 
 #[test]
+fn seeded_linux_widget_planning_checks_the_declared_surface() {
+    let schema =
+        "module:\n  view meter-view:\n    prop prompt: string\n    event entered(value: string)\n";
+    let unsupported = format!("{schema}    command clear() once\n");
+    for (schema, expected) in [(schema, true), (&unsupported, false)] {
+        let files: Files = &[
+            (
+                "app.contract",
+                br#"use meter-view from "local/meter"
+component App:
+  state status = ""
+  action accept(value: string):
+    status = value
+  view:
+    column:
+      meter-view prompt="Search" entered=accept width=200 height=44
+      text status
+"#,
+            ),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.exact.meter","name":"Meter"},"packages":["local/meter"]}"#,
+            ),
+            ("modules/meter/module.contract", schema.as_bytes()),
+            (
+                "modules/meter/linux/lib.rs",
+                br#"compile_error!("check must not run Rust");"#,
+            ),
+        ];
+        let (out, dir) = run("exact check linux", files);
+        assert_eq!(out.exit_code == 0, expected, "{:?}", out.findings);
+        assert!(!dir.0.join("target").exists());
+        if !expected {
+            assert!(
+                out.findings[0].message.contains("command"),
+                "{:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_linux_calls_need_a_matching_typescript_export() {
     let source = include_bytes!("../../../apps/web-fixture/data/app.contract").as_slice();
     let manifest = include_bytes!("../../../apps/web-fixture/data/app.json").as_slice();

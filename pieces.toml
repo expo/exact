@@ -470,6 +470,8 @@ grow = [
   [1, "Use the shared imported-file watch for Linux development (LLP 1231.000)."],
   [256, "Stage Linux providers and check the installed SDK, build inputs and linked application (LLP 1231.000)."],
   [7, "Bind the linked presenter to the selected HTTP dependencies (LLP 1231.000)."],
+  [6, "Link GTK factories and select native scene rows for view packages (LLP 1231.000)."],
+  [25, "Isolate provider builds across in-place SDK upgrades, including preserved timestamps (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -3375,6 +3377,7 @@ grow = [
   [6, "Keep the GTK children of an ordinary untagged box visible when the display omits its metadata (LLP 1231.000)."],
   [421, "Run typed app services off the GTK thread with bounded admission and generation-scoped replies (LLP 1231.000)."],
   [29, "Share submission lifetime and notices with linked services (LLP 1231.000)."],
+  [324, "Mount app-owned GTK children and check each event against its live mount (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -3386,6 +3389,7 @@ ceiling = 3084
 grow = [
   [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
   [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
+  [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
 ]
 
 [[piece]]

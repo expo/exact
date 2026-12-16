@@ -246,6 +246,14 @@ pub struct Services {
 }
 
 impl Services {
+    #[cfg(feature = "providers")]
+    pub(crate) fn retirement(&self, package: &str) -> Result<Arc<AtomicBool>, String> {
+        self.workers
+            .get(package)
+            .map(|worker| worker.retired.clone())
+            .ok_or_else(|| format!("missing Linux owner {package}"))
+    }
+
     pub fn start(plan: &Plan, packages: Vec<Package>) -> Result<Self, String> {
         let mut exports = BTreeMap::new();
         let mut workers = BTreeMap::new();

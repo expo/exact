@@ -823,22 +823,28 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
     })
 }
 
-/// Emit the typed worker side of one Linux package (LLP 1231.000 D29).
-pub fn generate_linux_service(schema: &ModuleSchema) -> Result<String, String> {
+mod linux;
+
+/// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
+pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     if !schema.streams.is_empty()
-        || !schema.views.is_empty()
         || !schema.published_values.is_empty()
-        || schema.operations.is_empty()
+        || (schema.operations.is_empty() && schema.views.is_empty())
     {
         return Err(format!(
-            "{} requires more than a Linux worker service",
+            "{} requires an unsupported Linux module surface",
             schema.package_id
         ));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    out.push_str("use super::implementation::Provider;\n");
+    linux::emit(schema, &mut out)?;
+    if schema.operations.is_empty() {
+        out.push_str("#[derive(Default)] pub(super) struct Provider;\n");
+    } else {
+        out.push_str("pub(super) use super::implementation::Provider;\n");
+    }
     out.push_str("pub trait Operations: Send {\n");
     for op in &schema.operations {
         if op.affinity != ExecutionAffinity::Pool
