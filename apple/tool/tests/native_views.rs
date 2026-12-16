@@ -397,6 +397,18 @@ fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Res
           column position="absolute" left=32 top=300 align-items="flex-start":
             button press=toggle buttonStyle="prominent-glass":
               text (open ? "View Directions" : "Learn More")
+          column position="absolute" left=32 top=370 align-items="flex-start":
+            button press=toggle padding=0:
+              text (open ? "Select All" : "Select")
+          column position="absolute" left=32 top=430 align-items="flex-start":
+            button press=toggle padding-inline=4:
+              text "Select"
+          column position="absolute" left=32 top=490 align-items="flex-start":
+            button press=toggle padding-block=3:
+              text "Select"
+          column position="absolute" left=32 top=550 align-items="flex-start":
+            button press=toggle:
+              text "Select"
           column position="absolute" inset=0 pointer-events="none" padding-bottom="var(--exact-safe-area-inset-bottom, 0px)":
             column flex=1 position="relative" pointer-events="none":
               column position="absolute" right=16 bottom=16 width=74 align-items="center" glassGroup=16 pointer-events="auto":
@@ -494,6 +506,26 @@ final class MapSurface: ExactNativeInstance {
       failures.append("caption \(expected) frame \(more.bounds.size) preferred \(preferred) label \(title.bounds.size) text \(text)")
     }
     if trail.bounds.size != CGSize(width: 152, height: 46) { failures.append("fixed frame") }
+    func caption(_ y: CGFloat) -> UIButton? {
+      window.hitTest(CGPoint(x: 42, y: y + 10), with: nil) as? UIButton
+    }
+    guard let bare = caption(370), let inline = caption(430), let block = caption(490),
+          let standard = caption(550), let title = bare.titleLabel, let caption = standard.titleLabel else {
+      finish("padded button hit")
+      return
+    }
+    let textSize = caption.intrinsicContentSize
+    if bare.currentTitle != (open ? "Select All" : "Select")
+        || bare.bounds.width < title.intrinsicContentSize.width
+        || bare.bounds.width - title.intrinsicContentSize.width > 1
+        || title.bounds.height > title.font.lineHeight + 1
+        || abs(bare.bounds.height - title.intrinsicContentSize.height) > 1
+        || abs(inline.bounds.width - textSize.width - 8) > 1
+        || abs(block.bounds.height - textSize.height - 6) > 1
+        || inline.bounds.height != standard.bounds.height || block.bounds.width != standard.bounds.width
+        || standard.bounds.height <= textSize.height || standard.bounds.width <= textSize.width {
+      failures.append("button padding title \(textSize) zero \(bare.bounds.size) inline \(inline.bounds.size) block \(block.bounds.size) default \(standard.bounds.size)")
+    }
     let safe = window.safeAreaLayoutGuide.layoutFrame
     let point = CGPoint(x: safe.maxX - 53, y: safe.maxY - 39)
     guard let button = window.hitTest(point, with: nil) as? UIButton, button !== surface else {

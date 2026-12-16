@@ -1933,6 +1933,7 @@ grow = [
   [78, "Toggle change-only checkbox and switch controls on hostless Event::Press and record fallback handler details."],
   [3, "Recognize the standard writer on GTK under the same declaration checks as the other native hosts (LLP 1231.000 D29)."],
   [5, "Carry a native button foreground independently of its caption, including a system colour role."],
+  [34, "Resolve UIKit title allowances per axis and retain authored zero padding across layout updates (LLP 1258.003 D1)."],
 ]
 
 [[piece]]
