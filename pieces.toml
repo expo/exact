@@ -1941,6 +1941,7 @@ grow = [
   [5, "Carry a native button foreground independently of its caption, including a system colour role."],
   [34, "Resolve UIKit title allowances per axis and retain authored zero padding across layout updates (LLP 1258.003 D1)."],
   [3, "Dispatch single-line editor measurement separately from text areas."],
+  [7, "Carry the authored length limit with existing field preferences (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -2916,7 +2917,7 @@ grow = [
 [[piece]]
 path = "text"
 check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
-seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal seeded_grapheme_restart seeded_retry_accounts_for_the_inserted_text"
 interface = "text/engine/src/lib.rs"
 ceiling = 13250
 grow = [
@@ -2936,6 +2937,9 @@ grow = [
   [129, "Resolve registered custom plan font stacks across CoreTextShaper and AndroidShaper in text/coretext and text/android (LLP 1019)."],
   [6, "Invoke session-owned Tier2Shaper instance methods via CallObjectMethodA in text/android/src/jni.rs (P12)."],
   [104, "Load bundled custom font bytes via CTFont::from_bytes, CTFont::main_bundle_resources_dir, and Fonts::register_bundled_family in text/coretext (Wave 5 macOS dogfood)."],
+  [33, "Release preparation windows after reflow and check edit boundaries across wraps (LLP 1186 E9, LLP 1197 D3)."],
+  [11, "Locate each edit window in source bytes for retained Windows font handles (LLP 1186 E9, LLP 1197 D3)."],
+  [9, "Bound repeated preparation by edited bytes when line breaks move after a paste (LLP 1186 E9, LLP 1197 D3)."],
 ]
 
 [[piece]]
@@ -3318,6 +3322,27 @@ grow = [
 ]
 
 [[piece]]
+path = "host/windows/form"
+check = "cargo test -p exact-windows-form"
+seeded = "cargo test -p exact-windows-form seeded_"
+interface = "host/windows/form/src/lib.rs"
+ceiling = 2854
+
+[[piece]]
+path = "host/windows/password"
+check = "cargo test -p exact-windows-password"
+seeded = "cargo test -p exact-windows-password seeded_"
+interface = "host/windows/password/src/lib.rs"
+ceiling = 360
+
+[[piece]]
+path = "host/windows/editor"
+check = "cargo test -p exact-windows-editor"
+seeded = "cargo test -p exact-windows-editor seeded_"
+interface = "host/windows/editor/src/lib.rs"
+ceiling = 4989
+
+[[piece]]
 path = "host/windows"
 check = "cargo test -p exact-windows"
 seeded = "cargo test -p exact-windows seeded_"
@@ -3338,6 +3363,8 @@ grow = [
   [37, "Sample a bounded run of queued wheel input and keep the next distinct event for dispatch (LLP 1197 D1)."],
   [31, "Compile the native tally shaders during the Windows build and share their entry points with cross builds (LLP 1197 D4)."],
   [2, "Use verified static input rows in the Windows hardware trial (LLP 1197 D4)."],
+  [65, "Admit a plan before launch and bind queued input to displayed targets in each app session (LLP 1197 D1)."],
+  [18, "Link the same Windows compatibility and DPI manifest into the MSVC apps and reference tests (LLP 1197 D2, D6)."],
 ]
 
 [[piece]]
@@ -3438,6 +3465,8 @@ grow = [
   [81, "Bind ordered GTK writes to one foreground interval and retire them on focus loss (LLP 1231.000 D29)."],
   [172, "Route each committed view command to its original GTK child after applying the frame and retire it on focus loss (LLP 1231.000 D29)."],
   [146, "Keep local time and handle late wakes in a separate GTK query presenter (LLP 1231.000 D30)."],
+  [26, "Register each Windows display session with its app before opening the URL (LLP 1197 D1)."],
+  [26, "Release old turns and check edits while a display revision waits for presentation (LLP 1197 D2, LLP 1231 D2)."],
 ]
 
 [[piece]]
