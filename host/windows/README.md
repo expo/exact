@@ -403,6 +403,29 @@ pixels. A layout that clips or overlaps controls will close with an error.
 The preview rejects conditional fields, styled or disabled buttons,
 other controls, services and password fields in supplied plans.
 
+## Compare hardware and software field painting
+
+To try hardware Direct2D for ordinary editable fields, run
+`cargo run -p exact-windows-form --features gpu-fields` on Windows.
+The form still copies the pixels to each child window through GDI.
+Password fields use the software painter. Omit the feature for the
+default software build.
+
+Run each comparison alone in a signed-in session. Each uses a separate
+desktop. The first two compare each edit with a fresh paint on the
+same renderer. They cover the last line and a middle line above text
+that crosses the edited columns. The third compares software and
+hardware pixels, selection and accessibility geometry. The fourth
+times local editing through the window copy in a single line and a
+five-line note. All except the first require hardware rendering.
+
+```powershell
+cargo test --profile host-dev -p exact-windows-form --test mixed device::seeded_tail_repaint_matches_a_fresh_field -- --ignored --nocapture
+cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::seeded_hardware_repaint_matches_a_fresh_field -- --ignored --nocapture
+cargo test -p exact-windows-form --features gpu-fields --test mixed device::seeded_device_field -- --ignored --nocapture
+cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::paired_field_copy_cost -- --ignored --nocapture
+```
+
 ## Check the editor
 
 Run the [submission test](form/tests/desktop/actions.rs) alone in a

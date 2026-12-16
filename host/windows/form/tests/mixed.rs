@@ -15,6 +15,8 @@ use windows_core::{w, Result};
 
 #[path = "desktop/conversion.rs"]
 mod conversion;
+#[path = "desktop/device.rs"]
+mod device;
 #[path = "desktop/ranges.rs"]
 mod ranges;
 #[cfg(feature = "apps")]

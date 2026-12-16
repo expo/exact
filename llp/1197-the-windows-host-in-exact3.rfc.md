@@ -389,6 +389,23 @@ selection, composition, new fonts, other movement, resize or scale change.
 [Compare pixels](../host/windows/tests/multiline.rs) at four scales with and without wrapping, scroll, undo, stacked
 marks, joined emoji and selections. Time local flush and presentation separately.
 
+For a note with several paragraphs, use the same comparison when exactly
+one paragraph changes below the top of the field. Require the same
+surface, wrap width, paragraph count and origins. Keep the bitmap in
+place. For each partial repaint, use the same run bounds on every row.
+An earlier paragraph can reach down into the damaged area. A later
+one can start outside the damaged columns and still cross both edges.
+[Check every pixel](../host/windows/form/tests/desktop/device.rs) against
+a fresh paint on the same renderer after each of 65 edits. Cover both
+the last and middle paragraphs, wrapping, mixed scripts, combining
+marks and scale changes on software and hardware.
+
+On one Windows 11 x64 host, the median of four 95th percentiles for
+editing the last line of a five-line note fell from 4.87 to 1.21 ms
+on software and from 7.12 to 2.51 ms on hardware. Alternate builds
+and measure 400 edits per painter per run through the local window
+copy. Single-line times overlapped. Measure presentation separately.
+
 Defer ordinary paragraphs from 8,192 UTF-16 units and dense ones from 1,024.
 Count a paragraph as dense if at least two thirds of its units are in
 U+3400–4DBF, U+4E00–9FFF, U+1F000–1FBFF, U+FE0F or single-unit extended
@@ -717,6 +734,24 @@ before publishing its new position. [Check](../host/windows/editor/tests/tsf.rs)
 the position during a copy, on failure, after a height change and on focus loss.
 An edit retires geometry. A transform invalidates layout before the next
 query. Test a real TSF composition and a hit on its glyph.
+
+The optional `gpu-fields` trial shares one [hardware-only Direct2D
+target](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_render_target_type)
+among ordinary fields of a form. Create it on the first draw that needs
+it. Bind the field's own bitmap, draw text and selection with the same
+layout and finish the GDI copy before publishing geometry. Keep password
+fields, placeholders and decorated layouts on software. If initialization
+or drawing fails, discard the device resources and repaint in software.
+Keep the software default. A [DC render target](https://learn.microsoft.com/en-us/windows/win32/direct2d/direct2d-and-gdi-interoperation-overview)
+still copies the result back to the window.
+
+[Compare](../host/windows/form/tests/desktop/device.rs) caret, selection,
+visible ranges, screen rectangles, hits and every channel at 96, 120, 144
+and 192 DPI. Allow up to 12 levels per channel for rasterization, 16
+within the color emoji's rectangle and a total below one level per
+32 pixels. Alternate the two painters on the same field for four pairs
+of 100 timed replacements. Exclude 20 warmups per batch. Measure from
+the first UTF-16 unit through local copy and caret placement.
 
 [Hold the engine](../host/windows/tests/field.rs) until system input appears on
 the desktop. Check Contract echoes in order. Time from the first UTF-16 unit
