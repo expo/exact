@@ -226,7 +226,11 @@ fn binding_in<const SELECT: u32>(
                 && (id == StylePropId::FONT_SIZE
                     || matches!(
                         original.as_str(),
-                        Some("-exact-grouped-row-inset" | "-exact-grouped-row-padding-end")
+                        Some(
+                            "-exact-grouped-row-inset"
+                                | "-exact-grouped-row-padding-end"
+                                | "-exact-grouped-label-inset"
+                        )
                     )) {
                 Some(crate::StyleColumn::Ios)
             } else {
