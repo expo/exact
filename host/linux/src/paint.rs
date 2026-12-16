@@ -839,11 +839,7 @@ fn lines(
         clip.rect.y,
         |line, width| {
             let spare = rect.w - (width * scale) as i32;
-            let left = match alignment {
-                1 => rect.x + spare.max(0) / 2,
-                2 => rect.x + spare.max(0),
-                _ => rect.x,
-            };
+            let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
             let top = rect.y + (index * font::LINE * scale) as i32;
             frame.text(line, left, top, scale, clip, ink);
             index += 1;
