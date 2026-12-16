@@ -403,6 +403,9 @@ pub(super) fn finite_lower(
     #[cfg(not(test))]
     let use_lazy = true;
     scope.lazy_conditions = use_lazy;
+    if scope.budgeted {
+        super::alternatives::reset();
+    }
     let mut traps = false;
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {

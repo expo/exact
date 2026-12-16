@@ -38,8 +38,18 @@ pub(crate) fn site_scope(
     parent: Option<exact_plan::NodesId>,
     arm: Option<exact_plan::ArmsId>,
 ) -> Scope {
+    site_scope_cached(plan, parent, arm, &mut [])
+}
+/// [`site_scope`], classifying each enclosing match once per `failures` (one slot per region). A pass over many sites
+/// under the same matches otherwise lowers every match subject again for each site.
+pub(crate) fn site_scope_cached(
+    plan: &Plan,
+    parent: Option<exact_plan::NodesId>,
+    arm: Option<exact_plan::ArmsId>,
+    failures: &mut [Option<bool>],
+) -> Scope {
     arm.or_else(|| parent.and_then(|node| crate::projection::enclosing_arm(plan, node)))
-        .map(|a| Scope::at_arm(plan, a))
+        .map(|a| Scope::with_arm_cache(plan, a, failures))
         .unwrap_or_default()
 }
 pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
