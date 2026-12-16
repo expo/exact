@@ -1140,9 +1140,12 @@ extension SessionView {
       offset: offset, maximum: axis.maximum, across: axis.across, interactive: live,
       completed: completed)
     guard scrollReports.observer == nil else { return }
-    let obs = CFRunLoopObserverCreateWithHandler(
-      nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
-    ) { [weak self] _, _ in
+    // A busy loop can skip sleep for several clip movements. Give the
+    // worker the latest offset before the next batch of sources in that case.
+    let activities: CFRunLoopActivity =
+      macCoreOffMain ? [.beforeSources, .beforeWaiting] : .beforeWaiting
+    let obs = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, false, 1_000_000) {
+      [weak self] _, _ in
       self?.flushMacScrollReports()
     }
     scrollReports.observer = obs

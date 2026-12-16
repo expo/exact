@@ -135,7 +135,7 @@ fn a_list_populated_and_revealed_in_one_turn_publishes_the_requested_row() {
 #[cfg(exact_host_appkit)]
 #[test]
 fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
-    use super::failure_tests::test_host;
+    use super::failure_tests::grid_engine;
     use super::*;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
@@ -165,16 +165,7 @@ fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
     .unwrap();
     let plan = contract::compile_path(&source).unwrap();
     assert_eq!(plan.icons.len(), 2);
-    let mut host = CoreEngine::new(
-        &plan,
-        7,
-        test_host(Viewport {
-            width: 320.,
-            height: 480.,
-            font: 16.,
-        }),
-    )
-    .unwrap();
+    let mut host = grid_engine(&plan, 7, 480.);
     host.open("/").unwrap();
     let h = host.take_revision().unwrap().unwrap().header;
     assert_eq!(
