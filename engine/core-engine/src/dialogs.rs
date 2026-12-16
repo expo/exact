@@ -8,7 +8,7 @@ pub(super) struct DialogState {
     pub(super) selected: bool,
     pending_ids: Vec<(DialogAction, String)>,
     pending: Vec<DialogCommand>,
-    in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
+    pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
 }
 
@@ -193,14 +193,6 @@ where
     pub fn back_top_is_guarded(&self) -> bool {
         self.view.sites.back_guards && self.find_active_back_guard().is_some()
     }
-
-    pub(super) fn take_dialog_flight(&mut self, shown: Acknowledgement) -> Vec<DialogCommand> {
-        self.view
-            .dialogs
-            .in_flight
-            .take_if(|(ack, _)| *ack == shown)
-            .map_or_else(Vec::new, |(_, commands)| commands)
-    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> DialogCommands
@@ -216,7 +208,10 @@ where
         if verdict != Verdict::Accepted {
             return Err(verdict);
         }
-        Ok(self.take_dialog_flight(shown))
+        Ok(state::take_commands(
+            &mut self.view.dialogs.in_flight,
+            shown,
+        ))
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {
