@@ -3565,6 +3565,7 @@ grow = [
   [185, "Bind the requested version and build number to a Linux query receipt (LLP 1231.000 D30)."],
   [95, "Check the installed status record and share projection checks with query apps (LLP 1231.000 D30)."],
   [69, "Match the GTK resource presenter to reads, sends and countdowns (LLP 1231.000 D30)."],
+  [24, "Refuse a missing timed query presenter and exercise both builds (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

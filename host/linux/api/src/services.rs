@@ -36,8 +36,10 @@ pub fn select(plan: &Plan) -> Option<Provider> {
         (true, true) => Some(Provider::ActivityQueries),
         #[cfg(feature = "activities")]
         (true, false) => Some(Provider::Activities),
+        #[cfg(feature = "query-clock")]
+        (false, true) if needs_clock(plan) => Some(Provider::TimedQueries),
         #[cfg(feature = "queries")]
-        (false, true) => Some(live::provider(plan)),
+        (false, true) if !needs_clock(plan) => Some(Provider::Queries),
         (false, false) if needs_clock(plan) => Some(Provider::TimedFacts),
         (false, false) if delivery::requested(plan) => Some(Provider::Facts),
         _ => None,
@@ -59,4 +61,26 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
         return Err("Linux presenter does not match the plan's services".into());
     }
     Ok(needs_clock(plan))
+}
+
+#[cfg(all(test, feature = "queries"))]
+#[test]
+fn seeded_clock_never_downgrades_a_timed_query_to_an_untimed_worker() {
+    use exact_plan::{builder::PlanBuilder, BindingsRow, TypeKind, Value};
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    b.source("train", &[], number);
+    b.resource("next", "train", &[], number, None);
+    assert_eq!(select(b.plan()), Some(Provider::Queries));
+    let countdown = BindingsRow {
+        kind: BindingKind::Prop,
+        id: PropId::Datetime as u16,
+        expr: b.constant(&Value::Number(1700000300000.)),
+        written: true,
+    };
+    b.node(NodeType::Text as u8, None, None, 0, &[countdown], &[], None);
+    #[cfg(feature = "query-clock")]
+    assert_eq!(select(b.plan()), Some(Provider::TimedQueries));
+    #[cfg(not(feature = "query-clock"))]
+    assert_eq!(select(b.plan()), None);
 }
