@@ -1261,6 +1261,7 @@ grow = [
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
   [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
+  [196, "Give inline UIKit controls accessible names and touch targets on visible glyphs. Keep plain text accessible, omit truncated runs and let scrolling cancel a press. Link the geometry only for interactive runs and reloadable apps."],
 ]
 
 [[piece]]
