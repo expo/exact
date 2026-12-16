@@ -192,6 +192,10 @@ pub enum Event {
     Submit {
         target: exact_scene::Target,
     },
+    /// An authored context gesture on the current test surface.
+    ContextMenu {
+        node: Node,
+    },
 }
 /// Milliseconds on the session clock at input admission.
 #[derive(Clone, Copy, Serialize, Deserialize)]

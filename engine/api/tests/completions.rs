@@ -35,7 +35,7 @@ fn closed_input(event: exact_engine_api::Event) {
         } => {
             let _ = (target, kind, request, value);
         }
-        Event::Press { node } => {
+        Event::Press { node } | Event::ContextMenu { node } => {
             let _ = node;
         }
         Event::Text { node, text } => {

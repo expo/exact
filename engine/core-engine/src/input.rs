@@ -302,7 +302,7 @@ where
                 *by_ms = Some(session.now() - before);
                 Verdict::Accepted
             }
-            Event::Press { node } | Event::Text { node, .. } => {
+            Event::Press { node } | Event::Text { node, .. } | Event::ContextMenu { node } => {
                 use exact_plan::EventKind::{Input, Press};
                 let Some(id) = self.view.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
@@ -358,15 +358,19 @@ where
                     };
                     (kind, Some(value))
                 } else {
+                    let context = matches!(event, Event::ContextMenu { .. });
                     #[cfg(all(
                         feature = "development",
                         not(exact_core_no_std),
                         not(exact_core_product)
                     ))]
-                    let session = match self.authored_press(id, writes) {
+                    let session = match self.authored_press(id, context, writes) {
                         Some(verdict) => return verdict,
                         None => self.session.as_ref().expect("mounted target"),
                     };
+                    if context {
+                        return Verdict::AppRefused;
+                    }
                     if session.handler(id, Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
                             let target = carried::target_prop(&row.properties).unwrap_or_default();

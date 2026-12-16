@@ -180,6 +180,7 @@ impl Compiled {
 pub(super) struct DevState {
     authored: bool,
     pub(super) focused_field: Option<(exact_core::SlotId, u32)>,
+    pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
     directory: PathBuf,
     locations: Rc<Locations>,
@@ -198,6 +199,7 @@ impl DevState {
         Self {
             authored: false,
             focused_field: None,
+            tracks_context: false,
             open_menu: None,
             directory: PathBuf::from("."),
             locations: locations.into(),
@@ -523,6 +525,7 @@ where
                     exact_scene::NativeEvent::Refresh => EventKind::Refresh,
                 },
             ),
+            Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } => (*node, EventKind::Press),
             Event::Text { node, .. } => (*node, EventKind::Input),
             #[cfg(exact_native)]

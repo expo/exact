@@ -657,6 +657,16 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
         Step::At { location, .. } => return open(client, location),
         Step::Resize { width, height, .. } => return resize(client, *width, *height),
         Step::Tap {
+            form: TapForm::Contextmenu,
+            target,
+            modifiers,
+            ..
+        } if modifiers.is_empty() => {
+            let node = find(client, target)?
+                .ok_or_else(|| format!("the Contract test found no context target {target:?}"))?;
+            Event::ContextMenu { node }
+        }
+        Step::Tap {
             form: TapForm::Press,
             target,
             modifiers,
