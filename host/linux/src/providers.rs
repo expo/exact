@@ -67,6 +67,7 @@ struct Export {
     package: String,
     operation: String,
     fields: Vec<String>,
+    result: Option<Arc<[String]>>,
 }
 
 impl Export {
@@ -105,6 +106,7 @@ struct Pending {
     id: u64,
     cancelled: Arc<AtomicBool>,
     answer: Option<Answer>,
+    result: Option<Arc<[String]>>,
 }
 
 struct Session {
@@ -164,32 +166,50 @@ impl Session {
         &mut self,
         key: u64,
         mut result: Result<Json, String>,
-    ) -> Option<(Answer, Result<Json, String>)> {
+    ) -> Option<(Answer, Result<Value, String>)> {
         let p = self.pending.remove(&key)?;
         let answer = p.answer?;
         if let Err(e) = self.door.deliver_reply(&mut self.leases, p.id, &result) {
             self.door.cancel_call(&mut self.leases, p.id);
             result = Err(format!("module reply refused: {e:?}"));
         }
-        Some((answer, result))
+        let value = result.and_then(|value| match p.result {
+            None => scalar(value),
+            Some(names) => {
+                let Json::Object(mut fields) = value else {
+                    return Err("expected a record reply".into());
+                };
+                if fields.len() != names.len() {
+                    return Err("unexpected field in Linux module reply".into());
+                }
+                names
+                    .iter()
+                    .map(|name| scalar(fields.remove(name).ok_or("missing reply field")?))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Value::record)
+            }
+        });
+        Some((answer, value))
+    }
+}
+
+fn scalar(value: Json) -> Result<Value, String> {
+    match value {
+        Json::Null => Ok(Value::Unit),
+        Json::String(s) => Ok(Value::from(s)),
+        Json::Bool(b) => Ok(Value::Bool(b)),
+        Json::Number(n) => n
+            .as_f64()
+            .map(Value::Number)
+            .ok_or_else(|| "invalid module number".into()),
+        _ => Err("unsupported Linux module result".into()),
     }
 }
 
 fn complete(shared: &Mutex<Session>, key: u64, result: Result<Json, String>) {
     let finished = shared.lock().unwrap().finish(key, result);
     if let Some((answer, result)) = finished {
-        answer.give(result.and_then(|v| {
-            match v {
-                Json::Null => Ok(Value::Unit),
-                Json::String(s) => Ok(Value::from(s)),
-                Json::Bool(b) => Ok(Value::Bool(b)),
-                Json::Number(n) => n
-                    .as_f64()
-                    .map(Value::Number)
-                    .ok_or_else(|| "invalid module number".into()),
-                _ => Err("unsupported Linux module result".into()),
-            }
-        }));
+        answer.give(result);
     }
 }
 
@@ -279,12 +299,28 @@ impl Services {
                 }
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
+                let result = match &op.result {
+                    exact_module_schema::TypeRef::Named { name } => {
+                        let shape = schema
+                            .shapes
+                            .iter()
+                            .find(|s| s.name == *name)
+                            .ok_or_else(|| format!("missing Linux result shape {name}"))?;
+                        // Contract imports module shapes in field name order.
+                        let mut names: Vec<_> =
+                            shape.fields.iter().map(|f| f.name.clone()).collect();
+                        names.sort();
+                        Some(names.into())
+                    }
+                    _ => None,
+                };
                 exports.insert(
                     source.to_string(),
                     Export {
                         package: package.clone(),
                         operation: op.name.clone(),
                         fields,
+                        result,
                     },
                 );
             }
@@ -354,9 +390,9 @@ impl Calls for Services {
                 .lock()
                 .unwrap()
                 .admit(export, key, fields)
-                .map(|job| (&export.package, job))
+                .map(|job| (export, job))
         };
-        let (package, job) = match prepare() {
+        let (export, job) = match prepare() {
             Ok(request) => request,
             Err(e) => return answer.give(Err(e)),
         };
@@ -366,11 +402,12 @@ impl Calls for Services {
                 id: job.context.call.request_id,
                 cancelled: job.context.cancelled.clone(),
                 answer: Some(answer),
+                result: export.result.clone(),
             },
         );
         let dispatched = self
             .workers
-            .get_mut(package)
+            .get_mut(&export.package)
             .unwrap()
             .sender(self.shared.clone())
             .and_then(|tx| {

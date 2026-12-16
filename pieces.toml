@@ -3383,6 +3383,7 @@ grow = [
   [324, "Mount app-owned GTK children and check each event against its live mount (LLP 1231.000)."],
   [42, "Suspend the covered GTK page without dropping its controls or scroll offsets (LLP 1231.000)."],
   [13, "Restore focus to the surviving GTK editor and preserve the insertion point after a dialog (LLP 1231.000)."],
+  [35, "Return validated module records to the engine in field name order (LLP 1231.000)."],
 ]
 
 [[piece]]

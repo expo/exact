@@ -445,6 +445,20 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
 }
 
 #[test]
+fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
+    let app = App::new();
+    app.file("modules/barcode/linux/lib.rs", "");
+    let generate = |field: &str| {
+        app.file("modules/barcode/module.contract", &format!(
+            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  async read() -> Code\n"
+        ));
+        crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
+    };
+    generate("number").unwrap();
+    assert!(generate("bytes").is_err());
+}
+
+#[test]
 fn seeded_linux_provider_is_one_rooted_source_bound_to_the_release() {
     let app = App::new();
     let id = "local/barcode";

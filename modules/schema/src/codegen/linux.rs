@@ -1,6 +1,48 @@
 //! Typed GTK child bindings for local Linux modules (LLP 1231.000 D29).
 use super::*;
 
+pub(super) fn results(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+    let mut emitted = BTreeSet::new();
+    for op in &schema.operations {
+        let TypeRef::Named { name } = &op.result else {
+            continue;
+        };
+        if !emitted.insert(name) {
+            continue;
+        }
+        let shape = schema
+            .shapes
+            .iter()
+            .find(|s| s.name == *name)
+            .ok_or_else(|| format!("unsupported Linux result {name}"))?;
+        writeln!(
+            out,
+            "impl From<{name}> for Json {{ fn from(reply: {name}) -> Self {{"
+        )
+        .unwrap();
+        out.push_str("let mut record = Json::Object(Default::default());\n");
+        for f in &shape.fields {
+            if f.optional
+                || !matches!(
+                    f.ty,
+                    TypeRef::Bool | TypeRef::String { .. } | TypeRef::Float { .. }
+                )
+            {
+                return Err(format!("unsupported Linux result field {name}.{}", f.name));
+            }
+            writeln!(
+                out,
+                "record[{:?}] = Json::from(reply.{});",
+                f.name,
+                snake_ident(&f.name)
+            )
+            .unwrap();
+        }
+        out.push_str("record\n} }\n");
+    }
+    Ok(())
+}
+
 pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
     let mut registry = String::new();
     for view in &schema.views {

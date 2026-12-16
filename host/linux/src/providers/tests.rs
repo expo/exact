@@ -87,6 +87,41 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
     assert_eq!(host.text("status").as_deref(), Some("2 sample"));
 }
 
+#[test]
+fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
+    let (plan, mut schema) = fixture();
+    let mut fields = schema.operations[0].args.clone();
+    assert_eq!(fields[0].name, "value");
+    fields.push(exact_module_schema::FieldDecl {
+        name: "active".into(),
+        ty: exact_module_schema::TypeRef::Bool,
+        optional: false,
+        doc: String::new(),
+    });
+    schema.shapes.push(exact_module_schema::ShapeDecl {
+        name: "Reading".into(),
+        fields,
+        doc: String::new(),
+    });
+    schema.operations[0].result = exact_module_schema::TypeRef::Named {
+        name: "Reading".into(),
+    };
+    let mut driver = Driver::with_schema(plan, schema);
+    driver.send(1, "record");
+    assert_eq!(
+        driver.reply(1).unwrap(),
+        Value::record(vec![
+            Value::Bool(true),
+            Value::Number(3.),
+            Value::str("west")
+        ])
+    );
+    driver.send(2, "bad record");
+    assert!(driver.reply(2).unwrap_err().contains("reply refused"));
+    driver.send(3, "extra field");
+    assert!(driver.reply(3).is_err());
+}
+
 struct Held {
     entered: mpsc::Sender<String>,
     release: mpsc::Receiver<()>,
@@ -102,6 +137,15 @@ impl Service for Held {
             }
             "panic" => panic!("provider failed"),
             "invalid" => return Ok(Json::Bool(false)),
+            "extra field" => {
+                return Ok(
+                    serde_json::json!({"value":"west","count":3,"active":true,"secret":"ignored"}),
+                )
+            }
+            "record" => return Ok(serde_json::json!({"count":3,"value":"west","active":true})),
+            "bad record" => {
+                return Ok(serde_json::json!({"count":false,"value":"west","active":true}))
+            }
             _ => {}
         }
         Ok(name.into())
@@ -119,6 +163,10 @@ struct Driver {
 impl Driver {
     fn new() -> Self {
         let (plan, schema) = fixture();
+        Self::with_schema(plan, schema)
+    }
+
+    fn with_schema(plan: Plan, schema: ModuleSchema) -> Self {
         let (entered, events) = mpsc::channel();
         let (send, release) = mpsc::channel();
         let package = Package {

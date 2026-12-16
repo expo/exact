@@ -839,6 +839,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
+    linux::results(schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     if schema.operations.is_empty() {
         out.push_str("#[derive(Default)] pub(super) struct Provider;\n");
@@ -851,7 +852,11 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
             || !op.grants.is_empty()
             || !matches!(
                 op.result,
-                TypeRef::Bool | TypeRef::String { .. } | TypeRef::Float { .. } | TypeRef::Unit
+                TypeRef::Bool
+                    | TypeRef::String { .. }
+                    | TypeRef::Float { .. }
+                    | TypeRef::Unit
+                    | TypeRef::Named { .. }
             )
         {
             return Err(format!(
