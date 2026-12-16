@@ -26,6 +26,19 @@ unsafe extern "C" fn measure_fixed(
     };
 }
 
+unsafe fn grid_worker(plan: &[u8], id: u64, font: f32) -> *mut c_void {
+    exact_worker_create_inputs(
+        plan.as_ptr(),
+        plan.len(),
+        id,
+        390.,
+        700.,
+        font,
+        Some(measure_fixed),
+        ptr::null_mut(),
+    )
+}
+
 #[test]
 fn quiet_key_completion_only_wakes_a_registered_waiter() {
     let mut keys = mac::KeyCompletion::default();
@@ -147,16 +160,7 @@ fn refusing_a_whole_frame_waits_for_new_input_and_recovers() {
         .unwrap()
         .encode();
     unsafe {
-        let s = exact_worker_create_inputs(
-            bytes.as_ptr(),
-            bytes.len(),
-            10,
-            390.,
-            700.,
-            16.,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let s = grid_worker(&bytes, 10, 16.);
         let wake = attach_wake(s);
         let rev = take_unsettled(s, &wake);
         assert_ne!(rev.header.whole, 0);
@@ -244,16 +248,7 @@ fn check_haptic_wake(redraw: bool) {
     .unwrap()
     .encode();
     unsafe {
-        let session = exact_worker_create_inputs(
-            plan.as_ptr(),
-            plan.len(),
-            104,
-            390.0,
-            700.0,
-            17.0,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let session = grid_worker(&plan, 104, 17.0);
         let wake = attach_wake(session);
         let first = wait_revision(session, &wake);
         let button = first
@@ -320,16 +315,7 @@ fn worker_delivers_press_and_text_inputs_with_shown_identity() {
     .unwrap()
     .encode();
     unsafe {
-        let session = exact_worker_create_inputs(
-            plan.as_ptr(),
-            plan.len(),
-            101,
-            390.0,
-            700.0,
-            17.0,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let session = grid_worker(&plan, 101, 17.0);
         let wake = attach_wake(session);
         let rev1 = wait_revision(session, &wake);
         let id_ptr = exact_worker_shown_identity(session);
@@ -466,16 +452,7 @@ component App:
     }
 
     unsafe {
-        let session = exact_worker_create_inputs(
-            plan.as_ptr(),
-            plan.len(),
-            102,
-            390.0,
-            700.0,
-            17.0,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let session = grid_worker(&plan, 102, 17.0);
         let wake = attach_wake(session);
         let _rev1 = wait_revision(session, &wake);
 
@@ -634,16 +611,7 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
     }
 
     unsafe {
-        let session = exact_worker_create_inputs(
-            plan.as_ptr(),
-            plan.len(),
-            104,
-            390.0,
-            700.0,
-            17.0,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let session = grid_worker(&plan, 104, 17.0);
         let wake = attach_wake(session);
         let rev1 = wait_revision(session, &wake);
         assert!(exact_worker_live_clock(session, host_clock_ms));
@@ -1009,16 +977,7 @@ fn published_identifiers_come_from_the_taken_worker_revision() {
         .unwrap()
         .encode();
     unsafe {
-        let s = exact_worker_create_inputs(
-            bytes.as_ptr(),
-            bytes.len(),
-            10,
-            390.,
-            700.,
-            16.,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let s = grid_worker(&bytes, 10, 16.);
         let wake = attach_wake(s);
         let rev = wait_revision(s, &wake);
         {
@@ -1068,16 +1027,7 @@ fn published_identifiers_follow_names_across_display_updates() {
     .unwrap()
     .encode();
     unsafe {
-        let s = exact_worker_create_inputs(
-            plan.as_ptr(),
-            plan.len(),
-            10,
-            390.,
-            700.,
-            16.,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let s = grid_worker(&plan, 10, 16.);
         let wake = attach_wake(s);
         let session = &*s.cast::<WorkerSession>();
         let mut revision = wait_revision(s, &wake);
@@ -1195,16 +1145,7 @@ fn held_scroll(fill_queue: bool) {
     .unwrap()
     .encode();
     unsafe {
-        let raw = exact_worker_create_inputs(
-            bytes.as_ptr(),
-            bytes.len(),
-            7,
-            390.,
-            700.,
-            16.,
-            Some(measure_fixed),
-            ptr::null_mut(),
-        );
+        let raw = grid_worker(&bytes, 7, 16.);
         let wake = attach_wake(raw);
         let first = wait_revision(raw, &wake);
         let node = first
