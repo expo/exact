@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 mod authored_scroll;
 mod menus;
+mod named;
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -12,9 +12,13 @@ mod controls_tests;
 mod menu_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
+#[path = "test_driver_tests/tap_name_tests.rs"]
+mod tap_name_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
+#[path = "test_driver_tests/reload_tests.rs"]
+mod reload_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
@@ -1099,11 +1103,9 @@ component App:
     );
     let entry = "export { load } from './items';";
     write("app.ts", entry);
-    write(
-        "items.ts",
-        r#"let reads = 0;
-export function load() { return {title: "Hill " + (++reads)}; }"#,
-    );
+    let items = r#"let reads = 0;
+export function load() { return {title: "Hill " + (++reads)}; }"#;
+    write("items.ts", items);
     let source = r#"test "first"
   clock settle
   expect text "status" == "Hill 1"
@@ -1117,6 +1119,7 @@ test "second"
         assert_eq!(sources, ["load"]);
         let source =
             std::fs::read_to_string(app.join("items.ts")).map_err(|_| "missing items.ts")?;
+        std::fs::remove_file(app.join("items.ts")).unwrap();
         Ok(exact_js_ibex_compile::compile_module("items.ts", &source)
             .unwrap()
             .bytes)
@@ -1144,11 +1147,11 @@ test "second"
         .unwrap();
         if index == 0 {
             std::fs::remove_file(dir.0.join("app.ts")).unwrap();
-            std::fs::remove_file(dir.0.join("items.ts")).unwrap();
         }
     }
 
     write("app.ts", entry);
+    reload_tests::single_test_reload(&dir.0, items, build);
     let refused = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), build);
     assert!(
         refused.findings[0].message.contains("missing items.ts"),
