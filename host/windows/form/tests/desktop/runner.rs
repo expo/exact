@@ -166,14 +166,20 @@ unsafe fn check_journal(client: &IUIAutomation, root: HWND) -> Result<()> {
         let ink = heading();
         ink.iter().any(|p| *p != ink[0]).then_some(ink)
     });
-    let key = |message, key: VIRTUAL_KEY, flags| {
-        PostMessageW(Some(place), message, WPARAM(key.0 as usize), LPARAM(flags))
+    let key = |target, message, key: VIRTUAL_KEY, flags| {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        GetGUIThreadInfo(GetWindowThreadProcessId(root, None), &mut info)?;
+        assert_eq!(info.hwndFocus, target);
+        PostMessageW(Some(target), message, WPARAM(key.0 as usize), LPARAM(flags))
     };
     value.SetValue(&"東京".into())?;
-    key(WM_KEYDOWN, VK_RETURN, 1)?;
+    key(place, WM_KEYDOWN, VK_RETURN, 1)?;
     until("submitted stop", || (heading() != original).then_some(()));
     text.DocumentRange()?.Select()?;
-    key(WM_SYSKEYDOWN, VK_LEFT, (1 << 29) | 1)?;
+    key(place, WM_SYSKEYDOWN, VK_LEFT, (1 << 29) | 1)?;
     until("previous stop", || (heading() == original).then_some(()));
     assert_eq!(
         text.GetSelection()?.GetElement(0)?.GetText(-1)?.to_string(),
@@ -183,9 +189,24 @@ unsafe fn check_journal(client: &IUIAutomation, root: HWND) -> Result<()> {
     let visit = FindWindowExW(Some(root), None, w!("Button"), w!("Visit"))?;
     SendMessageW(visit, BM_CLICK, None, None);
     until("visited stop", || (heading() != original).then_some(()));
-    key(WM_KEYDOWN, VK_BROWSER_BACK, 1)?;
+    key(visit, WM_KEYDOWN, VK_BROWSER_BACK, 1)?;
     until("browser Back", || (heading() == original).then_some(()));
-    SendMessageW(place, WM_UNDO, None, None);
+    let notes = FindWindowExW(Some(root), None, w!("ExactField"), w!("Trip notes"))?;
+    key(visit, WM_KEYDOWN, VK_TAB, 1)?;
+    PostMessageW(
+        Some(notes),
+        WM_KEYDOWN,
+        WPARAM(VK_TAB.0 as usize),
+        LPARAM(1),
+    )?;
+    until("focus after two tabs", || {
+        field
+            .CurrentHasKeyboardFocus()
+            .ok()?
+            .as_bool()
+            .then_some(())
+    });
+    assert_eq!(SendMessageW(place, WM_UNDO, None, None).0, 1);
     assert_eq!(value.CurrentValue()?.to_string(), "");
     Ok(())
 }
