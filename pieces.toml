@@ -378,7 +378,6 @@ interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
   [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
-  [4, "Distinguish AppDrop preview planning from native iOS payload preparation (LLP 1242 D3)."],
   [73, "Resolve installed Android and macOS host parts and prepare AppDrop APKs (LLP 1172.008.002)."],
   [41, "Build local Swift providers and device IPAs from installed parts (LLP 1242)."],
   [3, "List app URL handlers in the linked package inspection (LLP 1172.008.003 D6)."],
