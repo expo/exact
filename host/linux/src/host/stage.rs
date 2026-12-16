@@ -162,6 +162,11 @@ where
         self.present_recycling(painted).map(drop)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
+    pub(crate) fn displayed_frame(&mut self) -> Option<&mut Frame> {
+        self.presented.as_mut().map(|p| &mut p.frame)
+    }
+
     /// Present and give the caller the pixels of the frame this one replaced.
     pub fn present_recycling(&mut self, painted: Painted) -> Result<Vec<u32>, String> {
         let previous = self.presented.replace(painted);

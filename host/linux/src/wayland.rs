@@ -47,6 +47,7 @@ enum Input {
 struct Buffers {
     file: std::fs::File,
     size: (u32, u32),
+    rows: crate::redraw::Rows,
     each: [(wl_buffer::WlBuffer, bool); 2],
 }
 
@@ -278,13 +279,10 @@ impl Surface {
     where
         CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
     {
-        let painted = host.stage();
-        // A denser display is given each pixel as a square of its own pixels.
-        let dense = (self.scale > 1).then(|| painted.frame.scaled(self.scale));
-        let frame = dense.as_ref().unwrap_or(&painted.frame);
-        let size = (frame.width, frame.height);
-        let bytes = (size.0 * size.1 * 4) as usize;
-        if self.buffers.as_ref().map(|b| b.size) != Some(size) {
+        let (width, height) = host.size();
+        let size = (width * self.scale, height * self.scale);
+        let bytes = size.0 as usize * size.1 as usize * 4;
+        if self.shown_scale != self.scale || self.buffers.as_ref().map(|b| b.size) != Some(size) {
             let fd: OwnedFd =
                 rustix::fs::memfd_create("exact-frame", rustix::fs::MemfdFlags::CLOEXEC)
                     .map_err(|e| format!("no memory for the frame: {e}"))?;
@@ -302,7 +300,12 @@ impl Surface {
             };
             let each = [(buffer(0), false), (buffer(1), false)];
             pool.destroy();
-            if let Some(old) = self.buffers.replace(Buffers { file, size, each }) {
+            if let Some(old) = self.buffers.replace(Buffers {
+                file,
+                size,
+                each,
+                rows: Default::default(),
+            }) {
                 for (buffer, _) in old.each {
                     buffer.destroy();
                 }
@@ -312,15 +315,40 @@ impl Surface {
         let Some(free) = buffers.each.iter().position(|(_, held)| !held) else {
             return Ok(());
         };
-        let pixels = xrgb(&frame.pixels);
-        let written = buffers.file.write_all_at(&pixels, (free * bytes) as u64);
-        written.map_err(|e| format!("the frame could not be written: {e}"))?;
+        let mut painted =
+            host.stage_layers::<true>(Vec::new(), &mut buffers.rows.next, |_| Default::default());
+        let scale = self.scale;
+        let span = buffers.rows.transfer(
+            free,
+            &mut painted.frame,
+            host.displayed_frame(),
+            |frame, rows| {
+                if rows.is_empty() {
+                    return Ok(());
+                }
+                let start = rows.start as usize * width as usize;
+                let raw = &frame.pixels[start..rows.end as usize * width as usize];
+                let dense = (scale > 1).then(|| crate::Frame::repeat_pixels(raw, width, scale));
+                let pixels = dense.as_deref().unwrap_or(raw);
+                let offset = free * bytes + start * scale as usize * scale as usize * 4;
+                buffers
+                    .file
+                    .write_all_at(&xrgb(pixels), offset as u64)
+                    .map_err(|e| format!("the frame could not be written: {e}"))
+            },
+        )?;
         buffers.each[free].1 = true;
         self.surface.set_buffer_scale(self.scale as i32);
         self.shown_scale = self.scale;
         self.surface.attach(Some(&buffers.each[free].0), 0, 0);
-        self.surface
-            .damage_buffer(0, 0, size.0 as i32, size.1 as i32);
+        if !span.is_empty() {
+            self.surface.damage_buffer(
+                0,
+                (span.start * scale) as i32,
+                size.0 as i32,
+                (span.len() as u32 * scale) as i32,
+            );
+        }
         self.surface.frame(handle, ());
         self.surface.commit();
         self.pending_configure = false;
