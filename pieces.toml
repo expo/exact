@@ -1285,6 +1285,7 @@ grow = [
   [238, "Share compiled app modules across fresh workers and read committed values during authored tests (LLP 1172.025.000)."],
   [8, "Count a committed list by a final `length` step in an authored state assertion (LLP 1172.025.000)."],
   [32, "Let real time pass with the clock for a hostless test's `clock +N real` step in session/src/test_driver.rs."],
+  [17, "Move a hostless layout measurement by each scrolling ancestor's offset in session/src/state/layout.rs."],
 ]
 
 [[piece]]
@@ -1902,6 +1903,7 @@ grow = [
   [9, "Generate iOS links for the computed line-clamp fixture so it runs with the selected style reader (LLP 1190 C7)."],
   [202, "Track the open auto menu and resolve button, context and command invokers on the mounted test surface (LLP 1021)."],
   [95, "Dispatch scrollend once on hostless scroll events whose offset changed (LLP 1172.002 E7)."],
+  [183, "Apply an authored test engine's scrollLeft and scrollTop requests and answer how far each scroller has travelled in engine/core-engine/src/development/authored_scroll.rs."],
 ]
 
 [[piece]]

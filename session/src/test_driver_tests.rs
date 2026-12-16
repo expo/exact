@@ -15,6 +15,9 @@ mod back_guard_tests;
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
+#[path = "test_driver_tests/authored_scroll_tests.rs"]
+mod authored_scroll_tests;
+
 const APP: &str = r#"type Item = {
   title: string,
 }
