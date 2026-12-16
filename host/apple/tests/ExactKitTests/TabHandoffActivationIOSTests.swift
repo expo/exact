@@ -39,21 +39,61 @@ extension TabHandoffEdge2IOSTests {
         XCTAssertTrue(tabs.selectedViewController === selected)
     }
 
-    func testDirectTabOfferDuringAppearanceTransfersTheStacksSynchronously() throws {
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "direct-tabs", natives: stub)
-        let navigation = session.presenter.navigationHost
-        let tabs = try XCTUnwrap(navigation.tabController)
+    private func adoptingTabs(_ stub: TabContainerStub) -> UITabBarController {
         let destination = UITabBarController()
         stub.makeContainer = { stacks in
             destination.setViewControllers(stacks, animated: false)
             return destination
         }
+        return destination
+    }
+
+    func testColdActivationTransfersTheSelectedStackExactlyOnceAfterAppearance() throws {
+        let stub = TabContainerStub()
+        // A retained UITab pins its controller. Drain UIKit's temporary references before the offer.
+        let nav = try autoreleasepool {
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "adopt-tabs", natives: stub)
+            return session.presenter.navigationHost
+        }
+        let tabs = try XCTUnwrap(nav.tabController)
+        let selected = try XCTUnwrap(nav.tabStack(nav.routerTab))
+        let destination = adoptingTabs(stub)
+        settleTabs(nav)
+        autoreleasepool {
+            beginReappearance(tabs)
+            stub.activate()
+            nav.replayHatches()
+            waitForMainQueue()
+            XCTAssertTrue(stub.offeredTabNodes.isEmpty)
+            XCTAssertTrue(selected.parent === tabs)
+            XCTAssertTrue(nav.syncScheduled)
+            XCTAssertTrue(nav.syncOwed)
+            tabs.endAppearanceTransition()
+        }
+        settleTabs(nav)
+        nav.replayHatches()
+        settleTabs(nav)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
+        XCTAssertTrue(nav.tabOwner === destination)
+        XCTAssertTrue(destination.selectedViewController === selected)
+        XCTAssertTrue(selected.parent === destination)
+    }
+
+    func testDirectTabOfferDuringAppearanceTransfersTheStacksSynchronously() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "direct-tabs", natives: stub)
+        let navigation = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(navigation.tabController)
+        let destination = adoptingTabs(stub)
+        settleTabs(navigation)
         beginReappearance(tabs)
         stub.connect()
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
         XCTAssertTrue(navigation.tabOwner === destination)
         XCTAssertTrue(destination.selectedViewController?.parent === destination)
         tabs.endAppearanceTransition()
+        settleTabs(navigation)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
     }
 
     private func drawnOwner(_ stub: TabContainerStub) throws -> (NavigationHost, DrawnTabContainer) {
