@@ -2116,8 +2116,12 @@ steps and release it as movement slows (LLP 1190 C10).
 A scroll handler receives each position. For a dense list reporting those
 movements, grow the reserve gradually toward two viewports ahead. Allow
 more during acceleration and keep the far row on a turn. Use the remaining
-space inside the fast window for rows already mounted behind the clip
-(LLP 1190 C10). This keeps the opening cost unchanged.
+space inside the fast window for rows already mounted behind the clip.
+When the step fits in one viewport, reserve up to two such steps of
+those rows before filling the forward buffer (LLP 1190 C10). A worker
+reply for the previous direction can then cover a pair of movements
+back through the list without another refill. This leaves the opening
+cost and the 5.2-viewport window limit unchanged.
 
 The mail test holds the quiet interval fixed near the end of the list.
 Small steps and a reversal stay quiet. Two successive movements of 0.17
