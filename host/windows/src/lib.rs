@@ -21,10 +21,9 @@ pub use win32::{run, run_program, with_window};
 mod labels;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
-mod offsets;
 #[path = "win32/wheel.rs"]
 mod wheel;
-use offsets::Effects;
+use display::paint::Effects;
 
 type Sample = dyn FnMut(&Host, Duration, &mut HashMap<u32, Effect>) -> Result<Option<Duration>, String>
     + Send
