@@ -859,3 +859,18 @@ export async function countLetters(text:string) { return forwarded(text) }
         },
     );
 }
+
+#[test]
+fn corpus_find_last_typechecks() {
+    let Some(tools) = resolve_tools_or_skip("find_last") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"export function countLetters(text: string): number {
+        return text.split(" ").findLast(word => word.length > 0)?.length ?? 0;
+    }"#;
+    with_source(dir.path(), source, |req| {
+        let built = build(&tools, &req).unwrap();
+        exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    });
+}
