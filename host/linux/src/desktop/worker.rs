@@ -221,6 +221,7 @@ pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
     }
 }
 
+#[cfg_attr(test, derive(Default))]
 struct Pictures<'a> {
     #[cfg(feature = "commands")]
     panes: &'a [String],
@@ -255,23 +256,9 @@ impl Visits {
     }
 }
 
-#[test]
-fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
-    let mut visits = Visits::default();
-    visits.change(true, false);
-    let page = visits.active;
-    visits.change(false, true);
-    let dialog = visits.active;
-    assert_eq!(visits.page, page);
-    assert_ne!(dialog, page);
-    visits.change(false, false);
-    assert_eq!(visits.active, page);
-    visits.change(false, true);
-    assert_ne!(visits.active, dialog);
-    visits.change(true, true);
-    assert_ne!(visits.page, page);
-    assert_ne!(visits.page, visits.active);
-}
+#[cfg(test)]
+#[path = "../../tests/desktop/projection.rs"]
+mod tests;
 
 fn project(
     host: &Surface<'_>,
@@ -432,6 +419,7 @@ fn project(
                 break;
             }
             if let Some(a) = scene.item(id) {
+                moving |= Kind::of(a.node.kind) == Some(Kind::Pressable);
                 top += a.node.y;
             }
             ancestor = scene.parent(id);
