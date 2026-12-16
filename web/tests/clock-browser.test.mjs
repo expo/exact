@@ -48,7 +48,13 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
       ['admits without helper',s=>s.replace(/const T=[\s\S]*?const session=/,'const session='), 'route', /ReferenceError/],
       ['detached owner',s=>s.replace('if(s!==z||hidden||!r.isConnected)', 'if(s!==z||hidden)'), 'mount'],
     ];
-    for(const [name,mutate,retirement,error]of seeds){expect(mutate(original),name+' must mutate emitted code').not.toBe(original);await expect(compare(mutate,retirement),name).rejects.toThrow(error);console.info('clock seed refused: '+name);}
+    for(const [name,mutate,retirement,error] of seeds){
+      expect(mutate(original),name+' must mutate emitted code').not.toBe(original);
+      const failure=expect(compare(mutate,retirement),name).rejects;
+      if(error) await failure.toThrow(error);
+      else await failure.toThrow();
+      console.info('clock seed refused: '+name);
+    }
     console.info(`clock ${tabs?'tabs visit':'single root'} web/runner: `+JSON.stringify(actual));
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
