@@ -4,6 +4,9 @@
 //! or ownership restriction, so a partially supported binding is never lost.
 #![cfg_attr(exact_core_no_std, no_std)]
 extern crate alloc;
+// The tests compile the shared style parser with its usual crate path.
+#[cfg(test)]
+extern crate self as exact_core_plan;
 #[doc(hidden)]
 pub mod vocab;
 #[cfg(exact_core_no_std)]

@@ -2100,10 +2100,20 @@ doing all the work in one refill can delay the rows needed first.
 Away from the ends, Core can spread the growth across two movements
 while keeping the next two steps covered within the lead limit.
 As a dense list slows into an edge, keep the measured rows that fit in
-the clipped part of the three-step buffer. A return can accelerate before
-the worker replies. Carry the reserve forward for up to three current
+the clipped part of the three-step buffer. Entering the padding at either
+end still leaves those rows available for the return. Measure the buffer
+from the row bounds and report the actual clip position, including padding.
+
+A return can accelerate before the worker replies. Even without a previous
+fast movement, allow three steps ahead up to the ordinary limit of one and
+a half viewports. Carry a larger reserve forward for up to three current
 steps and release it as movement slows (LLP 1190 C10).
-AppKit continues to report the actual clip position.
+
+A scroll handler receives each position. For a dense list reporting those
+movements, grow the reserve gradually toward two viewports ahead. Allow
+more during acceleration and keep the far row on a turn. Use the remaining
+space inside the fast window for rows already mounted behind the clip
+(LLP 1190 C10). This keeps the opening cost unchanged.
 
 The mail test holds the quiet interval fixed near the end of the list.
 Small steps and a reversal stay quiet. Two successive movements of 0.17

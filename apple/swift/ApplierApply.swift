@@ -671,8 +671,11 @@ extension SessionView {
           revision, mounted: created + replaced + reparented + movedRoots + entryScope)
       }
     #endif
-    #if APPEARANCE && (SCROLL || NOTES)
-      applySectionHeaders(self, snapshot, scrolls, touched)
+    #if APPEARANCE
+      groupedLines.apply(self, snapshot, touched, ancestors)
+      #if SCROLL || NOTES
+        applySectionHeaders(self, snapshot, scrolls, touched)
+      #endif
     #endif
     announceModal()
     #if ALERTS
@@ -790,6 +793,7 @@ extension SessionView {
       view.removeFromSuperview()
     }
     #if APPEARANCE
+      groupedLines.retire(id, departing)
       if let layer = layers.removeValue(forKey: id) {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
         #if NAVIGATION || ALERTS
