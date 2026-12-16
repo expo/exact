@@ -472,6 +472,7 @@ grow = [
   [7, "Bind the linked presenter to the selected HTTP dependencies (LLP 1231.000)."],
   [6, "Link GTK factories and select native scene rows for view packages (LLP 1231.000)."],
   [25, "Isolate provider builds across in-place SDK upgrades, including preserved timestamps (LLP 1231.000)."],
+  [-3, "Let the module schema check Linux grants (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -3388,6 +3389,7 @@ grow = [
   [13, "Restore focus to the surviving GTK editor and preserve the insertion point after a dialog (LLP 1231.000)."],
   [35, "Return validated module records to the engine in field name order (LLP 1231.000)."],
   [307, "Reserve and dismiss a GTK editor in the originating session with one typed reply (LLP 1231.000)."],
+  [26, "Check the calling package before writing to the active GTK clipboard (LLP 1231.000)."],
 ]
 
 [[piece]]

@@ -20,11 +20,8 @@ impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut out = Self::default();
         let release = local::inspect(root, plan, Target::Linux)?;
-        if !release.grants.is_empty() || !release.protocol_routes.is_empty() {
-            return Err(
-                "Linux module grants and protocol callbacks require a platform implementation"
-                    .into(),
-            );
+        if !release.protocol_routes.is_empty() {
+            return Err("Linux modules do not support protocol callbacks".into());
         }
         for (index, id) in release.implementations.keys().enumerate() {
             let schema = local::load(root, id, Target::Linux)?;

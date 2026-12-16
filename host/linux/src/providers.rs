@@ -1,7 +1,10 @@
 //! Session-owned Linux module services (LLP 1231.000 D29).
 use crate::{Answer, Calls};
 pub use exact_module_door::CallContext;
-use exact_module_schema::{ExecutionAffinity, ModuleSchema, Target};
+use exact_module_schema::{
+    local::{linux_access, LinuxAccess},
+    ExecutionAffinity, ModuleSchema, Target,
+};
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -66,6 +69,7 @@ const CAPACITY: usize = 32;
 struct Export {
     package: String,
     operation: String,
+    access: LinuxAccess,
     fields: Vec<String>,
     present: bool,
     result: Option<Arc<[String]>>,
@@ -282,6 +286,7 @@ pub(crate) struct Presentation {
     shared: Arc<Mutex<Session>>,
     pub package: String,
     pub operation: String,
+    pub access: LinuxAccess,
     pub arguments: Fields,
     pub key: u64,
     cancelled: Arc<AtomicBool>,
@@ -319,12 +324,17 @@ impl Services {
             .ok_or_else(|| format!("missing Linux owner {package}"))
     }
 
-    pub fn start(plan: &Plan, packages: Vec<Package>) -> Result<Self, String> {
+    pub(crate) fn start(
+        plan: &Plan,
+        packages: Vec<Package>,
+        grants: SessionGrants,
+    ) -> Result<Self, String> {
         let mut exports = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
         for Package { schema, open } in packages {
             let package = &schema.package_id;
+            let access = linux_access(&schema)?;
             if !package.starts_with("local/") || workers.contains_key(package) {
                 return Err(format!("invalid Linux module {package}"));
             }
@@ -364,6 +374,7 @@ impl Services {
                     Export {
                         package: package.clone(),
                         operation: op.name.clone(),
+                        access,
                         fields,
                         present: op.affinity == ExecutionAffinity::Main,
                         result,
@@ -383,14 +394,7 @@ impl Services {
         if exports.len() != plan.modules.len() {
             return Err("unlinked or duplicate Linux operation".into());
         }
-        let mut door = ModuleDoor::new(
-            1,
-            1,
-            Target::Linux,
-            schemas,
-            SessionGrants::default(),
-            false,
-        )?;
+        let mut door = ModuleDoor::new(1, 1, Target::Linux, schemas, grants, false)?;
         for id in workers.keys() {
             door.bind_package(
                 id,
@@ -469,6 +473,7 @@ impl Calls for Services {
             let request = Presentation {
                 shared: self.shared.clone(),
                 package: export.package.clone(),
+                access: export.access,
                 operation: job.operation,
                 arguments: job.arguments,
                 key,

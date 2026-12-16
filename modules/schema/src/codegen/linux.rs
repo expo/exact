@@ -1,5 +1,6 @@
 //! Typed GTK child bindings for local Linux modules (LLP 1231.000 D29).
 use super::*;
+use crate::local::{linux_access, LinuxAccess};
 
 pub(super) fn results(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
     let mut emitted = BTreeSet::new();
@@ -134,6 +135,11 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
 }
 
 pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+    let access = linux_access(schema)?;
+    let effect = match access {
+        LinuxAccess::Plain => "Editor",
+        LinuxAccess::ClipboardWrite => "WriteText",
+    };
     let (pool, main): (Vec<_>, Vec<_>) = schema
         .operations
         .iter()
@@ -145,7 +151,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
     }
     out.push_str("pub trait Operations: Send {\n");
     for op in &pool {
-        signature(out, op, false)?;
+        signature(out, op, None)?;
     }
     out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
     for op in pool {
@@ -156,16 +162,17 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
     let presenter = if main.is_empty() {
         "None"
     } else {
-        out.push_str("pub use exact_linux::desktop::editor::Editor;\nuse super::implementation::Presenter;\npub trait Presentations {\n");
+        writeln!(out, "pub use exact_linux::desktop::editor::{effect};").unwrap();
+        out.push_str("\nuse super::implementation::Presenter;\npub trait Presentations {\n");
         for op in &main {
-            signature(out, op, true)?;
+            signature(out, op, Some(access))?;
         }
-        out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<Editor<Json>,String> {\nmatch method {\n");
+        out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {\nmatch method {\n");
         for op in main {
             arguments(out, op)?;
             writeln!(
                 out,
-                "}}; args.validate()?; Presenter::{}(session,args).map(Editor::encode) }}",
+                "}}; args.validate()?; Presenter::{}(session,args).map({effect}::encode) }}",
                 snake_ident(&op.name)
             )
             .unwrap();
@@ -177,7 +184,11 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
     Ok(())
 }
 
-fn signature(out: &mut String, op: &OperationDecl, present: bool) -> Result<(), String> {
+fn signature(
+    out: &mut String,
+    op: &OperationDecl,
+    present: Option<LinuxAccess>,
+) -> Result<(), String> {
     if !op.grants.is_empty()
         || !matches!(
             op.result,
@@ -191,8 +202,11 @@ fn signature(out: &mut String, op: &OperationDecl, present: bool) -> Result<(), 
         return Err(format!("unsupported Linux operation {}", op.name));
     }
     let mut result = rust_type(&op.result, false);
-    let params = if present {
-        result = format!("Editor<{result}>");
+    let params = if let Some(access) = present {
+        result = match access {
+            LinuxAccess::Plain => format!("Editor<{result}>"),
+            LinuxAccess::ClipboardWrite => "WriteText".into(),
+        };
         "session: &str"
     } else {
         "&mut self, context: &Context"

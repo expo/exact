@@ -667,18 +667,15 @@ pub fn run_providers(
     let catalogue = vector::decode(&app)?;
     let release: exact_module_schema::local::Release =
         serde_json::from_slice(release).map_err(|e| e.to_string())?;
-    if release.target != exact_module_schema::Target::Linux
-        || release.surface.artifact_id != app.id
-        || !release.grants.is_empty()
-        || !release.protocol_routes.is_empty()
-        || !release
-            .implementations
-            .keys()
-            .eq(packages.iter().map(|p| &p.schema.package_id))
-    {
-        return Err("Linux package registry and release disagree".into());
+    if release.surface.artifact_id != app.id {
+        return Err("Linux module application identity changed".into());
     }
-    let mut calls = crate::providers::Services::start(&plan, packages)?;
+    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
+    let grants = exact_module_door::SessionGrants {
+        capabilities: release.linux_capabilities(&schemas)?,
+        ..Default::default()
+    };
+    let mut calls = crate::providers::Services::start(&plan, packages, grants)?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
     let editors = editor::Inbox::connect(&mut calls, factories, &views.session);
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {

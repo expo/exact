@@ -136,3 +136,20 @@ fn seeded_app_owned_views_require_their_native_packages() {
         }
     }
 }
+
+#[test]
+fn seeded_clipboard_writes_require_an_active_foreground_press() {
+    use exact_module_schema::{codegen, local, Target};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/stocktake");
+    let mut schema = local::load(&root, "local/pasteboard", Target::Linux).unwrap();
+    assert_eq!(
+        local::linux_access(&schema).unwrap(),
+        local::LinuxAccess::ClipboardWrite
+    );
+    codegen::generate_linux(&schema).unwrap();
+    schema.operations[0].requires_foreground = false;
+    assert!(codegen::generate_linux(&schema).is_err());
+    schema.operations[0].requires_foreground = true;
+    schema.operations[0].requires_user_activation = false;
+    assert!(codegen::generate_linux(&schema).is_err());
+}

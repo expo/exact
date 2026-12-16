@@ -1,6 +1,7 @@
-//! Present one editor in the window that admitted the call (LLP 1231.000 D29).
+//! Run a presentation in the window that admitted the call (LLP 1231.000 D29).
 use super::views::Bindings;
 use crate::providers::{Fields, Json, Notice, Presentation, Services};
+use exact_module_schema::local::LinuxAccess;
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
     future::{select, Either},
@@ -17,7 +18,20 @@ use std::{
     },
 };
 
-pub type Factory = fn(&str, &str, &Fields) -> Result<Editor<Json>, String>;
+pub type Factory = fn(&str, &str, &Fields) -> Result<Action, String>;
+
+pub enum Action {
+    Editor(Editor<Json>),
+    WriteText(String),
+}
+
+pub struct WriteText(pub String);
+
+impl WriteText {
+    pub fn encode(self) -> Action {
+        Action::WriteText(self.0)
+    }
+}
 
 /// The host owns dismissal. The package supplies the typed outcome for each button.
 pub struct Editor<T> {
@@ -27,12 +41,12 @@ pub struct Editor<T> {
 }
 
 impl<T: Into<Json> + 'static> Editor<T> {
-    pub fn encode(self) -> Editor<Json> {
-        Editor {
+    pub fn encode(self) -> Action {
+        Action::Editor(Editor {
             title: self.title,
             content: self.content,
             finish: Box::new(move |accepted| (self.finish)(accepted).into()),
-        }
+        })
     }
 }
 
@@ -75,14 +89,27 @@ impl Inbox {
         let eligible =
             || request.live() && parent.is_mapped() && parent.is_active() && !card.is_visible();
         if !eligible() {
-            return Err("editor requires the active window".into());
+            return Err("presentation requires the active window".into());
         }
-        let editor = guarded(request, || {
+        let action = guarded(request, || {
             factory(&self.session, &request.operation, &request.arguments)
         })??;
-        if !eligible() || editor.content.parent().is_some() {
-            return Err("editor no longer presentable".into());
+        if !eligible() {
+            return Err("presentation is no longer active".into());
         }
+        let editor = match (request.access, action) {
+            (LinuxAccess::ClipboardWrite, Action::WriteText(text)) => {
+                if text.contains('\0') {
+                    return Err("clipboard text contains a null character".into());
+                }
+                let data = gtk4::gdk::ContentProvider::for_value(&text.to_value());
+                return Ok(parent.clipboard().set_content(Some(&data)).is_ok().into());
+            }
+            (LinuxAccess::Plain, Action::Editor(editor)) if editor.content.parent().is_none() => {
+                editor
+            }
+            _ => return Err("invalid Linux presentation".into()),
+        };
         let dialog = Dialog::new(parent, &editor);
         let choice = dialog.choose();
         let answer = match select(Box::pin(choice), self.requests.next()).await {
