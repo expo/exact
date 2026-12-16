@@ -191,6 +191,10 @@ On the open Duo simulator the vertical list occupied 951 points. It reserved 320
 
 A wider native viewport alone lost the start of the strip. UIKit supplied both insets for a wide scrollable child placed directly in the list. A plain group filling only the safe width yielded zero on both sides. The list’s own measured padding credit distinguishes that group from a fixed gutter. Reuse the scroll adjustment in LLP 1245.000 S3 for any remainder. The first card still starts at x = 348 and the last ends at x = 853 after a swipe. The accessible width stays 547. No card needs a new layout.
 
+### R28. A button can lose its foreground without losing its tint
+
+On a folded Duo simulator the prominent glass button over the photograph had black text on all five launches. It turned white after opening the device. A UIKit button in the same parent had white text, the same indigo tint and no explicit foreground. Clearing the configured label’s attributed text in a plain title update reproduced the loss. Leave the label to the configuration under LLP 1258.003 D1. All five launches then showed white text, as did four launches of the reference. The test on iOS 26.5 also checks that recycling releases the configuration.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
