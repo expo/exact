@@ -1054,6 +1054,9 @@ component App:
                   image "symbol:sf/map" color="#cc4411" testId="explicit"
                   text "Map"
                   image "symbol:forward-chevron"
+                link href="/second" min-height=52:
+                  image "symbol:sf/map" width=15 height=14 testId="small"
+                  text "Small"
             button "Change" press=change testId="change"
             row-panel width=1 height=1
 "##,
@@ -1100,6 +1103,23 @@ final class RowProbe: ExactNativeInstance {
         failures.append("phase \(phase) \(id) got \(actual)")
       }
     }
+    let cell = UIListContentConfiguration.cell()
+    for (id, name) in [("lead", "book.closed"), ("explicit", "map")] {
+      let expected = UIImageView(image: UIImage(systemName: name))
+      expected.preferredSymbolConfiguration = cell.imageProperties.preferredSymbolConfiguration
+      guard let icon = images[id] else { continue }
+      if icon.intrinsicContentSize != expected.intrinsicContentSize || icon.clipsToBounds
+        || icon.contentMode != .center
+      {
+        failures.append("\(id) measured \(icon.intrinsicContentSize), expected \(expected.intrinsicContentSize)")
+      }
+    }
+    if let small = images["small"], let image = small.image {
+      let standard = UIImageView(image: UIImage(systemName: "map"))
+      if image.size != standard.image?.size || small.intrinsicContentSize != standard.intrinsicContentSize
+        || small.contentMode != .scaleAspectFit || small.bounds.size != CGSize(width: 15, height: 14)
+      { failures.append("authored symbol frame lost") }
+    } else { failures.append("missing small symbol") }
     if let arrow = images["arrow"], arrow.image != nil {
       if matches(arrow, 136, 68, 204) || matches(arrow, 17, 136, 68) {
         failures.append("tinted disclosure")

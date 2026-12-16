@@ -1,5 +1,9 @@
+#[path = "actions.rs"]
+mod actions;
 #[path = "held.rs"]
 mod held;
+#[path = "reflow.rs"]
+mod reflow;
 use super::*;
 use exact_windows_form::Form;
 use std::mem::ManuallyDrop;
@@ -86,7 +90,7 @@ fn seeded_service_write_reaches_contract_without_a_key() {
                 FormPlan::decode(&contract::compile(source).unwrap().encode()).unwrap()
             };
             exact_windows::with_window(Some(root), |hwnd| {
-                check_form(HWND(hwnd), plan, Some(scopes)).map_err(|e| e.to_string())
+                check_form(HWND(hwnd), plan, Trial::Services(scopes)).map_err(|e| e.to_string())
             })
             .unwrap();
             UnregisterClassW(
@@ -122,6 +126,37 @@ unsafe fn caret(field: HWND) -> Result<RECT> {
     Ok(r)
 }
 
+unsafe fn paint(field: HWND) -> Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !GetUpdateRect(field, None, false).as_bool() {
+        let remaining = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis();
+        assert!(remaining > 0, "field did not request a repaint");
+        MsgWaitForMultipleObjectsEx(None, remaining as u32, QS_PAINT, MWMO_INPUTAVAILABLE);
+    }
+    UpdateWindow(field).ok()
+}
+
+unsafe fn settle(field: HWND) -> Result<RECT> {
+    let restored = std::time::Instant::now();
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    loop {
+        GetGUIThreadInfo(GetWindowThreadProcessId(field, None), &mut info)?;
+        if info.hwndCaret == field {
+            return caret(field);
+        }
+        assert!(
+            restored.elapsed().as_secs() < 10,
+            "missing caret after reflow"
+        );
+        paint(field)?;
+    }
+}
+
 unsafe fn check_resize(
     window: &Window,
     form: &mut Form,
@@ -149,7 +184,7 @@ unsafe fn check_resize(
         _ => panic!("expected one pending repaint"),
     };
     window.activate(0);
-    let name = &window.fields.get().unwrap()[0];
+    let name = &window.children().fields[0];
     let start = caret(name.hwnd)?;
     let type_char = |ch: char| name.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(0));
 
@@ -179,7 +214,7 @@ unsafe fn check_resize(
         let second = caret(name.hwnd)?;
         assert!(second.left > first.left);
         window.activate(1);
-        caret(window.fields.get().unwrap()[1].hwnd)?;
+        caret(window.children().fields[1].hwnd)?;
         assert_ne!(edge(), focused);
         window.activate(0);
         assert_eq!(edge(), focused);
@@ -257,21 +292,38 @@ unsafe fn check_resize(
     Ok(())
 }
 
-unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) -> Result<()> {
+enum Trial<'a> {
+    Services(&'a [InputScope]),
+    Submit,
+    ReadOnly,
+    Reflow,
+}
+
+unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()> {
     let (queue, events) = Queue::channel();
     let (send, received) = sync_channel(1);
     let window = Window {
         hwnd,
+        routed: plan.routed(),
         outbox: RefCell::new(queue),
         received,
-        fields: OnceCell::new(),
-        last: Cell::new(0),
+        children: RefCell::default(),
+        installing: Cell::default(),
+        #[cfg(feature = "gpu-fields")]
+        device: Default::default(),
+        last: Cell::default(),
         closing: Cell::new(false),
         redraw: Cell::new(Redraw::Idle),
     };
     mount(&window)?;
-    if scopes.is_some() {
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    match trial {
+        Trial::Services(_) => {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        }
+        Trial::Reflow | Trial::ReadOnly => {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        Trial::Submit => (),
     }
     let view = Viewport::read(hwnd)?;
     let mut form = plan.open(view.size()).unwrap();
@@ -279,6 +331,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         let stale = form.present(page.painted).unwrap();
         send.try_send(PaintReply {
             fields: page.fields,
+            buttons: page.buttons,
             revision: page.revision,
             view,
             requested,
@@ -290,8 +343,11 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
     let show = |form: &mut Form, page, view, requested| reply(form, page, Some(view), requested);
     let page = form.stage().unwrap();
     show(&mut form, page, view, false);
-    let Some(scopes) = scopes else {
-        return check_submit(&window, &mut form, &events);
+    let scopes = match trial {
+        Trial::Submit => return actions::check_submit(&window, &mut form, &events),
+        Trial::ReadOnly => return reflow::check_read_only(&window, &events),
+        Trial::Reflow => return reflow::check(&window, &mut form, &events),
+        Trial::Services(scopes) => scopes,
     };
     if !scopes.is_empty() {
         let manager: ITfThreadMgr =
@@ -299,7 +355,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         let client = manager.Activate()?;
         for i in (0..scopes.len()).chain([0]) {
             window.activate(i);
-            assert_eq!(GetFocus(), window.fields.get().unwrap()[i].hwnd);
+            assert_eq!(GetFocus(), window.children().fields[i].hwnd);
             let context = manager.GetFocus()?.GetTop()?;
             let input: ITfEditSession = Input {
                 context: context.clone(),
@@ -315,7 +371,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
     }
     check_resize(&window, &mut form, &events, reply)?;
     window.activate(2);
-    let notes = window.fields.get().unwrap()[2].hwnd;
+    let notes = window.children().fields[2].hwnd;
     assert_eq!(GetFocus(), notes);
     UpdateWindow(notes).ok()?;
     assert!(!GetUpdateRect(notes, None, false).as_bool());
@@ -394,7 +450,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
     form.present(next.painted).unwrap();
 
     // A delayed renderer can move the caret or the focus before it replies.
-    let fields = window.fields.get().unwrap();
+    let fields = &window.children().fields;
     let note = &fields[2];
     let code = &fields[1];
     let next_edit = || {
@@ -583,6 +639,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         form.present(page.painted).unwrap();
         send.try_send(PaintReply {
             fields: page.fields,
+            buttons: page.buttons,
             revision: displayed,
             view: Some(view),
             requested: false,
@@ -664,35 +721,6 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
     unicode(notes, '🦊' as usize, 2)?;
     let dispatch = input.elapsed();
     assert!(next_edit().is_none(), "X overtook Home");
-    let paint = |field: HWND| -> Result<()> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !GetUpdateRect(field, None, false).as_bool() {
-            let remaining = deadline
-                .saturating_duration_since(std::time::Instant::now())
-                .as_millis();
-            assert!(remaining > 0, "field did not request a repaint");
-            MsgWaitForMultipleObjectsEx(None, remaining as u32, QS_PAINT, MWMO_INPUTAVAILABLE);
-        }
-        UpdateWindow(field).ok()
-    };
-    let settle = |field: HWND| -> Result<RECT> {
-        let restored = std::time::Instant::now();
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        loop {
-            GetGUIThreadInfo(GetWindowThreadProcessId(field, None), &mut info)?;
-            if info.hwndCaret == field {
-                return caret(field);
-            }
-            assert!(
-                restored.elapsed().as_secs() < 10,
-                "missing caret after reflow"
-            );
-            paint(field)?;
-        }
-    };
     let placed = loop {
         assert!(
             before.elapsed().as_secs() < 10,
@@ -1241,7 +1269,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
 
 unsafe fn check_drag(window: &Window, index: usize) -> Result<()> {
     use exact_windows_editor::tsf::Motion;
-    let field = &window.fields.get().unwrap()[index];
+    let field = &window.children().fields[index];
     let hwnd = field.hwnd;
     let mut area = RECT::default();
     GetClientRect(hwnd, &mut area)?;
@@ -1346,84 +1374,5 @@ unsafe fn check_drag(window: &Window, index: usize) -> Result<()> {
     window.activate(1);
     assert_ne!(GetCapture(), hwnd, "drag survived a focus switch");
     window.activate(index);
-    Ok(())
-}
-
-#[test]
-#[ignore = "run alone on Windows with the form window hidden"]
-fn seeded_hidden_submit_honors_key_order_and_undo() {
-    let source = include_str!("../../contact.contract");
-    let plan = FormPlan::decode(&contract::compile(source).unwrap().encode()).unwrap();
-    unsafe {
-        exact_windows::with_window(Some(root), |hwnd| {
-            check_form(HWND(hwnd), plan, None).map_err(|e| e.to_string())
-        })
-        .unwrap();
-        UnregisterClassW(
-            w!("ExactField"),
-            Some(GetModuleHandleW(None).unwrap().into()),
-        )
-        .unwrap();
-    }
-}
-
-unsafe fn check_submit(window: &Window, form: &mut Form, events: &Receiver<Event>) -> Result<()> {
-    let field = &window.fields.get().unwrap()[2];
-    assert!(!IsWindowVisible(window.hwnd).as_bool());
-    window.activate(2);
-    assert_eq!(GetFocus(), field.hwnd);
-    let type_digit = |ch: char| field.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(1));
-    let enter = |flags| {
-        field.key(
-            window,
-            &MSG {
-                hwnd: field.hwnd,
-                message: WM_KEYDOWN,
-                wParam: WPARAM(VK_RETURN.0 as usize),
-                lParam: LPARAM(flags),
-                ..Default::default()
-            },
-        )
-    };
-    type_digit('4')?;
-    assert!(enter(1)?);
-    type_digit('5')?;
-    assert!(enter(0x40000002)?);
-    let drain = |form: &mut Form| {
-        let mut count = 0;
-        for event in events.try_iter() {
-            match event {
-                Event::Edit(edit) => form.edit(edit).unwrap(),
-                Event::Submit {
-                    field,
-                    displayed,
-                    revision,
-                } => {
-                    form.submit(field, displayed, revision).unwrap();
-                    count += 1;
-                }
-                Event::Paint(_) => (),
-                Event::Close => panic!("closed during submit"),
-            }
-        }
-        count
-    };
-    assert_eq!(drain(form), 1);
-    let presented = |text: &str, form: &mut Form| {
-        for _ in 0..3 {
-            let page = form.stage().unwrap();
-            if !form.present(page.painted).unwrap() {
-                assert!(page.labels.iter().any(|l| l.text == "Reviewing party of 4"));
-                assert!(page.labels.iter().any(|l| l.text == text));
-                return;
-            }
-        }
-        panic!("pending form revision");
-    };
-    presented("45", form);
-    assert_eq!(field.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
-    assert_eq!(drain(form), 0);
-    presented("4", form);
-    assert_eq!(GetFocus(), field.hwnd);
     Ok(())
 }

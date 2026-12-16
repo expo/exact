@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc, Mutex, OnceLock, Weak,
+    },
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_core::{implement, ComObject, Interface, OutRef, Ref, Result, PCWSTR};
@@ -26,6 +29,7 @@ struct Mapping {
 
 #[derive(Default)]
 struct Table {
+    stop: Option<Arc<AtomicBool>>,
     reuse: bool,
     dense: bool,
     options: OnceLock<Options>,
@@ -50,14 +54,14 @@ fn ascii_letter(c: u16) -> bool {
 // Frequent font changes can stall input even when every label is different.
 // Count switches during the density scan without changing which searches shorten.
 pub(super) fn defer_layout(units: usize, text: impl Iterator<Item = u16>) -> bool {
-    let mut latin = false;
+    let mut after_ascii = false;
     let mut switches = 0;
     let counted = text.inspect(|&c| {
-        if ascii_letter(c) {
-            latin = true;
-        } else if latin && label_unit(c) {
+        if ascii_letter(c) || matches!(c, 0x30..=0x39) {
+            after_ascii = true;
+        } else if after_ascii && label_unit(c) {
             switches += 1;
-            latin = false;
+            after_ascii = false;
         }
     });
     dense_fallback(units, counted) || (units >= DENSE_PARAGRAPH && switches * 32 >= units)
@@ -88,11 +92,16 @@ fn dense_fallback(units: usize, text: impl Iterator<Item = u16>) -> bool {
 }
 
 impl Table {
-    fn for_text(text: &[u16]) -> Option<Arc<Self>> {
-        let reuse = frequent(text);
+    fn for_text(text: &[u16], stop: Option<&Arc<AtomicBool>>) -> Option<Arc<Self>> {
+        // On the worker, a repeated font request is also a chance to
+        // stop a stale measurement before shaping thousands of runs.
+        let reuse = frequent(text)
+            || (stop.is_some() && text.len() >= 16_384 && recurring_labels(text, true));
         let dense = dense_fallback(text.len(), text.iter().copied());
+        // Installing a fallback just to cancel slows down ordinary mixed text.
         (reuse || dense).then(|| {
             Arc::new(Self {
+                stop: stop.cloned(),
                 reuse,
                 dense,
                 ..Default::default()
@@ -241,6 +250,16 @@ struct Local {
 }
 
 impl Local {
+    fn active(&self) -> Result<Option<Arc<Table>>> {
+        let table = self.table.upgrade();
+        if let Some(stop) = table.as_ref().and_then(|t| t.stop.as_ref()) {
+            if stop.load(Relaxed) {
+                return Err(windows::Win32::Foundation::E_ABORT.into());
+            }
+        }
+        Ok(table)
+    }
+
     unsafe fn new(factory: &IDWriteFactory, table: &Arc<Table>) -> Option<ComObject<Self>> {
         let system = factory
             .cast::<IDWriteFactory2>()
@@ -274,7 +293,7 @@ impl IDWriteFontFallback_Impl for Local_Impl {
         unsafe {
             let source = source.ok()?;
             let collection = collection.as_ref();
-            let table = self.table.upgrade();
+            let table = self.active()?;
             let key = table
                 .as_ref()
                 .filter(|t| t.reuse && start == 0)
@@ -358,6 +377,7 @@ impl IDWriteFontFallback1_Impl for Local_Impl {
         font: OutRef<IDWriteFontFace5>,
     ) -> Result<()> {
         unsafe {
+            self.active()?;
             let mut mapped = None;
             let values = if n == 0 {
                 &[]
@@ -398,27 +418,39 @@ fn frequent(text: &[u16]) -> bool {
         units += usize::from(label_unit(w[1]));
     }
     let threshold = text.len() / 32;
-    transitions >= text.len() / 8 || (units > threshold && recurring_labels(text, threshold))
+    transitions >= text.len() / 8 || (units > threshold && recurring_labels(text, false))
 }
 
 // Distinct names can alternate scripts just as often as repeated ones.
 // This sample only decides whether to try caching whole font requests.
-fn recurring_labels(text: &[u16], threshold: usize) -> bool {
-    let mut saved: [&[u16]; 16] = [&[]; 16];
+fn recurring_labels(text: &[u16], paired: bool) -> bool {
+    let label = |c| {
+        if paired {
+            matches!(c, 0x0590..=0x06ff)
+        } else {
+            label_unit(c)
+        }
+    };
+    let mut saved = [(&[][..], &[][..]); 16];
     let mut next = 0;
     let mut hits = 0;
-    let mut follows_latin = false;
-    for run in text.chunk_by(|a, b| label_unit(*a) == label_unit(*b)) {
-        if !label_unit(run[0]) {
-            follows_latin = run.iter().copied().any(ascii_letter);
-        } else if follows_latin && run.len() <= 16 {
-            if saved.contains(&run) {
+    let mut latin = None;
+    for run in text.chunk_by(|a, b| label(*a) == label(*b)) {
+        if !label(run[0]) {
+            latin = run.iter().copied().any(ascii_letter).then_some(run);
+        } else if let Some(prefix) = latin {
+            if run.len() > 16 || (paired && prefix.len() > 16) {
+                continue;
+            }
+            // Numbered Latin labels can make each adjacent request unique.
+            let key = (if paired { prefix } else { &[][..] }, run);
+            if saved.contains(&key) {
                 hits += 1;
-                if hits >= threshold {
+                if hits >= text.len() / 32 {
                     return true;
                 }
             } else {
-                saved[next] = run;
+                saved[next] = key;
                 next = (next + 1) % saved.len();
             }
         }
@@ -430,15 +462,19 @@ pub(super) fn measure(
     factory: &IDWriteFactory,
     layout: &IDWriteTextLayout,
     text: &[u16],
+    stop: Option<&Arc<AtomicBool>>,
 ) -> Result<DWRITE_TEXT_METRICS> {
     unsafe {
         // The layout can outlive measurement. Give the callback only a
         // weak reference so text and font objects expire on every exit.
-        let table = Table::for_text(text);
+        let table = Table::for_text(text, stop);
         if let Some(local) = table.as_ref().and_then(|t| Local::new(factory, t)) {
             if let Ok(v) = layout.cast::<IDWriteTextLayout2>() {
                 v.SetFontFallback(&local.to_interface::<IDWriteFontFallback1>())?;
             }
+        }
+        if stop.is_some_and(|flag| flag.load(Relaxed)) {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
         }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
