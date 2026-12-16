@@ -3582,6 +3582,7 @@ grow = [
   [3, "Read computed root strings at startup to validate hidden Windows inputs (LLP 1197 D2)."],
   [-1, "Run the Markdown and snapshot tests on the same GTK thread."],
   [345, "Bake the Vulkan painter and share a readback device across Linux canvases (LLP 1231.000 D30)."],
+  [4, "Start the installed page edition after checking its WebKit process (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3611,6 +3612,7 @@ grow = [
   [24, "Refuse a missing timed query presenter and exercise both builds (LLP 1231.000 D30)."],
   [11, "Match local activities to the drawing plan before launch (LLP 1231.000 D30)."],
   [136, "Bind drawer and projector roles to the installed activity and query package (LLP 1231.000 D30)."],
+  [270, "Check and seal selected web files for the installed drawing presenter (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
