@@ -200,11 +200,9 @@ where
         target: Target,
         kind: exact_scene::NativeEvent,
     ) -> Option<exact_core::SlotId> {
+        use exact_scene::NativeEvent as E;
         // Finishing an existing drag needs the original mount, even under a modal.
-        if matches!(
-            kind,
-            exact_scene::NativeEvent::DragEnd | exact_scene::NativeEvent::LocalLeave
-        ) {
+        if matches!(kind, E::DragEnd | E::LocalLeave) {
             let id = self.displayed(target, |scene, t| {
                 t.revision != 0
                     && t.revision <= scene.header.revision
@@ -214,7 +212,7 @@ where
             })?;
             self.session.as_ref()?.handler(
                 id,
-                if kind == exact_scene::NativeEvent::DragEnd {
+                if kind == E::DragEnd {
                     exact_plan::EventKind::Dragend
                 } else {
                     exact_plan::EventKind::Dragleave
@@ -237,15 +235,11 @@ where
                                 .is_err())
                 })
                 && (!scene.inert(t.node)
-                    || matches!(
-                        kind,
-                        exact_scene::NativeEvent::Focus
-                            | exact_scene::NativeEvent::Blur
-                            | exact_scene::NativeEvent::Key
-                            | exact_scene::NativeEvent::RequestClose
-                    ) && scene
-                        .item(t.node)
-                        .is_some_and(|item| item.node.kind == exact_scene::Kind::Field as u32)
+                    || ((kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some())
+                        || matches!(kind, E::Focus | E::Blur | E::Key | E::RequestClose)
+                            && scene.item(t.node).is_some_and(|item| {
+                                item.node.kind == exact_scene::Kind::Field as u32
+                            }))
                         && scene.accepts_target(t))
         })
     }
@@ -340,6 +334,12 @@ where
                     } else {
                         Input
                     };
+                    #[cfg(all(
+                        feature = "development",
+                        not(exact_core_no_std),
+                        not(exact_core_product)
+                    ))]
+                    let kind = self.authored_kind(id, kind);
                     let value = if crate::carried::control_type_of(
                         &self.plan,
                         &self.view.sites,
@@ -363,7 +363,7 @@ where
                         not(exact_core_no_std),
                         not(exact_core_product)
                     ))]
-                    let session = match self.authored_menu_press(id, writes) {
+                    let session = match self.authored_press(id, writes) {
                         Some(verdict) => return verdict,
                         None => self.session.as_ref().expect("mounted target"),
                     };

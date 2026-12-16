@@ -1,4 +1,4 @@
-//! An authored test presents button-invoked auto menus (LLP 1021).
+//! The active surface for authored field taps and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
 use super::{CoreEngine, DataPath, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
@@ -145,7 +145,58 @@ where
         from.active() && !dev.is_some_and(|dev| from.closed(dev.open_menu))
     }
 
-    pub(crate) fn authored_menu_press(
+    fn field_mount(&self, id: SlotId) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
+        let row = self.judge_wake(&reader, &shown, id)?;
+        (row.eligible
+            && self.on_open_surface(&reader, id)
+            && !self.view.slot_inert(&reader, id)
+            && !self.view.slot_disabled(&reader, id)
+            && !self.covers(id, reader.get(id)?.number))
+        .then_some(row.mount)
+    }
+
+    fn focus_field(&mut self, id: SlotId, writes: &mut Vec<Write>) -> Verdict {
+        let Some(mount) = self.field_mount(id) else {
+            return Verdict::Dropped;
+        };
+        let target = (id, mount);
+        let previous = self.inspect.dev.as_ref().unwrap().focused_field;
+        if previous == Some(target) {
+            return Verdict::Accepted;
+        }
+        let listens = |engine: &Self, slot, kind| {
+            engine
+                .session
+                .as_ref()
+                .is_some_and(|s| s.handler(slot, kind).is_some())
+        };
+        if let Some((old, generation)) = previous {
+            if self.field_mount(old) == Some(generation) && listens(self, old, EventKind::Blur) {
+                let verdict = self.deliver_action(old, EventKind::Blur, None, writes);
+                if verdict != Verdict::Accepted {
+                    return verdict;
+                }
+            }
+            self.inspect.dev.as_mut().unwrap().focused_field = None;
+            // Blur can remove or cover the field that was tapped.
+            if self.field_mount(id) != Some(mount) {
+                return Verdict::Accepted;
+            }
+        }
+        if listens(self, id, EventKind::Focus) {
+            let verdict = self.deliver_action(id, EventKind::Focus, None, writes);
+            if verdict != Verdict::Accepted {
+                return verdict;
+            }
+        }
+        self.inspect.dev.as_mut().unwrap().focused_field = Some(target);
+        Verdict::Accepted
+    }
+
+    pub(crate) fn authored_press(
         &mut self,
         id: SlotId,
         writes: &mut Vec<Write>,
@@ -158,6 +209,9 @@ where
             return None;
         }
         let session = self.session.as_ref()?;
+        if self.authored_kind(id, EventKind::Press) == EventKind::Focus {
+            return Some(self.focus_field(id, writes));
+        }
         let reader = session.reader();
         let button = reader.get(id)?;
         let modal = session
