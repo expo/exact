@@ -215,10 +215,12 @@ extension SessionView {
     #endif
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
-    // A box is styled before mount gives it its new bounds. Use the size
+    // Boxes and controls get their style before their new bounds. Use the size
     // from the same publication as the clip and paint, even on first mount.
     var bounds = view.bounds
-    if view is SceneBox, let node = snapshot?.node(id) { bounds.size = node.frame.size }
+    if view is SceneBox || view is SceneControl, let node = snapshot?.node(id) {
+      bounds.size = node.frame.size
+    }
     (mask.frame, mask.path) = (
       bounds,
       CGPath(

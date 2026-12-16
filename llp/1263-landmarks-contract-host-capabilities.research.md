@@ -181,6 +181,10 @@ With LLP 1263.001 D1 the expanded root and selected detail use the same native s
 
 The Asia section label in R24 had the header trait. A query for static text returned zero matches in the port and one in the reference. On iOS 26.5 the same difference affected both the mounted and synthesized text fixtures. A bare label did not supply the missing trait to a direct traits read. Use the two explicit traits in LLP 1263.004 D9. Keep the heading role on grouped content and verify the replacement control on reuse.
 
+### R26. A picture link can lose its corners on first display
+
+The first card in the Asia strip measured 196 by 140 points. Its control had a mask of zero width and height. Styling runs before mounting assigns the new bounds. This also leaves a resized link with its old mask. Use the frame from the publication that supplies the paint, as for a plain box in LLP 1263.003. Check that the mask excludes the corner and keeps the far edge on first display and after widening the link. Scrollers still need the live bounds origin.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
