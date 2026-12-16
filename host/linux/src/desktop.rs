@@ -264,6 +264,23 @@ impl Ground {
     }
 }
 
+fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
+    // A gesture or sticky header can have moved the child since its last layout.
+    let at = (rect.x as f32, rect.y as f32);
+    let placed = match container.child_transform(widget) {
+        None => at == (0., 0.),
+        Some(t) => {
+            matches!(
+                t.category(),
+                gsk::TransformCategory::_2dTranslate | gsk::TransformCategory::Identity
+            ) && t.to_translate() == at
+        }
+    };
+    if !placed {
+        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
+    }
+}
+
 impl WindowState {
     fn container(&self, parent: Option<Target>, modal: bool) -> &Fixed {
         match parent {
@@ -494,7 +511,7 @@ impl WindowState {
                 rest.set(pose);
                 pose.apply(container, &native.widget);
             } else {
-                container.move_(&native.widget, f64::from(c.rect.x), f64::from(c.rect.y));
+                place(container, &native.widget, c.rect);
             }
             if let Some(sticky) = c.sticky {
                 if let Some(port) = self
@@ -808,6 +825,10 @@ fn queries(provider: api::Provider) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = api::live::decode(&bytes, &file, provider)?;
+    if dev && !app.dev {
+        return Err("wrong Linux query launch mode".into());
+    }
+    let installed = api::live::installed(&app).cloned();
     let catalogue = vector::decode(&app)?;
     let (calls, supervisor) = crate::live::Queries::start(file)?;
     let result = window(
@@ -817,7 +838,7 @@ fn queries(provider: api::Provider) -> Result<(), String> {
             ..Default::default()
         },
         move |font, channels| {
-            worker::work::<false, _>(
+            worker::work_session::<false, _>(
                 plan,
                 false,
                 (calls, ()),
@@ -825,6 +846,9 @@ fn queries(provider: api::Provider) -> Result<(), String> {
                 app.images,
                 font,
                 channels,
+                installed.as_ref(),
+                #[cfg(feature = "activities")]
+                None,
             )
         },
     );
