@@ -12,6 +12,11 @@ extension SessionView {
   }
 
   func configureBlurLabel(_ id: UInt32) {
+    if let image = views[id] as? ImageBlurSurface {
+      let row: ExactSceneForegroundBlur? = snapshot?.row(id, .foregroundblur)
+      image.imageBlurRadius = CGFloat(row?.radius ?? 0)
+      return
+    }
     guard let view = views[id] as? ForegroundBlurSurface,
       let row: ExactSceneForegroundBlur = snapshot?.row(id, .foregroundblur)
     else { return }

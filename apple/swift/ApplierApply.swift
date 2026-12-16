@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor protocol ImageBlurSurface: AnyObject {
+  var imageBlurRadius: CGFloat { get set }
+}
+
 extension SessionView {
   @inline(__always)
   private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}

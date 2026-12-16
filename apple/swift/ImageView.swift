@@ -1,6 +1,7 @@
+import CoreImage
 import UIKit
 
-final class SceneImageView: UIImageView {
+final class SceneImageView: UIImageView, ImageBlurSurface {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
       // A picture inside a control contributes its pixels and size. The enclosing control takes the tap.
@@ -22,11 +23,35 @@ final class SceneImageView: UIImageView {
   }
   // UIKit can redraw an image returned by UIImageView.image after a fold.
   // With extended edges the sharp content view alone owns the pixels.
+  private static let blurRenderer = CIContext(options: [.cacheIntermediates: false])
+  private var lastBlurBounds: CGSize = .zero
+  var imageBlurRadius: CGFloat = 0 {
+    didSet { if imageBlurRadius != oldValue { refreshBitmap() } }
+  }
   var displayedImage: UIImage? {
-    get { backdrop?.1.image ?? super.image }
-    set {
-      if let backdrop { backdrop.1.image = newValue } else { super.image = newValue }
+    didSet { refreshBitmap() }
+  }
+  private func refreshBitmap() {
+    lastBlurBounds = bounds.size
+    let image = blurredBitmap() ?? displayedImage
+    if let backdrop { backdrop.1.image = image } else { super.image = image }
+  }
+  private func blurredBitmap() -> UIImage? {
+    guard imageBlurRadius > 0, let image = displayedImage, let bitmap = image.cgImage,
+      !bounds.isEmpty else { return nil }
+    let x = CGFloat(bitmap.width) / bounds.width
+    let y = CGFloat(bitmap.height) / bounds.height
+    let pixelsPerPoint: CGFloat
+    switch contentMode {
+    case .scaleAspectFit: pixelsPerPoint = max(x, y)
+    case .center: pixelsPerPoint = image.scale
+    default: pixelsPerPoint = min(x, y)
     }
+    let source = CIImage(cgImage: bitmap)
+    let filtered = source.clampedToExtent().applyingGaussianBlur(sigma: Double(imageBlurRadius * pixelsPerPoint))
+    guard let result = Self.blurRenderer.createCGImage(filtered, from: source.extent) else { return nil }
+    return UIImage(cgImage: result, scale: image.scale, orientation: image.imageOrientation)
+      .withRenderingMode(image.renderingMode)
   }
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -109,6 +134,7 @@ final class SceneImageView: UIImageView {
   /// and natural-size callback are dropped by identity.
   func resetRecycledImage() {
     listSymbol = false
+    imageBlurRadius = 0
     preferredSymbolConfiguration = nil
     imageEdges = 0
     recycledImage = true
@@ -250,6 +276,7 @@ final class SceneImageView: UIImageView {
   override func layoutSubviews() {
     if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
     super.layoutSubviews()
+    if imageBlurRadius > 0 && bounds.size != lastBlurBounds { refreshBitmap() }
     #if VECTORS
       if kind == 2, let resized = template(bounds.size), displayedImage !== resized {
         displayedImage = resized
