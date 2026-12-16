@@ -726,6 +726,47 @@ where
     }
 
     fn take_canvas_revision(&mut self) -> Result<Option<CanvasPublication>, String> {
+        self.publish_canvas(Engine::take_revision)
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreDrawing<DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    /// Keep the sparse display metadata in step with the outer canvas revision.
+    /// Pass the last companion back on each call, including after a drawing-only frame.
+    pub fn take_canvas_with_display(
+        &mut self,
+        display: &mut TerminalCompanion,
+    ) -> Result<Option<CanvasPublication>, String> {
+        let whole = self.whole;
+        let frame = self.publish_canvas(|core| {
+            Ok(core
+                .take_revision_with_display(Some(display))?
+                .map(|(scene, next)| {
+                    *display = next;
+                    scene
+                }))
+        })?;
+        if let Some(frame) = &frame {
+            let revision = frame.scene.header.revision;
+            if whole {
+                *display = self.core.extract_terminal_companion::<true>(revision);
+            } else {
+                display.revision = revision;
+            }
+        }
+        Ok(frame)
+    }
+
+    fn publish_canvas(
+        &mut self,
+        take: impl FnOnce(
+            &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        ) -> Result<Option<Revision>, String>,
+    ) -> Result<Option<CanvasPublication>, String> {
         if self.flight.is_some() {
             return Ok(None);
         }
@@ -760,7 +801,7 @@ where
                 (scene, None)
             }
         } else {
-            let core = self.core.take_revision()?;
+            let core = take(&mut self.core)?;
             let scene_ack = core.as_ref().map(|scene| {
                 let h = scene.header;
                 self.scene = Some(SceneHead {

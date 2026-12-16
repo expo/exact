@@ -97,3 +97,12 @@ import UIKit
 @MainActor func paintGroupedLines(_ host: SessionView, _ id: UInt32) {
   host.groupedLines.paint(host, id)
 }
+
+@MainActor func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage
+  .SymbolConfiguration?
+{
+  guard let site: ExactSceneSite = snapshot.row(id, .site), site.grouped_edges & 8 != 0 else {
+    return nil
+  }
+  return UIListContentConfiguration.cell().imageProperties.preferredSymbolConfiguration
+}
