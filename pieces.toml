@@ -476,6 +476,7 @@ grow = [
   [-3, "Let the module schema check Linux grants (LLP 1231.000)."],
   [23, "Select GStreamer and the matching SDK lockfile only for a camera package (LLP 1231.000)."],
   [27, "Refuse unsupported Android element reveals and file inputs at their source sites (LLP 1209.002.000)."],
+  [8, "Select the Linux clipboard provider and its SDK lockfile only for a callable writer (LLP 1231.000 D29)."],
 ]
 
 [[piece]]
@@ -1928,6 +1929,7 @@ grow = [
   [45, "Resolve and deliver an authored context gesture on the current menu surface (LLP 1172.025.000 §1.5)."],
   [63, "Commit authored keyboard measurements in input order through the viewport and settlement path (LLP 1263.002 D2)."],
   [78, "Toggle change-only checkbox and switch controls on hostless Event::Press and record fallback handler details."],
+  [3, "Recognize the standard writer on GTK under the same declaration checks as the other native hosts (LLP 1231.000 D29)."],
 ]
 
 [[piece]]
@@ -3422,6 +3424,7 @@ grow = [
   [26, "Check the calling package before writing to the active GTK clipboard (LLP 1231.000)."],
   [21, "Resolve package storage for Linux workers and expose QR encoding to GTK views (LLP 1231.000)."],
   [472, "Own a camera prompt and its PipeWire stream per package and revoke previews on unmount (LLP 1231.000)."],
+  [81, "Bind ordered GTK writes to one foreground interval and retire them on focus loss (LLP 1231.000 D29)."],
 ]
 
 [[piece]]
@@ -3434,6 +3437,7 @@ grow = [
   [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
   [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
   [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
+  [12, "Admit declared standard writes beside Linux package operations (LLP 1231.000 D29)."],
 ]
 
 [[piece]]

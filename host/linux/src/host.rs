@@ -50,6 +50,9 @@ pub trait Calls {
 
     fn cancel(&mut self, _key: u64) {}
 
+    #[cfg(feature = "clipboard")]
+    fn write_text(&self, _text: &str) {}
+
     /// Answer the call, here or by moving `answer` to the thread that does the work. A
     /// function that would wait (for a device, a child process, the network) answers
     /// later, so that the display keeps drawing and taking keys meanwhile.
@@ -496,6 +499,11 @@ where
                         false
                     });
                 }
+            }
+            #[cfg(feature = "clipboard")]
+            if press && turn == 0 {
+                self.engine
+                    .take_clipboard_writes(|text| self.calls.write_text(text));
             }
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {

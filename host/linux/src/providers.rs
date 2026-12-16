@@ -288,7 +288,26 @@ impl Worker {
     }
 }
 
+/// A queued write loses its owner on the first focus loss, even if focus returns.
+#[derive(Default)]
+pub(crate) struct Foreground(Mutex<Option<Arc<()>>>);
+
+impl Foreground {
+    pub fn set(&self, active: bool) {
+        let mut current = self.0.lock().unwrap();
+        if active != current.is_some() {
+            *current = active.then(|| Arc::new(()));
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+}
+
 pub(crate) enum Notice {
+    #[cfg(feature = "clipboard")]
+    Write(std::sync::Weak<()>, String),
     Open(Presentation),
     Cancel(u64),
 }
@@ -315,7 +334,7 @@ impl Presentation {
 }
 
 pub struct Services {
-    pub(crate) foreground: Arc<AtomicBool>,
+    pub(crate) foreground: Arc<Foreground>,
     present: Option<Box<dyn Fn(Notice) -> bool + Send>>,
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
@@ -406,7 +425,11 @@ impl Services {
             );
             schemas.push(schema);
         }
-        if exports.len() != plan.modules.len() {
+        let local = plan
+            .modules
+            .iter()
+            .filter(|m| !exact_core_plan::clipboard_module(plan, m));
+        if exports.len() != local.count() {
             return Err("unlinked or duplicate Linux operation".into());
         }
         let mut door = ModuleDoor::new(1, 1, Target::Linux, schemas, grants, false)?;
@@ -437,6 +460,20 @@ impl Services {
 }
 
 impl Calls for Services {
+    #[cfg(feature = "clipboard")]
+    fn write_text(&self, text: &str) {
+        let owner = self
+            .foreground
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(Arc::downgrade);
+        if let (Some(send), Some(owner)) = (&self.present, owner) {
+            send(Notice::Write(owner, text.to_owned()));
+        }
+    }
+
     fn cancellable() -> bool {
         true
     }
@@ -466,7 +503,7 @@ impl Calls for Services {
                     key,
                     fields,
                     answer.activated,
-                    self.foreground.load(Ordering::Acquire),
+                    self.foreground.active(),
                 )
                 .map(|job| (export, job))
         };

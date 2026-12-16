@@ -680,7 +680,10 @@ pub fn run_providers(
     let mut calls =
         crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
-    let editors = editor::Inbox::connect(&mut calls, factories, &views);
+    if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
+        return Err("Linux clipboard writer and application disagree".into());
+    }
+    let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }

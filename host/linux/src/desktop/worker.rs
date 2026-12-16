@@ -795,6 +795,9 @@ pub(super) fn work<const MOTION: bool, H: Http>(
     #[cfg(not(feature = "commands"))]
     let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
     let routed = plan.router.is_some();
+    #[cfg(feature = "clipboard")]
+    let links = api::providers::links(&plan);
+    #[cfg(not(feature = "clipboard"))]
     let links = api::desktop_links();
     let symbol_size = font.row;
     let mut host: Host<_, H> = Host::start_measured(

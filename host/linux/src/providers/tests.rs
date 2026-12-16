@@ -150,7 +150,7 @@ fn seeded_clipboard_write_needs_a_grant_and_a_foreground_press() {
         Driver::with_grants(plan, schema, grants)
     };
     let mut denied = build(SessionGrants::default());
-    denied.services.foreground.store(true, Ordering::Release);
+    denied.services.foreground.set(true);
     denied.press(1);
     assert!(denied.reply(1).unwrap_err().contains("GrantDenied"));
 
@@ -163,7 +163,7 @@ fn seeded_clipboard_write_needs_a_grant_and_a_foreground_press() {
         .connect(Box::new(move |notice| tx.send(notice).is_ok()));
     driver.press(1);
     assert!(driver.reply(1).unwrap_err().contains("ForegroundRequired"));
-    driver.services.foreground.store(true, Ordering::Release);
+    driver.services.foreground.set(true);
     driver.send(2, "automatic");
     assert!(driver
         .reply(2)
@@ -194,7 +194,7 @@ fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
         .contains("UserActivationRequired"));
     driver.press(2);
     assert!(driver.reply(2).unwrap_err().contains("ForegroundRequired"));
-    driver.services.foreground.store(true, Ordering::Release);
+    driver.services.foreground.set(true);
     driver.press(3);
     driver.services.cancel(3);
     let Notice::Open(old) = rx.recv_timeout(LIMIT).unwrap() else {
@@ -225,6 +225,52 @@ fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
     assert!(driver.entered.try_recv().is_err());
 }
 
+#[cfg(feature = "clipboard")]
+#[test]
+fn seeded_standard_writes_belong_to_one_active_press() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    fs::write(
+        &entry,
+        r#"component App:
+  action copy:
+    copyText("first")
+    copyText("second")
+  view:
+    button "Copy" press=copy testId="copy"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let links = exact_linux_api::providers::links(&plan);
+    let mut calls = Services::start(&plan, vec![], SessionGrants::default(), None).unwrap();
+    let focus = calls.foreground.clone();
+    let (tx, rx) = mpsc::channel();
+    calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+    let mut host =
+        crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links).unwrap();
+    host.frame().unwrap();
+    let button = host.find("copy").unwrap();
+    host.press(button).unwrap();
+    assert!(rx.try_recv().is_err());
+    focus.set(true);
+    host.press(button).unwrap();
+    for expected in ["first", "second"] {
+        let Notice::Write(owner, text) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(text, expected);
+        assert!(owner.upgrade().is_some());
+        if expected == "second" {
+            focus.set(false);
+            focus.set(true);
+            assert!(owner.upgrade().is_none());
+        }
+    }
+    host.settle().unwrap();
+    assert!(rx.try_recv().is_err());
+}
+
 #[test]
 fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
     let (plan, schema) = presentation();
@@ -240,7 +286,7 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
     .unwrap();
     let (tx, rx) = mpsc::channel();
     calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
-    calls.foreground.store(true, Ordering::Release);
+    calls.foreground.set(true);
     let mut host = crate::Host::boot(plan, "/", calls, (), (480, 360)).unwrap();
     host.frame().unwrap();
     host.press(host.find("start").unwrap()).unwrap();
