@@ -171,6 +171,12 @@ On the Duo simulator with iOS 27.1 a standard UIKit cell and a sidebar cell both
 
 With LLP 1263.004 D8, the visible building, map and book in the compact list measured 23⅓ by 22⅔, 22 by 21 and 18 by 23 points. The reference measured 24 by 22⅔, 22 by 21 and 18 by 23. The open sidebar retained those dimensions but centered the symbols two points left of the reference. The app’s explicit 12-point gap adds four points to the grouped default. Treat alignment and the expanded presentation as separate checks.
 
+### R24. A sidebar can precede the first detail
+
+On the Duo simulator with iOS 27.1 the home route expanded from 466 to 951 points with a 320-point primary column. Its navigation controller remained a direct child of the screen. Selecting a detail at the same width installed the split controller and made the sidebar button appear. The reference offered that button before selection.
+
+With LLP 1263.001 D1 the expanded root and selected detail use the same native split arrangement. The primary page reported 82 points of top and bottom clearance. The secondary stack reported 320 points on the left and 84 on the right. Folding returned the primary page to the screen with 24 points above and 34 below. Check controller identity across selection and clearing, a one-point gap and disappearance of the second frame. A secondary stack with zero pages exposed Hide Sidebar but lost Show Sidebar after the first tap. A blank native page gave UIKit the missing navigation item. In both the reference and the revised host the two controls measured 40 by 40 points at (256, 28) and (24, 28). After reopening and selecting the first destination, the Asia strip began at (320, 377⅔) in both. The section name had the same frame but appeared as static text in the reference and a generic element in the revised host. Check accessibility and sidebar row style separately.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

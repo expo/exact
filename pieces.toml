@@ -1253,6 +1253,7 @@ grow = [
   [35, "Expose the visible scroll area to UIKit accessibility and select the viewport scroll base."],
   [36, "Carry the enclosing accent into a routed content view when the product uses colour scopes (LLP 1263.004 D7)."],
   [23, "Use the list content configuration for those symbols and preserve authored fit and symbol paint (LLP 1263.004 D8)."],
+  [65, "Give the projected empty detail a navigation item for the sidebar control without adding a visit (LLP 1263.001 D1)."],
 ]
 
 [[piece]]
