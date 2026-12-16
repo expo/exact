@@ -515,6 +515,23 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     let traits = tbc.traitCollection
     let points: CGFloat =
       traits.userInterfaceIdiom == .pad && traits.horizontalSizeClass == .regular ? 17 : 23
+    func tabImage(_ source: String) -> UIImage? {
+      guard source.hasPrefix("assets/") else {
+        return session.symbolImage(source, points: points)
+      }
+      guard !source.split(separator: "/").contains(".."),
+        let image = UIImage(named: source, in: .main, compatibleWith: traits),
+        image.size.width > 0, image.size.height > 0
+      else { return nil }
+      let fit = points / max(image.size.width, image.size.height)
+      let size = CGSize(
+        width: (image.size.width * fit).rounded(), height: (image.size.height * fit).rounded())
+      guard size.width > 0, size.height > 0 else { return nil }
+      let drawn = UIGraphicsImageRenderer(size: size).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: size))
+      }
+      return drawn.withRenderingMode(.alwaysTemplate)
+    }
     let clampedIndex = min(max(0, selectedIndex), items.count - 1)
     selectedTabIndex = clampedIndex
     let structureChanged =
@@ -548,7 +565,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         var searchAssigned = false
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           let vc = slotControllers[idx]
-          let img = session.symbolImage(spec.symbol, points: points)
+          let img = tabImage(spec.symbol)
           let tab: UITab
           // UIKit enforces a single UISearchTab system identifier per UITabBarController;
           // fall back to a distinct UITab for any duplicate rel="search" entry.
@@ -583,7 +600,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           let tab = tbc.tabs[idx]
           if prev.title != spec.title { tab.title = spec.title }
           if prev.symbol != spec.symbol {
-            tab.image = session.symbolImage(spec.symbol, points: points)
+            tab.image = tabImage(spec.symbol)
           }
           if prev.badge != spec.badge {
             tab.badgeValue = spec.badge.isEmpty ? nil : spec.badge
@@ -611,7 +628,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         slotControllers = items.map { spec in
           let vc = UIViewController()
           vc.view.backgroundColor = .clear
-          let img = session.symbolImage(spec.symbol, points: points)
+          let img = tabImage(spec.symbol)
           vc.tabBarItem = UITabBarItem(title: spec.title, image: img, tag: Int(spec.node))
           vc.tabBarItem.badgeValue = spec.badge.isEmpty ? nil : spec.badge
           vc.tabBarItem.isEnabled = !spec.disabled
@@ -625,7 +642,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           let item = slotControllers[idx].tabBarItem!
           if prev.title != spec.title { item.title = spec.title }
           if prev.symbol != spec.symbol {
-            item.image = session.symbolImage(spec.symbol, points: points)
+            item.image = tabImage(spec.symbol)
           }
           if prev.badge != spec.badge {
             item.badgeValue = spec.badge.isEmpty ? nil : spec.badge
