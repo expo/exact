@@ -145,6 +145,8 @@ pub(super) struct Modal {
 }
 #[derive(Default)]
 pub(super) struct Frame {
+    #[cfg(feature = "providers")]
+    pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
     pub screen: account::Screen,
     #[cfg(feature = "commands")]
@@ -1028,6 +1030,8 @@ pub(super) fn drive<const MOTION: bool>(
                     receipt,
                     blur: host.blur(),
                     aim: host.aim(),
+                    #[cfg(feature = "providers")]
+                    view_commands: host.view_commands(),
                 };
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());

@@ -3425,6 +3425,7 @@ grow = [
   [21, "Resolve package storage for Linux workers and expose QR encoding to GTK views (LLP 1231.000)."],
   [472, "Own a camera prompt and its PipeWire stream per package and revoke previews on unmount (LLP 1231.000)."],
   [81, "Bind ordered GTK writes to one foreground interval and retire them on focus loss (LLP 1231.000 D29)."],
+  [172, "Route each committed view command to its original GTK child after applying the frame and retire it on focus loss (LLP 1231.000 D29)."],
 ]
 
 [[piece]]

@@ -437,3 +437,95 @@ fn seeded_wrong_reply_is_refused_and_a_panicking_owner_is_retired() {
         ["invalid", "panic"]
     );
 }
+
+#[test]
+fn seeded_view_command_is_linked_to_its_declared_view() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/lens");
+    fs::create_dir_all(dir.join("linux")).unwrap();
+    fs::write(dir.join("linux/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  view lens-finder:\n    command focus(delay: boolean) once\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.lens","name":"Lens"},"packages":["local/lens"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use { lens-finder } from "local/lens"
+
+component App:
+  action press:
+    lens-finder.focus(target="finder", delay=true)
+  view:
+    column:
+      lens-finder(id="finder", width=120, height=100)
+      button "Focus" press=press testId="focus"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let schema = local::load(root, "local/lens", Target::Linux).unwrap();
+    let start = |schema| {
+        Services::start(
+            &plan,
+            vec![Package {
+                schema,
+                open: Box::new(|| panic!("view commands do not call a service")),
+            }],
+            SessionGrants::default(),
+            None,
+        )
+    };
+    let mut wrong = schema.clone();
+    wrong.views[0].commands[0].name = "reset".into();
+    assert!(start(wrong).is_err());
+    let calls = start(schema).unwrap();
+    let mounts = calls.mounts.clone();
+    let focus = calls.foreground.clone();
+    let tag = local::view_tag("local/lens", "lens-finder");
+    let finder = mounts.register(&tag, "finder");
+    let other = mounts.register(&tag, "other");
+    let method = plan.str(plan.sources[plan.modules[0].source.0 as usize].name);
+    let args = [Value::record(vec![Value::Bool(true), Value::str("finder")])];
+    assert!(calls.view_command(method, &args).is_none());
+    focus.set(true);
+    let duplicate = mounts.register(&tag, "finder");
+    assert!(calls.view_command(method, &args).is_none());
+    drop(duplicate);
+    let cmd = calls.view_command(method, &args).unwrap();
+    assert_eq!(cmd.name, "focus");
+    assert_eq!(cmd.fields["delay"], true);
+    assert!(cmd.targets(&finder));
+    assert!(!cmd.targets(&other));
+    drop(finder);
+    let replacement = mounts.register(&tag, "finder");
+    assert!(!cmd.targets(&replacement));
+    let cmd = calls.view_command(method, &args).unwrap();
+    assert!(cmd.targets(&replacement));
+    focus.set(false);
+    focus.set(true);
+    assert!(!cmd.targets(&replacement));
+
+    #[cfg(all(feature = "providers", exact_native))]
+    {
+        let links = exact_linux_api::providers::links(&plan);
+        let mut host =
+            crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links)
+                .unwrap();
+        host.frame().unwrap();
+        host.press(host.find("focus").unwrap()).unwrap();
+        host.settle().unwrap();
+        let [cmd] = host.view_commands.as_slice() else {
+            panic!("expected one view command")
+        };
+        assert!(cmd.targets(&replacement));
+        assert_eq!(cmd.fields["delay"], true);
+    }
+}

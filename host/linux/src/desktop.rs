@@ -422,6 +422,16 @@ impl WindowState {
         if let Some(menus) = self.commands.as_mut() {
             menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
         }
+        #[cfg(feature = "providers")]
+        if self.window.is_active() && frame.dialog.is_none() {
+            for command in frame.view_commands {
+                for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
+                    if child.dispatch(&command) {
+                        break;
+                    }
+                }
+            }
+        }
         for gone in old.values() {
             self.editors.fields.borrow_mut().remove(&gone.widget);
             if gone.widget.parent().as_ref() == Some(self.layers.root.upcast_ref()) {
