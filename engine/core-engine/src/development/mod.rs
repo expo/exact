@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod menus;
+
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
@@ -174,6 +176,8 @@ impl Compiled {
 
 #[derive(Clone)]
 pub(super) struct DevState {
+    authored: bool,
+    pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
     directory: PathBuf,
     locations: Rc<Locations>,
     declarations: Rc<Declarations>,
@@ -187,6 +191,8 @@ pub(super) struct DevState {
 impl DevState {
     fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
+            authored: false,
+            open_menu: None,
             directory: PathBuf::from("."),
             locations: locations.into(),
             declarations: Rc::default(),
@@ -329,7 +335,9 @@ impl CoreEngine {
             }
             (result, _) => result?,
         };
-        engine.inspect.dev = Some(Box::new(app.dev.clone()));
+        let mut dev = app.dev.clone();
+        dev.authored = test;
+        engine.inspect.dev = Some(Box::new(dev));
         Ok(engine)
     }
 }
@@ -504,7 +512,17 @@ where
                             .handlers
                             .iter()
                             .map(|h| plan.handler(h))
-                            .find(|h| h.event == kind)?;
+                            .find(|h| h.event == kind)
+                            .or_else(|| {
+                                matches!(event, Event::Text { .. })
+                                    .then(|| {
+                                        row.handlers
+                                            .iter()
+                                            .map(|h| plan.handler(h))
+                                            .find(|h| h.event == EventKind::Change)
+                                    })
+                                    .flatten()
+                            })?;
                         Some(plan.str(plan.action(h.action).name).to_string())
                     });
                 (target, handler)

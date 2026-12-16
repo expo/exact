@@ -288,7 +288,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 
 #### Linear backgrounds
 
-For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Test range retention on repaint and clearing on replacement on both delivery paths.
+For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
 Paint a linear background (LLP 1263.001 D2) on the box's native fill during `updateLayer`. Use the box's effective appearance and corner geometry. Resize in the existing display pass. Clear the layer on reuse or removal. Sample a rendered box at three heights on both delivery paths.
 
@@ -361,9 +361,11 @@ pop. Exclude space already occupied by native rows from the measured
 view. Leave automatic scroll adjustment with the scroll view.
 
 Keep the last admitted report per mount. When the worker queue fills,
-retain just the latest pending value, including a clear. Returning to
-the admitted value cancels a pending change. Retry on a worker drain,
-even without a scene. Drop retired generations. The engine checks
+retain a weak reference to the reporting pane or an explicit clear.
+On a worker drain, even without a scene, read the current geometry of
+the same mounted pane. Returning to the admitted value cancels the
+pending change. A push cancels the covered page’s measurement and
+preserves an outstanding clear. Drop retired generations. The engine checks
 generation again on delivery (LLP 1250.001 D2).
 
 While a page is attached, place its root at the sheet content origin.
@@ -573,7 +575,9 @@ The document and its route sheets share one primary pointer capture. Only the fo
 
 Link mouse delivery when a press action can accept an argument after
 its bound values. Follow action properties through component uses and
-count the arguments bound at each use. On release, send the viewport
+count the arguments bound at each use. Only the selected mouse binding
+names the native activation event. A plain button can therefore compile
+without the native event type. On release, send the viewport
 position in points and the Shift, Control, Option and Command bits on
 the shown activation. Ordinary buttons, dialog controls and presses
 after pointer capture use the same release sample. A cancelled drag
@@ -839,7 +843,7 @@ wider than the port, changes to spacing and proximity.
 
 #### Navigation scrolling
 
-The primary vertical scroll in a covering route uses its local side padding (LLP 1245.000 S3). When a side expands, the grid can lose a column without gaining horizontal travel. The collection window tests move both sides independently while reading 103 points down the document, on the worker and on the main thread.
+The primary vertical scroll in a covering route uses its local side padding (LLP 1245.000 S3). Keep automatic adjustment off while those sides read zero. The clip still clears the toolbar once. When a side expands, the grid can lose a column without gaining horizontal travel. The collection window tests move both sides independently while reading 103 points down the document, on the worker and on the main thread.
 
 Use the route’s published `navigationScroll` target as the primary scroll view. In a viewport session AppKit adjusts that view’s content insets automatically unless its padding reads a matching inset. Other scroll views keep their existing placement, including documents that pad a child explicitly. When the primary view itself pays part of an edge in document padding (LLP 1245.000 S3), use its current `safeAreaInsets` minus that part for content. Add the credited part to `scrollerInsets` so the scrollbar clears the entire band. Restore automatic adjustment when the matching read disappears. Revoke the binding on reuse or a change of target. The same credit keeps a pinned section heading below the toolbar once its document padding scrolls out of view (LLP 1263.004 D2).
 
@@ -848,6 +852,8 @@ Keep the same inset policy while an edge reads zero. AppKit can otherwise adjust
 A change from fixed padding to the same length read from a safe edge can change the credit without publishing a scene. On a successful take with no revision, read the clearance of each mounted primary scroll view again. Use the existing navigation binding and skip unchanged contributions. Apply the same rule on the main thread and on a worker (LLP 1250.001 D3). When a direct session accepts changed window insets without a scene, refresh the binding immediately. For a sheet measurement or withdrawal accepted without a scene, refresh the binding for that route alone. Do so after recording the measurement and before an unrelated scroll report can take another turn. Skip duplicate, refused and queued samples. The worker delivers changed sources and amounts together.
 
 The clip view owns the legal bounds. Its resting origin includes negative leading insets. Report and snap in distances from that origin. Translate back on scripted scrolls and snap settlement. Preserve native elastic scrolling and use the clip view’s own constraint when the document shrinks. Read the used padding and its credit together (LLP 1245.000 S3). Preserve the reading position across a document or credit change. While the document pays for clearance, keep the same row through both AppKit layout and the settled credit update. Before resizing the document, save the clip view’s native origin and which edges it touches. AppKit can lay out a new inset before the final clearance arrives. In the middle of the document, shift the saved origin only by the change in leading padding. Resolve attached edges against the new clip range. Check both axes with full and partial credit in `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`. An indicator change alone must leave the clip position untouched. Preserve a pinned end when the document grows alongside a change in credit. Let AppKit control the position during live scrolling. Clamp within the final range.
+
+A burst of scripted reveals inside the quiet range reports the final offset once. Check the report after the 100 ms timer has had a turn to run. A busy turn can pass both the timer’s due date and the end of a single test wait. Reusing the view must cancel any pending report.
 
 ### D4. Staged Vertical Slices (`W4`, Hardware-Measured Between Every Slice)
 
@@ -895,6 +901,10 @@ The clip view owns the legal bounds. Its resting origin includes negative leadin
    - **Slice 1b:** Measure 100-row vs 10,000-row virtualized list key latency (`F13` post-commit, `j`/`k`, `Tab` swap, field typing: median, p95, missed 8.33 ms frames) and 120 Hz wheel scrolling (live `NSTrackingArea` count = 1, key-loop rebuilds on non-Tab keys = 0, quiet-interval suppressed wake count, warmed `created == 0` recycled row views/layers).
 
 ### D6. App calls in a Mac window
+
+Use the shared desktop source partition, import tracking and TypeScript
+build from LLP 1231.000 D25. The Mac host owns its store declaration,
+workspace settings and archive selection.
 
 For an ordinary plan, `exact check macos`, `exact dev macos` and
 `exact build macos` use the shared TypeScript build in LLP 1207. The entry
