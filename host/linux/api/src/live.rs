@@ -1,5 +1,6 @@
 //! A query worker travels beside one plan. Its digest detects mixed products (LLP 1231.000 D28).
 use super::*;
+use exact_core_plan::host_facts;
 use std::collections::BTreeSet;
 
 pub const FILE: &str = "app.queries";
@@ -13,9 +14,26 @@ pub struct Receipt {
 
 fn services(p: &Plan) -> Result<(), String> {
     let mut missing = BTreeSet::new();
+    let status = |name: &str| matches!(name, "exactDelivery" | "exactActivities");
     for row in &p.sources {
         let name = p.str(row.name);
-        if exact_plan::host_owned_source(name) && name != "exactViewport" {
+        if exact_plan::host_owned_source(name) && name != "exactViewport" && !status(name) {
+            missing.insert(name);
+        }
+    }
+    for row in &p.resources {
+        let name = p.str(row.source);
+        if !status(name) {
+            continue;
+        }
+        let unavailable = name == "exactDelivery"
+            && p.type_(row.ty).fields.iter().any(|id| {
+                matches!(
+                    p.str(p.field(id).name),
+                    "version" | "buildNumber" | "compatibilityId"
+                )
+            });
+        if unavailable || host_facts::project(p, row, &Default::default()).is_none() {
             missing.insert(name);
         }
     }
@@ -35,8 +53,13 @@ fn services(p: &Plan) -> Result<(), String> {
     if !p.modules.is_empty() {
         missing.insert("module calls");
     }
+    if exact_core_plan::any_command(p, |name, _| {
+        matches!(name, "deliveryActivate" | "deliveryCheck")
+    }) {
+        missing.insert("delivery commands");
+    }
     if !p.mutations.is_empty() {
-        missing.insert("commands");
+        missing.insert("mutations");
     }
     if !missing.is_empty() {
         return Err(format!(

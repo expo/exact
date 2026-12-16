@@ -3444,6 +3444,7 @@ grow = [
   [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
   [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
   [12, "Admit declared standard writes beside Linux package operations (LLP 1231.000 D29)."],
+  [23, "Check read-only delivery and activity shapes before a Rust query app opens and refuse update commands (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

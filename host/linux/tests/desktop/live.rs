@@ -143,3 +143,72 @@ fn seeded_live_worker_withdraws_a_retired_call_and_ignores_its_late_value() {
     host.frame().unwrap();
     assert_eq!(host.text("result").as_deref(), Some("4"));
 }
+
+#[test]
+fn seeded_live_queries_keep_embedded_delivery_and_activity_status_in_the_host() {
+    use exact_linux::{Answer, Calls, Host};
+    use exact_plan::Value;
+    struct Twice;
+    impl Calls for Twice {
+        fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+            assert_eq!(source, "twice");
+            assert_eq!(args, &[Value::Number(1.)]);
+            answer.give(Ok(Value::Number(2.)));
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("app.json"),
+        r#"{"app":{"id":"org.example.facts","name":"Facts"}}"#,
+    )
+    .unwrap();
+    let entry = root.path().join("app.contract");
+    let source = r#"type Delivery = { stream: string, seq: number, staged: bool }
+type Activities = { linked: bool, activities: string[64], frequentPushesEnabled: bool }
+component App:
+  resource delivery = exactDelivery() as shape Delivery
+  resource activities = exactActivities() as shape Activities
+  resource result = twice(1) as shape number
+  view:
+    column:
+      text `${delivery.stream} ${delivery.seq} ${delivery.staged}` testId="delivery"
+      text `${activities.linked} ${activities.activities.length} ${activities.frequentPushesEnabled}` testId="activities"
+      text result.toString() testId="result"
+"#;
+    let compile = |s: &str| {
+        std::fs::write(&entry, s).unwrap();
+        contract::compile_path(&entry).unwrap()
+    };
+    let plan = compile(source);
+    let mut app = live::describe(root.path(), &plan, false, "sample").unwrap();
+    let file = root.path().join(live::FILE);
+    std::fs::write(&file, b"worker").unwrap();
+    live::seal(&mut app, &plan, &file).unwrap();
+    let (_, plan) = live::decode(&encode(&app, &plan).unwrap(), &file).unwrap();
+    let mut host: Host<_, ()> = Host::boot_product(
+        plan,
+        "/",
+        Twice,
+        (),
+        (400, 400),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("result").as_deref(), Some("2"));
+    assert_eq!(host.text("delivery").as_deref(), Some("embedded 0 false"));
+    assert_eq!(host.text("activities").as_deref(), Some("false 0 false"));
+    for changed in [
+        source.replace("linked: bool", "linked: string"),
+        source.replace("seq: number", "seq: string"),
+        source.replace("seq: number", "seq: number, version: string"),
+    ] {
+        assert!(live::describe(root.path(), &compile(&changed), false, "sample").is_err());
+    }
+    for command in ["deliveryCheck()", "deliveryActivate()"] {
+        let action = SOURCE.replace("n = n + 1", command);
+        let error = live::describe(root.path(), &compile(&action), false, "sample").unwrap_err();
+        assert!(error.contains("delivery commands"), "{error}");
+    }
+}
