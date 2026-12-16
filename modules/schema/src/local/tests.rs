@@ -443,3 +443,45 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
     assert!(load(&app.0, id, Target::Ios).is_err());
     assert!(load(&app.0, id, Target::Macos).is_ok());
 }
+
+#[test]
+fn seeded_linux_provider_is_one_rooted_source_bound_to_the_release() {
+    let app = App::new();
+    let id = "local/barcode";
+    let linux = || load(&app.0, id, Target::Linux);
+    let record = || release_for(&app.0, Target::Linux, "shop", &[id]).unwrap();
+    assert!(linux().is_err());
+    let file = "modules/barcode/linux/lib.rs";
+    app.file(file, "pub struct First;");
+    let schema = linux().unwrap();
+    let binding = schema.providers[0]
+        .targets
+        .iter()
+        .find(|t| t.target == Target::Linux)
+        .unwrap();
+    assert_eq!(binding.binding.as_deref(), Some("linux/lib.rs"));
+    assert!(inputs(&app.0, id)
+        .unwrap()
+        .contains(&app.0.join(file).canonicalize().unwrap()));
+    let original = record();
+    app.file("modules/barcode/web/index.mjs", "// unrelated");
+    assert_eq!(record(), original);
+    app.file(file, "pub struct Second;");
+    assert!(original.check(&record()).is_err());
+
+    let dir = app.0.join("modules/barcode/linux");
+    for extra in ["Cargo.toml", "build.rs", "other.rs", "extra/file"] {
+        app.file(&format!("modules/barcode/linux/{extra}"), "");
+        assert!(linux().is_err(), "{extra}");
+        assert!(load(&app.0, id, Target::Web).is_ok());
+        fs::remove_file(dir.join(extra)).unwrap();
+    }
+    assert!(linux().is_err());
+    fs::remove_dir(dir.join("extra")).unwrap();
+    fs::remove_file(dir.join("lib.rs")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../module.contract", dir.join("lib.rs")).unwrap();
+        assert!(linux().is_err());
+    }
+}
