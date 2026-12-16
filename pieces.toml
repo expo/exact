@@ -1,5 +1,6 @@
 # The longest matching directory prefix owns each file.
-# Change a ceiling directly. A raise needs a Ceiling-Reason in the commit message.
+# Before setting or raising a ceiling, apply the [source growth rubric](llp/1177.010.000-reviewing-source-growth.principle.md).
+# A raise needs owner authorization and a Ceiling-Reason in the commit message.
 # A covering row takes at least the combined limits of the rows it absorbs.
 # A new child takes its ceiling from the covering row unless the total is raised.
 # Source lines: tracked .rs, .swift, .c, .h, .js, .mjs and .ts files,
@@ -474,6 +475,7 @@ grow = [
   [25, "Isolate provider builds across in-place SDK upgrades, including preserved timestamps (LLP 1231.000)."],
   [-3, "Let the module schema check Linux grants (LLP 1231.000)."],
   [23, "Select GStreamer and the matching SDK lockfile only for a camera package (LLP 1231.000)."],
+  [27, "Refuse unsupported Android element reveals and file inputs at their source sites (LLP 1209.002.000)."],
 ]
 
 [[piece]]
@@ -1234,6 +1236,8 @@ grow = [
   [37, "Select the standalone iOS wall clock for exactTime readers and share the local offset with origin launches (LLP 1027.000.000)."],
   [55, "Yield default route and scroll backgrounds only while UIKit hosts an inspector (LLP 1263.001 D1)."],
   [78, "Read the device time zone and locale on the first standalone iOS exactTime sample (LLP 1027.000.000)."],
+  [55, "Point to the first use of each missing native view on both Apple hosts."],
+  [64, "Keep Simulator preferences and the app identity stable across directory changes."],
   [31, "Retry autofocus when a presented UIKit editor joins its window and cancel obsolete requests (LLP 1263.002 D1)."],
 ]
 
@@ -1287,6 +1291,9 @@ grow = [
   [8, "Count a committed list by a final `length` step in an authored state assertion (LLP 1172.025.000)."],
   [32, "Let real time pass with the clock for a hostless test's `clock +N real` step in session/src/test_driver.rs."],
   [17, "Move a hostless layout measurement by each scrolling ancestor's offset in session/src/state/layout.rs."],
+  [17, "Check enabled and disabled controls against the committed value during authored tests (LLP 1172.025 A2)."],
+  [27, "Resolve a unique visible control by accessible name when a test ID is absent."],
+  [73, "Check persistence across reloads without sharing settings between test cases."],
 ]
 
 [[piece]]
@@ -1905,6 +1912,10 @@ grow = [
   [202, "Track the open auto menu and resolve button, context and command invokers on the mounted test surface (LLP 1021)."],
   [95, "Dispatch scrollend once on hostless scroll events whose offset changed (LLP 1172.002 E7)."],
   [183, "Apply an authored test engine's scrollLeft and scrollTop requests and answer how far each scroller has travelled in engine/core-engine/src/development/authored_scroll.rs."],
+  [3, "Expose file inputs from the existing control classification for target checks (LLP 1209.002.000)."],
+  [9, "Answer a disabled-state query by test ID from the same flag that guards input (LLP 1172.005 E4)."],
+  [11, "Keep relative labels and their refresh deadlines correct on scroll."],
+  [51, "Resolve a unique visible control by accessible name when a test ID is absent."],
 ]
 
 [[piece]]

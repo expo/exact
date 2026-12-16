@@ -132,6 +132,24 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
     product_for(options, app, source, Own::Core, false)
 }
 
+/// Link a standalone Simulator app under the identity declared in its manifest.
+pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    app_product_at(
+        options,
+        (app, source),
+        true,
+        false,
+        None,
+        BuildAction::LinkSimulatorApp,
+        None,
+    )
+}
+
 /// The paired build of any app on the current engine using the core product's own recipe.
 #[doc(hidden)]
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
@@ -180,6 +198,7 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
+            BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             _ => (None, false),

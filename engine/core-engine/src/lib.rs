@@ -1132,6 +1132,11 @@ where
                 .map(|id| session.reader().number(id).ok_or(Verdict::AppRefused))
                 .transpose()
                 .map(Answered::Node),
+            Question::Disabled { test_id } => Ok(Answered::Disabled(
+                session
+                    .target(&test_id)
+                    .map(|id| self.view.slot_disabled(&session.reader(), id)),
+            )),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
             #[cfg(not(exact_core_no_std))]
             Question::Sources => {

@@ -181,7 +181,7 @@ where
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
                     mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
-                Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
                 #[cfg(any(not(exact_core_product), exact_date_input))]
                 Some((Kind::Date | Kind::Time, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,

@@ -264,6 +264,25 @@ if [ -n "$kotlin_compiler_jar" ]; then
         kotlin_compiler_cp="$kotlin_compiler_cp:$extra"
     done
 fi
+# Packaging always needs these three tools. A host DEX built without R8 also needs d8.
+require_build_tools() {
+    for sdk_tool in aapt2 zipalign apksigner "$@"; do
+        [ -x "$build_tools/$sdk_tool" ] && continue
+        echo "Missing $sdk_tool in $sdk/build-tools. Run sdkmanager 'build-tools;37.0.0'" >&2
+        exit 2
+    done
+}
+require_ndk() {
+    [ -x "$clang" ] && return
+    echo "No Android NDK in $sdk/ndk has aarch64-linux-android$api_level-clang; run sdkmanager 'ndk;27.1.12297006'" >&2
+    exit 2
+}
+require_kotlin() {
+    { [ -n "$kotlin_compiler_jar" ] || [ -x "$kotlinc" ]; } && [ -f "$kotlin_stdlib" ] && return
+    echo "The Kotlin compiler or kotlin-stdlib.jar is missing; put kotlinc on PATH, or set KOTLINC and KOTLIN_STDLIB" >&2
+    exit 2
+}
+require_build_tools
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
 if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
     r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
@@ -554,6 +573,7 @@ sysroot=""
 if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
+[ "$installed" = 1 ] || require_ndk
 if [ "$installed" = 1 ]; then
     if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
         echo "No verified Android library for selection $selection ($profile) and these native links. Select a toolchain release with this host." >&2
@@ -595,6 +615,7 @@ fi
 
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
+    require_ndk
     printf '%s' "$world_game" > "$stage/assets/world.name"
     if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
@@ -924,6 +945,7 @@ host_dex() {
 }
 
 compile_host() {
+    require_kotlin
     if [ -n "$world_game" ]; then
         xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
     fi
@@ -993,6 +1015,7 @@ if host_dex load; then
     echo "Reusing verified host DEX."
     rm "$stage/dex-key"
 else
+    [ -f "$r8_jar" ] || require_build_tools d8
     if [ "$has_native_views$has_local_calls" != "00" ] && host_product classes load; then
         echo "Reusing verified Android host classes and provider API."
         rm "$stage/classes-key"
@@ -1001,6 +1024,7 @@ else
     fi
 
     if [ "$has_native_views$has_local_calls" != "00" ]; then
+        require_kotlin
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
         for lib in "$nv_stage"/src/*.jar; do

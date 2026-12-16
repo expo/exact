@@ -639,3 +639,73 @@ fn native_popup_follows_the_host_font_within_authored_heights() {
         assert_eq!(scene.item(controls[1]).unwrap().node.height, 40.);
     }
 }
+
+#[test]
+fn select_control_reports_bound_value_without_option_labels() {
+    use super::find;
+    use exact_engine_api::{Answered, Event, Question};
+    use exact_plan::Value;
+
+    let plan = contract::compile(
+        r#"component App:
+  state country = "CA"
+  state note = ""
+  action choose(next: string):
+    country = next
+  action setNote(next: string):
+    note = next
+  view:
+    column testId="card":
+      text "Region"
+      select value=country change=choose aria-label="Country" testId="country":
+        option (country == "CA" ? "Canada (current)" : "Canada") value="CA"
+        option "France" value="FR"
+      select value=note change=setNote aria-label="Empty" testId="empty":
+        option "None" value=""
+        option "One" value="1"
+      select aria-label="Unbound" testId="unbound":
+        option "Alpha" value="a"
+        option "Beta" value="b"
+      text "Done"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+
+    let read_text = |engine: &mut exact_core_engine::CoreEngine, id: &str| {
+        let node = find(engine, id).unwrap();
+        let Ok(Answered::Texts(parts)) = engine.sync(Question::Text { node }) else {
+            panic!("text query failed for {id}");
+        };
+        parts
+    };
+
+    // Direct select queries return the bound value, never concatenated option labels.
+    assert_eq!(read_text(&mut engine, "country"), vec!["CA"]);
+    assert_eq!(read_text(&mut engine, "empty"), vec![""]);
+    assert_eq!(read_text(&mut engine, "unbound"), Vec::<String>::new());
+
+    // Container queries include each bound select value and omit every unselected option label.
+    assert_eq!(
+        read_text(&mut engine, "card"),
+        vec!["Region", "CA", "", "Done"]
+    );
+
+    // Updating the bound state updates both direct and container text queries.
+    let node = find(&mut engine, "country").unwrap();
+    assert_eq!(
+        engine.post(Event::Text {
+            node,
+            text: "FR".into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.slot_by_name("country"), Some(&Value::str("FR")));
+    assert_eq!(read_text(&mut engine, "country"), vec!["FR"]);
+    assert_eq!(
+        read_text(&mut engine, "card"),
+        vec!["Region", "FR", "", "Done"]
+    );
+}
