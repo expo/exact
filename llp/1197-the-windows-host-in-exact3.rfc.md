@@ -71,7 +71,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 The first W2 check connects [a Contract note](../host/windows/tests/edit.contract)
 to the [window-thread store](../host/windows/editor/src/lib.rs) through a
 dedicated desktop test. The runner team owns this stage under the Windows
-waiver of 2026-12-14. The general runner still refuses fields.
+waiver of 2026-12-14. The display-only runner still refuses fields.
 Use the separate line ceilings in [pieces.toml](../pieces.toml) for
 the carrier, editor, password adapter and form. Charge the store, TSF
 binding, input scopes, history, navigation and DirectWrite viewport
@@ -846,6 +846,21 @@ dismissal against the picker window itself.
     control tree before admitting secure fields in the runner.
 - **Mixed fields in W2.** Compile [Profile](../host/windows/form/app.contract)
   at build time. The private editor also opens a compiled Contract form.
+  With `apps`, [decode the supplied plan once](../host/windows/form/src/admit.rs).
+  Inspect every node, including inactive branches. A text field selects
+  fixed-form admission at the root URL. Never retry a rejected form as
+  a general display. With no fields, keep the supplied URL and require
+  the [display checks](../host/windows/src/lib.rs) from D1. Keep Profile
+  exclusive to launches without a plan. Omit the general display from
+  the default editor executable.
+
+  [Check the article heading](../host/windows/form/tests/plans.rs) at
+  `/read/navigation`, malformed bytes, an image, a supplied password field
+  and an inactive editor. [Launch the same binary](../host/windows/form/tests/desktop/runner.rs)
+  on a private Windows desktop. Open the deep link, replace Subject through
+  UI Automation, close the draft and check that the old provider expires.
+  Refuse the same URL on a fixed form before opening an app window.
+
   Keep the compiler out of the executable. The `host/windows/form`
   ceiling covers the executable, admission, field routing, clipboard,
   presentation and the adapter to the shared engine. Use a child window

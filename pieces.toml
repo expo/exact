@@ -3348,6 +3348,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [35, "Route supplied Windows plans to the checked display or native form before opening a window (LLP 1197 D1 and D2)."],
   [81, "Submit single-line input in edit order and reject writes to any live field (LLP 1197 D2)."],
   [287, "Route native button presses through the form edit queue and preserve reading order across fields and buttons (LLP 1197 D2)."],
   [24, "Keep deletion and line breaks in key order while the Windows editor waits for wrapped rows (LLP 1197 D2)."],

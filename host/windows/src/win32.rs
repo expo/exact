@@ -49,6 +49,8 @@ pub fn run(plan: Plan) -> Result<(), String> {
 }
 
 pub fn run_program(program: Program) -> Result<(), String> {
+    #[cfg(feature = "directwrite")]
+    let program = program.with_directwrite();
     launch(App {
         program,
         animation: None,

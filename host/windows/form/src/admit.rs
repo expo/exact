@@ -42,6 +42,36 @@ impl Keyboard {
     }
 }
 
+pub enum AppPlan {
+    Display(exact_windows::Program),
+    Form(Box<FormPlan>),
+}
+
+impl AppPlan {
+    pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
+        let plan = decode_plan(bytes)?;
+        // Inspect inactive branches too. A rejected form cannot fall
+        // through to a display with no editor.
+        if plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == NodeType::TextInput as u8)
+        {
+            if url != "/" {
+                return Err("a fixed Windows form opens only at /".into());
+            }
+            FormPlan::admit(plan, false).map(|form| Self::Form(Box::new(form)))
+        } else {
+            exact_windows::Program::admit(plan, url).map(Self::Display)
+        }
+    }
+}
+
+fn decode_plan(bytes: &[u8]) -> Result<Plan, String> {
+    Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
+        .map_err(|e| format!("rebuild with contract build --target windows: {e:?}"))
+}
+
 pub struct FormPlan {
     pub(super) plan: Plan,
     pub(super) fields: usize,
@@ -51,18 +81,16 @@ pub struct FormPlan {
 impl FormPlan {
     pub fn profile() -> Result<Self, String> {
         Self::admit(
-            include_bytes!(concat!(env!("OUT_DIR"), "/profile.plan")),
+            decode_plan(include_bytes!(concat!(env!("OUT_DIR"), "/profile.plan")))?,
             true,
         )
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        Self::admit(bytes, false)
+        Self::admit(decode_plan(bytes)?, false)
     }
 
-    fn admit(bytes: &[u8], embedded: bool) -> Result<Self, String> {
-        let plan = Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
-            .map_err(|e| format!("rebuild the form with contract build --target windows: {e:?}"))?;
+    fn admit(plan: Plan, embedded: bool) -> Result<Self, String> {
         if !plan.regions.is_empty()
             || !plan.routes.is_empty()
             || !plan.component_uses.is_empty()

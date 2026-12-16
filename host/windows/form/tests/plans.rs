@@ -1,5 +1,5 @@
 use exact_windows_editor::Document;
-use exact_windows_form::{Form, FormPlan, Keyboard};
+use exact_windows_form::{AppPlan, Form, FormPlan, Keyboard};
 
 const LETTER: &str = include_str!("../letter.contract");
 
@@ -79,7 +79,11 @@ fn keyboard_hints_apply_only_to_the_named_field() {
 
 #[test]
 fn seeded_compiled_form_mounts_its_own_fields_and_initial_text() {
-    let mut form = load(LETTER).unwrap();
+    let bytes = contract::compile(LETTER).unwrap().encode();
+    let AppPlan::Form(plan) = AppPlan::decode(&bytes, "/").unwrap() else {
+        panic!("expected native editing");
+    };
+    let mut form = plan.open((640, 480)).unwrap();
     let page = form.stage().unwrap();
     let [title, body] = &page.fields[..] else {
         panic!("the supplied plan has two fields");
@@ -338,4 +342,45 @@ fn seeded_same_caption_buttons_before_and_after_fields_keep_distinct_actions() {
         "amount = \"\"\n  action review"
     ))
     .is_err_and(|err| err.contains("live field")));
+}
+
+#[test]
+fn seeded_one_runner_checks_every_plan_before_launch() {
+    use exact_windows::{Display, Input};
+
+    let compile = |s: &str| contract::compile(s).unwrap().encode();
+    let reading = compile(include_str!("../../tests/reading-list.contract"));
+    let AppPlan::Display(plan) = AppPlan::decode(&reading, "/read/navigation").unwrap() else {
+        panic!("expected the routed display")
+    };
+    let mut display = Display::open(&plan, (640, 480), 96, || {}).unwrap();
+    display.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
+    assert_eq!(
+        display.host.text("heading").as_deref(),
+        Some("Navigate by keyboard")
+    );
+
+    let letter = compile(LETTER);
+    assert!(AppPlan::decode(&letter, "/read/navigation").is_err());
+    assert!(AppPlan::decode(&letter[..letter.len() / 2], "/").is_err());
+    let profile = compile(include_str!("../app.contract"));
+    assert!(AppPlan::decode(&profile, "/").is_err_and(|e| e.contains("plain text")));
+    let image = compile("component Cover:\n  view:\n    image \"book.png\" aria-label=\"Book\"\n");
+    assert!(AppPlan::decode(&image, "/").is_err_and(|e| e.contains("Image")));
+    let inactive = compile(
+        r#"routes nav:
+  home "/":
+    edit "/edit"
+component Draft:
+  state name = ""
+  action rename(v: string):
+    name = v
+  view:
+    column:
+      text "Home"
+      if top(nav).name == "edit":
+        input value=name input=rename aria-label="Name"
+"#,
+    );
+    assert!(AppPlan::decode(&inactive, "/").is_err_and(|e| e.contains("fixed form")));
 }

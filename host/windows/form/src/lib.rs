@@ -4,7 +4,7 @@ mod admit;
 #[cfg(test)]
 #[path = "../tests/edits/mod.rs"]
 mod edits;
-pub use admit::{FormPlan, Keyboard};
+pub use admit::{AppPlan, FormPlan, Keyboard};
 use display::{Host, Painted, Rect};
 use exact_scene::{flag, Font, Kind, Text, TextColour};
 use exact_windows_editor::{Edit, Field};

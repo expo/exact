@@ -130,7 +130,7 @@ impl Program {
         &self.app
     }
 
-    fn admit(plan: Plan, url: &str) -> Result<Self, String> {
+    pub fn admit(plan: Plan, url: &str) -> Result<Self, String> {
         let admission = LINKS.admit_selected::<false>(&plan)?;
         for node in plan.nodes.iter() {
             use NodeType::*;
