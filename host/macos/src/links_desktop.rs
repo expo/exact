@@ -971,7 +971,7 @@ final class MacEditorWait {
 "#,
         );
         let archive = &selected.archive_plan;
-        if archive.mac_store.is_some() && !archive.ibex_carrier && !archive.app_modules {
+        if archive.mac_store.is_some() && !archive.ibex_carrier {
             swift.push_str(
                 r#"  private var storeDeadline: DispatchTime?
   private var scheduled = false
@@ -987,7 +987,8 @@ final class MacEditorWait {
 
   @MainActor mutating func resume(_ host: SessionView) {
     guard let deadline = storeDeadline, isOpening, !host.retired else { return }
-    if macLocalTurnsSettled(host) || DispatchTime.now() >= deadline {
+    let idle = (host.callsStorage as? MacCalls).map { exact_mac_calls_idle($0.raw) } == true
+    if DispatchTime.now() >= deadline || (idle && macEditsSettled(host, includingModules: false)) {
       storeDeadline = nil
       return deliver(host)
     }
@@ -1002,8 +1003,7 @@ final class MacEditorWait {
     }
     // Store answers wake the window. An engine turn that changes no
     // views can finish silently after the last answer was delivered.
-    guard !retrying, let calls = host.callsStorage as? MacCalls, exact_mac_calls_idle(calls.raw)
-    else { return }
+    guard idle, !retrying else { return }
     retrying = true
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak host] in
       guard let host else { return }

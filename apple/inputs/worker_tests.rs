@@ -361,7 +361,8 @@ fn worker_delivers_press_and_text_inputs_with_shown_identity() {
             &mut text_queued,
         ));
         assert!(text_queued);
-        assert!(!exact_worker_draft_ready(session));
+        assert!(!exact_worker_settled(session, true));
+        assert!(!exact_worker_settled(session, false));
         assert!(!exact_worker_field_settled(
             session,
             field.node,

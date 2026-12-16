@@ -1058,10 +1058,11 @@ pub unsafe extern "C" fn exact_worker_field_settled(
 }
 
 /// The store can be idle while an edit is still turning into a checkpoint.
+/// Saves include outstanding native requests. Opening keys only need local turns.
 /// # Safety
 /// The main thread owns the live session.
 #[no_mangle]
-pub unsafe extern "C" fn exact_worker_draft_ready(raw: *mut c_void) -> bool {
+pub unsafe extern "C" fn exact_worker_settled(raw: *mut c_void, _modules: bool) -> bool {
     let s = &*raw.cast::<WorkerSession>();
     if !s.error.is_empty()
         || !s.pending_replies.is_empty()
@@ -1071,7 +1072,7 @@ pub unsafe extern "C" fn exact_worker_draft_ready(raw: *mut c_void) -> bool {
     }
     let meta = s.meta.0.lock().unwrap();
     #[cfg(exact_mac_modules)]
-    if !meta.appkit.modules.settled() {
+    if _modules && !meta.appkit.modules.settled() {
         return false;
     }
     #[cfg(exact_mac_calls)]
