@@ -3383,6 +3383,7 @@ grow = [
   [59, "Admit stable read-only Windows fields, restrict editing commands and expose their policy to UI Automation (LLP 1197 D2)."],
   [63, "Open routed forms at a deep link and queue Back alongside native edits without replacing field mounts (LLP 1197 D2)."],
   [171, "Reconcile conditional Windows fields and buttons, discard retired input and disconnect old providers (LLP 1197 D2)."],
+  [33, "Check initial text in hidden single-line inputs before a Windows draft can be edited (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3574,6 +3575,7 @@ grow = [
   [17, "Share activity replies and deadlines with the drawing trial (LLP 1231.000 D30)."],
   [3, "Expose the live mount generation to Windows while an earlier scene awaits presentation (LLP 1197 D2)."],
   [9, "Pin one executable worker across session reloads and upgrades (LLP 1231.000 D30)."],
+  [3, "Read computed root strings at startup to validate hidden Windows inputs (LLP 1197 D2)."],
   [-1, "Run the Markdown and snapshot tests on the same GTK thread."],
 ]
 
