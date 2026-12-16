@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
+    let action = BuildAction::LinkSimulatorApp;
+    assert!(Selected::of(&action).is_core());
+    let manifest = |id: &str| contract::Manifest {
+        id: id.into(),
+        json: serde_json::json!({"app":{"id":id}}),
+        ..Default::default()
+    };
+    for id in ["notes", "org.example_bad", "org..notes"] {
+        assert!(
+            publication::manifest_id(&action, &manifest(id)).is_err(),
+            "{id}"
+        );
+    }
+    let app = manifest("org.example.notes");
+    for directory in ["checkout", "copy"] {
+        let recipe = (directory, "-core", "release");
+        let id = publication::manifest_id(&action, &app).unwrap();
+        let name = publication::identifier(id, recipe, None, None);
+        assert_eq!(name, "org.example.notes");
+        let isolated = publication::manifest_id(&BuildAction::LinkOwn(Own::Core), &app).unwrap();
+        assert_eq!(
+            publication::identifier(isolated, recipe, None, None),
+            format!("org.exact.skeleton.{directory}-core.release")
+        );
+    }
+}
+
+#[test]
 fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
     for development in [false, true] {
         for catalogue in [
