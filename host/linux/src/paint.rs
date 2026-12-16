@@ -246,10 +246,10 @@ fn ground(frame: &mut Frame) {
     let count = (frame.width * frame.height) as usize;
     if frame.pixels.capacity() < count {
         *frame = Frame::new(frame.width, frame.height, GROUND);
-        return;
+    } else {
+        frame.pixels.clear();
+        frame.pixels.resize(count, crate::frame::opaque(GROUND));
     }
-    frame.pixels.clear();
-    frame.pixels.resize(count, crate::frame::opaque(GROUND));
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
