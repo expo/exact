@@ -123,3 +123,47 @@ fn seeded_canvas_projected_buttons_keep_their_mount_and_paint_rank() {
         assert!(ordered(&children[..1], vec![Some(invalid)]).is_err());
     }
 }
+
+#[test]
+fn seeded_canvas_motion_follows_a_mount_and_rejects_a_bad_tick() {
+    let parent = Target {
+        visit: 2,
+        node: 3,
+        generation: 1,
+    };
+    let a = Target { node: 4, ..parent };
+    let b = Target { node: 5, ..parent };
+    let remount = Target { generation: 2, ..a };
+    let motion = || {
+        Motion::new(|age: &mut u64, elapsed| {
+            *age += elapsed.map_or(100, |dt| dt.as_millis() as u64);
+            let p = Placement {
+                homography: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                depth: *age as f32,
+                opacity: if *age == 50 { f32::NAN } else { 1. },
+            };
+            (Some(p), *age < 100)
+        })
+    };
+    let layer = |targets: &[Target]| Layer {
+        parent,
+        children: targets.iter().map(|&t| (t, [20., 30.])).collect(),
+        motions: targets.iter().map(|_| motion()).collect(),
+    };
+    let mut previous = layer(&[a, b]);
+    let dt = Some(Duration::from_millis(25));
+    assert!(previous.sample(dt).unwrap().1);
+    let mut next = layer(&[b, remount]);
+    next.inherit(previous);
+    let (positions, moving) = next.sample(Some(Duration::ZERO)).unwrap();
+    assert!(moving);
+    assert_eq!(positions[0].0, remount);
+    assert_eq!(positions[0].1.unwrap().depth, 0.);
+    assert_eq!(positions[1].0, b);
+    assert_eq!(positions[1].1.unwrap().depth, 25.);
+    assert!(next.sample(dt).is_err());
+    assert!(!next.sample(None).unwrap().1);
+    let mut wrong = layer(&[b]);
+    wrong.motions.clear();
+    assert!(wrong.sample(dt).is_err());
+}
