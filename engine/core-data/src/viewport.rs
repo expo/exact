@@ -130,6 +130,11 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
                 "safeAreaLeft" => Value::Number(f64::from(safe_left)),
                 // Same wire bits as plan analysis's Preferences, without linking
                 // the compiler's viewport analysis into a generated product.
+                "screenReader" => Value::str(match (sample.preferences >> 17) & 3 {
+                    1 => "off",
+                    3 => "on",
+                    _ => "unknown",
+                }),
                 "prefersReducedMotion" => Value::Bool(sample.preferences & 1 != 0),
                 "prefersReducedTransparency" => Value::Bool(sample.preferences & 2 != 0),
                 "prefersContrast" => Value::str(match sample.preferences & 12 {

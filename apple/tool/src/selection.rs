@@ -1287,7 +1287,8 @@ pub fn viewport_preferences(plan: &exact_plan::Plan) -> bool {
             && plan.type_(res.ty).fields.iter().any(|id| {
                 matches!(
                     plan.str(plan.field(id).name),
-                    "prefersReducedMotion"
+                    "screenReader"
+                        | "prefersReducedMotion"
                         | "prefersReducedTransparency"
                         | "prefersContrast"
                         | "prefersColorScheme"
