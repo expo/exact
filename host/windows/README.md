@@ -39,8 +39,19 @@ window until the heading wraps. Click the Arabic button below the paragraph.
 Its title should change to **Bonjour** and the greeting below it to Arabic.
 
 This preview uses Segoe UI and Windows font fallback for plain paragraphs
-and single-line button titles. It draws into the CPU frame, including when
-combined with `quads`. Move the window to a display with a different scale.
+and single-line button titles. To draw them on a D3D11 adapter, run
+
+```powershell
+cargo run -p exact-windows --features directwrite,quads -- target/labels.plan
+cargo test -p exact-windows --features directwrite,quads --test shaders -- --include-ignored
+```
+
+The second command needs a signed-in desktop. It reads the result on both
+hardware and WARP and resizes an offscreen composition buffer. The app
+uses the same layout in both paths. Press Tab to move focus to the button.
+The focus outline switches the frame to the software painter.
+
+Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
 The default build uses the bitmap font. Try the separate form below to edit text.

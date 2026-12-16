@@ -89,13 +89,23 @@ where
         native: &mut impl crate::paint::Native,
         effect: impl Fn(u32) -> Effect,
     ) -> Painted {
-        paint_with::<false>(
+        self.stage_native_layers::<false>(pixels, native, None, effect)
+    }
+
+    pub fn stage_native_layers<const HARDWARE: bool>(
+        &self,
+        pixels: Vec<u32>,
+        native: &mut impl crate::paint::Native,
+        batch: Option<&mut Vec<crate::paint::Quad>>,
+        effect: impl Fn(u32) -> Effect,
+    ) -> Painted {
+        paint_with::<HARDWARE>(
             &self.view(),
             &self.navigation,
             None,
             pixels,
             native,
-            None,
+            batch,
             &effect,
             None,
         )

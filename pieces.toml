@@ -3396,6 +3396,7 @@ grow = [
   [43, "Draw bitmap labels in the D3D11 batch and load the shared strike on first use (LLP 1197 D4)."],
   [385, "Measure and draw preview labels and button titles with DirectWrite in one window (LLP 1197 D3)."],
   [28, "Rasterize DirectWrite labels at client resolution and commit the input scale with the presented frame (LLP 1197 D1, D3)."],
+  [283, "Present ordered DirectWrite layouts on the D3D11 back buffer and retain them through expose and retry (LLP 1197 D3, D4)."],
 ]
 
 [[piece]]
@@ -3507,6 +3508,7 @@ grow = [
   [5, "Bind projected motion and display errors to the GTK window lifetime (LLP 1231.000 D30)."],
   [68, "Give a Windows label the current clip, inherited ink and place in the CPU paint walk (LLP 1231 D3)."],
   [106, "Project boxes, borders and clips into a native window while preserving layout coordinates for input (LLP 1231 D3)."],
+  [68, "Interleave deferred native labels with hardware fills and replay them before unsupported draws (LLP 1231 D3)."],
 ]
 
 [[piece]]

@@ -1206,8 +1206,10 @@ whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/a
 Use the first run for a paragraph and center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
-with two pixels for rasterization. Draw the visible part in 256 × 256 tiles
-with a fixed 256 KiB color bitmap and 256 KiB readback buffer per window.
+with two pixels for rasterization. On the first software draw allocate a
+256 KiB color bitmap and a 256 KiB readback buffer for the window. Use
+512 × 128 tiles to keep more of a line in the same draw. Align the columns
+to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
@@ -1653,6 +1655,22 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
    - The optional `quads` tally measures a hardware D3D11 device. For an eligible frame (LLP 1231 D3), discard-map the instance buffer and submit one four-vertex strip per fill or bitmap cell in a single draw. Test whole pixel centres against the original corners. Keep the displayed commands for expose until presentation succeeds, including on a resize with no animation. Release the back buffer before resize. Other frames use the CPU upload. Recreate the pipeline with its device and report hardware or shader initialization failures to the caller.
    - On the first batch with bitmap text, give the [strip shader](../host/windows/src/win32/quads.hlsl) an [immutable texture](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createtexture2d) of the shared strike. Each glyph has one texel per row of 16 bits, leftmost bit first. Keep the texture with the device. A negative radius carries the complemented glyph index. Divide the distance from the original cell origin by the integer scale and [load the row without filtering](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-load). Discard unlit pixels. A command stays 40 bytes and an instance stays 48. This trial uses the preview bitmap font. Native editing and D3 qualification still require DirectWrite.
    - [Read back](../host/windows/tests/shaders.rs) every BGRA pixel on WARP and on a hardware adapter. Match the CPU at 361 × 267 and 640 × 480 for Hello, the tally, a reading list article, clipped and overlapping text and every non-space character in the strike. Test the button’s outer and inner corners, fallback character and integer scaling. Reject an upload on these frames. An unsupported draw after a label must still replay that label (`seeded_hardware_batch_uses_no_cpu_surface_and_falls_back_completely`).
+   - With both `directwrite` and `quads`, draw eligible D3 labels and fills
+     in one [Direct2D pass](../host/windows/src/labels/hardware.rs). Send the
+     immutable layouts to the presenter with the fills and retain both for
+     expose. Use the same D3D11 device. [Bind the back buffer](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_1/nf-d2d1_1-id2d1devicecontext-createbitmapfromdxgisurface%28idxgisurface_constd2d1_bitmap_properties1_id2d1bitmap1%29)
+     for that pass and [detach it](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_1/nf-d2d1_1-id2d1devicecontext-settarget)
+     on success or failure before resizing. Retry a lost Direct2D target
+     under the device-loss rule above. Frames with only native text still
+     require no CPU pixels.
+   - Compare the [readback](../host/windows/tests/shaders.rs) with software
+     at 96, 120, 144 and 192 DPI, including an opaque sibling between
+     clipped labels. Require opaque pixels. Allow at most 12 levels of
+     difference per color channel and less than one level in total per
+     hundred pixels for glyph coverage and blending. Require exact CPU
+     pixels after focus inversion. Draw from a separate thread and
+     [resize both buffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers)
+     twice. These are preview checks. The W1a and W1b decisions remain open.
    - On static frames, reuse the presented control positions for simple scrolling rows under the bounds in LLP 1231 D3. Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
    - For a Windows target built on Windows, compile the strip vertex and fill pixel programs from the same HLSL during the `quads` build. Embed both bytecode blobs and reuse them on device recovery. A failed compilation stops the build. Check both blobs against the executable and reject a runtime compiler import (`seeded_native_tally_embeds_both_shaders_without_runtime_compilation`). A build from another host retains runtime compilation with the same entry points and profiles. Compare the first two visible steps, frame gaps and resident memory on a 120 Hz display with 1,000 and 5,000 moving fills, six launches per build and count.
    - A nonempty hardware batch supplies the frame dimensions and clears the target on the device. Retain zero CPU pixel capacity for its ground, including on expose. An empty batch requires a complete checked upload. On a failed transition to an upload, keep the displayed commands for replay until presentation succeeds (`seeded_hardware_retries_a_mixed_frame_without_losing_the_old_batch`).

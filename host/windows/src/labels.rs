@@ -1,7 +1,9 @@
-//! DirectWrite reference path for the loose-plan preview (LLP 1197 D3).
+//! DirectWrite layout for software and device painting (LLP 1197 D3–D4).
+#[cfg(feature = "quads")]
+pub mod hardware;
 use display::{
-    frame::Grid,
-    paint::{Label, Native, View},
+    frame::{Clip, Grid},
+    paint::{finish, Label, Native, Quad, View},
     Frame, Rect,
 };
 use exact_scene::{
@@ -157,14 +159,14 @@ impl Drop for Apartment {
 }
 
 // Bound scratch space even for a paragraph much larger than the viewport.
-const TILE: i32 = 256;
+const TILE_WIDTH: i32 = 512;
+const TILE_HEIGHT: i32 = 128;
 pub(super) struct Labels {
     pub(super) grid: Grid,
     pub(super) shown: Grid,
     measure: Measurer,
-    target: ID2D1RenderTarget,
-    bitmap: IWICBitmap,
-    pixels: Vec<u8>,
+    software: Option<Software>,
+    pub(super) pending: Vec<Ink>,
     _apartment: Apartment,
 }
 
@@ -173,29 +175,6 @@ impl Labels {
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let apartment = Apartment;
-            let wic: IWICImagingFactory =
-                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let bitmap = wic.CreateBitmap(
-                TILE as u32,
-                TILE as u32,
-                &GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapCacheOnLoad,
-            )?;
-            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let target = d2d.CreateWicBitmapRenderTarget(
-                &bitmap,
-                &D2D1_RENDER_TARGET_PROPERTIES {
-                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.,
-                    dpiY: 96.,
-                    ..Default::default()
-                },
-            )?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Self {
                 grid: Grid::ONE,
                 shown: Grid::ONE,
@@ -203,9 +182,8 @@ impl Labels {
                     factory: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                     failure: Rc::default(),
                 },
-                target,
-                bitmap,
-                pixels: vec![0; (TILE * TILE * 4) as usize],
+                software: None,
+                pending: Vec::new(),
                 _apartment: apartment,
             })
         }
@@ -222,10 +200,10 @@ impl Labels {
         }
     }
 
-    fn draw(&mut self, view: &View<'_>, frame: &mut Frame, label: Label<'_>) -> Result<()> {
+    fn prepare(&self, view: &View<'_>, frame: &Frame, label: Label<'_>) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
         if clip.rect.is_empty() || label.text.is_empty() || label.ink & 255 == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let id = match view
             .snapshot
@@ -281,37 +259,146 @@ impl Labels {
             }
             .intersect(clip.rect);
             if ink.is_empty() {
-                return Ok(());
+                return Ok(None);
             }
             let [r, g, b, _] = label.ink.to_be_bytes().map(|v| f32::from(v) / 255.);
-            let brush = self
-                .target
-                .CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1. }, None)?;
-            for y in (ink.y..ink.y + ink.h).step_by(TILE as usize) {
-                for x in (ink.x..ink.x + ink.w).step_by(TILE as usize) {
-                    let w = (ink.x + ink.w - x).min(TILE);
-                    let h = (ink.y + ink.h - y).min(TILE);
+            Ok(Some(Ink {
+                layout,
+                transform: Matrix3x2 {
+                    M11: sx,
+                    M22: sy,
+                    M31: rect.x as f32,
+                    M32: rect.y as f32,
+                    ..Default::default()
+                },
+                color: D2D1_COLOR_F { r, g, b, a: 1. },
+                opacity: label.ink & 255,
+                clip,
+                bounds: ink,
+                at: 0,
+            }))
+        }
+    }
+
+    fn paint(&mut self, frame: &mut Frame, ink: &Ink) -> Result<()> {
+        if self.software.is_none() {
+            self.software = Some(Software::new()?);
+        }
+        self.software.as_mut().unwrap().paint(frame, ink)
+    }
+
+    fn draw(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> Result<()> {
+        let Some(mut ink) = self.prepare(view, frame, label)? else {
+            return Ok(());
+        };
+        if ink.clip.round.is_some() || ink.opacity != 255 || self.pending.len() == 4096 {
+            finish::<true>(frame, batch, self);
+        }
+        if let Some(quads) = batch {
+            ink.at = quads.len();
+            self.pending.push(ink);
+            Ok(())
+        } else {
+            self.paint(frame, &ink)
+        }
+    }
+}
+
+pub(super) struct Ink {
+    layout: IDWriteTextLayout,
+    transform: Matrix3x2,
+    color: D2D1_COLOR_F,
+    opacity: u32,
+    clip: Clip,
+    bounds: Rect,
+    at: usize,
+}
+
+impl Ink {
+    fn draw(&self, target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, x: i32, y: i32) {
+        // Translate a tile without changing the logical line breaks.
+        unsafe {
+            target.SetTransform(&Matrix3x2 {
+                M31: self.transform.M31 - x as f32,
+                M32: self.transform.M32 - y as f32,
+                ..self.transform
+            });
+            brush.SetColor(&self.color);
+            target.DrawTextLayout(
+                Vector2::default(),
+                &self.layout,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+        }
+    }
+}
+
+struct Software {
+    target: ID2D1RenderTarget,
+    bitmap: IWICBitmap,
+    pixels: Vec<u8>,
+    brush: ID2D1SolidColorBrush,
+}
+
+impl Software {
+    fn new() -> Result<Self> {
+        unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let bitmap = wic.CreateBitmap(
+                TILE_WIDTH as u32,
+                TILE_HEIGHT as u32,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad,
+            )?;
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let target = d2d.CreateWicBitmapRenderTarget(
+                &bitmap,
+                &D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.,
+                    dpiY: 96.,
+                    ..Default::default()
+                },
+            )?;
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            Ok(Self {
+                brush: target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?,
+                target,
+                bitmap,
+                pixels: vec![0; (TILE_WIDTH * TILE_HEIGHT * 4) as usize],
+            })
+        }
+    }
+
+    fn paint(&mut self, frame: &mut Frame, label: &Ink) -> Result<()> {
+        let ink = label.bounds;
+        unsafe {
+            for y in (ink.y..ink.y + ink.h).step_by(TILE_HEIGHT as usize) {
+                // A changing clip must not shift the subpixel origin of a glyph.
+                let first = ink.x / TILE_WIDTH * TILE_WIDTH;
+                for origin in (first..ink.x + ink.w).step_by(TILE_WIDTH as usize) {
+                    let x = origin.max(ink.x);
+                    let w = (ink.x + ink.w).min(origin + TILE_WIDTH) - x;
+                    let h = (ink.y + ink.h - y).min(TILE_HEIGHT);
                     self.target.BeginDraw();
                     self.target.Clear(None);
-                    // Keep the logical line breaks. Only the tile origin
-                    // changes between draws of the same paragraph.
-                    self.target.SetTransform(&Matrix3x2 {
-                        M11: sx,
-                        M22: sy,
-                        M31: (rect.x - x) as f32,
-                        M32: (rect.y - y) as f32,
-                        ..Default::default()
-                    });
-                    self.target.DrawTextLayout(
-                        Vector2::default(),
-                        &layout,
-                        &brush,
-                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                    );
+                    label.draw(&self.target, &self.brush, origin, y);
                     self.target.EndDraw(None, None)?;
                     self.bitmap.CopyPixels(
                         &WICRect {
-                            X: 0,
+                            X: x - origin,
                             Y: 0,
                             Width: w,
                             Height: h,
@@ -320,12 +407,12 @@ impl Labels {
                         &mut self.pixels,
                     )?;
                     for dy in 0..h {
-                        let (a, b) = clip.columns(y + dy, x, x + w);
+                        let (a, b) = label.clip.columns(y + dy, x, x + w);
                         for col in a..b {
                             let pixel = &mut frame.pixels
                                 [(y + dy) as usize * frame.width as usize + col as usize];
                             let start = ((dy * w + col - x) * 4) as usize;
-                            blend(pixel, &self.pixels[start..start + 4], label.ink & 255);
+                            blend(pixel, &self.pixels[start..start + 4], label.opacity);
                         }
                     }
                 }
@@ -353,10 +440,37 @@ impl Native for Labels {
         self.grid
     }
 
-    fn label(&mut self, view: &View<'_>, frame: &mut Frame, label: Label<'_>) -> bool {
-        if let Err(e) = self.draw(view, frame, label) {
+    fn label(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> bool {
+        if let Err(e) = self.draw(view, frame, label, batch) {
             self.measure.failure.set(Some(e.code()));
         }
         true
+    }
+
+    fn pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    fn replay(&mut self, frame: &mut Frame, quads: &[Quad]) {
+        let mut start = 0;
+        for ink in std::mem::take(&mut self.pending) {
+            for quad in &quads[start..ink.at] {
+                quad.rasterize(frame);
+            }
+            if let Err(e) = self.paint(frame, &ink) {
+                self.measure.failure.set(Some(e.code()));
+                return;
+            }
+            start = ink.at;
+        }
+        for quad in &quads[start..] {
+            quad.rasterize(frame);
+        }
     }
 }

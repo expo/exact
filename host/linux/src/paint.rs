@@ -236,7 +236,7 @@ pub struct Label<'a> {
 }
 
 pub trait Native {
-    /// A scaled CPU surface supplies all its own text. Controls and scroll
+    /// A scaled surface supplies all its own text. Controls and scroll
     /// ports keep their layout coordinates for input.
     fn grid(&self) -> Grid {
         Grid::ONE
@@ -247,10 +247,23 @@ pub trait Native {
         false
     }
 
-    /// Return true if the platform painted this label into the CPU frame.
-    fn label(&mut self, _view: &View<'_>, _frame: &mut Frame, _label: Label<'_>) -> bool {
+    /// A native painter owns every label or none. It may record a label
+    /// at the current position in the batch until the first CPU draw.
+    fn label(
+        &mut self,
+        _view: &View<'_>,
+        _frame: &mut Frame,
+        _label: Label<'_>,
+        _batch: &mut Option<&mut Vec<Quad>>,
+    ) -> bool {
         false
     }
+
+    fn pending(&self) -> bool {
+        false
+    }
+
+    fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
 }
 
 impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {
@@ -308,6 +321,20 @@ fn ground(frame: &mut Frame) {
 
 /// On the first unsupported operation, finish the prefix on the CPU and
 /// keep the remainder of this walk there. No second traversal or reordering.
+pub fn finish<const HARDWARE: bool>(
+    frame: &mut Frame,
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) {
+    if !native.pending() {
+        flush::<HARDWARE>(frame, batch);
+    } else if let Some(quads) = batch.take() {
+        ground(frame);
+        native.replay(frame, quads);
+        quads.clear();
+    }
+}
+
 fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>) {
     if let Some(quads) = batch.take() {
         ground(frame);
@@ -381,7 +408,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         // What is behind an open dialog takes no input while it is open.
         out.controls.clear();
         out.scrollers.clear();
-        flush::<HARDWARE>(&mut out.frame, &mut batch);
+        finish::<HARDWARE>(&mut out.frame, &mut batch, native);
         out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
         // The dialog is centred on the display, wherever layout left its box.
         let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
@@ -436,7 +463,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         );
     }
     if let Some(quads) = batch {
-        if HARDWARE && !quads.is_empty() {
+        if HARDWARE && (!quads.is_empty() || native.pending()) {
             // The device clears its own target. A previous CPU frame can retire.
             out.frame.pixels = Vec::new();
         } else {
@@ -527,12 +554,12 @@ fn node<const HARDWARE: bool>(
             from.clip,
             alpha,
             batch,
-            grid,
+            native,
         );
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
     if let Some(picture) = source.and_then(|source| view.pictures.get(source)) {
-        flush::<HARDWARE>(&mut out.frame, batch);
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         let fit = meta.map_or(0, |m| m.object_fit);
         let (iw, ih) = (picture.width.into(), picture.height.into());
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
@@ -541,7 +568,7 @@ fn node<const HARDWARE: bool>(
             .picture(picture, grid.rect(dest), grid.clip(from.clip.within(rect)));
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
-        flush::<HARDWARE>(&mut out.frame, batch);
+        finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
@@ -559,7 +586,7 @@ fn node<const HARDWARE: bool>(
                 button: false,
                 white_space: white_space(view, id),
             };
-            if !native.label(view, &mut out.frame, label) {
+            if !native.label(view, &mut out.frame, label, batch) {
                 lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
             }
         }
@@ -652,7 +679,7 @@ fn node<const HARDWARE: bool>(
         }
     }
     if view.focus == Some(id) {
-        flush::<HARDWARE>(&mut out.frame, batch);
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         out.frame
             .invert(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
@@ -771,6 +798,43 @@ fn caption<const HARDWARE: bool>(
     frame.text(line, x, y, scale, clip, rgba);
 }
 
+// Snapping a one-unit border can leave different radii on the four
+// inner corners. Only the short bands at the ends need individual rows.
+fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32) -> bool {
+    if radii == [(radii[0].0, radii[0].0); 4] {
+        return solid(quads, rect, radii, clip, rgba);
+    }
+    let band = radii.iter().map(|r| r.1).max().unwrap();
+    if band > 32 || clip.round.is_some() {
+        return false;
+    }
+    let shape = Clip {
+        rect,
+        round: Some((rect, radii)),
+    };
+    let mut y = rect.y;
+    let bottom = rect.y + rect.h;
+    while y < bottom {
+        let (x, end) = shape.columns(y, rect.x, rect.x + rect.w);
+        let h = if y == rect.y + band {
+            (rect.h - 2 * band).max(1)
+        } else {
+            1
+        };
+        let row = Rect {
+            x,
+            y,
+            w: end - x,
+            h,
+        };
+        if !solid(quads, row, SQUARE, clip, rgba) {
+            return false;
+        }
+        y += h;
+    }
+    true
+}
+
 /// An authored background and border. Returns the box's padding edge.
 fn boxed<const HARDWARE: bool>(
     frame: &mut Frame,
@@ -779,24 +843,25 @@ fn boxed<const HARDWARE: bool>(
     clip: Clip,
     alpha: u32,
     batch: &mut Option<&mut Vec<Quad>>,
-    grid: Grid,
+    native: &mut impl Native,
 ) -> (Rect, Radii) {
+    let grid = native.grid();
+    let area = grid.rect(rect);
+    let corners = grid.radii(radii);
+    let clip = grid.clip(clip);
     let rgba = faded(paint.background_light, alpha);
     let widths = [paint.top, paint.right, paint.bottom, paint.left].map(|w| w.round() as i32);
     if let Some(quads) = batch {
         let handled = if widths == [0; 4] {
-            rgba & 255 == 0 || solid(quads, rect, radii, clip, rgba)
+            rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
         } else {
-            rect.intersect(clip.rect).is_empty()
+            area.intersect(clip.rect).is_empty()
         };
         if handled {
             return inner(rect, radii, widths);
         }
-        flush::<HARDWARE>(frame, batch);
+        finish::<HARDWARE>(frame, batch, native);
     }
-    let area = grid.rect(rect);
-    let corners = grid.radii(radii);
-    let clip = grid.clip(clip);
     frame.fill(area, corners, clip, rgba);
     if widths != [0; 4] {
         let colours = [
@@ -839,7 +904,7 @@ fn face<const HARDWARE: bool>(
     let middle = rect.y + (rect.h - font::LINE as i32) / 2;
     match kind {
         Kind::Progress => {
-            flush::<HARDWARE>(frame, batch);
+            finish::<HARDWARE>(frame, batch, native);
             frame.fill(rect, SQUARE, clip, ground);
             frame.border(rect, SQUARE, border, [ink; 4], clip);
             let authored = view.snapshot.row::<Authored>(id).map(|(row, _)| *row);
@@ -855,7 +920,7 @@ fn face<const HARDWARE: bool>(
             SQUARE
         }
         Kind::Field => {
-            flush::<HARDWARE>(frame, batch);
+            finish::<HARDWARE>(frame, batch, native);
             frame.fill(rect, SQUARE, clip, ground);
             frame.border(rect, SQUARE, border, [ink; 4], clip);
             let meta = view.companion.nodes.get(&id);
@@ -893,12 +958,12 @@ fn face<const HARDWARE: bool>(
             // For an opaque control the border is the outer fill minus its inset.
             if !HARDWARE
                 || !batch.as_mut().is_some_and(|quads| {
-                    let (inset, corners) = inner(rect, radii, [1; 4]);
+                    let (inset, corners) = inner(rect, radii, border);
                     solid(quads, rect, radii, clip, ink)
-                        && solid(quads, inset, corners, clip, ground)
+                        && control_inset(quads, inset, corners, clip, ground)
                 })
             {
-                flush::<HARDWARE>(frame, batch);
+                finish::<HARDWARE>(frame, batch, native);
                 frame.fill(rect, radii, clip, ground);
                 frame.border(rect, radii, border, [ink; 4], clip);
             }
@@ -916,6 +981,7 @@ fn face<const HARDWARE: bool>(
                     button: true,
                     white_space: WhiteSpace::Nowrap,
                 },
+                batch,
             ) {
                 return CONTROL_RADII;
             }

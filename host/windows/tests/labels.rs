@@ -254,9 +254,11 @@ mod native {
 
     #[test]
     fn seeded_scaled_tiles_keep_their_origin_under_a_clip() {
-        let source = BLOCKS.replace("border-radius=0", "border-radius=24");
+        let source = BLOCKS
+            .replace("border-radius=0", "border-radius=24")
+            .replace("width=360", "width=720");
         let program = compile(&source).with_directwrite();
-        let mut display = Display::open(&program, (558, 480), 144, || {}).unwrap();
+        let mut display = Display::open(&program, (1098, 480), 144, || {}).unwrap();
         display
             .composed(
                 display.targets().capture(Expose),
@@ -265,7 +267,10 @@ mod native {
                     assert_eq!((frame.width, frame.height), dest);
                     assert!(commands.is_empty());
                     assert_eq!(frame.pixel(1, 1), Some(0xffffffff));
-                    for x in [137, 138, 170, 171, 254, 255, 256, 257, 510, 511, 512, 513] {
+                    for x in [
+                        137, 138, 170, 171, 254, 255, 256, 257, 510, 511, 512, 513, 1022, 1023,
+                        1024, 1025,
+                    ] {
                         let [_, r, g, b] = frame.pixel(x, 36).unwrap().to_be_bytes();
                         if (138..171).contains(&x) {
                             assert_eq!([r, g, b], [0, 0, 255]);
