@@ -1948,6 +1948,7 @@ grow = [
   [2, "Publish the submit handler beside existing input facts for Windows fields (LLP 1197 D2)."],
   [16, "Keep the grouped symbol accent live in the UIKit link and select label ink for the Mac (LLP 1263.004 D7)."],
   [32, "Identify leading grouped symbols whose glyph size belongs to the cell (LLP 1263.004 D8)."],
+  [14, "Dispatch load to the current passive document after the GTK reader measures it (LLP 1231.000 D20)."],
 ]
 
 [[piece]]
@@ -3478,6 +3479,7 @@ grow = [
   [26, "Register each Windows display session with its app before opening the URL (LLP 1197 D1)."],
   [26, "Release old turns and check edits while a display revision waits for presentation (LLP 1197 D2, LLP 1231 D2)."],
   [52, "Place native GTK controls over a Canvas 2D backing and keep its pixels out of the input and accessibility trees (LLP 1231.000 D30)."],
+  [70, "Track one load receipt per GTK reader mount and test stale, repeated and rejected measurements (LLP 1231.000 D20)."],
 ]
 
 [[piece]]

@@ -29,6 +29,17 @@ def exercise(executable):
             assert check.status == 200
         root = Path(tmp)
         page_source = (fixture / "app.contract").read_text()
+        page_source = page_source.replace("  view:", """  state inlineLoads = 0
+  state localLoads = 0
+  action inlineLoaded:
+    inlineLoads = inlineLoads + 1
+  action localLoaded:
+    localLoads = localLoads + 1
+  view:""")
+        page_source = page_source.replace('testId="inline"', 'testId="inline" load=inlineLoaded')
+        page_source = page_source.replace('testId="message"', 'testId="message" load=localLoaded')
+        page_source = page_source.replace('text "Toggle"', 'text `Toggle ${localLoads}`')
+        page_source = page_source.replace('text "Unsupported"', 'text `Unsupported ${inlineLoads}`')
         (root / "app.contract").write_text(
             page_source.rstrip() + '\n      button "After list" press=reset\n'
         )
@@ -114,7 +125,12 @@ def drive(app):
         send("mousemove", "--window", window, x + w // 2, y + h // 2, "click", 1)
 
     refusal = "This document is unavailable. Use a bundled HTML file or an HTML data URL."
+    def expect(name):
+        observe(name, lambda: find(column, name))
+
     layout(90, 486)
+    expect("Toggle 1")
+    expect("Unsupported 1")
     window = send("search", "--all", "--pid", app.pid, "--name", "^Exact Reader$")
     send("windowfocus", window, "windowsize", window, 800, 1010)
     layout(90, 312)
@@ -135,17 +151,20 @@ def drive(app):
         assert not find(column, message)
     press("Next")
     layout(218, 312)
-    press("Unsupported")
+    expect("Unsupported 2")
+    press("Unsupported 2")
     wide = layout(None, 312)
     send("windowsize", window, 300, 1010)
     assert layout(None, 486) > wide
     send("windowsize", window, 800, 1010)
     assert layout(None, 312) == wide
+    expect("Unsupported 2")
     for action in ("Reset", "Next", "Reset"):
         press(action)
     layout(62, 312)
-    press("Toggle")
+    press("Toggle 1")
     layout(62, 0)
-    press("Toggle")
+    press("Toggle 1")
     layout(62, 312)
+    expect("Toggle 2")
     close(app, display.Display(), window)

@@ -252,7 +252,7 @@ impl<C: Calls, H: Http> Host<C, H> {
         &mut self,
         measurement: crate::desktop::reader::Measurement,
     ) -> Result<(), String> {
-        if measurement.apply(&mut self.engine) {
+        if measurement.apply(&mut self.engine)? {
             self.settle()?;
         }
         Ok(())

@@ -136,6 +136,24 @@ where
             && self.webview_size(session, target, resource, width, height)
     }
 
+    /// Report the first measured load of this mount while its source is still current.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_loaded(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        let Some((slot, current)) = self.webview_target(session, target) else {
+            return Ok(());
+        };
+        if resource == current && self.document_source(slot).as_deref() == Some(source) {
+            self.companion_event(target.node, exact_plan::EventKind::Load, None)?;
+        }
+        Ok(())
+    }
+
     /// A shown document can still be delivering events while its replacement is pending.
     #[cfg(any(exact_native, feature = "document-reader"))]
     pub fn webview_source_matches(&self, session: u64, target: Target, source: &str) -> bool {

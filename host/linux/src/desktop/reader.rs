@@ -4,9 +4,13 @@ use exact_core_engine::CoreEngine;
 use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Overlay, Widget};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::{mpsc::Sender, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+        Arc,
+    },
 };
 use webkit6::{self as web, prelude::*};
 
@@ -162,20 +166,28 @@ impl Grant {
 
 pub(crate) struct Measurement {
     pub(super) grant: Grant,
+    delivered: std::sync::Weak<AtomicBool>,
     width: f32,
     height: f32,
 }
 impl Measurement {
-    pub(crate) fn apply(self, engine: &mut CoreEngine) -> bool {
+    pub(crate) fn apply(self, engine: &mut CoreEngine) -> Result<bool, String> {
+        let Some(delivered) = self.delivered.upgrade() else {
+            return Ok(false);
+        };
         let g = self.grant;
-        engine.webview_size_for_source(
+        let accepted = engine.webview_size_for_source(
             g.session,
             g.target,
             g.resource,
             &g.source,
             self.width,
             self.height,
-        )
+        );
+        if accepted && !delivered.swap(true, Ordering::Relaxed) {
+            engine.webview_loaded(g.session, g.target, g.resource, &g.source)?;
+        }
+        Ok(accepted)
     }
 }
 
@@ -283,6 +295,7 @@ impl Mount {
             size: Cell::new(packet.size),
             serial: Cell::new(0),
             ready: Cell::new(false),
+            delivered: RefCell::default(),
             failed: Cell::new(false),
         });
         if let Some(body) = packet.body.clone() {
@@ -308,6 +321,9 @@ struct Load {
     size: Cell<Size>,
     serial: Cell<u64>,
     ready: Cell<bool>,
+    // Only the mount owns this receipt. A queued report cannot outlive the
+    // document, even if its replacement has the same source and generation.
+    delivered: RefCell<Arc<AtomicBool>>,
     failed: Cell<bool>,
 }
 impl Load {
@@ -329,6 +345,7 @@ impl Load {
     fn report(&self, height: i32) {
         let _ = self.tx.send(Action::Measured(Box::new(Measurement {
             grant: self.grant.clone(),
+            delivered: Arc::downgrade(&self.delivered.borrow()),
             width: self.size.get().width,
             height: height.max(1) as f32,
         })));
@@ -338,6 +355,8 @@ impl Load {
         if self.failed.replace(true) {
             return;
         }
+        // Cancel pending body measurements. A refusal label only reports size.
+        self.delivered.replace(Arc::new(AtomicBool::new(true)));
         if let Some(child) = self.root.first_child() {
             self.root.remove_overlay(&child);
         }
@@ -568,4 +587,59 @@ fn seeded_reader_sources_accept_only_inline_html() {
     ] {
         assert!(inline(url).is_none(), "{url}");
     }
+}
+
+#[test]
+fn seeded_reader_reports_load_once_after_the_first_accepted_measurement() {
+    let plan = contract::compile(
+        r#"component App:
+  state loads = 0
+  state page = "data:text/html,One"
+  action loaded:
+    loads = loads + 1
+  action replace:
+    page = "data:text/html,Two"
+  view:
+    column:
+      button "Replace" press=replace testId="replace"
+      iframe src=page sandbox="" load=loaded width=240 testId="page"
+      text `Loads ${loads}` testId="count"
+"#,
+    )
+    .unwrap();
+    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (300, 400)).unwrap();
+    host.frame().unwrap();
+    let page = host.find("page").unwrap();
+    let count = host.find("count").unwrap();
+    let (target, resource, source) = host.engine().webview_grant(page).unwrap();
+    let grant = Grant {
+        visit: 1,
+        session: host.snapshot().header.session,
+        target,
+        resource,
+        source,
+    };
+    let mount = Arc::new(AtomicBool::new(false));
+    let measure = |receipt: &Arc<AtomicBool>, width| Measurement {
+        delivered: Arc::downgrade(receipt),
+        grant: grant.clone(),
+        width,
+        height: 120.,
+    };
+    let check = |host: &crate::Host, expected: &str| {
+        let (_, value) = host.snapshot().row::<exact_scene::Text>(count).unwrap();
+        assert_eq!(value, expected);
+    };
+    let detached = measure(&Arc::default(), 240.);
+    host.size_document(detached).unwrap();
+    host.size_document(measure(&mount, 180.)).unwrap();
+    check(&host, "Loads 0");
+    host.size_document(measure(&mount, 240.)).unwrap();
+    check(&host, "Loads 1");
+    host.size_document(measure(&mount, 240.)).unwrap();
+    check(&host, "Loads 1");
+    let pending = Arc::default();
+    host.press(host.find("replace").unwrap()).unwrap();
+    host.size_document(measure(&pending, 240.)).unwrap();
+    check(&host, "Loads 1");
 }
