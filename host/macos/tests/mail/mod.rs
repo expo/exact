@@ -640,7 +640,7 @@ fn exercise_list_fixture(
         dir.join("app.json"),
         serde_json::json!({
             "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-            "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":case == "Windows"}}}
+            "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":case == "Windows", "compactToolbar":case == "Search" && worker}}}
         })
         .to_string(),
     )

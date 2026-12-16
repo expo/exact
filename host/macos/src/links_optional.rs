@@ -1218,6 +1218,12 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       // Preserve `SessionView`'s exact content size across `win.toolbar` attachment so AppKit
       // never adds a +32pt dead band below the laid-out scene (`Wave 5a B2`).
       let prevSize = win.contentView?.bounds.size ?? .zero
+      if win is ExactWindow,
+        let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any],
+        options["compactToolbar"] as? Bool == true
+      {
+        win.toolbarStyle = .unifiedCompact
+      }
       win.toolbar = th.toolbar
       if prevSize.width > 0 && prevSize.height > 0 {
         win.setContentSize(prevSize)
