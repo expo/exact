@@ -76,6 +76,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(60f, paragraphHeight(48, 2, 30f, true, true), "retain extra leading")
         requireHybridEquals(20f, paragraphHeight(24, 1, 20f, true, false), "plain text uses explicit height")
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
+        testShortLineHeightBaselineMetrics()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
@@ -1129,5 +1130,113 @@ object AndroidHybridRegressionTest {
             occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
             "opaque pointer-events:auto child inside pointer-events:none parent still occludes",
         )
+    }
+
+    private fun testShortLineHeightBaselineMetrics() {
+        fun requireClose(expected: Float, actual: Float, label: String) {
+            val diff = kotlin.math.abs(expected - actual)
+            requireHybridTrue(actual.isFinite() && diff <= 1e-4f) {
+                "$label: expected <$expected>, got <$actual>"
+            }
+        }
+
+        // Core invariant bounds: finite, non-negative, +0.0f on zero/negative/non-finite inputs, <= height.
+        requireHybridEquals(0, clampBaseline(Float.NaN, 10f).toRawBits(), "NaN baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.NaN).toRawBits(), "NaN height clamps to +0")
+        requireHybridEquals(0, clampBaseline(Float.POSITIVE_INFINITY, 10f).toRawBits(), "+Inf baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.POSITIVE_INFINITY).toRawBits(), "+Inf height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -1f).toRawBits(), "negative height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, 0f).toRawBits(), "zero height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -0.0f).toRawBits(), "-0 height clamps to +0")
+        requireHybridEquals(0, clampBaseline(-0.0f, 10f).toRawBits(), "-0 baseline normalizes to +0")
+        requireHybridEquals(0, clampBaseline(-3f, 10f).toRawBits(), "negative baseline clamps to +0")
+        requireHybridEquals(9f, clampBaseline(11.13f, 9f), "baseline above height clamps to height")
+        requireHybridEquals(8.6f, clampBaseline(8.6f, 9f), "in-bounds baseline preserved")
+
+        // Half-leading shift matches CSS 2.1 for positive, negative, zero, and degenerate inputs.
+        val density = 3f
+        val ascPx = -33.39f // Roboto 12dp @ 3x (-11.13dp)
+        val descPx = 8.79f // Roboto 12dp @ 3x (+2.93dp)
+        requireClose(-7.59f, lineLeadingShiftPx(ascPx, descPx, 9f * density), "short line-height negative half-leading")
+        requireClose(14.91f, lineLeadingShiftPx(ascPx, descPx, 24f * density), "tall line-height positive half-leading")
+        requireHybridEquals(0f, lineLeadingShiftPx(0f, 0f, 9f * density), "zero natural line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, 0f), "zero target line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, Float.NaN), "NaN target gives zero shift")
+
+        val out = FloatArray(3)
+        // Normal single-line (lineHeight == 0): natural height and unshifted ascent.
+        singleLineMetrics(24f, ascPx, descPx, 0f, density, out)
+        requireHybridEquals(8f, out[0], "normal width")
+        requireHybridEquals(15f, out[1], "normal height")
+        requireClose(11.13f, out[2], "normal baseline")
+
+        // Tight (font-size=12, line-height=1 -> 12dp) and Short (line-height=9px -> 9dp).
+        singleLineMetrics(24f, ascPx, descPx, 12f, density, out)
+        requireHybridEquals(12f, out[1], "tight height")
+        requireClose(10.10f, out[2], "tight baseline stays inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "tight invariant" }
+
+        singleLineMetrics(24f, ascPx, descPx, 9f, density, out)
+        requireHybridEquals(9f, out[1], "short 9px height")
+        requireClose(8.60f, out[2], "short 9px half-leading baseline inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "short 9px invariant" }
+
+        // Extreme short line-height where half-leading still exceeds box height clamps cleanly to out[1].
+        singleLineMetrics(24f, ascPx, descPx, 4f, density, out)
+        requireHybridEquals(4f, out[1], "4px height")
+        requireHybridEquals(4f, out[2], "4px baseline clamps to box height")
+
+        singleLineMetrics(24f, ascPx, descPx, 0.5f, density, out)
+        requireHybridEquals(1f, out[1], "0.5px ceils to 1dp")
+        requireHybridEquals(1f, out[2], "0.5px baseline clamps to 1dp")
+
+        // Tall explicit line-height centers baseline with positive half-leading.
+        singleLineMetrics(24f, ascPx, descPx, 24f, density, out)
+        requireHybridEquals(24f, out[1], "24px height")
+        requireClose(16.10f, out[2], "24px baseline centered")
+
+        // Scaled font (e.g. fontScale=2.0 -> 24dp font) with fixed 18px line-height stays valid.
+        singleLineMetrics(48f, ascPx * 2f, descPx * 2f, 18f, density, out)
+        requireHybridEquals(18f, out[1], "scaled font fixed 18px height")
+        requireClose(17.20f, out[2], "scaled font fixed 18px baseline inside box")
+
+        // Float round-trip density (2.8x) must not inflate exact 14dp explicit line-height to 15dp.
+        singleLineMetrics(28f, -31.164f, 8.204f, 14f, 2.8f, out)
+        requireHybridEquals(14f, out[1], "density round-trip preserves exact 14dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "density round-trip invariant" }
+
+        // Negative or non-finite lineHeight falls back to natural height without NaN/Inf.
+        for (bad in floatArrayOf(-4f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            singleLineMetrics(24f, ascPx, descPx, bad, density, out)
+            requireHybridEquals(15f, out[1], "invalid lineHeight=$bad falls back to natural height")
+            requireClose(11.13f, out[2], "invalid lineHeight=$bad baseline")
+        }
+
+        // Multi-line / min-content StaticLayout fallback with short line-height must also satisfy 0 <= baseline <= height.
+        multilineMetrics(24f, 43, 1, 34, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(9f, out[1], "min-content single line uses explicit 9dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "min-content 9dp baseline (${out[2]}) must stay within ${out[1]}" }
+
+        multilineMetrics(24f, 55, 2, 34, ascPx, descPx, 4f, styled = false, density = density, out = out)
+        requireHybridEquals(8f, out[1], "two lines at 4dp height")
+        requireClose((34f - 15.09f) / density, out[2], "two lines at 4dp half-leading baseline")
+        requireHybridTrue(out[2] in 0f..out[1]) { "two-line 4dp invariant" }
+
+        multilineMetrics(24f, 46, 2, 34, ascPx, descPx, 1f, styled = false, density = density, out = out)
+        requireHybridEquals(2f, out[1], "two lines at 1dp height")
+        requireHybridEquals(2f, out[2], "two lines at 1dp baseline clamps to box height")
+
+        // Styled multi-run paragraph retains larger span height without applying strut shift, and still clamps.
+        multilineMetrics(90f, 144, 1, 114, ascPx, descPx, 20f, styled = true, density = density, out = out)
+        requireHybridEquals(48f, out[1], "styled paragraph retains 48dp span height")
+        requireClose(38f, out[2], "styled paragraph keeps unshifted span baseline")
+
+        multilineMetrics(90f, 30, 1, 45, ascPx, descPx, 0f, styled = true, density = density, out = out)
+        requireHybridEquals(10f, out[1], "styled degenerate layout height")
+        requireHybridEquals(10f, out[2], "styled degenerate baseline still clamps to height")
+
+        multilineMetrics(0f, 0, 0, 0, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(0f, out[1], "zero lines height")
+        requireHybridEquals(0f, out[2], "zero lines baseline")
     }
 }
