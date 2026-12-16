@@ -28,6 +28,8 @@ exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+exact-module-door = { path = "../../modules/door", optional = true }
+exact-module-schema = { path = "../../modules/schema", optional = true }
 exact-engine-origin = { path = "../../engine/origin", optional = true }
 sha2 = {version = "0.10", optional=true}
 exact-sdui-host = { path = "../../sdui/host", optional = true }
@@ -59,6 +61,8 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [dev-dependencies]
+exact-module-door = { path = "../../modules/door" }
+exact-module-schema = { path = "../../modules/schema" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
@@ -74,6 +78,7 @@ serde_json = "1"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
+providers = ["desktop", "exact-linux-api/providers", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
 queries = ["dep:exact-engine-carrier"]
 commands = ["desktop", "dep:exact-markdown", "exact-core-engine/form-controls"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]

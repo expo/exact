@@ -19,6 +19,8 @@ pub mod live;
 pub mod local;
 mod navigation;
 pub mod paint;
+#[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+pub mod providers;
 #[cfg(all(target_os = "linux", feature = "reads"))]
 pub mod reads;
 pub mod remote;

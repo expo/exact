@@ -1,0 +1,40 @@
+//! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
+use super::*;
+
+pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, String> {
+    describe_inner(root, p, dev, Some(Payload::Providers(input)))
+}
+
+pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
+    if app.provider(plan) != Provider::Providers
+        || plan.modules.is_empty()
+        || !plan.views.is_empty()
+        || app.workspace.is_some()
+        || !plan.fetches.is_empty()
+        || plan.sources.len() != plan.modules.len()
+        || plan.modules.iter().any(|m| {
+            m.live
+                || !plan.str(m.package).starts_with("local/")
+                || !plan.str(m.request).starts_with("schema:core:")
+        })
+    {
+        return Err(
+            "Linux service presenters require app-local operations without additional providers"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
+    if Sha256::digest(bytes)[..] != expected {
+        return Err("Linux executable and application come from different builds".into());
+    }
+    let (mut header, payload) = unpack(bytes)?;
+    let (identity, data) = payload
+        .split_at_checked(32)
+        .ok_or("missing Linux module identity")?;
+    header.app.payload = Some(Payload::Providers(identity.try_into().unwrap()));
+    let plan = Plan::decode(data).map_err(|e| format!("{e:?}"))?;
+    Ok((validate_header::<false, true>(header, &plan)?, plan))
+}

@@ -93,9 +93,17 @@ pub struct Answer {
 }
 
 impl Answer {
-    #[cfg(all(target_os = "linux", feature = "queries"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(test, feature = "queries", feature = "providers")
+    ))]
     pub(crate) fn key(&self) -> u64 {
         self.call
+    }
+
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+    pub(crate) fn discard(mut self) {
+        self.given = true;
     }
 
     pub(crate) fn to(call: u64, mailbox: Arc<Mailbox>) -> Self {

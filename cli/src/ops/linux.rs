@@ -1,5 +1,6 @@
-//! A Linux build stamps a prebuilt host. The author never compiles the host (LLP 1231.000).
+//! Linux builds stamp a host or link the app's providers (LLP 1231.000).
 mod live;
+mod providers;
 use super::dev::watch::InputWatch;
 use exact_diag::{ids, Diagnostic};
 use exact_linux_api as api;
@@ -97,6 +98,20 @@ pub(super) fn ordinary(
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     use exact_static_web::rust_snapshot;
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
+    if plan
+        .modules
+        .iter()
+        .any(|m| plan.str(m.package).starts_with("local/"))
+        || plan
+            .views
+            .iter()
+            .any(|v| plan.str(v.package).starts_with("local/"))
+    {
+        if package.is_some() {
+            return Err("Linux module calls cannot be combined with a Rust query worker".into());
+        }
+        return Ok((providers::describe(root, plan, dev)?, None));
+    }
     if let Some(package) = package {
         if root.join("logic").exists() {
             live::selection(root, &package)?;
@@ -153,11 +168,17 @@ fn stamp(
     plan: &exact_plan::Plan,
     release: Option<(&str, &str)>,
 ) -> Result<Product, String> {
-    let host = probe(app.provider(plan))?;
+    let linked = app.provider(plan) == api::Provider::Providers;
+    let host = (!linked).then(|| probe(app.provider(plan))).transpose()?;
     let worker = live::build(root, app)?;
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
+        let Some(host) = host else {
+            providers::link(root, app, plan, release.is_some(), dir.path())
+                .map_err(std::io::Error::other)?;
+            return Ok(dir);
+        };
         fs::copy(&host, dir.path().join("app"))?;
         if let Some(world) = app.world {
             let files = host.with_extension("files");
@@ -193,6 +214,7 @@ fn stamp(
         || matches!(
             app.provider(plan),
             api::Provider::Account
+                | api::Provider::Providers
                 | api::Provider::Script
                 | api::Provider::Documents
                 | api::Provider::Queries
@@ -355,7 +377,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": "local-stamp",
+        "build_mode": if provider==api::Provider::Providers {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,

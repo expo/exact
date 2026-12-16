@@ -8,6 +8,8 @@ mod images;
 mod metadata;
 pub use metadata::check_dataset;
 pub mod live;
+#[cfg(feature = "providers")]
+pub mod providers;
 pub mod regions;
 #[cfg(feature = "script")]
 pub mod script;
@@ -61,6 +63,8 @@ pub struct Row {
 
 #[derive(Clone, Debug)]
 pub enum Payload {
+    #[cfg(feature = "providers")]
+    Providers([u8; 32]),
     Queries(live::Receipt),
     #[cfg(feature = "script")]
     Script(Vec<u8>),
@@ -73,6 +77,8 @@ pub enum Payload {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
+    #[cfg(feature = "providers")]
+    Providers,
     Queries,
     #[cfg(feature = "account")]
     Account,
@@ -146,6 +152,8 @@ impl App {
             return Provider::World(world);
         }
         match &self.payload {
+            #[cfg(feature = "providers")]
+            Some(Payload::Providers(_)) => return Provider::Providers,
             Some(Payload::Queries(_)) => return Provider::Queries,
             #[cfg(feature = "script")]
             Some(Payload::Script(_)) => return Provider::Script,
@@ -184,6 +192,8 @@ impl App {
 impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
+            #[cfg(feature = "providers")]
+            Self::Providers => "rust-service-v1",
             Self::Queries => "rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
@@ -211,6 +221,8 @@ impl Provider {
 
     pub fn runner(self) -> &'static str {
         match self {
+            #[cfg(feature = "providers")]
+            Self::Providers => "exact-linux-provider",
             Self::Queries => "exact-linux-queries",
             Self::Regions => "exact-linux-regions",
             Self::World(world) => world.runner(),
@@ -663,7 +675,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
             admission.missing
         ));
     }
-    if !p.modules.is_empty() {
+    #[cfg(feature = "providers")]
+    let linked = matches!(app.payload, Some(Payload::Providers(_)));
+    #[cfg(not(feature = "providers"))]
+    let linked = false;
+    if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }
     if !p.tools.is_empty()
@@ -1135,6 +1151,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
             }
         }
     }
+    #[cfg(feature = "providers")]
+    if linked {
+        return providers::validate(app, p);
+    }
     if let Some(Payload::Queries(receipt)) = &app.payload {
         if !DATA {
             return Err("wrong Linux query presenter".into());
@@ -1247,6 +1267,11 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     .map_err(|e| e.to_string())?;
     body.push(b'\n');
     match &app.payload {
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(id)) => {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&plan.encode());
+        }
         Some(Payload::Queries(r)) => live::encode(&mut body, r, plan)?,
         Some(Payload::Device(bytes)) => body.extend_from_slice(bytes),
         #[cfg(feature = "account")]

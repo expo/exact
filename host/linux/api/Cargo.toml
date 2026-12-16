@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+providers = []
 script = ["dep:exact-js-ibex"]
 account = ["dep:exact-auth-oauth"]
 

@@ -445,6 +445,51 @@ component App:
 }
 
 #[test]
+fn seeded_linux_service_planning_reads_declarations_without_running_rust() {
+    let source = br#"use read from "local/meter"
+component App:
+  mutation reading as shape string
+  action start:
+    send reading = read(value="sample")
+  view:
+    button "Read" press=start
+"#;
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.exact.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        (
+            "modules/meter/module.contract",
+            b"module:\n  async read(value: string) -> string\n",
+        ),
+        (
+            "modules/meter/linux/lib.rs",
+            br#"compile_error!("only a build compiles Rust");"#,
+        ),
+    ];
+    for command in ["exact check linux", "exact build linux --plan"] {
+        if command.contains("build") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            continue;
+        }
+        let (out, dir) = run(command, &files);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        assert!(!dir.0.join("target").exists());
+        if command.contains("build") {
+            assert_eq!(out.result["build_mode"], "local-cargo");
+        }
+    }
+    for invalid in [
+        &b"module:\n  present read(value: string) -> string\n"[..],
+        b"module:\n  async read(value: string) -> string\n  stream events: string lossless(4)\n",
+    ] {
+        files[2].1 = invalid;
+        assert_ne!(run("exact check linux", &files).0.exit_code, 0);
+    }
+}
+
+#[test]
 fn seeded_linux_calls_need_a_matching_typescript_export() {
     let source = include_bytes!("../../../apps/web-fixture/data/app.contract").as_slice();
     let manifest = include_bytes!("../../../apps/web-fixture/data/app.json").as_slice();
