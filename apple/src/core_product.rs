@@ -68,7 +68,7 @@ fn product(
     }
     let plan = plan.into_plan();
     #[cfg(all(target_vendor = "apple", any(exact_root_settings, exact_core_dynamic)))]
-    let settings = !cfg!(exact_core_dynamic) || exact_core_plan::root_settings_required(&plan);
+    let settings = !cfg!(exact_core_dynamic) || plan.root_settings_required();
     let mut engine = Interim::product(plan, id, host, links)?;
     prepare_apple(&mut engine);
     #[cfg(all(target_vendor = "apple", any(exact_root_settings, exact_core_dynamic)))]
@@ -230,7 +230,29 @@ pub const PAGE_LINKED: bool = match LINKS.data {
     None => false,
 };
 
+#[cfg(any(exact_wall_clock, all(test, unix)))]
+#[path = "utc_offset.rs"]
+mod local;
+
+#[cfg(any(exact_wall_clock, all(test, unix)))]
+fn wall_clock() -> Result<(f64, f64), &'static str> {
+    let mut now = core::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime initializes the local record on success.
+    let now = unsafe {
+        if libc::clock_gettime(libc::CLOCK_REALTIME, now.as_mut_ptr()) != 0 {
+            return Err("the system date is unavailable");
+        }
+        now.assume_init()
+    };
+    let seconds =
+        u64::try_from(now.tv_sec).map_err(|_| "the system date precedes the Unix epoch")?;
+    let epoch = seconds as f64 * 1_000. + now.tv_nsec as f64 / 1_000_000.;
+    Ok((epoch, local::utc_offset(seconds)?))
+}
+
 fn prepare_apple(engine: &mut Interim) {
+    #[cfg(any(exact_wall_clock, all(test, unix)))]
+    engine.set_wall_clock(wall_clock);
     engine.set_native_button_sizing(true);
     // A newly constructed window is not key yet. Seed before the first open, including
     // secondary windows that run their launch actions inside the constructor.

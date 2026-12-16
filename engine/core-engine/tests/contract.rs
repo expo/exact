@@ -1367,6 +1367,14 @@ fn native_button_sizing_follows_the_label_from_open() {
 #[path = "contract/positioned.rs"]
 mod positioned;
 
+#[cfg(feature = "typed-drag")]
+#[path = "contract/drag.rs"]
+mod drag;
+
+#[cfg(feature = "form-controls")]
+#[path = "contract/forms.rs"]
+mod forms;
+
 #[path = "contract/reader.rs"]
 mod reader;
 

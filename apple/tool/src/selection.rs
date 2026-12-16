@@ -193,7 +193,7 @@ fn scan_required_links(
         requests: requests.then(|| RequestFlag(needs_account())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && exact_core_plan::root_settings_required(plan)).then_some(()),
+        settings: (!origin && plan.root_settings_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek && lists)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),

@@ -556,8 +556,9 @@ pub(crate) fn select_with_modules(
         bound_path: false,
         date_picker: false,
         select_control: false,
+        wall_clock: false,
         button_metrics: false,
-        root_settings: exact_core_plan::root_settings_required(plan),
+        root_settings: plan.root_settings_required(),
         mac_store: config.store.then(|| "store.rs".into()),
         mac_store_package: None,
         mac_store_sources: if config.store && config.store_sources.is_empty() {
@@ -794,6 +795,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             bound_path: false,
             date_picker: false,
             select_control: false,
+            wall_clock: false,
             button_metrics: false,
             root_settings: false,
             mac_store: None,

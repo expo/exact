@@ -27,6 +27,7 @@ pub use native::{
 };
 use native::{emit_for, NativeTarget};
 mod predicates;
+pub mod reader;
 mod style;
 pub mod tier2;
 
@@ -36,13 +37,13 @@ pub use fonts::{
     plan_uses_select, serialize_custom_font_stacks,
 };
 pub use predicates::{
-    plan_uses_accent_color, plan_uses_android_transforms, plan_uses_border_patterns,
-    plan_uses_color_scheme, plan_uses_colour_roles, plan_uses_dialogs, plan_uses_element_scroll,
-    plan_uses_field_commands, plan_uses_host_commands, plan_uses_hrefs, plan_uses_images,
-    plan_uses_material, plan_uses_native_tab_bar, plan_uses_native_views, plan_uses_open_window,
-    plan_uses_paragraphs, plan_uses_refresh, plan_uses_scroll_edge, plan_uses_set_scheme,
-    plan_uses_standalone_translate, plan_uses_vectors, plan_uses_video, plan_uses_window_commands,
-    refresh_sites,
+    literal_gesture, plan_uses_accent_color, plan_uses_android_transforms,
+    plan_uses_border_patterns, plan_uses_color_scheme, plan_uses_colour_roles, plan_uses_dialogs,
+    plan_uses_element_scroll, plan_uses_field_commands, plan_uses_host_commands, plan_uses_hrefs,
+    plan_uses_images, plan_uses_material, plan_uses_native_tab_bar, plan_uses_native_views,
+    plan_uses_open_window, plan_uses_paragraphs, plan_uses_refresh, plan_uses_scroll_edge,
+    plan_uses_set_scheme, plan_uses_standalone_translate, plan_uses_vectors, plan_uses_video,
+    plan_uses_window_commands, refresh_sites,
 };
 pub use style::paint_values::{
     animation_bindings, plan_uses_animations, plan_uses_box_shadow, plan_uses_foreground_blur,
@@ -1199,6 +1200,14 @@ fn style_entries(
                 } else if style_operand(id).is_some_and(exact_core_plan::open_style_supported) {
                     computed = true;
                     open_scalar = true;
+                    // A mounted row needs the open parser for percentages between
+                    // basis points even when it has no paint or baked constants.
+                    if id.codec() == exact_kernel_style::StyleCodec::Dimension
+                        && !id.refuses_percent()
+                        && style::may_return_percent(p, &b)
+                    {
+                        table_choices.insert(exact_plan::BindingsId(index as u32));
+                    }
                     if let Some(value) = style::fixed_template(p, &b) {
                         if let Some(
                             d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_)),
