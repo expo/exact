@@ -15,8 +15,8 @@ private final class TabBarHostAssocKey {
 ///   right-edge floating vertical tab rail adaptation on unfolded iPhone Duo, and hosts dynamic
 ///   interactive Contract views inside `UITabBarController.bottomAccessory` (`UITabAccessory`).
 /// - On iOS 16–17: uses `UITabBarController.viewControllers` with `UITabBarItem`s.
-/// - Tab selection always returns `false` in `UITabBarControllerDelegate` and dispatches a native
-///   `Press` onto the authored `role="tab"` control so the engine remains the single state owner.
+/// - A tab tap dispatches a native `Press` to the authored control. The engine owns selection
+///   even when UIKit starts moving the glass highlight before the press commits.
 /// - Mirrors `testId` onto `UITab.accessibilityIdentifier` / `UITabBarItem.accessibilityIdentifier`
 ///   and exposes the visible `tabBar` in `SessionView.rootAccessibility` (`app.tabBars.buttons[id]`).
 @MainActor
@@ -369,8 +369,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = tabBarController.tabs.firstIndex(where: { $0 === tab }),
       idx < currentItems.count
     else { return false }
-    dispatchTabPress(currentItems[idx])
-    return false
+    return dispatchTabPress(at: idx, in: tabBarController)
   }
 
   func tabBarController(
@@ -380,17 +379,39 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = slotControllers.firstIndex(where: { $0 === viewController }),
       idx < currentItems.count
     else { return false }
-    dispatchTabPress(currentItems[idx])
-    return false
+    return dispatchTabPress(at: idx, in: tabBarController)
   }
 
   // MARK: - Private helpers
 
-  private func dispatchTabPress(_ item: ItemSpec) {
+  private func dispatchTabPress(at index: Int, in controller: UITabBarController) -> Bool {
+    let item = currentItems[index]
     guard !item.disabled, let session = sessionView, let snapshot = session.snapshot,
       let node = snapshot.node(item.node)
-    else { return }
+    else { return false }
     session.dispatchPress(node.node, generation: node.generation, snapshot: snapshot)
+
+    // Vetoing an in-flight glass animation sends the highlight back to the old tab.
+    // Keep the outgoing content visible until the engine moves the shared outlet.
+    guard #available(iOS 26.0, *), !UIAccessibility.isReduceMotionEnabled,
+      index != selectedTabIndex, slotControllers.indices.contains(index),
+      let source = controller.selectedViewController?.viewIfLoaded, source.window != nil
+    else { return false }
+    let preview = source.snapshotView(afterScreenUpdates: false)
+    if let preview {
+      preview.frame = source.bounds
+      preview.isUserInteractionEnabled = false
+      preview.accessibilityElementsHidden = true
+      slotControllers[index].view.insertSubview(preview, at: 0)
+    }
+
+    // A refused press can leave the revision unchanged. Reconcile after the posted input turn.
+    DispatchQueue.main.async { [weak self, weak controller] in
+      preview?.removeFromSuperview()
+      guard let self, let controller, self.tabController === controller else { return }
+      self.selectTab(tbc: controller, index: self.selectedTabIndex)
+    }
+    return true
   }
 
   private func findTabBar(in snapshot: Snapshot) -> ExactSceneTabBar? {
