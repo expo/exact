@@ -463,7 +463,7 @@ fn select_accent_text_surface(
 
 /// Resolve the effective opaque painted surface behind `AccentColorText` at `node`.
 ///
-/// Walks `Paint`, `ColourRoles.background`, `Material`, and `Kind::Field` fallback backgrounds
+/// Walks `Paint`, `ColourRoles.background`, `Material`, and field and picker fallback backgrounds
 /// top-down in paint order over the window's host surface (`host_dark`), matching `delta.rs`'s
 /// encoded background precedence 1-for-1 (including nested `AccentColorText` backgrounds,
 /// cross-scheme transitions, and Glass/field fallbacks over transparent fills). When
@@ -585,7 +585,7 @@ fn resolve_effective_accent_surface_argb(
         if (bg_argb >> 24) == 0
             && snap
                 .item(id)
-                .is_some_and(|i| i.node.kind == exact_scene::Kind::Field as u32)
+                .is_some_and(|i| crate::fields::field_surface(i.node.kind))
         {
             bg_argb = palette
                 .map(|pal| pal.role(MaterialRole::SurfaceContainerHighest, id_dark))

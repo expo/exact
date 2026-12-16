@@ -7,15 +7,16 @@ pub(super) fn verify(
     symbols: &str,
 ) -> Result<()> {
     let wake = exact_core_plan::wakelock_required(plan);
+    let date = exact_core_plan::needs_date_picker(plan);
     for (name, required) in [
+        ("exact.android.ExactPickerHost", date),
+        ("exact.android.ExactPickerHostStubKt", false),
         ("exact.android.LocalCalls", calls),
         ("exact.android.app.GeneratedLocalCalls", calls),
         ("exact.android.power.WakeNative", wake),
     ] {
         if classes.contains(name) != required {
-            return Err(format!(
-                "Android class {name} disagrees with the packaged plan (required={required})"
-            ));
+            return Err(format!("DEX class {name} mismatch (required={required})"));
         }
     }
     for (name, required) in [
@@ -29,9 +30,7 @@ pub(super) fn verify(
             .filter_map(parse_nm_symbol_line)
             .any(|(ty, symbol)| matches!(ty, 'T' | 'W') && symbol == name);
         if exported != required {
-            return Err(format!(
-                "Android JNI export {name} disagrees with the packaged plan (required={required})"
-            ));
+            return Err(format!("JNI export {name} mismatch (required={required})"));
         }
     }
     Ok(())

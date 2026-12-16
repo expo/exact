@@ -393,6 +393,7 @@ object PlainStubParityTest {
             .arg(&plain_test_classes),
         "kotlinc PlainStubParityTest against stub_classes",
     );
+    fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
@@ -435,6 +436,7 @@ object PlainStubParityTest {
             .arg(&stub_video_classes),
         "kotlinc plain-video stub variant + VideoCanvasTest",
     );
+    fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     let stub_video_facade =
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
