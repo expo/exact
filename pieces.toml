@@ -3709,6 +3709,7 @@ grow = [
   [31, "Read current sheet geometry on worker retry and retire covered page measurements (LLP 1263.000 D3)."],
   [2, "Keep the standalone iOS wall clock out of both AppKit archive recipes."],
   [-97, "Use the shared document catalogue in the macOS host (LLP 1231.000)."],
+  [24, "Keep the live Mac field value and selection through a panel interruption (LLP 1258.001 D3)."],
 ]
 
 [[piece]]
