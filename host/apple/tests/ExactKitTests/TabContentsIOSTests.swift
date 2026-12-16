@@ -1363,7 +1363,7 @@ final class TabContainerStub: NativeModuleHosting {
     var isEmpty: Bool { false }
     var hasAppModule: Bool { true }
     var onHatchesConnected: (() -> Void)?
-    var activationQueued: Bool { false }
+    var activationQueued = false
     var quitWorkPending: Bool { false }
     var ownsWindow = false
     var ownsProcess = false

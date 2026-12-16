@@ -68,6 +68,29 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
         ((view as? UILabel)?.text.map { [$0] } ?? []) + view.subviews.flatMap(renderedLabels)
     }
 
+    func testColdActivationKeepsTabStacksWithTheirOwnerUntilAppearanceFinishes() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "appearing-tabs", natives: stub)
+        let navigation = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(navigation.tabController)
+        let selected = try XCTUnwrap(tabs.selectedViewController)
+        var offers = 0
+        stub.makeContainer = { _ in offers += 1; return nil }
+        tabs.beginAppearanceTransition(false, animated: false)
+        tabs.endAppearanceTransition()
+        tabs.beginAppearanceTransition(true, animated: false)
+        stub.activationQueued = true
+        stub.connect()
+        stub.activationQueued = false
+        navigation.replayHatches()
+        XCTAssertEqual(offers, 0)
+        XCTAssertTrue(selected.parent === tabs)
+        tabs.endAppearanceTransition()
+        waitFor("offer the stacks after appearance") { offers == 1 }
+        XCTAssertTrue(navigation.tabController === tabs)
+        XCTAssertTrue(tabs.selectedViewController === selected)
+    }
+
     @available(iOS 18.0, *)
     func testUnretainedAndPartiallyRetainedUITabColdAcceptPreservesUnretainedControllerIdentity() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
