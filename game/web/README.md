@@ -91,8 +91,9 @@ The combined limit starts at 488 lines. It includes another 2 for suspension
 and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 2 for input timestamps, 2 for GPU features, 1 for gamepad polling, 2 for
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
-hints and 12 for retiring a worker with pending requests. The build and
-embed tests read the same limits from `runtimeCeilings`.
+hints, 12 for retiring a worker with pending requests, 7 for typed refusals,
+14 for capacity signals and 13 for reconciling layout after a resize reply.
+The build and embed tests read the same limits from `runtimeCeilings`.
 
 | What the lines cover | Rust | Shipped JS | Build script |
 |---|---:|---:|---:|
@@ -130,6 +131,7 @@ embed tests read the same limits from `runtimeCeilings`.
 | Disabling timestamps in the development ring through `game.timestamps` or `--no-timestamps` | | | 7 |
 | OffscreenCanvas 2D text bridge, staged and custom compute exports and checks that unused code costs zero bytes | 31 | 256 | 7 |
 | Page pixel ratio and render scale controls | | 19 | 2 |
+| Remeasuring layout after the worker accepts or refuses a render scale change | | 13 | |
 | Named messages, cancellation and live scale on the embed handle | | 12 | |
 | Typed input refusals and one capacity signal when reservations are released (LLP 1183.011 B9) | | 7 + 14 | |
 | Requeuing unprocessed session events on a recoverable refusal | 10 | | 1 |
