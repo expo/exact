@@ -38,7 +38,8 @@ final class SceneImageView: UIImageView, ImageBlurSurface {
   }
   private func blurredBitmap() -> UIImage? {
     guard imageBlurRadius > 0, let image = displayedImage, let bitmap = image.cgImage,
-      !bounds.isEmpty else { return nil }
+      !bounds.isEmpty
+    else { return nil }
     let x = CGFloat(bitmap.width) / bounds.width
     let y = CGFloat(bitmap.height) / bounds.height
     let pixelsPerPoint: CGFloat
@@ -48,8 +49,11 @@ final class SceneImageView: UIImageView, ImageBlurSurface {
     default: pixelsPerPoint = min(x, y)
     }
     let source = CIImage(cgImage: bitmap)
-    let filtered = source.clampedToExtent().applyingGaussianBlur(sigma: Double(imageBlurRadius * pixelsPerPoint))
-    guard let result = Self.blurRenderer.createCGImage(filtered, from: source.extent) else { return nil }
+    let filtered = source.clampedToExtent().applyingGaussianBlur(
+      sigma: Double(imageBlurRadius * pixelsPerPoint))
+    guard let result = Self.blurRenderer.createCGImage(filtered, from: source.extent) else {
+      return nil
+    }
     return UIImage(cgImage: result, scale: image.scale, orientation: image.imageOrientation)
       .withRenderingMode(image.renderingMode)
   }
