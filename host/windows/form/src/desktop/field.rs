@@ -33,15 +33,19 @@ enum EditKey {
     Break,
     Delete { forward: bool },
     DeleteWord { forward: bool },
+    History { redo: bool },
 }
 
 impl EditKey {
-    fn apply(self, store: &Store, count: u16) -> Result<()> {
+    // An unavailable history step needs no edit notification or repaint.
+    fn apply(self, store: &Store, count: u16) -> Result<bool> {
         match self {
-            Self::Break => store.insert_breaks(count),
-            Self::Delete { forward } => store.delete_repeated(forward, count),
-            Self::DeleteWord { forward } => store.delete_words(forward, count),
+            Self::Break => store.insert_breaks(count)?,
+            Self::Delete { forward } => store.delete_repeated(forward, count)?,
+            Self::DeleteWord { forward } => store.delete_words(forward, count)?,
+            Self::History { redo } => return if redo { store.redo() } else { store.undo() },
         }
+        Ok(true)
     }
 }
 
@@ -343,8 +347,9 @@ impl Control {
                     self.flush(window)?;
                 }
                 Input::Key(key, count) => {
-                    key.apply(&store, count)?;
-                    self.flush(window)?;
+                    if key.apply(&store, count)? {
+                        self.flush(window)?;
+                    }
                 }
             }
             if pending.inputs.is_empty() {
@@ -632,30 +637,22 @@ impl Control {
         self.paint()
     }
 
+    // Menu commands and WM_UNDO require the result before returning.
     unsafe fn history(&self, window: &Window, redo: bool) -> Result<bool> {
         self.resume(window, true)?;
-        if self.private.is_some() {
-            return Ok(false);
-        }
-        let store = self.store();
-        let changed = if redo { store.redo()? } else { store.undo()? };
-        if changed {
-            self.flush(window)?;
-            self.paint()?;
-        }
-        Ok(changed)
+        self.edit_key(window, EditKey::History { redo }, 1)
     }
 
-    unsafe fn edit_key(&self, window: &Window, key: EditKey, count: u16) -> Result<()> {
-        if self.store.borrow().is_read_only() {
-            return Ok(());
+    unsafe fn edit_key(&self, window: &Window, key: EditKey, count: u16) -> Result<bool> {
+        if self.private.is_some() || self.store.borrow().is_read_only() {
+            return Ok(false);
         }
-        if !self.buffer(window, Input::Key(key, count))? {
-            key.apply(&self.store(), count)?;
-            self.flush(window)?;
-            self.paint()?;
+        if self.buffer(window, Input::Key(key, count))? || !key.apply(&self.store(), count)? {
+            return Ok(false);
         }
-        Ok(())
+        self.flush(window)?;
+        self.paint()?;
+        Ok(true)
     }
 
     unsafe fn character(&self, window: &Window, unit: u16, count: u16) -> Result<bool> {
@@ -796,13 +793,16 @@ impl Control {
                 self.transfer(window, WM_CUT)?
             }
             VK_Z | VK_Y if ctrl => {
-                self.history(window, key == VK_Y || shift)?;
+                let redo = key == VK_Y || shift;
+                self.edit_key(window, EditKey::History { redo }, 1)?;
             }
             VK_TAB => {
                 drop(active);
                 window.tab(Some(self.hwnd), shift)?;
             }
-            VK_RETURN if self.multiline => self.edit_key(window, EditKey::Break, count)?,
+            VK_RETURN if self.multiline => {
+                self.edit_key(window, EditKey::Break, count)?;
+            }
             VK_RETURN if self.submit => {
                 if !submit || ctrl || shift {
                     return Ok(true);
