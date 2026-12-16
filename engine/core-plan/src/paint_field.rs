@@ -54,12 +54,12 @@ impl PaintField {
                 | Self::TranslatePercent
                 | Self::TranslateZ
                 | Self::Background
-                | Self::Shadows
                 | Self::PressOpacity
                 | Self::PressOpacityTo
                 | Self::PressScale
                 | Self::PressBackgroundColor
                 | Self::Border(_)
+                | Self::Shadows
                 | Self::ScrollEdgeEffect
                 | Self::ScrollEdgeHidden
         )
