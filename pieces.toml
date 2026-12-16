@@ -1213,6 +1213,7 @@ grow = [
   [34, "Embed and clean up Simulator Keychain entitlements for app-owned Swift calls as well as views (LLP 1172.008.003)."],
   [15, "Restore the sheet background when the inspector gives up its column material (LLP 1263.001 D1)."],
   [7, "Release the navigation item before transferring an inspector visit between splits (LLP 1263.001 D1)."],
+  [55, "Yield default route and scroll backgrounds only while UIKit hosts an inspector (LLP 1263.001 D1)."],
 ]
 
 [[piece]]
@@ -1855,6 +1856,7 @@ grow = [
   [20, "Resolve computed AppKit icon tokens when publishing image fields (LLP 1190 C7)."],
   [2, "Share the live document check between height observations and reader events (LLP 1253.002 D4)."],
   [110, "Share the layout driver's retained style and check complete equality and rollback (LLP 1190 C4)."],
+  [36, "Carry background provenance from inspector routes and their resolved scrolls into native chrome (LLP 1263.001 D1)."],
 ]
 
 [[piece]]
