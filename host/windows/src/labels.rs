@@ -1,5 +1,6 @@
 //! DirectWrite reference path for the loose-plan preview (LLP 1197 D3).
 use display::{
+    frame::Grid,
     paint::{Label, Native, View},
     Frame, Rect,
 };
@@ -20,7 +21,7 @@ use windows::{
         System::Com::*,
     },
 };
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone)]
 struct Measurer {
@@ -158,6 +159,8 @@ impl Drop for Apartment {
 // Bound scratch space even for a paragraph much larger than the viewport.
 const TILE: i32 = 256;
 pub(super) struct Labels {
+    pub(super) grid: Grid,
+    pub(super) shown: Grid,
     measure: Measurer,
     target: ID2D1RenderTarget,
     bitmap: IWICBitmap,
@@ -194,6 +197,8 @@ impl Labels {
             )?;
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Self {
+                grid: Grid::ONE,
+                shown: Grid::ONE,
                 measure: Measurer {
                     factory: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                     failure: Rc::default(),
@@ -218,7 +223,7 @@ impl Labels {
     }
 
     fn draw(&mut self, view: &View<'_>, frame: &mut Frame, label: Label<'_>) -> Result<()> {
-        let clip = label.clip.within(frame.bounds());
+        let clip = self.grid.clip(label.clip).within(frame.bounds());
         if clip.rect.is_empty() || label.text.is_empty() || label.ink & 255 == 0 {
             return Ok(());
         }
@@ -264,13 +269,15 @@ impl Labels {
                 layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             }
             let edges = layout.GetOverhangMetrics()?;
-            let left = rect.x - edges.left.ceil() as i32 - 2;
-            let top = rect.y - edges.top.ceil() as i32 - 2;
+            let (sx, sy) = self.grid.scale();
+            let rect = self.grid.rect(rect);
+            let left = rect.x - (edges.left * sx).ceil() as i32 - 2;
+            let top = rect.y - (edges.top * sy).ceil() as i32 - 2;
             let ink = Rect {
                 x: left,
                 y: top,
-                w: rect.x + rect.w + edges.right.ceil() as i32 + 2 - left,
-                h: rect.y + rect.h + edges.bottom.ceil() as i32 + 2 - top,
+                w: rect.x + rect.w + (edges.right * sx).ceil() as i32 + 2 - left,
+                h: rect.y + rect.h + (edges.bottom * sy).ceil() as i32 + 2 - top,
             }
             .intersect(clip.rect);
             if ink.is_empty() {
@@ -286,11 +293,17 @@ impl Labels {
                     let h = (ink.y + ink.h - y).min(TILE);
                     self.target.BeginDraw();
                     self.target.Clear(None);
+                    // Keep the logical line breaks. Only the tile origin
+                    // changes between draws of the same paragraph.
+                    self.target.SetTransform(&Matrix3x2 {
+                        M11: sx,
+                        M22: sy,
+                        M31: (rect.x - x) as f32,
+                        M32: (rect.y - y) as f32,
+                        ..Default::default()
+                    });
                     self.target.DrawTextLayout(
-                        Vector2 {
-                            X: (rect.x - x) as f32,
-                            Y: (rect.y - y) as f32,
-                        },
+                        Vector2::default(),
                         &layout,
                         &brush,
                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -336,6 +349,10 @@ fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
 }
 
 impl Native for Labels {
+    fn grid(&self) -> Grid {
+        self.grid
+    }
+
     fn label(&mut self, view: &View<'_>, frame: &mut Frame, label: Label<'_>) -> bool {
         if let Err(e) = self.draw(view, frame, label) {
             self.measure.failure.set(Some(e.code()));

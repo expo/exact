@@ -439,6 +439,10 @@ fn position(host: &Host, view: Option<&Viewport>, x: i32, y: i32) -> (f32, f32) 
     let Some(view) = view else {
         return (x as f32, y as f32);
     };
+    #[cfg(all(windows, feature = "directwrite"))]
+    if let Some(labels) = &view.labels {
+        return labels.shown.logical(x, y);
+    }
     // Invert the displayed stretch, including rounding at fractional DPI.
     let (width, height) = host
         .presented()
@@ -513,6 +517,11 @@ fn dispatch_frame<const HARDWARE: bool>(
         .is_some_and(|(a, now)| a.next.is_some_and(|t| t <= *now));
     let dest = view.as_ref().map_or(host.size(), |v| v.pixels);
     let resized = view.as_ref().is_some_and(|v| v.shown != dest);
+    #[cfg(all(windows, feature = "directwrite"))]
+    let native = view.as_ref().is_some_and(|v| v.labels.is_some());
+    #[cfg(not(all(windows, feature = "directwrite")))]
+    let native = false;
+    due |= native && resized;
     if (expose || resized) && !host.stale() && !due {
         if let Some(previous) = host.presented() {
             show(
@@ -530,7 +539,7 @@ fn dispatch_frame<const HARDWARE: bool>(
     while host.stale() || due {
         due = false;
         const LIMIT: usize = 2 * 1024 * 1024;
-        let (width, height) = host.size();
+        let (width, height) = if native { dest } else { host.size() };
         let count = width as usize * height as usize;
         let limit = LIMIT.min(count.saturating_mul(2));
         let mut pixels = std::mem::take(spare);
@@ -578,6 +587,7 @@ fn dispatch_frame<const HARDWARE: bool>(
                 }),
             ) => {
                 commands.clear();
+                labels.grid = display::frame::Grid::new(host.size(), dest);
                 let painted = host.stage_native(pixels, labels, |id| {
                     effects.as_ref().map_or_else(Effect::default, |e| e.get(id))
                 });
@@ -622,6 +632,10 @@ fn dispatch_frame<const HARDWARE: bool>(
                         && a.content == b.content
                         && a.offset != b.offset
                 });
+            #[cfg(all(windows, feature = "directwrite"))]
+            if let Some(labels) = &mut v.labels {
+                labels.shown = labels.grid;
+            }
             v.publish(changed, same_port);
             v.revision = revision;
         }

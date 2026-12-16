@@ -40,7 +40,9 @@ Its title should change to **Bonjour** and the greeting below it to Arabic.
 
 This preview uses Segoe UI and Windows font fallback for plain paragraphs
 and single-line button titles. It draws into the CPU frame, including when
-combined with `quads`. At higher DPI the presenter scales that frame.
+combined with `quads`. Move the window to a display with a different scale.
+Text and buttons should redraw at the new resolution. A change of scale
+alone should preserve the line breaks at the same logical window size.
 The default build uses the bitmap font. Try the separate form below to edit text.
 
 ## Compare Windows presentation on the tally

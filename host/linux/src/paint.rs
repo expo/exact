@@ -6,7 +6,7 @@
 //! one pixel frame, and the control the keys are on shown with ink and ground swapped.
 
 use crate::font;
-use crate::frame::{faded, inner, Clip, Frame, Picture, Radii, Rect, SQUARE};
+use crate::frame::{faded, inner, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::text::WhiteSpace;
@@ -236,6 +236,12 @@ pub struct Label<'a> {
 }
 
 pub trait Native {
+    /// A scaled CPU surface supplies all its own text. Controls and scroll
+    /// ports keep their layout coordinates for input.
+    fn grid(&self) -> Grid {
+        Grid::ONE
+    }
+
     /// A separate surface takes the whole face.
     fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
         false
@@ -331,10 +337,15 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     effect: &impl Fn(u32) -> Effect,
     previous: Option<&Painted>,
 ) -> Painted {
-    let (width, height) = view.size;
+    let bounds = Rect {
+        w: view.size.0 as i32,
+        h: view.size.1 as i32,
+        ..Rect::default()
+    };
+    let surface = native.grid().rect(bounds);
     let mut frame = Frame {
-        width,
-        height,
+        width: surface.w as u32,
+        height: surface.h as u32,
         pixels,
     };
     if let Some(quads) = &mut batch {
@@ -351,7 +362,6 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         visited: 0,
         rows: None,
     };
-    let bounds = out.frame.bounds();
     let whole = Inherited {
         moving: false,
         origin: (0.0, 0.0),
@@ -372,7 +382,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         out.controls.clear();
         out.scrollers.clear();
         flush::<HARDWARE>(&mut out.frame, &mut batch);
-        out.frame.fill(bounds, SQUARE, whole.clip, SCRIM);
+        out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
         // The dialog is centred on the display, wherever layout left its box.
         let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
         let origin = (
@@ -493,6 +503,7 @@ fn node<const HARDWARE: bool>(
     let own_ink = text_ink(snapshot, id);
     let ink = own_ink.unwrap_or(from.ink);
     let delegated = native.delegate(id, kind, rect);
+    let grid = native.grid();
     // GTK composes the controls over a canvas and moves a gesture subtree.
     // Baking the same backgrounds underneath would double their opacity.
     let moving = from.moving
@@ -509,7 +520,15 @@ fn node<const HARDWARE: bool>(
         if let Some(background) = sample.background {
             paint.background_light = background;
         }
-        padding = boxed::<HARDWARE>(&mut out.frame, &paint, rect, radii, from.clip, alpha, batch);
+        padding = boxed::<HARDWARE>(
+            &mut out.frame,
+            &paint,
+            (rect, radii),
+            from.clip,
+            alpha,
+            batch,
+            grid,
+        );
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
     if let Some(picture) = source.and_then(|source| view.pictures.get(source)) {
@@ -518,7 +537,8 @@ fn node<const HARDWARE: bool>(
         let (iw, ih) = (picture.width.into(), picture.height.into());
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h);
-        out.frame.picture(picture, dest, from.clip.within(rect));
+        out.frame
+            .picture(picture, grid.rect(dest), grid.clip(from.clip.within(rect)));
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
         flush::<HARDWARE>(&mut out.frame, batch);
@@ -633,7 +653,8 @@ fn node<const HARDWARE: bool>(
     }
     if view.focus == Some(id) {
         flush::<HARDWARE>(&mut out.frame, batch);
-        out.frame.invert(rect, radii, from.clip);
+        out.frame
+            .invert(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
 }
 
@@ -754,11 +775,11 @@ fn caption<const HARDWARE: bool>(
 fn boxed<const HARDWARE: bool>(
     frame: &mut Frame,
     paint: &Paint,
-    rect: Rect,
-    radii: Radii,
+    (rect, radii): (Rect, Radii),
     clip: Clip,
     alpha: u32,
     batch: &mut Option<&mut Vec<Quad>>,
+    grid: Grid,
 ) -> (Rect, Radii) {
     let rgba = faded(paint.background_light, alpha);
     let widths = [paint.top, paint.right, paint.bottom, paint.left].map(|w| w.round() as i32);
@@ -773,7 +794,10 @@ fn boxed<const HARDWARE: bool>(
         }
         flush::<HARDWARE>(frame, batch);
     }
-    frame.fill(rect, radii, clip, rgba);
+    let area = grid.rect(rect);
+    let corners = grid.radii(radii);
+    let clip = grid.clip(clip);
+    frame.fill(area, corners, clip, rgba);
     if widths != [0; 4] {
         let colours = [
             paint.top_light,
@@ -782,7 +806,7 @@ fn boxed<const HARDWARE: bool>(
             paint.left_light,
         ]
         .map(|colour| faded(colour, alpha));
-        frame.border(rect, radii, widths, colours, clip);
+        frame.border(area, corners, grid.widths(rect, widths), colours, clip);
     }
     inner(rect, radii, widths)
 }
@@ -795,8 +819,8 @@ fn face<const HARDWARE: bool>(
     out: &mut Painted,
     id: u32,
     kind: Kind,
-    rect: Rect,
-    clip: Clip,
+    bounds: Rect,
+    layout_clip: Clip,
     alpha: u32,
     disabled: bool,
     batch: &mut Option<&mut Vec<Quad>>,
@@ -808,15 +832,19 @@ fn face<const HARDWARE: bool>(
     };
     let (ground, ink) = (faded(ground, alpha), faded(ink, alpha));
     let frame = &mut out.frame;
+    let grid = native.grid();
+    let rect = grid.rect(bounds);
+    let clip = grid.clip(layout_clip);
+    let border = grid.widths(bounds, [1; 4]);
     let middle = rect.y + (rect.h - font::LINE as i32) / 2;
     match kind {
         Kind::Progress => {
             flush::<HARDWARE>(frame, batch);
             frame.fill(rect, SQUARE, clip, ground);
-            frame.border(rect, SQUARE, [1; 4], [ink; 4], clip);
+            frame.border(rect, SQUARE, border, [ink; 4], clip);
             let authored = view.snapshot.row::<Authored>(id).map(|(row, _)| *row);
             if let Some(row) = authored.filter(|row| row.state & state::VALUED != 0) {
-                let inside = rect.inset([2; 4]);
+                let inside = grid.rect(bounds.inset([2; 4]));
                 let done = i64::from(inside.w) * i64::from(row.value.min(1_000_000)) / 1_000_000;
                 let bar = Rect {
                     w: done as i32,
@@ -829,7 +857,7 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             flush::<HARDWARE>(frame, batch);
             frame.fill(rect, SQUARE, clip, ground);
-            frame.border(rect, SQUARE, [1; 4], [ink; 4], clip);
+            frame.border(rect, SQUARE, border, [ink; 4], clip);
             let meta = view.companion.nodes.get(&id);
             let value = field_value(view.snapshot, view.companion, view.typed, id);
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
@@ -861,7 +889,7 @@ fn face<const HARDWARE: bool>(
             SQUARE
         }
         _ => {
-            let radii = CONTROL_RADII;
+            let radii = grid.radii(CONTROL_RADII);
             // For an opaque control the border is the outer fill minus its inset.
             if !HARDWARE
                 || !batch.as_mut().is_some_and(|quads| {
@@ -872,7 +900,7 @@ fn face<const HARDWARE: bool>(
             {
                 flush::<HARDWARE>(frame, batch);
                 frame.fill(rect, radii, clip, ground);
-                frame.border(rect, radii, [1; 4], [ink; 4], clip);
+                frame.border(rect, radii, border, [ink; 4], clip);
             }
             let label = label(view.snapshot, id);
             let clip = clip.within(rect);
@@ -882,18 +910,18 @@ fn face<const HARDWARE: bool>(
                 Label {
                     id,
                     text: &label,
-                    rect,
-                    clip,
+                    rect: bounds,
+                    clip: layout_clip.within(bounds),
                     ink,
                     button: true,
                     white_space: WhiteSpace::Nowrap,
                 },
             ) {
-                return radii;
+                return CONTROL_RADII;
             }
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
             caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
-            radii
+            CONTROL_RADII
         }
     }
 }

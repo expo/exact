@@ -57,9 +57,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [`WM_DPICHANGED`](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)
   use the suggested rectangle and read the resulting client size even when no
   `WM_SIZE` arrives. Round the layout extent to the nearest whole unit, at
-  least one per nonempty axis. Stretch the frame over the entire client.
-  Mouse and wheel targeting invert the stretch of the last successful presentation.
-  A change of physical size alone replays the last bitmap or command batch. A duplicate size and DPI
+  least one per nonempty axis. Mouse and wheel targeting invert the
+  transform of the last successful presentation. On a physical size
+  change alone the bitmap preview stretches its last frame or command
+  batch to the full client. The DirectWrite preview repaints the same
+  logical layout at the new resolution (D3). A duplicate size and DPI
   produce zero presents. Check these cases at 96, 120, 144 and 192 DPI with
   `cargo test -p exact-windows`.
 - **Ceilings (`LLP 1177.010`):** Under **1,200 lines** for the core HWND/WndProc/dispatch/lifecycle carrier. Each companion adapter (input/TSF, UIA, DirectComposition, tray/shell, file-drop) gets its own explicit line ceiling fixed at Windows trial W1/W2 entry so complexity cannot migrate silently out of the core carrier, and assembled host size is tracked beside `LLP 1177.008`'s M3 census.
@@ -1211,11 +1213,20 @@ inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
 [Check](../host/windows/tests/labels.rs) the globe, Hebrew label and Arabic
-title, a click after wrapping at 150% scale, the tile boundary, a rounded
-clip, half opacity and an opaque sibling over the text. The preview uses
-DirectWrite's own line breaks and scales a 96 DPI frame. Keep the bitmap
-default and the production gate below. Mixed styles, authored fonts, physical
-DPI rasterization and kernel line breaks remain outside this comparison.
+title, a click after wrapping at 150% scale, a rounded clip, half opacity
+and an opaque sibling over the text. The preview uses DirectWrite's own
+line breaks. Keep the bitmap default and the production gate below.
+Mixed styles, authored fonts and kernel line breaks remain outside this comparison.
+
+Use the ratio of physical to logical extent on each axis, including
+rounding of the client size. Apply a [Direct2D transform](https://learn.microsoft.com/en-us/windows/win32/direct2d/direct2d-transforms-overview)
+to the logical paragraph at the snapped physical origin. Subtract the
+tile origin in physical pixels. Keep the two-pixel ink margin in that
+space. Publish the inverse for pointer and wheel events only on success.
+Check the first clickable column and the focus colors in a 401 × 299
+client at 120 DPI. At 144 DPI check visible ink across two tile boundaries.
+At 192 DPI require different heading pixels from a doubled bitmap.
+Refuse a scale change once and verify that retry presents exactly once.
 
 Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` E6, E13), gated by `LLP 1172.004` step 16's shaping-contract qualification:
 
