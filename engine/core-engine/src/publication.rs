@@ -1140,7 +1140,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
         let item = Node::new(node, generation, kind as u32, flags, x, y, width, height);
         if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
-            publish_overflow::<SELECT>(sides, &host, site.clips, extended, &item)?;
+            publish_overflow::<SELECT>(
+                sides,
+                &host,
+                site.clips,
+                extended,
+                &item,
+                computed_style.as_ref().map_or(0, |style| style.overflow[0]),
+            )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
         #[cfg(exact_canvas_images)]
