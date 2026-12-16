@@ -339,7 +339,7 @@ fn field_insets_follow_the_content_box_through_restyle() {
 }
 
 #[test]
-fn text_content_insets_include_borders_and_clear_in_place() {
+fn content_insets_include_borders_and_clear_in_place() {
     let manifest = r#"{"name":"Labels","app":{"id":"org.example.labels","name":"Labels"}}"#;
     let attributes = r##"testId="name" width=200 height=64 box-sizing="border-box"
         border-style="solid" border-color="#123456" border-width=(stage < 2 ? 1 : 0)
@@ -350,7 +350,12 @@ fn text_content_insets_include_borders_and_clear_in_place() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    for label in [
+    for control in [
+        #[cfg(exact_select_control)]
+        format!(
+            r#"select aria-label="Size" {attributes}:
+        option "Small" value="s""#
+        ),
         format!(r#"text "Caption" {attributes}"#),
         format!(
             r##"text {attributes}:
@@ -366,7 +371,7 @@ fn text_content_insets_include_borders_and_clear_in_place() {
   view:
     column:
       button "Next" press=advance testId="advance"
-      {label}
+      {control}
 "#
         );
         check_field_insets(compile_app(manifest, &source).unwrap());
