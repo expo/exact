@@ -1238,6 +1238,7 @@ grow = [
   [78, "Read the device time zone and locale on the first standalone iOS exactTime sample (LLP 1027.000.000)."],
   [55, "Point to the first use of each missing native view on both Apple hosts."],
   [64, "Keep Simulator preferences and the app identity stable across directory changes."],
+  [22, "Forward nested app.ts imports while UIKit waits to acknowledge a scene (LLP 1172.008.003 D4)."],
   [31, "Retry autofocus when a presented UIKit editor joins its window and cancel obsolete requests (LLP 1263.002 D1)."],
 ]
 
