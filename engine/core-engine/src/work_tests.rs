@@ -183,6 +183,50 @@ fn repeated_controls_read_the_role_of_each_mounted_row() {
     assert_eq!(host.engine.view.sites.repeated_reads.get(), 1);
 }
 
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn frame_reveals_leave_ordered_commands_on_the_worker() {
+    let plan = contract::compile("component App\n  view\n    text \"Row\"\n").unwrap();
+    let mut host = crate::failure_tests::grid_engine(&plan, 1, 180.);
+    let ack = Acknowledgement::new(1, 7, 3);
+    let align = |smooth| {
+        HostCommand::Reveal(
+            2,
+            RevealPosition::Align {
+                block: 1,
+                inline: 3,
+                smooth,
+            },
+        )
+    };
+    for commands in [
+        vec![align(true)],
+        vec![HostCommand::Reveal(2, RevealPosition::Offset(0))],
+        vec![HostCommand::Blur, align(false)],
+        vec![align(false), HostCommand::Focus(5)],
+    ] {
+        host.window.in_flight_host_commands = Some((ack, commands.clone()));
+        assert!(host.take_frame_reveals(ack).is_empty());
+        assert_eq!(host.take_acknowledged_host_commands(ack), commands);
+    }
+    let reveals = vec![HostCommand::RevealInsets(1, [64; 4]), align(false)];
+    host.window.in_flight_host_commands = Some((ack, reveals.clone()));
+    host.view.dialogs.in_flight = Some((
+        ack,
+        vec![DialogCommand {
+            target: 3,
+            action: DialogAction::Close,
+        }],
+    ));
+    assert!(host.take_frame_reveals(ack).is_empty());
+    host.view.dialogs.in_flight = None;
+    assert!(host
+        .take_frame_reveals(Acknowledgement::new(1, 6, 3))
+        .is_empty());
+    assert_eq!(host.take_frame_reveals(ack), reveals);
+    assert!(host.take_acknowledged_host_commands(ack).is_empty());
+}
+
 #[test]
 fn command_only_drain_waits_while_a_scene_is_in_flight() {
     let plan = contract::compile("component App\n  view\n    text \"Inbox\"\n").unwrap();
