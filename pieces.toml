@@ -1264,6 +1264,7 @@ grow = [
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
   [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
+  [126, "Restore sheet focus, inline highlights, tab motion, select insets, header menus and native scroll geometry on UIKit."],
 ]
 
 [[piece]]
@@ -1967,6 +1968,7 @@ grow = [
   [49, "Read the mounted link offer during authored assertions (LLP 1263.003 D1)."],
   [6, "Check each expansion of a bundled iframe against the same literal entry (LLP 1231.000 D30)."],
   [279, "Prepare bounded arithmetic for projected positions and resume after the original slot read on a type change (LLP 1190 C9.2)."],
+  [96, "Keep sheet and scroll geometry local, dispatch Back to actionable controls and carry keyed rotation and field styles."],
 ]
 
 [[piece]]
