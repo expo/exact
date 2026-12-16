@@ -59,6 +59,8 @@
     applyTheme(localStorage.getItem(`${STATE_PREFIX}theme`) ?? 'system');
   } catch {}
 
+  let copySeq = 0;
+
   const copyText = async text => {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -286,7 +288,21 @@
       e.preventDefault();
       if (dialog?.open) dialog.close();
       else openSearch();
+      return;
     }
+    const tab = e.target instanceof Element ? e.target.closest('[role="tab"]') : null;
+    if (!tab || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    const list = tab.closest('[role="tablist"]');
+    const tabs = Array.from(list?.querySelectorAll('[role="tab"]') ?? []);
+    const index = tabs.indexOf(tab);
+    if (index < 0 || tabs.length < 2) return;
+    e.preventDefault();
+    const nextIndex = e.key === 'ArrowRight' ? (index + 1) % tabs.length
+      : e.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+      : e.key === 'Home' ? 0 : tabs.length - 1;
+    const next = tabs[nextIndex];
+    next.focus();
+    next.click();
   });
 
   const selectSetupTab = (setupEl, tabName) => {
@@ -347,17 +363,19 @@
         return;
       }
       if (act === 'copy-link') {
+        copySeq++;
         await copyText(location.href).catch(() => {});
         flashButton(actionEl, 'Copied');
         return;
       }
       if (act === 'copy-markdown') {
+        const seq = ++copySeq;
         const mdHref = document.querySelector('[data-testid="view-markdown"]')?.getAttribute('href')
           || document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href');
         if (mdHref) {
           const url = mdHref.startsWith('http') ? new URL(mdHref).pathname : mdHref;
           const text = await fetch(url).then(r => (r.ok ? r.text() : '')).catch(() => '');
-          if (text) {
+          if (text && seq === copySeq) {
             await copyText(text).catch(() => {});
             flashButton(actionEl, 'Copied');
           }
@@ -411,8 +429,9 @@
 
     const agentPill = target.closest('[data-testid="agent-pill"]');
     if (agentPill) {
+      const seq = ++copySeq;
       const data = await loadSiteData().catch(() => null);
-      if (data?.startPrompt) {
+      if (data?.startPrompt && seq === copySeq) {
         await copyText(data.startPrompt).catch(() => {});
         flashButton(agentPill);
       }
@@ -421,6 +440,7 @@
 
     const promptCopyBtn = target.closest('[data-testid="agent-prompt-copy"]');
     if (promptCopyBtn) {
+      copySeq++;
       const box = promptCopyBtn.closest('[data-testid="agent-prompt"]');
       const src = box?.querySelector('[data-testid="agent-prompt-text"]')?.textContent ?? '';
       await copyText(src).catch(() => {});
@@ -430,6 +450,7 @@
 
     const copyBtn = target.closest('[data-testid="copy"]');
     if (copyBtn) {
+      copySeq++;
       const setup = copyBtn.closest('[data-testid="setup"]');
       let src = '';
       if (setup) {
@@ -438,10 +459,10 @@
           src = setup.querySelector('[data-testid="setup-prompt-full"]')?.textContent ?? '';
         } else {
           const panel = setup.querySelector(tab === 'cli' ? '[data-testid="setup-cli-panel"]' : '[data-testid="setup-platforms-panel"]');
-          src = Array.from(panel?.querySelectorAll('a') ?? []).map(a => {
-            const spans = Array.from(a.querySelectorAll('div, span')).filter(el => el.children.length === 0 && el.textContent.trim());
-            return spans[0]?.textContent?.trim() ?? '';
-          }).filter(Boolean).join('\n');
+          src = Array.from(panel?.querySelectorAll('a') ?? [])
+            .map(a => a.previousElementSibling?.textContent?.trim().replace(/^\$\s*/, '') ?? '')
+            .filter(Boolean)
+            .join('\n');
         }
       } else {
         const frame = copyBtn.closest('[data-testid="code-block"], [data-testid="terminal"]');
@@ -581,6 +602,16 @@
       if (!data) return;
       const raw = location.pathname;
       const clean = raw.replace(/^\/+/, '/').replace(/\/index\.html$/, '/').replace(/\.(html|md)$/, '').replace(/\/+$/, '') || '/';
+      const latest = clean === '/docs/latest' ? '/docs' : clean.startsWith('/docs/latest/') ? `/docs/${clean.slice('/docs/latest/'.length)}` : null;
+      if (latest) {
+        location.replace(latest + location.search + location.hash);
+        return;
+      }
+      const archived = (data.archived ?? []).find(v => clean === v.prefix);
+      if (archived) {
+        location.replace(archived.fallback + location.search + location.hash);
+        return;
+      }
       if (data.redirects[clean]) {
         location.replace(`${data.redirects[clean]}?from=${encodeURIComponent(clean)}`);
         return;
@@ -612,14 +643,29 @@
     });
   }
 
+  const hashOf = a => {
+    const href = a.getAttribute('href') ?? '';
+    const at = href.indexOf('#');
+    return at >= 0 ? href.slice(at + 1) : '';
+  };
+
+  if (location.search) {
+    for (const a of document.querySelectorAll('#toc-list a[href*="#"], a.ex-anchor[href*="#"]')) {
+      const id = hashOf(a);
+      if (id) a.setAttribute('href', `${location.pathname}${location.search}#${id}`);
+    }
+  }
+
   const tocList = document.getElementById('toc-list');
   const tocBar = document.querySelector('[data-testid="toc-bar"]');
   if (tocList) {
-    const links = Array.from(tocList.querySelectorAll('a[href^="#"]'));
-    const headings = links.map(a => document.getElementById(a.getAttribute('href').slice(1))).filter(Boolean);
+    const links = Array.from(tocList.querySelectorAll('a[href*="#"]'));
+    links.forEach((a, i) => { a.dataset.tocId = a.dataset.testid === 'toc-active' ? `toc-${i}` : (a.dataset.testid ?? `toc-${i}`); });
+    const headings = links.map(a => document.getElementById(hashOf(a))).filter(Boolean);
     const setActive = id => {
       for (const a of links) {
-        const active = a.getAttribute('href') === `#${id}`;
+        const active = hashOf(a) === id;
+        a.dataset.testid = active ? 'toc-active' : a.dataset.tocId;
         a.style.color = active ? 'var(--color-text-default)' : 'var(--color-text-secondary)';
         const label = a.querySelector('div, span');
         if (label) label.style.fontWeight = active ? '500' : '400';
@@ -631,18 +677,49 @@
       }
     };
     if (headings.length) {
-      setActive(headings[0].id);
-      const visible = new Set();
-      const io = new IntersectionObserver(entries => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) visible.add(entry.target.id);
-          else visible.delete(entry.target.id);
+      let pinned = '';
+      const fromScroll = () => {
+        if (pinned) return;
+        let current = headings[0].id;
+        for (const h of headings) {
+          if (h.getBoundingClientRect().top <= 120) current = h.id;
+          else break;
         }
-        const first = headings.find(h => visible.has(h.id));
-        if (first) setActive(first.id);
-      }, { rootMargin: '-10% 0px -70% 0px' });
-      for (const h of headings) io.observe(h);
+        setActive(current);
+      };
+      const unpin = () => { pinned = ''; };
+      addEventListener('wheel', unpin, { passive: true });
+      addEventListener('touchstart', unpin, { passive: true });
+      addEventListener('keydown', unpin, { passive: true });
+      addEventListener('scroll', fromScroll, { passive: true });
+      for (const a of links) {
+        a.addEventListener('click', () => {
+          const id = hashOf(a);
+          if (id) {
+            pinned = id;
+            setActive(id);
+          }
+        });
+      }
+      fromScroll();
     }
+  }
+
+  const sidebarList = document.querySelector('[data-testid="sidebar-list"]');
+  if (sidebarList) {
+    const tabsBox = document.querySelector('[data-testid="tab-reference"]')?.parentElement;
+    const syncShadow = () => {
+      if (tabsBox) tabsBox.style.boxShadow = sidebarList.scrollTop > 0 ? '0 4px 12px rgba(0, 0, 0, 0.06)' : 'none';
+    };
+    const currentItem = sidebarList.querySelector('[aria-current="page"]');
+    if (currentItem) {
+      const listRect = sidebarList.getBoundingClientRect();
+      const itemRect = currentItem.getBoundingClientRect();
+      const target = sidebarList.scrollTop + (itemRect.top + itemRect.height / 2) - (listRect.top + listRect.height / 2);
+      sidebarList.scrollTop = Math.max(0, Math.min(target, sidebarList.scrollHeight - sidebarList.clientHeight));
+    }
+    syncShadow();
+    sidebarList.addEventListener('scroll', syncShadow, { passive: true });
   }
 
   document.documentElement.dataset.bootMs = String(Math.round(performance.now()));

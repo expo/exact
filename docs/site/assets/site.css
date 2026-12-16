@@ -174,8 +174,8 @@ main code,
 }
 
 [data-testid="page-shell"] {
-  margin: 16px 16px 16px 0;
-  padding-top: 0;
+  padding: 16px 16px 16px 0;
+  box-sizing: border-box;
 }
 
 [data-testid="page-layout"] {
@@ -238,8 +238,7 @@ html[data-sidebar="hidden"] [data-testid="page-layout"] {
   }
 
   [data-testid="page-shell"] {
-    margin: 0 !important;
-    padding-top: 57px !important;
+    padding: 57px 0 0 0 !important;
   }
 
   [data-testid="page-layout"] {
