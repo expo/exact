@@ -305,7 +305,7 @@ struct Entry {
     fragments: Option<std::rc::Rc<Vec<String>>>,
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
-    choice: Option<Box<(Condition, Entry, Entry)>>,
+    choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
     negates: Option<Condition>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
@@ -476,7 +476,6 @@ fn lower_checked(
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize)> = vec![];
-    let joined = scope.uses_route_frames(plan);
     let transactional = scope.turns || transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
     let ops = instructions(plan.code(code))
@@ -1009,8 +1008,7 @@ fn lower_checked(
                     "resources[{id}].failure"
                 ))),
                 Opcode::LoadItem => {
-                    scope.record_outer_item_read(plan, i.args[0]);
-                    let js = scope.item(u64::from(id), joined).ok_or_else(unlowered)?;
+                    let js = scope.row_item(plan, i.args[0]).ok_or_else(unlowered)?;
                     let scalar = crate::derive::scalar_page_item(plan, scope, i.args[0]);
                     let item = entry(js, scalar || scope.fixed_fields && id == 0);
                     Some(if scope.finite_items {
@@ -1020,7 +1018,7 @@ fn lower_checked(
                         item
                     })
                 }
-                Opcode::LoadIndex if joined => {
+                Opcode::LoadIndex if scope.uses_route_frames(plan) => {
                     Some(entry(format!("indices[{}]", id + scope.shift), true))
                 }
                 Opcode::LoadIndex => Some(entry(
@@ -1045,17 +1043,17 @@ fn lower_checked(
                     scope.record_outer_item_read(plan, i.args[0]);
                     let (name, _, failure, _) =
                         frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
+                    let js = if (scope.flat || scope.shift > 0 || id > 0)
+                        && scope.uses_route_frames(plan)
+                    {
+                        format!("items[{}]", id + scope.shift)
+                    } else {
+                        name.clone().unwrap()
+                    };
                     Some(Entry {
                         failure: *failure,
                         needs_resource_projection: *failure,
-                        ..entry(
-                            if joined && (scope.flat || scope.shift > 0 || id > 0) {
-                                format!("items[{}]", id + scope.shift)
-                            } else {
-                                name.clone().unwrap()
-                            },
-                            false,
-                        )
+                        ..entry(js, false)
                     })
                 }
                 Opcode::Eq | Opcode::Ne => {

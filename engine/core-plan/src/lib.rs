@@ -4,6 +4,9 @@
 //! or ownership restriction, so a partially supported binding is never lost.
 #![cfg_attr(exact_core_no_std, no_std)]
 extern crate alloc;
+// The tests compile the shared style parser with its usual crate path.
+#[cfg(test)]
+extern crate self as exact_core_plan;
 #[doc(hidden)]
 pub mod vocab;
 #[cfg(exact_core_no_std)]
@@ -73,7 +76,8 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{
-    ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, needs_clips, Site,
+    ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, file_inputs,
+    needs_clips, Site,
 };
 pub use sites::{button_size, button_sizes, measured_button_style};
 pub mod visibility;

@@ -181,7 +181,7 @@ where
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
                     mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
-                Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
                 #[cfg(any(not(exact_core_product), exact_date_input))]
                 Some((Kind::Date | Kind::Time, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,
@@ -200,11 +200,9 @@ where
         target: Target,
         kind: exact_scene::NativeEvent,
     ) -> Option<exact_core::SlotId> {
+        use exact_scene::NativeEvent as E;
         // Finishing an existing drag needs the original mount, even under a modal.
-        if matches!(
-            kind,
-            exact_scene::NativeEvent::DragEnd | exact_scene::NativeEvent::LocalLeave
-        ) {
+        if matches!(kind, E::DragEnd | E::LocalLeave) {
             let id = self.displayed(target, |scene, t| {
                 t.revision != 0
                     && t.revision <= scene.header.revision
@@ -214,7 +212,7 @@ where
             })?;
             self.session.as_ref()?.handler(
                 id,
-                if kind == exact_scene::NativeEvent::DragEnd {
+                if kind == E::DragEnd {
                     exact_plan::EventKind::Dragend
                 } else {
                     exact_plan::EventKind::Dragleave
@@ -237,15 +235,11 @@ where
                                 .is_err())
                 })
                 && (!scene.inert(t.node)
-                    || matches!(
-                        kind,
-                        exact_scene::NativeEvent::Focus
-                            | exact_scene::NativeEvent::Blur
-                            | exact_scene::NativeEvent::Key
-                            | exact_scene::NativeEvent::RequestClose
-                    ) && scene
-                        .item(t.node)
-                        .is_some_and(|item| item.node.kind == exact_scene::Kind::Field as u32)
+                    || ((kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some())
+                        || matches!(kind, E::Focus | E::Blur | E::Key | E::RequestClose)
+                            && scene.item(t.node).is_some_and(|item| {
+                                item.node.kind == exact_scene::Kind::Field as u32
+                            }))
                         && scene.accepts_target(t))
         })
     }
@@ -295,6 +289,7 @@ where
             };
         };
         match event {
+            Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -308,7 +303,7 @@ where
                 *by_ms = Some(session.now() - before);
                 Verdict::Accepted
             }
-            Event::Press { node } | Event::Text { node, .. } => {
+            Event::Press { node } | Event::Text { node, .. } | Event::ContextMenu { node } => {
                 use exact_plan::EventKind::{Input, Press};
                 let Some(id) = self.view.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
@@ -340,6 +335,12 @@ where
                     } else {
                         Input
                     };
+                    #[cfg(all(
+                        feature = "development",
+                        not(exact_core_no_std),
+                        not(exact_core_product)
+                    ))]
+                    let kind = self.authored_kind(id, kind);
                     let value = if crate::carried::control_type_of(
                         &self.plan,
                         &self.view.sites,
@@ -358,9 +359,22 @@ where
                     };
                     (kind, Some(value))
                 } else {
+                    let context = matches!(event, Event::ContextMenu { .. });
+                    #[cfg(all(
+                        feature = "development",
+                        not(exact_core_no_std),
+                        not(exact_core_product)
+                    ))]
+                    let session = match self.authored_press(id, context, writes) {
+                        Some(verdict) => return verdict,
+                        None => self.session.as_ref().expect("mounted target"),
+                    };
+                    if context {
+                        return Verdict::AppRefused;
+                    }
                     if session.handler(id, Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties)?;
+                            let target = carried::target_prop(&row.properties).unwrap_or_default();
                             let href = row
                                 .properties
                                 .owned(exact_core::scene_delta::StringProperty::Href)
@@ -377,6 +391,13 @@ where
                         if let Some((href, link_target)) = href_and_target {
                             if let Some(verdict) = self.open_link_target(&href, &link_target) {
                                 return verdict;
+                            }
+                            if href.starts_with('/')
+                                && !href.starts_with("//")
+                                && (link_target.is_empty()
+                                    || link_target.eq_ignore_ascii_case("_self"))
+                            {
+                                return self.navigate_link(id, &href, None, writes);
                             }
                         }
                         #[cfg(not(exact_core_no_std))]
@@ -406,7 +427,7 @@ where
                 motion,
                 position,
             } => {
-                let result = self.scroll(*node, *motion, None, writes);
+                let result = self.scroll_event(*node, *motion, writes);
                 *position = result.ok().flatten();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
@@ -434,20 +455,7 @@ where
                 let link_target = reader
                     .get(id)
                     .and_then(|row| carried::target_prop(&row.properties));
-                let kind = exact_plan::EventKind::Navigate;
-                let handler = reader.ancestor(id, |i| session.handler(i, kind).is_some());
-                // A Mac window owns its route. Only local navigation goes to the source's router.
-                let verdict = if let Some(verdict) = link_target
-                    .as_deref()
-                    .filter(|_| cfg!(exact_host_appkit) || handler.is_none())
-                    .and_then(|t| self.open_link_target(value, t))
-                {
-                    verdict
-                } else if let Some(id) = handler {
-                    self.deliver_action(id, kind, Some(Value::str(value)), writes)
-                } else {
-                    self.go(value, writes)
-                };
+                let verdict = self.navigate_link(id, value, link_target.as_deref(), writes);
                 if verdict == Verdict::Accepted {
                     self.view.native_decision = exact_scene::NativeDecision::new(
                         *request,
@@ -778,7 +786,7 @@ where
             #[allow(unreachable_patterns)]
             Event::Native { .. } => Verdict::Dropped,
             #[cfg(exact_native)]
-            Event::Submit { .. } => Verdict::AppRefused,
+            Event::Submit { target } => self.submit_field(*target, writes),
         }
     }
 
@@ -1158,7 +1166,7 @@ where
     }
 
     /// Emit the link's window intent before committing a local route (LLP 1212.002 D3).
-    fn open_link_target(&mut self, url: &str, link_target: &str) -> Option<Verdict> {
+    pub(super) fn open_link_target(&mut self, url: &str, link_target: &str) -> Option<Verdict> {
         let named = cfg!(exact_host_appkit)
             && exact_core_plan::native_tables::appkit_window_name(link_target)
             && url.starts_with('/')

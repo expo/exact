@@ -935,6 +935,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
             .map(|index| self.presentation[index].1)
             .unwrap_or_default();
+        #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
+        if presentation.grouped_edges != 0 {
+            let mut record = exact_scene::Site::new(node, site.declaration);
+            record.grouped_edges = presentation.grouped_edges;
+            side(sides, record);
+        }
         #[cfg(exact_native)]
         crate::native::present::<SELECT>(
             sides,
@@ -999,6 +1005,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
+        #[cfg(all(exact_native, target_os = "ios"))]
+        let rtl = rtl
+            || (presentation.grouped_edges != 0
+                && row
+                    .layout
+                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
         let indicators = match extended.map(|e| e.scrollbar_width()) {
             Some(1) => exact_scene::flag::SCROLLBARTHIN,
             Some(2) => exact_scene::flag::SCROLLBARHIDDEN,
