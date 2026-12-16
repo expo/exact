@@ -720,22 +720,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .iter()
                             .copied()
                             .eq(old.mounted.iter().map(|m| m.child));
-                    let (change, feedback) = if confirmed {
-                        let feedback =
-                            next.feedback(height, before, overscan, handles_start, handles_end)?;
-                        let patch = Patch {
+                    let mut change = if confirmed {
+                        FeedbackChange::Window(Patch {
                             index_turn: Some(armed),
                             #[cfg(test)]
                             rendered: 0,
                             list: next,
                             live: live.clone(),
-                        };
-                        (FeedbackChange::Window(patch), feedback)
+                        })
                     } else if let Some(windows) = windows {
                         let kept = region.rows.as_ref().map(|(_, kept)| kept.as_ref());
                         let mut sites = windows.sites(program, &changed, &writes, kept);
                         sites.scroll(id, next, window, armed, &self.plan, &mut image)?;
-                        let (mut change, _) = region.finish_windows::<DATA, SELECT>(
+                        let (change, _) = region.finish_windows::<DATA, SELECT>(
                             &self.plan,
                             program,
                             &mut image,
@@ -745,14 +742,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &mut outer,
                             false,
                         )?;
-                        let feedback = change.edited_list(id).feedback(
-                            height,
-                            before,
-                            overscan,
-                            handles_start,
-                            handles_end,
-                        )?;
-                        (FeedbackChange::Windows(change, outer), feedback)
+                        FeedbackChange::Windows(change, outer)
                     } else {
                         let realized = within(&next.site.frames, &mut image, |scope| {
                             next.realize(
@@ -762,15 +752,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         })?;
                         let mut patch = next.place(old, &program, turn, id, live, realized)?;
                         patch.index_turn = Some(armed);
-                        let feedback = patch.list.feedback(
-                            height,
-                            before,
-                            overscan,
-                            handles_start,
-                            handles_end,
-                        )?;
-                        (FeedbackChange::Window(patch), feedback)
+                        FeedbackChange::Window(patch)
                     };
+                    let list = match &mut change {
+                        FeedbackChange::Window(patch) => &mut patch.list,
+                        FeedbackChange::Windows(changes, _) => changes.edited_list(id),
+                    };
+                    let feedback =
+                        list.feedback(height, before, overscan, handles_start, handles_end)?;
                     let mut journal = core::mem::take(&mut image.journal);
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);
