@@ -3388,6 +3388,8 @@ grow = [
   [63, "Open routed forms at a deep link and queue Back alongside native edits without replacing field mounts (LLP 1197 D2)."],
   [171, "Reconcile conditional Windows fields and buttons, discard retired input and disconnect old providers (LLP 1197 D2)."],
   [33, "Check initial text in hidden single-line inputs before a Windows draft can be edited (LLP 1197 D2)."],
+  [5, "Let the desktop test call a mounted field’s UI Automation provider during a key notification (LLP 1197 D2)."],
+  [8, "Match native focus and caret activity in Windows UI Automation when the field’s window is in the background (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3414,6 +3416,7 @@ grow = [
   [102, "Reuse normal and highlighted field pixels as a Windows selection crosses its anchor (LLP 1197 D2)."],
   [99, "Paint missing Windows highlight pixels in one clip and retain coverage across rows (LLP 1197 D2)."],
   [41, "Allow text services to select read-only text and reject writes and composition (LLP 1197 D2)."],
+  [4, "Detect UI Automation selection and value changes during keyboard replay with the same check as TSF writes (LLP 1197 D2)."],
 ]
 
 [[piece]]

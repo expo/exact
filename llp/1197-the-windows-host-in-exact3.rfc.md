@@ -839,10 +839,12 @@ Keep edits already applied, discard the remaining commands and signal
 the refusal. Take fresh input at the new target. Use no such buffer
 for the private field.
 
-Count a TSF write grant when it changes the text revision, selection,
-active end, wrap side, composition or conversion target. Compare this
-count across replay so the host's own edits can advance the caret.
-Reading the selection or writing it back unchanged must preserve the queue.
+A UI Automation client can select a text range or replace a single-line
+value outside a TSF lock. Count these calls and TSF write grants only
+when they change the text revision, selection, active end, wrap side,
+composition or conversion target. Compare the count across replay so
+the host's own edits can advance the caret. Preserve the queue for
+reads, unchanged selections and refused replacements.
 
 [Test the draft](../host/windows/form/tests/desktop/reflow.rs) on a separate
 desktop. Paste a long paragraph, press Up and Home, then send two
@@ -859,6 +861,18 @@ X and require only X. Repeat with Delete or Ctrl+Z in place of Z.
 Type Y and check its insertion at the new caret. Changing only the
 active end during Home must also stop replay. Reading the selection
 or repeating it unchanged must allow both X and Z.
+
+From the same notification, call the mounted [Text provider](../host/windows/form/src/desktop/field/access/range.rs)
+to select the whole paragraph during Home. Require no edit. Select
+the paragraph after X with Delete pending. Keep X and the painted
+selection. In both cases, fresh Y must replace that selection. Selecting
+the current caret after X must let Z through.
+
+In a single line, queue Left, X and Z at a mixed-direction ending
+that needs layout. After X, call the [Value provider](../host/windows/form/src/desktop/field/access.rs)
+to set the value to `Trip`. Require X and the replacement in order
+with no Z. Repeat with a line break in the replacement. Require
+`E_INVALIDARG` and both letters at their original offsets.
 
 After Up, Home and two Ctrl+Backspace presses in one message, press
 Ctrl+Z, Ctrl+Y, Ctrl+Z and Ctrl+Shift+Z before the first repaint.
@@ -1172,6 +1186,18 @@ dismissal against the picker window itself.
     preview and property events. Check the held pattern after focusing the
     private field and after exit. Match native focus in the draft. Reading
     Subject leaves focus in Message. SetValue moves it to Subject.
+  - Report UI Automation keyboard focus and an [active caret](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextprovider2-getcaretrange)
+    only when the field has [thread focus](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getfocus)
+    and its root is the [foreground window](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow).
+    Keep the caret range available in the background. On a separate
+    desktop a native button and edit box both reported no keyboard
+    focus even with the control focused on its own thread.
+    [Select a read-only note](../host/windows/form/tests/desktop/reflow.rs)
+    there, then Tab to an editable subject. At each stop check thread
+    focus, both inactive flags and the live caret offset. In the
+    [foreground draft](../host/windows/form/tests/mixed.rs) require focus
+    to follow Tab and check the [active caret](../host/windows/form/tests/desktop/ranges.rs)
+    at the selected range's end.
   - Expose [Text and Text2](../host/windows/form/src/desktop/field/access/range.rs)
     on ordinary fields. Use Edit for a single line and Document for multiple
     lines. Report text changes after posting edits and selection changes

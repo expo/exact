@@ -120,17 +120,19 @@ impl Store {
         {
             return Err(TS_E_SYNCHRONOUS.into());
         }
-        let before = self.selection();
-        self.document
-            .borrow_mut()
-            .select(range.clone())
-            .map_err(position)?;
-        self.stop_group();
-        self.style.set(caret());
-        self.trailing.set(false);
-        self.column.take();
-        self.reveal.set(Reveal::Caret);
-        self.notify(None, before != range)
+        self.service_write(|| {
+            let before = self.selection();
+            self.document
+                .borrow_mut()
+                .select(range.clone())
+                .map_err(position)?;
+            self.stop_group();
+            self.style.set(caret());
+            self.trailing.set(false);
+            self.column.take();
+            self.reveal.set(Reveal::Caret);
+            self.notify(None, before != range)
+        })
     }
 
     pub fn reveal_span(&self, range: Range<usize>, top: bool) -> Result<()> {

@@ -108,7 +108,7 @@ impl ITextProvider2_Impl for Provider_Impl {
         }
         let at = self.live()?.caret_offset();
         unsafe {
-            *active = (GetFocus() == self.hwnd).into();
+            *active = self.has_keyboard_focus().into();
         }
         range(self.to_object(), Some(at..at))
     }
