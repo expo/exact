@@ -126,6 +126,8 @@ class ExactActivity : WakeActivity() {
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
     } else null
+    private val wallClock: WallClockSlot? =
+        if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private val themeState = ExactThemeState()
 
@@ -153,6 +155,7 @@ class ExactActivity : WakeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
+        if (EXACT_WALL_CLOCK) wallClock?.register()
         bootStartMs = SystemClock.uptimeMillis()
 
         darkMode = isNightMode(resources.configuration)
@@ -258,6 +261,7 @@ class ExactActivity : WakeActivity() {
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
             val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
+            if (EXACT_WALL_CLOCK) wallClock?.seedLaunchOnOwner()
             val h = ExactIbexBoot.createSessionHandle(
                 assets, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
                 plan, keptBytes, initialWindow, measurer, waker,
@@ -693,6 +697,7 @@ class ExactActivity : WakeActivity() {
         if (::canvasView.isInitialized) canvasView.onSurfaceActivityChanged(false)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(false)
         deadlineWake.onPause()
+        if (EXACT_WALL_CLOCK) wallClock?.onPause()
         syncBackCallback()
         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
@@ -720,6 +725,7 @@ class ExactActivity : WakeActivity() {
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
         worldHost.onResume()
         deadlineWake.onResume()
+        if (EXACT_WALL_CLOCK) wallClock?.onResume()
         syncDynamicPalette()
         syncAuthFenceAsync()
     }
@@ -957,6 +963,7 @@ class ExactActivity : WakeActivity() {
         val nextDark = isNightMode(newConfig)
         val paletteChanged = themeState.updateFrom(this)
         applyThemeUpdate(nextDark, paletteChanged)
+        if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
         scene.tier2.onConfigChanged(
             newConfig.fontScale,
             newConfig.locales.toLanguageTags(),
@@ -1395,6 +1402,7 @@ class ExactActivity : WakeActivity() {
     override fun onDestroy() {
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
+        if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()

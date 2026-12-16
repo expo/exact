@@ -154,6 +154,8 @@ fn from_plan(
         engine.install_key_receiver();
         engine.install_hover_receiver();
     }
+    #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+    crate::wall_clock::seed_engine_on_boot(&mut engine, plan);
     Ok(engine)
 }
 

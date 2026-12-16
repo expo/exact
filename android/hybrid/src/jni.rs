@@ -19,6 +19,8 @@ mod raw;
 mod strings_tests;
 #[cfg(exact_wakelock)]
 mod wake;
+#[cfg(exact_wall_clock)]
+mod wall_clock;
 use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub(crate) mod tier2;

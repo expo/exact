@@ -52,6 +52,8 @@ pub mod transforms;
 pub mod vectors;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
+#[cfg(any(exact_wall_clock, not(exact_core_product)))]
+pub mod wall_clock;
 pub mod window;
 
 pub use delta::wire_role;
@@ -68,6 +70,8 @@ pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
     launch_requests, launch_urls, preload_stands_in, PendingHttp,
 };
+#[cfg(any(exact_wall_clock, not(exact_core_product)))]
+pub use wall_clock::{clear_launch_wall_clock, seed_launch_wall_clock, WallClockSample};
 
 /// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
 pub const BODY_CEILING: usize = 1_048_576;
@@ -177,6 +181,8 @@ pub struct Session {
     pub(crate) snapshot_back_guarded: bool,
     #[cfg(any(not(exact_core_product), exact_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
+    #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+    pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
     pub(crate) error: String,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
@@ -378,6 +384,8 @@ impl Session {
             snapshot_back_guarded: false,
             #[cfg(any(not(exact_core_product), exact_clock))]
             deadline,
+            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+            wall_clock: wall_clock::take_booted_facts(),
             error: String::new(),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),

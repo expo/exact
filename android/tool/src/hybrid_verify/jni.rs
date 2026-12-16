@@ -7,10 +7,12 @@ pub(super) fn verify(
     symbols: &str,
 ) -> Result<()> {
     let wake = exact_core_plan::wakelock_required(plan);
+    let wall_clock = exact_origin_state::time::reads_wall_clock(plan);
     for (name, required) in [
         ("exact.android.LocalCalls", calls),
         ("exact.android.app.GeneratedLocalCalls", calls),
         ("exact.android.power.WakeNative", wake),
+        ("exact.android.WallClockNative", wall_clock),
     ] {
         if classes.contains(name) != required {
             return Err(format!(
@@ -23,6 +25,8 @@ pub(super) fn verify(
         ("Java_exact_android_LocalCalls_complete", calls),
         ("Java_exact_android_LocalCalls_sample", calls),
         ("Java_exact_android_power_WakeNative_takeDelta", wake),
+        ("Java_exact_android_WallClockNative_seedLaunch", wall_clock),
+        ("Java_exact_android_WallClockNative_refresh", wall_clock),
     ] {
         let exported = symbols
             .lines()
