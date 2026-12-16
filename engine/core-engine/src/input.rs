@@ -787,7 +787,7 @@ where
             #[allow(unreachable_patterns)]
             Event::Native { .. } => Verdict::Dropped,
             #[cfg(exact_native)]
-            Event::Submit { .. } => Verdict::AppRefused,
+            Event::Submit { target } => self.submit_field(*target, writes),
         }
     }
 
