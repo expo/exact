@@ -20,6 +20,10 @@ pub(crate) enum Event {
         displayed: u64,
         revision: u64,
     },
+    Press {
+        button: exact_windows_form::ButtonId,
+        displayed: u64,
+    },
     Paint(Viewport),
     Close,
 }

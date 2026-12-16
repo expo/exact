@@ -39,6 +39,17 @@ fn seeded_held_engine_preserves_the_tail_through_close() {
             revision: last.revision,
         })
         .unwrap();
+    let button = exact_windows_form::ButtonId {
+        session: 1,
+        generation: 9,
+        node: 3,
+    };
+    queue
+        .post(Event::Press {
+            button,
+            displayed: last.displayed,
+        })
+        .unwrap();
     queue.post(Event::Paint(view)).unwrap();
     queue.post(Event::Close).unwrap();
     for i in 1..total {
@@ -53,6 +64,9 @@ fn seeded_held_engine_preserves_the_tail_through_close() {
     assert!(
         matches!(events.try_recv(), Ok(Event::Submit {field, displayed, revision})
         if (field, displayed, revision) == (last.field, last.displayed, last.revision))
+    );
+    assert!(
+        matches!(events.try_recv(), Ok(Event::Press {button: b, displayed}) if b == button && displayed == last.displayed)
     );
     assert!(matches!(events.try_recv(), Ok(Event::Paint(v)) if v == view));
     assert!(matches!(events.try_recv(), Ok(Event::Close)));

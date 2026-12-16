@@ -798,14 +798,15 @@ dismissal against the picker window itself.
   Keep the compiler out of the executable. The `host/windows/form`
   ceiling covers the executable, admission, field routing, clipboard,
   presentation and the adapter to the shared engine. Use a child window
-  per field to exercise focus changes, hit testing and external UIA reads.
+  per field or button to exercise focus, hit testing and UIA reads.
   W3 still needs retained editing surfaces with shared clipping and stacking.
   - Use one admission path for embedded and supplied plans. Before creating
     a window, check the plan against the linked engine and require a fixed
-    tree of views, labels and plain fields. Each field owns a distinct
-    state slot. Its input action assigns the incoming text directly to
-    that slot. A supplied single-line input can also submit a local action
-    without arguments. [Check every submit body](../host/windows/form/src/admit.rs)
+    tree of views, labels, plain fields and buttons. Each field owns a
+    distinct state slot. Its input action assigns the incoming text
+    directly to that slot. A supplied single-line input or button may
+    invoke a local action without arguments.
+    [Check every submit and press body](../host/windows/form/src/admit.rs)
     after collecting all fields. Reject a write to any editor’s slot,
     including one declared later in the form. Reject other handlers,
     conditional mounts and app services. Only the embedded Profile may
@@ -817,8 +818,16 @@ dismissal against the picker window itself.
     displayed revision and local edit revision. End the typing group.
     [Hold a frame](../host/windows/form/tests/plans.rs), edit, submit and
     edit again. The review must show the submitted value while the field
-    shows the newer draft. [Check on Windows](../host/windows/form/tests/desktop/services.rs)
+    shows the newer draft. [Check on Windows](../host/windows/form/tests/desktop/actions.rs)
     that Undo restores the submitted text and focus stays in the field.
+  - For this trial use a [native button](../host/windows/form/src/desktop/button.rs)
+    with one constant caption. Let Windows handle Space, mouse input
+    and UI Automation. Handle Enter once per key press. Create controls
+    in reading order so Tab and Shift+Tab cross field and button boundaries.
+    Accept [clicks](https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked)
+    only from a mounted button. Queue its identity and displayed revision
+    alongside edits. Reject stale identities, clipping and overlapping
+    controls. Keep the shipping button design in D5.
   - Initialize ordinary fields from the first scene in reading order.
     Apply that text only at control creation. Check the mounted identities,
     field policies and bounds before handing a page to the presenter.

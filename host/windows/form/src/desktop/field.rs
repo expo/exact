@@ -737,9 +737,7 @@ impl Control {
             }
             VK_TAB => {
                 drop(active);
-                let count = window.fields.get().unwrap().len();
-                let step = if shift { count - 1 } else { 1 };
-                window.activate((window.last.get() + step) % count);
+                window.tab(Some(self.hwnd), shift)?;
             }
             VK_RETURN if self.multiline => {
                 self.store().insert_breaks(count)?;
@@ -849,13 +847,7 @@ impl Control {
         }
         match msg {
             WM_SETFOCUS => {
-                let index = window
-                    .fields
-                    .get()
-                    .unwrap()
-                    .iter()
-                    .position(|f| f.hwnd == self.hwnd);
-                window.last.set(index.ok_or(E_UNEXPECTED)?);
+                window.last.set(self.hwnd);
                 let active = if self.private.is_some() {
                     Active::Secure(Focus::acquire(self.hwnd)?)
                 } else {

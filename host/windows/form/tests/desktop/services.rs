@@ -1,3 +1,5 @@
+#[path = "actions.rs"]
+mod actions;
 #[path = "held.rs"]
 mod held;
 use super::*;
@@ -265,7 +267,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         outbox: RefCell::new(queue),
         received,
         fields: OnceCell::new(),
-        last: Cell::new(0),
+        buttons: OnceCell::new(),
+        last: Cell::default(),
         closing: Cell::new(false),
         redraw: Cell::new(Redraw::Idle),
     };
@@ -279,6 +282,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         let stale = form.present(page.painted).unwrap();
         send.try_send(PaintReply {
             fields: page.fields,
+            buttons: page.buttons,
             revision: page.revision,
             view,
             requested,
@@ -291,7 +295,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
     let page = form.stage().unwrap();
     show(&mut form, page, view, false);
     let Some(scopes) = scopes else {
-        return check_submit(&window, &mut form, &events);
+        return actions::check_submit(&window, &mut form, &events);
     };
     if !scopes.is_empty() {
         let manager: ITfThreadMgr =
@@ -583,6 +587,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, scopes: Option<&[InputScope]>) 
         form.present(page.painted).unwrap();
         send.try_send(PaintReply {
             fields: page.fields,
+            buttons: page.buttons,
             revision: displayed,
             view: Some(view),
             requested: false,
@@ -1346,84 +1351,5 @@ unsafe fn check_drag(window: &Window, index: usize) -> Result<()> {
     window.activate(1);
     assert_ne!(GetCapture(), hwnd, "drag survived a focus switch");
     window.activate(index);
-    Ok(())
-}
-
-#[test]
-#[ignore = "run alone on Windows with the form window hidden"]
-fn seeded_hidden_submit_honors_key_order_and_undo() {
-    let source = include_str!("../../contact.contract");
-    let plan = FormPlan::decode(&contract::compile(source).unwrap().encode()).unwrap();
-    unsafe {
-        exact_windows::with_window(Some(root), |hwnd| {
-            check_form(HWND(hwnd), plan, None).map_err(|e| e.to_string())
-        })
-        .unwrap();
-        UnregisterClassW(
-            w!("ExactField"),
-            Some(GetModuleHandleW(None).unwrap().into()),
-        )
-        .unwrap();
-    }
-}
-
-unsafe fn check_submit(window: &Window, form: &mut Form, events: &Receiver<Event>) -> Result<()> {
-    let field = &window.fields.get().unwrap()[2];
-    assert!(!IsWindowVisible(window.hwnd).as_bool());
-    window.activate(2);
-    assert_eq!(GetFocus(), field.hwnd);
-    let type_digit = |ch: char| field.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(1));
-    let enter = |flags| {
-        field.key(
-            window,
-            &MSG {
-                hwnd: field.hwnd,
-                message: WM_KEYDOWN,
-                wParam: WPARAM(VK_RETURN.0 as usize),
-                lParam: LPARAM(flags),
-                ..Default::default()
-            },
-        )
-    };
-    type_digit('4')?;
-    assert!(enter(1)?);
-    type_digit('5')?;
-    assert!(enter(0x40000002)?);
-    let drain = |form: &mut Form| {
-        let mut count = 0;
-        for event in events.try_iter() {
-            match event {
-                Event::Edit(edit) => form.edit(edit).unwrap(),
-                Event::Submit {
-                    field,
-                    displayed,
-                    revision,
-                } => {
-                    form.submit(field, displayed, revision).unwrap();
-                    count += 1;
-                }
-                Event::Paint(_) => (),
-                Event::Close => panic!("closed during submit"),
-            }
-        }
-        count
-    };
-    assert_eq!(drain(form), 1);
-    let presented = |text: &str, form: &mut Form| {
-        for _ in 0..3 {
-            let page = form.stage().unwrap();
-            if !form.present(page.painted).unwrap() {
-                assert!(page.labels.iter().any(|l| l.text == "Reviewing party of 4"));
-                assert!(page.labels.iter().any(|l| l.text == text));
-                return;
-            }
-        }
-        panic!("pending form revision");
-    };
-    presented("45", form);
-    assert_eq!(field.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
-    assert_eq!(drain(form), 0);
-    presented("4", form);
-    assert_eq!(GetFocus(), field.hwnd);
     Ok(())
 }

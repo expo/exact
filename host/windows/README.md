@@ -284,36 +284,45 @@ offers for an email address, phone number, guest count and budget.
 Type **4** into **Guests** and press **Enter**. The heading changes to
 “Reviewing party of 4”. Type **5** without submitting. The live party
 size below now reads 45 and the heading still shows 4. Press **Ctrl+Z**
-to return to 4. You can also type “Two 🦊” to check that the numeric
-keyboard hint leaves the text intact.
+to return to 4. Type **2** and click **Review**. The heading now shows
+42. To review from the keyboard, tab from **Guests** through **Budget
+per guest** to **Review** and press **Space** or **Enter**.
 
-To respond to Enter in a single-line input, set `submit` to an action
-with no arguments. The action can read all the fields and update other
-local state. Only a field’s own `input` action can write its value.
-Enter during composition belongs to the input method. Enter in a
-textarea starts a new line.
+The `submit` handler on a single-line input and the `press` handler
+on a button can use the same action. Give the button a short,
+constant caption and room for the system font. Windows draws it
+and uses the caption as its accessible name.
+
+```contract
+button "Review" press=review width="6rem" height=30
+```
+
+Use actions without arguments. They can read all the fields and
+update other local state. Only a field’s own `input` action can write
+its value. Enter during composition belongs to the input method. Enter
+in a textarea starts a new line.
 
 Set a constant `inputmode` on a plain input or textarea to suggest a
 keyboard. Use `text`, `numeric`, `decimal`, `email`, `tel`, `url` or `search`.
 The hint leaves typing and paste unrestricted. The preview rejects
 `none` because it cannot suppress the touch keyboard.
 
-For your own form, use a fixed layout of views, text labels and editable
-plain text fields. Give each input or textarea its own string state and
+For your own form, use a fixed layout of views, text labels, plain
+text fields and buttons. Give each input or textarea its own string state and
 one input action that assigns the incoming value to that state. Labels
 can show expressions. Keep styles and field settings constant. Leave
-room for every field at the smallest window size, 420 × 446 logical
-pixels. A layout that clips or overlaps fields will close with an error.
-The preview rejects conditional fields, other controls, services and
-password fields in supplied plans.
+room for every control at the smallest window size, 420 × 446 logical
+pixels. A layout that clips or overlaps controls will close with an error.
+The preview rejects conditional fields, styled or disabled buttons,
+other controls, services and password fields in supplied plans.
 
 ## Check the editor
 
-Run the [submission test](form/tests/desktop/services.rs) alone in a
-signed-in Windows session. It exercises a hidden window with local
-key messages, including a repeated Enter. It checks focus, the submitted
-value and the next Undo. It needs Windows text services even though it
-sends no system input. For a [remote run](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md),
+Run the [submission test](form/tests/desktop/actions.rs) alone in a
+signed-in Windows session. It checks the submitted value, Undo, tab
+order and button activation. A second process checks the button’s
+UI Automation name and Invoke pattern. The hidden window needs
+Windows text services even though the test sends no system input. For a [remote run](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md),
 launch the test in the interactive session.
 
 ```powershell
