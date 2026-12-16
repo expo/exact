@@ -1332,8 +1332,11 @@ MainActor.assumeIsolated {
   scroll.contentView.scrollToPosition(CGPoint(x: 0, y: 190))
   nc.post(name: end, object: scroll)
   precondition(host.ends == [230, 100, 170, 190], "a gesture cannot swallow a preceding jump")
+  other.contentView.scrollToPosition(CGPoint(x: 0, y: 120))
   other.contentView.scrollToPosition(CGPoint(x: 0, y: 110))
-  host.flushMacScrollReports()
+  precondition(host.changes.isEmpty, "a clip posted before the turn ended")
+  // A busy loop can process the next input without ever going to sleep.
+  CFRunLoopRunInMode(.defaultMode, 0, true)
   precondition(host.changes == [110], "other scroller posted \(host.changes)")
   nc.post(name: end, object: other)
   let second = SceneScrollView(nodeId: 6, frame: root.bounds)
