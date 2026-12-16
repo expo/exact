@@ -1,5 +1,4 @@
-# Linux host over `CoreEngine` + `exact-scene` (LLP 1231). Linked only by Linux
-# binaries and tests; zero bytes in web, iOS, Android and terminal builds (P9).
+# The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
 version.workspace = true
@@ -9,7 +8,7 @@ description = "Linux host: the scene painted in whole pixels into a Wayland surf
 publish = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)'] }
 
 [lib]
 bench = false
@@ -95,7 +94,9 @@ showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-trial = ["desktop", "exact-core-engine/typed-drag"]
 reader-trial = ["desktop", "exact-core-engine/document-reader", "dep:tempfile", "dep:webkit6"]
+guest-trial = ["reader-trial", "dep:getrandom"]
 world-trial = ["desktop"]
+canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]

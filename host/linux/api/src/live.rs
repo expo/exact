@@ -1,7 +1,7 @@
 //! A query worker travels beside one plan. Its digest detects mixed products (LLP 1231.000 D28).
 use super::*;
 use exact_core_plan::host_facts;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const FILE: &str = "app.queries";
 
@@ -20,7 +20,22 @@ pub(super) fn provider(_plan: &Plan) -> Provider {
     Provider::Queries
 }
 
-fn services(p: &Plan) -> Result<(), String> {
+/// Each surface has one locally linked provider. Installed query products have none.
+pub fn drawing_services(p: &Plan, providers: &[(String, usize)]) -> Result<(), String> {
+    let mut arities = BTreeMap::new();
+    for (name, arity) in providers {
+        if arities.insert(name.as_str(), *arity).is_some() {
+            return Err(format!("duplicate provider for canvas surface {name}"));
+        }
+    }
+    let complete = p
+        .surfaces
+        .iter()
+        .all(|row| arities.get(p.str(row.name)) == Some(&(row.args.len as usize)));
+    services(p, complete)
+}
+
+fn services(p: &Plan, supported_surfaces: bool) -> Result<(), String> {
     let mut missing = BTreeSet::new();
     let status = |name: &str| {
         matches!(name, "exactDelivery" | "exactActivities")
@@ -48,7 +63,7 @@ fn services(p: &Plan) -> Result<(), String> {
             missing.insert(name);
         }
     }
-    if !p.surfaces.is_empty() {
+    if !supported_surfaces {
         missing.insert("drawing surfaces");
     }
     if exact_core_link::reader::selected(p)
@@ -97,11 +112,11 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
     {
         return Err("Linux live Rust requires one declared module".into());
     }
-    services(p)
+    services(p, p.surfaces.is_empty())
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, String> {
-    services(p)?;
+    services(p, p.surfaces.is_empty())?;
     let payload = Payload::Queries(Receipt {
         package: package.to_owned(),
         digest: None,

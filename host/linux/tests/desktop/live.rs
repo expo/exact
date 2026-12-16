@@ -225,3 +225,34 @@ component App:
         assert!(error.contains("delivery commands"), "{error}");
     }
 }
+
+#[test]
+fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    let compile = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap()
+    };
+    let source = SOURCE.replace(
+        "    column:",
+        "    column:\n      canvas surface=plot(n) width=120 height=80",
+    );
+    let plan = compile(&source);
+    let drawer = [("plot".to_owned(), 1)];
+    assert!(live::describe(root.path(), &plan, false, "sample")
+        .unwrap_err()
+        .contains("drawing surfaces"));
+    live::drawing_services(&plan, &drawer).unwrap();
+    for duplicate in [1, 2] {
+        let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
+        assert!(live::drawing_services(&plan, &roster).is_err());
+    }
+    for wrong in [("other", 1), ("plot", 0), ("plot", 2)] {
+        assert!(live::drawing_services(&plan, &[(wrong.0.into(), wrong.1)]).is_err());
+    }
+    let blocked = compile(&source.replace("n = n + 1", "deliveryActivate()"));
+    assert!(live::drawing_services(&blocked, &drawer)
+        .unwrap_err()
+        .contains("delivery commands"));
+}
