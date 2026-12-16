@@ -566,7 +566,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             exact_core::style_ir::StylePropId,
             Option<exact_core::style_ir::StyleOperand>,
         )> = Vec::new();
-        let mut dynamic: Vec<(SlotId, Field, Option<Value>)> = Vec::new();
+        let mut dynamic = Vec::new();
         for (slot, node_id, ctx) in &mounted_slots {
             let node = p.node(*node_id);
             for b_id in node.bindings.iter() {
@@ -619,21 +619,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Err(e) if e.refused() && field.unsets_on_refusal() => None,
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
+                    let forms = (SELECT & crate::BOUND_STYLE != 0
+                        && self.core.declaration(*slot).is_none())
+                    .then(|| {
+                        let paint = matches!(field, Field::HostStyle(_));
+                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                    })
+                    .flatten();
                     let value = match links.theme {
-                        Some(t) => value.map(|v| (t.themed)(p, field, v)),
-                        None => value,
+                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                        _ => value,
                     };
-                    dynamic.push((*slot, field, value));
+                    dynamic.push((*slot, field, value, forms));
                 }
             }
         }
-        let baked = next_styles
+        let styles = next_styles
             .as_ref()
-            .and_then(|s| s.as_ref())
-            .or(self.styles.as_ref())
-            .and_then(|s| s.values());
+            .and_then(Option::as_deref)
+            .or(self.styles.as_deref());
+        let (baked, paint_rows) = (
+            styles.and_then(|s| s.values()),
+            styles.and_then(|s| s.paint()),
+        );
         let columns = links.selected_columns::<SELECT>();
         let mounted = &mut self.mounted;
+        let (none, mut journal) = (Value::Option(None), Vec::new());
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
@@ -648,17 +659,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, prop, val) in updates {
                         turn.set_style_value(slot, prop, val)?;
                     }
-                    for (slot, field, val) in dynamic {
-                        crate::field::publish::<SELECT>(
-                            p,
-                            columns,
-                            field,
-                            turn,
-                            &mut mounted.names,
-                            slot,
-                            val.as_ref(),
-                            None,
-                        )?;
+                    for (slot, field, val, forms) in dynamic {
+                        match forms {
+                            Some(forms) => forms.publish(
+                                p,
+                                paint_rows,
+                                turn,
+                                slot,
+                                field,
+                                val.as_ref().unwrap_or(&none),
+                                &mut journal,
+                                0,
+                            )?,
+                            None => crate::field::publish::<SELECT>(
+                                p,
+                                columns,
+                                field,
+                                turn,
+                                &mut mounted.names,
+                                slot,
+                                val.as_ref(),
+                                None,
+                            )?,
+                        }
                     }
                     Ok(())
                 })

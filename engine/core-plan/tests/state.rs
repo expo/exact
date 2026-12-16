@@ -66,3 +66,106 @@ fn the_clock_limit_holds_with_and_without_state() {
         s.advance(0.).unwrap();
     }
 }
+
+#[test]
+fn live_design_replacement_preserves_non_keyed_and_keyed_dynamic_widths() {
+    use exact_core::{layout_seam::Constraints, scene_delta::StringProperty::TestId};
+    use exact_core_plan::{PlanRef, StyleColumn};
+
+    let source = r##"component App:
+  state raw = "50%"
+  state flag = true
+  action setRaw(s: string):
+    raw = s
+  view:
+    column width=300:
+      text "Label" color="#112233"
+      row width=raw height=12 testId="static-bar"
+      for k in [1, 2] key=k:
+        row width=(flag ? 2 : 1) height=4
+      for id in [1] key=id:
+        row width=raw height=12 testId="keyed-bar"
+"##;
+    let mut base = contract::compile(source).unwrap();
+    let word = base.strings.iter().position(|s| s == "#112233").unwrap();
+    base.strings.set(word, "accent");
+    let with_accent = |colour: &str| {
+        let mut builder = exact_plan::builder::PlanBuilder::from_plan(base.clone());
+        builder.theme_entry("accent", "", colour);
+        builder.finish().unwrap()
+    };
+    let bounds = Constraints::new(400 * 64, 600 * 64);
+    let mut session =
+        exact_core_link::boot(&with_accent("#112233"), 7, bounds, StyleColumn::Ios).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    let width_of = |session: &exact_core_plan::Session, id: &str| {
+        let reader = session.reader();
+        let row = (0..reader.len())
+            .filter_map(|i| reader.node_at(i))
+            .find(|r| r.properties.owned(TestId).ok().flatten().as_deref() == Some(id))
+            .unwrap();
+        row.layout.unwrap().rect.width as f64 / 64.
+    };
+    for (raw, accent, expected) in [
+        ("66.6666667%", "#445566", Some(200.01)),
+        ("UnSeT", "#778899", None),
+        ("75%", "#aabbcc", Some(225.)),
+    ] {
+        session.action(ActionsId(0), &[Value::str(raw)]).unwrap();
+        session
+            .replace_design_plan(
+                PlanRef::new(with_accent(accent)),
+                exact_core_link::dynamic(StyleColumn::Ios),
+                &[root],
+            )
+            .unwrap();
+        if let Some(expected_px) = expected {
+            for id in ["static-bar", "keyed-bar"] {
+                let width = width_of(&session, id);
+                assert!(
+                    (width - expected_px).abs() <= 1. / 64.,
+                    "{raw} {id}: {width}"
+                );
+            }
+        }
+    }
+
+    // A non-keyed dynamic width with no keyed loops at all must also survive design replacement.
+    let static_only = r##"component App:
+  state raw = "50%"
+  action setRaw(s: string):
+    raw = s
+  view:
+    column width=300:
+      text "Label" color="#112233"
+      row width=raw height=12 testId="static-bar"
+"##;
+    let mut base = contract::compile(static_only).unwrap();
+    let word = base.strings.iter().position(|s| s == "#112233").unwrap();
+    base.strings.set(word, "accent");
+    let with_accent = |colour: &str| {
+        let mut builder = exact_plan::builder::PlanBuilder::from_plan(base.clone());
+        builder.theme_entry("accent", "", colour);
+        builder.finish().unwrap()
+    };
+    let mut session =
+        exact_core_link::boot(&with_accent("#112233"), 7, bounds, StyleColumn::Ios).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    for (raw, accent, expected) in [
+        ("66.6666667%", "#445566", Some(200.01)),
+        ("UnSeT", "#778899", None),
+    ] {
+        session.action(ActionsId(0), &[Value::str(raw)]).unwrap();
+        session
+            .replace_design_plan(
+                PlanRef::new(with_accent(accent)),
+                exact_core_link::dynamic(StyleColumn::Ios),
+                &[root],
+            )
+            .unwrap();
+        if let Some(expected_px) = expected {
+            let width = width_of(&session, "static-bar");
+            assert!((width - expected_px).abs() <= 1. / 64., "{raw}: {width}");
+        }
+    }
+}
