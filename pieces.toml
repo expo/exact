@@ -1920,6 +1920,7 @@ grow = [
   [11, "Keep relative labels and their refresh deadlines correct on scroll."],
   [51, "Resolve a unique visible control by accessible name when a test ID is absent."],
   [14, "Align inset section labels with the current controller margin and row text inset (LLP 1263.004 D6)."],
+  [3, "Resolve the shared style parser’s plan import in unit tests."]
 ]
 
 [[piece]]
