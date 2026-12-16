@@ -84,12 +84,14 @@ pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
         let text = match std::fs::read_to_string(&declaration) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Cargo scans a watched directory for a newer file, so the
-                // declaration appearing there (`bun install` links it) asks
-                // for the choice again. The scan stats every file in the
-                // package on each build: a large package costs that walk, and
-                // an edit to any of its files reruns the bake.
-                watched.push(dir);
+                // Local patch (common/exact-patches/native-slot-watch.patch): the declaration's
+                // absence, as the bake's optional designs are (rerun.rs), not the package's
+                // directory, which Cargo scans recursively: a linked app package's own build
+                // output (target/, .exact/) reran the bake on every build. Its package.json,
+                // watched above, is what an install that adds the declaration rewrites.
+                if std::env::var_os("OUT_DIR").is_some() {
+                    println!("cargo:metadata=exact-optional-input={}", declaration.display());
+                }
                 continue;
             }
             Err(e) => {
