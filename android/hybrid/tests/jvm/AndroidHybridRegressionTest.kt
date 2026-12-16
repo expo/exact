@@ -84,9 +84,64 @@ object AndroidHybridRegressionTest {
         testBidiUtf16SelectionPreservation()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
+        testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
+    }
+
+    private fun testRootSettingsEntry() {
+        check(ROOT_SETTINGS)
+        val type = SettingsNative::class.java
+        val entry = type.getDeclaredMethod("createApp", ByteArray::class.java)
+        check(java.lang.reflect.Modifier.isNative(entry.modifiers))
+        check(!java.lang.reflect.Modifier.isStatic(entry.modifiers))
+        check(entry.returnType == Long::class.javaPrimitiveType)
+        val callback = type.getDeclaredMethod(
+            "setting", String::class.java, String::class.java, Int::class.javaPrimitiveType,
+        )
+        check(callback.returnType == String::class.java)
+
+        val entries = mutableMapOf<String, Any>("wrong" to 4, "large" to "12345")
+        var pending: Pair<String, String>? = null
+        var applied = 0
+        val editorType = android.content.SharedPreferences.Editor::class.java
+        val editor = java.lang.reflect.Proxy.newProxyInstance(
+            type.classLoader, arrayOf(editorType),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "putString" -> {
+                    pending = (args[0] as String) to (args[1] as String)
+                    proxy
+                }
+                "apply" -> {
+                    val (key, value) = checkNotNull(pending)
+                    entries[key] = value
+                    pending = null
+                    applied++
+                    null
+                }
+                else -> error("unexpected editor call: $method")
+            }
+        }
+        val preferencesType = android.content.SharedPreferences::class.java
+        val preferences = java.lang.reflect.Proxy.newProxyInstance(
+            type.classLoader, arrayOf(preferencesType),
+        ) { _, method, args ->
+            when (method.name) {
+                "edit" -> editor
+                "getString" -> entries[args[0] as String] as String?
+                else -> error("unexpected preference call: $method")
+            }
+        } as android.content.SharedPreferences
+        val store = SettingsNative(preferences)
+        check(store.setting("missing", null, 4) == null)
+        check(store.setting("wrong", null, 4) == null)
+        check(store.setting("large", null, 4) == null)
+        check(applied == 0)
+        store.setting("value", "null", 4)
+        check(applied == 1)
+        check(SettingsNative(preferences).setting("value", null, 4) == "null")
     }
 
     private fun testOwnerResultsBeforeDraw() {

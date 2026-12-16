@@ -271,6 +271,7 @@ import android.view.View
 object PlainStubParityTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        check(!ROOT_SETTINGS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         val s = SceneState()
         val p = SceneNode(1).apply {
@@ -393,6 +394,16 @@ object PlainStubParityTest {
             .arg(&plain_test_classes),
         "kotlinc PlainStubParityTest against stub_classes",
     );
+    let android = stub_classes.join("exact/android");
+    fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
+    assert!(!android.join("SettingsNative.class").exists());
+    for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
+        let app = fs::read(classes.join("exact/android/ExactApplication.class")).unwrap();
+        for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
+            let present = app.windows(name.len()).any(|part| part == name.as_bytes());
+            assert_eq!(present, selected, "{name} in {classes:?}");
+        }
+    }
     let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
