@@ -153,8 +153,7 @@ where
     }
 
     pub(super) fn has_pending_dialog_commands(&self) -> bool {
-        self.view.dialogs.selected
-            && (!self.view.dialogs.pending_ids.is_empty() || !self.view.dialogs.pending.is_empty())
+        self.view.dialogs.selected && self.pending_dialog_command_count() != 0
     }
 
     pub(super) fn has_resolved_dialog_commands(&self) -> bool {
@@ -173,6 +172,15 @@ where
         }
     }
 
+    /// Does the host need to acknowledge this revision to receive a dialog command?
+    pub fn has_in_flight_dialog_commands(&self) -> bool {
+        self.view
+            .dialogs
+            .in_flight
+            .as_ref()
+            .is_some_and(|(_, commands)| !commands.is_empty())
+    }
+
     /// True when an imperative `showModal` command is staged or in flight to the host.
     pub fn has_pending_dialog_show(&self) -> bool {
         let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);
@@ -186,16 +194,12 @@ where
         self.view.sites.back_guards && self.find_active_back_guard().is_some()
     }
 
-    pub(super) fn clear_dialog_flight(&mut self, shown: Acknowledgement) {
-        if self
-            .view
+    pub(super) fn take_dialog_flight(&mut self, shown: Acknowledgement) -> Vec<DialogCommand> {
+        self.view
             .dialogs
             .in_flight
-            .as_ref()
-            .is_some_and(|(ack, _)| *ack == shown)
-        {
-            self.view.dialogs.in_flight = None;
-        }
+            .take_if(|(ack, _)| *ack == shown)
+            .map_or_else(Vec::new, |(_, commands)| commands)
     }
 }
 
@@ -212,15 +216,7 @@ where
         if verdict != Verdict::Accepted {
             return Err(verdict);
         }
-        let commands = match self.view.dialogs.in_flight.take() {
-            Some((ack, commands)) if ack == shown => commands,
-            Some(other) => {
-                self.view.dialogs.in_flight = Some(other);
-                Vec::new()
-            }
-            None => Vec::new(),
-        };
-        Ok(commands)
+        Ok(self.take_dialog_flight(shown))
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {

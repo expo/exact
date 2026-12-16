@@ -75,7 +75,7 @@ where
                 self.receiver.refused.push(shown.revision);
             }
             #[cfg(all(exact_native, not(exact_core_no_std)))]
-            self.clear_dialog_flight(shown);
+            self.take_dialog_flight(shown);
             #[cfg(not(exact_core_no_std))]
             if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
                 if self
