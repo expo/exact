@@ -27,10 +27,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     let title: String
     let symbol: String
     let badge: String
-    let selected: Bool
     let disabled: Bool
     let isSearch: Bool
-    let identifier: String?
+    var identifier: String?
   }
 
   #if COLOUR_SCOPES
@@ -122,12 +121,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     let wasActive = tabController != nil
     let wasHidden = hidden
     let hadAccessory = accessoryNode != 0
-    guard let snapshot = session.snapshot else {
-      teardown(restoringSession: session)
-      if wasActive { notifyViewportIfNeeded(on: session) }
-      return
-    }
-    guard let bar = findTabBar(in: snapshot) else {
+    guard let snapshot = session.snapshot, let bar = findTabBar(in: snapshot) else {
       teardown(restoringSession: session)
       if wasActive { notifyViewportIfNeeded(on: session) }
       return
@@ -145,15 +139,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       items.contains(where: { $0.identifier != nil })
         || currentItems.contains(where: { $0.identifier != nil })
     {
-      let structureChanged =
+      let needsRebuild =
         items.count != currentItems.count
         || zip(items, currentItems).contains { a, b in
-          a.node != b.node || a.isSearch != b.isSearch
+          a.node != b.node || a.isSearch != b.isSearch || a.identifier != b.identifier
         }
-      let identifierChanged =
-        !structureChanged
-        && zip(items, currentItems).contains { $0.identifier != $1.identifier }
-      if structureChanged || identifierChanged {
+      if needsRebuild {
         rebuildTabController(on: session)
         return
       }
@@ -242,13 +233,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       let idx = currentItems.firstIndex(where: { $0.node == id })
     else { return }
     let next = (identifier?.isEmpty == false) ? identifier : nil
-    let old = currentItems[idx]
-    if old.identifier == next { return }
-    let updated = ItemSpec(
-      node: old.node, ordinal: old.ordinal, title: old.title, symbol: old.symbol,
-      badge: old.badge, selected: old.selected, disabled: old.disabled, isSearch: old.isSearch,
-      identifier: next)
-    currentItems[idx] = updated
+    guard currentItems[idx].identifier != next else { return }
+    currentItems[idx].identifier = next
     if #available(iOS 18.0, *) {
       // A rename must also update the already visible tab button in the automation tree.
       if let session = sessionView {
@@ -258,10 +244,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       if idx < tbc.tabs.count {
         tbc.tabs[idx].accessibilityIdentifier = next
       }
-      if let items = tbc.tabBar.items, idx < items.count {
-        items[idx].accessibilityIdentifier = next
-      }
-    } else if let items = tbc.tabBar.items, idx < items.count {
+    }
+    if let items = tbc.tabBar.items, idx < items.count {
       items[idx].accessibilityIdentifier = next
     }
   }
@@ -462,7 +446,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           title: title,
           symbol: symbol,
           badge: badge,
-          selected: (row.flags & (1 << 0)) != 0,
           disabled: (row.flags & (1 << 1)) != 0,
           isSearch: (row.flags & (1 << 2)) != 0,
           identifier: tabTestIdentifier(session, cid)))
@@ -536,8 +519,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     let traits = tbc.traitCollection
     let points: CGFloat =
       traits.userInterfaceIdiom == .pad && traits.horizontalSizeClass == .regular ? 17 : 23
-    let clampedIndex = min(max(0, selectedIndex), items.count - 1)
-    selectedTabIndex = clampedIndex
+    selectedTabIndex = min(max(0, selectedIndex), items.count - 1)
     let structureChanged =
       items.count != currentItems.count
       || zip(items, currentItems).contains { a, b in
@@ -695,13 +677,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       {
         return slotControllers[idx]
       }
-      if selectedTabIndex >= 0 && selectedTabIndex < slotControllers.count {
-        return slotControllers[selectedTabIndex]
-      }
-      return slotControllers.first
+    } else if let vc = tbc.selectedViewController {
+      return vc
     }
-    if let vc = tbc.selectedViewController { return vc }
-    if selectedTabIndex >= 0 && selectedTabIndex < slotControllers.count {
+    if slotControllers.indices.contains(selectedTabIndex) {
       return slotControllers[selectedTabIndex]
     }
     return slotControllers.first
