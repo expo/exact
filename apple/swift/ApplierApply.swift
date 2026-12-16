@@ -366,6 +366,7 @@ extension SessionView {
     #endif
     prepareRowRasterApply(
       self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
+    prepareFieldTypeSwap(self, snapshot, touched, &gates, &geometry, &replaced)
     #if COLOUR_SCOPES
       var created: [UInt32] = []
       for id in touched {
@@ -916,7 +917,9 @@ extension SessionView {
           if n.flags & SceneFlag.fieldMultiline != 0, let areaType = textAreaViewType(self) {
             type = areaType
           } else {
-            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? PlatformTextField.self
+            type =
+              singleLineFieldType(self, id, n.flags)
+              ?? (views[id] as? UITextField).map { Swift.type(of: $0) } ?? PlatformTextField.self
           }
         }
       #endif
@@ -1407,6 +1410,12 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
 
+@inline(__always) private func singleLineFieldType<T: UIView>(_: T, _: UInt32, _: UInt32)
+  -> UIView.Type?
+{ nil }
+@inline(__always) private func prepareFieldTypeSwap<T: UIView>(
+  _: T, _: Snapshot, _: Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
+) {}
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits

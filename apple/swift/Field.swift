@@ -254,6 +254,7 @@ extension SessionView: UITextFieldDelegate {
     ) -> Bool {
       permitsFieldEdit(field, continuingComposition: true)
     }
+    func textFieldShouldClear(_ field: UITextField) -> Bool { permitsFieldEdit(field) }
   #endif
   func retireField(_ id: UInt32, _ field: UITextField) {
     clearUnpostedFieldCapture(field)

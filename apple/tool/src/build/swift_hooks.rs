@@ -1,6 +1,7 @@
 use std::fmt::Write;
 #[path = "control_hooks.rs"]
 mod control_hooks;
+pub use control_hooks::SEARCH_FIELD_HOOKS;
 #[path = "row_raster.rs"]
 mod row_raster;
 pub(super) use row_raster::{attach_optional_bridges, worker_engine_enabled};
@@ -609,7 +610,7 @@ impl SwiftHooks {
         }
         if self.field {
             if !self.padded_fields {
-                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+                out.push_str("  typealias PlatformTextField = UITextField\n  typealias PlatformSearchField = UISearchTextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             }
             let listens = self.field_input
                 || self.development
@@ -931,6 +932,9 @@ impl SwiftHooks {
                 "@inline(__always) func drawsItsOwnText(_ view: UIView) -> Bool {{ {} }}",
                 owners.join(" || ")
             );
+        }
+        if self.field && self.native_hints {
+            self.emit_search_field_hooks(out);
         }
         if self.field && self.textarea {
             self.emit_textarea_type(out);

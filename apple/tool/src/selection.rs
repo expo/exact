@@ -521,6 +521,7 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         .nth(1)
         .is_some()
         || field_insets(plan)
+        || fields::search_field(plan)
         || exact_core_plan::uses_text_selection(plan)
         || exact_core_link::plan_uses_gradient(plan)
         || fields::content_insets(plan, exact_schema::NodeType::Text)
@@ -682,7 +683,7 @@ mod fields;
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, field_submit, secure_field_text,
 };
-pub use fields::{growing_textarea, textarea};
+pub use fields::{growing_textarea, search_field, textarea};
 
 fn scene_table() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../scene/tables/scene.json")).expect("scene schema")

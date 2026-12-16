@@ -88,6 +88,30 @@ pub(crate) fn field_policy(plan: &exact_plan::Plan) -> bool {
         })
 }
 
+fn field_type_may_be_search(plan: &exact_plan::Plan, binding: &exact_plan::BindingsRow) -> bool {
+    let mut found = false;
+    let closed = exact_core_plan::closed_words(plan, binding, |value| {
+        found |= value.eq_ignore_ascii_case("search");
+    });
+    found || !closed
+}
+
+pub fn search_field(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::BindingKind;
+    use exact_schema::{NodeType, PropId};
+    plan.nodes
+        .iter()
+        .filter(|node| node.node_type == NodeType::TextInput as u8)
+        .any(|node| {
+            node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.kind == BindingKind::Prop
+                    && PropId::from_wire(binding.id) == Some(PropId::Type)
+                    && field_type_may_be_search(plan, &binding)
+            })
+        })
+}
+
 fn field_type_may_be_secure(plan: &exact_plan::Plan, expr: exact_plan::Code) -> bool {
     literal_string(plan, expr).is_none_or(|value| value.eq_ignore_ascii_case("password"))
 }

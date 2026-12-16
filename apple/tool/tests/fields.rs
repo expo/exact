@@ -59,6 +59,49 @@ fn padding_alone_selects_the_native_field_insets() {
 }
 
 #[test]
+fn standalone_search_input_selects_native_hints_without_other_hints() {
+    let compile = |attrs: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state query = ""
+  state isSearch = true
+  action edit(text: string):
+    query = text
+  view:
+    input {attrs} value=query input=edit aria-label="Query"
+"#,
+        ))
+        .unwrap()
+    };
+    assert!(
+        !exact_apple_tool::selection::native_hints(&compile(r#"type="text""#)),
+        "ordinary text input without hints stays off native_hints"
+    );
+    let pw_toggle = compile(r#"type=(isSearch ? "text" : "password")"#);
+    assert!(
+        !exact_apple_tool::selection::search_field(&pw_toggle)
+            && !exact_apple_tool::selection::native_hints(&pw_toggle),
+        "closed password/text toggle must not trigger search_field or native_hints"
+    );
+    let search_toggle = compile(r#"type=(isSearch ? "text" : "search")"#);
+    assert!(
+        exact_apple_tool::selection::search_field(&search_toggle)
+            && exact_apple_tool::selection::native_hints(&search_toggle),
+        "closed text/search toggle selects search_field and native_hints"
+    );
+    assert!(
+        exact_apple_tool::selection::native_hints(&compile(r#"type="search""#)),
+        "bare standalone input type=search selects native_hints"
+    );
+    assert!(
+        exact_apple_tool::selection::native_hints(&compile(
+            r#"type="search" enterkeyhint="done" inputmode="numeric""#
+        )),
+        "overridden standalone input type=search selects native_hints"
+    );
+}
+
+#[test]
 #[ignore = "presents fields and independent UIKit controls on an owned simulator"]
 fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
     hourly::catalogue(true)?;

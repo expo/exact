@@ -1250,6 +1250,7 @@ grow = [
   [25, "Apply the authored foreground to a retained UIKit bar item and restore inherited tint on removal."],
   [27, "Measure the sample in a UIKit text field and keep label measurements separate."],
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
+  [156, "Mount standalone iOS search inputs as UISearchTextField with LTR/RTL padding, clear-button policy, and closed-choice selection."],
 ]
 
 [[piece]]
@@ -1940,6 +1941,7 @@ grow = [
   [5, "Carry a native button foreground independently of its caption, including a system colour role."],
   [34, "Resolve UIKit title allowances per axis and retain authored zero padding across layout updates (LLP 1258.003 D1)."],
   [3, "Dispatch single-line editor measurement separately from text areas."],
+  [1, "Publish FieldHints.search for authored search inputs."],
 ]
 
 [[piece]]
