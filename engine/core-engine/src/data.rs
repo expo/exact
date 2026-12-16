@@ -1120,7 +1120,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new(code, &message, ""))
             }
             (false, Reply::Called(Err(error))) => {
-                Err(WorkFailure::new("error", &error.message, ""))
+                Err(WorkFailure::new(error.failure_code(), &error.message, ""))
             }
             (false, Reply::Called(Ok(bytes))) => {
                 let ty = session

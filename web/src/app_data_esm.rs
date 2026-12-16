@@ -1113,6 +1113,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
+         function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
          let $appMod=null,$appModP=null,$appSeq=0,$appPending=[];\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
@@ -1134,7 +1135,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                  const out={call};\
                  if(out&&typeof out.then==='function'){{row.pending=true;row.failed=false;row.failure=null;$appPending.push([i,seq,fnName,null,out]);}}\
                  else{{try{{row.value=row.decode(out);{immediate}row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': '+$appMessage(de),''];}}}}\
-               }}catch(e){{row.pending=false;row.failed=true;row.failure=['error',fnName+': '+$appMessage(e),''];}}\
+               }}catch(e){{row.pending=false;row.failed=true;row.failure=[$appCode(e),fnName+': '+$appMessage(e),''];}}\
              }}else{{\
                row.pending=true;row.failed=false;row.failure=null;\
                $appPending.push([i,seq,fnName,args,null]);\
@@ -1153,7 +1154,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                  if(ok){{\
                    try{{cur.value=cur.decode(val);{landed}cur.failed=false;cur.failure=null;}}\
                    catch(e){{cur.failed=true;cur.failure=['shape',fnName+': '+$appMessage(e),''];}}\
-                 }}else{{cur.failed=true;cur.failure=['error',fnName+': '+$appMessage(val),''];}}\
+                 }}else{{cur.failed=true;cur.failure=[$appCode(val),fnName+': '+$appMessage(val),''];}}\
                }});\
                const row=resources[i];\
                if(verdict==='CommitRefused'&&!hidden&&row?.seq===seq){{\

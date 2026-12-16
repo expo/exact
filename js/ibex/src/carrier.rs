@@ -230,10 +230,10 @@ impl IbexCarrierWorker {
     /// Execute one app call on the carrier worker thread.
     pub fn call(&self, source: String, args: Vec<u8>) -> Reply {
         let closed = || {
-            Reply::Called(Err(CallFailure {
-                kind: CallFailureKind::Unavailable,
-                message: "ibex carrier worker closed".into(),
-            }))
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                "ibex carrier worker closed",
+            )))
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         match self.send.as_ref() {

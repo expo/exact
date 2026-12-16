@@ -226,7 +226,10 @@ impl Invocation {
         let timed = vm.budget_exhausted();
         let oom = vm.memory_exhausted();
         if timed || oom {
-            return Err(exc_fault(&engine.config, String::new(), timed, oom));
+            return Err(exc_fault(
+                &engine.config,
+                crate::ExcFacts::contained(timed, oom),
+            ));
         }
         let value = match outcome {
             Ok(value) => value,
@@ -255,13 +258,13 @@ impl Invocation {
         )
         .map(Some)
         .map_err(|e| match e {
-            ReplyDecodeErr::Shape(detail) => RuntimeFault::RuntimeError { detail },
+            ReplyDecodeErr::Shape(detail) => RuntimeFault::runtime_error(detail),
             ReplyDecodeErr::Fault(fault) => fault,
         })
     }
 }
 
 fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault {
-    let (message, timed, oom) = exc_facts(vm, e);
-    exc_fault(config, message, timed, oom)
+    let facts = exc_facts(vm, e);
+    exc_fault(config, facts)
 }

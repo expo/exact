@@ -1898,6 +1898,7 @@ grow = [
   [3, "Let the first wall clock sample supply the device place before exactTime settles (LLP 1027.000.000)."],
   [31, "Share active navigationBack guard resolution and dispatch with hostless non-product builds."],
   [9, "Generate iOS links for the computed line-clamp fixture so it runs with the selected style reader (LLP 1190 C7)."],
+  [43, "Carry bounded application source error codes on CallFailure and pass them to WorkFailure (LLP 1109, LLP 1208)."],
 ]
 
 [[piece]]
