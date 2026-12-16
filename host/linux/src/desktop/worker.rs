@@ -172,6 +172,8 @@ pub(super) struct Frame {
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub pixels: Option<Vec<u8>>,
     pub size: (u32, u32),
+    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+    pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
     pub layers: layers::Stack,
     pub dialog: Option<Modal>,
@@ -1068,6 +1070,8 @@ pub(super) fn drive<const MOTION: bool>(
                     layers: layers::Stack::read(&surface, active),
                     pixels: background_bytes(&staged.frame, surface.presented.map(|p| &p.frame)),
                     size: surface.view.size,
+                    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+                    projections: host.projections(&controls)?,
                     controls,
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,

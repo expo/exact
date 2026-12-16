@@ -3491,6 +3491,7 @@ grow = [
   [70, "Track one load receipt per GTK reader mount and test stale, repeated and rejected measurements (LLP 1231.000 D20)."],
   [326, "Serve named first-party files in WebKitGTK and bind the limited message queue to a live page (LLP 1231.000 D30)."],
   [44, "Advance a pending display cycle for a validated native activation after its reply reaches the window (LLP 1231.000 D3)."],
+  [23, "Carry projected buttons with their GTK frame and refuse renderers without perspective support (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3507,6 +3508,7 @@ grow = [
   [23, "Check read-only delivery and activity shapes before a Rust query app opens and refuse update commands (LLP 1231.000 D30)."],
   [16, "Bind a query plan and worker to the presenter that provides its clock (LLP 1231.000 D30)."],
   [8, "Validate every surface name and argument count against the linked trial drawers without admitting surfaces in query products (LLP 1231.000 D30)."],
+  [5, "Require one provider per canvas name when GTK combines drawers with projected controls (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
