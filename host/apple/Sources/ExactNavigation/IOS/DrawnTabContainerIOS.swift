@@ -7,7 +7,7 @@ import ExactKit
 
 final class DrawnTabContainer: UIViewController {
     weak var host: NavigationHost?
-    var appearing: Bool { appearingChild != nil }
+    private(set) var changingAppearance = false
     private(set) var controllers: [UIViewController] = []
     private(set) var selectedIndex: Int = 0
     private var visible = false
@@ -56,7 +56,6 @@ final class DrawnTabContainer: UIViewController {
 
     private func finishAppearing(for target: UIViewController? = nil) {
         guard let pending = appearingChild, target == nil || pending === target else { return }
-        host?.finishTabAppearance(self)
         appearingChild = nil
         pending.endAppearanceTransition()
     }
@@ -75,6 +74,7 @@ final class DrawnTabContainer: UIViewController {
     }
 
     override func viewWillAppear(_ animated: Bool) {
+        changingAppearance = true
         super.viewWillAppear(animated)
         finishDisappearing()
         finishAppearing()
@@ -93,9 +93,12 @@ final class DrawnTabContainer: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         finishAppearing()
+        changingAppearance = false
+        host?.finishTabAppearance(self)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        changingAppearance = true
         super.viewWillDisappear(animated)
         finishAppearing()
         finishDisappearing()
@@ -111,6 +114,8 @@ final class DrawnTabContainer: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         finishDisappearing(keepViewIfSelected: true)
+        changingAppearance = false
+        host?.finishTabAppearance(self)
     }
 
     func setViewControllers(_ next: [UIViewController], selected: Int) {
@@ -343,6 +348,7 @@ extension NavigationHost {
         var priorItems = offeredNavs.compactMap(\.tabBarItem)
         tabHandoff.priorItems = priorItems
         tabContainerAsked = true
+        tabHandoff.activatingOwnerTerm = nil
         releaseRowStacks()
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false

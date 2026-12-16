@@ -91,6 +91,8 @@ package protocol NativeModuleHosting: AnyObject {
     func windowLeaving(_ window: FocusWindow?)
     /// Whether the module overrides `tabContainer(_:)`.
     var hasTabContainerHatch: Bool { get }
+    /// A package can connect the tab hatch before native activation is queued.
+    var tabContainerActivating: Bool { get }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int)
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject?
     func tabNodesChanged(_ nodes: [UInt32])
@@ -137,6 +139,7 @@ package protocol NativeModuleHosting: AnyObject {
 }
 
 extension NativeModuleHosting {
+    package var tabContainerActivating: Bool { activationQueued }
     package func tabsHatch(_ controller: AnyObject?, event: UInt32) { tabsHatch(controller, event: event, index: 0) }
 }
 

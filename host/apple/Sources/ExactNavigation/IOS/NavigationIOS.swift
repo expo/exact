@@ -273,7 +273,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var stackWritesOwed: Bool { !stackWriteRefusals.isEmpty }
     /// A refused setter has a retry pending or running (`retryStackWrite`).
     var stackWriteRetry = false
-    /// A tab resync, yielded projection or refused-write retry is scheduled.
+    /// A resync, yielded projection or retry is queued, or UIKit still owes the tab handoff an appearance callback.
     var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry || tabAppearancePending }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
@@ -281,7 +281,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
             || routerStacks.contains(where: routesInFlight) || restDifference != nil
     }
-    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
+    /// A deferred projection, owner change, tab appearance or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
         heldSync != nil || pendingSync || modalWaiting || tabsHeld || tabAppearancePending || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed

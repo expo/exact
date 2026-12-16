@@ -30,9 +30,9 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func bootLaunch(_ key: String, label: String, natives: TabContainerStub,
-                            connected: Bool = false,
-                            size: CGSize = CGSize(width: 402, height: 874)) throws -> (ExactSession, UIWindow) {
+    func bootLaunch(_ key: String, label: String, natives: TabContainerStub,
+                    connected: Bool = false,
+                    size: CGSize = CGSize(width: 402, height: 874)) throws -> (ExactSession, UIWindow) {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
         if connected { natives.connect() }
@@ -66,48 +66,6 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
 
     private func renderedLabels(in view: UIView) -> [String] {
         ((view as? UILabel)?.text.map { [$0] } ?? []) + view.subviews.flatMap(renderedLabels)
-    }
-
-    private func beginReappearance(_ owner: UIViewController) {
-        owner.beginAppearanceTransition(false, animated: false)
-        owner.endAppearanceTransition()
-        owner.beginAppearanceTransition(true, animated: false)
-    }
-
-    func testColdActivationKeepsTabStacksWithTheirOwnerUntilAppearanceFinishes() throws {
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "appearing-tabs", natives: stub)
-        let navigation = session.presenter.navigationHost
-        let tabs = try XCTUnwrap(navigation.tabController)
-        let selected = try XCTUnwrap(tabs.selectedViewController)
-        beginReappearance(tabs)
-        stub.activate()
-        navigation.replayHatches()
-        XCTAssertTrue(stub.offeredTabNodes.isEmpty)
-        XCTAssertTrue(selected.parent === tabs)
-        XCTAssertTrue(navigation.syncScheduled)
-        XCTAssertTrue(navigation.syncOwed)
-        tabs.endAppearanceTransition()
-        waitFor("offer the stacks after appearance") { stub.offeredTabNodes.count == 1 }
-        XCTAssertTrue(navigation.tabController === tabs)
-        XCTAssertTrue(tabs.selectedViewController === selected)
-    }
-
-    func testDirectTabOfferDuringAppearanceTransfersTheStacksSynchronously() throws {
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "direct-tabs", natives: stub)
-        let navigation = session.presenter.navigationHost
-        let tabs = try XCTUnwrap(navigation.tabController)
-        let destination = UITabBarController()
-        stub.makeContainer = { stacks in
-            destination.setViewControllers(stacks, animated: false)
-            return destination
-        }
-        beginReappearance(tabs)
-        stub.connect()
-        XCTAssertTrue(navigation.tabOwner === destination)
-        XCTAssertTrue(destination.selectedViewController?.parent === destination)
-        tabs.endAppearanceTransition()
     }
 
     @available(iOS 18.0, *)
@@ -621,34 +579,6 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             session.destroy()
             sessions.removeAll { $0 === session }
         }
-    }
-
-    func testColdActivationWaitsForDrawnTabsToFinishShowingTheirSelectedStack() throws {
-        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "appearing-drawn-tabs", natives: stub)
-        let nav = session.presenter.navigationHost
-        let tablist = try XCTUnwrap(nav.adoptedTablist)
-        session.presenter.apply(wireBatch([["op": "style", "id": Int(tablist),
-                                            "style": ["appearance": "none", "written": ["appearance"]]]]))
-        waitFor("DrawnTabContainer installed") { nav.tabOwner is DrawnTabContainer }
-        let drawn = try XCTUnwrap(nav.tabOwner as? DrawnTabContainer)
-        let selected = try XCTUnwrap(drawn.selectedViewController)
-        let destination = UIViewController()
-        stub.makeContainer = { stacks in
-            for stack in stacks {
-                destination.addChild(stack)
-                stack.didMove(toParent: destination)
-            }
-            return destination
-        }
-        beginReappearance(drawn)
-        stub.activate()
-        XCTAssertTrue(selected.parent === drawn)
-        XCTAssertTrue(nav.syncScheduled)
-        drawn.endAppearanceTransition()
-        waitFor("the app accepted the drawn tab stacks") { nav.tabOwner === destination }
-        XCTAssertTrue(selected.parent === destination)
     }
 
     func testDrawnTabContainerHandoffPressingAdoptedTabBeforeReturnSkipsForeignMount() throws {

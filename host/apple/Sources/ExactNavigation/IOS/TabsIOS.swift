@@ -33,11 +33,16 @@ final class TabController: UITabBarController {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private(set) var appearing = false
+    private(set) var changingAppearance = false
 
     override func viewWillAppear(_ animated: Bool) {
-        appearing = true
+        changingAppearance = true
         super.viewWillAppear(animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        changingAppearance = true
+        super.viewWillDisappear(animated)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -51,8 +56,8 @@ final class TabController: UITabBarController {
     }
 
     private func finishAppearance() {
+        changingAppearance = false
         host?.finishTabAppearance(self)
-        appearing = false
     }
 
     /// How many of UIKit's changes of these tabs are under way, one within another, how many of their ends are doing what
@@ -1022,7 +1027,7 @@ extension NavigationHost {
     }
 
     func prepareTabContainerHandoff(natives: any NativeModuleHosting) -> TabContainerHandoff? {
-        if natives.activationQueued, !tabContainerAsked, natives.hasTabContainerHatch {
+        if !tabContainerAsked, natives.hasTabContainerHatch, natives.tabContainerActivating {
             tabHandoff.activatingOwnerTerm = tabOwnerTerm
         }
         if tabController == nil, let drawn = tabOwner as? DrawnTabContainer {
@@ -1116,6 +1121,7 @@ extension NavigationHost {
             tabHandoff.priorItems = priorItems
         }
         tabContainerAsked = true
+        tabHandoff.activatingOwnerTerm = nil
         // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
         // they have moved; when Exact's container keeps them, the next pass gives it back
         releaseRowStacks()

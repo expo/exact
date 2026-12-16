@@ -365,6 +365,7 @@ final class NativeViews: NativeModuleHosting {
     /// Views wait for activation's frame to commit, so a slow view (a map
     /// takes tens of ms) does not delay that frame or pending input.
     private var activationRan = false
+    var tabContainerActivating: Bool { !activationRan || activationQueued }
     func activated() {
         activationRan = true
         activateHatches()

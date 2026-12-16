@@ -645,15 +645,16 @@ extension NavigationHost {
         }
     }
 
-    // Moving an appearing stack during cold activation can lose the next push's safe area.
+    // Moving a stack during UIKit appearance can lose the next push's safe area.
     // Direct offers stay synchronous unless this owner already has a cold offer pending.
     var tabAppearancePending: Bool {
-        guard !tabContainerAsked, tabHandoff.activatingOwnerTerm == tabOwnerTerm else { return false }
-        return (tabOwner as? TabController)?.appearing == true || (tabOwner as? DrawnTabContainer)?.appearing == true
+        guard tabHandoff.activatingOwnerTerm == tabOwnerTerm else { return false }
+        return (tabOwner as? TabController)?.changingAppearance == true
+            || (tabOwner as? DrawnTabContainer)?.changingAppearance == true
     }
 
     func finishTabAppearance(_ owner: UIViewController) {
-        if tabOwner === owner, tabAppearancePending { syncNextTurn() }
+        if tabOwner === owner, tabHandoff.activatingOwnerTerm == tabOwnerTerm { syncNextTurn() }
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab
