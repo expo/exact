@@ -1259,6 +1259,7 @@ grow = [
   [2, "Size control clips from the same publication as their paint (LLP 1263 R26)."],
   [80, "Let an overflowing UIKit strip draw through side padding paid by its vertical parent (LLP 1245.000 S3)."],
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
+  [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
 ]
 
 [[piece]]
@@ -1957,6 +1958,7 @@ grow = [
   [14, "Dispatch load to the current passive document after the GTK reader measures it (LLP 1231.000 D20)."],
   [77, "Share declaration checks across reader profiles and validate the current page before dispatching a string (LLP 1231.000 D30)."],
   [39, "Publish host canvas arguments with the display when a material changes without a draw or scene edit (LLP 1231.000 D30)."],
+  [12, "Identify default route and scroll backgrounds on split primaries (LLP 1263.001 D1)."],
 ]
 
 [[piece]]
