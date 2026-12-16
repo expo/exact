@@ -2944,6 +2944,7 @@ grow = [
   [77, "Reuse the computed style for replacements of explicit inline offset lengths (LLP 1190 C4)."],
   [1, "Distinguish a matching zero inset from fixed padding. LLP 1245.000."],
   [3, "Expose pending and in-flight scene changes for update waits (LLP 1258.003 D3)."],
+  [-2, "Keep the resolved label colour and stop inheritance at the native control in one step (LLP 1190 C10)."],
 ]
 
 [[piece]]
