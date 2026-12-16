@@ -23,10 +23,14 @@ final class SceneImageView: UIImageView {
   // UIKit can redraw an image returned by UIImageView.image after a fold.
   // With extended edges the sharp content view alone owns the pixels.
   var displayedImage: UIImage? {
-    get { backdrop?.1.image ?? super.image }
-    set {
-      if let backdrop { backdrop.1.image = newValue } else { super.image = newValue }
-    }
+    didSet { refreshBitmap() }
+  }
+
+  private func refreshBitmap() {
+    // Keep the decoded image intact so removing the tint restores its colors.
+    let bitmap = kind == 1 && authoredTint != nil
+      ? displayedImage?.withRenderingMode(.alwaysTemplate) : displayedImage
+    if let backdrop { backdrop.1.image = bitmap } else { super.image = bitmap }
   }
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -80,14 +84,18 @@ final class SceneImageView: UIImageView {
   #endif
   private var onNatural: ((CGSize?) -> Void)?
   private var decodedOnMain = false
-  private var authoredTint: UIColor?
+  private var authoredTint: UIColor? {
+    didSet {
+      if kind == 1 && (oldValue == nil) != (authoredTint == nil) { refreshBitmap() }
+    }
+  }
   private var hasCornerClip = false
   #if COLOUR_SCOPES
     var scopeTint: UIColor? { didSet { applyImageTint() } }
     func clearImageScopeTint() { scopeTint = nil }
     private func applyImageTint() {
       tintColor =
-        (kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? authoredTint : nil)
+        (kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? authoredTint : nil)
         ?? scopeTint
     }
   #endif
@@ -199,7 +207,7 @@ final class SceneImageView: UIImageView {
     }
     authoredTint = tint
     #if !COLOUR_SCOPES
-      let nextTint = kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? tint : nil
+      let nextTint = kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? tint : nil
       if tintColor != nextTint { tintColor = nextTint }
     #endif
     let changed = self.kind != kind || !self.source.utf8.elementsEqual(source.utf8)
@@ -309,7 +317,7 @@ final class SceneImageView: UIImageView {
           self.applyImageTint()
         #else
           self.tintColor =
-            self.displayedImage?.renderingMode == .alwaysTemplate ? self.authoredTint : nil
+            self.kind == 1 || self.displayedImage?.renderingMode == .alwaysTemplate ? self.authoredTint : nil
         #endif
         self.natural = loaded.natural
         self.decodedOnMain = loaded.decodedOnMain
