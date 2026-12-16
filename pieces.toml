@@ -482,6 +482,7 @@ grow = [
   [2, "Verify and reload Linux query apps that read the clock (LLP 1231.000 D30)."],
   [26, "Select the local activity presenter, disclose its lifetime and verify the package before returning it (LLP 1231.000 D30)."],
   [3, "Plan, verify and install a Linux app with both a query worker and activity windows (LLP 1231.000 D30)."],
+  [21, "Pass the Linux package version and requested build number to the query presenter (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3546,6 +3547,7 @@ grow = [
   [19, "Keep the placement, title and state with each activity ID in the GTK session (LLP 1231.000 D30)."],
   [20, "Resolve the desktop font while GTK opens a window for text or input (LLP 1231.000 D3)."],
   [17, "Check current GTK label attributes and child translations before invalidating retained controls (LLP 1231.000 D3)."],
+  [16, "Seed each Linux query session from the verified release before its first route (LLP 1231.000 D30)."],
   [68, "Give a Windows label the current clip, inherited ink and place in the CPU paint walk (LLP 1231 D3)."],
   [106, "Project boxes, borders and clips into a native window while preserving layout coordinates for input (LLP 1231 D3)."],
   [68, "Interleave deferred native labels with hardware fills and replay them before unsupported draws (LLP 1231 D3)."],
@@ -3572,6 +3574,7 @@ grow = [
   [4, "Explain which compiled plan failed to load and how to rebuild the activity package (LLP 1231.000 D30)."],
   [125, "Check both services and bind the worker to the app and its named activity placement (LLP 1231.000 D30)."],
   [121, "Bind multiple named placements and their typed activity sends in the Linux compiler and presenter (LLP 1231.000 D30)."],
+  [185, "Bind the requested version and build number to a Linux query receipt (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
