@@ -88,6 +88,8 @@ impl Drop for HttpAnswer {
 /// thread. One dropped without an answer fails its call, so that no call waits for ever.
 pub struct Answer {
     call: u64,
+    #[cfg(any(test, feature = "providers"))]
+    pub(crate) activated: bool,
     mailbox: Arc<Mailbox>,
     given: bool,
 }
@@ -109,6 +111,8 @@ impl Answer {
     pub(crate) fn to(call: u64, mailbox: Arc<Mailbox>) -> Self {
         Self {
             call,
+            #[cfg(any(test, feature = "providers"))]
+            activated: false,
             mailbox,
             given: false,
         }
@@ -125,7 +129,7 @@ impl Answer {
     }
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
-        self.complete(value.map_err(|message| CallFailure { kind, message }));
+        self.complete(value.map_err(|message| CallFailure::new(kind, message)));
     }
 
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
@@ -139,7 +143,7 @@ impl Drop for Answer {
         if !self.given {
             let message = "the function dropped its answer without giving one".to_string();
             let kind = CallFailureKind::Unavailable;
-            let failure = CallFailure { kind, message };
+            let failure = CallFailure::new(kind, message);
             self.mailbox.put(Mail::Called(self.call, Err(failure)));
         }
     }

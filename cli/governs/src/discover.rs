@@ -484,7 +484,9 @@ mod tests {
         let dir = scratch(&[
             (
                 "Cargo.toml",
-                r#"[package]
+                r#"[workspace]
+members = ["."]
+[package]
 name = "p"
 [[example]]
 name = "demo"
@@ -524,6 +526,15 @@ test = true
             .map(|t| (t.name.as_str(), t.by_default))
             .collect();
         assert_eq!(examples, [("demo", true), ("extra", false)]);
+        let workspace = crate::checks::Workspace::read(&dir).unwrap();
+        let check = |args: &str| workspace.resolve(&format!("cargo test -p p {args}"));
+        check("scheduled").unwrap();
+        check("--examples optional").unwrap();
+        check("--example extra optional").unwrap();
+        assert!(check("optional").is_err());
+        assert!(check("--tests optional").is_err());
+        assert!(check("--example missing").is_err());
+        assert!(check("--example demo optional").is_err());
         let deep = targets[0]
             .tests
             .iter()

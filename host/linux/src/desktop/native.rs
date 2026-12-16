@@ -29,6 +29,19 @@ impl Background {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/desktop/native.rs"]
+mod tests;
+
+fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
+    use std::fmt::Write;
+    write!(css, "background: #{rgba:08x};").unwrap();
+    if kind == Kind::Pressable {
+        // The scene owns the fill, including any intermediate colors.
+        css.push_str(" transition: none;");
+    }
+}
+
 pub(super) struct Native {
     #[cfg(feature = "providers")]
     pub child: Option<views::Mount>,
@@ -112,6 +125,10 @@ fn captioned_symbol(button: &Button, c: &Control) {
 }
 
 fn role(c: &Control) -> Option<Ar> {
+    #[cfg(feature = "canvas-trial")]
+    if c.kind == Kind::Canvas {
+        return Some(Ar::Group);
+    }
     if (c.graphic.is_some() || c.photo.is_some())
         && !matches!(c.kind, Kind::Pressable | Kind::Button)
     {
@@ -185,33 +202,6 @@ fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bool {
     field.update_state(&[State::Invalid(invalid)]);
     field.update_property(&[Property::ReadOnly(read_only)]);
     !read_only
-}
-
-#[test]
-fn seeded_secret_and_literal_fields_override_word_completion() {
-    let mut meta = exact_core_engine::TerminalNodeMeta {
-        preferences: Some(Box::new(exact_core_engine::FieldPreferences {
-            autocorrect: Some("on".into()),
-            spellcheck: Some(true),
-            ..Default::default()
-        })),
-        ..Default::default()
-    };
-    assert_eq!(
-        field_hints(&meta).1,
-        InputHints::SPELLCHECK | InputHints::WORD_COMPLETION
-    );
-    meta.preferences.as_mut().unwrap().text_replacement = Some(false);
-    assert_eq!(field_hints(&meta).1, InputHints::SPELLCHECK);
-    meta.preferences.as_mut().unwrap().text_replacement = None;
-    meta.secure = true;
-    assert_eq!(
-        field_hints(&meta),
-        (
-            InputPurpose::Password,
-            InputHints::PRIVATE | InputHints::NO_SPELLCHECK
-        )
-    );
 }
 
 fn field_hints(meta: &exact_core_engine::TerminalNodeMeta) -> (InputPurpose, InputHints) {
@@ -327,13 +317,15 @@ impl Native {
         if !self.same_region(c) {
             return false;
         }
+        let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
-            && self.content.is_some() == (c.group && c.kind == Kind::Pressable)
+            && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
             && ((c.photo.is_some() || c.graphic.is_some())
+                && !canvas
                 && !matches!(c.kind, Kind::Pressable | Kind::Button))
                 == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
@@ -377,6 +369,19 @@ impl Native {
         #[cfg(feature = "providers")]
         let mut child = None;
         let widget: Widget = match c.kind {
+            #[cfg(feature = "canvas-trial")]
+            Kind::Canvas => {
+                let layer = gtk4::Overlay::new();
+                let drawing = DrawingArea::new();
+                drawing.set_accessible_role(Ar::Presentation);
+                drawing.set_can_target(false);
+                layer.set_child(Some(&drawing));
+                let children = Fixed::new();
+                layer.add_overlay(&children);
+                layer.set_overflow(gtk4::Overflow::Hidden);
+                content = Some(children);
+                layer.upcast()
+            }
             #[cfg(feature = "providers")]
             Kind::NativeView => {
                 let mount = views.mount(c.child_data()?.0, target, tx.clone())?;
@@ -569,7 +574,7 @@ impl Native {
         if let Some(p) = c.background {
             use std::fmt::Write;
             if p.background_light & 255 != 0 {
-                write!(properties, "background: #{:08x};", p.background_light).unwrap();
+                push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
                 || p.background_light & 255 != 0

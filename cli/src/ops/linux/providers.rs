@@ -12,22 +12,25 @@ use std::{
 
 #[derive(Default)]
 struct Sources {
+    camera: bool,
+    clipboard: bool,
     files: BTreeMap<String, Vec<u8>>,
     packages: Vec<String>,
 }
 
 impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
-        let mut out = Self::default();
+        let mut out = Self {
+            clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
+            ..Self::default()
+        };
         let release = local::inspect(root, plan, Target::Linux)?;
-        if !release.grants.is_empty() || !release.protocol_routes.is_empty() {
-            return Err(
-                "Linux module grants and protocol callbacks require a platform implementation"
-                    .into(),
-            );
+        if !release.protocol_routes.is_empty() {
+            return Err("Linux modules do not support protocol callbacks".into());
         }
         for (index, id) in release.implementations.keys().enumerate() {
             let schema = local::load(root, id, Target::Linux)?;
+            out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
             syn::parse_file(&api)
                 .map_err(|e| format!("{id} cannot generate Linux bindings: {e}"))?;
@@ -47,7 +50,7 @@ impl Sources {
             }
             out.packages.push(name);
         }
-        if out.packages.is_empty() {
+        if out.packages.is_empty() && !out.clipboard {
             return Err("no Linux packages selected".into());
         }
         out.files.insert(
@@ -55,6 +58,15 @@ impl Sources {
             serde_json::to_vec(&release).map_err(|e| e.to_string())?,
         );
         Ok(out)
+    }
+
+    fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
+        let sources = Self::collect(root, plan)?;
+        let input = sources.identity();
+        if !matches!(&app.payload, Some(api::Payload::Providers(id)) if *id == input) {
+            return Err("Linux provider inputs changed during the build".into());
+        }
+        Ok((sources, input))
     }
 
     fn identity(&self) -> [u8; 32] {
@@ -73,7 +85,7 @@ impl Sources {
         let mut views = String::new();
         for name in &self.packages {
             main.push_str(&format!("mod {name};\n"));
-            views.push_str(&format!("{name}::api::VIEWS,"));
+            views.push_str(&format!("{name}::api::UI,"));
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();
@@ -210,6 +222,11 @@ fn seeded_sdk_replacement_cannot_reuse_the_previous_presenter_build() {
     assert_eq!(write(b"pub const REVISION: u8 = 1;"), first);
 }
 
+pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
+    let (sources, _) = Sources::verified(root, plan, app)?;
+    Ok(sources.camera)
+}
+
 pub(super) fn link(
     root: &Path,
     app: &api::App,
@@ -217,13 +234,7 @@ pub(super) fn link(
     release: bool,
     output: &Path,
 ) -> Result<(), String> {
-    let mut sources = Sources::collect(root, plan)?;
-    let Some(api::Payload::Providers(input)) = &app.payload else {
-        return Err("missing Linux module receipt".into());
-    };
-    if sources.identity() != *input {
-        return Err("Linux provider inputs changed during the build".into());
-    }
+    let (mut sources, input) = Sources::verified(root, plan, app)?;
     let sdk = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("linux-sdk");
@@ -235,11 +246,19 @@ pub(super) fn link(
         Transport::Reads => ("reads", "reads.lock"),
         Transport::Sends => ("sends", "sends.lock"),
     };
-    let manifest = MANIFEST.replace("TRANSPORT", extra).replace(
+    let mut features = extra.to_owned();
+    let mut lock = lock.to_owned();
+    for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
+        if needed {
+            features.push_str(&format!(r#"", "{name}"#));
+            lock = format!("{name}-{lock}");
+        }
+    }
+    let manifest = MANIFEST.replace("TRANSPORT", &features).replace(
         "HOSTPATH",
         &toml::Value::String(host.to_str().ok_or("Linux SDK path needs UTF-8")?.into()).to_string(),
     );
-    let lock = fs::read(sdk.join(lock)).map_err(|e| format!("Linux SDK {lock}: {e}"))?;
+    let lock = fs::read(sdk.join(&lock)).map_err(|e| format!("Linux SDK {lock}: {e}"))?;
     let toolchain = fs::read(sdk.join("rust-toolchain.toml")).map_err(io)?;
     let version = sdk_identity(&sdk).map_err(io)?;
     if toolchain != include_bytes!("../../../../rust-toolchain.toml") {
@@ -251,7 +270,7 @@ pub(super) fn link(
         &lock,
         &toolchain,
         &version,
-        extra.as_bytes(),
+        features.as_bytes(),
         MANIFEST.as_bytes(),
         &[release as u8, !plan.views.is_empty() as u8],
     ] {

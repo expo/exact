@@ -1,0 +1,394 @@
+//! Native GTK canvas trial (LLP 1231.000 D30).
+use super::*;
+use crate::{
+    answer::{Mail, Mailbox},
+    host::viewport,
+    navigation::Navigation,
+    paint::View,
+    Answer, Calls, Painted,
+};
+use backend::{Backend, Surface};
+use exact_core_engine::{
+    CoreDrawing, CoreEngine, DrawingCapability, HostInputs, TerminalCompanion,
+};
+use exact_engine_api::{
+    Calls as _, CanvasAcknowledgement, CanvasDrawing, Deadlines, DrawSession, Draws, Engine, Event,
+    Reply, ScrollMotion, ShownInputs, Verdict,
+};
+use exact_engine_carrier::{DrawCarrier, DrawWork, DrawingSource};
+use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
+
+/// One recorder's painter. Each call applies the next lists and returns
+/// the entire backing as straight RGBA pixels.
+pub type Render = Box<dyn FnMut(&CanvasDrawing) -> Result<api::Raster, String>>;
+
+struct Session {
+    engine: CoreDrawing,
+    clock: Option<Box<wall::Clock>>,
+    size: (u32, u32),
+    queries: crate::live::Queries,
+    pending: HashMap<u64, DrawingCapability>,
+    mail: Arc<Mailbox>,
+    worker: DrawCarrier<DrawingCapability>,
+    retire: VecDeque<u64>,
+    results: mpsc::Receiver<(DrawingCapability, Reply)>,
+    painter: Box<dyn FnMut([u32; 2]) -> Result<Render, String>>,
+    backings: Backings,
+    scene: exact_scene::Snapshot,
+    display: TerminalCompanion,
+    nav: Navigation,
+    typed: HashMap<u32, String>,
+    scroll: HashMap<u32, f32>,
+    pictures: HashMap<String, crate::Picture>,
+    ack: Option<CanvasAcknowledgement>,
+    shown: Option<Painted>,
+    held: bool,
+    dirty: bool,
+}
+
+/// Run a locally linked drawing source against a separate query worker.
+/// Create a fresh painter at the requested pixel dimensions when a
+/// recorder starts. Keep it until reset, resize or unmount.
+pub fn run<D: DrawingSource + Send + 'static>(
+    name: String,
+    plan: exact_plan::Plan,
+    file: PathBuf,
+    data: D,
+    scale: f64,
+    painter: impl FnMut([u32; 2]) -> Result<Render, String> + Send + 'static,
+) -> Result<(), String> {
+    let roster = data.canvas_surfaces();
+    api::live::drawing_services(&plan, &roster)?;
+    let (queries, supervisor) = crate::live::Queries::start(file)?;
+    let result = window(name, Options::default(), move |font, channels| {
+        let size = match channels.events.recv() {
+            Ok(Action::Size(w, h)) => worker::dimensions(w, h)?,
+            _ => return Ok(()),
+        };
+        let clock = wall::Clock::new(&plan)?;
+        let origin = clock.as_ref().map_or_else(Instant::now, |c| c.origin);
+        let inputs = HostInputs {
+            viewport: viewport(size),
+            platform: Box::new(font.measurer()),
+            column: exact_core_plan::StyleColumn::Neutral,
+        };
+        let routed = plan.router.is_some();
+        let mut core: CoreEngine = CoreEngine::product(plan, 1, inputs, api::desktop_links())?;
+        if let Some(c) = clock.as_ref() {
+            c.boot(&mut core);
+        }
+        let drawers = roster.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>();
+        let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &drawers, scale)?;
+        engine.open("/").map_err(|e| format!("{e:?}"))?;
+        if engine.live_clock(Box::new(move || origin.elapsed().as_secs_f64() * 1000.))
+            != Verdict::Accepted
+        {
+            return Err("cannot install the canvas clock".into());
+        }
+        let wake = || {
+            let input = channels.input.clone();
+            move || {
+                let _ = input.send(Action::Wake);
+            }
+        };
+        let mail = Arc::new(Mailbox::default());
+        mail.wake_with(Box::new(wake()));
+        let (done, results) = mpsc::channel();
+        let notify = wake();
+        let worker = DrawCarrier::start_checked(
+            move || data,
+            |_| Ok(()),
+            move |cap, reply| {
+                if done.send((cap, reply)).is_ok() {
+                    notify();
+                }
+            },
+            wake(),
+        )?;
+        let mut session = Session {
+            engine,
+            queries,
+            clock,
+            size,
+            mail,
+            worker,
+            results,
+            painter: Box::new(painter),
+            pending: HashMap::new(),
+            retire: VecDeque::new(),
+            backings: HashMap::new(),
+            scene: Default::default(),
+            display: Default::default(),
+            nav: Default::default(),
+            typed: HashMap::new(),
+            scroll: HashMap::new(),
+            pictures: HashMap::new(),
+            ack: None,
+            shown: None,
+            held: false,
+            dirty: false,
+        };
+        session.settle()?;
+        worker::drive::<false>(
+            session,
+            worker::Interactions {
+                routed,
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+            font.row,
+            origin,
+            channels,
+        )
+    });
+    supervisor.join().map_err(|_| "query supervisor failed")?;
+    result
+}
+
+type Backings = HashMap<(u32, u32), (Render, Arc<api::Raster>)>;
+
+fn update(
+    layers: &mut Backings,
+    painter: &mut dyn FnMut([u32; 2]) -> Result<Render, String>,
+    drawing: &CanvasDrawing,
+) -> Result<(), String> {
+    let key = (drawing.identity.node, drawing.identity.generation);
+    if drawing.reset {
+        layers.remove(&key);
+    }
+    if drawing.list.lists.is_empty() {
+        return Ok(());
+    }
+    let pixels = |side| (f64::from(side) * drawing.scale).round() as i32;
+    let size = worker::dimensions(
+        pixels(drawing.content.width),
+        pixels(drawing.content.height),
+    )?;
+    let mut paint = match layers.remove(&key) {
+        Some((paint, _)) => paint,
+        None => painter([size.0, size.1])?,
+    };
+    let image = paint(drawing)?;
+    if (image.width, image.height) != size || image.rgba.len() != (size.0 * size.1 * 4) as usize {
+        return Err("canvas pixels do not match the requested backing".into());
+    }
+    layers.insert(key, (paint, Arc::new(image)));
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../tests/desktop/canvas.rs"]
+mod tests;
+
+impl Session {
+    fn post(&mut self, target: Target, event: Event) {
+        let identity = self.engine.shown_identity();
+        self.engine
+            .post_shown(identity, self.display.revision, target.generation, event);
+    }
+
+    fn pump(&mut self) -> Result<(), String> {
+        loop {
+            match self.engine.run() {
+                Verdict::Idle => break,
+                v @ (Verdict::Suspended | Verdict::QueueFull | Verdict::CommitRefused) => {
+                    return Err(format!("canvas turn failed with {v:?}"));
+                }
+                _ => {}
+            }
+        }
+        for entry in self.mail.take() {
+            if let Mail::Called(key, value) = entry {
+                if let Some(cap) = self.pending.remove(&key) {
+                    self.engine.deliver(&cap, Reply::Called(value));
+                }
+            }
+        }
+        for (cap, reply) in self.results.try_iter() {
+            if self.engine.deliver(&cap, reply) == Verdict::CommitRefused {
+                return Err("invalid canvas commands".into());
+            }
+        }
+        for key in self.engine.take_cancelled() {
+            self.queries.cancel(key);
+            self.pending.remove(&key);
+        }
+        for call in self.engine.take_calls() {
+            let key = <CoreDrawing as Engine>::info(&call.capability).ticket;
+            self.pending.insert(key, call.capability);
+            let answer = Answer::to(key, self.mail.clone());
+            let Ok(exact_plan::Value::List(args)) = exact_plan::Value::from_bytes(&call.args)
+            else {
+                return Err("invalid query arguments".into());
+            };
+            self.queries.call(&call.source, &args, answer);
+        }
+        self.retire.extend(self.engine.take_draw_retirements());
+        while let Some(&id) = self.retire.front() {
+            match self.worker.post(DrawWork::Retire(id)) {
+                Ok(()) => {
+                    self.retire.pop_front();
+                }
+                Err(mpsc::TrySendError::Full(_)) => return Ok(()),
+                Err(_) => return Err("drawing worker stopped".into()),
+            }
+        }
+        self.engine.draw_queue_room(self.worker.room());
+        for job in self.engine.take_draws()? {
+            self.worker
+                .post(DrawWork::Draw(job))
+                .map_err(|_| "drawing worker stopped")?;
+        }
+        Ok(())
+    }
+
+    fn publish(&mut self) -> Result<(), String> {
+        if self.held || self.ack.is_some() {
+            return Ok(());
+        }
+        let Some(frame) = self.engine.take_canvas_with_display(&mut self.display)? else {
+            return Ok(());
+        };
+        self.scene.apply(&frame.scene)?;
+        self.backings.retain(|&(node, generation), _| {
+            self.scene
+                .item(node)
+                .is_some_and(|item| item.node.generation == generation)
+        });
+        for drawing in frame.drawings {
+            let id = &drawing.identity;
+            if let Some(failure) = self.engine.draw_failure(id.node) {
+                return Err(format!("canvas drawing failed with {failure:?}"));
+            }
+            let item = self.scene.item(id.node).ok_or("missing canvas")?.node;
+            let rect = drawing.content;
+            if id.generation != item.generation
+                || drawing.revision != self.display.revision
+                || (rect.x, rect.y, rect.width, rect.height) != (0., 0., item.width, item.height)
+                || drawing.list.wants_frame
+            {
+                return Err("expected a full, event-driven canvas".into());
+            }
+            update(&mut self.backings, &mut self.painter, &drawing)?;
+        }
+        self.nav = Navigation::read(&self.scene, &self.display, None);
+        self.ack = Some(frame.acknowledgement);
+        self.dirty = true;
+        Ok(())
+    }
+}
+
+impl Backend for Session {
+    fn surface(&self) -> Surface<'_> {
+        Surface {
+            view: View {
+                snapshot: &self.scene,
+                companion: &self.display,
+                menus: None,
+                scroll: &self.scroll,
+                focus: None,
+                caret: None,
+                typed: &self.typed,
+                pictures: &self.pictures,
+                size: self.size,
+            },
+            nav: &self.nav,
+            media: None,
+            engine: &self.engine,
+            presented: self.shown.as_ref(),
+        }
+    }
+    fn provider(&self) -> &impl Http {
+        &()
+    }
+    fn canvases(&self, photos: &mut HashMap<u32, raster::Photo>) {
+        for node in self.scene.paint_order() {
+            if let Some(item) = self
+                .scene
+                .item(node)
+                .filter(|i| Kind::of(i.node.kind) == Some(Kind::Canvas))
+            {
+                let bitmap = self
+                    .backings
+                    .get(&(node, item.node.generation))
+                    .map(|(_, image)| image.clone());
+                photos.insert(node, raster::Photo::canvas(bitmap));
+            }
+        }
+    }
+    fn stale(&self) -> bool {
+        self.dirty
+    }
+    fn hold(&mut self) {
+        self.held = true;
+        self.dirty = false;
+    }
+    fn present(
+        &mut self,
+        painted: Painted,
+        _: &[exact_image_api::ImageSize],
+    ) -> Result<(), String> {
+        self.shown = Some(painted);
+        self.held = false;
+        if let Some(ack) = self.ack.take() {
+            if self.engine.acknowledge_canvas(&ack) != Verdict::Accepted {
+                return Err("canvas presentation refused".into());
+            }
+        }
+        self.settle()
+    }
+    fn settle(&mut self) -> Result<(), String> {
+        self.pump()?;
+        self.publish()
+    }
+    fn input(&mut self, action: Action) -> Result<(), String> {
+        match action {
+            Action::Size(w, h) => {
+                self.size = worker::dimensions(w, h)?;
+                if self.engine.resize(viewport(self.size)) != Verdict::Accepted {
+                    return Err("canvas resize refused".into());
+                }
+                self.dirty = true;
+            }
+            Action::Press(t) => {
+                self.post(t, Event::Press { node: t.node });
+            }
+            Action::Scroll(t, position) => {
+                self.engine.post(Event::Scroll {
+                    node: t.node,
+                    motion: ScrollMotion::Offset(position.offset),
+                    position: Some(position),
+                });
+            }
+            Action::Edit(t, _, text) => {
+                self.post(t, Event::Text { node: t.node, text });
+            }
+            Action::Back(_) => {
+                self.engine.post(Event::Back);
+            }
+            _ => {}
+        }
+        self.settle()
+    }
+    fn deadline(&mut self) -> Option<f64> {
+        let due = self.engine.armed_deadline().map(|a| a.time.at_ms);
+        self.clock
+            .as_ref()
+            .map(|c| due.map_or(c.next, |at| at.min(c.next)))
+            .or(due)
+    }
+    fn wake(&mut self, now: f64) -> Result<(), String> {
+        if let Some(clock) = &mut self.clock {
+            clock.refresh(now, &mut self.engine)?;
+        }
+        if let Some(arm) = self
+            .engine
+            .armed_deadline()
+            .filter(|arm| arm.time.at_ms <= now)
+        {
+            self.engine.post_deadline(arm, now);
+        }
+        self.settle()
+    }
+}

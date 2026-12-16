@@ -146,10 +146,6 @@ fn a_check_that_names_nothing_is_refused() {
         "cargo test -p exact-model no_test_has_this_name",
         "cargo test -p exact-nothing",
         "cargo test -p exact-cli --test no_such_target",
-        "cargo test -p exact-linux --example missing",
-        "cargo test -p exact-linux --features showcase seeded_screen_refuses_widget_arena",
-        "cargo test -p exact-linux --features showcase --tests seeded_screen_refuses_widget_arena",
-        "cargo test -p exact-linux --features showcase --example gtk-showcase missing_case",
         "cargo test -p exact-cli --test table exit_status_agrees_with_the_verdict_for_every_verb",
         "cargo test -p exact-location other::comparison -- --exact",
         "cargo test -p exact-model retirement_survives_ancestor_lifecycle -- --exact",
@@ -166,8 +162,6 @@ fn a_check_that_names_nothing_is_refused() {
     assert!(refusal.contains("`trial::comparison`"), "{refusal}");
     for good in [
         "cargo test -p exact-location trial::comparison -- --exact",
-        "cargo test -p exact-linux --features showcase --example gtk-showcase seeded_screen_refuses_widget_arena",
-        "cargo test -p exact-linux --features showcase --examples seeded_screen_refuses_widget_arena",
         "cargo test -p exact-core-layout --test fresh everything_published_is_a_fresh_layout_after_every_generated_turn",
         "cargo test -p exact-model tests_fix::retirement_survives_ancestor_lifecycle -- --exact",
         "cargo test -p exact-location -- --exact trial::comparison",

@@ -10,10 +10,17 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod backend;
+#[cfg(feature = "camera")]
+pub mod camera;
+#[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+#[path = "../trials/gtk/canvas.rs"]
+pub mod canvas;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(feature = "drag-trial")]
 mod drag;
+#[cfg(feature = "providers")]
+pub mod editor;
 #[cfg(feature = "commands")]
 mod forms;
 mod gesture;
@@ -36,6 +43,8 @@ mod vector;
 pub mod views;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
+#[cfg(feature = "query-clock")]
+pub(crate) mod wall;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -68,6 +77,10 @@ use std::{
 use worker::{Action, Control, Frame, Receipt, Target};
 
 fn drawing_area(widget: &Widget) -> DrawingArea {
+    #[cfg(feature = "canvas-trial")]
+    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
+        return overlay.child().and_downcast().unwrap();
+    }
     if let Some(button) = widget.downcast_ref::<Button>() {
         button
             .child()
@@ -111,6 +124,7 @@ struct WindowState {
     url: String,
     window: Window,
     ground: DrawingArea,
+    fill: native::Background,
     #[cfg(feature = "world-trial")]
     picture: Option<gtk4::Picture>,
     fixed: Fixed,
@@ -142,10 +156,9 @@ impl WindowState {
         }
     }
     fn background(
-        &self,
+        &mut self,
         pixels: Vec<u8>,
-        width: u32,
-        height: u32,
+        size: (u32, u32),
     ) -> Result<Option<cairo::ImageSurface>, String> {
         #[cfg(feature = "world-trial")]
         if let Some(picture) = &self.picture {
@@ -155,6 +168,7 @@ impl WindowState {
             } else {
                 gdk::MemoryFormat::A8r8g8b8Premultiplied
             };
+            let (width, height) = if pixels.len() == 4 { (1, 1) } else { size };
             let texture = gdk::MemoryTexture::new(
                 width as i32,
                 height as i32,
@@ -165,15 +179,20 @@ impl WindowState {
             picture.set_paintable(Some(&texture));
             return Ok(None);
         }
-        cairo::ImageSurface::create_for_data(
-            pixels,
-            cairo::Format::Rgb24,
-            width as i32,
-            height as i32,
-            (width * 4) as i32,
-        )
-        .map(Some)
-        .map_err(|e| e.to_string())
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        if let Ok(pixel) = pixels.as_slice().try_into() {
+            // The scrolling allocation may extend beyond the painted viewport.
+            let rgb = u32::from_ne_bytes(pixel) & 0xffffff;
+            let css = format!(
+                "background: linear-gradient(#{rgb:06x}, #{rgb:06x}) no-repeat; background-size: {w}px {h}px;"
+            );
+            self.fill.apply(&self.ground, css);
+            return Ok(None);
+        }
+        self.fill.apply(&self.ground, String::new());
+        cairo::ImageSurface::create_for_data(pixels, cairo::Format::Rgb24, w, h, w * 4)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
@@ -199,8 +218,10 @@ impl WindowState {
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
         }
-        let (width, height) = frame.size;
-        let surface = self.background(frame.pixels, width, height)?;
+        let update = frame
+            .pixels
+            .map(|p| self.background(p, frame.size))
+            .transpose()?;
         self.visit.set(frame.back);
         self.back.set_visible(frame.back.is_some());
         let modal_changed = frame.dialog.is_some() != self.card.is_visible();
@@ -418,6 +439,16 @@ impl WindowState {
         if let Some(menus) = self.commands.as_mut() {
             menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
         }
+        #[cfg(feature = "providers")]
+        if self.window.is_active() && frame.dialog.is_none() {
+            for command in frame.view_commands {
+                for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
+                    if child.dispatch(&command) {
+                        break;
+                    }
+                }
+            }
+        }
         for gone in old.values() {
             self.editors.fields.borrow_mut().remove(&gone.widget);
             if gone.widget.parent().as_ref() == Some(self.layers.root.upcast_ref()) {
@@ -489,15 +520,17 @@ impl WindowState {
         let clock = self.clock.clone();
         clock.drawn.set(false);
         clock.pending.replace(Some(frame.receipt.id));
-        self.ground.set_draw_func(move |_, ctx, _, _| {
-            if surface.as_ref().is_none_or(|image| {
-                ctx.set_source_surface(image, 0., 0.)
-                    .and_then(|_| ctx.paint())
-                    .is_ok()
-            }) {
-                clock.drawn.set(true)
-            }
-        });
+        if let Some(surface) = update {
+            self.ground.set_draw_func(move |_, ctx, _, _| {
+                if surface.as_ref().is_none_or(|image| {
+                    ctx.set_source_surface(image, 0., 0.)
+                        .and_then(|_| ctx.paint())
+                        .is_ok()
+                }) {
+                    clock.drawn.set(true)
+                }
+            });
+        }
         self.ground.queue_draw();
         Ok(())
     }
@@ -515,8 +548,15 @@ fn package(provider: api::Provider) -> Result<Option<(Vec<u8>, bool)>, String> {
         .with_file_name("app.exact");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(feature = "queries")]
-    if provider == api::Provider::Queries && args.len() == 1 && args[0] == "--verify" {
-        api::live::decode(&bytes, &path.with_file_name(api::live::FILE))?;
+    let queries = match provider {
+        api::Provider::Queries => true,
+        #[cfg(feature = "query-clock")]
+        api::Provider::TimedQueries => true,
+        _ => false,
+    };
+    #[cfg(feature = "queries")]
+    if queries && args.len() == 1 && args[0] == "--verify" {
+        api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider)?;
         return Ok(None);
     }
     #[cfg(feature = "script")]
@@ -535,6 +575,32 @@ fn package(provider: api::Provider) -> Result<Option<(Vec<u8>, bool)>, String> {
         return Err("unexpected Linux host arguments".into());
     }
     Ok(Some((bytes, dev)))
+}
+
+#[cfg(any(feature = "origin", feature = "query-clock"))]
+fn wall_time(
+    start: std::time::Instant,
+) -> Result<(exact_origin_state::time::WallTime, glib::DateTime, f64), String> {
+    let elapsed = || start.elapsed().as_secs_f64() * 1000.;
+    let before = elapsed();
+    let now = glib::DateTime::now_local().map_err(|e| e.to_string())?;
+    let after = elapsed();
+    Ok((wall_at(&now, before, after)?, now, after))
+}
+
+#[cfg(any(feature = "origin", feature = "query-clock"))]
+fn wall_at(
+    now: &glib::DateTime,
+    before: f64,
+    after: f64,
+) -> Result<exact_origin_state::time::WallTime, String> {
+    let unix = now.to_unix() as f64 * 1000. + f64::from(now.microsecond()) / 1000.;
+    let time = exact_origin_state::time::WallTime {
+        epoch_at_zero: unix - (before + after) / 2.,
+        utc_offset: now.utc_offset().as_microseconds() as f64 / 60_000_000.,
+    };
+    time.validate().map_err(|_| "invalid desktop clock")?;
+    Ok(time)
 }
 
 #[cfg(feature = "origin")]
@@ -614,13 +680,23 @@ fn with_sends(
 
 #[cfg(feature = "queries")]
 pub fn run_queries() -> Result<(), String> {
-    let Some((bytes, dev)) = package(api::Provider::Queries)? else {
+    queries(api::Provider::Queries)
+}
+
+#[cfg(feature = "query-clock")]
+pub fn run_timed_queries() -> Result<(), String> {
+    queries(api::Provider::TimedQueries)
+}
+
+#[cfg(feature = "queries")]
+fn queries(provider: api::Provider) -> Result<(), String> {
+    let Some((bytes, dev)) = package(provider)? else {
         return Ok(());
     };
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
-    let (app, plan) = api::live::decode(&bytes, &file)?;
+    let (app, plan) = api::live::decode(&bytes, &file, provider)?;
     let catalogue = vector::decode(&app)?;
     let (calls, supervisor) = crate::live::Queries::start(file)?;
     let result = window(
@@ -652,7 +728,7 @@ pub fn run_providers(
     identity: [u8; 32],
     release: &[u8],
     packages: Vec<crate::providers::Package>,
-    factories: &[&[(&str, views::Factory)]],
+    factories: &[views::Bindings],
 ) -> Result<(), String> {
     let provider = api::Provider::Providers;
     let Some((bytes, dev)) = package(provider)? else {
@@ -665,25 +741,28 @@ pub fn run_providers(
     let catalogue = vector::decode(&app)?;
     let release: exact_module_schema::local::Release =
         serde_json::from_slice(release).map_err(|e| e.to_string())?;
-    if release.target != exact_module_schema::Target::Linux
-        || release.surface.artifact_id != app.id
-        || !release.grants.is_empty()
-        || !release.protocol_routes.is_empty()
-        || !release
-            .implementations
-            .keys()
-            .eq(packages.iter().map(|p| &p.schema.package_id))
-    {
-        return Err("Linux package registry and release disagree".into());
+    if release.surface.artifact_id != app.id {
+        return Err("Linux module application identity changed".into());
     }
-    let calls = crate::providers::Services::start(&plan, packages)?;
+    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
+    let grants = exact_module_door::SessionGrants {
+        capabilities: release.linux_capabilities(&schemas)?,
+        ..Default::default()
+    };
+    let mut calls =
+        crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
+    if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
+        return Err("Linux clipboard writer and application disagree".into());
+    }
+    let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }
     use api::providers::Transport;
     let options = Options {
         views,
+        editors,
         dev,
         ..Default::default()
     };
@@ -797,6 +876,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
 struct Options {
     #[cfg(feature = "providers")]
     views: views::Registry,
+    #[cfg(feature = "providers")]
+    editors: Option<editor::Inbox>,
     #[cfg(feature = "commands")]
     member: Option<windows::Member>,
     #[cfg(feature = "account")]
@@ -837,6 +918,8 @@ async fn session(
     Options {
         #[cfg(feature = "providers")]
         views,
+        #[cfg(feature = "providers")]
+            editors: presentations,
         #[cfg(feature = "commands")]
         member,
         #[cfg(feature = "account")]
@@ -1054,6 +1137,7 @@ async fn session(
         name,
         window: window.clone(),
         ground,
+        fill: native::Background::default(),
         #[cfg(feature = "world-trial")]
         picture,
         fixed,
@@ -1110,6 +1194,8 @@ async fn session(
             }
         });
     }
+    #[cfg(feature = "providers")]
+    let mut presentation = Box::pin(editor::serve(presentations, &window, state.card.clone()));
     window.present();
     let receipt_tx = state.input.clone();
     window.frame_clock().unwrap().connect_after_paint(move |_| {
@@ -1127,7 +1213,15 @@ async fn session(
         }
     });
     let mut result = loop {
-        match select(closed.next(), frames.next()).await {
+        let next = select(closed.next(), frames.next());
+        #[cfg(feature = "providers")]
+        let event = match select(next, presentation.as_mut()).await {
+            Either::Left((event, _)) => event,
+            Either::Right(_) => break Ok(()),
+        };
+        #[cfg(not(feature = "providers"))]
+        let event = next.await;
+        match event {
             Either::Left(_) => break Ok(()),
             Either::Right((Some(page), _)) => {
                 if let Err(error) = page.and_then(|frame| state.present(frame)) {
@@ -1137,6 +1231,8 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    #[cfg(feature = "providers")]
+    drop(presentation);
     let _ = state.input.send(Action::End);
     state.clock.pending.take();
     if drain_on_close {
@@ -1179,7 +1275,12 @@ async fn session(
     result
 }
 
-#[cfg(any(feature = "local", feature = "sends", feature = "origin"))]
+#[cfg(any(
+    feature = "local",
+    feature = "sends",
+    feature = "origin",
+    feature = "providers"
+))]
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     let space = if app.dev { "dev" } else { "apps" };
     Ok(data_root()?.join(space).join(&app.id))
@@ -1190,6 +1291,7 @@ pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
     feature = "sends",
     feature = "origin",
     feature = "world-trial",
+    feature = "providers",
     feature = "documents"
 ))]
 fn data_root() -> Result<std::path::PathBuf, String> {
