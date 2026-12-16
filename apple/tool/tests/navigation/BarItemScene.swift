@@ -245,6 +245,7 @@ struct ChromeBarItemsMain {
       "rightmost item must be Settings, got \(String(describing: rightItems[0].accessibilityLabel))"
     )
     check(rightItems[0].image != nil, "SF Symbol trailing button must carry UIImage")
+    check(rightItems[0].title == "Settings", "overflow lost the symbol button's name")
     check(
       rightItems[1].title == "Restore",
       "second-from-right item must be Restore, got \(String(describing: rightItems[1].title))")

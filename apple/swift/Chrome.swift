@@ -433,12 +433,11 @@ extension SessionView {
         barButton.image = image
         barButton.menu = menu
       }
-      if image == nil && title.isEmpty && !label.isEmpty {
-        barButton.title = label
-      }
       barButton.isEnabled = (item.flags & (1 << 1)) == 0
       let a11yLabel = !label.isEmpty ? label : title
       if !a11yLabel.isEmpty {
+        // UIKit reads the item's title when it moves an icon into the overflow menu.
+        if image != nil || title.isEmpty { barButton.title = a11yLabel }
         barButton.accessibilityLabel = a11yLabel
       }
       if let testId = item.testId {
