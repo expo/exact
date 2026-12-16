@@ -114,6 +114,12 @@ All 48 lines began at the label, 20 points inside the card for plain rows and 60
 
 LLP 1263.004 D5 uses the measured inner distances. A change in the controller’s safe area can move the card without changing those distances. The measurements cover this configuration only. Custom cells, other text sizes and swipe interactions need separate comparisons.
 
+### R15. Where does the section text start?
+
+An inset-grouped table in a navigation controller supplied a default header, a plain text row and a footer. In six simulator runs their leading text edges agreed within one display pixel. In left-to-right layout the phone at 402 × 874 on iOS 27.2 placed the card at 16 points and all three labels at 36. The Duo at 466 × 678 and 951 × 669 on iOS 27.1 placed the card at 20 and the labels at 40. In right-to-left layout the text followed the opposite card edge, including the Duo’s 84-point right safe area.
+
+In the open Duo inspector the list began at 587 points, the Metadata heading at 619 and the Coordinates row at 627. A fixed 32-point label inset missed the row by eight points on the Duo and four on the phone. LLP 1263.004 D6 follows the card and its text inset independently. This comparison covers the default text size and plain rows. An image can move a row’s title farther inward.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
