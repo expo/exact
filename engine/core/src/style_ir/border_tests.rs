@@ -153,6 +153,6 @@ fn current_color_uses_local_ink_at_native_controls() {
     let mut separator = rule(P::COLOR, pair);
     separator.operand = StyleOperand::Implied(pair);
     let implied = compute(K::Container, None, &[solid, separator]);
-    assert!(!implied.text.colour());
+    assert!(implied.text.colour());
     assert_eq!(implied.border_paint().colours[0], (0x123456ff, 0xabcdefff));
 }
