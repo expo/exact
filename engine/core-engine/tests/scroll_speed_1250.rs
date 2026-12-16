@@ -1306,3 +1306,29 @@ fn native_event_scroll_defers_scrollend_to_completed_observation() {
     );
     assert_eq!(text_of(&mut engine, "summary"), "200:1");
 }
+
+#[test]
+fn pull_to_zoom_observes_native_overscroll_and_release_without_moving_the_document() {
+    let src = r#"component App
+  state position = ""
+  action moved(x: number, y: number)
+    position = `${x}:${y}`
+  view
+    column width="100%" height="100%"
+      scroll width=240 height=100 testId="list" scroll=moved
+        column width=120 height=400 flex-shrink=0
+          text "Body"
+"#;
+    let (mut engine, list) = boot_report(src);
+    for (offset, expected) in [("-42/300", "0:-42"), ("0/300", "0:0")] {
+        assert_eq!(
+            report(&mut engine, list, offset, exact_scene::Phase::Changed),
+            Verdict::Accepted
+        );
+        let writes = engine.turns(0).pop().unwrap().writes;
+        assert!(
+            writes.iter().any(|w| w.value.contains(expected)),
+            "{writes:?}"
+        );
+    }
+}
