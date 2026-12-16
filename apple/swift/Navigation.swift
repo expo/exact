@@ -1388,15 +1388,21 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
       return expected === destination
     }
 
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      // A restored sheet can hide its bar after UIKit has installed the gesture delegates.
+      updatePopGuard()
+    }
+
     func updatePopGuard() {
       let guarded = topViewController?.navigationItem.routeBackAction != nil
-      if guarded || interactivePopGestureRecognizer?.delegate is PopGuard {
-        edge.update(interactivePopGestureRecognizer, guarded: guarded)
-      }
-      if #available(iOS 26.0, *),
-        guarded || interactiveContentPopGestureRecognizer?.delegate is PopGuard
-      {
-        content.update(interactiveContentPopGestureRecognizer, guarded: guarded)
+      // Keep the standard pop gestures available while the bar is hidden.
+      edge.hiddenStack = isNavigationBarHidden && viewControllers.count > 1 ? self : nil
+      edge.update(interactivePopGestureRecognizer, guarded: guarded || edge.hiddenStack != nil)
+      if #available(iOS 26.0, *) {
+        content.hiddenStack = edge.hiddenStack
+        content.update(
+          interactiveContentPopGestureRecognizer, guarded: guarded || content.hiddenStack != nil)
       }
     }
   }
@@ -1415,7 +1421,37 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
       }
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    weak var hiddenStack: UINavigationController?
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard let nav = hiddenStack, nav.isNavigationBarHidden, nav.viewControllers.count > 1,
+        nav.transitionCoordinator == nil, nav.presentedViewController == nil,
+        nav.topViewController?.navigationItem.routeBackAction == nil
+      else { return false }
+      if gestureRecognizer === nav.interactivePopGestureRecognizer { return true }
+      guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
+        return false
+      }
+      let travel = pan.translation(in: view)
+      // UIKit can report rounding noise for translation when recognition starts.
+      let velocity = pan.velocity(in: view)
+      let direction = velocity == .zero ? travel : velocity
+      let forward =
+        view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -direction.x : direction.x
+      guard forward > abs(direction.y) else { return false }
+      let point = pan.location(in: view)
+      var hit = view.hitTest(CGPoint(x: point.x - travel.x, y: point.y - travel.y), with: nil)
+      while let child = hit, child !== view {
+        if child is UISlider || child is UITextField || child is UITextView { return false }
+        if let scroll = child as? UIScrollView, scroll.isScrollEnabled,
+          scroll.contentSize.width > scroll.bounds.width || scroll.alwaysBounceHorizontal
+        {
+          return false
+        }
+        hit = child.superview
+      }
+      return true
+    }
   }
 #endif
 
