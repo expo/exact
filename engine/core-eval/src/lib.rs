@@ -1015,90 +1015,12 @@ pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
-/// Release products with many expressions store the selected steps as data.
-/// Each record is an index into the selected functions, a byte position and
-/// the resolved operand. The product never needs the opcode resolver.
-pub fn linked_table(bodies: alloc::collections::BTreeSet<&[u8]>) -> Result<String, String> {
+/// Append the selected steps to the product source without linking the resolver.
+pub fn write_linked_body(bytes: &[u8], source: &mut String) -> Result<(), String> {
     use core::fmt::Write;
-    let mut handlers = Vec::new();
-    let mut rows = String::from("&[\n");
-    for bytes in bodies {
-        let mut indices = Vec::new();
-        let steps = resolve(bytes, |name| {
-            let i = handlers.iter().position(|h| *h == name).unwrap_or_else(|| {
-                handlers.push(name);
-                handlers.len() - 1
-            });
-            indices.push(i);
-        })?;
-        let mut packed = Vec::with_capacity(PACKED_STEP * steps.len());
-        for (step, index) in steps.iter().zip(indices) {
-            pack_step(&mut packed, index, step)?;
-        }
-        writeln!(
-            rows,
-            "    (b\"{}\", b\"{}\"),",
-            bytes.escape_ascii(),
-            packed.escape_ascii()
-        )
-        .unwrap();
-    }
-    rows.push_str("], &[\n");
-    for name in handlers {
-        writeln!(rows, "    exact_core_eval::{name},").unwrap();
-    }
-    rows.push(']');
-    Ok(format!(
-        "|wire| exact_core_eval::indexed_body(wire, {rows})"
-    ))
-}
-
-const PACKED_STEP: usize = 2 + 4 + 8;
-
-fn pack_step(out: &mut Vec<u8>, index: usize, step: &Step) -> Result<(), String> {
-    let handler = u16::try_from(index).map_err(|_| "too many linked functions")?;
-    let pc = u32::try_from(step.pc).map_err(|_| "linked position exceeds u32")?;
-    out.extend(handler.to_le_bytes());
-    out.extend(pc.to_le_bytes());
-    out.extend(step.operand.to_le_bytes());
-    Ok(())
-}
-
-/// Recreate the selected steps only for a byte-for-byte match.
-pub fn indexed_body(
-    wire: &[u8],
-    bodies: &[(&[u8], &[u8])],
-    handlers: &[Handler],
-) -> Result<Vec<Step>, String> {
-    let row = bodies
-        .binary_search_by_key(&wire, |&(key, _)| key)
-        .map_err(|_| "unlinked Contract body; regenerate the evaluator links")?;
-    let (steps, tail) = bodies[row].1.as_chunks::<PACKED_STEP>();
-    if !tail.is_empty() {
-        return Err("truncated linked steps".into());
-    }
-    steps
-        .iter()
-        .map(|s| {
-            let id = u16::from_le_bytes([s[0], s[1]]);
-            Ok(Step {
-                run: *handlers
-                    .get(usize::from(id))
-                    .ok_or("missing linked function")?,
-                pc: u32::from_le_bytes(s[2..6].try_into().unwrap()) as usize,
-                operand: u64::from_le_bytes(s[6..].try_into().unwrap()),
-            })
-        })
-        .collect()
-}
-
-/// A compiler emits the selected roots as a Rust expression. A product
-/// evaluates the resulting slice directly, without linking the resolver.
-pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
-    use core::fmt::Write;
-    let mut source = String::from("&[\n");
     let mut names = Vec::new();
     let steps = resolve(bytes, |name| names.push(name))?;
+    source.push_str("&[\n");
     for (step, name) in steps.iter().zip(names) {
         writeln!(
             source,
@@ -1107,8 +1029,8 @@ pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
         )
         .unwrap();
     }
-    source.push_str("]\n");
-    Ok(source)
+    source.push(']');
+    Ok(())
 }
 
 /// Canonical `Opcode::Eq` value equality (`LLP 1223.002` D1): IEEE-754 numbers
@@ -1173,27 +1095,4 @@ pub fn one_nan(value: Value) -> Value {
     } else {
         value
     }
-}
-
-#[test]
-fn indexed_steps_preserve_the_full_position_and_operand_and_refuse_foreign_bodies() {
-    let step = Step {
-        run: op::number,
-        pc: 0x12345678,
-        operand: 0xfedcba9876543210,
-    };
-    let mut bytes = Vec::new();
-    pack_step(&mut bytes, 1, &step).unwrap();
-    let mut foreign = [1u8; 300];
-    let key = foreign;
-    foreign[299] = 2;
-    let rows: &[(&[u8], &[u8])] = &[(&key, &bytes), (b"x", &[])];
-    let handlers: &[Handler] = &[op::finish, op::number];
-    let got = indexed_body(&key, rows, handlers).unwrap();
-    assert_eq!(got.len(), 1);
-    assert!(core::ptr::fn_addr_eq(got[0].run, step.run));
-    assert_eq!((got[0].pc, got[0].operand), (step.pc, step.operand));
-    assert!(indexed_body(&foreign, rows, handlers).is_err());
-    assert!(indexed_body(&key, rows, &handlers[..1]).is_err());
-    assert!(indexed_body(&key, &[(&key, &bytes[1..])], handlers).is_err());
 }

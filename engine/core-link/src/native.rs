@@ -174,23 +174,40 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str(
             "    body: exact_core_eval::lower,\n    opcodes: exact_core_eval::supports,\n",
         );
-    } else if bodies.len() > 256 {
-        let table = exact_core_eval::linked_table(bodies)?;
-        writeln!(out, "    body: {table},\n    opcodes: |_| true,").unwrap();
     } else {
-        out.push_str("    body: |wire| match wire {\n");
+        const MAX_BODY_PATTERNS: usize = 256;
+        const MAX_PATTERN_BYTES: usize = 256;
+        // Thousands of overlapping patterns exhaust rustc's pattern checker.
+        let indexed = bodies.len() > MAX_BODY_PATTERNS;
+        out.push_str(if indexed {
+            "    body: |wire| {\n        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
+        } else {
+            "    body: |wire| match wire {\n"
+        });
         for bytes in bodies {
-            let code = exact_core_eval::linked_body(bytes)?;
-            // The pattern checker recurses once per byte in a slice pattern.
-            // Keep small dispatch tables intact and compare long bodies as slices.
-            if bytes.len() > 256 {
-                write!(out, "        _ if wire == b\"{}\"", bytes.escape_ascii()).unwrap();
+            if indexed {
+                write!(out, "            (b\"{}\", ", bytes.escape_ascii()).unwrap();
+            } else if bytes.len() > MAX_PATTERN_BYTES {
+                // Slice patterns recurse once per byte. Compare long bodies in a guard.
+                let wire = bytes.escape_ascii();
+                write!(out, "        _ if wire == b\"{wire}\" => Ok((").unwrap();
             } else {
-                write!(out, "        {bytes:?}").unwrap();
+                write!(out, "        {bytes:?} => Ok((").unwrap();
             }
-            writeln!(out, " => Ok(({}).to_vec()),", code.trim_end()).unwrap();
+            exact_core_eval::write_linked_body(bytes, &mut out)?;
+            out.push_str(if indexed { "),\n" } else { ").to_vec()),\n" });
         }
-        out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
+        out.push_str(if indexed {
+            r#"        ];
+        match BODIES.binary_search_by(|(bytes, _)| (*bytes).cmp(wire)) {
+            Ok(i) => Ok(BODIES[i].1.to_vec()),
+            Err(_) => Err("unlinked Contract body; regenerate the evaluator links".into()),
+        }
+    },
+"#
+        } else {
+            "        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n"
+        });
         // A product's bodies are its admission of instructions.
         out.push_str("    opcodes: |_| true,\n");
     }
