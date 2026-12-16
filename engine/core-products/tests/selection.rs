@@ -1449,3 +1449,6 @@ fn optional_display_selects_only_the_option_match() {
         assert_eq!(actual.item(button).unwrap().node.y, y);
     }
 }
+
+#[path = "support/apple_forms.rs"]
+mod apple_forms;
