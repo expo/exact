@@ -39,6 +39,8 @@ pub(super) enum Action {
     Approve(Box<reader::Grant>, futures_channel::oneshot::Sender<bool>),
     #[cfg(feature = "reader-trial")]
     Measured(Box<reader::Measurement>),
+    #[cfg(feature = "guest-trial")]
+    Message(Box<reader::Message>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
@@ -1227,6 +1229,8 @@ pub(super) fn drive<const MOTION: bool>(
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
                 #[cfg(feature = "reader-trial")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
+                #[cfg(feature = "guest-trial")]
+                Action::Message(value) if value.current(&surface, active) => {}
                 #[cfg(feature = "providers")]
                 Action::Child(t, message)
                     if message.active()

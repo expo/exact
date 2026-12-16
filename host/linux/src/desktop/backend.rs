@@ -158,6 +158,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         match action {
             #[cfg(feature = "reader-trial")]
             Action::Measured(value) => self.size_document(*value),
+            #[cfg(feature = "guest-trial")]
+            Action::Message(value) => {
+                value.apply(&mut self.engine)?;
+                self.settle()
+            }
             #[cfg(feature = "commands")]
             Action::Active(focused) => {
                 if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {

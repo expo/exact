@@ -168,3 +168,85 @@ def drive(app):
     layout(62, 312)
     expect("Toggle 2")
     close(app, display.Display(), window)
+
+
+def exercise_bundle(executable):
+    """The original page must drive Contract actions through its own WebView."""
+    import shutil
+
+    project = Path(__file__).resolve().parents[4] / "apps/caltrain"
+    assets = ["deck/index.html", "deck/deck.css", "deck/deck.mjs",
+              "deck/deck-chunk.mjs", "deck/deck.json"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(project / "deck", root / "deck")
+        (root / "app.contract").write_text("""component App:
+  state deckLoads = 0
+  state deckMessage = ""
+  state showing = true
+  action recordDeckLoad:
+    deckLoads = deckLoads + 1
+  action recordDeckMessage(payload):
+    deckMessage = payload
+  action toggle:
+    showing = !showing
+    deckMessage = ""
+  view:
+    column width="100%":
+      button "Toggle" press=toggle testId="toggle"
+      text `Loads ${deckLoads}` testId="load-count"
+      text `Received ${deckMessage}` testId="deck-message"
+      if showing:
+        iframe src="/deck/index.html" sandbox="allow-scripts allow-same-origin" width="100%" load=recordDeckLoad message=recordDeckMessage testId="deck-frame"
+""")
+        with subprocess.Popen([executable, root, "--bundle", *assets]) as app:
+            try:
+                drive_bundle(app)
+            finally:
+                if app.poll() is None:
+                    app.terminate()
+
+
+def drive_bundle(app):
+    def owner():
+        return next((node for node in spi.Registry.getDesktop(0)
+                     if node and node.get_process_id() == app.pid), None)
+
+    root = until(app, "the guest process", owner, timeout=45)
+
+    def expect(name):
+        return until(app, name, lambda: find(root, name), timeout=45)
+
+    def bounds(node):
+        return tuple(node.queryComponent().getExtents(spi.WINDOW_COORDS))
+
+    def send(*args):
+        return subprocess.check_output(["xdotool", *map(str, args)], timeout=5, text=True).strip()
+
+    expect("Received deck-ready")
+    expect("Loads 1")
+    window = send("search", "--all", "--pid", app.pid, "--name", "^Exact Reader$")
+    toggle = expect("Toggle")
+
+    def click_page(role):
+        # WebKit's embedded tree gives coordinates relative to the document.
+        x, y, _, _ = bounds(list(toggle.parent)[-1])
+        button = expect("navigation probe")
+        target = next(child for child in button.parent if child.getRole() == role)
+        left, top, w, h = bounds(target)
+        fx, fy, _, _ = bounds(expect("Exact Reader"))
+        send("mousemove", "--window", window, x - fx + left + w // 2, y - fy + top + h // 2, "click", 1)
+
+    click_page(spi.ROLE_PARAGRAPH)
+    expect("Received deck-tapped")
+    click_page(spi.ROLE_PUSH_BUTTON)
+    expect("Received attacker-navigating")
+    click_page(spi.ROLE_PARAGRAPH)
+    expect("Received deck-tapped")
+    expect("Loads 1")
+    assert toggle.queryAction().doAction(0)
+    until(app, "document removal", lambda: len(list(toggle.parent)) == 3, timeout=45)
+    assert toggle.queryAction().doAction(0)
+    expect("Loads 2")
+    expect("Received deck-ready")
+    close(app, display.Display(), window)
