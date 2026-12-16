@@ -49,9 +49,47 @@ pub(super) struct SavedPane {
     owner: Option<OwnerBlock>,
     clearance: [i32; 4],
     intrinsic_height: bool,
+    resize_content: bool,
+}
+
+fn reserved_edges(cover: bool, resize_content: bool, ignored: u8) -> u8 {
+    let container = if cover { 0 } else { 15 };
+    let keyboard = if resize_content { 16 } else { 0 };
+    (container | keyboard) & !ignored
 }
 
 impl SavedPane {
+    fn set_owner(&mut self, owner: Option<OwnerBlock>) {
+        self.owner = owner;
+        if let Some(block) = owner {
+            self.clearance = block.band;
+            retain_edges(&mut self.clearance, block.reserved);
+            if block.reserved & 16 != 0 {
+                // Physical regions overlap. Preserve the full measurement for
+                // readers even if the keyboard covers the entire content box.
+                let keys = block
+                    .keyboard
+                    .unwrap_or_default()
+                    .min(block.size.height - self.clearance[0]);
+                self.clearance[2] = self.clearance[2].max(keys);
+            }
+        }
+    }
+
+    fn changed_owner(&self, turn: &Turn<'_>, slot: SlotId) -> Option<OwnerBlock> {
+        let mut owner = self.owner?;
+        let bits = match turn.inline_style_value(slot, StylePropId::SAFE_AREA) {
+            Some(StyleOperand::Value(StyleValue::Keyword(bits))) => bits as u8,
+            _ => return None,
+        };
+        let reserved = reserved_edges(owner.cover, self.resize_content, bits);
+        if owner.reserved == reserved {
+            return None;
+        }
+        owner.reserved = reserved;
+        Some(owner)
+    }
+
     /// A mounted controller supersedes the route projection until it withdraws its report.
     fn allocation(&self) -> Option<(i32, i32, i32, Option<i32>)> {
         if let Some(owner) = self.owner {
@@ -138,26 +176,28 @@ pub(super) struct PaneStyleState {
 impl PaneStyleState {
     pub(super) fn any_saved_pane_overwritten(&self, turn: &Turn<'_>) -> bool {
         self.saved.iter().any(|(&slot, entry)| {
-            turn.layout_parent(slot).is_none() || entry.overwritten(turn, slot)
+            turn.layout_parent(slot).is_none()
+                || entry.overwritten(turn, slot)
+                || entry.changed_owner(turn, slot).is_some()
         })
     }
 }
 
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     fn ignored_edges(&self, slot: SlotId) -> Option<exact_schema::safe_area::Ignore> {
-        let site = self.node_site(slot)?;
-        let b = self
-            .plan
-            .node(site)
-            .bindings
-            .iter()
-            .map(|id| self.plan.binding(id))
-            .find(|b| {
-                b.kind == exact_plan::BindingKind::Style
-                    && b.id == exact_schema::StyleId::SafeArea as u16
-            })?;
-        let word = crate::direct(self.plan.code(b.expr), exact_plan::Opcode::Str)?;
-        exact_schema::safe_area::Ignore::from_plan(self.plan.str(exact_plan::StrId(word)))
+        use exact_core::style_ir::{StylePropId, StyleValue};
+        let StyleValue::Keyword(bits) = self
+            .core
+            .computed_style(slot)?
+            .extension(StylePropId::SAFE_AREA)?
+        else {
+            return None;
+        };
+        Some(exact_schema::safe_area::Ignore {
+            container: (bits & 15) as u8,
+            keyboard: bits & 16 != 0,
+            align_bottom: bits & 32 != 0,
+        })
     }
 
     /// A detached result controller may withdraw only an allocation it held.
@@ -198,34 +238,19 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                 }));
         let owner = owner.map(|mut block| {
             let ignore = self.ignored_edges(slot).unwrap_or_default();
-            block.reserved = if block.cover {
-                0
-            } else {
-                15 & !ignore.container
-            };
-            if resize_content && !ignore.keyboard {
-                block.reserved |= 16;
-            }
+            block.reserved = reserved_edges(
+                block.cover,
+                resize_content,
+                ignore.container | (u8::from(ignore.keyboard) << 4),
+            );
             block
         });
         if pane.owner == owner && pane.intrinsic_height == intrinsic_height {
             return Ok(false);
         }
         let previous = pane.overrides();
-        if let Some(block) = owner {
-            pane.clearance = block.band;
-            retain_edges(&mut pane.clearance, block.reserved);
-            if block.reserved & 16 != 0 {
-                // Physical regions overlap. Preserve the full measurement for
-                // readers even if the keyboard covers the entire content box.
-                let keys = block
-                    .keyboard
-                    .unwrap_or_default()
-                    .min(block.size.height - pane.clearance[0]);
-                pane.clearance[2] = pane.clearance[2].max(keys);
-            }
-        }
-        pane.owner = owner;
+        pane.resize_content = resize_content;
+        pane.set_owner(owner);
         pane.intrinsic_height = intrinsic_height;
         self.core.turn(|turn| {
             pane.apply(turn, slot, previous)?;
@@ -408,7 +433,12 @@ pub(super) fn apply_column_styles(
     let saved = &mut state.split_saved_styles.saved;
     saved.retain(|&slot, _| turn.layout_parent(slot).is_some());
     for (&slot, pane) in saved.iter_mut() {
-        if pane.owner.is_some() && pane.overwritten(turn, slot) {
+        if let Some(owner) = pane.changed_owner(turn, slot) {
+            let previous = pane.overrides();
+            pane.set_owner(Some(owner));
+            pane.apply(turn, slot, previous)?;
+            turn.set_owner(slot, pane.owner, pane.container())?;
+        } else if pane.owner.is_some() && pane.overwritten(turn, slot) {
             pane.apply(turn, slot, pane.overrides())?;
         }
     }
