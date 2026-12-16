@@ -8,6 +8,7 @@
 //! character literals. A test a macro generates is not found, so a check
 //! that relies on one is refused rather than accepted unread.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A test function, by its harness name.
@@ -88,38 +89,30 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
         add(Kind::Lib, package_name.replace('-', "_"), root, lib);
     }
 
-    let declared = |key: &str| -> Vec<toml::Value> {
-        m.get(key)
-            .and_then(toml::Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
     for (key, kind, default_dir) in [
         ("bin", Kind::Bin, "src/bin"),
         ("test", Kind::Test, "tests"),
         ("example", Kind::Example, "examples"),
     ] {
-        for t in declared(key) {
+        let mut inferred = auto_targets(&dir.join(default_dir));
+        if kind == Kind::Bin && dir.join("src/main.rs").is_file() {
+            inferred.insert(package_name.into(), dir.join("src/main.rs"));
+        }
+        let declared = m.get(key).and_then(toml::Value::as_array);
+        for t in declared.into_iter().flatten() {
             let Some(name) = t.get("name").and_then(toml::Value::as_str) else {
                 continue;
             };
             let root = match t.get("path").and_then(toml::Value::as_str) {
                 Some(p) => dir.join(p),
-                None if kind == Kind::Bin && name == package_name => dir.join("src/main.rs"),
-                None => dir.join(default_dir).join(format!("{name}.rs")),
+                None => inferred
+                    .remove(name)
+                    .ok_or_else(|| format!("no source for {key} target `{name}`"))?,
             };
-            add(kind, name.to_string(), root, Some(&t));
+            add(kind, name.to_string(), root, Some(t));
         }
         if flag(package, &format!("auto{key}s"), true) {
-            if kind == Kind::Bin && dir.join("src/main.rs").is_file() {
-                add(
-                    kind,
-                    package_name.to_string(),
-                    dir.join("src/main.rs"),
-                    None,
-                );
-            }
-            for (name, root) in auto_targets(&dir.join(default_dir)) {
+            for (name, root) in inferred {
                 add(kind, name, root, None);
             }
         }
@@ -129,21 +122,20 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
 
 /// Cargo's automatic targets in `dir`: each `<name>.rs`, and each
 /// `<name>/main.rs`.
-fn auto_targets(dir: &Path) -> Vec<(String, PathBuf)> {
+fn auto_targets(dir: &Path) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
     let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return out;
     };
-    let mut out = Vec::new();
     for entry in read.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() && path.join("main.rs").is_file() {
-            out.push((name, path.join("main.rs")));
+            out.insert(name, path.join("main.rs"));
         } else if let Some(stem) = name.strip_suffix(".rs") {
-            out.push((stem.to_string(), path));
+            out.insert(stem.to_string(), path);
         }
     }
-    out.sort();
     out
 }
 
@@ -499,8 +491,8 @@ name = "demo"
 test = true
 "#,
             ),
-            ("examples/demo.rs", "#[test] fn scheduled() {}"),
-            ("examples/extra/main.rs", "#[test] fn optional() {}"),
+            ("examples/demo/main.rs", "#[test] fn scheduled() {}"),
+            ("examples/extra.rs", "#[test] fn optional() {}"),
             (
                 "src/lib.rs",
                 "mod a;\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn root_case() {}\n}\n\
@@ -526,9 +518,12 @@ test = true
         assert_eq!(lib, ["a::b::waits", "a::inline::deep", "tests::root_case"]);
         assert_eq!(names(&targets, Kind::Test), ["part::integration"]);
         assert_eq!(names(&targets, Kind::Example), ["scheduled", "optional"]);
-        let scheduled = |name: &str| targets.iter().find(|t| t.name == name).unwrap().by_default;
-        assert!(scheduled("demo"));
-        assert!(!scheduled("extra"));
+        let examples: Vec<_> = targets
+            .iter()
+            .filter(|t| t.kind == Kind::Example)
+            .map(|t| (t.name.as_str(), t.by_default))
+            .collect();
+        assert_eq!(examples, [("demo", true), ("extra", false)]);
         let deep = targets[0]
             .tests
             .iter()
