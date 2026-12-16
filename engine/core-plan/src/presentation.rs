@@ -11,6 +11,10 @@ use exact_scene::TransitionTiming;
 use exact_schema::{PropId, StyleId};
 use std::collections::BTreeMap;
 
+/// Distance in points from a UIKit grouped cell's edge to the default
+/// content and the trailing end of its separator (LLP 1263 R14).
+pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
+
 /// Active policies, sorted by declaration, including drag handles and their targets.
 pub type Policies = Box<[(u32, Presentation)]>;
 
@@ -485,6 +489,34 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Prop && !b.written && b.id == PropId::GroupedRowSeparator as u16
 }
 
+// A leading grouped symbol has a reserved slot. UIKit supplies the glyph
+// size only while the author leaves its fitting and typography to the cell.
+fn list_symbol(plan: &Plan, node: &NodesRow) -> bool {
+    if node.node_type != exact_schema::NodeType::Image as u8 {
+        return false;
+    }
+    let mut leading = false;
+    for b in node.bindings.iter().map(|id| plan.binding(id)) {
+        if b.kind != BindingKind::Style {
+            continue;
+        }
+        use exact_schema::StyleId as S;
+        match StyleId::from_bit(b.id.into()) {
+            Some(S::Width | S::Height | S::FontSize | S::FontWeight | S::ObjectFit)
+                if b.written =>
+            {
+                return false
+            }
+            Some(S::Width) => {
+                leading = crate::literal_value(plan, &b)
+                    .is_some_and(|v| v.as_str() == Some("-exact-grouped-symbol-width"))
+            }
+            _ => {}
+        }
+    }
+    leading
+}
+
 fn grouped_edges(plan: &Plan, node: &NodesRow) -> u32 {
     let mut edges = 1;
     for b in node.bindings.iter().map(|id| plan.binding(id)) {
@@ -508,6 +540,13 @@ pub fn resolve(plan: &Plan) -> Policies {
     let selection = crate::uses_selection_group(plan);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
+        if matches!(
+            AdmissionHost::CURRENT,
+            AdmissionHost::UIKit | AdmissionHost::Portable
+        ) && list_symbol(plan, &node)
+        {
+            row.grouped_edges = 8;
+        }
         for b in node
             .bindings
             .iter()
