@@ -51,6 +51,7 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
     assert_eq!(swatch.parent.unwrap().node, button);
     assert_eq!(swatch.background.unwrap().background_light, 0xff4f27ff);
     assert_eq!(base.frame.pixel(10, 10), base.frame.pixel(190, 10));
+    assert_eq!(base.frame.pixels.len(), 1);
 }
 
 #[test]
@@ -67,4 +68,55 @@ fn seeded_background_reuses_only_identical_presented_pixels() {
     assert_eq!(&bytes[20..24], &0xff123457_u32.to_ne_bytes());
     let resized = crate::Frame::new(3, 2, 0x123456ff);
     assert_eq!(background_bytes(&resized, Some(&frame)).unwrap(), fresh);
+}
+
+#[cfg(feature = "canvas-trial")]
+#[test]
+fn seeded_canvas_keeps_controls_in_their_local_coordinates() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column padding=20:
+      canvas surface=plot(count) width=200 height=100 testId="plot":
+        column padding=8:
+          button "Add" press=add testId="add"
+"#,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (260, 160)).unwrap();
+    host.frame().unwrap();
+    let map = host.find("plot").unwrap();
+    let button = host.find("add").unwrap();
+    let pixels = std::sync::Arc::new(api::Raster {
+        width: 300,
+        height: 150,
+        rgba: vec![0; 300 * 150 * 4],
+    });
+    for bitmap in [None, Some(pixels)] {
+        let pictures = Pictures {
+            photos: HashMap::from([(map, raster::Photo::canvas(bitmap))]),
+            ..Default::default()
+        };
+        let (_, controls, _) = project(
+            &host.surface(),
+            None,
+            Visits::default(),
+            false,
+            &HashMap::new(),
+            pictures,
+            #[cfg(feature = "world-trial")]
+            &mut Receipt::default(),
+        )
+        .unwrap();
+        let owner = controls.iter().find(|c| c.target.node == map).unwrap();
+        let child = controls.iter().find(|c| c.target.node == button).unwrap();
+        assert!(owner.group && !owner.hidden);
+        assert_eq!(child.parent, Some(owner.target));
+        assert_eq!((owner.rect.x, owner.rect.y), (20, 20));
+        assert_eq!((child.rect.x, child.rect.y), (8, 8));
+        assert!(child.enabled && !child.hidden);
+    }
 }

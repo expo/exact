@@ -1388,3 +1388,52 @@ component App:
     assert_ne!(lead, arrow);
     assert!(lead.1 > 0 && exact_kernel_style::style::roles::is_tint_role((lead.1 - 1) as u8));
 }
+
+#[test]
+fn grouped_image_size_belongs_to_the_cell_only_when_implicit() {
+    for (attrs, automatic) in [
+        ("", true),
+        (r##"color="#cc4411""##, true),
+        ("width=15", false),
+        ("height=14", false),
+        ("font-size=24", false),
+        ("font-weight=600", false),
+        (r#"object-fit="contain""#, false),
+    ] {
+        let plan = compile(&format!(
+            r#"
+component App:
+  view:
+    column:
+      image "symbol:sf/map"
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first":
+            image "symbol:sf/book.closed" {attrs}
+            text "Books"
+            image "symbol:forward-chevron"
+"#,
+        ));
+        let policy = exact_core_plan::presentation::resolve(&plan);
+        let images: Vec<_> = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+            .map(|(i, _)| {
+                policy
+                    .iter()
+                    .any(|(id, row)| *id == i as u32 && row.grouped_edges & 8 != 0)
+            })
+            .collect();
+        use exact_core_plan::AdmissionHost;
+        if matches!(
+            AdmissionHost::CURRENT,
+            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+        ) {
+            assert_eq!(images, [false; 3], "{attrs}");
+        } else {
+            assert_eq!(images, [false, automatic, false], "{attrs}");
+        }
+    }
+}

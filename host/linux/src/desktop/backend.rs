@@ -46,6 +46,8 @@ pub(super) trait Backend {
     fn picture(&mut self, _now: f64) -> Result<Option<crate::Frame>, String> {
         Ok(None)
     }
+    #[cfg(feature = "canvas-trial")]
+    fn canvases(&self, _: &mut HashMap<u32, raster::Photo>) {}
     fn durable(&self) -> bool {
         false
     }

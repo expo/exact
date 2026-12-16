@@ -243,8 +243,13 @@ impl Quad {
 }
 
 fn ground(frame: &mut Frame) {
-    let pixels = std::mem::take(&mut frame.pixels);
-    *frame = Frame::with_pixels(frame.width, frame.height, GROUND, pixels);
+    let count = (frame.width * frame.height) as usize;
+    if frame.pixels.capacity() < count {
+        *frame = Frame::new(frame.width, frame.height, GROUND);
+    } else {
+        frame.pixels.clear();
+        frame.pixels.resize(count, crate::frame::opaque(GROUND));
+    }
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and

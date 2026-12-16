@@ -1252,6 +1252,7 @@ grow = [
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
   [35, "Expose the visible scroll area to UIKit accessibility and select the viewport scroll base."],
   [36, "Carry the enclosing accent into a routed content view when the product uses colour scopes (LLP 1263.004 D7)."],
+  [23, "Use the list content configuration for those symbols and preserve authored fit and symbol paint (LLP 1263.004 D8)."],
   [4, "Paint the background of each inline word on its owning UIKit label."],
   [40, "Keep inline word highlights visible on shaped UIKit paragraphs and clear them on paint updates."],
 ]
@@ -1948,6 +1949,7 @@ grow = [
   [40, "Publish GTK control metadata with each canvas revision and restore it after refusal (LLP 1231.000 D30)."],
   [2, "Publish the submit handler beside existing input facts for Windows fields (LLP 1197 D2)."],
   [16, "Keep the grouped symbol accent live in the UIKit link and select label ink for the Mac (LLP 1263.004 D7)."],
+  [32, "Identify leading grouped symbols whose glyph size belongs to the cell (LLP 1263.004 D8)."],
 ]
 
 [[piece]]
@@ -3335,6 +3337,7 @@ interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
   [81, "Submit single-line input in edit order and reject writes to any live field (LLP 1197 D2)."],
+  [287, "Route native button presses through the form edit queue and preserve reading order across fields and buttons (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3476,6 +3479,7 @@ grow = [
   [146, "Keep local time and handle late wakes in a separate GTK query presenter (LLP 1231.000 D30)."],
   [26, "Register each Windows display session with its app before opening the URL (LLP 1197 D1)."],
   [26, "Release old turns and check edits while a display revision waits for presentation (LLP 1197 D2, LLP 1231 D2)."],
+  [52, "Place native GTK controls over a Canvas 2D backing and keep its pixels out of the input and accessibility trees (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3491,6 +3495,7 @@ grow = [
   [12, "Admit declared standard writes beside Linux package operations (LLP 1231.000 D29)."],
   [23, "Check read-only delivery and activity shapes before a Rust query app opens and refuse update commands (LLP 1231.000 D30)."],
   [16, "Bind a query plan and worker to the presenter that provides its clock (LLP 1231.000 D30)."],
+  [8, "Validate every surface name and argument count against the linked trial drawers without admitting surfaces in query products (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

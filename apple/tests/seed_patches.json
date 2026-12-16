@@ -1776,8 +1776,8 @@
         "image-fit-swapped"
       ],
       "infrastructure": false,
-      "find": "  private func updateMode() {\n    let mode: UIView.ContentMode\n    switch fit {\n    case 2: mode = .scaleAspectFit\n",
-      "replace": "  private func updateMode() {\n    let chosen = seeded(\"image-fit-swapped\") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit\n    let mode: UIView.ContentMode\n    switch chosen {\n    case 2: mode = .scaleAspectFit\n"
+      "find": "  private func updateMode() {\n    let mode: UIView.ContentMode\n    switch fit {\n",
+      "replace": "  private func updateMode() {\n    let chosen = seeded(\"image-fit-swapped\") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit\n    let mode: UIView.ContentMode\n    switch chosen {\n"
     },
     {
       "file": "ImageView.swift",

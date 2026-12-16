@@ -320,6 +320,28 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
 }
 
 #[test]
+fn only_standalone_images_need_the_empty_list_configuration_hook() {
+    use super::super::swift_hooks::SwiftHooks;
+    for images in [false, true] {
+        for grouped_rows in [false, true] {
+            let mut out = String::new();
+            SwiftHooks {
+                images,
+                appearance: true,
+                grouped_rows,
+                ..SwiftHooks::default()
+            }
+            .emit(&mut out);
+            assert_eq!(
+                out.contains("func listSymbolConfiguration"),
+                images && !grouped_rows
+            );
+            assert!(!out.contains("UIListContentConfiguration"));
+        }
+    }
+}
+
+#[test]
 fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
     use super::super::swift_hooks::SwiftHooks;
     for colour_scopes in [false, true] {
