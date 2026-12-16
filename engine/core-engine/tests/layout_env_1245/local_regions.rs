@@ -90,3 +90,48 @@ fn pane_regions_follow_placement_scroll_consumption_and_withdrawal() {
         expected
     );
 }
+
+#[test]
+fn controller_pinned_footer_stays_inside_the_sheet_as_its_height_changes() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+    order "/order" modal detents="fit-content,large"
+component App
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+        else
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="order"
+            column flex=1 min-height=0
+            column height=56 flex-shrink=0 testId="footer"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(466., 678.).viewport())).unwrap();
+    engine.open("/order").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let order = mounted(&mut engine, &scene, "order");
+    for height in [660., 570.] {
+        let report = OwnerSample {
+            width: 450.,
+            height,
+            safe_area: SafeAreaInsets {
+                right: 76.,
+                bottom: 16.,
+                ..Default::default()
+            },
+            cover: 0,
+        };
+        assert_eq!(
+            engine.update_controller(order, report, None, [16., 16.]),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "footer");
+        assert_eq!(y + h, height - 16.);
+    }
+}

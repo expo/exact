@@ -83,7 +83,11 @@ impl SavedPane {
             Some(Length(y)),
             Some(Length(x)),
             Some(Auto),
-            height.map(|_| Auto),
+            // The explicit height and top already constrain a mounted sheet. Leave
+            // its authored bottom live so a reactive change to auto is observable.
+            height
+                .filter(|_| !self.owner.is_some_and(|b| b.minimum_margins.is_some()))
+                .map(|_| Auto),
             Some(Keyword(1)),
             Some(Length(width)),
             height.map(Length),
@@ -184,7 +188,16 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         // A fit detent measures the content. Feeding its current sheet height back
         // as a constraint would lock that measurement to the last selected stop.
         let intrinsic_height = owner.is_some()
-            && modal_route.is_some_and(|route| route_uses_fit_content_detent(&self.plan, route));
+            && modal_route.is_some_and(|route| route_uses_fit_content_detent(&self.plan, route))
+            && !owner.is_some_and(|block| {
+                // A fitted route can pin both edges in one orientation only.
+                block.minimum_margins.is_some()
+                    && self.core.computed_style(slot).is_some_and(|style| {
+                        style.insets[2] == StyleValue::Length(0)
+                            && (pane.owner.is_some() && !pane.intrinsic_height
+                                || style.height == StyleValue::Auto)
+                    })
+            });
         let owner = owner.map(|mut block| {
             let ignore = self.ignored_edges(slot).unwrap_or_default();
             block.reserved = if block.cover {
