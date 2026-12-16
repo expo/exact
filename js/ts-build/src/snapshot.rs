@@ -151,8 +151,10 @@ fn stage(
         .map(|root| dependency_directory(root).canonicalize())
         .transpose()?;
 
+    let mounts = load_ts_source_mounts(&app);
     let mut stager = Stager {
         app,
+        mounts,
         dep_root,
         roots,
         stage: stage.path().to_path_buf(),
@@ -190,6 +192,7 @@ fn stage(
 
 struct Stager<'a> {
     app: PathBuf,
+    mounts: BTreeMap<String, PathBuf>,
     dep_root: Option<PathBuf>,
     roots: Option<&'a mut PackageRoots>,
     stage: PathBuf,
@@ -211,6 +214,11 @@ impl Stager<'_> {
             }
             if let Some(dep_root) = &self.dep_root {
                 return Some((dep_root.join(comps.as_path()), dep_root.as_path()));
+            }
+        }
+        if let Some(name) = first.as_os_str().to_str() {
+            if let Some(mounted) = self.mounts.get(name) {
+                return Some((mounted.join(comps.as_path()), mounted.as_path()));
             }
         }
         if is_reserved_top_level(rel) {
@@ -594,6 +602,28 @@ fn normalize_within_dir(dir: &Path, sub: &str) -> Option<PathBuf> {
     let sub_norm = normalize_relative(Path::new(sub))?;
     let joined = dir_norm.join(sub_norm);
     joined.starts_with(&dir_norm).then_some(joined)
+}
+
+/// Read `typescript.sources` directory mounts from `app.json` (`name -> relative target`).
+fn load_ts_source_mounts(app: &Path) -> BTreeMap<String, PathBuf> {
+    let mut mounts = BTreeMap::new();
+    let Ok(text) = fs::read_to_string(app.join("app.json")) else {
+        return mounts;
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        return mounts;
+    };
+    let Some(obj) = json.get("typescript").and_then(|t| t.get("sources")).and_then(Value::as_object) else {
+        return mounts;
+    };
+    for (alias, target) in obj {
+        if let Some(rel) = target.as_str() {
+            if let Ok(canon) = app.join(rel).canonicalize() {
+                mounts.insert(alias.clone(), canon);
+            }
+        }
+    }
+    mounts
 }
 
 fn normalize_relative(path: &Path) -> Option<PathBuf> {
