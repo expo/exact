@@ -3320,6 +3320,10 @@
           "TransitionTiming"
         ],
         [
+          "rotate_timing",
+          "TransitionTiming"
+        ],
+        [
           "background_timing",
           "TransitionTiming"
         ]
