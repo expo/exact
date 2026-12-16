@@ -524,7 +524,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     var desiredGroups = Set<UInt32>()
     for item in desired {
       if let nav = modals.navigation[item.group],
-        (nav.modalPresentationStyle == .fullScreen || nav.modalPresentationStyle == .overFullScreen) != (item.presentation == .fullscreen)
+        (nav.modalPresentationStyle == .fullScreen || nav.modalPresentationStyle == .overFullScreen)
+          != (item.presentation == .fullscreen)
       {
         if nav.transitionCoordinator?.isInteractive == true { return }
         break
