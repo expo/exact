@@ -265,12 +265,7 @@ where
 #[test]
 fn frame_reveals_leave_ordered_commands_on_the_worker() {
     let plan = contract::compile("component App\n  view\n    text \"Row\"\n").unwrap();
-    let viewport = Viewport {
-        width: 300.,
-        height: 180.,
-        font: 16.,
-    };
-    let mut host = CoreEngine::new(&plan, 1, crate::failure_tests::test_host(viewport)).unwrap();
+    let mut host = crate::failure_tests::grid_engine(&plan, 1, 180.);
     let ack = Acknowledgement::new(1, 7, 3);
     let align = |smooth| {
         HostCommand::Reveal(
