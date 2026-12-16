@@ -53,7 +53,7 @@ component VersionSwitcher:
   view:
     if nav.archived.length > 0:
       row flex=1 min-width=0:
-        button popovertarget=`${prefix}version-menu` appearance="none" aria-haspopup="menu" aria-label="Switch documentation version" class=VersionTrigger testId=`${prefix}version-switcher`:
+        button popovertarget=`${prefix}version-menu` appearance="none" aria-haspopup="menu" aria-label=(active == "latest" ? "Exact 3, switch documentation version" : `${archivedLabelOf(nav, active)} (archived), switch documentation version`) class=VersionTrigger testId=`${prefix}version-switcher`:
           text (active == "latest" ? "Exact 3" : `${archivedLabelOf(nav, active)} (archived)`) font-size="var(--text-sm)"
             font-weight=500
             line-height=1.4

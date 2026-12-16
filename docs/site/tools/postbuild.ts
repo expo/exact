@@ -50,6 +50,7 @@ const analyticsSrc = join(SITE, 'assets/analytics.js');
 if (existsSync(analyticsSrc)) copyFileSync(analyticsSrc, join(DIST, 'assets/analytics.js'));
 
 const hashedFonts: Record<string, string> = {};
+const tokensCss = readFileSync(join(SITE, 'tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').trim();
 let inlineSiteCss = readFileSync(join(SITE, 'assets/site.css'), 'utf8');
 const fontsDistDir = join(DIST, 'assets/fonts');
 if (existsSync(fontsDistDir)) {
@@ -63,7 +64,10 @@ if (existsSync(fontsDistDir)) {
     inlineSiteCss = inlineSiteCss.replaceAll(`/assets/fonts/${name}`, `/assets/fonts/${hashed}`);
   }
 }
-const INLINE_SITE_STYLE = `<style>:root { scrollbar-gutter: stable; }\n${inlineSiteCss}</style>`;
+const FONT_PRELOADS = Object.values(hashedFonts)
+  .map(path => `<link rel="preload" href="/${path}" as="font" type="font/woff2" crossorigin>`)
+  .join('');
+const INLINE_SITE_STYLE = `${FONT_PRELOADS}<style>:root { scrollbar-gutter: stable; }\n${tokensCss}\n${inlineSiteCss}</style>`;
 const ogImageSrc = join(SITE, site.shareImage.replace(/^\/+/, ''));
 if (existsSync(ogImageSrc)) {
   const ogDest = join(DIST, site.shareImage.replace(/^\/+/, ''));
@@ -304,6 +308,7 @@ for (const f of readdirSync(DIST, { recursive: true, encoding: 'utf8' }).filter(
     ? text.replace('<div data-testid="article-body"></div>', () => `<div data-testid="article-body">${bodyHtml}</div>`)
     : text;
   const patched = withBody
+    .replace(/(<select\b[^>]*?)\s+role="combobox"/g, '$1')
     .replaceAll(absMd ? `href="${esc(absMd)}"` : '\0', relMd ? `href="${esc(relMd)}"` : '\0')
     .replace(/<link rel="icon" href="[^"]*">/, FAVICON)
     .replace('<meta charset="utf-8">', `<meta charset="utf-8">${PREPAINT}`)
