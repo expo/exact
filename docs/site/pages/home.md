@@ -1,4 +1,4 @@
-# Exact 3 Documentation
+# Exact Documentation
 
 Start with [Hello](start.md) or [build a website](../../@main/web/AUTHORING.md). If you have an existing Exact 2 checkout, read the [migration guide](migrate.md).
 
@@ -20,8 +20,8 @@ Use Contract for the view, TypeScript for application logic and native modules f
 
 Give this prompt to a coding agent to build the Hello example and check the result.
 
-```prompt Run Hello with Exact 3
-Help me run the Exact 3 Hello example on the web. Read https://exact.expo.dev/docs/start.md first.
+```prompt Run Hello with Exact
+Help me run the Exact Hello example on the web. Read https://exact.expo.dev/docs/start.md first.
 
 Use a fresh clone of https://github.com/expo/exact.git or a clean Exact 3 checkout. Keep any Exact 2 checkout and local changes intact.
 

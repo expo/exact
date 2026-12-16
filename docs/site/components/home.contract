@@ -220,7 +220,7 @@ component Setup:
         column id="setup-panel-cli" role="tabpanel" aria-labelledby="setup-tab-cli" display="none" aria-hidden=true gap=14 padding="18px 18px 20px" overflow-x="auto" data-markdown-ignore="true" testId="setup-cli-panel":
           text "With Git and rustup installed, build Hello and open target/site/hello/index.html." font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
           column gap=10:
-            CommandLine(command="git clone https://github.com/expo/exact.git && cd exact", comment="Clone Exact 3", href="/docs/start")
+            CommandLine(command="git clone https://github.com/expo/exact.git && cd exact", comment="Clone Exact", href="/docs/start")
             CommandLine(command="cargo run --locked -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/hello", comment="Build Hello", href="/docs/start")
             CommandLine(command="target/debug/exact help", comment="Explore commands", href="/docs/reference/cli")
         column id="setup-panel-platforms" role="tabpanel" aria-labelledby="setup-tab-platforms" display="none" aria-hidden=true gap=14 padding="18px 18px 20px" overflow-x="auto" data-markdown-ignore="true" testId="setup-platforms-panel":
@@ -299,4 +299,4 @@ component Home:
           row gap=4 align-items="center":
             text "Next" text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.25px" color="var(--color-text-secondary)"
             image "symbol:icon.chevronright" aria-hidden=true width="0.95rem" height="0.95rem" color="var(--color-icon-tertiary)"
-          text "Run your first Exact 3 app" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)"
+          text "Run your first Exact app" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)"

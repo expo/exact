@@ -4,7 +4,7 @@ Use these instructions for a checkout of [expo/exact](https://github.com/expo/ex
 
 ## Start prompt
 
-```prompt Start with Exact 3
+```prompt Start with Exact
 {{START_PROMPT}}
 
 Build the Hello example in a new directory. Open the generated page and verify that it displays Hello world. Tell me which file to edit and how to rebuild it.

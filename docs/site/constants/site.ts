@@ -7,12 +7,12 @@ export const site = {
   name: 'Exact Docs',
   rootSiteName: 'exact.expo.dev',
   docsSiteName: 'Exact Documentation',
-  homeTitle: 'Exact 3 Documentation',
+  homeTitle: 'Exact Documentation',
   locale: 'en_US',
   twitterSite: '@expo',
   shareImage: '/assets/exact-og-image.png',
   description:
-    'Build apps with Exact 3 for the web, iOS and Android. Find guides, sample apps and the command reference.',
+    'Build apps with Exact for the web, iOS and Android. Find guides, sample apps and the command reference.',
   keywords: 'agent-native app framework, all-platform app framework, Expo Exact, Rust',
   webmcpOriginTrialToken:
     'AnQxrs1KnhL72eAzKvIlV9rJj1DUyVLko9tec3HGfVEmUzoZqie+drTHKDnxJwL+ixq76fA5uXLWg5CDo80bsAsAAABOeyJvcmlnaW4iOiJodHRwczovL2V4YWN0LmV4cG8uZGV2OjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDB9',

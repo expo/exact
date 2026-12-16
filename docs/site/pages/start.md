@@ -1,4 +1,4 @@
-# Run your first Exact 3 app
+# Run your first Exact app
 
 The [Hello example](https://github.com/expo/exact/tree/main/apps/hello) displays a single line of text. Use it to check your setup before starting a new app.
 

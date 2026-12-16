@@ -403,7 +403,7 @@ component App:
               color="var(--color-text-default)"
             h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-0.04em" line-height=1.1 color="var(--color-text-default)":
               text "Exact"
-          text "Build apps for the web, iOS and Android with Exact 3." font-size="var(--text-base)"
+          text "Build apps for the web, iOS and Android with Exact." font-size="var(--text-base)"
             line-height=1.5
             text-align="center"
             max-width="34rem"
@@ -411,7 +411,7 @@ component App:
           row flex-wrap="wrap" align-items="center" justify-content="center" gap=10:
             link href="/docs" class=PlaceholderDocsLink testId="placeholder-docs-link":
               row align-items="center" gap=8:
-                text "Exact 3 Docs" font-size="var(--text-sm)"
+                text "Exact Docs" font-size="var(--text-sm)"
                   font-weight=500
                   color="var(--color-text-default)"
                 image "symbol:icon.arrowright" aria-hidden=true

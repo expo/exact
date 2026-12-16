@@ -309,13 +309,13 @@ test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Doc
     metaOf(docsHtml, 'property="og:site_name"'),
     metaOf(docsHtml, 'property="og:title"'),
     metaOf(docsHtml, 'name="twitter:title"'),
-  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact 3 Documentation', 'Exact 3 Documentation']);
+  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation']);
   expect([
     titleOf(startHtml),
     metaOf(startHtml, 'property="og:site_name"'),
     metaOf(startHtml, 'property="og:title"'),
     metaOf(startHtml, 'name="twitter:title"'),
-  ]).toEqual(['Run your first Exact 3 app - Exact Docs', 'Exact Documentation', 'Run your first Exact 3 app', 'Run your first Exact 3 app']);
+  ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app']);
 });
 
 test("content-named scripts and fonts are cached for a year, and unhashed files under /assets/ get the host's default", async () => {

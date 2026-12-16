@@ -20,7 +20,7 @@ export function siteOverview(
   archived: readonly ArchivedVersion[] = [],
 ): string {
   const mdUrl = (p: OverviewPage) => `${origin}${p.path === '/' ? '/index' : p.path}.md`;
-  const whenToUse = `These guides cover Exact 3. Start with [Hello](${origin}/docs/start.md) or [build a website](${origin}/docs/start-site.md). [Agent resources](${origin}/docs/agents.md) says how to start.`;
+  const whenToUse = `Start with [Hello](${origin}/docs/start.md) or [build a website](${origin}/docs/start-site.md). [Agent resources](${origin}/docs/agents.md) says how to start.`;
   const source = 'The source is the [expo/exact](https://github.com/expo/exact) repository. Its [AGENTS.md](https://raw.githubusercontent.com/expo/exact/main/AGENTS.md) has the instructions for coding agents.';
   const footnote = archived.length
     ? `\nArchived versions: ${archived.map(v => `[${v.label}](${origin}/docs/${v.id}/llms.txt)`).join(', ')}.\n`
