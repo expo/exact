@@ -859,3 +859,38 @@ export async function countLetters(text:string) { return forwarded(text) }
         },
     );
 }
+
+#[test]
+fn corpus_public_class_field_compiles_to_ibex() {
+    let Some(tools) = resolve_tools_or_skip("corpus_public_class_field") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let contract = dir.path().join("app.contract");
+    std::fs::write(
+        &contract,
+        "component App:\n  resource host = readHost() as shape string\n  view:\n    text host\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.ts"),
+        r#"class Title { label = "Today"; }
+export function readHost() { return new Title().label; }"#,
+    )
+    .unwrap();
+    let (dts, sources) = compile_contract_seam(&contract);
+    let built = build(
+        &tools,
+        &BuildRequest {
+            app_dir: dir.path(),
+            entry_file: "app.ts",
+            contract_dts: &dts,
+            expected_sources: &sources,
+            dep_root: None,
+            grants: GrantedCapabilities::default(),
+            mode: BuildMode::Release,
+        },
+    )
+    .unwrap();
+    exact_js_ts_build::compile_to_ibc(&built).unwrap();
+}
