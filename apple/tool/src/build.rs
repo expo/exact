@@ -78,7 +78,7 @@ pub(crate) mod images;
 pub mod module_pack;
 pub use images::{plan_uses_image_load, ImageEvents};
 mod origin;
-pub use origin::{admit_ios_collection, collection_declaration_range};
+pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod list_placement;
 mod origin_product;
 pub use origin_product::{
