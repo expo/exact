@@ -67,24 +67,37 @@ fn cross_worker_threshold(hwnd: HWND) -> Result<()> {
     let line = Line::interactive(hwnd)?;
     line.paint(&store, RECTANGLE, 96)?;
     let before = store.owned_caret()?.unwrap();
+    let fox = store.track(Some(4093..4095))?;
+    let bounds = store.span_rects(fox.range())?;
+    assert!(!bounds.is_empty());
     binding.character(u16::from(b'X'))?;
     assert_eq!(
         line.paint(&store, RECTANGLE, 96).unwrap_err().code(),
         TS_E_NOLAYOUT
     );
     assert!(store.owned_caret()?.is_none());
+    assert!(store.span_rects(fox.range())?.is_empty());
+    let visible = store.visible_spans()?;
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0], 4096..4096);
+    assert_eq!(store.selection_bounds().unwrap_err().code(), TS_E_NOLAYOUT);
     assert!(store.undo()?);
     line.paint(&store, RECTANGLE, 96)?;
     assert_eq!(store.owned_caret()?, Some(before));
+    assert_eq!(store.span_rects(fox.range())?, bounds);
     assert_eq!(store.value()?, text);
     assert!(store.redo()?);
     draw(hwnd, &line, &store)?;
     assert_eq!(store.selection(), 4096..4096);
     assert_eq!(store.value()?, text + "X");
     let after = store.owned_caret()?.unwrap();
+    let restored = store.span_rects(fox.range())?;
+    assert!(!restored.is_empty());
+    assert!(store.visible_spans()?.iter().any(|r| r.end == 4096));
     store.invalidate_layout();
     Line::new()?.paint(&store, RECTANGLE, 96)?;
     assert_eq!(store.owned_caret()?, Some(after));
+    assert_eq!(store.span_rects(fox.range())?, restored);
     Ok(())
 }
 

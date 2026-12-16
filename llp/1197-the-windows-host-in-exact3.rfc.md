@@ -979,6 +979,13 @@ dismissal against the picker window itself.
     even when the text revision matches. Allow one selection. Refuse
     selection changes during a text service lock or composition. Withhold
     all text patterns on private fields.
+    While the live revision has no painted layout, report no
+    [screen rectangles](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-getboundingrectangles)
+    and one empty [visible range](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextprovider-getvisibleranges)
+    at the active end. The old pixels describe a different revision.
+    Keep `TS_E_NOLAYOUT` for text services. [Hold a range](../host/windows/tests/multiline/reflow/dense.rs)
+    on the last emoji through a pending insertion, undo and redo.
+    Check its bounds before the edit and against fresh layout after paint.
   - Expose the composition and target through [TextEdit](https://learn.microsoft.com/en-us/windows/win32/winauto/textedit-control-pattern).
     Send changed text before target notifications. [Check externally](../host/windows/form/tests/desktop/conversion.rs)
     for the final marked text on Enter and an empty string after
