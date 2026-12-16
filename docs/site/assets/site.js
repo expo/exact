@@ -732,6 +732,14 @@
       const target = sidebarList.scrollTop + (itemRect.top + itemRect.height / 2) - (listRect.top + listRect.height / 2);
       sidebarList.scrollTop = Math.max(0, Math.min(target, sidebarList.scrollHeight - sidebarList.clientHeight));
     }
+    const sidebarShown = document.querySelector('[data-testid="sidebar-shown"]');
+    if (sidebarShown) {
+      const syncScrolled = () => {
+        sidebarShown.dataset.sidebarScrolled = sidebarList.scrollTop > 0 ? 'true' : 'false';
+      };
+      sidebarList.addEventListener('scroll', syncScrolled, { passive: true });
+      syncScrolled();
+    }
   }
 
   document.documentElement.dataset.bootMs = String(Math.round(performance.now()));
