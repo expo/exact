@@ -10,6 +10,8 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod backend;
+#[cfg(feature = "camera")]
+pub mod camera;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(feature = "drag-trial")]
@@ -678,7 +680,7 @@ pub fn run_providers(
     let mut calls =
         crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
-    let editors = editor::Inbox::connect(&mut calls, factories, &views.session);
+    let editors = editor::Inbox::connect(&mut calls, factories, &views);
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }

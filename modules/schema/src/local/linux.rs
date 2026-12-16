@@ -5,6 +5,7 @@ use super::*;
 pub enum LinuxAccess {
     Plain,
     ClipboardWrite,
+    Camera,
 }
 
 pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
@@ -12,25 +13,32 @@ pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
     let [slice] = schema.slices.as_slice() else {
         return Err(format!("{id} requires a single local slice"));
     };
-    match slice.grants.as_slice() {
-        [] => Ok(LinuxAccess::Plain),
+    let access = match slice.grants.as_slice() {
+        [] => return Ok(LinuxAccess::Plain),
         [GrantSpec::Capability { name }] if name == "clipboard.write" => {
-            if schema.operations.is_empty()
-                || !schema.operations.iter().all(|op| {
-                    op.affinity == ExecutionAffinity::Main
-                        && op.requires_foreground
-                        && op.requires_user_activation
-                        && op.result == TypeRef::Bool
-                })
-            {
-                return Err(format!(
-                    "{id} needs a foreground presentation returning bool for {name}"
-                ));
-            }
-            Ok(LinuxAccess::ClipboardWrite)
+            LinuxAccess::ClipboardWrite
         }
-        other => Err(format!("{id} requires unsupported Linux grants {other:?}")),
+        [GrantSpec::Capability { name }] if name == "media.camera" => LinuxAccess::Camera,
+        other => return Err(format!("{id} requires unsupported Linux grants {other:?}")),
+    };
+    if access == LinuxAccess::Camera && schema.views.is_empty() {
+        return Err(format!("{id} needs a view to receive camera frames"));
     }
+    if schema.operations.is_empty()
+        || !schema.operations.iter().all(|op| {
+            op.affinity == ExecutionAffinity::Main
+                && op.requires_foreground
+                && op.requires_user_activation
+                && (op.result == TypeRef::Bool
+                    || (access == LinuxAccess::Camera
+                        && matches!(op.result, TypeRef::String { .. })))
+        })
+    {
+        return Err(format!(
+            "{id} needs a foreground presentation with a supported result"
+        ));
+    }
+    Ok(access)
 }
 
 impl Release {

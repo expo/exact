@@ -698,40 +698,7 @@ pub(crate) fn check_path_source_in(
         .flatten();
 
     let mut warnings = Vec::new();
-    let (compiled, checked) = crate::lowered::compile_path_warned_with_holes_in(
-        cx,
-        path,
-        src,
-        contract_lower::CaptureSites::None,
-        false,
-        contract_lower::Profile::Web,
-        Some(&mut warnings),
-    );
-    // Unmapped render warnings use the root declaration, which can follow imports and types.
-    if compiled.is_ok()
-        && warnings
-            .iter()
-            .any(|w| w.id == "lower-termination-bound" && Some(w.span) == checked.root)
-    {
-        let mut mapped_warnings = Vec::new();
-        let (mapped_res, _) = crate::lowered::compile_path_warned_with_holes_in(
-            cx,
-            path,
-            src,
-            contract_lower::CaptureSites::Mapped,
-            false,
-            contract_lower::Profile::Web,
-            Some(&mut mapped_warnings),
-        );
-        if mapped_res.is_ok() {
-            warnings.retain(|w| w.id != "lower-termination-bound");
-            warnings.extend(
-                mapped_warnings
-                    .into_iter()
-                    .filter(|w| w.id == "lower-termination-bound"),
-            );
-        }
-    }
+    let (compiled, checked) = crate::lowered::check_path_with_holes(cx, path, src, &mut warnings);
     warnings.sort_by_key(crate::warning_rank);
 
     // Harvest multi-file missing-`use` fixes when any `contract-use-missing` fired.

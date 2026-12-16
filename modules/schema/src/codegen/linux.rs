@@ -77,6 +77,16 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             writeln!(values, r#"{name}: props.get({:?}).ok_or("missing {name}")?.parse().map_err(|_| "invalid {name}")?,"#,field.name).unwrap();
         }
         let mut methods = String::new();
+        if linux_access(schema)? == LinuxAccess::Camera {
+            methods.push_str(
+                r#"
+        pub fn camera(&self, mode: exact_linux::desktop::camera::Mode,
+            mut receive: impl FnMut(Self, exact_linux::desktop::camera::Update) + 'static
+        ) -> exact_linux::desktop::camera::Stream {
+            self.0.camera(mode, move |events, update| receive(Self(events), update))
+        }"#,
+            );
+        }
         for event in &view.events {
             let (arg, payload) = match event.payload {
                 TypeRef::Unit => ("", "None"),
@@ -139,6 +149,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
     let effect = match access {
         LinuxAccess::Plain => "Editor",
         LinuxAccess::ClipboardWrite => "WriteText",
+        LinuxAccess::Camera => "RequestCamera",
     };
     let (pool, main): (Vec<_>, Vec<_>) = schema
         .operations
@@ -206,6 +217,7 @@ fn signature(
         result = match access {
             LinuxAccess::Plain => format!("Editor<{result}>"),
             LinuxAccess::ClipboardWrite => "WriteText".into(),
+            LinuxAccess::Camera => format!("RequestCamera<{result}>"),
         };
         "session: &str"
     } else {

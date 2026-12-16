@@ -497,6 +497,45 @@ fn seeded_linux_provider_needs_its_own_clipboard_grant() {
 }
 
 #[test]
+fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
+    let app = App::new();
+    let id = "local/lens";
+    let source = "module:\n  requires media.camera\n  present allow() -> bool\n  view lens-finder:\n    event scanned(value: string)\n";
+    app.file("modules/lens/module.contract", source);
+    app.file("modules/lens/linux/lib.rs", "");
+    let release = || release_for(&app.0, Target::Linux, "test.lens", &[id]);
+    app.file(
+        "app.json",
+        r#"{"packages":["local/lens"],"grants":["clipboard.write"]}"#,
+    );
+    assert!(release().is_err());
+    app.file(
+        "app.json",
+        r#"{"packages":["local/lens"],"grants":["media.camera"]}"#,
+    );
+    let receipt = release().unwrap();
+    let mut schema = load(&app.0, id, Target::Linux).unwrap();
+    assert_eq!(
+        receipt.linux_capabilities(&[&schema]).unwrap(),
+        ["media.camera".to_string()].into()
+    );
+    let binding = crate::codegen::generate_linux(&schema).unwrap();
+    assert!(binding.contains("RequestCamera<bool>"));
+    assert!(binding.contains("pub fn camera("));
+    schema.operations[0].requires_user_activation = false;
+    assert!(crate::codegen::generate_linux(&schema).is_err());
+    schema.operations[0].requires_user_activation = true;
+    schema.operations[0].requires_foreground = false;
+    assert!(crate::codegen::generate_linux(&schema).is_err());
+    schema.operations[0].requires_foreground = true;
+    let mut missing = schema.clone();
+    missing.views.clear();
+    assert!(crate::codegen::generate_linux(&missing).is_err());
+    schema.operations[0].affinity = ExecutionAffinity::Pool;
+    assert!(crate::codegen::generate_linux(&schema).is_err());
+}
+
+#[test]
 fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
     let app = App::new();
     app.file("modules/barcode/linux/lib.rs", "");

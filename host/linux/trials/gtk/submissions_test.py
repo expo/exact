@@ -384,47 +384,21 @@ def badge(cli, folder):
 
 def stocktake(cli, folder):
     root = folder / "stocktake"
-    for package in ("labels", "stock"):
-        shutil.copytree(Path("apps/stocktake/modules") / package, root / "modules" / package)
-    (root / "app.json").write_text(json.dumps({
-        "app": {"name": "Stock", "id": "test.linux.stock"},
-        "packages": ["local/stock", "local/labels"],
-    }))
-    (root / "app.contract").write_text("""use { Count, tally } from "local/stock"
-use item-label from "local/labels"
-
-component App:
-  mutation entry as shape Count then counted
-  state summary = "Ready"
-  action add:
-    send entry = tally(code="LIME-42", change="add")
-  action list:
-    send entry = tally(code="", change="list")
-  action counted:
-    match entry:
-      some(item):
-        summary = item.summary
-      none:
-        summary = "Refused"
-
-  view:
-    column(gap=12):
-      item-label(code="LIME-42", width=118, height=118)
-      button("Add one", press=add)
-      button("All counts", press=list)
-      text(failed(entry) ? "Refused" : summary)
-""")
+    shutil.copytree("apps/stocktake", root, ignore=shutil.ignore_patterns("target", ".exact"))
     executable = build_provider(cli, root)
-    for action in ("Add one", "All counts"):
-        with window(executable) as (_, get, _, _):
-            get("Product code LIME-42", spi.ROLE_IMAGE)
-            assert get(action).queryAction().doAction(0)
-            get("LIME-42  ·  1")
-    path = folder / "exact/apps/test.linux.stock/modules/stock/stock-v1"
+    with window(executable) as (_, get, _, _):
+        get("Scan label", spi.ROLE_PUSH_BUTTON)
+        get("Product code LIME-42", spi.ROLE_IMAGE)
+        assert get("Try LIME-42").queryAction().doAction(0)
+        get("Total units · 1")
+    with window(executable) as (_, get, _, _):
+        assert get("All counts").queryAction().doAction(0)
+        get("LIME-42  ·  1")
+    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v1"
     path.write_text("damaged\n")
     with window(executable) as (_, get, _, _):
-        assert get("Add one").queryAction().doAction(0)
-        get("Refused")
+        assert get("Try LIME-42").queryAction().doAction(0)
+        get("Use 1–48 letters, digits, dots, underscores or dashes.")
         assert path.read_text() == "damaged\n"
 
 
