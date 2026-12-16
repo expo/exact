@@ -1449,7 +1449,8 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
       let direction = velocity == .zero ? travel : velocity
       let forward =
         view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -direction.x : direction.x
-      guard forward > abs(direction.y) else { return false }
+      // After a cancellation UIKit can ask again before it reports any motion.
+      guard direction == .zero || forward > abs(direction.y) else { return false }
       let point = pan.location(in: view)
       var hit = view.hitTest(CGPoint(x: point.x - travel.x, y: point.y - travel.y), with: nil)
       while let child = hit, child !== view {
