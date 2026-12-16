@@ -1915,6 +1915,7 @@ grow = [
   [9, "Answer a disabled-state query by test ID from the same flag that guards input (LLP 1172.005 E4)."],
   [11, "Keep relative labels and their refresh deadlines correct on scroll."],
   [51, "Resolve a unique visible control by accessible name when a test ID is absent."],
+  [20, "Check the field selected by a keyed record before accepting a pair of planar rotation angles on iOS (#5028)."],
 ]
 
 [[piece]]
