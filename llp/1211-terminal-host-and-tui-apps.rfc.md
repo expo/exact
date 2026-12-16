@@ -72,7 +72,7 @@ Instead, `host/terminal` follows `scene/focus`'s separate-crate companion patter
 - Leave `scene/tables/scene.json`'s default catalogue unchanged (`0 B` impact on Web, iOS, and Android).
 - At revision commit, the terminal and shared CPU display hosts use the same `TerminalCompanion` extractor. Its record carries the scene revision and these facts.
   - ordered `open_modals: Vec<String>` (preserving opening order, unlike a `BTreeSet`),
-  - field preferences for `inputmode`, `maxlength` in UTF-16 units and light and dark `::placeholder` colors (LLP 1197 D2). Publish a revision even when only a limit, hint or color changes.
+  - the presence of a submit handler on a single-line field and field preferences for `inputmode`, `maxlength` in UTF-16 units and light and dark `::placeholder` colors (LLP 1197 D2). Publish a revision even when only a limit, hint or color changes.
   - per-node optional metadata (`id`, `test_id`, `href`, `aria_keyshortcuts`, `placeholder`, `secure`, `value`, `role_log`, `aria_busy`, `markup_markdown`, `image_source`),
   - per-node terminal visual decorations (`border_style`, `opacity`, `text_decoration`, `font_slant`, `white_space`, `text_overflow`, `z_index`),
   - per-scroller content bounds (`content_width`, `content_height`) for scroll clamping and scrollbar rendering.

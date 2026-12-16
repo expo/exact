@@ -309,6 +309,14 @@ impl Store {
         })
     }
 
+    pub fn submit_target(&self) -> Option<(crate::Field, u64)> {
+        if self.multiline {
+            return None;
+        }
+        let target = self.edit_target()?;
+        Some((self.document.borrow().field, target.revision))
+    }
+
     pub fn selected_at(&self, point: POINT) -> Result<bool> {
         let range = self.selection();
         self.with_layout(|layout| {

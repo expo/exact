@@ -18,6 +18,7 @@ pub struct Face {
     pub placeholder: Option<(String, u32)>,
     pub secure: bool,
     pub multiline: bool,
+    pub submit: bool,
     pub max_length: Option<u32>,
     pub keyboard: Option<Keyboard>,
     pub initial: Arc<str>,
@@ -140,17 +141,34 @@ impl Form {
         self.host.size()
     }
 
+    fn displayed(&self, revision: u64) -> bool {
+        revision >= self.initial && self.shown.is_some_and(|shown| revision <= shown)
+    }
+
+    pub fn submit(&mut self, field: Field, displayed: u64, revision: u64) -> Result<(), String> {
+        if !self.displayed(displayed)
+            || !self
+                .fields
+                .iter()
+                .any(|m| m.field == field && !m.multiline && !m.secure && m.accepted == revision)
+            || !self.host.companion().nodes[&field.node].has_submit
+        {
+            return Err("submit requires the current single-line draft".into());
+        }
+        self.host.submit(field.node)
+    }
+
     pub fn edit(&mut self, edit: Edit) -> Result<(), String> {
+        if !self.displayed(edit.displayed) {
+            return Err("unseen field edit".into());
+        }
         let mount = self
             .fields
             .iter_mut()
             .find(|m| m.field == edit.field)
             .ok_or("wrong field mount")?;
-        if edit.revision != mount.accepted + 1
-            || edit.displayed < self.initial
-            || self.shown.is_none_or(|r| r < edit.displayed)
-        {
-            return Err("unseen frame or out of order field edit".into());
+        if edit.revision != mount.accepted + 1 {
+            return Err("out of order field edit".into());
         }
         let draft = self.host.field_text(mount.field.node);
         #[cfg(test)]
@@ -229,6 +247,7 @@ impl Form {
                                 (hint.clone(), color)
                             }),
                         secure: meta.secure,
+                        submit: meta.has_submit,
                         max_length: meta.preferences.as_ref().and_then(|prefs| prefs.max_length),
                         multiline: snap.item(node).unwrap().node.flags & flag::FIELDMULTILINE != 0,
                     });

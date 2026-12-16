@@ -182,6 +182,7 @@ pub struct TerminalNodeMeta {
     pub has_hover: bool,
     pub sticky: bool,
     pub has_key: bool,
+    pub has_submit: bool,
     pub negative_tab_index: bool,
     pub retain_focus: bool,
     pub border_style: [u8; 4],
@@ -990,6 +991,7 @@ where
                             exact_plan::EventKind::Press => meta.has_press = true,
                             exact_plan::EventKind::Hover => meta.has_hover = true,
                             exact_plan::EventKind::Key => meta.has_key = true,
+                            exact_plan::EventKind::Submit => meta.has_submit = true,
                             _ => {}
                         }
                     }

@@ -804,8 +804,21 @@ dismissal against the picker window itself.
     a window, check the plan against the linked engine and require a fixed
     tree of views, labels and plain fields. Each field owns a distinct
     state slot. Its input action assigns the incoming text directly to
-    that slot. Reject other handlers, conditional mounts and app services.
-    Only the embedded Profile may use a password field during this trial.
+    that slot. A supplied single-line input can also submit a local action
+    without arguments. [Check every submit body](../host/windows/form/src/admit.rs)
+    after collecting all fields. Reject a write to any editor’s slot,
+    including one declared later in the form. Reject other handlers,
+    conditional mounts and app services. Only the embedded Profile may
+    use a password field during this trial.
+  - Publish the submit handler with the field (LLP 1211). Offer Enter to
+    TSF first. Never submit from a composition, a locked store or an
+    auto-repeat. Keep line breaks in a textarea. When the same field still
+    has focus, post the submit after pending edits, with the field identity,
+    displayed revision and local edit revision. End the typing group.
+    [Hold a frame](../host/windows/form/tests/plans.rs), edit, submit and
+    edit again. The review must show the submitted value while the field
+    shows the newer draft. [Check on Windows](../host/windows/form/tests/desktop/services.rs)
+    that Undo restores the submitted text and focus stays in the field.
   - Initialize ordinary fields from the first scene in reading order.
     Apply that text only at control creation. Check the mounted identities,
     field policies and bounds before handing a page to the presenter.

@@ -196,3 +196,58 @@ fn seeded_plans_that_can_diverge_from_a_live_control_are_refused() {
     let empty = "component App:\n  view:\n    text \"Hello\"\n";
     assert!(load(empty).is_err_and(|e| e.contains("textarea")));
 }
+
+#[test]
+fn seeded_submit_cannot_overwrite_an_editor_even_on_a_later_field() {
+    let source = include_str!("../contact.contract");
+    load(source).expect("a review can read the draft");
+    for write in ["guests = \"\"", "amount = guests", "email = guests"] {
+        let bad = source.replace(
+            "reviewed = guests",
+            &format!("reviewed = guests\n    {write}"),
+        );
+        assert!(
+            load(&bad).is_err_and(|err| err.contains("submit")),
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn seeded_enter_reads_the_draft_between_edits_while_paint_waits() {
+    let mut form = load(include_str!("../contact.contract")).unwrap();
+    let page = form.stage().unwrap();
+    let shown = page.revision;
+    assert_eq!(
+        page.fields.iter().map(|f| f.submit).collect::<Vec<_>>(),
+        [false, false, true, false]
+    );
+    let field = page.fields[2].field;
+    let mut doc = Document::new(field, shown, "").unwrap();
+    assert!(form.submit(field, shown, 0).is_err());
+    form.present(page.painted).unwrap();
+    assert!(form.submit(page.fields[1].field, shown, 0).is_err());
+    assert!(form.submit(field, shown + 1, 0).is_err());
+    let mut foreign = field;
+    foreign.generation += 1;
+    assert!(form.submit(foreign, shown, 0).is_err());
+    form.edit(doc.replace(0..0, "4").unwrap().unwrap()).unwrap();
+    let pending = form.stage().unwrap();
+    assert!(form.submit(field, shown, 0).is_err());
+    form.submit(field, shown, 1).unwrap();
+    form.edit(doc.replace(0..1, "5").unwrap().unwrap()).unwrap();
+    assert!(form.submit(field, shown, 1).is_err());
+    assert!(form.present(pending.painted).unwrap());
+    let page = form.stage().unwrap();
+    let label = |text| page.labels.iter().any(|l| l.text == text);
+    assert!(label("Reviewing party of 4"));
+    assert!(label("5"));
+    form.present(page.painted).unwrap();
+    form.submit(field, page.revision, 2).unwrap();
+    assert!(form
+        .stage()
+        .unwrap()
+        .labels
+        .iter()
+        .any(|l| l.text == "Reviewing party of 5"));
+}

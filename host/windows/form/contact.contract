@@ -3,6 +3,9 @@ component Contact:
   state phone = ""
   state guests = ""
   state amount = ""
+  state reviewed = ""
+  action review:
+    reviewed = guests
   action address(value: string):
     email = value
   action call(value: string):
@@ -13,7 +16,7 @@ component Contact:
     amount = value
   view:
     column height="100%" box-sizing="border-box" padding=22 gap=8 background-color="light-dark(#eef4f5, #111c22)":
-      text "EXACT   /   PRIVATE PREVIEW" color="light-dark(#12635c, #82dbca)" font-size=13 height=18
+      text (reviewed == "" ? "EXACT   /   PRIVATE PREVIEW" : `Reviewing party of ${reviewed}`) color="light-dark(#12635c, #82dbca)" font-size=13 height=18
       text "Dinner reservation" color="light-dark(#122c37, #f1f7fa)" font-size=28 height=36
       text "Use sample details. Nothing is saved or sent." color="light-dark(#435e6b, #b9cbd2)" font-size=15 height=22
       column gap=10 padding=16 background-color="light-dark(#ffffff, #1d303a)" border-radius=12:
@@ -24,7 +27,7 @@ component Contact:
         row gap=16:
           column gap=10 flex=1:
             text "Guests" color="light-dark(#294350, #ddebeb)" font-size=14 height=20
-            input inputmode="numeric" value=guests input=count aria-label="Guests" placeholder="2" height=40
+            input inputmode="numeric" value=guests input=count submit=review aria-label="Guests" placeholder="2" height=40
           column gap=10 flex=1:
             text "Budget per guest" color="light-dark(#294350, #ddebeb)" font-size=14 height=20
             input inputmode="decimal" value=amount input=edit aria-label="Budget per guest" placeholder="35.00" height=40

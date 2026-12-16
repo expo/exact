@@ -82,8 +82,9 @@ impl FormPlan {
             return Err("use local state without services, commands, timers or persistence".into());
         }
         let mut slots = BTreeSet::new();
+        let mut submits = BTreeSet::new();
         for node in plan.nodes.iter() {
-            if let Some(slot) = field_slot(&plan, node, embedded)? {
+            if let Some(slot) = field_slot(&plan, node, embedded, &mut submits)? {
                 if !slots.insert(slot) {
                     return Err("use a distinct state slot for each field".into());
                 }
@@ -91,6 +92,16 @@ impl FormPlan {
         }
         if slots.is_empty() {
             return Err("include an input or textarea in the form".into());
+        }
+        // A later field can own a slot written by an earlier submit handler.
+        for id in submits {
+            let action = plan.action(id);
+            for op in exact_plan::bytecode::instructions(plan.code(action.body)) {
+                let op = op.map_err(|_| "invalid submit action")?;
+                if op.op == Opcode::StoreSlot && slots.contains(&SlotsId(op.args[0] as u32)) {
+                    return Err("submit cannot change the value of a live field".into());
+                }
+            }
         }
         LINKS.admit_selected::<false>(&plan)?.require_supported()?;
         Ok(Self {
@@ -100,7 +111,12 @@ impl FormPlan {
     }
 }
 
-fn field_slot(plan: &Plan, node: NodesRow, embedded: bool) -> Result<Option<SlotsId>, String> {
+fn field_slot(
+    plan: &Plan,
+    node: NodesRow,
+    embedded: bool,
+    submits: &mut BTreeSet<exact_plan::ActionsId>,
+) -> Result<Option<SlotsId>, String> {
     let field = match NodeType::from_wire(node.node_type) {
         Some(NodeType::View | NodeType::Text) if node.handlers.is_empty() => false,
         Some(NodeType::TextInput) => true,
@@ -157,23 +173,35 @@ fn field_slot(plan: &Plan, node: NodesRow, embedded: bool) -> Result<Option<Slot
     if plan.type_(plan.slot(slot).ty).kind != TypeKind::String {
         return Err("bind the field to a string".into());
     }
-    let mut handlers = node.handlers.iter();
-    let id = handlers
-        .next()
-        .ok_or("supply an input action for each field")?;
-    let handler = plan.handler(id);
-    let action = plan.action(handler.action);
     let mut assign = Asm::new();
     assign.load_param(0).store_slot(slot);
-    if handlers.next().is_some()
-        || handler.event != EventKind::Input
-        || !handler.args.is_empty()
-        || action.params.len != 1
-        || plan.code(action.body) != assign.finish()
-    {
-        return Err(
-            "use one input action that assigns its argument to the field's own state".into(),
-        );
+    let assign = assign.finish();
+    let mut input = false;
+    let mut submit = false;
+    for id in node.handlers.iter() {
+        let handler = plan.handler(id);
+        let action = plan.action(handler.action);
+        if handler.event == EventKind::Submit {
+            if submit || embedded || !handler.args.is_empty() || action.params.len != 0 {
+                return Err("use one submit action without arguments on an ordinary input".into());
+            }
+            submits.insert(handler.action);
+            submit = true;
+        } else if !input
+            && handler.event == EventKind::Input
+            && handler.args.is_empty()
+            && action.params.len == 1
+            && plan.code(action.body) == assign
+        {
+            input = true;
+        } else {
+            return Err(
+                "use one input action that assigns its argument to the field's own state".into(),
+            );
+        }
+    }
+    if !input {
+        return Err("supply an input action for each field".into());
     }
     Ok(Some(slot))
 }

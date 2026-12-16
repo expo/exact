@@ -281,7 +281,17 @@ same command using `host/windows/form/contact.contract` as the source
 and `target/Contact.plan` as the output. Open the plan and tab through
 the four fields. On a touch device, compare the keyboards Windows
 offers for an email address, phone number, guest count and budget.
-Type “Two 🦊” into **Guests** and check the party size below.
+Type **4** into **Guests** and press **Enter**. The heading changes to
+“Reviewing party of 4”. Type **5** without submitting. The live party
+size below now reads 45 and the heading still shows 4. Press **Ctrl+Z**
+to return to 4. You can also type “Two 🦊” to check that the numeric
+keyboard hint leaves the text intact.
+
+To respond to Enter in a single-line input, set `submit` to an action
+with no arguments. The action can read all the fields and update other
+local state. Only a field’s own `input` action can write its value.
+Enter during composition belongs to the input method. Enter in a
+textarea starts a new line.
 
 Set a constant `inputmode` on a plain input or textarea to suggest a
 keyboard. Use `text`, `numeric`, `decimal`, `email`, `tel`, `url` or `search`.
@@ -298,6 +308,17 @@ The preview rejects conditional fields, other controls, services and
 password fields in supplied plans.
 
 ## Check the editor
+
+Run the [submission test](form/tests/desktop/services.rs) alone in a
+signed-in Windows session. It exercises a hidden window with local
+key messages, including a repeated Enter. It checks focus, the submitted
+value and the next Undo. It needs Windows text services even though it
+sends no system input. For a [remote run](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md),
+launch the test in the interactive session.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_hidden_submit -- --ignored
+```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
 and run the following test by itself. A separate process opens the draft
@@ -344,7 +365,7 @@ changes focus and transfers mouse capture. A delayed timer message must
 leave a later selection intact.
 
 ```powershell
-cargo test --release -p exact-windows-form --bin exact-windows-form -- --ignored --nocapture
+cargo test --release -p exact-windows-form --bin exact-windows-form seeded_service -- --ignored --nocapture
 ```
 
 The clipboard test needs a runner that can create a new noninteractive

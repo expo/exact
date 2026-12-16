@@ -75,6 +75,7 @@ pub(super) struct Control {
     access: Option<access::Access>,
     store: RefCell<ComObject<Store>>,
     multiline: bool,
+    submit: bool,
     pending: Cell<Option<Pending>>,
     wheel: Cell<i32>,
     drag_point: Cell<Option<LPARAM>>,
@@ -135,6 +136,7 @@ impl Control {
             active: RefCell::default(),
             store: RefCell::new(store),
             multiline: face.multiline,
+            submit: face.submit,
             pending: Cell::default(),
             wheel: Cell::default(),
             drag_point: Cell::default(),
@@ -695,6 +697,13 @@ impl Control {
             return Ok(true);
         }
         let down = msg.message == WM_KEYDOWN;
+        // A service can end composition inside TestKeyDown without eating Enter.
+        let displayed = self.revision.get();
+        let submit = self.submit
+            && down
+            && msg.wParam.0 == VK_RETURN.0 as usize
+            && msg.lParam.0 & (1 << 30) == 0
+            && !self.store().is_composing();
         let active = self.active.borrow().clone();
         if let Some(Active::Plain(binding)) = active.as_deref() {
             if binding.key(down, msg.wParam, msg.lParam)? {
@@ -736,6 +745,25 @@ impl Control {
                 self.store().insert_breaks(count)?;
                 self.flush(window)?;
                 self.paint()?;
+            }
+            VK_RETURN if self.submit => {
+                if !submit || ctrl || shift {
+                    return Ok(true);
+                }
+                self.flush(window)?;
+                if GetFocus() != self.hwnd || !active.as_ref().is_some_and(|a| self.still_active(a))
+                {
+                    return Ok(true);
+                }
+                let store = self.store();
+                if let Some((field, revision)) = store.submit_target() {
+                    store.stop_group();
+                    window.post(Event::Submit {
+                        field,
+                        displayed,
+                        revision,
+                    })?;
+                }
             }
             VK_DELETE | VK_BACK => {
                 let forward = key == VK_DELETE;
