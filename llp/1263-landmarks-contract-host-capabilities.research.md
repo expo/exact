@@ -127,6 +127,12 @@ An inset-grouped table in a navigation controller supplied a default header, a p
 
 In the open Duo inspector the list began at 587 points, the Metadata heading at 619 and the Coordinates row at 627. A fixed 32-point label inset missed the row by eight points on the Duo and four on the phone. LLP 1263.004 D6 follows the card and its text inset independently. This comparison covers the default text size and plain rows. An image can move a row’s title farther inward.
 
+### R16. A badge can fit while its symbol is too small
+
+On a 402 by 874 point iPhone simulator, the map and route filled the window. Opening the five badges left the toggle 50 points above the bottom edge. The 76 point badge tiles alone could pass every frame check while a default-size hexagon hid behind each white glyph. Measure the system image with its requested font (LLP 1172.006 §1 and LLP 1252). In each 3× screenshot, count pixels within 12 levels per RGB channel of the badge color in the central 60 point square. The reference and the corrected host both gave 141 by 158 pixel bounds on all five hexagons. Omitting the font reduced their width to 49 or 50 pixels.
+
+In the collection editor the name, description and grid each left 26 points at both sides. The Select button began 20 points inside the card. The first tile began 20 points below the button. Check both distances relative to the native button because its intrinsic height can change. These are native view observations, separate from the authored tests in R7.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
