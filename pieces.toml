@@ -1240,6 +1240,7 @@ grow = [
   [64, "Keep Simulator preferences and the app identity stable across directory changes."],
   [22, "Forward nested app.ts imports while UIKit waits to acknowledge a scene (LLP 1172.008.003 D4)."],
   [8, "Account for the 8 spare Apple lines consumed before forwarding nested app.ts imports landed (LLP 1172.008.003 D4)."],
+  [47, "Confine standalone iOS app image reads to data, cache and temporary files and decode them off main (LLP 1069.002 D7)."],
 ]
 
 [[piece]]
