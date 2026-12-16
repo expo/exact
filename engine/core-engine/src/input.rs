@@ -340,6 +340,12 @@ where
                     } else {
                         Input
                     };
+                    #[cfg(all(
+                        feature = "development",
+                        not(exact_core_no_std),
+                        not(exact_core_product)
+                    ))]
+                    let kind = self.authored_kind(id, kind);
                     let value = if crate::carried::control_type_of(
                         &self.plan,
                         &self.view.sites,
@@ -363,7 +369,7 @@ where
                         not(exact_core_no_std),
                         not(exact_core_product)
                     ))]
-                    let session = match self.authored_menu_press(id, writes) {
+                    let session = match self.authored_press(id, writes) {
                         Some(verdict) => return verdict,
                         None => self.session.as_ref().expect("mounted target"),
                     };

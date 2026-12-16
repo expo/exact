@@ -61,11 +61,11 @@ Check the gallery with no launch argument, then Home with an explicit root and C
 
 ### R7. A fixture has to reach the app
 
-Thirteen original hostless scenarios reached the migrated app’s data module. The entry imported a JSON file, so compiling the entry alone stopped all thirteen before the first observation. Run the original scenario bodies with the app’s own import through the native development build (LLP 1208 D4). Five checks observe badges, the map, gallery, detail and collection layouts. Four more read committed collection edits. The remaining four require a context menu, a search control or a navigation input.
+Thirteen original hostless scenarios reached the migrated app’s data module. The entry imported a JSON file, so compiling the entry alone stopped all thirteen before the first observation. Run the original scenario bodies with the app’s own import through the native development build (LLP 1208 D4). Five checks observe badges, the map, gallery, detail and collection layouts. Four more read committed collection edits. Two exercise search focus and a new location with the same inspector selection. Two open context menus.
 
 Remove the earned badge from the first landmark in a copy of the data. Opening the badge list must fail the check for `badge-1001`. Restore the data and run the same check again. This distinguishes live fixture data from a constant answer. It does not measure home indicator clearance on a device.
 
-The complete 31-test file stops at the first `keyboard height` step in the hostless runner. Running each original test separately on the same port gave nine passes and four input refusals among the thirteen cases above. Five other tests require a named host. The remaining thirteen stop at the keyboard step or one of twelve transfer scenarios. A platform replay of the search field can establish the visible behavior independently of whether the runner accepts that step.
+The complete 31-test file stops at the first `keyboard height` step in the hostless runner. Running each original test separately on the same port gives eleven passes and two context menu refusals among the thirteen cases above. The search scenario checks filtering, the empty state, pushing a result, Back and clearing the field. The inspector scenario selects Activities, dismisses Info and delivers the next location to the navigation root (LLP 1172.025.000 §1.4). Five other tests require a named host. The remaining thirteen stop at the keyboard step or one of twelve transfer scenarios. A platform replay of the search field can establish the visible behavior independently of whether the runner accepts that step.
 
 ### R8. A visible label can outlive a wrong edit
 
