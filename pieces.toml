@@ -1286,6 +1286,7 @@ grow = [
   [8, "Count a committed list by a final `length` step in an authored state assertion (LLP 1172.025.000)."],
   [32, "Let real time pass with the clock for a hostless test's `clock +N real` step in session/src/test_driver.rs."],
   [17, "Move a hostless layout measurement by each scrolling ancestor's offset in session/src/state/layout.rs."],
+  [27, "Press the one control a hostless test's `tap` names by its accessible name where no node has that test ID."],
 ]
 
 [[piece]]
@@ -1904,6 +1905,7 @@ grow = [
   [202, "Track the open auto menu and resolve button, context and command invokers on the mounted test surface (LLP 1021)."],
   [95, "Dispatch scrollend once on hostless scroll events whose offset changed (LLP 1172.002 E7)."],
   [183, "Apply an authored test engine's scrollLeft and scrollTop requests and answer how far each scroller has travelled in engine/core-engine/src/development/authored_scroll.rs."],
+  [51, "Find the controls a person could press by accessible name: displayed, on the open dialog's surface and outside a closed menu."],
 ]
 
 [[piece]]

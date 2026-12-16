@@ -8,6 +8,8 @@ mod clock_budget_tests;
 mod clock_real_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/tap_name_tests.rs"]
+mod tap_name_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
