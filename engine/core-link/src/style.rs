@@ -85,7 +85,14 @@ pub(super) fn in_column(
         if b.written {
             return None;
         }
-        let val = metrics::value(row, column);
+        let val = match (column, row.name) {
+            (Column::Ios, "grouped-row-inset" | "grouped-row-padding-end") => {
+                metrics::MetricValue::Number(
+                    exact_core_plan::presentation::UIKIT_GROUPED_ROW_INSET as _,
+                )
+            }
+            _ => metrics::value(row, column),
+        };
         if column == Column::Mac && id == exact_kernel_style::StyleId::BackgroundColor {
             // The named Mac surface is a tint over the window or sheet. Its
             // opaque fallback is for hosts that cannot resolve the name.

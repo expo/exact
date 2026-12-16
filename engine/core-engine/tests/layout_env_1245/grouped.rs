@@ -934,6 +934,55 @@ component App:
 }
 
 #[test]
+fn grouped_row_label_clears_the_controller_edge_and_leading_symbol() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    column flex=1:
+      list listStyle="inset-grouped" height=360:
+        section:
+          row testId="first":
+            text "Map" testId="title"
+          row testId="second":
+            image "symbol:sf/star" testId="star"
+            text "Favorites" testId="favorite"
+          row border-top-width=0 border-bottom-width=0 padding-left=31 testId="custom":
+            text "Trail" testId="trail"
+          row testId="last":
+            text "Notes" testId="notes"
+"#,
+    );
+    let mut inputs = host(Viewport {
+        width: 466.,
+        height: 678.,
+        font: 17.,
+    });
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        #[cfg(exact_native)]
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
+        ),
+        #[cfg(not(exact_native))]
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (name, x) in [
+        ("title", 20.),
+        ("favorite", 60.),
+        ("trail", 31.),
+        ("notes", 20.),
+    ] {
+        assert_eq!(node_frame(&mut engine, &scene, name).0, x, "{name}");
+    }
+}
+
+#[test]
 fn grouped_headers_inherit_the_host_label_colour() {
     // UIKit products can share the web metrics. Exercise AppKit's header
     // role on a plain section without requesting a platform card material.
