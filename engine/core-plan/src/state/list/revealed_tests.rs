@@ -1317,3 +1317,48 @@ fn scrolling_a_time_into_view_formats_it_and_retires_the_old_deadline() {
     s.run_due().unwrap();
     assert_eq!(s.reader().get(age).unwrap().text, "6 min. ago");
 }
+
+#[test]
+fn a_matching_window_retires_the_last_measured_read_of_a_cell() {
+    let mut s = boot(
+        r#"component App
+  state label = "old"
+  action change
+    label = "new"
+  view
+    column
+      button press=change aria-label="Change" testId="change" height=24
+      for group in [1] key=group
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
+          for i in range(32) key=i
+            Row(i=i, label=label)
+
+component Row
+  props
+    i: number
+    label: string
+  state shown = true
+  action hide
+    shown = false
+  view
+    button press=hide testId=`hide-${i}` height=24 aria-label="Hide"
+      text (shown && i == 0 ? label : "fixed") testId=`text-${i}`
+"#,
+    );
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 2.);
+    let rows = mounted_rows(&s, id);
+    let text = s.target("text-0").unwrap();
+    assert_eq!(s.reader().get(text).unwrap().text, "old");
+    s.dispatch(s.target("hide-0").unwrap(), EventKind::Press, None)
+        .unwrap();
+    drain(&mut s);
+    settle(&mut s, id, 2.25);
+    assert_eq!(mounted_rows(&s, id), rows);
+    assert_eq!(s.reader().get(text).unwrap().text, "fixed");
+    let before = s.core().table_work().read().ports_visited;
+    s.dispatch(s.target("change").unwrap(), EventKind::Press, None)
+        .unwrap();
+    assert_eq!(s.core().table_work().read().ports_visited, before);
+    assert_eq!(s.reader().get(text).unwrap().text, "fixed");
+}
