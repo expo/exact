@@ -807,7 +807,11 @@ component App:
         "h2 \"Page\"",
         "if checked:\n              head title=\"Checked\"\n            h2 \"Page\"",
     );
-    for fixture in [history, conditional] {
+    let search = source.replace(
+        "h2 \"Page\"",
+        "h2 \"Page\"\n            if checked:\n              input type=\"search\" aria-label=\"Search\"",
+    );
+    for fixture in [history, conditional, search] {
         let (dir, plan) = compile_ios_plan(&fixture);
         admit_ios_plan(&plan, dir.path(), false).unwrap();
     }
