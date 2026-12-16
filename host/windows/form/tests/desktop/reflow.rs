@@ -72,7 +72,27 @@ pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) 
     let note = &fields[1];
     window.activate(0);
     window.tab(Some(fields[0].hwnd), false)?;
-    assert_eq!(GetFocus(), note.hwnd);
+    // The private desktop never becomes the input desktop. Its thread
+    // can still hold focus and a selection in either field.
+    let background = |field: &Control| -> Result<()> {
+        assert_eq!(GetFocus(), field.hwnd);
+        assert_ne!(GetForegroundWindow(), window.hwnd);
+        let provider = field.automation();
+        let focused = bool::try_from(&provider.GetPropertyValue(UIA_HasKeyboardFocusPropertyId)?)?;
+        let text: ITextProvider2 = provider.GetPatternProvider(UIA_TextPattern2Id)?.cast()?;
+        let mut active = Default::default();
+        let caret = text.GetCaretRange(&mut active)?;
+        assert_eq!((focused, active.as_bool()), (false, false));
+        assert!(caret.GetText(-1)?.is_empty());
+        let prefix = text.DocumentRange()?;
+        prefix.MoveEndpointByRange(
+            TextPatternRangeEndpoint_End,
+            &caret,
+            TextPatternRangeEndpoint_Start,
+        )?;
+        assert_eq!(prefix.GetText(-1)?.len(), field.store().caret_offset());
+        Ok(())
+    };
     let press = |key| press_key(window, note, key, false, false, 1);
     let selected = |expected| -> Result<()> {
         let mut copied = None;
@@ -84,6 +104,7 @@ pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) 
         Ok(())
     };
     press_key(window, note, VK_A, true, false, 1)?;
+    background(note)?;
     selected("A walk by the river?")?;
     note.menu_with(window, LPARAM(-1), |menu, _| {
         let enabled = |id| GetMenuState(menu, id, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED).0 == 0;
@@ -107,7 +128,7 @@ pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) 
         .try_iter()
         .all(|event| matches!(event, Event::Paint(_))));
     press(VK_TAB)?;
-    assert_eq!(GetFocus(), fields[0].hwnd);
+    background(&fields[0])?;
     fields[0].handle(window, WM_CHAR, WPARAM(66), LPARAM(1))?;
     assert!(events
         .try_iter()

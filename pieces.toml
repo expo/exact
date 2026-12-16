@@ -3389,6 +3389,7 @@ grow = [
   [171, "Reconcile conditional Windows fields and buttons, discard retired input and disconnect old providers (LLP 1197 D2)."],
   [33, "Check initial text in hidden single-line inputs before a Windows draft can be edited (LLP 1197 D2)."],
   [5, "Let the desktop test call a mounted field’s UI Automation provider during a key notification (LLP 1197 D2)."],
+  [8, "Match native focus and caret activity in Windows UI Automation when the field’s window is in the background (LLP 1197 D2)."],
 ]
 
 [[piece]]
