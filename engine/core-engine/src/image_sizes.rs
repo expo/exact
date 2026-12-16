@@ -136,6 +136,14 @@ where
             && self.webview_size(session, target, resource, width, height)
     }
 
+    #[cfg(feature = "document-reader")]
+    fn webview_current(&self, session: u64, target: Target, resource: u32, source: &str) -> bool {
+        self.webview_target(session, target)
+            .is_some_and(|(slot, current)| {
+                resource == current && self.document_source(slot).as_deref() == Some(source)
+            })
+    }
+
     /// Report the first measured load of this mount while its source is still current.
     #[cfg(feature = "document-reader")]
     pub fn webview_loaded(
@@ -145,11 +153,28 @@ where
         resource: u32,
         source: &str,
     ) -> Result<(), String> {
-        let Some((slot, current)) = self.webview_target(session, target) else {
-            return Ok(());
-        };
-        if resource == current && self.document_source(slot).as_deref() == Some(source) {
+        if self.webview_current(session, target, resource, source) {
             self.companion_event(target.node, exact_plan::EventKind::Load, None)?;
+        }
+        Ok(())
+    }
+
+    /// Deliver a string from the worker's current first-party page (LLP 1231.000 D30).
+    #[cfg(feature = "document-reader")]
+    pub fn webview_message(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+        message: &str,
+    ) -> Result<(), String> {
+        if message.len() <= 4096 && self.webview_current(session, target, resource, source) {
+            self.companion_event(
+                target.node,
+                exact_plan::EventKind::Message,
+                Some(exact_plan::Value::str(message)),
+            )?;
         }
         Ok(())
     }

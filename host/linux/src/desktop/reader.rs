@@ -13,9 +13,20 @@ use std::{
     },
 };
 use webkit6::{self as web, prelude::*};
+#[cfg(feature = "guest-trial")]
+mod bundle;
+#[cfg(feature = "guest-trial")]
+pub(super) use bundle::Message;
+
+#[derive(Clone)]
+enum Page {
+    Passive(Arc<str>),
+    #[cfg(feature = "guest-trial")]
+    Bundle(Arc<bundle::Bundle>),
+}
 
 /// Only admission can add bundled documents. A computed source has no file key.
-pub struct Documents(Vec<(usize, Arc<str>)>);
+pub struct Documents(Vec<(usize, Page)>);
 
 impl crate::Http for Documents {
     fn documents(&self) -> Option<&Documents> {
@@ -26,6 +37,15 @@ impl crate::Http for Documents {
 impl Documents {
     pub fn read(plan: &exact_plan::Plan, root: &std::path::Path) -> Result<Self, String> {
         let files = exact_core_link::reader::documents(plan, root, false, "Linux", false)?;
+        Self::checked(
+            files
+                .into_iter()
+                .map(|(key, body)| (key, Page::Passive(body.into())))
+                .collect(),
+        )
+    }
+
+    fn checked(files: Vec<(usize, Page)>) -> Result<Self, String> {
         // WebKit aborts during process creation when the OS denies
         // bubblewrap a user namespace. Check before opening the window.
         if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some()
@@ -51,12 +71,7 @@ impl Documents {
                 "The Linux reader requires a working WebKit process sandbox on this system.".into(),
             );
         }
-        Ok(Self(
-            files
-                .into_iter()
-                .map(|(key, body)| (key, body.into()))
-                .collect(),
-        ))
+        Ok(Self(files))
     }
 
     pub(super) fn packet(
@@ -77,8 +92,12 @@ impl Documents {
             .iter()
             .find(|(key, _)| *key == resource as usize)
             .map(|(_, body)| body.clone())
-            .or_else(|| inline(&source).map(Arc::from))
-            .filter(|body| !body.contains('\0'));
+            .or_else(|| inline(&source).map(|text| Page::Passive(text.into())))
+            .filter(|page| match page {
+                Page::Passive(body) => !body.contains('\0'),
+                #[cfg(feature = "guest-trial")]
+                Page::Bundle(bundle) => bundle.entry == *source,
+            });
         let grant = Grant {
             visit,
             session: scene.header.session,
@@ -121,7 +140,7 @@ fn inline(url: &str) -> Option<String> {
 
 pub(super) struct Packet {
     grant: Grant,
-    body: Option<Arc<str>>,
+    body: Option<Page>,
     size: Size,
 }
 
@@ -388,13 +407,35 @@ fn refuse(owner: &Weak<Load>) {
 const RULE: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'; connect-src 'none'";
 
-async fn start(owner: &Weak<Load>, body: Arc<str>) -> Option<()> {
+async fn start(owner: &Weak<Load>, page: Page) -> Option<()> {
+    match page {
+        Page::Passive(body) => {
+            let view = prepare(owner, glib::Bytes::from_static(RULE), POLICY, None).await?;
+            navigation(&view, owner.clone(), "about:blank".into());
+            // The read-only document is one tab stop. WebKit's hidden text input
+            // otherwise traps Tab even on a page with no interactive elements.
+            view.set_can_focus(false);
+            // Standards mode keeps body metrics independent of the old viewport.
+            let html = format!(
+                r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{POLICY}">{body}"#
+            );
+            view.load_html(&html, None);
+            Some(())
+        }
+        #[cfg(feature = "guest-trial")]
+        Page::Bundle(bundle) => bundle.open(owner).await,
+    }
+}
+
+async fn prepare(
+    owner: &Weak<Load>,
+    rules: glib::Bytes,
+    policy: &str,
+    context: Option<&web::WebContext>,
+) -> Option<web::WebView> {
     let dir = tempfile::tempdir().ok()?;
     let store = web::UserContentFilterStore::new(dir.path().to_str()?);
-    let rule = store
-        .save_future("offline", &glib::Bytes::from_static(RULE))
-        .await
-        .ok()?;
+    let rule = store.save_future("offline", &rules).await.ok()?;
     let load = owner.upgrade()?;
     let manager = web::UserContentManager::new();
     manager.add_filter(&rule);
@@ -403,7 +444,9 @@ async fn start(owner: &Weak<Load>, body: Arc<str>) -> Option<()> {
         return None;
     }
     let settings = web::Settings::builder()
-        .enable_javascript_markup(false)
+        .enable_javascript_markup(context.is_some())
+        .enable_webrtc(false)
+        .enable_media_stream(false)
         .allow_file_access_from_file_urls(false)
         .allow_universal_access_from_file_urls(false)
         .allow_modal_dialogs(false)
@@ -413,10 +456,15 @@ async fn start(owner: &Weak<Load>, body: Arc<str>) -> Option<()> {
         .enable_webgl(false)
         .javascript_can_open_windows_automatically(false)
         .build();
-    let view = web::WebView::builder()
+    session.connect_download_started(|_, download| download.cancel());
+    let mut builder = web::WebView::builder();
+    if let Some(context) = context {
+        builder = builder.web_context(context);
+    }
+    let view = builder
         .network_session(&session)
         .user_content_manager(&manager)
-        .default_content_security_policy(POLICY)
+        .default_content_security_policy(policy)
         .settings(&settings)
         .build();
     view.connect_permission_request(|_, r| {
@@ -439,7 +487,8 @@ async fn start(owner: &Weak<Load>, body: Arc<str>) -> Option<()> {
         refuse(&failed);
         true
     });
-    navigation(&view, owner.clone());
+    view.connect_script_dialog(|_, _| true);
+    view.connect_enter_fullscreen(|_| true);
     let ready = owner.clone();
     view.connect_load_changed(move |view, event| {
         if event == web::LoadEvent::Finished {
@@ -451,21 +500,29 @@ async fn start(owner: &Weak<Load>, body: Arc<str>) -> Option<()> {
             }
         }
     });
-    // The read-only document is one tab stop. WebKit's hidden text input
-    // otherwise traps Tab even on a page with no interactive elements.
-    view.set_can_focus(false);
     load.root.add_overlay(&view);
-    // Standards mode keeps body metrics independent of the old viewport.
-    let html = format!(
-        r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{POLICY}">{body}"#
-    );
-    view.load_html(&html, None);
-    Some(())
+    Some(view)
 }
 
-fn navigation(view: &web::WebView, owner: Weak<Load>) {
+fn navigation(view: &web::WebView, owner: Weak<Load>, expected: String) {
     let first = Cell::new(true);
     view.connect_decide_policy(move |_, decision, kind| {
+        #[cfg(feature = "guest-trial")]
+        if kind == web::PolicyDecisionType::Response && expected != "about:blank" {
+            let allowed = decision
+                .downcast_ref::<web::ResponsePolicyDecision>()
+                .is_some_and(|d| {
+                    d.is_main_frame_main_resource()
+                        && d.is_mime_type_supported()
+                        && d.request().and_then(|r| r.uri()).as_deref() == Some(expected.as_str())
+                });
+            if allowed {
+                decision.use_();
+            } else {
+                decision.ignore();
+            }
+            return true;
+        }
         let nav = decision
             .downcast_ref::<web::NavigationPolicyDecision>()
             .and_then(|d| d.navigation_action())
@@ -476,7 +533,7 @@ fn navigation(view: &web::WebView, owner: Weak<Load>) {
             .and_then(|mut a| a.request())
             .and_then(|r| r.uri());
         if kind != web::PolicyDecisionType::NavigationAction
-            || nav.as_deref() != Some("about:blank")
+            || nav.as_deref() != Some(expected.as_str())
             || !first.replace(false)
         {
             decision.ignore();

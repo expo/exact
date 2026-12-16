@@ -439,6 +439,7 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   view.paddingQueries += 1
   guard revision == 9 && (node == 11 || node == 12) else { return nil }
+  if node == 12, let paid = view.sideCredit { return ExactScrollClearance(padding: paid, credit: paid) }
   return ExactScrollClearance(padding: view.used ?? view.padding, credit: view.padding)
 }
 @MainActor func usesScrollTerms(_ view: SessionView) -> Bool { view.reportsTerms }
@@ -457,6 +458,7 @@ final class SessionView: UIView {
   var paddingQueries = 0
   var terms = ExactScrollTerms()
   var padding = ExactSafeAreaInsets()
+  var sideCredit: ExactSafeAreaInsets?
   var used: ExactSafeAreaInsets?
   var views: [UInt32: UIView] = [:]
   var snapshot: ProbeSnapshot? = ProbeSnapshot()
@@ -1332,6 +1334,14 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     fs::write(&vp_path, paid).unwrap();
     let paid_bin = tmp.path().join("credited_accessibility");
     compile(&fold_path, &paid_bin);
+    let clipped = vp_src.replace(
+        "let sides = stripSides(port, revision, paid)",
+        "let sides = UIEdgeInsets.zero",
+    );
+    assert_ne!(clipped, vp_src);
+    fs::write(&vp_path, clipped).unwrap();
+    let clipped_bin = tmp.path().join("clipped_strip");
+    compile(&fold_path, &clipped_bin);
     fs::write(&vp_path, &vp_src).unwrap();
 
     // W1 negative control 1: forgetting `out.present = true` MUST fail the iOS 26+ regions check.
@@ -1399,6 +1409,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
 
     for (seed, expected) in [
         (paid_bin, "accessibility entered covered space"),
+        (clipped_bin, "the safe-width strip clipped the next card"),
         (window_bin, "wrong controller regions"),
         (depth_bin, "keyboard depth outside sheet coordinates"),
         (seed_reg_bin, "ExactLayoutRegions.present = true"),

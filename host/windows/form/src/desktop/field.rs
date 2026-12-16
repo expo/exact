@@ -25,6 +25,24 @@ enum Active {
 enum Input {
     Move(Motion, bool, u16),
     Unit(u16, u16),
+    Key(EditKey, u16),
+}
+
+#[derive(Clone, Copy)]
+enum EditKey {
+    Break,
+    Delete { forward: bool },
+    DeleteWord { forward: bool },
+}
+
+impl EditKey {
+    fn apply(self, store: &Store, count: u16) -> Result<()> {
+        match self {
+            Self::Break => store.insert_breaks(count),
+            Self::Delete { forward } => store.delete_repeated(forward, count),
+            Self::DeleteWord { forward } => store.delete_words(forward, count),
+        }
+    }
 }
 
 struct Pending {
@@ -46,10 +64,10 @@ impl Pending {
             return None;
         };
         (store.edit_target().as_ref() == Some(&self.target))
-            .then(|| (*motion, self.moves_before_typing(store)))
+            .then(|| (*motion, self.moves_before_edit(store)))
     }
 
-    fn moves_before_typing(&self, store: &Store) -> bool {
+    fn moves_before_edit(&self, store: &Store) -> bool {
         use Motion::{Down, Left, LineEnd, LineStart, Right, Up};
 
         if !store.preparing() {
@@ -59,7 +77,7 @@ impl Pending {
             match input {
                 Input::Move(Left | Right | Up | Down | LineStart | LineEnd, ..) => (),
                 Input::Move(..) => return false,
-                Input::Unit(..) => return true,
+                Input::Unit(..) | Input::Key(..) => return true,
             }
         }
         false
@@ -229,8 +247,8 @@ impl Control {
         None
     }
 
-    // Only a visual movement needs the missing geometry. Keep typing
-    // directly in the live store until such a movement arrives.
+    // Only a visual movement needs the missing geometry. Apply edits
+    // directly to the live store until such a movement arrives.
     unsafe fn buffer(&self, window: &Window, mut input: Input) -> Result<bool> {
         if self.private.is_some() {
             return Ok(false);
@@ -310,11 +328,15 @@ impl Control {
                     binding.repeated_character(unit, count)?;
                     self.flush(window)?;
                 }
-            }
-            if !matches!(pending.inputs.front(), Some(Input::Unit(..))) {
-                if pending.inputs.is_empty() {
-                    return self.paint();
+                Input::Key(key, count) => {
+                    key.apply(&store, count)?;
+                    self.flush(window)?;
                 }
+            }
+            if pending.inputs.is_empty() {
+                return self.paint();
+            }
+            if matches!(pending.inputs.front(), Some(Input::Move(..))) {
                 let Some(target) = store.edit_target() else {
                     return self.paint();
                 };
@@ -434,9 +456,9 @@ impl Control {
                     (0, queued)
                 }
             };
-            let result = if let Some((motion, typing)) = key {
+            let result = if let Some((motion, editing)) = key {
                 self.line
-                    .prepare_for_key(&store, content, dpi, motion, typing)
+                    .prepare_for_key(&store, content, dpi, motion, editing)
             } else {
                 self.line.draw(&store, content, dpi, scroll).map(|_| ())
             };
@@ -607,6 +629,15 @@ impl Control {
         Ok(changed)
     }
 
+    unsafe fn edit_key(&self, window: &Window, key: EditKey, count: u16) -> Result<()> {
+        if !self.buffer(window, Input::Key(key, count))? {
+            key.apply(&self.store(), count)?;
+            self.flush(window)?;
+            self.paint()?;
+        }
+        Ok(())
+    }
+
     unsafe fn character(&self, window: &Window, unit: u16, count: u16) -> Result<bool> {
         let active = self.active.borrow().clone();
         match active.as_deref() {
@@ -721,7 +752,8 @@ impl Control {
         let ctrl = GetKeyState(VK_CONTROL.0.into()) < 0 && GetKeyState(VK_MENU.0.into()) >= 0;
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let count = (msg.lParam.0 as u16).max(1);
-        if matches!(key, VK_RETURN | VK_DELETE | VK_BACK) {
+        // Shift+Delete cuts only if the preceding keys left a selection.
+        if (key == VK_DELETE && shift && !ctrl) || (key == VK_RETURN && !self.multiline) {
             self.resume(window, true)?;
         }
         match key {
@@ -739,11 +771,7 @@ impl Control {
                 drop(active);
                 window.tab(Some(self.hwnd), shift)?;
             }
-            VK_RETURN if self.multiline => {
-                self.store().insert_breaks(count)?;
-                self.flush(window)?;
-                self.paint()?;
-            }
+            VK_RETURN if self.multiline => self.edit_key(window, EditKey::Break, count)?,
             VK_RETURN if self.submit => {
                 if !submit || ctrl || shift {
                     return Ok(true);
@@ -767,15 +795,15 @@ impl Control {
                 let forward = key == VK_DELETE;
                 if let Some(private) = &self.private {
                     self.change(window, private, |p| p.delete_key(forward, ctrl, count))?;
+                    self.paint()?;
                 } else {
-                    if ctrl {
-                        self.store().delete_words(forward, count)?;
+                    let edit = if ctrl {
+                        EditKey::DeleteWord { forward }
                     } else {
-                        self.store().delete_repeated(forward, count)?;
-                    }
-                    self.flush(window)?;
+                        EditKey::Delete { forward }
+                    };
+                    self.edit_key(window, edit, count)?;
                 }
-                self.paint()?;
             }
             _ => {
                 let motion = match key {

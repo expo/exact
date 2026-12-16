@@ -177,6 +177,36 @@ On the Duo simulator with iOS 27.1 the home route expanded from 466 to 951 point
 
 With LLP 1263.001 D1 the expanded root and selected detail use the same native split arrangement. The primary page reported 82 points of top and bottom clearance. The secondary stack reported 320 points on the left and 84 on the right. Folding returned the primary page to the screen with 24 points above and 34 below. Check controller identity across selection and clearing, a one-point gap and disappearance of the second frame. A secondary stack with zero pages exposed Hide Sidebar but lost Show Sidebar after the first tap. A blank native page gave UIKit the missing navigation item. In both the reference and the revised host the two controls measured 40 by 40 points at (256, 28) and (24, 28). After reopening and selecting the first destination, the Asia strip began at (320, 377⅔) in both. The section name had the same frame but appeared as static text in the reference and a generic element in the revised host. Check accessibility and sidebar row style separately.
 
+### R25. A heading can have the right frame and lose its text role
+
+The Asia section label in R24 had the header trait. A query for static text returned zero matches in the port and one in the reference. On iOS 26.5 the same difference affected both the mounted and synthesized text fixtures. A bare label did not supply the missing trait to a direct traits read. Use the two explicit traits in LLP 1263.004 D9. Keep the heading role on grouped content and verify the replacement control on reuse.
+
+### R26. A picture link can lose its corners on first display
+
+The first card in the Asia strip measured 196 by 140 points. Its control had a mask of zero width and height. Styling runs before mounting assigns the new bounds. This also leaves a resized link with its old mask. Use the frame from the publication that supplies the paint, as for a plain box in LLP 1263.003. Check that the mask excludes the corner and keeps the far edge on first display and after widening the link. Scrollers still need the live bounds origin.
+
+### R27. Equal travel can hide a clipped card
+
+On the open Duo simulator the vertical list occupied 951 points. It reserved 320 on the left and 84 on the right. The Asia strip’s 658 points of content travelled 111 points inside a 547 point reading area in both builds. The port stopped drawing at x = 867. The reference showed the next photograph to the screen edge.
+
+A wider native viewport alone lost the start of the strip. UIKit supplied both insets for a wide scrollable child placed directly in the list. A plain group filling only the safe width yielded zero on both sides. The list’s own measured padding credit distinguishes that group from a fixed gutter. Reuse the scroll adjustment in LLP 1245.000 S3 for any remainder. The first card still starts at x = 348 and the last ends at x = 853 after a swipe. The accessible width stays 547. No card needs a new layout.
+
+### R28. A button can lose its foreground without losing its tint
+
+On a folded Duo simulator the prominent glass button over the photograph had black text on all five launches. It turned white after opening the device. A UIKit button in the same parent had white text, the same indigo tint and no explicit foreground. Clearing the configured label’s attributed text in a plain title update reproduced the loss. Leave the label to the configuration under LLP 1258.003 D1. All five launches then showed white text, as did four launches of the reference. The test on iOS 26.5 also checks that recycling releases the configuration.
+
+### R29. A compact card can cover the native sidebar
+
+The Duo simulator on iOS 27.1 placed the first row at (20, 82) in a 320-point primary column. The reference and the port agreed on the 280 by 52 point hit area. The port retained a grouped card, separators and three disclosure symbols over the column material. Clearing only the generated fills and the content backing exposed UIKit’s material without changing the scroll’s 82-point top and bottom insets.
+
+With LLP 1263.001 D1, a fresh expanded root had no selection. The selected trait followed Landmarks, a nested landmark, Collections, Map and Landmarks again. All three link frames stayed fixed. Hiding and showing the sidebar preserved the search field and the detail strip’s position in both builds. Folding the home page brought back the card, separators and arrows. The probe checks duplicate links, a full-width visit key and a change of background ownership while attached. The check covers a grouped list in the shared native split. It leaves other split presentations and desktop sidebars open.
+
+### R30. A gradient with the right stops can still draw nothing
+
+On the Duo simulator with iOS 27.1 the first three photo overlays measured 196 by 140 points. Their gradient layers measured zero by zero. The UIKit style pass saw the view’s previous bounds. The route and sheet probe on iOS 26.5 reproduced the failure on first display and resize. Sharing the clip’s published size fixed both. Giving the probe a stale initial frame still fails the first check.
+
+Compare the central 496 pixels of each of the first two Asia cards in the expanded view. Across the lower 210 rows the mean absolute channel difference from the reference fell from 28.76 to 2.56 on a scale of 0 to 255. Across the upper 210 rows it stayed at 1.33. The measurement includes the captions and does not establish exact text or image sampling parity. See LLP 1263.001 D2.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

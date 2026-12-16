@@ -4,7 +4,22 @@ let groupedSeparatorEnd: CGFloat = 20
 
 func suppressLayerActions(_ layer: CALayer) {}
 
-enum SceneTable { case site }
+enum SceneTable: UInt32 { case site, href, entry }
+struct ExactSceneEntry { var visit: UInt64 }
+struct ExactSceneChrome {
+  let scroll: UInt32 = 9
+  var implicit_backgrounds: UInt32 = 3
+}
+struct ExactScenePaint {
+  var background_light: UInt32 = 1
+  var background_dark: UInt32 = 2
+}
+struct ExactSceneHref { var external: UInt32 }
+func stringBytes(_ read: (Int) -> String) -> String { read(0) }
+func exact_snapshot_side_text(_ scene: Snapshot, _ code: UInt32, _ id: UInt64, _: Int) -> String {
+  if code == SceneTable.entry.rawValue { return id == scene.visit ? scene.path : "" }
+  return scene.links[id] ?? ""
+}
 enum SceneFlag { static let layoutRtl: UInt32 = 1 }
 enum SceneState { static let hidden: UInt32 = 1 }
 
@@ -19,21 +34,35 @@ struct ExactSceneNode {
 }
 
 final class Snapshot {
+  var raw: Snapshot { self }
+  let visit = UInt64.max - 7
+  var path = "/one"
+  var links: [UInt64: String] = [2: "/one", 3: "/two"]
   var rows: [UInt32] = [2, 3, 4]
   var marks: [UInt32: UInt32] = [2: 1, 3: 1, 4: 1]
   var nodes: [UInt32: ExactSceneNode] = [:]
+  var reads = 0
   func children(_ id: UInt32) -> [UInt32] {
     switch id {
+    case 9:
+      reads += 1
+      return [8]
+    case 8: return [1]
     case 1: return rows
-    case 2: return [5]
+    case 2: return arrow ? [7, 5] : [5]
     case 3: return [6, 7]
     default: return []
     }
   }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var arrow = false
   var symbol: UInt32? = 6
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    marks[id].map(ExactSceneSite.init) as? T
+    switch table {
+    case .entry: return nil
+    case .href: return links[UInt64(id)].map { _ in ExactSceneHref(external: 0) } as? T
+    case .site: return marks[id].map(ExactSceneSite.init) as? T
+    }
   }
   func parent(_ id: UInt32) -> Int64 { 1 }
   func pixelRect(_ rect: CGRect, in parent: Int64) -> CGRect {
@@ -43,10 +72,25 @@ final class Snapshot {
 }
 
 func isSymbolSource(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
-  id == snapshot.symbol
+  id == snapshot.symbol || snapshot.arrow && id == 5
 }
 
 final class SessionView: UIView {
+  var snapshot: Snapshot?
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
+  var chromeRow = ExactSceneChrome()
+  func chrome(_ id: UInt32) -> ExactSceneChrome? { id == 10 ? chromeRow : nil }
+  func currentImageSource(_ scene: Snapshot, _ id: UInt32) -> String {
+    id == 5 ? "chevron.forward" : "building.columns"
+  }
+  var backgrounds: [UInt32: UInt32] = [:]
+  func style(_ id: UInt32) {
+    var paint = ExactScenePaint()
+    adjustSidebarPaint(self, id, &paint)
+    precondition(
+      paint.background_light == 0 ? paint.background_dark == 0 : paint.background_dark == 2)
+    backgrounds[id] = paint.background_light
+  }
   let groupedLines = GroupedLines()
   var layers: [UInt32: CALayer] = [:]
   var views: [UInt32: UIView] = [:]
@@ -128,6 +172,52 @@ final class SessionView: UIView {
     scene.marks = [:]
     painter.apply(host, scene, [1, 2, 3], [])
     precondition(fill.sublayers?.isEmpty != false)
+    if #available(iOS 26.0, *) {
+      host.snapshot = scene
+      scene.arrow = true
+      scene.marks = [2: 1, 3: 1]
+      for id: UInt32 in [2, 3, 5, 6] { host.views[id] = UIView() }
+      let home = UIViewController()
+      home.view.tag = 10
+      home.view.backgroundColor = .red
+      home.view.isOpaque = true
+      let page = UIViewController()
+      page.view.tag = 20
+      let primary = UINavigationController(rootViewController: home)
+      let detail = UINavigationController(rootViewController: page)
+      host.entryByNode[20] = ExactSceneEntry(visit: scene.visit)
+      painter.apply(host, scene, [2, 3], [])
+      precondition(fill.sublayers?.count == 1)
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(home.view.backgroundColor == .clear && !home.view.isOpaque)
+      precondition(host.backgrounds == [1: 0, 9: 0, 10: 0])
+      precondition(fill.sublayers?.isEmpty != false)
+      precondition(host.views[5]!.isHidden && !host.views[6]!.isHidden)
+      let first = host.views[2]!
+      let second = host.views[3]!
+      let plate = first.subviews.first
+      precondition(plate != nil && first.accessibilityTraits.contains(.selected))
+      let reads = scene.reads
+      painter.apply(host, scene, [9], [10])
+      precondition(reads > 0 && scene.reads == reads)
+      detail.pushViewController(UIViewController(), animated: false)
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(first.subviews.first === plate)
+      host.chromeRow.implicit_backgrounds = 1
+      scene.links[3] = "/one"
+      painter.apply(host, scene, [3], [9])
+      precondition(host.backgrounds[9] == 1 && host.backgrounds[10] == 0)
+      precondition(first.subviews.isEmpty && second.subviews.isEmpty)
+      scene.links[2] = "/other"
+      painter.apply(host, scene, [2], [9])
+      precondition(!first.accessibilityTraits.contains(.selected))
+      precondition(second.accessibilityTraits.contains(.selected))
+      refreshSidebar(host, primary, nil, force: false)
+      precondition(!second.accessibilityTraits.contains(.selected) && second.subviews.isEmpty)
+      precondition(home.view.backgroundColor == .red && home.view.isOpaque)
+      precondition(host.backgrounds == [1: 1, 9: 1, 10: 1])
+      precondition(!host.views[5]!.isHidden && fill.sublayers?.count == 1)
+    }
     print("grouped rows passed")
   }
 }

@@ -24,7 +24,7 @@ fn seeded_hidden_submit_honors_key_order_and_undo() {
     let plan = FormPlan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     unsafe {
         exact_windows::with_window(Some(root), |hwnd| {
-            check_form(HWND(hwnd), plan, None).map_err(|e| e.to_string())
+            check_form(HWND(hwnd), plan, Trial::Submit).map_err(|e| e.to_string())
         })
         .unwrap();
         UnregisterClassW(

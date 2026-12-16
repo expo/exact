@@ -35,10 +35,21 @@ cargo run --release -p exact-windows --features quads -- target/tally.plan
 ```
 
 The first run uses GDI. The second sends the same pixels to DirectComposition
-on the WARP software adapter. The third requests hardware D3D11. It draws
-eligible opaque fills directly and uploads a CPU frame when a page includes
-bitmap text, as the tally does. Run `cargo test -p exact-windows --test quads`
-to check fill order and transitions between the two paths.
+on the WARP software adapter. The third requests hardware D3D11. It draws the
+tally’s opaque backgrounds, button faces and bitmap labels in one draw.
+Press **Tab** to show keyboard focus. The inverted control needs a CPU
+frame. Click **Admit** to return to hardware drawing. Translucent text
+and text under a rounded clip also use a CPU frame.
+
+Check the commands and compare the shader output with the CPU image.
+The last command needs a hardware D3D11 adapter. The readback checks
+use offscreen textures and leave the desktop alone.
+
+```powershell
+cargo test -p exact-windows --test quads
+cargo test -p exact-windows --features quads --test shaders
+cargo test -p exact-windows --features quads --test shaders seeded_bitmap_labels_match_hardware_readback -- --ignored --nocapture
+```
 
 Repeat the pointer and keyboard steps at each scale. Resize, minimize
 and restore the window. Watch for uncovered edges, stale frames or shifted
@@ -143,6 +154,10 @@ alternate with Han or Hangul. Try a few hundred copies of
 `A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
 `1호선 2호선 3호선 4호선 `. Type two letters at the end, select
 across languages and check the selection after delete and undo.
+When you type again, the editor can drop the earlier draft as it
+prepares the text for Windows. For paragraphs that reuse font choices
+or shorten searches, it can also stop at the next font lookup.
+It measures the entire updated paragraph before showing it.
 
 Paste a few hundred copies of
 👍👍🏾👍🏻❤️🎶🤝 into Notes and immediately type two letters.
@@ -184,6 +199,12 @@ a trailing space, a combining sequence or a possible soft wrap can
 make the next character wait for the new position. A click, shortcut
 or focus change can pause briefly to finish that input. If a text service
 moves the selection first, the field beeps and cancels the waiting keys.
+
+In Notes, paste a long English paragraph. Immediately press Up, Home
+and Delete. The first character on the previous visual line disappears.
+Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
+These keys keep their order while Windows wraps the paragraph. Tab
+finishes the edits before moving focus.
 
 Moving the window keeps a scrolled note in place. In Notes, separate
 two long paragraphs by several screens of short lines. Jump between
@@ -328,6 +349,16 @@ launch the test in the interactive session.
 
 ```powershell
 cargo test -p exact-windows-form --bin exact-windows-form seeded_hidden_submit -- --ignored
+```
+
+Run the [editing key test](form/tests/desktop/reflow.rs) alone in the
+same signed-in session. It creates its own desktop, sets modifiers on
+the [test thread](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate)
+and sends messages to the draft. It compares edits during wrapping with
+the same edits on painted lines, then checks Undo, Tab and a length limit.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait -- --ignored --nocapture
 ```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
@@ -563,9 +594,10 @@ cargo test --release -p exact-windows --test line -- --ignored --nocapture
 
 To check [typing during layout](tests/multiline/reflow/dense.rs)
 alone, run this command in a signed-in Windows session. The test
-uses a separate desktop for its own window. It compares pixels,
-caret position, selection and text service hits with fresh layout
-at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+uses a separate desktop for its own window. It sends a second
+letter both before and after the first goes to the layout worker.
+It compares pixels, caret position, selection and text service hits
+with fresh layout at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
 when running over SSH.
 
 ```powershell

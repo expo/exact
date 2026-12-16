@@ -305,26 +305,19 @@ impl Line {
         self.render(store, rect, dpi, scroll, Navigation::Paint, false)
     }
 
-    /// Request the missing rows for a queued key. If typing follows,
-    /// keep the old pixels until the character is accepted or refused.
+    /// Request the missing rows for a queued key. If an edit follows,
+    /// keep the old pixels until the edit is accepted or refused.
     pub fn prepare_for_key(
         &self,
         store: &Store,
         rect: RECT,
         dpi: u32,
         motion: Motion,
-        before_typing: bool,
+        before_edit: bool,
     ) -> Result<()> {
-        require(!store.is_composing() && (!before_typing || store.preparing()))?;
-        self.render(
-            store,
-            rect,
-            dpi,
-            0,
-            Navigation::Queued(motion),
-            before_typing,
-        )
-        .map(|_| ())
+        require(!store.is_composing() && (!before_edit || store.preparing()))?;
+        self.render(store, rect, dpi, 0, Navigation::Queued(motion), before_edit)
+            .map(|_| ())
     }
 
     /// A pointer hit or visual motion must precede any following edit.
@@ -347,7 +340,7 @@ impl Line {
         dpi: u32,
         scroll: i32,
         navigation: Navigation,
-        before_typing: bool,
+        before_edit: bool,
     ) -> Result<usize> {
         require(
             rect.right > rect.left && rect.bottom > rect.top && dpi > 0 && !store.hwnd.is_invalid(),
@@ -392,7 +385,7 @@ impl Line {
                     .filter(|_| doc.units() == 0 && mark.is_none());
                 (doc.selection(), mark, placeholder)
             };
-            if before_typing && view.caret(store.active_end(&selection))?.is_some() {
+            if before_edit && view.caret(store.active_end(&selection))?.is_some() {
                 // Retain the full view for undo. The outstanding paint keeps
                 // pointer hits and text services from reading its coordinates.
                 self.keep_layout(store, &view);

@@ -1,47 +1,13 @@
 //! Compare interactive font fallback and native layout through selection and undo.
 use super::*;
-use windows::Win32::{
-    System::{StationsAndDesktops::*, Threading::*},
-    UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
-};
-use windows_core::{Owned, HSTRING, PCWSTR};
-
-struct Restore(HDESK);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = SetThreadDesktop(self.0);
-        }
-    }
-}
+#[path = "../../desktop/isolated.rs"]
+mod isolated;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 #[test]
 #[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
-    // Keep the focus and pixel checks on a desktop the user never sees.
-    let thread = unsafe { GetCurrentThreadId() };
-    let prior = unsafe { GetThreadDesktop(thread)? };
-    let name = HSTRING::from(format!("ExactReflow{}x{thread}", std::process::id()));
-    let desktop = unsafe {
-        Owned::new(CreateDesktopW(
-            &name,
-            PCWSTR::null(),
-            None,
-            Default::default(),
-            DESKTOP_CREATEWINDOW.0
-                | DESKTOP_CREATEMENU.0
-                | DESKTOP_READOBJECTS.0
-                | DESKTOP_WRITEOBJECTS.0,
-            None,
-        )?)
-    };
-    let _restore = Restore(prior);
-    unsafe {
-        SetThreadDesktop(*desktop)?;
-        assert_ne!(*desktop, prior);
-        assert_eq!(GetThreadDesktop(thread)?, *desktop);
-    }
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
     unsafe {
@@ -69,10 +35,25 @@ fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
         dense_typing(hwnd, &"🇨🇦🇯🇵🇺🇸🇨🇳🏴‍☠️".repeat(60), dpi)?;
     }
     dense_typing(hwnd, &"🇺🇦❤️🇬🇧❤️".repeat(450), 96)?;
-    dense_typing(hwnd, &"👍👍🏾👍🏻❤️🎶🤝".repeat(400), 96)
+    dense_typing(hwnd, &"👍👍🏾👍🏻❤️🎶🤝".repeat(400), 96)?;
+    for dpi in [96, 120, 144, 192] {
+        for (phrase, count) in [
+            ("Latin עברית كتب ", 4096),
+            ("第1区 第2区 第3区 第4区 ", 420),
+            ("불🔥떡🍡호랑이🐯콩🌱", 500),
+            ("young trees grow ", 4096),
+        ] {
+            typing(hwnd, &phrase.repeat(count), dpi, true)?;
+        }
+    }
+    Ok(())
 }
 
 fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
+    typing(hwnd, text, dpi, false)
+}
+
+fn typing(hwnd: HWND, text: &str, dpi: u32, submit_first: bool) -> Result<()> {
     let offset = text.encode_utf16().count();
     let mut doc = Document::new(FIELD, 1, text).unwrap();
     doc.select(offset..offset).unwrap();
@@ -80,11 +61,14 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
     store.enable_history();
     let binding = Binding::focus(&store)?;
     let line = Line::interactive(hwnd)?;
+    let initial = Instant::now();
     assert_eq!(
         line.paint(&store, RECTANGLE, dpi).unwrap_err().code(),
         TS_E_NOLAYOUT
     );
     finish(hwnd, &line, &store, RECTANGLE, dpi)?;
+    unsafe { GdiFlush().ok()? };
+    let initial = initial.elapsed();
     let start = Instant::now();
     for unit in "WX".encode_utf16() {
         binding.character(unit)?;
@@ -93,6 +77,14 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
             TS_E_NOLAYOUT
         );
         assert!(store.owned_caret()?.is_none());
+        if submit_first && unit == u16::from(b'W') {
+            // Service the repaint that submits W before delivering X.
+            await_paint(hwnd, Instant::now() + Duration::from_secs(10))?;
+            assert_eq!(
+                line.paint(&store, RECTANGLE, dpi).unwrap_err().code(),
+                TS_E_NOLAYOUT
+            );
+        }
     }
     let dispatch = start.elapsed();
     assert_eq!(store.selection(), offset + 2..offset + 2);
@@ -101,7 +93,7 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
         GdiFlush().ok()?;
     }
     println!(
-        "{offset} units at {dpi} dpi, two dispatches {dispatch:?}, through flush {:?}",
+        "{offset} units at {dpi} dpi, submitted={submit_first}, initial {initial:?}, two dispatches {dispatch:?}, through flush {:?}",
         start.elapsed()
     );
     let capture = || -> Result<_> {
