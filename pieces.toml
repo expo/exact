@@ -1931,6 +1931,7 @@ grow = [
   [63, "Commit authored keyboard measurements in input order through the viewport and settlement path (LLP 1263.002 D2)."],
   [78, "Toggle change-only checkbox and switch controls on hostless Event::Press and record fallback handler details."],
   [3, "Recognize the standard writer on GTK under the same declaration checks as the other native hosts (LLP 1231.000 D29)."],
+  [197, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
 ]
 
 [[piece]]
