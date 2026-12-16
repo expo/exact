@@ -1260,6 +1260,7 @@ grow = [
   [80, "Let an overflowing UIKit strip draw through side padding paid by its vertical parent (LLP 1245.000 S3)."],
   [3, "Leave a configured title label to UIKit during a button update (LLP 1258.003 D1)."],
   [229, "Present grouped links in the native sidebar and restore their compact appearance (LLP 1263.001 D1)."],
+  [7, "Share the published box size between direct UIKit gradients and clips (LLP 1263.001 D2)."],
 ]
 
 [[piece]]
