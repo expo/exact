@@ -519,7 +519,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }) {
       return
     }
-    let desiredGroups = Set(desired.map(\.group))
+    // UIKit fixes the presentation style at presentation time. Rebuild the
+    // affected chain on a size class change, retaining its visit controllers.
+    var desiredGroups = Set<UInt32>()
+    for item in desired {
+      if let nav = modals.navigation[item.group],
+        (nav.modalPresentationStyle == .fullScreen || nav.modalPresentationStyle == .overFullScreen) != (item.presentation == .fullscreen)
+      {
+        if nav.transitionCoordinator?.isInteractive == true { return }
+        break
+      }
+      desiredGroups.insert(item.group)
+    }
     let liveVisits = Set((snapshot?.entries ?? []).map(\.visit))
     let animateRetire =
       animateTransitions && !reusesRetiringModalController(desiredGroups, liveVisits)

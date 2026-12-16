@@ -211,12 +211,47 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
-    let projected = exact_route::project_stacks_for_viewport(
+    let mut requests = None;
+    let projected = exact_route::project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
         routes.splits(),
         geom,
+        |visit| {
+            requests
+                .get_or_insert_with(|| {
+                    use exact_core::scene_delta::{columns::Value, StringProperty};
+                    use exact_core_plan::vocab::PropId;
+                    let reader = session.reader();
+                    (0..reader.len())
+                        .filter_map(|i| {
+                            let row = reader.node_at(i)?;
+                            let fields = row.properties.carried()?;
+                            let Value::Str(value) =
+                                fields.get(PropId::NavigationPresentation as u16)?
+                            else {
+                                return None;
+                            };
+                            let request = match value.try_string().as_deref() {
+                                Ok("modal") => exact_route::StackPresentation::Sheet,
+                                Ok("push") => exact_route::StackPresentation::Push,
+                                Ok("fullscreen") => exact_route::StackPresentation::FullScreen,
+                                _ => return None,
+                            };
+                            let id = row
+                                .properties
+                                .owned(StringProperty::NavigationKey)
+                                .ok()??
+                                .parse::<u64>()
+                                .ok()?;
+                            Some((id, request))
+                        })
+                        .collect::<alloc::collections::BTreeMap<_, _>>()
+                })
+                .get(&visit)
+                .copied()
+        },
     );
     #[cfg(exact_native)]
     let mut modal_group_counts: alloc::collections::BTreeMap<u32, u32> =

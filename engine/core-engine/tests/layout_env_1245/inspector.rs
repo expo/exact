@@ -579,3 +579,81 @@ fn split_defaults_follow_the_primary_list_without_an_inspector() {
         );
     }
 }
+
+#[test]
+fn checkout_can_request_fullscreen_without_losing_its_modal_group() {
+    let source = r#"
+routes nav:
+  home "/":
+    checkout "/checkout" modal detents="large"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` testId="storefront":
+            text "Store"
+        if e.name == "checkout":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" testId="checkout":
+            text "Checkout"
+"#;
+    for (value, expected) in [
+        ("fullscreen", exact_scene::Presentation::FullScreen),
+        ("modal", exact_scene::Presentation::Sheet),
+    ] {
+        let plan = compile(&source.replace("fullscreen", value));
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+        engine.open("/checkout").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let id = node_id(&mut engine, "checkout");
+        let entry = scene
+            .entries()
+            .into_iter()
+            .find(|(e, _)| e.node == id)
+            .unwrap()
+            .0;
+        assert_ne!(entry.modal_group, 0);
+        assert_eq!(entry.presentation, expected as u32);
+        assert!(scene.inert(node_id(&mut engine, "storefront")));
+    }
+}
+
+#[test]
+fn compact_offer_can_request_a_push() {
+    let source = r#"
+routes nav:
+  home "/":
+    offer "/offer" modal-on-compact detents="large"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` testId="storefront":
+            text "Store"
+        if e.name == "offer":
+          column navigationKey=`${e.id}` navigationPresentation="push" testId="offer":
+            text "Checkout"
+"#;
+    for (value, expected) in [
+        ("push", exact_scene::Presentation::Push),
+        ("modal", exact_scene::Presentation::Sheet),
+    ] {
+        let plan = compile(&source.replace("push", value));
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+        engine.open("/offer").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let id = node_id(&mut engine, "offer");
+        let entry = scene
+            .entries()
+            .into_iter()
+            .find(|(e, _)| e.node == id)
+            .unwrap()
+            .0;
+        assert_eq!(entry.modal_group == 0, value == "push");
+        assert_eq!(entry.presentation, expected as u32);
+        assert!(scene.inert(node_id(&mut engine, "storefront")));
+    }
+}
