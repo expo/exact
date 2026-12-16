@@ -224,6 +224,7 @@ fn seeded_hardware_repaint_matches_a_fresh_field() -> Result<()> {
 }
 
 fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
+    compare_selections(hwnd, &line, &full)?;
     let end = [
         "a",
         "a\u{301}\u{302}\u{303}\u{304}",
@@ -286,6 +287,47 @@ fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
                     );
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+// The reference starts with a fresh view at each step, even on hardware.
+fn compare_selections(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
+    let field = Field {
+        session: 1,
+        generation: 1,
+        node: 2,
+    };
+    let phrase = "🦊 אבג e\u{301} 東京 불🔥떡🍡호랑이🐯콩🌱 ";
+    let text = phrase.repeat(15);
+    let end = text.encode_utf16().count();
+    let open = || Store::multiline(hwnd, Document::new(field, 1, &text).unwrap());
+    let store = open();
+    for dpi in [96, 120, 144, 192] {
+        let mut previous = None;
+        for range in [
+            end..end,
+            end - 1..end,
+            end - 4..end,
+            end - 3..end,
+            0..end,
+            0..3,
+            0..2,
+            2..2,
+            0..2,
+            end - 3..end,
+        ] {
+            let reference = open();
+            store.select_span(range.clone())?;
+            reference.select_span(range.clone())?;
+            let actual = sample(hwnd, &store, line, dpi)?;
+            let expected = sample(hwnd, &reference, full, dpi)?;
+            assert!(actual == expected, "stale selection {range:?} at {dpi} DPI");
+            if let Some(last) = previous {
+                assert!(actual.2 != last, "unchanged ink at {range:?}");
+            }
+            previous = Some(actual.2);
         }
     }
     Ok(())

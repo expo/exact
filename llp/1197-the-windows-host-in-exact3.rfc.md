@@ -297,6 +297,32 @@ and repaint on [system color changes](https://learn.microsoft.com/en-us/windows/
 Check that [selecting a color emoji](../host/windows/tests/multiline.rs)
 preserves its ink, line breaks and surrounding text.
 
+While the field has focus, a change of selection alone can reuse the
+ordinary and highlighted pixels. Require the same positioned layouts,
+size, DPI and drawing target. Exclude composition and decorated fields.
+Keep at most two 1 MiB layers. On the first selection, try to [copy the
+previous plain pixels](https://github.com/microsoft/WindowsAppSDK/blob/main/specs/dwritecore/DWriteCore.md)
+before painting. Otherwise draw the text and [copy the result](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1bitmap-copyfromrendertarget)
+before applying the highlight. Redraw if neither copy succeeds. Keep
+both layers when Shift crosses the anchor. Check the two system colors
+before reusing the highlight. Recompute the rectangles every time.
+
+[Compare each selection](../host/windows/form/tests/desktop/device.rs)
+with a fresh field on the same painter at 96, 120, 144 and 192 DPI.
+Check the caret, bounds and every pixel through both ends of the
+paragraph. Repeat with both copies forced to fail.
+
+On Windows 11 x64, fill a 406 × 110 field at 96 DPI with 450 repetitions
+of `불🔥떡🍡호랑이🐯콩🌱`. Start at the end. Hold Shift, alternate eight
+Left presses with eight Right presses and time each through the local
+window copy and GDI flush. Use four pairs of optimized software builds
+and reverse build order in the middle pairs. The median first press
+fell from 57.45 to 39.77 ms. After two presses, take the median of
+64 presses per run and the median across runs. It fell from 39.16 to
+0.31 ms. For 4,096 repetitions of `Latin עברית كتب ` it fell from
+2.38 to 0.32 ms. The first layout still took about 88 ms. These times
+exclude display presentation.
+
 A font or system setting change retires every cached layout. Advance
 the font generation to reject outstanding worker replies.
 
