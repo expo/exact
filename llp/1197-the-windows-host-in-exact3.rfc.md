@@ -396,11 +396,22 @@ This keeps mixed text on the worker when typing adds a few Latin letters.
 Keep private input on the window thread.
 
 From 1,024 units, also [use the worker](../host/windows/editor/src/tsf/viewport.rs)
-for frequent switches from ASCII letters to Han or Hangul. Ignore
-other units while counting. Require at least one such switch per
-32 units. Distinct labels can make every layout expensive during
-typing. Schedule them on the same basis as repeating labels.
-This decision alone enables neither font reuse nor shorter searches.
+for frequent switches from ASCII letters or digits to Han or Hangul.
+Ignore other units while counting. Require at least one such switch
+per 32 units. A number between labels can make Windows ask for a
+different font at every character. Schedule distinct and repeating
+labels alike. Keep font reuse and shorter searches independent of
+scheduling. A digit alone cannot enable either.
+
+On Windows 11 x64 build 26300, repeat `第1区 第2区 第3区 第4区 `
+420 times in a 406 × 110 field. Type W and X at the end and ask
+for paint after each. Compare four optimized pairs at 96, 120, 144
+and 192 DPI. Reverse build order in the middle two pairs. Across
+16 pairs, the median time to handle both keys fell from 62.81 to
+0.12 ms. Time through `GdiFlush` fell from 62.82 to 31.12 ms.
+With 420 copies of `1호선 2호선 3호선 4호선 ` the corresponding
+flush times were 29.36 and 14.28 ms. The worker measured only
+the final text. This excludes desktop composition.
 
 [Compare](../host/windows/tests/multiline/reflow/dense.rs) two insertions,
 undo, redo, caret, TSF hit, selection bounds and all 406 × 110 field

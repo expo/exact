@@ -1,12 +1,55 @@
 //! Compare interactive font fallback and native layout through selection and undo.
 use super::*;
+use windows::Win32::{
+    System::{StationsAndDesktops::*, Threading::*},
+    UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
+};
+use windows_core::{Owned, HSTRING, PCWSTR};
+
+struct Restore(HDESK);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetThreadDesktop(self.0);
+        }
+    }
+}
 
 #[test]
-#[ignore = "requires a focused Windows desktop"]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
+    // Keep the focus and pixel checks on a desktop the user never sees.
+    let thread = unsafe { GetCurrentThreadId() };
+    let prior = unsafe { GetThreadDesktop(thread)? };
+    let name = HSTRING::from(format!("ExactReflow{}x{thread}", std::process::id()));
+    let desktop = unsafe {
+        Owned::new(CreateDesktopW(
+            &name,
+            PCWSTR::null(),
+            None,
+            Default::default(),
+            DESKTOP_CREATEWINDOW.0
+                | DESKTOP_CREATEMENU.0
+                | DESKTOP_READOBJECTS.0
+                | DESKTOP_WRITEOBJECTS.0,
+            None,
+        )?)
+    };
+    let _restore = Restore(prior);
+    unsafe {
+        SetThreadDesktop(*desktop)?;
+        assert_ne!(*desktop, prior);
+        assert_eq!(GetThreadDesktop(thread)?, *desktop);
+    }
     let window = window()?;
     let hwnd = window.0;
-    show(hwnd)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetFocus(Some(hwnd));
+        assert_eq!(GetFocus(), hwnd);
+        UpdateWindow(hwnd).ok()?;
+    }
     dense_typing(
         hwnd,
         &"我在帮助打磨一个应用程序。希望它能帮助每个人。".repeat(212),
@@ -18,6 +61,8 @@ fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
         dense_typing(hwnd, &"A 東京駅 B 新宿駅 C 品川駅 ".repeat(460), dpi)?;
         dense_typing(hwnd, &"GPU 렌더링 CPU 테스트 16 ms ".repeat(400), dpi)?;
         dense_typing(hwnd, &"A 東京駅 B 新宿駅 C 品川駅 ".repeat(90), dpi)?;
+        dense_typing(hwnd, &"第1区 第2区 第3区 第4区 ".repeat(420), dpi)?;
+        dense_typing(hwnd, &"1호선 2호선 3호선 4호선 ".repeat(420), dpi)?;
         dense_typing(hwnd, &"GPU 렌더링 CPU 테스트 16 ms ".repeat(64), dpi)?;
         dense_typing(hwnd, &"불🔥떡🍡호랑이🐯콩🌱".repeat(90), dpi)?;
         dense_typing(hwnd, &"英🇬🇧日🇯🇵韓🇰🇷米🇺🇸".repeat(60), dpi)?;
@@ -66,6 +111,10 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
         Ok((caret, hit, pixels_across(hwnd, RECTANGLE, 406)?))
     };
     let placed = capture()?;
+    assert!(
+        placed.2.windows(2).any(|pair| pair[0] != pair[1]),
+        "blank field"
+    );
     assert!(store.undo()?);
     assert_eq!(line.draw(&store, RECTANGLE, dpi, 0)?, 0);
     assert_eq!(store.selection(), offset..offset);

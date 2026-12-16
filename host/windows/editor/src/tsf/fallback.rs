@@ -50,14 +50,14 @@ fn ascii_letter(c: u16) -> bool {
 // Frequent font changes can stall input even when every label is different.
 // Count switches during the density scan without changing which searches shorten.
 pub(super) fn defer_layout(units: usize, text: impl Iterator<Item = u16>) -> bool {
-    let mut latin = false;
+    let mut after_ascii = false;
     let mut switches = 0;
     let counted = text.inspect(|&c| {
-        if ascii_letter(c) {
-            latin = true;
-        } else if latin && label_unit(c) {
+        if ascii_letter(c) || matches!(c, 0x30..=0x39) {
+            after_ascii = true;
+        } else if after_ascii && label_unit(c) {
             switches += 1;
-            latin = false;
+            after_ascii = false;
         }
     });
     dense_fallback(units, counted) || (units >= DENSE_PARAGRAPH && switches * 32 >= units)

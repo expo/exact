@@ -138,10 +138,11 @@ the same question again. It drops the answers after measurement.
 
 Ordinary fields lay out a paragraph in the background from 8,192
 UTF-16 units. This can start at 1,024 units when Han characters
-or emoji fill most of the paragraph or Latin letters often alternate
-with Han or Hangul. Try a few hundred copies of `A 東京駅 B 新宿駅 C 品川駅 `
-or `GPU 렌더링 CPU 테스트 16 ms `. Type at the end, select across
-languages and check the selection after delete and undo.
+or emoji fill most of the paragraph or ASCII letters or digits often
+alternate with Han or Hangul. Try a few hundred copies of
+`A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
+`1호선 2호선 3호선 4호선 `. Type two letters at the end, select
+across languages and check the selection after delete and undo.
 
 Paste a few hundred copies of
 👍👍🏾👍🏻❤️🎶🤝 into Notes and immediately type two letters.
@@ -560,7 +561,18 @@ It excludes key delivery and desktop composition.
 cargo test --release -p exact-windows --test line -- --ignored --nocapture
 ```
 
-On the same desktop, check wrapped lines, CRLF, range geometry after
+To check [typing during layout](tests/multiline/reflow/dense.rs)
+alone, run this command in a signed-in Windows session. The test
+uses a separate desktop for its own window. It compares pixels,
+caret position, selection and text service hits with fresh layout
+at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+when running over SSH.
+
+```powershell
+cargo test --release -p exact-windows --test multiline seeded_dense_paragraph -- --ignored --nocapture
+```
+
+On an idle desktop, check wrapped lines, CRLF, range geometry after
 scrolling, changes of scale and selection across short lines. Compare
 arrow movement during layout against the painted DirectWrite field.
 Check the caret across Hebrew and Arabic runs. The long paragraph test measures
