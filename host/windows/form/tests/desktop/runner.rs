@@ -4,9 +4,6 @@ use std::{fs, io::Write, path::PathBuf};
 use windows::Win32::System::Threading::*;
 use windows_core::{Owned, HSTRING, PCWSTR, PWSTR};
 
-#[path = "../../../tests/desktop/isolated.rs"]
-mod isolated;
-
 struct Fixture(PathBuf);
 
 impl Drop for Fixture {

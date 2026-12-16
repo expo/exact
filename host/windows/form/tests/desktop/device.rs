@@ -9,8 +9,6 @@ use exact_windows_editor::{
 
 #[path = "../../../tests/field/window.rs"]
 mod desktop;
-#[path = "../../../tests/desktop/isolated.rs"]
-mod isolated;
 #[path = "../../../tests/field/readback.rs"]
 mod readback;
 
