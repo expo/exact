@@ -90,3 +90,34 @@ fn pane_regions_follow_placement_scroll_consumption_and_withdrawal() {
         expected
     );
 }
+
+#[test]
+fn edge_to_edge_scroll_ignores_top_but_keeps_bottom_scroll_clearance() {
+    let plan = compile(
+        r#"
+component App
+  view
+    main viewport-fit="cover" width="100%" height="100%"
+      scroll height="100%" -exact-safe-area-ignore="container top" testId="feed"
+        column height=1200
+"#,
+    );
+    let mut sample = sample_at(669., 951.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for top in [82., 24.] {
+        sample.safe_area.top = top;
+        sample.safe_area.bottom = 34.;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let feed = node_id(&mut engine, "feed");
+        let terms = engine.scroll_terms(scene.header.revision, feed).unwrap();
+        assert_eq!(terms.overlap.top, 0.);
+        assert_eq!(terms.overlap.bottom, 34.);
+    }
+}

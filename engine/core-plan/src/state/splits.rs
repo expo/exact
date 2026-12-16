@@ -235,12 +235,29 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
 
     /// Depth of the nearest reported band's overlap with a box, in layout units.
     pub fn local_safe_area(&self, slot: SlotId) -> Option<[i32; 4]> {
-        self.port_observation(slot, None)
+        self.observe_port(slot, None)
             .map(|(overlap, _, _, _)| overlap)
     }
 
-    /// Per-edge overlap, reach and distance from the extended bottom to the owner edge.
+    /// Scroll clearance honors the port's own ignored edges. Keep physical
+    /// safe-area measurements intact for env() and local_safe_area().
     pub fn port_observation(
+        &self,
+        slot: SlotId,
+        document: Option<OwnerBlock>,
+    ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
+        let (mut overlap, reach, gap, keyboard) = self.observe_port(slot, document)?;
+        if let Some(ignore) = self.ignored_edges(slot) {
+            for (edge, depth) in overlap.iter_mut().enumerate() {
+                if ignore.container & (1 << edge) != 0 {
+                    *depth = 0;
+                }
+            }
+        }
+        Some((overlap, reach, gap, keyboard))
+    }
+
+    fn observe_port(
         &self,
         slot: SlotId,
         document: Option<OwnerBlock>,
