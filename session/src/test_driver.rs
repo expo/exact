@@ -1,5 +1,5 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Op};
+use crate::api::{Answer, Commit, Input, Op, Range};
 use crate::client::Client;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
@@ -336,6 +336,23 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectDisabled {
+                target, disabled, ..
+            } => {
+                let question = Question::Disabled {
+                    test_id: target.clone(),
+                };
+                let Answer::Answered(Answered::Disabled(actual)) =
+                    call(client, Op::Sync(question))?
+                else {
+                    return Err(format!("could not read the disabled state of {target:?}"));
+                };
+                let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
+                if actual != *disabled {
+                    let expected = if *disabled { "disabled" } else { "enabled" };
+                    assertions.push(format!("expected {expected} {target:?}"));
+                }
+            }
             Step::ExpectState {
                 name,
                 comparison,
@@ -597,10 +614,35 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
 }
 
 fn post(client: &Client, step: &Step, event: Event) -> Result<(), String> {
-    match call(client, Op::Input(event))? {
-        Answer::Verdict(Verdict::Accepted) => Ok(()),
-        _ => Err(format!("the Contract test's {} was refused", step.kind())),
+    use exact_core_plan::TIMER_FIRE_LIMIT;
+
+    let before = matches!(event, Event::Clock { .. }).then(|| client.checkpoint());
+    let refused = || format!("the Contract test's {} was refused", step.kind());
+    let since = match (call(client, Op::Input(event))?, before) {
+        (Answer::Verdict(Verdict::Accepted), _) => return Ok(()),
+        (Answer::Verdict(Verdict::CommitRefused), Some(id)) => Range::Since(Some(id)),
+        _ => return Err(refused()),
+    };
+    let Answer::Record(turns) = call(client, Op::Record(since))? else {
+        return Err(refused());
+    };
+
+    // A failed action has a refused turn. The budget stops the advance between
+    // turns, after a full batch of accepted fires and before the next one.
+    let mut fires = 0;
+    for turn in turns {
+        match (turn.input, turn.commit) {
+            (Input::Clock { .. }, Commit::Accepted) => fires += 1,
+            (Input::Clock { .. }, Commit::Refused { cause }) => return Err(cause),
+            _ => {}
+        }
     }
+    if fires == TIMER_FIRE_LIMIT {
+        return Err(format!(
+            "The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps."
+        ));
+    }
+    Err(refused())
 }
 
 /// The interval of a `clock +N` or `clock +N real` argument, spelled as the parser writes

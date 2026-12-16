@@ -9,6 +9,11 @@ use exact_engine_api::*;
 use exact_plan::Plan;
 use exact_scene::Snapshot;
 
+#[path = "support/indexed.rs"]
+mod indexed;
+#[path = "support/line_clamp.rs"]
+mod line_clamp;
+
 const VIEWPORT: Viewport = Viewport {
     width: 390.,
     height: 844.,
@@ -1216,6 +1221,15 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
             | exact_core_plan::CENTERED_CAPTION
             | exact_core_plan::GUARD_CALLS
     );
+    // The same bit selects the regional reader in a product with keyed rows.
+    bits = 0;
+    pair!(
+        "hidden-scroll-text",
+        HIDDEN_TEXT,
+        "style.visibility",
+        "regions.arm-bindings"; [48., 0., 48.]
+    );
+    assert_eq!(bits, HIDDEN_TEXT);
     pair!("bound-block", 0, "style.value-unlinked"; [28., 0., 28.]);
     pair!("block-slot", 0, "style.value-unlinked"; [0., 24., 0.]);
     pair!("block-option", 0, "style.value-unlinked"; [24., 0., 24.]);
@@ -1449,3 +1463,6 @@ fn optional_display_selects_only_the_option_match() {
         assert_eq!(actual.item(button).unwrap().node.y, y);
     }
 }
+
+#[path = "support/apple_forms.rs"]
+mod apple_forms;

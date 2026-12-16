@@ -73,7 +73,8 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{
-    ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, needs_clips, Site,
+    ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, file_inputs,
+    needs_clips, Site,
 };
 pub use sites::{button_size, button_sizes, measured_button_style};
 pub mod visibility;
@@ -89,6 +90,9 @@ pub use state::{
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
+
+/// Maximum number of due items a single clock advance may fire.
+pub const TIMER_FIRE_LIMIT: usize = 4096;
 
 /// A single observation of a mounted list, shared by direct and worker presentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
