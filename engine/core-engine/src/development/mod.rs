@@ -178,7 +178,7 @@ impl Compiled {
 
 #[derive(Clone)]
 pub(super) struct DevState {
-    authored: bool,
+    pub(super) authored: bool,
     pub(super) focused_field: Option<(exact_core::SlotId, u32)>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -525,6 +525,20 @@ where
                     exact_scene::NativeEvent::Refresh => EventKind::Refresh,
                 },
             ),
+            Event::KeyboardHeight { points }
+                if self
+                    .window
+                    .env
+                    .as_ref()
+                    .map_or(0., |e| e.announced_keyboard)
+                    != points.unwrap_or(0.) =>
+            {
+                let root = *self.view.sites.roots.first()?;
+                (
+                    session.reader().get(root)?.number,
+                    EventKind::Keyboardgeometrychange,
+                )
+            }
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } => (*node, EventKind::Press),
             Event::Text { node, .. } => (*node, EventKind::Input),

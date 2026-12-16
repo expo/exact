@@ -35,6 +35,9 @@ fn closed_input(event: exact_engine_api::Event) {
         } => {
             let _ = (target, kind, request, value);
         }
+        Event::KeyboardHeight { points } => {
+            let _ = points;
+        }
         Event::Press { node } | Event::ContextMenu { node } => {
             let _ = node;
         }

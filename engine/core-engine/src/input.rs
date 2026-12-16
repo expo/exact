@@ -289,6 +289,7 @@ where
             };
         };
         match event {
+            Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;

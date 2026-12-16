@@ -1297,6 +1297,7 @@ grow = [
   [27, "Resolve a unique visible control by accessible name when a test ID is absent."],
   [73, "Check persistence across reloads without sharing settings between test cases."],
   [18, "Carry a context gesture through the authored test and its replay record (LLP 1172.025.000 §1.5)."],
+  [17, "Record and replay keyboard height and release in authored tests (LLP 1172.025.000 §1.6)."],
 ]
 
 [[piece]]
@@ -1924,6 +1925,7 @@ grow = [
   [3, "Resolve the shared style parser’s plan import in unit tests."],
   [72, "Keep authored focus on a live editor and deliver incoming locations to the root handler (LLP 1172.025.000 §1.4)."],
   [45, "Resolve and deliver an authored context gesture on the current menu surface (LLP 1172.025.000 §1.5)."],
+  [63, "Commit authored keyboard measurements in input order through the viewport and settlement path (LLP 1263.002 D2)."],
 ]
 
 [[piece]]

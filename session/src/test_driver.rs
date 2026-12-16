@@ -655,6 +655,9 @@ fn resize(client: &Client, width: f64, height: f64) -> Result<(), String> {
 pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
     let event = match step {
         Step::At { location, .. } => return open(client, location),
+        Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
+            points: points.map(|n| n as f32),
+        },
         Step::Resize { width, height, .. } => return resize(client, *width, *height),
         Step::Tap {
             form: TapForm::Contextmenu,

@@ -65,7 +65,9 @@ Thirteen original hostless scenarios reached the migrated app’s data module. T
 
 Remove the earned badge from the first landmark in a copy of the data. Opening the badge list must fail the check for `badge-1001`. Restore the data and run the same check again. This distinguishes live fixture data from a constant answer. It does not measure home indicator clearance on a device.
 
-The complete 31-test file stops at the first `keyboard height` step in the hostless runner. Running each original test separately on the same port gives thirteen passes among the cases above. The menu cases each aim at one landmark, choose Favorite by name and check the appended ID in the committed collection (LLP 1172.025.000 §1.5). The search scenario checks filtering, the empty state, pushing a result, Back and clearing the field. The inspector scenario selects Activities, dismisses Info and delivers the next location to the navigation root (LLP 1172.025.000 §1.4). Five other tests require a named host. The remaining thirteen stop at the keyboard step or one of twelve transfer scenarios. A platform replay of the search field can establish the visible behavior independently of whether the runner accepts that step.
+Running the 31 original tests individually on the migrated app gives fourteen hostless passes. The menu cases each aim at one landmark, choose Favorite by name and check the appended ID in the committed collection (LLP 1172.025.000 §1.5). The search scenario checks filtering, the empty state, pushing a result, Back and clearing the field. The inspector scenario selects Activities, dismisses Info and delivers the next location to the navigation root (LLP 1172.025.000 §1.4).
+
+The keyboard case checks that results are absent at launch and present after focus and a resting overlap of 300 points with an empty query. It then releases the measurement (LLP 1172.025.000 §1.6). Native presentation and timing need a separate host replay. Five tests require a named host. Twelve require transfer operations. The complete file stops at the first `expect drag` assertion.
 
 ### R8. A visible label can outlive a wrong edit
 
