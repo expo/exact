@@ -1345,16 +1345,18 @@ impl List {
         )?;
         self.mounted = Rc::new(mounted);
         self.placed(turn, parent);
-        let mounts = Rc::make_mut(&mut self.mounts);
-        for (root, before) in updated {
-            let mut after = BTreeSet::new();
-            for id in walk.subtree(turn, root) {
-                after.insert(id);
-                mounts.keep_or_take(id);
+        if rank != self.mounted.len() || !dropped.is_empty() || !updated.is_empty() {
+            let mounts = Rc::make_mut(&mut self.mounts);
+            for (root, before) in updated {
+                let mut after = BTreeSet::new();
+                for id in walk.subtree(turn, root) {
+                    after.insert(id);
+                    mounts.keep_or_take(id);
+                }
+                dropped.extend(before.into_iter().filter(|id| !after.contains(id)));
             }
-            dropped.extend(before.into_iter().filter(|id| !after.contains(id)));
+            mounts.exchange(&self.mounted, &dropped, &mut walk, turn);
         }
-        mounts.exchange(&self.mounted, &dropped, &mut walk, turn);
         Ok(Patch {
             index_turn: None,
             #[cfg(test)]
