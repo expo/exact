@@ -2,11 +2,14 @@
 #[cfg(feature = "account")]
 pub mod account;
 mod artwork;
+#[cfg(feature = "queries")]
+pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod images;
 mod metadata;
 pub use metadata::check_dataset;
+#[cfg(feature = "queries")]
 pub mod live;
 #[cfg(feature = "providers")]
 pub mod providers;
@@ -65,6 +68,7 @@ pub struct Row {
 pub enum Payload {
     #[cfg(feature = "providers")]
     Providers([u8; 32]),
+    #[cfg(feature = "queries")]
     Queries(live::Receipt),
     #[cfg(feature = "script")]
     Script(Vec<u8>),
@@ -79,6 +83,7 @@ pub enum Payload {
 pub enum Provider {
     #[cfg(feature = "providers")]
     Providers,
+    #[cfg(feature = "queries")]
     Queries,
     #[cfg(feature = "query-clock")]
     TimedQueries,
@@ -156,6 +161,7 @@ impl App {
         match &self.payload {
             #[cfg(feature = "providers")]
             Some(Payload::Providers(_)) => return Provider::Providers,
+            #[cfg(feature = "queries")]
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(_)) => return Provider::Script,
@@ -196,6 +202,7 @@ impl Provider {
         let flavor = match self {
             #[cfg(feature = "providers")]
             Self::Providers => "rust-module-v2",
+            #[cfg(feature = "queries")]
             Self::Queries => "rust-queries-v1",
             #[cfg(feature = "query-clock")]
             Self::TimedQueries => "timed-rust-queries-v1",
@@ -227,6 +234,7 @@ impl Provider {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => "exact-linux-provider",
+            #[cfg(feature = "queries")]
             Self::Queries => "exact-linux-queries",
             #[cfg(feature = "query-clock")]
             Self::TimedQueries => "exact-linux-timed-queries",
@@ -1175,6 +1183,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     if linked {
         return providers::validate(app, p);
     }
+    #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {
         if !DATA {
             return Err("wrong Linux query presenter".into());
@@ -1292,6 +1301,7 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
             body.extend_from_slice(id);
             body.extend_from_slice(&plan.encode());
         }
+        #[cfg(feature = "queries")]
         Some(Payload::Queries(r)) => live::encode(&mut body, r, plan)?,
         Some(Payload::Device(bytes)) => body.extend_from_slice(bytes),
         #[cfg(feature = "account")]

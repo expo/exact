@@ -1060,6 +1060,46 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
             "{prefix}"
         );
     }
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let mut release = files.clone();
+        release[0].1 = br#"type Delivery = { version: string, buildNumber: string }
+component App:
+  resource delivery = exactDelivery() as shape Delivery
+  resource result = twice(1) as shape number
+  view:
+    text `${delivery.version} ${delivery.buildNumber} ${result}`
+"#;
+        release[1].1 = br#"{
+          "app":{"id":"org.example.live","name":"Live","version":"0.0.1","buildNumber":"9"},
+          "host":{"linux":{"buildNumber":"007"}},
+          "rust":{"module":{"package":"sample-logic"}}
+        }"#;
+        let (check, _) = run("exact check linux", &release);
+        assert_eq!(check.exit_code, 0, "{:?}", check.findings);
+        let plan = "exact build linux --release --plan";
+        for (flags, version, number) in [
+            ("", env!("CARGO_PKG_VERSION"), "007"),
+            ("--version 2.0 --build-number 010", "2.0", "010"),
+        ] {
+            let (answer, dir) = run(&format!("{plan} {flags}"), &release);
+            assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+            let facts = &answer.result["host"]["delivery"];
+            assert_eq!(facts["version"], version);
+            assert_eq!(facts["buildNumber"], number);
+            assert!(!dir.0.join("target").exists());
+        }
+        for command in [
+            "exact build linux --plan --build-number 1",
+            "exact build linux --plan --release --build-number ../1",
+            "exact build linux --plan --release --version 1..2",
+        ] {
+            assert_ne!(run(command, &release).0.exit_code, 0);
+        }
+        assert_ne!(
+            run(&format!("{plan} --build-number 1"), &files).0.exit_code,
+            0
+        );
+    }
     files.push(("rust/answers.json", b"[]"));
     assert_ne!(run("exact check linux", &files).0.exit_code, 0);
 }

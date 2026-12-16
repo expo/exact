@@ -790,7 +790,25 @@ pub(super) struct Interactions {
     pub(super) reorder: bool,
 }
 
+#[cfg(not(feature = "queries"))]
+pub(super) use work_session as work;
+
+#[cfg(feature = "queries")]
 pub(super) fn work<const MOTION: bool, H: Http>(
+    plan: exact_plan::Plan,
+    reorder: bool,
+    services: (impl crate::Calls, H),
+    catalogue: vector::Catalogue,
+    images: api::Images,
+    font: text::Font,
+    channels: Channels,
+) -> Result<(), String> {
+    work_session::<MOTION, H>(
+        plan, reorder, services, catalogue, images, font, channels, None,
+    )
+}
+
+pub(super) fn work_session<const MOTION: bool, H: Http>(
     plan: exact_plan::Plan,
     reorder: bool,
     (calls, http): (impl crate::Calls, H),
@@ -798,6 +816,7 @@ pub(super) fn work<const MOTION: bool, H: Http>(
     images: api::Images,
     font: text::Font,
     channels: Channels,
+    #[cfg(feature = "queries")] installed: Option<&api::delivery::Identity>,
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let mut focused = channels.port.as_ref().is_none_or(|p| !p.page);
@@ -819,12 +838,16 @@ pub(super) fn work<const MOTION: bool, H: Http>(
     let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
     #[cfg(feature = "query-clock")]
     let wall = wall::Clock::new(&plan)?;
-    #[cfg(feature = "query-clock")]
+    #[cfg(feature = "queries")]
     let start = (
         start.0,
         start.1,
         |engine: &mut exact_core_engine::CoreEngine| {
             (start.2)(engine);
+            if let Some(identity) = installed {
+                engine.set_delivery(identity.facts());
+            }
+            #[cfg(feature = "query-clock")]
             if let Some(clock) = &wall {
                 clock.boot(engine);
             }

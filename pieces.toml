@@ -480,6 +480,7 @@ grow = [
   [27, "Refuse unsupported Android element reveals and file inputs at their source sites (LLP 1209.002.000)."],
   [8, "Select the Linux clipboard provider and its SDK lockfile only for a callable writer (LLP 1231.000 D29)."],
   [2, "Verify and reload Linux query apps that read the clock (LLP 1231.000 D30)."],
+  [21, "Pass the Linux package version and requested build number to the query presenter (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3508,6 +3509,7 @@ grow = [
   [23, "Carry projected buttons with their GTK frame and refuse renderers without perspective support (LLP 1231.000 D30)."],
   [123, "Collect clipped glyphs and opaque button faces for the Windows hardware presenter and replay on overflow (LLP 1231 D3, LLP 1197 D4)."],
   [5, "Bind projected motion and display errors to the GTK window lifetime (LLP 1231.000 D30)."],
+  [28, "Seed each Linux query session from the verified release before its first route (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3525,6 +3527,7 @@ grow = [
   [16, "Bind a query plan and worker to the presenter that provides its clock (LLP 1231.000 D30)."],
   [8, "Validate every surface name and argument count against the linked trial drawers without admitting surfaces in query products (LLP 1231.000 D30)."],
   [5, "Require one provider per canvas name when GTK combines drawers with projected controls (LLP 1231.000 D30)."],
+  [159, "Bind the requested version and build number to a Linux query receipt (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
