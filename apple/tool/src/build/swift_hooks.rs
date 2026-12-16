@@ -369,6 +369,12 @@ impl SwiftHooks {
         } else {
             "UIScrollView"
         };
+        let base = if self.scroll && self.viewport {
+            let _ = writeln!(out, "typealias ViewportScrollBase = {base}");
+            "ViewportScroll"
+        } else {
+            base
+        };
         let _ = writeln!(out, "typealias ReportingScrollBase = {base}");
         let scroll = if self.row_recycle
             && (self.owner.scroll_completion || self.development || self.resident)
