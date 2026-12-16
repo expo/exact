@@ -456,6 +456,12 @@ fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
     };
     generate("number").unwrap();
     assert!(generate("bytes").is_err());
+    app.file(
+        "modules/barcode/module.contract",
+        "module:\n  present pick() -> string\n",
+    );
+    let schema = load(&app.0, "local/barcode", Target::Linux).unwrap();
+    crate::codegen::generate_linux(&schema).unwrap();
 }
 
 #[test]

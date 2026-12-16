@@ -103,6 +103,7 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
     #[derive(Clone)]
     pub struct Events(views::Events);
     impl Events {{
+        pub fn session(&self) -> &str {{ self.0.session() }}
         {methods}
     }}
     pub trait Implementation {{
@@ -126,8 +127,121 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
     }
     writeln!(
         out,
-        "pub const VIEWS: &[(&str,exact_linux::desktop::views::Factory)] = &[{registry}];"
+        "const VIEWS: &[(&str,exact_linux::desktop::views::Factory)] = &[{registry}];"
     )
     .unwrap();
+    Ok(())
+}
+
+pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+    let (pool, main): (Vec<_>, Vec<_>) = schema
+        .operations
+        .iter()
+        .partition(|op| op.affinity == ExecutionAffinity::Pool);
+    if pool.is_empty() {
+        out.push_str("#[derive(Default)] pub(super) struct Provider;\n");
+    } else {
+        out.push_str("pub(super) use super::implementation::Provider;\n");
+    }
+    out.push_str("pub trait Operations: Send {\n");
+    for op in &pool {
+        signature(out, op, false)?;
+    }
+    out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
+    for op in pool {
+        arguments(out, op)?;
+        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args)?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
+    }
+    out.push_str("_=>Err(\"unknown Linux module method\".into()),\n}\n}\n}\n");
+    let presenter = if main.is_empty() {
+        "None"
+    } else {
+        out.push_str("pub use exact_linux::desktop::editor::Editor;\nuse super::implementation::Presenter;\npub trait Presentations {\n");
+        for op in &main {
+            signature(out, op, true)?;
+        }
+        out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<Editor<Json>,String> {\nmatch method {\n");
+        for op in main {
+            arguments(out, op)?;
+            writeln!(
+                out,
+                "}}; args.validate()?; Presenter::{}(session,args).map(Editor::encode) }}",
+                snake_ident(&op.name)
+            )
+            .unwrap();
+        }
+        out.push_str("_=>Err(\"unknown Linux presentation\".into()),\n}\n}\n");
+        "Some(present)"
+    };
+    writeln!(out,"pub const UI: exact_linux::desktop::views::Bindings = exact_linux::desktop::views::Bindings {{ package: {:?}, views: VIEWS, present: {presenter} }};",schema.package_id).unwrap();
+    Ok(())
+}
+
+fn signature(out: &mut String, op: &OperationDecl, present: bool) -> Result<(), String> {
+    if !op.grants.is_empty()
+        || !matches!(
+            op.result,
+            TypeRef::Bool
+                | TypeRef::String { .. }
+                | TypeRef::Float { .. }
+                | TypeRef::Unit
+                | TypeRef::Named { .. }
+        )
+    {
+        return Err(format!("unsupported Linux operation {}", op.name));
+    }
+    let mut result = rust_type(&op.result, false);
+    let params = if present {
+        result = format!("Editor<{result}>");
+        "session: &str"
+    } else {
+        "&mut self, context: &Context"
+    };
+    writeln!(
+        out,
+        "fn {}({params}, args: {}Args) -> Result<{result}, String>;",
+        snake_ident(&op.name),
+        pascal_ident(&op.name)
+    )
+    .unwrap();
+    Ok(())
+}
+
+fn arguments(out: &mut String, op: &OperationDecl) -> Result<(), String> {
+    writeln!(
+        out,
+        "{:?} => {{ let args = {}Args {{",
+        op.name,
+        pascal_ident(&op.name)
+    )
+    .unwrap();
+    for field in &op.args {
+        let read = match field.ty {
+            TypeRef::Bool => "as_bool()",
+            TypeRef::Float { .. } => "as_f64()",
+            TypeRef::String { .. } => "as_str().map(str::to_owned)",
+            _ => {
+                return Err(format!(
+                    "unsupported Linux argument {}.{}",
+                    op.name, field.name
+                ))
+            }
+        };
+        if field.optional {
+            return Err(format!(
+                "optional Linux argument {}.{} is unsupported",
+                op.name, field.name
+            ));
+        }
+        writeln!(
+            out,
+            "{}: fields.get({:?}).and_then(|v|v.{}).ok_or(\"invalid module field\")?,",
+            snake_ident(&field.name),
+            field.name,
+            read
+        )
+        .unwrap();
+    }
+
     Ok(())
 }

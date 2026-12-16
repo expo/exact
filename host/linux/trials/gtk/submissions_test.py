@@ -1,4 +1,4 @@
-"""Exercise installed HTTP forms with private fixtures at their declared origins."""
+"""Exercise installed forms and app-owned Linux modules on a private display."""
 import http.server
 import json
 import os
@@ -288,6 +288,100 @@ def item_codes(executable, searches):
         assert searches == ["JKT-12", "WEST-7"], searches
 
 
+def build_provider(cli, root):
+    output = subprocess.check_output(
+        [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900
+    )
+    result = json.loads(output)["result"]
+    assert result["host"]["runner"] == "exact-linux-provider"
+    return result["product_path"]
+
+
+def badge(cli, folder):
+    from desktop_test import display, X
+
+    root = folder / "badge"
+    shutil.copytree("apps/badge", root, ignore=shutil.ignore_patterns("target", ".exact"))
+    executable = build_provider(cli, root)
+    with window(executable) as (app, get, click, send):
+        def activate(title):
+            assert get(title, spi.ROLE_PUSH_BUTTON).queryAction().doAction(0)
+
+        def foreground(title):
+            wid = subprocess.check_output([
+                "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
+                "--name", f"^{title}$",
+            ], text=True, timeout=5).strip()
+            send("windowfocus", "--sync", wid)
+            frame = get(title, spi.ROLE_FRAME)
+            until(app, title, lambda: frame.getState().contains(spi.STATE_ACTIVE))
+
+        def edit(title):
+            foreground("Badge")
+            activate(title)
+            get("Done", spi.ROLE_PUSH_BUTTON)
+            foreground("Crop badge")
+
+        def preview(square):
+            x, y, w, h = get("Badge preview", spi.ROLE_IMAGE).queryComponent().getExtents(
+                spi.WINDOW_COORDS
+            )
+            side = min(w, h)
+            if side < 64:
+                return
+            image = connection.screen().root.get_image(
+                x + (w - side) // 2, y + (h - side) // 2, side, side, X.ZPixmap, 0xFFFFFF
+            )
+            # The original has a gold corner. The round preview clips it away.
+            offset = 4 * ((side // 10) * side + side // 10)
+            corner = image.data[offset:offset + 3]
+            center = 4 * ((side // 2) * side + side // 2)
+            if corner == image.data[center:center + 3]:
+                return
+            if square == (corner == bytes([90, 213, 252])):
+                return image.data
+
+        get("Original")
+        focus(app, send, 620)
+        connection = display.Display()
+        try:
+            foreground("Badge")
+            original = until(app, "square original", lambda: preview(True))
+            edit("Crop badge")
+            activate("Cancel")
+            get("Cancelled. Your badge is unchanged.")
+            get("Original")
+            edit("Crop badge")
+            get("Zoom", spi.ROLE_SLIDER).queryValue().currentValue = 2
+            get("480 px")
+            activate("Rotate")
+            area = get("Move the illustration with the arrow keys or drag it", spi.ROLE_IMAGE)
+            click(area)
+            until(app, "crop focus", lambda: area.getState().contains(spi.STATE_FOCUSED))
+            send("key", "Right")
+            activate("Done")
+            get("480 × 480 px")
+            crop = until(app, "round preview", lambda: preview(False))
+            edit("Edit again")
+            send("key", "Escape")
+            get("Cancelled. Your badge is unchanged.")
+            get("480 × 480 px")
+            until(app, "preserved crop", lambda: preview(False) == crop)
+            activate("Reset")
+            get("Original")
+            until(app, "original after reset", lambda: preview(True) == original)
+            edit("Crop badge")
+            # A GTK modal blocks window manager requests to the parent. Use its Close button.
+            activate("Close")
+            assert app.wait(timeout=5) == 0
+        finally:
+            connection.close()
+    with window(executable) as (_, get, _, _):
+        get("Original")
+        get("Crop the illustration into a round badge.")
+    print("Badge crop, cancel, reset and relaunch passed")
+
+
 def shop(cli, folder, check_product=check_photo):
     searches = []
     project = Path("apps/shop")
@@ -341,11 +435,7 @@ def shop(cli, folder, check_product=check_photo):
         for source in [*project.glob("*.contract"), project / "app.json"]:
             text = source.read_text().replace("https://shop.example", origin)
             (root / source.name).write_text(text)
-        output = subprocess.check_output(
-            [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900
-        )
-        assert json.loads(output)["result"]["host"]["runner"] == "exact-linux-provider"
-        executable = json.loads(output)["result"]["product_path"]
+        executable = build_provider(cli, root)
         os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
         with window(executable) as (_, get, _, _):
             get("Retry")
@@ -373,4 +463,5 @@ if __name__ == "__main__":
         inventory(sys.argv[1])
         studio(sys.argv[2])
         if len(sys.argv) > 3:
+            badge(sys.argv[3], Path(data))
             shop(sys.argv[3], Path(data))

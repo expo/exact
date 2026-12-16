@@ -20,6 +20,7 @@ paths = [
   "apps/apple-tabs",
   "apps/apple-text",
   "apps/apple-vectors",
+  "apps/badge",
   "apps/chronobounce",
   "apps/fieldbook",
   "apps/forma-starter",

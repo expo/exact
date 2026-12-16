@@ -73,7 +73,7 @@ impl Sources {
         let mut views = String::new();
         for name in &self.packages {
             main.push_str(&format!("mod {name};\n"));
-            views.push_str(&format!("{name}::api::VIEWS,"));
+            views.push_str(&format!("{name}::api::UI,"));
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();

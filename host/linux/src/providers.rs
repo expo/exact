@@ -67,6 +67,7 @@ struct Export {
     package: String,
     operation: String,
     fields: Vec<String>,
+    present: bool,
     result: Option<Arc<[String]>>,
 }
 
@@ -104,6 +105,7 @@ struct Job {
 
 struct Pending {
     id: u64,
+    present: bool,
     cancelled: Arc<AtomicBool>,
     answer: Option<Answer>,
     result: Option<Arc<[String]>>,
@@ -116,7 +118,17 @@ struct Session {
 }
 
 impl Session {
-    fn admit(&mut self, export: &Export, key: u64, arguments: Fields) -> Result<Job, String> {
+    fn admit(
+        &mut self,
+        export: &Export,
+        key: u64,
+        arguments: Fields,
+        activated: bool,
+        foreground: bool,
+    ) -> Result<Job, String> {
+        if export.present && self.pending.values().any(|p| p.present) {
+            return Err("Linux editor busy".into());
+        }
         self.door.clear_trace();
         if self.pending.len() >= CAPACITY || self.pending.contains_key(&key) {
             return Err("Linux module workers are busy".into());
@@ -130,11 +142,11 @@ impl Session {
                 &arguments,
                 key,
                 CallOrigin::App,
-                false,
-                true,
+                activated,
+                foreground,
                 false,
                 None,
-                None,
+                export.present.then_some(key),
             )
             .map_err(|e| format!("{e:?}"))?;
         if !matches!(admission, Admission::Acquired(_)) {
@@ -152,14 +164,16 @@ impl Session {
         })
     }
 
-    fn retire(&mut self, key: u64) {
+    fn retire(&mut self, key: u64) -> bool {
         if let Some(p) = self.pending.get_mut(&key) {
             if let Some(answer) = p.answer.take() {
                 p.cancelled.store(true, Ordering::Release);
                 self.door.cancel_call(&mut self.leases, p.id);
                 answer.discard();
+                return p.present;
             }
         }
+        false
     }
 
     fn finish(
@@ -259,13 +273,44 @@ impl Worker {
     }
 }
 
+pub(crate) enum Notice {
+    Open(Presentation),
+    Cancel(u64),
+}
+
+pub(crate) struct Presentation {
+    shared: Arc<Mutex<Session>>,
+    pub package: String,
+    pub operation: String,
+    pub arguments: Fields,
+    pub key: u64,
+    cancelled: Arc<AtomicBool>,
+    pub retired: Arc<AtomicBool>,
+}
+
+impl Presentation {
+    pub fn live(&self) -> bool {
+        !self.cancelled.load(Ordering::Acquire) && !self.retired.load(Ordering::Acquire)
+    }
+
+    pub fn finish(self, result: Result<Json, String>) {
+        complete(&self.shared, self.key, result);
+    }
+}
+
 pub struct Services {
+    pub(crate) foreground: Arc<AtomicBool>,
+    present: Option<Box<dyn Fn(Notice) -> bool + Send>>,
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: BTreeMap<String, Worker>,
 }
 
 impl Services {
+    pub(crate) fn connect(&mut self, send: Box<dyn Fn(Notice) -> bool + Send>) {
+        self.present = Some(send);
+    }
+
     #[cfg(feature = "providers")]
     pub(crate) fn retirement(&self, package: &str) -> Result<Arc<AtomicBool>, String> {
         self.workers
@@ -294,7 +339,7 @@ impl Services {
                     .iter()
                     .find(|o| o.name == plan.str(row.declared))
                     .ok_or_else(|| format!("unlinked Linux operation {source}"))?;
-                if row.live || op.affinity != ExecutionAffinity::Pool {
+                if row.live {
                     return Err(format!("unsupported Linux operation {source}"));
                 }
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
@@ -320,6 +365,7 @@ impl Services {
                         package: package.clone(),
                         operation: op.name.clone(),
                         fields,
+                        present: op.affinity == ExecutionAffinity::Main,
                         result,
                     },
                 );
@@ -362,6 +408,8 @@ impl Services {
             pending: BTreeMap::new(),
         }));
         Ok(Self {
+            foreground: Arc::default(),
+            present: None,
             shared,
             exports,
             workers,
@@ -375,7 +423,12 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
-        self.shared.lock().unwrap().retire(key);
+        let presented = self.shared.lock().unwrap().retire(key);
+        if presented {
+            if let Some(send) = &self.present {
+                send(Notice::Cancel(key));
+            }
+        }
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
@@ -389,7 +442,13 @@ impl Calls for Services {
             self.shared
                 .lock()
                 .unwrap()
-                .admit(export, key, fields)
+                .admit(
+                    export,
+                    key,
+                    fields,
+                    answer.activated,
+                    self.foreground.load(Ordering::Acquire),
+                )
                 .map(|job| (export, job))
         };
         let (export, job) = match prepare() {
@@ -400,11 +459,31 @@ impl Calls for Services {
             key,
             Pending {
                 id: job.context.call.request_id,
+                present: export.present,
                 cancelled: job.context.cancelled.clone(),
                 answer: Some(answer),
                 result: export.result.clone(),
             },
         );
+        if export.present {
+            let request = Presentation {
+                shared: self.shared.clone(),
+                package: export.package.clone(),
+                operation: job.operation,
+                arguments: job.arguments,
+                key,
+                cancelled: job.context.cancelled,
+                retired: self.workers[&export.package].retired.clone(),
+            };
+            if !self
+                .present
+                .as_ref()
+                .is_some_and(|send| send(Notice::Open(request)))
+            {
+                complete(&self.shared, key, Err("Linux editor unavailable".into()));
+            }
+            return;
+        }
         let dispatched = self
             .workers
             .get_mut(&export.package)

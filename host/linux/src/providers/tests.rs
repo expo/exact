@@ -122,6 +122,89 @@ fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
     assert!(driver.reply(3).is_err());
 }
 
+fn presentation() -> (Plan, ModuleSchema) {
+    let (plan, mut schema) = fixture();
+    let op = &mut schema.operations[0];
+    op.affinity = ExecutionAffinity::Main;
+    op.requires_foreground = true;
+    op.requires_user_activation = true;
+    (plan, schema)
+}
+
+#[test]
+fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
+    let (plan, schema) = presentation();
+    let mut driver = Driver::with_schema(plan, schema);
+    let (tx, rx) = mpsc::channel();
+    driver
+        .services
+        .connect(Box::new(move |notice| tx.send(notice).is_ok()));
+    driver.send(1, "automatic");
+    assert!(driver
+        .reply(1)
+        .unwrap_err()
+        .contains("UserActivationRequired"));
+    driver.press(2);
+    assert!(driver.reply(2).unwrap_err().contains("ForegroundRequired"));
+    driver.services.foreground.store(true, Ordering::Release);
+    driver.press(3);
+    driver.services.cancel(3);
+    let Notice::Open(old) = rx.recv_timeout(LIMIT).unwrap() else {
+        panic!()
+    };
+    assert!(!old.live());
+    assert!(matches!(rx.recv_timeout(LIMIT).unwrap(), Notice::Cancel(3)));
+    driver.press(4);
+    assert!(driver.reply(4).unwrap_err().contains("busy"));
+    old.finish(Ok("late".into()));
+    driver.press(5);
+    let Notice::Open(live) = rx.recv_timeout(LIMIT).unwrap() else {
+        panic!()
+    };
+    assert!(live.live());
+    driver.services.cancel(3);
+    assert!(live.live());
+    live.finish(Ok("new".into()));
+    assert_eq!(driver.reply(5).unwrap(), Value::str("new"));
+    driver.press(6);
+    let Notice::Open(gone) = rx.recv_timeout(LIMIT).unwrap() else {
+        panic!()
+    };
+    drop(driver.services);
+    assert!(!gone.live());
+    gone.finish(Ok("unowned".into()));
+    assert!(driver.mail.take().is_empty());
+    assert!(driver.entered.try_recv().is_err());
+}
+
+#[test]
+fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
+    let (plan, schema) = presentation();
+    let mut calls = Services::start(
+        &plan,
+        vec![Package {
+            schema,
+            open: Box::new(|| panic!("presentations must not start a worker")),
+        }],
+    )
+    .unwrap();
+    let (tx, rx) = mpsc::channel();
+    calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+    calls.foreground.store(true, Ordering::Release);
+    let mut host = crate::Host::boot(plan, "/", calls, (), (480, 360)).unwrap();
+    host.frame().unwrap();
+    host.press(host.find("start").unwrap()).unwrap();
+    let Notice::Open(request) = rx.recv_timeout(LIMIT).unwrap() else {
+        panic!()
+    };
+    assert_eq!(request.operation, "read");
+    assert_eq!(request.arguments["value"], "sample");
+    request.finish(Ok("accepted".into()));
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("status").as_deref(), Some("accepted"));
+}
+
 struct Held {
     entered: mpsc::Sender<String>,
     release: mpsc::Receiver<()>,
@@ -193,6 +276,12 @@ impl Driver {
         let args = Value::record(vec![Value::Number(2.), Value::str(name)]);
         self.services
             .call(&self.source, &[args], Answer::to(id, self.mail.clone()));
+    }
+    fn press(&mut self, id: u64) {
+        let mut answer = Answer::to(id, self.mail.clone());
+        answer.activated = true;
+        let args = Value::record(vec![Value::Number(3.), Value::str("clicked")]);
+        self.services.call(&self.source, &[args], answer);
     }
     fn reply(&self, id: u64) -> Result<Value, String> {
         self.ready.recv_timeout(LIMIT).unwrap();

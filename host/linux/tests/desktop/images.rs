@@ -123,8 +123,16 @@ fn seeded_button_preserves_a_tab_symbol_and_separate_card_labels() {
 }
 
 #[test]
-fn seeded_shop_requires_native_modules_before_sending() {
-    let (root, plan) = app("shop");
-    let why = describe(&root, &plan, false).unwrap_err();
-    assert!(why.contains("app-owned modules"), "{why}");
+fn seeded_app_owned_views_require_their_native_packages() {
+    use exact_module_schema::{codegen, local, Target};
+    for name in ["shop", "badge"] {
+        let (root, plan) = app(name);
+        let why = describe(&root, &plan, false).unwrap_err();
+        assert!(why.contains("app-owned modules"), "{name}: {why}");
+        let release = local::inspect(&root, &plan, Target::Linux).unwrap();
+        for package in release.implementations.keys() {
+            let schema = local::load(&root, package, Target::Linux).unwrap();
+            codegen::generate_linux(&schema).unwrap();
+        }
+    }
 }
