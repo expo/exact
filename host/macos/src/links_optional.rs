@@ -1163,8 +1163,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       fieldChanged = true
       let item = MacToolbarHost.ItemSpec(identifier: "exact.search.\(id).\(node.generation)",
         title: snapshot.name(id), toolTip: nil, symbolName: nil, nodeId: id,
-        enabled: snapshot.acceptsTarget(id, generation: node.generation))
-      return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, trailing: false, item: item, field: true)
+        enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
+      return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
     let raw = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.chromeitem.rawValue, UInt64(id), $0)
@@ -1176,8 +1176,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
-      nodeId: id, enabled: enabled)
-    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, trailing: (row.flags & 1) != 0, item: item)
+      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0)
+    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged else { return }
@@ -1193,7 +1193,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let items = actions.filter { action in
       !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
     }.sorted {
-      $0.trailing != $1.trailing ? !$0.trailing : $0.ordinal < $1.ordinal
+      $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
     }.map(\.item)
     if let route = backRoute, route != 0,
       let chrome: ExactSceneChrome = snapshot.row(route, .chrome),
