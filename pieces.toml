@@ -540,6 +540,7 @@ grow = [
   [62, "Keep only the active projected header eligible for document titles and test competing covers. LLP 1172.023.000 R8."],
   [115, "Resolve physical edges once per display with incremental parent fractions (LLP 1172.001 E12)."],
   [8, "Generate the kernel border style enum and reject malformed packed side styles before applying a revision (LLP 1172.023.000)."],
+  [8, "Generate the text trait for roles that add one to their UIKit presentation (LLP 1263.004 D9)."],
 ]
 
 [[piece]]
@@ -1254,6 +1255,7 @@ grow = [
   [36, "Carry the enclosing accent into a routed content view when the product uses colour scopes (LLP 1263.004 D7)."],
   [23, "Use the list content configuration for those symbols and preserve authored fit and symbol paint (LLP 1263.004 D8)."],
   [65, "Give the projected empty detail a navigation item for the sidebar control without adding a visit (LLP 1263.001 D1)."],
+  [1, "Read the kind of a synthesized heading for its UIKit traits (LLP 1263.004 D9)."],
 ]
 
 [[piece]]
