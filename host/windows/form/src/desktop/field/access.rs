@@ -114,6 +114,13 @@ pub(super) struct Access {
     target: RefCell<Option<std::ops::Range<usize>>>,
 }
 
+#[cfg(test)]
+impl Control {
+    pub(in crate::desktop) fn automation(&self) -> IRawElementProviderSimple {
+        self.access.as_ref().unwrap().provider.to_interface()
+    }
+}
+
 impl Access {
     pub fn new(hwnd: HWND, face: &Face, store: ComObject<Store>) -> Self {
         Self {

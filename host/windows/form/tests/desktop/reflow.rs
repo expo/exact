@@ -4,6 +4,7 @@ mod isolated;
 use super::*;
 use exact_windows_editor::tsf::Motion;
 use std::time::Instant;
+use windows::Win32::UI::Accessibility::*;
 
 #[test]
 #[ignore = "run alone in a signed-in Windows session with TSF"]
@@ -365,15 +366,45 @@ pub(super) unsafe fn check(
     assert_eq!(settle(hwnd)?.left, left);
     assert!(drain(form, None).is_empty());
 
-    // Replace the TSF sink only while the queued keys run. Move the
-    // caret during Home or after X, before the following input.
+    // Intercept the notification during movement or after X. Call
+    // the live provider at that point, before the next queued key.
     note.set_limit(None);
     let manager: ITfThreadMgr = CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
     manager.Activate()?;
-    let document = manager.GetFocus()?;
-    let context = document.GetTop()?;
+    let replay = |field: &Control, reply, mask| -> Result<()> {
+        let document = manager.GetFocus()?;
+        let context = document.GetTop()?;
+        let text = field.store().to_interface::<ITextStoreACP>();
+        document.Pop(TF_POPF_ALL)?;
+        let service = windows_core::ComObject::new(Listener {
+            text: text.clone(),
+            provider: field.automation(),
+            reply,
+            fired: Cell::new(false),
+        });
+        let sink = service.to_interface::<ITextStoreACPSink>();
+        text.AdviseSink(&ITextStoreACPSink::IID, &sink, mask)?;
+        let wait = || -> Result<()> {
+            if !matches!(reply, Reply::SelectAll) {
+                return settle(field.hwnd).map(|_| ());
+            }
+            // A nonempty selection hides the system caret.
+            let start = Instant::now();
+            while !service.fired.get() || field.store().painted_selection().is_none() {
+                assert!(start.elapsed().as_secs() < 10, "missing painted selection");
+                paint(field.hwnd)?;
+            }
+            Ok(())
+        };
+        let placed = wait();
+        text.UnadviseSink(&sink)?;
+        document.Push(&context)?;
+        manager.SetFocus(&document)?;
+        placed?;
+        assert!(service.fired.get());
+        Ok(())
+    };
     let store = note.store();
-    let text = store.to_interface::<ITextStoreACP>();
     for (sample, reply, mask, key, expected) in [
         ("B", Reply::Move, TS_AS_SEL_CHANGE, None, ""),
         ("C", Reply::Move, TS_AS_TEXT_CHANGE, None, "X"),
@@ -382,6 +413,15 @@ pub(super) unsafe fn check(
         ("F", Reply::Move, TS_AS_TEXT_CHANGE, Some(VK_DELETE), "X"),
         ("G", Reply::Move, TS_AS_TEXT_CHANGE, Some(VK_Z), "X"),
         ("H", Reply::Start, TS_AS_SEL_CHANGE, None, ""),
+        ("I", Reply::SelectAll, TS_AS_SEL_CHANGE, None, ""),
+        (
+            "J",
+            Reply::SelectAll,
+            TS_AS_TEXT_CHANGE,
+            Some(VK_DELETE),
+            "X",
+        ),
+        ("K", Reply::SelectCaret, TS_AS_TEXT_CHANGE, None, "XZ"),
     ] {
         paste(form, &sample.repeat(16384))?;
         press(VK_HOME, false, 1)?;
@@ -392,28 +432,49 @@ pub(super) unsafe fn check(
             note.handle(window, WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1))?;
         }
         assert!(edits().next().is_none());
-        document.Pop(TF_POPF_ALL)?;
-        let service = windows_core::ComObject::new(Listener {
-            text: text.clone(),
-            reply,
-            fired: Cell::new(false),
-        });
-        let sink = service.to_interface::<ITextStoreACPSink>();
-        text.AdviseSink(&ITextStoreACPSink::IID, &sink, mask)?;
-        let placed = settle(hwnd);
-        text.UnadviseSink(&sink)?;
-        document.Push(&context)?;
-        placed?;
-        assert!(service.fired.get());
+        replay(note, reply, mask)?;
         let delivered = drain(form, None);
         assert_eq!(delivered.len(), expected.len(), "splices for {sample}");
         let typed: String = delivered.iter().map(|(_, s)| s.as_str()).collect();
         assert_eq!(typed, expected, "queued text for {sample}");
-        if matches!(reply, Reply::Move) {
-            assert_eq!(store.selection(), 1..1);
-            note.handle(window, WM_CHAR, WPARAM(b'Y' as usize), LPARAM(1))?;
-            assert_eq!(drain(form, None), [(1..1, "Y".to_owned())]);
+        let target = match reply {
+            Reply::SelectAll => 0..16384 + expected.len(),
+            Reply::Move => 1..1,
+            _ => continue,
+        };
+        assert_eq!(store.selection(), target);
+        note.handle(window, WM_CHAR, WPARAM(b'Y' as usize), LPARAM(1))?;
+        assert_eq!(drain(form, None), [(target, "Y".to_owned())]);
+    }
+
+    // A single line also queues a visual Left at an uncertain bidi boundary.
+    window.activate(0);
+    let subject = &window.children().fields[0];
+    subject.set_limit(None);
+    for reply in [Reply::Replace, Reply::Invalid] {
+        let text = "Latin עברית كتب ".repeat(1024) + &"!".repeat(65);
+        let end = text.encode_utf16().count();
+        subject.transfer_with(window, WM_PASTE, |store| {
+            store.navigate(Motion::SelectAll, false)?;
+            Ok(None)
+        })?;
+        subject.transfer_with(window, WM_PASTE, |_| Ok(Some(text)))?;
+        assert_eq!(drain(form, None).len(), 1);
+        press_key(window, subject, VK_LEFT, false, false, 1)?;
+        for unit in b"XZ" {
+            subject.handle(window, WM_CHAR, WPARAM(*unit as usize), LPARAM(1))?;
         }
+        assert!(edits().next().is_none());
+        replay(subject, reply, TS_AS_TEXT_CHANGE)?;
+        let expected = if matches!(reply, Reply::Replace) {
+            (0..end + 1, "Trip".to_owned())
+        } else {
+            (end..end, "Z".to_owned())
+        };
+        assert_eq!(
+            drain(form, None),
+            [(end - 1..end - 1, "X".to_owned()), expected]
+        );
     }
     manager.Deactivate()
 }
@@ -424,11 +485,16 @@ enum Reply {
     Repeat,
     Move,
     Start,
+    SelectAll,
+    SelectCaret,
+    Replace,
+    Invalid,
 }
 
 #[implement(ITextStoreACPSink, Agile = false)]
 struct Listener {
     text: ITextStoreACP,
+    provider: IRawElementProviderSimple,
     reply: Reply,
     fired: Cell<bool>,
 }
@@ -451,6 +517,7 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
                     selection[0].acpStart = 1;
                     selection[0].acpEnd = 1;
                 }
+                _ => return Err(E_UNEXPECTED.into()),
             }
             self.text.SetSelection(&selection)
         }
@@ -460,11 +527,39 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         if self.fired.replace(true) {
             return Ok(());
         }
-        let access = match self.reply {
-            Reply::Read => TS_LF_READ,
-            _ => TS_LF_READWRITE,
-        };
-        unsafe { self.text.RequestLock(TS_LF_SYNC | access.0)?.ok() }
+        // An automation client can call the provider while the store
+        // is notifying its sink, outside a TSF write lock.
+        unsafe {
+            match self.reply {
+                Reply::SelectAll | Reply::SelectCaret => {
+                    let text: ITextProvider2 = self
+                        .provider
+                        .GetPatternProvider(UIA_TextPattern2Id)?
+                        .cast()?;
+                    let range = if matches!(self.reply, Reply::SelectAll) {
+                        text.DocumentRange()?
+                    } else {
+                        text.GetCaretRange(&mut Default::default())?
+                    };
+                    range.Select()
+                }
+                Reply::Replace | Reply::Invalid => {
+                    let value: IValueProvider = self
+                        .provider
+                        .GetPatternProvider(UIA_ValuePatternId)?
+                        .cast()?;
+                    if matches!(self.reply, Reply::Replace) {
+                        return value.SetValue(w!("Trip"));
+                    }
+                    match value.SetValue(w!("one\ntwo")) {
+                        Err(error) if error.code() == E_INVALIDARG => Ok(()),
+                        _ => Err(E_UNEXPECTED.into()),
+                    }
+                }
+                Reply::Read => self.text.RequestLock(TS_LF_SYNC | TS_LF_READ.0)?.ok(),
+                _ => self.text.RequestLock(TS_LF_SYNC | TS_LF_READWRITE.0)?.ok(),
+            }
+        }
     }
 
     fn OnTextChange(&self, _: TEXT_STORE_TEXT_CHANGE_FLAGS, _: *const TS_TEXTCHANGE) -> Result<()> {
