@@ -546,29 +546,42 @@ pub fn run_sends() -> Result<(), String> {
         return Err("wrong Linux host or launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let (sender, notices) = unbounded();
-    window(
-        app.name.clone(),
+    with_sends(
+        app,
+        plan,
+        (),
+        catalogue,
         Options {
             dev,
-            drain_on_close: true,
-            notices: Some(notices),
             ..Default::default()
         },
-        move |font, channels| {
-            let path = data_dir(&app)?.join("submissions");
-            let http = crate::sends::Sends::open(&path, &plan, sender)?;
-            worker::work::<false, _>(
-                plan,
-                false,
-                ((), http),
-                catalogue,
-                app.images,
-                font,
-                channels,
-            )
-        },
     )
+}
+
+#[cfg(feature = "sends")]
+fn with_sends(
+    app: api::App,
+    plan: exact_plan::Plan,
+    calls: impl crate::Calls + Send + 'static,
+    catalogue: vector::Catalogue,
+    mut options: Options,
+) -> Result<(), String> {
+    let (sender, notices) = unbounded();
+    options.drain_on_close = true;
+    options.notices = Some(notices);
+    window(app.name.clone(), options, move |font, channels| {
+        let path = data_dir(&app)?.join("submissions");
+        let http = crate::sends::Sends::open(&path, &plan, sender)?;
+        worker::work::<false, _>(
+            plan,
+            false,
+            (calls, http),
+            catalogue,
+            app.images,
+            font,
+            channels,
+        )
+    })
 }
 
 #[cfg(feature = "queries")]
@@ -638,13 +651,13 @@ pub fn run_providers(
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }
-    window(
-        app.name,
-        Options {
-            dev,
-            ..Default::default()
-        },
-        move |font, channels| {
+    use api::providers::Transport;
+    let options = Options {
+        dev,
+        ..Default::default()
+    };
+    match api::providers::transport(&app, &plan) {
+        Transport::Offline => window(app.name, options, move |font, channels| {
             worker::work::<false, _>(
                 plan,
                 false,
@@ -654,8 +667,25 @@ pub fn run_providers(
                 font,
                 channels,
             )
-        },
-    )
+        }),
+        #[cfg(feature = "reads")]
+        Transport::Reads => window(app.name, options, move |font, channels| {
+            let reads = crate::reads::Reads::open()?;
+            worker::work::<false, _>(
+                plan,
+                false,
+                (calls, reads),
+                catalogue,
+                app.images,
+                font,
+                channels,
+            )
+        }),
+        #[cfg(feature = "sends")]
+        Transport::Sends => with_sends(app, plan, calls, catalogue, options),
+        #[cfg(not(feature = "sends"))]
+        _ => Err("Linux module presenter lacks the required HTTP transport".into()),
+    }
 }
 
 pub fn run<const MOTION: bool, H: Http + 'static>(

@@ -10,8 +10,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         || plan.modules.is_empty()
         || !plan.views.is_empty()
         || app.workspace.is_some()
-        || !plan.fetches.is_empty()
-        || plan.sources.len() != plan.modules.len()
         || plan.modules.iter().any(|m| {
             m.live
                 || !plan.str(m.package).starts_with("local/")
@@ -19,11 +17,27 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Linux service presenters require app-local operations without additional providers"
-                .into(),
+            "Linux service presenters require app-local operations without streams or views".into(),
         );
     }
-    Ok(())
+    network(app, plan)
+}
+
+#[derive(Clone, Copy)]
+pub enum Transport {
+    Offline,
+    Reads,
+    Sends,
+}
+
+pub fn transport(app: &App, plan: &Plan) -> Transport {
+    if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        Transport::Sends
+    } else if app.images.remote() || !plan.fetches.is_empty() {
+        Transport::Reads
+    } else {
+        Transport::Offline
+    }
 }
 
 pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {

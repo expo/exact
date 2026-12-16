@@ -410,6 +410,11 @@ fn network(app: &App, plan: &Plan) -> Result<(), String> {
         return Err("use the declared app id for Linux submissions".into());
     }
     let mut sources = std::collections::BTreeSet::new();
+    for call in plan.modules.iter() {
+        if call.source.0 as usize >= plan.sources.len() || !sources.insert(call.source.0) {
+            return Err("each Linux module operation needs its own source".into());
+        }
+    }
     for read in plan.fetches.iter() {
         let method = plan.str(read.method);
         let body = plan.str(read.body);
@@ -642,8 +647,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
         }
         world.descriptor().admit(p)?;
     }
+    #[cfg(feature = "providers")]
+    let linked = matches!(app.payload, Some(Payload::Providers(_)));
+    #[cfg(not(feature = "providers"))]
+    let linked = false;
     if app.payload.is_some()
-        && (app.id != p.app_id || app.binding.is_some() || app.images.remote() || motion)
+        && (app.id != p.app_id
+            || app.binding.is_some()
+            || (!linked && app.images.remote())
+            || motion)
     {
         return Err(
             "Linux bundled providers require the declared app identity and no other provider"
@@ -675,10 +687,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
             admission.missing
         ));
     }
-    #[cfg(feature = "providers")]
-    let linked = matches!(app.payload, Some(Payload::Providers(_)));
-    #[cfg(not(feature = "providers"))]
-    let linked = false;
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }

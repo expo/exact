@@ -140,7 +140,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-exact-linux = { path = HOSTPATH, features = ["providers", "desktop"] }
+exact-linux = { path = HOSTPATH, features = ["providers", "TRANSPORT"] }
 
 [profile.dev]
 debug = 0
@@ -199,11 +199,17 @@ pub(super) fn link(
         .with_file_name("linux-sdk");
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
-    let manifest = MANIFEST.replace(
+    use api::providers::Transport;
+    let (extra, lock) = match api::providers::transport(app, plan) {
+        Transport::Offline => ("desktop", "Provider.lock"),
+        Transport::Reads => ("reads", "reads.lock"),
+        Transport::Sends => ("sends", "sends.lock"),
+    };
+    let manifest = MANIFEST.replace("TRANSPORT", extra).replace(
         "HOSTPATH",
         &toml::Value::String(host.to_str().ok_or("Linux SDK path needs UTF-8")?.into()).to_string(),
     );
-    let lock = fs::read(sdk.join("Provider.lock")).map_err(io)?;
+    let lock = fs::read(sdk.join(lock)).map_err(|e| format!("Linux SDK {lock}: {e}"))?;
     let toolchain = fs::read(sdk.join("rust-toolchain.toml")).map_err(io)?;
     let version = sdk_identity(&sdk).map_err(io)?;
     if toolchain != include_bytes!("../../../../rust-toolchain.toml") {
@@ -215,6 +221,7 @@ pub(super) fn link(
         &lock,
         &toolchain,
         &version,
+        extra.as_bytes(),
         MANIFEST.as_bytes(),
         &[release as u8],
     ] {
