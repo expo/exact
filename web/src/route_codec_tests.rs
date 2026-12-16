@@ -821,23 +821,35 @@ console.log(JSON.stringify({{
     let session_js = crate::routes::session(&plan, true, false, false, (false, false)).unwrap();
     // Extract routeMove & helpers by running in a tiny stubbed environment.
     let session_script = format!(
-        r#"(() => {{
+        r#"((pathname) => {{
 {codec_js}
-let s{signed_in_var} = true;
-let s{locked_var} = false;
-const r = {{ isConnected: false, querySelector: () => null }};
+const r = {{ isConnected: false, querySelector: () => null,
+  set textContent(text) {{ throw Error('session refused the initial URL: '+text); }}
+}};
 globalThis.navigation = {{
   currentEntry: {{ key: 'k0', index: 0, getState: () => ({{}}) }},
   entries: () => [],
   updateCurrentEntry() {{}},
   addEventListener() {{}},
 }};
-const location = {{ pathname: '/', search: '', hash: '', origin: 'http://localhost' }};
+const location = {{ pathname, search: '', hash: '', origin: 'http://localhost' }};
 const history = {{ pushState() {{}}, replaceState() {{}} }};
 const addEventListener = () => {{}};
 const routeRetire = () => {{}};
 const turn = fn => fn();
 {session_js}
+let s{signed_in_var} = false;
+let s{locked_var} = false;
+{guards_js}
+routeGuardEnforce();
+if(pathname==='/notes/1'){{
+  if(routeTop()[1]!=='login'||routeTop()[2]!=='/login?next=%2Fnotes%2F1')
+    throw Error('signed-out initial URL did not redirect: '+JSON.stringify(routeTop()));
+  return;
+}}
+if(routeTop()[1]!=='notes')throw Error('a guarded detail prevented opening the root');
+if(routeMove('open',nav,'/notes/1').stack.at(-1)[1]!=='login')throw Error('signed-out visit admitted');
+s{signed_in_var} = true;
 let st = routeMove('open', nav, '/notes/1?edit=false&rev=a#h1');
 const v1 = st.stack.at(-1)[0];
 const frag1 = st.stack.at(-1)[5];
@@ -859,9 +871,11 @@ const nextBeforeReset = st.next;
 st = routeMove('reset', st, '/login');
 const vReset = st.stack.at(-1)[0];
 console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefore, depthAfterRev, depthAfterPath, nextBeforeReset, vReset, resetLen: st.stack.length }}));
-}})();
+}})
 "#
     );
+    let session_script =
+        format!("const openSession = {session_script}; openSession('/notes/1'); openSession('/');");
     let out2 = crate::tests::bun::run(&session_script);
     assert!(
         out2.status.success(),
