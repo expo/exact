@@ -300,6 +300,7 @@ fn compare_selections(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
         node: 2,
     };
     let phrase = "🦊 אבג e\u{301} 東京 불🔥떡🍡호랑이🐯콩🌱 ";
+    let step = phrase.encode_utf16().count();
     let text = phrase.repeat(15);
     let end = text.encode_utf16().count();
     let open = || Store::multiline(hwnd, Document::new(field, 1, &text).unwrap());
@@ -311,11 +312,15 @@ fn compare_selections(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
             end - 1..end,
             end - 4..end,
             end - 3..end,
+            end - step..end,
+            end - 6..end,
             0..end,
             0..3,
             0..2,
             2..2,
             0..2,
+            0..7,
+            3..7,
             end - 3..end,
         ] {
             let reference = open();

@@ -20,7 +20,7 @@ use windows::Win32::{
     UI::{Input::KeyboardAndMouse::GetFocus, TextServices::*, WindowsAndMessaging::*},
 };
 use windows_core::{Interface, Result};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 /// The range is relative to a hard paragraph, in UTF-16 units.
 #[derive(PartialEq)]
@@ -43,10 +43,41 @@ enum Reuse {
     Layers {
         target: ID2D1DCRenderTarget,
         normal: ID2D1Bitmap,
-        highlight: ID2D1Bitmap,
-        foreground: u32,
-        background: u32,
+        highlight: Highlight,
     },
+}
+
+struct Highlight {
+    surface: ID2D1BitmapRenderTarget,
+    covered: Vec<RECT>,
+    foreground: u32,
+    background: u32,
+}
+
+fn region(b: RECT) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: b.left as f32,
+        top: b.top as f32,
+        right: b.right as f32,
+        bottom: b.bottom as f32,
+    }
+}
+
+impl Highlight {
+    unsafe fn new(target: &ID2D1DCRenderTarget, colors: &Selection) -> Result<Self> {
+        let surface = target.CreateCompatibleRenderTarget(
+            None,
+            None,
+            None,
+            D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+        )?;
+        Ok(Self {
+            surface,
+            covered: Vec::new(),
+            foreground: colors.foreground,
+            background: colors.background,
+        })
+    }
 }
 
 unsafe fn snapshot(
@@ -359,7 +390,7 @@ impl Line {
         frame: &mut Ink,
     ) -> Result<bool> {
         let (width, height) = (field.right, field.bottom);
-        let draw = |target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, paper| {
+        let draw = |target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, paper, local| {
             let mut visible_only = interactive.is_some();
             'paint: loop {
                 // Retained pixels may still contain color glyphs.
@@ -385,6 +416,8 @@ impl Line {
                             }
                         }
                     } else {
+                        // Only the run visitor can rule out color glyphs.
+                        colored = true;
                         target.DrawTextLayout(
                             Vector2 {
                                 X: row.x - local.left as f32,
@@ -414,16 +447,12 @@ impl Line {
                 target: owner,
                 normal: base,
                 highlight,
-                foreground,
-                background,
             }) if owner == *target => {
                 normal = Some(base);
-                if frame
-                    .selected
-                    .as_ref()
-                    .is_none_or(|s| s.foreground == foreground && s.background == background)
-                {
-                    overlay = Some((highlight, foreground, background));
+                if frame.selected.as_ref().is_none_or(|s| {
+                    s.foreground == highlight.foreground && s.background == highlight.background
+                }) {
+                    overlay = Some(highlight);
                 }
             }
             _ => {}
@@ -435,24 +464,43 @@ impl Line {
                 let original = *b;
                 IntersectRect(b, &local, &original).as_bool()
             });
-            if overlay.is_none() && !boxes.is_empty() {
-                let surface = target.CreateCompatibleRenderTarget(
-                    None,
-                    None,
-                    None,
-                    D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-                )?;
-                let brush = surface.CreateSolidColorBrush(&color(selection.foreground), None)?;
-                surface.BeginDraw();
-                draw(&surface, &brush, selection.background);
-                surface.EndDraw(None, None)?;
-                overlay = Some((
-                    surface.GetBitmap()?,
-                    selection.foreground,
-                    selection.background,
-                ));
+            if !boxes.is_empty() {
+                let layer = match &mut overlay {
+                    Some(layer) => layer,
+                    None => overlay.insert(Highlight::new(target, selection)?),
+                };
+                // Repeated visits to long monochrome layouts cost more than one paint.
+                let requested = if normal.is_some() && frame.colored {
+                    &boxes[..]
+                } else {
+                    std::slice::from_ref(&field)
+                };
+                if let Some(strip) = bounds::highlight(&mut layer.covered, requested, field) {
+                    let surface = &layer.surface;
+                    let brush =
+                        surface.CreateSolidColorBrush(&color(selection.foreground), None)?;
+                    surface.BeginDraw();
+                    if strip == field {
+                        draw(surface, &brush, selection.background, field);
+                    } else {
+                        // The existing damage painter draws relative to the damaged corner.
+                        surface.PushAxisAlignedClip(&region(strip), D2D1_ANTIALIAS_MODE_ALIASED);
+                        surface.SetTransform(&Matrix3x2::translation(
+                            strip.left as f32,
+                            strip.top as f32,
+                        ));
+                        draw(surface, &brush, selection.background, strip);
+                        surface.SetTransform(&Matrix3x2::identity());
+                        surface.PopAxisAlignedClip();
+                    }
+                    surface.EndDraw(None, None)?;
+                }
             }
         }
+        let bitmap = overlay
+            .as_ref()
+            .map(|layer| layer.surface.GetBitmap())
+            .transpose()?;
         target.BeginDraw();
         let colored = if let Some(bitmap) = &normal {
             target.DrawBitmap(
@@ -464,34 +512,29 @@ impl Line {
             );
             frame.colored
         } else {
-            draw(target, ink, 0xffffff)
+            draw(target, ink, 0xffffff, local)
         };
-        if let Some((bitmap, foreground, background)) = overlay {
-            if cache.is_some() {
-                frame.reuse = normal
-                    .or_else(|| snapshot(target, None).ok())
-                    .map(|normal| Reuse::Layers {
-                        target: target.clone(),
-                        normal,
-                        highlight: bitmap.clone(),
-                        foreground,
-                        background,
-                    });
+        if let (Some(highlight), Some(bitmap)) = (overlay, bitmap) {
+            // Snapshot the normal text before applying any selection boxes.
+            if cache.is_some() && normal.is_none() {
+                normal = snapshot(target, None).ok();
             }
             for b in boxes {
-                let rect = D2D_RECT_F {
-                    left: b.left as f32,
-                    top: b.top as f32,
-                    right: b.right as f32,
-                    bottom: b.bottom as f32,
-                };
+                let dest = region(b);
                 target.DrawBitmap(
                     &bitmap,
-                    Some(&rect),
+                    Some(&dest),
                     1.,
                     D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    Some(&rect),
+                    Some(&dest),
                 );
+            }
+            if cache.is_some() {
+                frame.reuse = normal.map(|normal| Reuse::Layers {
+                    target: target.clone(),
+                    normal,
+                    highlight,
+                });
             }
         }
         target.EndDraw(None, None)?;

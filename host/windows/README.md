@@ -420,12 +420,13 @@ default software build.
 Run each comparison alone in a signed-in session. Each uses a separate
 desktop. The first two compare each edit with a fresh paint on the
 same renderer. They cover the last line and a middle line above text
-that crosses the edited columns. They also extend and shrink a selection
-across color emoji and right-to-left text, cross the anchor, then switch
-ends of the paragraph. The third compares software and hardware pixels,
-selection and accessibility geometry. The fourth
-times local editing through the window copy in a single line and a
-five-line note. All except the first require hardware rendering.
+that crosses the edited columns. They also check each new row of the
+highlight as the selection grows over color emoji and right-to-left
+text, shrinks, crosses the anchor and switches ends of the paragraph.
+The third compares software and hardware pixels, selection and
+accessibility geometry. The fourth times local editing through the
+window copy in a single line and a five-line note. All except the first
+require hardware rendering.
 
 ```powershell
 cargo test --profile host-dev -p exact-windows-form --test mixed device::seeded_tail_repaint_matches_a_fresh_field -- --ignored --nocapture

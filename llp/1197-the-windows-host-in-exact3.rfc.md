@@ -312,16 +312,41 @@ with a fresh field on the same painter at 96, 120, 144 and 192 DPI.
 Check the caret, bounds and every pixel through both ends of the
 paragraph. Repeat with both copies forced to fail.
 
-On Windows 11 x64, fill a 406 × 110 field at 96 DPI with 450 repetitions
-of `불🔥떡🍡호랑이🐯콩🌱`. Start at the end. Hold Shift, alternate eight
-Left presses with eight Right presses and time each through the local
-window copy and GDI flush. Use four pairs of optimized software builds
-and reverse build order in the middle pairs. The median first press
-fell from 57.45 to 39.77 ms. After two presses, take the median of
-64 presses per run and the median across runs. It fell from 39.16 to
-0.31 ms. For 4,096 repetitions of `Latin עברית كتب ` it fell from
-2.38 to 0.32 ms. The first layout still took about 88 ms. These times
-exclude display presentation.
+When the original pixels are available, [paint the missing parts](../host/windows/editor/src/tsf/line/bounds.rs)
+of the highlight in [one clip](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1rendertarget-pushaxisalignedclip%28constd2d1_rect_f__d2d1_antialias_mode%29).
+Use the whole field if the run visitor ruled out color glyphs. For
+color or unknown ink, start with 24 extra pixels on each side of a
+selected box. On a row that already has a touching or overlapping
+highlight, extend 144 pixels past each growing edge. A narrow first
+paint reduces the pause at the anchor. Painting farther on extension
+avoids another walk over the layout for each new character.
+
+Keep up to 16 painted rectangles. Merge touching or overlapping spans
+on the same row only when the top and bottom match. On a miss at
+capacity, paint the whole field. Discard the layer on failure.
+[Check coverage](../host/windows/editor/tests/shaping.rs) across gaps,
+offset rows, a reversal and the limit.
+
+On Windows 11 x64, fill a 406 × 110 field at 96 DPI. From the end,
+hold Shift for 24 Left presses then eight Right presses. Time each
+through the local window copy and GDI flush. Compare full and partial
+highlights on four pairs of optimized software builds, reversing order
+in the middle pairs. Start with a new field for each sequence. Report
+medians of first presses, maxima over the remaining 31 presses and
+totals in milliseconds. Take three sequences per build for the first
+row and one for the others. Display presentation is separate.
+
+| Repeated text | Count | First, full → partial | Slowest later press | Total |
+|---|---:|---:|---:|---:|
+| 불🔥떡🍡호랑이🐯콩🌱 | 450 | 39.81 → 10.67 | 0.65 → 7.34 | 49.66 → 48.32 |
+| 불🔥떡🍡호랑이🐯콩🌱 | 12 | 44.47 → 8.02 | 0.49 → 7.84 | 54.21 → 44.87 |
+| 👩‍🚒👨‍👩‍👧‍👦🚒 | 320 | 53.00 → 22.85 | 0.73 → 8.46 | 63.14 → 63.87 |
+| 😀 | 3,250 | 10.07 → 6.01 | 0.45 → 2.84 | 19.41 → 26.24 |
+
+The slowest of 384 presses in the first row took 12.28 ms with partial
+painting. The joined emoji still miss 16 ms on first use. Repeated
+walks can cost more in total for a single repeated glyph. Prefer
+the shorter wait for the first selection.
 
 A font or system setting change retires every cached layout. Advance
 the font generation to reject outstanding worker replies.
