@@ -1229,6 +1229,10 @@ Check the first clickable column and the focus colors in a 401 × 299
 client at 120 DPI. At 144 DPI check visible ink across two tile boundaries.
 At 192 DPI require different heading pixels from a doubled bitmap.
 Refuse a scale change once and verify that retry presents exactly once.
+For the [desktop comparison](../host/windows/tests/desktop/mod.rs), use
+the executable's plan bytes, route, text mode and client DPI. Sample
+only changes larger than twice the allowed channel difference so
+one pixel cannot match both states. Require exact bitmap colors.
 
 Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` E6, E13), gated by `LLP 1172.004` step 16's shaping-contract qualification:
 
