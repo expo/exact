@@ -63,7 +63,6 @@ extension TabHandoffEdge2IOSTests {
             beginReappearance(tabs)
             stub.activate()
             nav.replayHatches()
-            waitForMainQueue()
             XCTAssertTrue(stub.offeredTabNodes.isEmpty)
             XCTAssertTrue(selected.parent === tabs)
             XCTAssertTrue(nav.syncScheduled)
@@ -207,12 +206,13 @@ extension TabHandoffEdge2IOSTests {
         settleTabs(nav)
         beginReappearance(tabs)
         stub.activate()
-        XCTAssertTrue(nav.tabAppearancePending)
+        XCTAssertTrue(nav.syncScheduled)
+        XCTAssertTrue(nav.syncOwed)
         nav.retireTabs()
-        XCTAssertFalse(nav.tabAppearancePending)
-        let scheduled = nav.syncScheduled
+        XCTAssertNil(nav.tabOwner)
+        XCTAssertFalse(nav.syncScheduled)
         tabs.endAppearanceTransition()
-        XCTAssertEqual(nav.syncScheduled, scheduled)
+        XCTAssertFalse(nav.syncScheduled)
         XCTAssertTrue(stub.offeredTabNodes.isEmpty)
     }
 }
