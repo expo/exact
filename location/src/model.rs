@@ -221,6 +221,7 @@ impl StaticPages {
 #[derive(Debug, Default)]
 struct RouteIndex<'a> {
     reserve_literals: bool,
+    has_reserved_overlap: bool,
     names: BTreeMap<&'a str, usize>,
     pages: BTreeMap<&'a str, StaticPages>,
     patterns: Vec<PatternNode<'a>>,
@@ -405,7 +406,7 @@ impl<'a> RouteIndex<'a> {
                         }
                     }
                     if row_path_captures_match(row, parts) {
-                        if self.pages.is_empty() {
+                        if self.pages.is_empty() && !self.has_reserved_overlap {
                             return Some(idx);
                         }
                         matched = Some(matched.map_or(idx, |earlier| earlier.min(idx)));
@@ -524,12 +525,12 @@ pub struct PathPattern<'a> {
 
 /// Check disjointness of declared open URL patterns in source order.
 pub fn check_path_patterns(rows: &[PathPattern<'_>]) -> Result<(), Refusal> {
-    index_patterns(rows, false, |row| *row, |_| true, |_, _, _| {})
+    index_patterns(rows, true, |row| *row, |_| true, |_, _, _| {}).map(drop)
 }
 
 /// Check plain open patterns when earlier literals reserve their exact paths.
 pub fn check_reserved_path_patterns(rows: &[PathPattern<'_>]) -> Result<(), Refusal> {
-    index_patterns(rows, true, |row| *row, |_| true, |_, _, _| {})
+    index_patterns(rows, true, |row| *row, |_| true, |_, _, _| {}).map(drop)
 }
 
 fn segment_overlaps(a: PathPattern<'_>, sx: &str, b: PathPattern<'_>, sy: &str) -> bool {
@@ -600,11 +601,12 @@ fn index_patterns<'a, T>(
     pattern_of: impl Fn(&'a T) -> PathPattern<'a>,
     open: impl Fn(&T) -> bool,
     mut accepted: impl FnMut(usize, &[&'a str], usize),
-) -> Result<(), Refusal> {
+) -> Result<bool, Refusal> {
     let has_typed_params = rows
         .iter()
         .any(|r| pattern_of(r).params.iter().any(|p| p.kind != Kind::Text));
     let mut shapes = Shapes::default();
+    let mut reserved_overlap = false;
     for (i, item) in rows.iter().enumerate() {
         let row = pattern_of(item);
         if !row.pattern.starts_with('/') {
@@ -625,7 +627,13 @@ fn index_patterns<'a, T>(
                 || rows[..i].iter().filter(|b| open(b)).any(|b| {
                     let b = pattern_of(b);
                     let y: Vec<_> = parts(b.pattern).collect();
-                    (!after_literals || y.iter().any(|s| s.starts_with(':')))
+                    let earlier_reserves_literal = after_literals
+                        && pattern.len() == y.len()
+                        && pattern
+                            .iter()
+                            .zip(&y)
+                            .any(|(sx, sy)| sx.starts_with(':') && !sy.starts_with(':'));
+                    !earlier_reserves_literal
                         && pattern.len() == y.len()
                         && pattern
                             .iter()
@@ -635,12 +643,15 @@ fn index_patterns<'a, T>(
             if truly_overlaps {
                 return Err(invalid_table(row.name));
             }
+            if after_literals {
+                reserved_overlap = true;
+            }
             let shape: Shape = pattern.iter().map(|part| !part.starts_with(':')).collect();
             let _ = insert(&mut shapes, &pattern, shape, || {});
         }
         accepted(i, &pattern, visits);
     }
-    Ok(())
+    Ok(reserved_overlap)
 }
 
 pub(crate) fn parts(pattern: &str) -> impl Iterator<Item = &str> {
@@ -706,6 +717,10 @@ impl<'a> Routes<'a> {
     }
 
     fn checked(rows: &'a [Route<'a>], mut index: RouteIndex<'a>) -> Result<Self, Refusal> {
+        // A full literal declared before a capture always reserves that one path: lookup keeps the earliest row, and a
+        // destination naming it through the capture is refused. Tables with tabs or static pages (`/shop/bookmarks`
+        // before `/shop/:category`) need it as much as plain ones.
+        index.reserve_literals = true;
         for (i, row) in rows.iter().enumerate() {
             index.names.entry(row.name).or_insert(i);
         }
@@ -814,7 +829,7 @@ impl<'a> Routes<'a> {
         index.patterns.push(PatternNode::default());
         let pages = core::mem::take(&mut index.pages);
         check_static_paths(rows, &pages)?;
-        index_patterns(
+        index.has_reserved_overlap = index_patterns(
             rows,
             index.reserve_literals,
             |row| PathPattern {
@@ -968,7 +983,7 @@ impl<'a> Routes<'a> {
                 }
             }
         }
-        if self.index.reserve_literals && row.pattern.contains(':') {
+        if self.index.has_reserved_overlap && row.pattern.contains(':') {
             let segments = parts(row.pattern)
                 .map(|part| match part.strip_prefix(':') {
                     Some(name) => params[name].spelling(),
@@ -1090,10 +1105,11 @@ fn overlapping_patterns_refuse_the_later_row_in_either_order() {
         parent: None,
         presentation: Presentation::Column,
     });
+    // Every table reserves an earlier literal (exact3-location-reserved-literals.patch), so
+    // /fixed/:id before /:id/fixed (or vice versa) lets the earlier route win /fixed/fixed.
     for pair in [rows.clone(), [rows[1].clone(), rows[0].clone()]] {
-        let error = Routes::new(&pair).unwrap_err();
-        assert_eq!(error.reason, Reason::Table);
-        assert_eq!(error.detail, pair[1].name);
+        let table = Routes::new(&pair).unwrap();
+        assert_eq!(table.open("/fixed/fixed").unwrap().destination().route(), pair[0].name);
     }
 }
 

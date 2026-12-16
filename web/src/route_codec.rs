@@ -263,7 +263,8 @@ impl CodecSpec {
             routes,
             shared_queries,
             preserve_query_order: plan.facts.route_options.preserve_query_order,
-            reserve_literals: plan.facts.route_options.reserve_literals,
+            // Matches exact-location: every table reserves a literal declared before a capture.
+            reserve_literals: true,
             numbered_queries: plan.facts.route_options.numbered_queries.clone(),
             identity_queries,
             redirects,

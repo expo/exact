@@ -267,7 +267,8 @@ fn a_reserved_literal_matches_only_its_full_path() {
         parent: (name == "revision").then_some("item"),
         presentation: Presentation::Column,
     });
-    assert!(Routes::new(&rows).is_err());
+    // Every table reserves an earlier literal (exact3-location-reserved-literals.patch).
+    assert!(Routes::new(&rows).is_ok());
     let table = Routes::with_reserved_literals(&rows).unwrap();
     let params = [("id".to_owned(), Parameter::Text("new".to_owned()))].into();
     let refusal = table.destination("item", params).unwrap_err();
@@ -288,4 +289,125 @@ fn a_reserved_literal_matches_only_its_full_path() {
         assert_eq!(table.url(&location).unwrap(), url);
     }
     assert!(Routes::with_reserved_literals(&[rows[1].clone(), rows[0].clone()]).is_err());
+}
+
+#[test]
+fn reserved_literals_work_with_tabs_and_mixed_literal_capture_routes() {
+    use exact_location::{Kind, Param, Parameter, PathPattern, Place, Presentation, Reason, Route, Routes};
+    let tab_params = [Param {
+        name: "category",
+        kind: Kind::Text,
+        required: true,
+    }];
+    let edit_params = [
+        Param {
+            name: "kind",
+            kind: Kind::Text,
+            required: true,
+        },
+        Param {
+            name: "created",
+            kind: Kind::Text,
+            required: true,
+        },
+    ];
+    let art_params = [
+        Param {
+            name: "username",
+            kind: Kind::Text,
+            required: true,
+        },
+        Param {
+            name: "created",
+            kind: Kind::Text,
+            required: true,
+        },
+    ];
+    let rows = [
+        Route {
+            name: "home",
+            pattern: "/",
+            params: &[],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "shopBookmarks",
+            pattern: "/shop/bookmarks",
+            params: &[],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: Some("home"),
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "shopCategory",
+            pattern: "/shop/:category",
+            params: &tab_params,
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: Some("home"),
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "editPost",
+            pattern: "/edit/:kind/:created",
+            params: &edit_params,
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "userArt",
+            pattern: "/:username/art/:created",
+            params: &art_params,
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+    ];
+    let patterns = rows
+        .iter()
+        .map(|row| exact_location::PathPattern {
+            name: row.name,
+            pattern: row.pattern,
+            params: row.params,
+        })
+        .collect::<Vec<_>>();
+    exact_location::check_path_patterns(&patterns).unwrap();
+    let table = Routes::new(&rows).unwrap();
+    for (url, expected) in [
+        ("/shop/bookmarks", "shopBookmarks"),
+        ("/shop/figures", "shopCategory"),
+        ("/edit/art/123", "editPost"),
+        ("/alice/art/123", "userArt"),
+    ] {
+        let location = table.open(url).unwrap();
+        assert_eq!(location.destination().route(), expected);
+        assert_eq!(table.url(&location).unwrap(), url);
+    }
+    // Constructing userArt with username="edit" would resolve to editPost, so it is refused.
+    let shadowed = [
+        ("username".to_owned(), Parameter::Text("edit".to_owned())),
+        ("created".to_owned(), Parameter::Text("123".to_owned())),
+    ]
+    .into();
+    assert_eq!(
+        table.destination("userArt", shadowed).unwrap_err().reason,
+        Reason::UnknownRoute
+    );
 }
