@@ -3574,6 +3574,7 @@ grow = [
   [17, "Share activity replies and deadlines with the drawing trial (LLP 1231.000 D30)."],
   [3, "Expose the live mount generation to Windows while an earlier scene awaits presentation (LLP 1197 D2)."],
   [9, "Pin one executable worker across session reloads and upgrades (LLP 1231.000 D30)."],
+  [-1, "Run the Markdown and snapshot tests on the same GTK thread."],
 ]
 
 [[piece]]
