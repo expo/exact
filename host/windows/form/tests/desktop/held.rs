@@ -150,6 +150,7 @@ pub(super) unsafe fn typing(
                 assert!(!repaint && next == view);
                 repaint = true;
             }
+            Event::Press { .. } | Event::Submit { .. } => panic!("typing submitted the form"),
             Event::Close => panic!("form closed during local echo"),
         }
     }

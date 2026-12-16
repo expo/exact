@@ -39,6 +39,8 @@ pub(super) enum Action {
     Approve(Box<reader::Grant>, futures_channel::oneshot::Sender<bool>),
     #[cfg(feature = "reader-trial")]
     Measured(Box<reader::Measurement>),
+    #[cfg(feature = "guest-trial")]
+    Message(Box<reader::Message>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
@@ -157,6 +159,7 @@ fn background_bytes(frame: &crate::Frame, shown: Option<&crate::Frame>) -> Optio
 
 #[derive(Default)]
 pub(super) struct Frame {
+    pub activation: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -169,6 +172,8 @@ pub(super) struct Frame {
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub pixels: Option<Vec<u8>>,
     pub size: (u32, u32),
+    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+    pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
     pub layers: layers::Stack,
     pub dialog: Option<Modal>,
@@ -432,7 +437,9 @@ fn project(
                 break;
             }
             if let Some(a) = scene.item(id) {
-                moving |= Kind::of(a.node.kind) == Some(Kind::Pressable);
+                let parent_kind = Kind::of(a.node.kind);
+                moving |= parent_kind == Some(Kind::Pressable)
+                    || (cfg!(feature = "canvas-trial") && parent_kind == Some(Kind::Canvas));
                 top += a.node.y;
             }
             ancestor = scene.parent(id);
@@ -442,6 +449,7 @@ fn project(
             .is_some_and(|(r, _)| r.rank > 1);
         let background = paint::box_paint(scene, node).filter(|p| {
             in_port
+                || (cfg!(feature = "canvas-trial") && kind == Kind::Canvas)
                 || material(&meta).is_some()
                 || moving
                 || (over_world
@@ -543,6 +551,11 @@ fn project(
                     return false;
                 }
             }
+            #[cfg(feature = "canvas-trial")]
+            Kind::Canvas if photo.is_some() => {
+                group = true;
+                String::new()
+            }
             Kind::Scroll => {
                 let extent = scene
                     .row::<exact_scene::ScrollExtent>(node)
@@ -604,7 +617,10 @@ fn project(
             }
             hidden |= !matches!(kind, Kind::Pressable | Kind::Button) && name.is_empty();
         }
-        if photo.is_some() && !matches!(kind, Kind::Pressable | Kind::Button) {
+        if photo.is_some()
+            && !(cfg!(feature = "canvas-trial") && group)
+            && !matches!(kind, Kind::Pressable | Kind::Button)
+        {
             hidden |= name.is_empty();
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
@@ -715,7 +731,11 @@ fn project(
     let staged = paint::paint_with::<false>(
         &host.view,
         host.nav,
-        ground,
+        Some(ground.unwrap_or_else(|| crate::Frame {
+            width: host.view.size.0,
+            height: host.view.size.1,
+            pixels: vec![crate::frame::opaque(paint::GROUND)],
+        })),
         Vec::new(),
         &mut native,
         None,
@@ -766,8 +786,8 @@ pub(super) struct Channels {
 
 #[derive(Default)]
 pub(super) struct Interactions {
-    routed: bool,
-    reorder: bool,
+    pub(super) routed: bool,
+    pub(super) reorder: bool,
 }
 
 pub(super) fn work<const MOTION: bool, H: Http>(
@@ -890,12 +910,15 @@ pub(super) fn drive<const MOTION: bool>(
         let mut edit = 0;
         let mut previous = None;
         let mut visits = Visits::default();
+        let mut activated = false;
         let mut changed = false;
         let mut draining = false;
         let mut flushing = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
+            // A press with no revision must not advance a later background update.
+            let activation = std::mem::take(&mut activated);
             #[cfg(feature = "commands")]
             if let Some(port) = &mut port {
                 host.report(port);
@@ -970,6 +993,12 @@ pub(super) fn drive<const MOTION: bool>(
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
                 let (photos, sizes) = cache.resolve(host.provider(), scene, rows, symbol_size);
+                #[cfg(feature = "canvas-trial")]
+                let photos = {
+                    let mut photos = photos;
+                    host.canvases(&mut photos);
+                    photos
+                };
                 let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
@@ -1025,6 +1054,7 @@ pub(super) fn drive<const MOTION: bool>(
                 receipt.id += 1;
                 receipt.hold = hold.take();
                 let frame = Frame {
+                    activation,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -1040,6 +1070,8 @@ pub(super) fn drive<const MOTION: bool>(
                     layers: layers::Stack::read(&surface, active),
                     pixels: background_bytes(&staged.frame, surface.presented.map(|p| &p.frame)),
                     size: surface.view.size,
+                    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+                    projections: host.projections(&controls)?,
                     controls,
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
@@ -1170,6 +1202,7 @@ pub(super) fn drive<const MOTION: bool>(
                     && commands::Bindings::read(&surface, active).owns(*target, key.as_ref())
                 {
                     host.input(Action::Press(*target))?;
+                    activated = true;
                 }
                 continue;
             }
@@ -1206,6 +1239,8 @@ pub(super) fn drive<const MOTION: bool>(
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
                 #[cfg(feature = "reader-trial")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
+                #[cfg(feature = "guest-trial")]
+                Action::Message(value) if value.current(&surface, active) => {}
                 #[cfg(feature = "providers")]
                 Action::Child(t, message)
                     if message.active()
@@ -1308,6 +1343,10 @@ pub(super) fn drive<const MOTION: bool>(
             {
                 changed |= host.provider().documents().is_some();
             }
+            activated = matches!(
+                action,
+                Action::Press(_) | Action::Menu(..) | Action::Back(_)
+            );
             host.input(action)?;
         }
         host.close()

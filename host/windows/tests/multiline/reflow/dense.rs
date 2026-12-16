@@ -1,12 +1,21 @@
 //! Compare interactive font fallback and native layout through selection and undo.
 use super::*;
+#[path = "../../desktop/isolated.rs"]
+mod isolated;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 #[test]
-#[ignore = "requires a focused Windows desktop"]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
-    show(hwnd)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetFocus(Some(hwnd));
+        assert_eq!(GetFocus(), hwnd);
+        UpdateWindow(hwnd).ok()?;
+    }
     dense_typing(
         hwnd,
         &"我在帮助打磨一个应用程序。希望它能帮助每个人。".repeat(212),
@@ -18,16 +27,33 @@ fn seeded_dense_paragraph_keeps_an_edit_while_shaping() -> Result<()> {
         dense_typing(hwnd, &"A 東京駅 B 新宿駅 C 品川駅 ".repeat(460), dpi)?;
         dense_typing(hwnd, &"GPU 렌더링 CPU 테스트 16 ms ".repeat(400), dpi)?;
         dense_typing(hwnd, &"A 東京駅 B 新宿駅 C 品川駅 ".repeat(90), dpi)?;
+        dense_typing(hwnd, &"第1区 第2区 第3区 第4区 ".repeat(420), dpi)?;
+        dense_typing(hwnd, &"1호선 2호선 3호선 4호선 ".repeat(420), dpi)?;
         dense_typing(hwnd, &"GPU 렌더링 CPU 테스트 16 ms ".repeat(64), dpi)?;
         dense_typing(hwnd, &"불🔥떡🍡호랑이🐯콩🌱".repeat(90), dpi)?;
         dense_typing(hwnd, &"英🇬🇧日🇯🇵韓🇰🇷米🇺🇸".repeat(60), dpi)?;
         dense_typing(hwnd, &"🇨🇦🇯🇵🇺🇸🇨🇳🏴‍☠️".repeat(60), dpi)?;
     }
     dense_typing(hwnd, &"🇺🇦❤️🇬🇧❤️".repeat(450), 96)?;
-    dense_typing(hwnd, &"👍👍🏾👍🏻❤️🎶🤝".repeat(400), 96)
+    dense_typing(hwnd, &"👍👍🏾👍🏻❤️🎶🤝".repeat(400), 96)?;
+    for dpi in [96, 120, 144, 192] {
+        for (phrase, count) in [
+            ("Latin עברית كتب ", 4096),
+            ("第1区 第2区 第3区 第4区 ", 420),
+            ("불🔥떡🍡호랑이🐯콩🌱", 500),
+            ("young trees grow ", 4096),
+        ] {
+            typing(hwnd, &phrase.repeat(count), dpi, true)?;
+        }
+    }
+    Ok(())
 }
 
 fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
+    typing(hwnd, text, dpi, false)
+}
+
+fn typing(hwnd: HWND, text: &str, dpi: u32, submit_first: bool) -> Result<()> {
     let offset = text.encode_utf16().count();
     let mut doc = Document::new(FIELD, 1, text).unwrap();
     doc.select(offset..offset).unwrap();
@@ -35,11 +61,14 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
     store.enable_history();
     let binding = Binding::focus(&store)?;
     let line = Line::interactive(hwnd)?;
+    let initial = Instant::now();
     assert_eq!(
         line.paint(&store, RECTANGLE, dpi).unwrap_err().code(),
         TS_E_NOLAYOUT
     );
     finish(hwnd, &line, &store, RECTANGLE, dpi)?;
+    unsafe { GdiFlush().ok()? };
+    let initial = initial.elapsed();
     let start = Instant::now();
     for unit in "WX".encode_utf16() {
         binding.character(unit)?;
@@ -48,6 +77,14 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
             TS_E_NOLAYOUT
         );
         assert!(store.owned_caret()?.is_none());
+        if submit_first && unit == u16::from(b'W') {
+            // Service the repaint that submits W before delivering X.
+            await_paint(hwnd, Instant::now() + Duration::from_secs(10))?;
+            assert_eq!(
+                line.paint(&store, RECTANGLE, dpi).unwrap_err().code(),
+                TS_E_NOLAYOUT
+            );
+        }
     }
     let dispatch = start.elapsed();
     assert_eq!(store.selection(), offset + 2..offset + 2);
@@ -56,7 +93,7 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
         GdiFlush().ok()?;
     }
     println!(
-        "{offset} units at {dpi} dpi, two dispatches {dispatch:?}, through flush {:?}",
+        "{offset} units at {dpi} dpi, submitted={submit_first}, initial {initial:?}, two dispatches {dispatch:?}, through flush {:?}",
         start.elapsed()
     );
     let capture = || -> Result<_> {
@@ -66,6 +103,10 @@ fn dense_typing(hwnd: HWND, text: &str, dpi: u32) -> Result<()> {
         Ok((caret, hit, pixels_across(hwnd, RECTANGLE, 406)?))
     };
     let placed = capture()?;
+    assert!(
+        placed.2.windows(2).any(|pair| pair[0] != pair[1]),
+        "blank field"
+    );
     assert!(store.undo()?);
     assert_eq!(line.draw(&store, RECTANGLE, dpi, 0)?, 0);
     assert_eq!(store.selection(), offset..offset);

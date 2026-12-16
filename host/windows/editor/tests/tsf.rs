@@ -88,7 +88,12 @@ fn seeded_value_replacement_preserves_a_refused_selection() -> Result<()> {
     }
     store.set_value("🦊")?;
     assert_eq!(store.selection(), 2..2);
-    assert_eq!(store.take_edits()[0].replaced, 0..2);
+    let first = store.take_edits().remove(0);
+    assert_eq!(first.replaced, 0..2);
+    assert_eq!(store.submit_target(), Some((first.field, first.revision)));
+    assert!(Store::multiline(HWND::default(), field())
+        .submit_target()
+        .is_none());
     assert!(store.undo()?);
     assert_eq!(store.selection(), 0..1);
     assert_eq!(store.value()?, "ab");
@@ -99,6 +104,7 @@ fn seeded_value_replacement_preserves_a_refused_selection() -> Result<()> {
     let marked = Store::new(HWND::default(), doc);
     assert_eq!(marked.set_value("").unwrap_err().code(), TS_E_SYNCHRONOUS);
     assert!(marked.is_composing());
+    assert!(marked.submit_target().is_none());
     assert_eq!(marked.value()?, "ab");
     assert!(marked.take_edits().is_empty());
     Ok(())

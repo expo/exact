@@ -18,9 +18,24 @@ pub struct Face {
     pub placeholder: Option<(String, u32)>,
     pub secure: bool,
     pub multiline: bool,
+    pub submit: bool,
     pub max_length: Option<u32>,
     pub keyboard: Option<Keyboard>,
     pub initial: Arc<str>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ButtonId {
+    pub session: u64,
+    pub generation: u32,
+    pub node: u32,
+}
+
+pub struct Button {
+    pub id: ButtonId,
+    pub index: usize,
+    pub area: Rect,
+    pub caption: String,
 }
 
 pub struct Label {
@@ -33,6 +48,7 @@ pub struct Label {
 pub struct Page {
     pub painted: Painted,
     pub fields: Vec<Face>,
+    pub buttons: Vec<Button>,
     pub labels: Vec<Label>,
     pub revision: u64,
 }
@@ -54,6 +70,7 @@ struct Mount {
 pub struct Form {
     host: Host<(), (), false, false, false>,
     fields: Vec<Mount>,
+    buttons: Vec<(ButtonId, usize)>,
     initial: u64,
     shown: Option<u64>,
     desired: (u32, u32),
@@ -66,8 +83,17 @@ impl FormPlan {
         let snap = host.snapshot();
         let header = &snap.header;
         let mut fields = Vec::new();
+        let mut buttons = Vec::new();
         for node in snap.reading_order() {
             let row = snap.item(node).unwrap().node;
+            if Kind::of(row.kind) == Some(Kind::Button) {
+                let id = ButtonId {
+                    session: header.session,
+                    generation: header.generation,
+                    node,
+                };
+                buttons.push((id, fields.len() + buttons.len()));
+            }
             if Kind::of(row.kind) != Some(Kind::Field) {
                 continue;
             }
@@ -109,13 +135,14 @@ impl FormPlan {
                 initial: Arc::from(value),
             });
         }
-        if fields.len() != self.fields {
-            return Err("make every form field visible at startup".into());
+        if fields.len() != self.fields || buttons.len() != self.buttons {
+            return Err("make every field and button visible at startup".into());
         }
         Ok(Form {
             initial: header.revision,
             host,
             fields,
+            buttons,
             shown: None,
             desired: size,
         })
@@ -140,17 +167,41 @@ impl Form {
         self.host.size()
     }
 
+    fn displayed(&self, revision: u64) -> bool {
+        revision >= self.initial && self.shown.is_some_and(|shown| revision <= shown)
+    }
+
+    pub fn press(&mut self, id: ButtonId, displayed: u64) -> Result<(), String> {
+        if !self.displayed(displayed) || !self.buttons.iter().any(|&(button, _)| button == id) {
+            return Err("press requires a displayed button".into());
+        }
+        self.host.press(id.node)
+    }
+
+    pub fn submit(&mut self, field: Field, displayed: u64, revision: u64) -> Result<(), String> {
+        if !self.displayed(displayed)
+            || !self
+                .fields
+                .iter()
+                .any(|m| m.field == field && !m.multiline && !m.secure && m.accepted == revision)
+            || !self.host.companion().nodes[&field.node].has_submit
+        {
+            return Err("submit requires the current single-line draft".into());
+        }
+        self.host.submit(field.node)
+    }
+
     pub fn edit(&mut self, edit: Edit) -> Result<(), String> {
+        if !self.displayed(edit.displayed) {
+            return Err("unseen field edit".into());
+        }
         let mount = self
             .fields
             .iter_mut()
             .find(|m| m.field == edit.field)
             .ok_or("wrong field mount")?;
-        if edit.revision != mount.accepted + 1
-            || edit.displayed < self.initial
-            || self.shown.is_none_or(|r| r < edit.displayed)
-        {
-            return Err("unseen frame or out of order field edit".into());
+        if edit.revision != mount.accepted + 1 {
+            return Err("out of order field edit".into());
         }
         let draft = self.host.field_text(mount.field.node);
         #[cfg(test)]
@@ -198,9 +249,20 @@ impl Form {
         let snap = self.host.snapshot();
         let mut fields = Vec::new();
         let mut labels = Vec::new();
+        let mut buttons = Vec::new();
         let mut mounts = self.fields.iter();
         let painted = self.host.stage_with(|node, kind, area| {
             match kind {
+                Kind::Button => buttons.push(Button {
+                    id: ButtonId {
+                        session: snap.header.session,
+                        generation: snap.header.generation,
+                        node,
+                    },
+                    index: fields.len() + buttons.len(),
+                    area,
+                    caption: snap.name(node).unwrap_or_default(),
+                }),
                 Kind::Field => {
                     let field = Field {
                         session: snap.header.session,
@@ -229,6 +291,7 @@ impl Form {
                                 (hint.clone(), color)
                             }),
                         secure: meta.secure,
+                        submit: meta.has_submit,
                         max_length: meta.preferences.as_ref().and_then(|prefs| prefs.max_length),
                         multiline: snap.item(node).unwrap().node.flags & flag::FIELDMULTILINE != 0,
                     });
@@ -264,25 +327,38 @@ impl Form {
         {
             return Err("the form changed its field mounts".into());
         }
+        if buttons
+            .iter()
+            .map(|b| (b.id, b.index))
+            .ne(self.buttons.iter().copied())
+            || buttons.iter().any(|b| b.caption.is_empty())
+            || painted.controls.len() != fields.len() + buttons.len()
+        {
+            return Err("the form changed its controls".into());
+        }
         let (width, height) = self.size();
-        for (i, f) in fields.iter().enumerate() {
-            let r = f.area;
+        for (i, control) in painted.controls.iter().enumerate() {
+            let r = control.rect;
             if r.w <= 20
                 || r.h <= 16
                 || r.x < 0
                 || r.y < 0
                 || r.x.saturating_add(r.w) > width as i32
                 || r.y.saturating_add(r.h) > height as i32
-                || fields[..i]
+                || r.intersect(control.clip) != r
+                || painted.controls[..i]
                     .iter()
-                    .any(|other| !other.area.intersect(r).is_empty())
+                    .any(|other| !other.rect.intersect(r).is_empty())
             {
-                return Err("give each field room inside the window without overlap".into());
+                return Err(
+                    "give each field and button room inside the window without overlap".into(),
+                );
             }
         }
         Ok(Page {
             painted,
             fields,
+            buttons,
             labels,
             revision: snap.header.revision,
         })

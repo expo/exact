@@ -35,10 +35,21 @@ cargo run --release -p exact-windows --features quads -- target/tally.plan
 ```
 
 The first run uses GDI. The second sends the same pixels to DirectComposition
-on the WARP software adapter. The third requests hardware D3D11. It draws
-eligible opaque fills directly and uploads a CPU frame when a page includes
-bitmap text, as the tally does. Run `cargo test -p exact-windows --test quads`
-to check fill order and transitions between the two paths.
+on the WARP software adapter. The third requests hardware D3D11. It draws the
+tally’s opaque backgrounds, button faces and bitmap labels in one draw.
+Press **Tab** to show keyboard focus. The inverted control needs a CPU
+frame. Click **Admit** to return to hardware drawing. Translucent text
+and text under a rounded clip also use a CPU frame.
+
+Check the commands and compare the shader output with the CPU image.
+The last command needs a hardware D3D11 adapter. The readback checks
+use offscreen textures and leave the desktop alone.
+
+```powershell
+cargo test -p exact-windows --test quads
+cargo test -p exact-windows --features quads --test shaders
+cargo test -p exact-windows --features quads --test shaders seeded_bitmap_labels_match_hardware_readback -- --ignored --nocapture
+```
 
 Repeat the pointer and keyboard steps at each scale. Resize, minimize
 and restore the window. Watch for uncovered edges, stale frames or shifted
@@ -138,10 +149,15 @@ the same question again. It drops the answers after measurement.
 
 Ordinary fields lay out a paragraph in the background from 8,192
 UTF-16 units. This can start at 1,024 units when Han characters
-or emoji fill most of the paragraph or Latin letters often alternate
-with Han or Hangul. Try a few hundred copies of `A 東京駅 B 新宿駅 C 品川駅 `
-or `GPU 렌더링 CPU 테스트 16 ms `. Type at the end, select across
-languages and check the selection after delete and undo.
+or emoji fill most of the paragraph or ASCII letters or digits often
+alternate with Han or Hangul. Try a few hundred copies of
+`A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
+`1호선 2호선 3호선 4호선 `. Type two letters at the end, select
+across languages and check the selection after delete and undo.
+When you type again, the editor can drop the earlier draft as it
+prepares the text for Windows. For paragraphs that reuse font choices
+or shorten searches, it can also stop at the next font lookup.
+It measures the entire updated paragraph before showing it.
 
 Paste a few hundred copies of
 👍👍🏾👍🏻❤️🎶🤝 into Notes and immediately type two letters.
@@ -183,6 +199,12 @@ a trailing space, a combining sequence or a possible soft wrap can
 make the next character wait for the new position. A click, shortcut
 or focus change can pause briefly to finish that input. If a text service
 moves the selection first, the field beeps and cancels the waiting keys.
+
+In Notes, paste a long English paragraph. Immediately press Up, Home
+and Delete. The first character on the previous visual line disappears.
+Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
+These keys keep their order while Windows wraps the paragraph. Tab
+finishes the edits before moving focus.
 
 Moving the window keeps a scrolled note in place. In Notes, separate
 two long paragraphs by several screens of short lines. Jump between
@@ -281,23 +303,63 @@ same command using `host/windows/form/contact.contract` as the source
 and `target/Contact.plan` as the output. Open the plan and tab through
 the four fields. On a touch device, compare the keyboards Windows
 offers for an email address, phone number, guest count and budget.
-Type “Two 🦊” into **Guests** and check the party size below.
+Type **4** into **Guests** and press **Enter**. The heading changes to
+“Reviewing party of 4”. Type **5** without submitting. The live party
+size below now reads 45 and the heading still shows 4. Press **Ctrl+Z**
+to return to 4. Type **2** and click **Review**. The heading now shows
+42. To review from the keyboard, tab from **Guests** through **Budget
+per guest** to **Review** and press **Space** or **Enter**.
+
+The `submit` handler on a single-line input and the `press` handler
+on a button can use the same action. Give the button a short,
+constant caption and room for the system font. Windows draws it
+and uses the caption as its accessible name.
+
+```contract
+button "Review" press=review width="6rem" height=30
+```
+
+Use actions without arguments. They can read all the fields and
+update other local state. Only a field’s own `input` action can write
+its value. Enter during composition belongs to the input method. Enter
+in a textarea starts a new line.
 
 Set a constant `inputmode` on a plain input or textarea to suggest a
 keyboard. Use `text`, `numeric`, `decimal`, `email`, `tel`, `url` or `search`.
 The hint leaves typing and paste unrestricted. The preview rejects
 `none` because it cannot suppress the touch keyboard.
 
-For your own form, use a fixed layout of views, text labels and editable
-plain text fields. Give each input or textarea its own string state and
+For your own form, use a fixed layout of views, text labels, plain
+text fields and buttons. Give each input or textarea its own string state and
 one input action that assigns the incoming value to that state. Labels
 can show expressions. Keep styles and field settings constant. Leave
-room for every field at the smallest window size, 420 × 446 logical
-pixels. A layout that clips or overlaps fields will close with an error.
-The preview rejects conditional fields, other controls, services and
-password fields in supplied plans.
+room for every control at the smallest window size, 420 × 446 logical
+pixels. A layout that clips or overlaps controls will close with an error.
+The preview rejects conditional fields, styled or disabled buttons,
+other controls, services and password fields in supplied plans.
 
 ## Check the editor
+
+Run the [submission test](form/tests/desktop/actions.rs) alone in a
+signed-in Windows session. It checks the submitted value, Undo, tab
+order and button activation. A second process checks the button’s
+UI Automation name and Invoke pattern. The hidden window needs
+Windows text services even though the test sends no system input. For a [remote run](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md),
+launch the test in the interactive session.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_hidden_submit -- --ignored
+```
+
+Run the [editing key test](form/tests/desktop/reflow.rs) alone in the
+same signed-in session. It creates its own desktop, sets modifiers on
+the [test thread](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate)
+and sends messages to the draft. It compares edits during wrapping with
+the same edits on painted lines, then checks Undo, Tab and a length limit.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait -- --ignored --nocapture
+```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
 and run the following test by itself. A separate process opens the draft
@@ -344,7 +406,7 @@ changes focus and transfers mouse capture. A delayed timer message must
 leave a later selection intact.
 
 ```powershell
-cargo test --release -p exact-windows-form --bin exact-windows-form -- --ignored --nocapture
+cargo test --release -p exact-windows-form --bin exact-windows-form seeded_service -- --ignored --nocapture
 ```
 
 The clipboard test needs a runner that can create a new noninteractive
@@ -530,7 +592,19 @@ It excludes key delivery and desktop composition.
 cargo test --release -p exact-windows --test line -- --ignored --nocapture
 ```
 
-On the same desktop, check wrapped lines, CRLF, range geometry after
+To check [typing during layout](tests/multiline/reflow/dense.rs)
+alone, run this command in a signed-in Windows session. The test
+uses a separate desktop for its own window. It sends a second
+letter both before and after the first goes to the layout worker.
+It compares pixels, caret position, selection and text service hits
+with fresh layout at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+when running over SSH.
+
+```powershell
+cargo test --release -p exact-windows --test multiline seeded_dense_paragraph -- --ignored --nocapture
+```
+
+On an idle desktop, check wrapped lines, CRLF, range geometry after
 scrolling, changes of scale and selection across short lines. Compare
 arrow movement during layout against the painted DirectWrite field.
 Check the caret across Hebrew and Arabic runs. The long paragraph test measures

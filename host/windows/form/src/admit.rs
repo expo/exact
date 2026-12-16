@@ -2,7 +2,7 @@
 //! and conditional field lifetimes is available.
 use exact_core_plan::{
     direct,
-    vocab::{NodeType, PropId},
+    vocab::{NodeType, PropId, StyleId},
     Links, StyleColumn,
 };
 use exact_plan::{asm::Asm, BindingKind, EventKind, NodesRow, Opcode, Plan, SlotsId, TypeKind};
@@ -45,6 +45,7 @@ impl Keyboard {
 pub struct FormPlan {
     pub(super) plan: Plan,
     pub(super) fields: usize,
+    pub(super) buttons: usize,
 }
 
 impl FormPlan {
@@ -82,8 +83,21 @@ impl FormPlan {
             return Err("use local state without services, commands, timers or persistence".into());
         }
         let mut slots = BTreeSet::new();
+        let mut actions = BTreeSet::new();
+        let mut buttons = 0;
+        let mut captions = BTreeSet::new();
         for node in plan.nodes.iter() {
-            if let Some(slot) = field_slot(&plan, node, embedded)? {
+            if let Some(parent) = node
+                .parent
+                .filter(|&p| plan.node(p).node_type == NodeType::Control as u8)
+            {
+                if !captions.insert(parent) || !plain_caption(&plan, node) {
+                    return Err("give each button one constant text caption".into());
+                }
+            } else if node.node_type == NodeType::Control as u8 && !embedded {
+                actions.insert(button_action(&plan, node)?);
+                buttons += 1;
+            } else if let Some(slot) = field_slot(&plan, node, embedded, &mut actions)? {
                 if !slots.insert(slot) {
                     return Err("use a distinct state slot for each field".into());
                 }
@@ -92,19 +106,89 @@ impl FormPlan {
         if slots.is_empty() {
             return Err("include an input or textarea in the form".into());
         }
+        if captions.len() != buttons {
+            return Err("give each button one constant text caption".into());
+        }
+        // An earlier action can write the slot of a later field.
+        for id in actions {
+            let action = plan.action(id);
+            for op in exact_plan::bytecode::instructions(plan.code(action.body)) {
+                let op = op.map_err(|_| "invalid form action")?;
+                if op.op == Opcode::StoreSlot && slots.contains(&SlotsId(op.args[0] as u32)) {
+                    return Err("submit and press cannot change the value of a live field".into());
+                }
+            }
+        }
         LINKS.admit_selected::<false>(&plan)?.require_supported()?;
         Ok(Self {
             plan,
             fields: slots.len(),
+            buttons,
         })
     }
 }
 
-fn field_slot(plan: &Plan, node: NodesRow, embedded: bool) -> Result<Option<SlotsId>, String> {
+fn plain_caption(plan: &Plan, node: NodesRow) -> bool {
+    if node.node_type != NodeType::Text as u8 || !node.handlers.is_empty() || node.bindings.len != 1
+    {
+        return false;
+    }
+    let b = plan.binding(node.bindings.iter().next().unwrap());
+    b.kind == BindingKind::Prop
+        && b.id == PropId::Text as u16
+        && direct(plan.code(b.expr), Opcode::Str)
+            .map(|i| plan.str(exact_plan::StrId(i)))
+            .is_some_and(|s| !s.trim().is_empty() && !s.contains(['\0', '\n', '\r']))
+}
+
+fn button_action(plan: &Plan, node: NodesRow) -> Result<exact_plan::ActionsId, String> {
+    let mut button = false;
+    for id in node.bindings.iter() {
+        let b = plan.binding(id);
+        let code = plan.code(b.expr);
+        let literal = direct(code, Opcode::Str).map(|i| plan.str(exact_plan::StrId(i)));
+        if b.kind == BindingKind::Style {
+            let is = |style: StyleId| b.id == style as u16;
+            if (is(StyleId::Appearance) && literal == Some("auto"))
+                || (is(StyleId::Display) && literal == Some("flex"))
+                || (is(StyleId::BoxSizing) && literal == Some("border-box"))
+                || ((is(StyleId::Width) || is(StyleId::Height))
+                    && exact_plan::is_literal(plan, code))
+            {
+                continue;
+            }
+            return Err("use a native button with constant dimensions and default styling".into());
+        }
+        match PropId::from_wire(b.id) {
+            Some(PropId::Type) if literal == Some("button") => button = true,
+            Some(PropId::AccessibilityRole) if literal == Some("button") => (),
+            Some(PropId::Id | PropId::TestId) if literal.is_some() => (),
+            _ => return Err("use a plain button with its caption as the accessible name".into()),
+        }
+    }
+    if !button || node.handlers.len != 1 {
+        return Err("use a button with one press action".into());
+    }
+    let handler = plan.handler(node.handlers.iter().next().unwrap());
+    if handler.event != EventKind::Press
+        || !handler.args.is_empty()
+        || plan.action(handler.action).params.len != 0
+    {
+        return Err("use a button press action without arguments".into());
+    }
+    Ok(handler.action)
+}
+
+fn field_slot(
+    plan: &Plan,
+    node: NodesRow,
+    embedded: bool,
+    actions: &mut BTreeSet<exact_plan::ActionsId>,
+) -> Result<Option<SlotsId>, String> {
     let field = match NodeType::from_wire(node.node_type) {
         Some(NodeType::View | NodeType::Text) if node.handlers.is_empty() => false,
         Some(NodeType::TextInput) => true,
-        _ => return Err("use only views, text labels and editable fields".into()),
+        _ => return Err("use only views, text labels, editable fields and plain buttons".into()),
     };
     let mut value = None;
     for id in node.bindings.iter() {
@@ -157,23 +241,35 @@ fn field_slot(plan: &Plan, node: NodesRow, embedded: bool) -> Result<Option<Slot
     if plan.type_(plan.slot(slot).ty).kind != TypeKind::String {
         return Err("bind the field to a string".into());
     }
-    let mut handlers = node.handlers.iter();
-    let id = handlers
-        .next()
-        .ok_or("supply an input action for each field")?;
-    let handler = plan.handler(id);
-    let action = plan.action(handler.action);
     let mut assign = Asm::new();
     assign.load_param(0).store_slot(slot);
-    if handlers.next().is_some()
-        || handler.event != EventKind::Input
-        || !handler.args.is_empty()
-        || action.params.len != 1
-        || plan.code(action.body) != assign.finish()
-    {
-        return Err(
-            "use one input action that assigns its argument to the field's own state".into(),
-        );
+    let assign = assign.finish();
+    let mut input = false;
+    let mut submit = false;
+    for id in node.handlers.iter() {
+        let handler = plan.handler(id);
+        let action = plan.action(handler.action);
+        if handler.event == EventKind::Submit {
+            if submit || embedded || !handler.args.is_empty() || action.params.len != 0 {
+                return Err("use one submit action without arguments on an ordinary input".into());
+            }
+            actions.insert(handler.action);
+            submit = true;
+        } else if !input
+            && handler.event == EventKind::Input
+            && handler.args.is_empty()
+            && action.params.len == 1
+            && plan.code(action.body) == assign
+        {
+            input = true;
+        } else {
+            return Err(
+                "use one input action that assigns its argument to the field's own state".into(),
+            );
+        }
+    }
+    if !input {
+        return Err("supply an input action for each field".into());
     }
     Ok(Some(slot))
 }

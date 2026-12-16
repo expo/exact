@@ -31,6 +31,25 @@ fn seeded_held_engine_preserves_the_tail_through_close() {
     }
     // A slot opens before the reply. The resize must still follow every edit.
     assert!(matches!(events.try_recv(), Ok(Event::Edit(e)) if e == edit(0)));
+    let last = edit(total - 1);
+    queue
+        .post(Event::Submit {
+            field: last.field,
+            displayed: last.displayed,
+            revision: last.revision,
+        })
+        .unwrap();
+    let button = exact_windows_form::ButtonId {
+        session: 1,
+        generation: 9,
+        node: 3,
+    };
+    queue
+        .post(Event::Press {
+            button,
+            displayed: last.displayed,
+        })
+        .unwrap();
     queue.post(Event::Paint(view)).unwrap();
     queue.post(Event::Close).unwrap();
     for i in 1..total {
@@ -42,6 +61,13 @@ fn seeded_held_engine_preserves_the_tail_through_close() {
             "out of order at {i}"
         );
     }
+    assert!(
+        matches!(events.try_recv(), Ok(Event::Submit {field, displayed, revision})
+        if (field, displayed, revision) == (last.field, last.displayed, last.revision))
+    );
+    assert!(
+        matches!(events.try_recv(), Ok(Event::Press {button: b, displayed}) if b == button && displayed == last.displayed)
+    );
     assert!(matches!(events.try_recv(), Ok(Event::Paint(v)) if v == view));
     assert!(matches!(events.try_recv(), Ok(Event::Close)));
     assert!(events.try_recv().is_err());

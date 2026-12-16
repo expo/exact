@@ -396,11 +396,22 @@ This keeps mixed text on the worker when typing adds a few Latin letters.
 Keep private input on the window thread.
 
 From 1,024 units, also [use the worker](../host/windows/editor/src/tsf/viewport.rs)
-for frequent switches from ASCII letters to Han or Hangul. Ignore
-other units while counting. Require at least one such switch per
-32 units. Distinct labels can make every layout expensive during
-typing. Schedule them on the same basis as repeating labels.
-This decision alone enables neither font reuse nor shorter searches.
+for frequent switches from ASCII letters or digits to Han or Hangul.
+Ignore other units while counting. Require at least one such switch
+per 32 units. A number between labels can make Windows ask for a
+different font at every character. Schedule distinct and repeating
+labels alike. Keep font reuse and shorter searches independent of
+scheduling. A digit alone cannot enable either.
+
+On Windows 11 x64 build 26300, repeat `第1区 第2区 第3区 第4区 `
+420 times in a 406 × 110 field. Type W and X at the end and ask
+for paint after each. Compare four optimized pairs at 96, 120, 144
+and 192 DPI. Reverse build order in the middle two pairs. Across
+16 pairs, the median time to handle both keys fell from 62.81 to
+0.12 ms. Time through `GdiFlush` fell from 62.82 to 31.12 ms.
+With 420 copies of `1호선 2호선 3호선 4호선 ` the corresponding
+flush times were 29.36 and 14.28 ms. The worker measured only
+the final text. This excludes desktop composition.
 
 [Compare](../host/windows/tests/multiline/reflow/dense.rs) two insertions,
 undo, redo, caret, TSF hit, selection bounds and all 406 × 110 field
@@ -450,6 +461,32 @@ result for another paragraph from an older revision, up to 131,072
 UTF-16 units. The paragraph number helps choose what to keep. Require
 the same text and formatting checks before reuse. Release unused
 results when the view is complete.
+
+When the pending paragraph no longer qualifies for reuse, signal its
+worker to stop. Keep the request slot until it replies. Check each
+chunk during UTF-16 conversion and check again before `GetMetrics`.
+Where a [font callback](../host/windows/editor/src/tsf/fallback.rs)
+already handles reuse or shorter searches, return `E_ABORT` from
+the next lookup, including requests with font axes. Keep ordinary
+paragraphs on system fallback. A callback added only for cancellation
+increased the median time to measure 65,536 units of mixed Latin,
+Hebrew and Arabic from 88.37 to 108.24 ms on Windows 11 x64. Alternate
+both paths in one process at 406 DIPs over eight warm pairs.
+
+Cancellation can arrive after the final check. Discard the
+entire reply even if measurement succeeded or Undo restored the text.
+Report errors from live requests as usual. [Hold the reply](../host/windows/editor/tests/shaping/worker.rs)
+across an edit and Undo to check both cases.
+
+[Submit W](../host/windows/tests/multiline/reflow/dense.rs) at the
+paragraph end and immediately type X. Start at W and time through
+`GdiFlush` after X. At 96, 120, 144 and 192 DPI, compare four
+optimized pairs with the new editor first in pairs one and four.
+On Windows 11 x64, across 64 pairs of mixed Latin, Hebrew and Arabic,
+numbered Han districts, Hangul with emoji and English, the median
+fell from 68.26 to 34.22 ms. For `Latin עברית كتب ` repeated
+4,096 times it fell from 186.61 to 91.56 ms. Submission can precede
+measurement. These times exclude desktop composition.
 
 If a layout is missing on a new revision, wrapping width or DPI,
 repaint before submitting text so a burst replaces obsolete requests.
@@ -603,9 +640,11 @@ or uncertain cluster. Withhold geometry until paint.
 [Compare selection, active end and side](../host/windows/tests/multiline/reflow.rs)
 with a painted reference.
 
-In plain fields, type directly until a movement needs missing geometry. Save that
-movement and subsequent movements and UTF-16 units in order. Keep the
-original focus binding and use the latest viewport. Check the revision,
+In plain fields, apply edits directly until a movement needs missing
+geometry. Save that movement and subsequent keys in order. Include
+UTF-16 units, Backspace, Delete and line breaks. Record the repeat count
+and whether deletion is by word when the key arrives. Keep the original
+focus binding and use the latest viewport. Check the revision,
 selection, active end and wrap side before accepting more input or
 resuming on paint. Retry the first pending key as each paragraph
 arrives. In the [mounted form](../host/windows/form/tests/desktop/services.rs),
@@ -615,13 +654,13 @@ before the first worker reply. With two long paragraphs require a
 queued Home and character to take effect on the active paragraph's
 reply while its neighbor is still pending.
 
-When typing follows one or more queued arrows, Home or End, use the
-completed rows to locate the insertion before painting. Check the
+When an edit follows one or more queued arrows, Home or End, use the
+completed rows to locate the edit before painting. Check the
 remaining keys against the new selection after each movement. Keep
 the previous pixels and hide the caret while the new text wraps.
 Keep those rows for undo. Withhold screen coordinates from text
 services and publish no layout change until the field paints. If the
-character is refused, show the movement on the original text.
+edit is refused, show the movement on the original text.
 
 In the mounted form, paste 16,384 letters, press Home and type 🦊.
 Sample the field before the worker starts and after the edit reaches
@@ -638,10 +677,20 @@ If a text service changes the target, discard the
 old commands and signal the refusal. Never attach a new character to
 the stale commands. Use no such buffer for the private field.
 
+[Test the draft](../host/windows/form/tests/desktop/reflow.rs) on a separate
+desktop. Paste a long paragraph, press Up and Home, then send two
+presses of an edit key in one message and type 🦊. Check Backspace and
+Delete with and without Ctrl, and Enter. No edit may reach the app before
+the rows arrive. Compare both splices, the caret and two undo steps with
+the same keys on painted rows. Switch fields with Tab while Delete and
+Enter are pending. Require both edits in the original field. At the
+length limit, a refused Enter must leave the caret where Home put it.
+
 Finish pending input before switching focus, transferring text, changing
-history, deleting, starting a paragraph or processing a pointer gesture.
-At 64 commands or units, finish before buffering more. These boundaries
-can require synchronous layout. In the [mounted form](../host/windows/form/tests/desktop/services.rs)
+history, submitting or processing a pointer gesture. Resolve the selection
+before interpreting Shift+Delete as Cut. At 64 commands or units,
+finish before buffering more. These boundaries can require synchronous
+layout. In the [mounted form](../host/windows/form/tests/desktop/services.rs)
 test Home followed immediately by typing, undo after a focus switch,
 arrows and a surrogate pair during a focus switch and an independent TSF
 selection. In an unbounded single-line input, paste a mixed-direction
@@ -798,14 +847,36 @@ dismissal against the picker window itself.
   Keep the compiler out of the executable. The `host/windows/form`
   ceiling covers the executable, admission, field routing, clipboard,
   presentation and the adapter to the shared engine. Use a child window
-  per field to exercise focus changes, hit testing and external UIA reads.
+  per field or button to exercise focus, hit testing and UIA reads.
   W3 still needs retained editing surfaces with shared clipping and stacking.
   - Use one admission path for embedded and supplied plans. Before creating
     a window, check the plan against the linked engine and require a fixed
-    tree of views, labels and plain fields. Each field owns a distinct
-    state slot. Its input action assigns the incoming text directly to
-    that slot. Reject other handlers, conditional mounts and app services.
-    Only the embedded Profile may use a password field during this trial.
+    tree of views, labels, plain fields and buttons. Each field owns a
+    distinct state slot. Its input action assigns the incoming text
+    directly to that slot. A supplied single-line input or button may
+    invoke a local action without arguments.
+    [Check every submit and press body](../host/windows/form/src/admit.rs)
+    after collecting all fields. Reject a write to any editor’s slot,
+    including one declared later in the form. Reject other handlers,
+    conditional mounts and app services. Only the embedded Profile may
+    use a password field during this trial.
+  - Publish the submit handler with the field (LLP 1211). Offer Enter to
+    TSF first. Never submit from a composition, a locked store or an
+    auto-repeat. Keep line breaks in a textarea. When the same field still
+    has focus, post the submit after pending edits, with the field identity,
+    displayed revision and local edit revision. End the typing group.
+    [Hold a frame](../host/windows/form/tests/plans.rs), edit, submit and
+    edit again. The review must show the submitted value while the field
+    shows the newer draft. [Check on Windows](../host/windows/form/tests/desktop/actions.rs)
+    that Undo restores the submitted text and focus stays in the field.
+  - For this trial use a [native button](../host/windows/form/src/desktop/button.rs)
+    with one constant caption. Let Windows handle Space, mouse input
+    and UI Automation. Handle Enter once per key press. Create controls
+    in reading order so Tab and Shift+Tab cross field and button boundaries.
+    Accept [clicks](https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked)
+    only from a mounted button. Queue its identity and displayed revision
+    alongside edits. Reject stale identities, clipping and overlapping
+    controls. Keep the shipping button design in D5.
   - Initialize ordinary fields from the first scene in reading order.
     Apply that text only at control creation. Check the mounted identities,
     field policies and bounds before handing a page to the presenter.
@@ -1548,7 +1619,9 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
    - The Win32 tally can compare the same CPU pixels with `cargo build --release -p exact-windows --features warp`. The default build uses GDI. The trial creates a WARP device on the presenter thread at the first frame and attaches a retained DirectComposition visual. Exposure leaves that visual in place. A size change can reuse both buffers if the client fits, each dimension is at least half its allocation and at most 8 MiB of pixel capacity would remain unused across both buffers. Otherwise, allocate at the new extent. Upload only the live pixels and clip the visual to them so a smaller client keeps its scale. The engine may keep one retired CPU pixel allocation of at most 8 MiB and at most twice the live pixel count. When that allocation is too small, it can grow to the next power of two within the same limits. Release larger allocations. A removed or reset device releases the target before one retry of the same frame. A second loss or any other failure ends the turn without acknowledging that frame. Compare launch, idle memory, press and resize through desktop presentation at identical window sizes. This trial leaves shipping adapter selection open.
    - For a solid margin, use the same buffer for the unscaled foreground and a background pixel scaled to the client. A crop must include every differing pixel, two solid rows at the top and at least two columns. These protect the background from neighbouring samples at the far edge of a scaled pixel. Use a two by two upload for a solid frame that can supply it. Otherwise crop only when the upload would use at most half the client area. Keep the foreground explicitly above the backdrop. The full CPU frame remains the input and replay reference. Check the displayed pixels through resizes, restores and transitions to and from full coverage, including all four client edges.
    - Apply the physical stretch once to the DirectComposition root so the crop and its backdrop share the same origin and scale. Keep the transform and input map until the next successful present. Verify refusal, retry and queued input with `seeded_scale_retry_keeps_the_commands_and_retires_the_old_click`.
-   - The optional `quads` tally measures a hardware D3D11 device. For an eligible frame (LLP 1231 D3), discard-map the instance buffer and submit one four-vertex strip per fill in a single draw. Test whole pixel centres against the original corners. Keep the displayed commands for expose until presentation succeeds, including on a resize with no animation. Release the back buffer before resize. Other frames use the CPU upload. Recreate the pipeline with its device and report hardware or shader initialization failures to the caller.
+   - The optional `quads` tally measures a hardware D3D11 device. For an eligible frame (LLP 1231 D3), discard-map the instance buffer and submit one four-vertex strip per fill or bitmap cell in a single draw. Test whole pixel centres against the original corners. Keep the displayed commands for expose until presentation succeeds, including on a resize with no animation. Release the back buffer before resize. Other frames use the CPU upload. Recreate the pipeline with its device and report hardware or shader initialization failures to the caller.
+   - On the first batch with bitmap text, give the [strip shader](../host/windows/src/win32/quads.hlsl) an [immutable texture](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createtexture2d) of the shared strike. Each glyph has one texel per row of 16 bits, leftmost bit first. Keep the texture with the device. A negative radius carries the complemented glyph index. Divide the distance from the original cell origin by the integer scale and [load the row without filtering](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-load). Discard unlit pixels. A command stays 40 bytes and an instance stays 48. This trial uses the preview bitmap font. Native editing and D3 qualification still require DirectWrite.
+   - [Read back](../host/windows/tests/shaders.rs) every BGRA pixel on WARP and on a hardware adapter. Match the CPU at 361 × 267 and 640 × 480 for Hello, the tally, a reading list article, clipped and overlapping text and every non-space character in the strike. Test the button’s outer and inner corners, fallback character and integer scaling. Reject an upload on these frames. An unsupported draw after a label must still replay that label (`seeded_hardware_batch_uses_no_cpu_surface_and_falls_back_completely`).
    - On static frames, reuse the presented control positions for simple scrolling rows under the bounds in LLP 1231 D3. Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
    - For a Windows target built on Windows, compile the strip vertex and fill pixel programs from the same HLSL during the `quads` build. Embed both bytecode blobs and reuse them on device recovery. A failed compilation stops the build. Check both blobs against the executable and reject a runtime compiler import (`seeded_native_tally_embeds_both_shaders_without_runtime_compilation`). A build from another host retains runtime compilation with the same entry points and profiles. Compare the first two visible steps, frame gaps and resident memory on a 120 Hz display with 1,000 and 5,000 moving fills, six launches per build and count.
    - A nonempty hardware batch supplies the frame dimensions and clears the target on the device. Retain zero CPU pixel capacity for its ground, including on expose. An empty batch requires a complete checked upload. On a failed transition to an upload, keep the displayed commands for replay until presentation succeeds (`seeded_hardware_retries_a_mixed_frame_without_losing_the_old_batch`).

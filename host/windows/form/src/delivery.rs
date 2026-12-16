@@ -15,6 +15,15 @@ pub(crate) struct Viewport {
 
 pub(crate) enum Event {
     Edit(Edit),
+    Submit {
+        field: exact_windows_editor::Field,
+        displayed: u64,
+        revision: u64,
+    },
+    Press {
+        button: exact_windows_form::ButtonId,
+        displayed: u64,
+    },
     Paint(Viewport),
     Close,
 }

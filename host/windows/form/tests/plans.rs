@@ -196,3 +196,146 @@ fn seeded_plans_that_can_diverge_from_a_live_control_are_refused() {
     let empty = "component App:\n  view:\n    text \"Hello\"\n";
     assert!(load(empty).is_err_and(|e| e.contains("textarea")));
 }
+
+#[test]
+fn seeded_submit_cannot_overwrite_an_editor_even_on_a_later_field() {
+    let source = include_str!("../contact.contract");
+    load(source).expect("a review can read the draft");
+    for write in ["guests = \"\"", "amount = guests", "email = guests"] {
+        let bad = source.replace(
+            "reviewed = guests",
+            &format!("reviewed = guests\n    {write}"),
+        );
+        assert!(
+            load(&bad).is_err_and(|err| err.contains("submit")),
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn seeded_enter_reads_the_draft_between_edits_while_paint_waits() {
+    let mut form = load(include_str!("../contact.contract")).unwrap();
+    let page = form.stage().unwrap();
+    let shown = page.revision;
+    assert_eq!(
+        page.fields.iter().map(|f| f.submit).collect::<Vec<_>>(),
+        [false, false, true, false]
+    );
+    let field = page.fields[2].field;
+    let mut doc = Document::new(field, shown, "").unwrap();
+    assert!(form.submit(field, shown, 0).is_err());
+    form.present(page.painted).unwrap();
+    assert!(form.submit(page.fields[1].field, shown, 0).is_err());
+    assert!(form.submit(field, shown + 1, 0).is_err());
+    let mut foreign = field;
+    foreign.generation += 1;
+    assert!(form.submit(foreign, shown, 0).is_err());
+    form.edit(doc.replace(0..0, "4").unwrap().unwrap()).unwrap();
+    let pending = form.stage().unwrap();
+    assert!(form.submit(field, shown, 0).is_err());
+    form.submit(field, shown, 1).unwrap();
+    form.edit(doc.replace(0..1, "5").unwrap().unwrap()).unwrap();
+    assert!(form.submit(field, shown, 1).is_err());
+    assert!(form.present(pending.painted).unwrap());
+    let page = form.stage().unwrap();
+    let label = |text| page.labels.iter().any(|l| l.text == text);
+    assert!(label("Reviewing party of 4"));
+    assert!(label("5"));
+    form.present(page.painted).unwrap();
+    form.submit(field, page.revision, 2).unwrap();
+    assert!(form
+        .stage()
+        .unwrap()
+        .labels
+        .iter()
+        .any(|l| l.text == "Reviewing party of 5"));
+}
+
+#[test]
+fn seeded_button_reads_the_draft_but_cannot_replace_it() {
+    let src = include_str!("../contact.contract");
+    let mut form = load(src).unwrap();
+    let page = form.stage().unwrap();
+    let shown = page.revision;
+    let [button] = &page.buttons[..] else {
+        panic!("one review button")
+    };
+    assert_eq!(button.caption, "Review");
+    assert_eq!(button.index, 4);
+    assert!(!page.labels.iter().any(|l| l.text == "Review"));
+    let id = button.id;
+    let mut doc = Document::new(page.fields[2].field, shown, "").unwrap();
+    assert!(form.press(id, shown).is_err());
+    form.present(page.painted).unwrap();
+    assert!(form.press(id, shown + 1).is_err());
+    let mut stale = id;
+    stale.generation += 1;
+    assert!(form.press(stale, shown).is_err());
+    stale = id;
+    stale.node = page.fields[0].field.node;
+    assert!(form.press(stale, shown).is_err());
+    form.edit(doc.replace(0..0, "4").unwrap().unwrap()).unwrap();
+    let pending = form.stage().unwrap();
+    form.press(id, shown).unwrap();
+    form.edit(doc.replace(1..1, "5").unwrap().unwrap()).unwrap();
+    assert!(form.present(pending.painted).unwrap());
+    let page = form.stage().unwrap();
+    assert!(page.labels.iter().any(|l| l.text == "Reviewing party of 4"));
+    assert!(page.labels.iter().any(|l| l.text == "45"));
+    assert_eq!(page.buttons[0].id, id);
+}
+
+#[test]
+fn seeded_buttons_require_a_fixed_caption_and_a_local_action() {
+    let src = include_str!("../contact.contract").replace(" submit=review", "");
+    for (from, to, reason) in [
+        ("reviewed = guests", "guests = amount", "live field"),
+        ("press=review", "press=count(\"2\")", "without arguments"),
+        ("press=review", "disabled=true press=review", "button"),
+        ("\"Review\" press", "guests press", "caption"),
+        ("width=\"6rem\"", "width=10", "inside the window"),
+        (
+            "width=\"6rem\"",
+            "background-color=\"#123456\" width=\"6rem\"",
+            "button",
+        ),
+    ] {
+        match load(&src.replace(from, to)).and_then(|f| f.stage()) {
+            Err(message) => assert!(message.contains(reason), "{to}: {message}"),
+            Ok(_) => panic!("accepted {to}"),
+        }
+    }
+}
+
+#[test]
+fn seeded_same_caption_buttons_before_and_after_fields_keep_distinct_actions() {
+    let src = include_str!("../contact.contract")
+        .replace("  action review:", "  action clear:\n    reviewed = \"\"\n  action review:")
+        .replace("      text \"Dinner reservation\"", "      button \"Review\" press=clear width=96 height=36\n      text \"Dinner reservation\"")
+        .replace("font-size=28 height=36", "font-size=16 height=18")
+        .replace("  state guests = \"\"", "  state guests = \"7\"");
+    let mut form = load(&src).unwrap();
+    let page = form.stage().unwrap();
+    let [first, last] = &page.buttons[..] else {
+        panic!("two buttons")
+    };
+    assert_eq!((first.index, last.index), (0, 5));
+    let shown = page.revision;
+    form.present(page.painted).unwrap();
+    form.press(last.id, shown).unwrap();
+    let page = form.stage().unwrap();
+    assert!(page.labels.iter().any(|l| l.text == "Reviewing party of 7"));
+    form.present(page.painted).unwrap();
+    form.press(first.id, shown).unwrap();
+    let page = form.stage().unwrap();
+    assert!(page
+        .labels
+        .iter()
+        .any(|l| l.text.contains("PRIVATE PREVIEW")));
+    assert!(load(&src.replace(
+        "reviewed = \"\"\n  action review",
+        "amount = \"\"\n  action review"
+    ))
+    .is_err_and(|err| err.contains("live field")));
+}

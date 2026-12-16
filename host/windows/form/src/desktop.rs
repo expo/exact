@@ -1,3 +1,4 @@
+mod button;
 mod clipboard;
 mod field;
 mod paint;
@@ -6,9 +7,10 @@ mod paint;
 mod services;
 
 use crate::delivery::{Event, Queue, Viewport, TURN};
+use button::PushButton;
 use display::Rect;
 use exact_windows_editor::Edit;
-use exact_windows_form::{Face, FormPlan, Page};
+use exact_windows_form::{Button, Face, FormPlan, Page};
 use field::Control;
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -67,6 +69,7 @@ enum Redraw {
 struct PaintReply {
     requested: bool,
     fields: Vec<Face>,
+    buttons: Vec<Button>,
     revision: u64,
     view: Option<Viewport>,
 }
@@ -91,6 +94,12 @@ fn engine(
                 for event in available.take(TURN) {
                     match event {
                         Event::Edit(edit) => form.edit(edit)?,
+                        Event::Submit {
+                            field,
+                            displayed,
+                            revision,
+                        } => form.submit(field, displayed, revision)?,
+                        Event::Press { button, displayed } => form.press(button, displayed)?,
                         Event::Paint(size) => pending = Some(size),
                         Event::Close => break 'running,
                     }
@@ -118,6 +127,7 @@ fn engine(
                 .send(PaintReply {
                     requested,
                     fields: page.fields,
+                    buttons: page.buttons,
                     revision: page.revision,
                     view: displayed,
                 })
@@ -147,9 +157,22 @@ struct Window {
     outbox: RefCell<Queue>,
     received: Receiver<PaintReply>,
     fields: OnceCell<Vec<Control>>,
-    last: Cell<usize>,
+    buttons: OnceCell<Vec<PushButton>>,
+    last: Cell<HWND>,
     closing: Cell<bool>,
     redraw: Cell<Redraw>,
+}
+
+unsafe fn place(hwnd: HWND, r: RECT) -> Result<()> {
+    SetWindowPos(
+        hwnd,
+        None,
+        r.left,
+        r.top,
+        r.right - r.left,
+        r.bottom - r.top,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    )
 }
 
 impl Window {
@@ -179,6 +202,13 @@ impl Window {
         self.fields.get()?.iter().find(|c| c.hwnd == hwnd)
     }
 
+    unsafe fn tab(&self, from: Option<HWND>, back: bool) -> Result<()> {
+        let next = GetNextDlgTabItem(self.hwnd, from, back)?;
+        let _ = SetFocus(Some(next));
+        Ok(())
+    }
+
+    #[cfg(test)]
     unsafe fn activate(&self, index: usize) {
         if let Some(control) = self.fields.get().and_then(|v| v.get(index)) {
             let _ = SetFocus(Some(control.hwnd));
@@ -207,12 +237,23 @@ impl Window {
         }
         let first = self.fields.get().is_none();
         if first {
-            let fields = page
-                .fields
-                .iter()
-                .map(|face| Control::new(self.hwnd, face, page.revision))
-                .collect::<Result<Vec<_>>>()?;
+            // Tab and the native accessibility tree follow child creation order.
+            let mut fields = Vec::new();
+            let mut buttons = Vec::new();
+            let mut actions = page.buttons.iter().peekable();
+            for index in 0..page.fields.len() + page.buttons.len() {
+                if let Some(button) = actions.next_if(|b| b.index == index) {
+                    buttons.push(PushButton::new(self.hwnd, button)?);
+                } else {
+                    fields.push(Control::new(
+                        self.hwnd,
+                        &page.fields[fields.len()],
+                        page.revision,
+                    )?);
+                }
+            }
             self.fields.set(fields).map_err(|_| E_UNEXPECTED)?;
+            self.buttons.set(buttons).map_err(|_| E_UNEXPECTED)?;
         }
         for (field, face) in self.fields.get().unwrap().iter().zip(page.fields) {
             let r = view.physical(face.area);
@@ -221,19 +262,14 @@ impl Window {
             field.revision.set(page.revision);
             if field.area.replace(r) != r {
                 SetWindowLongPtrW(field.hwnd, GWLP_USERDATA, self as *const Self as isize);
-                SetWindowPos(
-                    field.hwnd,
-                    None,
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                )?;
+                place(field.hwnd, r)?;
             }
         }
+        for (button, face) in self.buttons.get().unwrap().iter().zip(page.buttons) {
+            button.install(view, face.area, page.revision)?;
+        }
         if first && GetFocus() == self.hwnd {
-            self.activate(0);
+            self.tab(None, false)?;
         }
         Ok(())
     }
@@ -258,7 +294,11 @@ impl Window {
                 // Leave the menu loop so the main pump can finish shutdown.
                 let _ = EndMenu();
             }
-            WM_SETFOCUS => self.activate(self.last.get()),
+            WM_COMMAND => self.command(w, l)?,
+            WM_SETFOCUS if !self.last.get().is_invalid() => {
+                let _ = SetFocus(Some(self.last.get()));
+            }
+            WM_SETFOCUS if self.fields.get().is_some() => self.tab(None, false)?,
             WM_GETMINMAXINFO => {
                 let view = Viewport::read(hwnd)?;
                 let mut r = view.physical(Rect {
@@ -280,6 +320,11 @@ impl Window {
                 };
             }
             WM_MOVE | WM_FONTCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
+                    for button in self.buttons.get().into_iter().flatten() {
+                        button.set_font(GetDpiForWindow(hwnd))?;
+                    }
+                }
                 for field in self.fields.get().into_iter().flatten() {
                     field.invalidate(msg)?;
                 }
@@ -368,7 +413,6 @@ unsafe fn mount(window: &Window) -> Result<()> {
     }
     SetWindowTextW(window.hwnd, w!("Exact   ·   Form preview"))?;
     SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, window as *const _ as isize);
-    let _ = ShowWindow(window.hwnd, SW_SHOWNORMAL);
     Ok(())
 }
 
@@ -376,6 +420,7 @@ unsafe fn pump(window: &Window) -> Result<()> {
     use std::time::{Duration, Instant};
 
     mount(window)?;
+    let _ = ShowWindow(window.hwnd, SW_SHOWNORMAL);
     let mut following = None;
     loop {
         let mut msg = MSG::default();
@@ -405,6 +450,8 @@ unsafe fn pump(window: &Window) -> Result<()> {
                 })?;
                 continue;
             }
+        } else if window.button_key(&msg)? {
+            continue;
         }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -421,7 +468,8 @@ pub(super) unsafe fn run(hwnd: HWND, plan: FormPlan) -> std::result::Result<(), 
         outbox: RefCell::new(queue),
         received,
         fields: OnceCell::new(),
-        last: Cell::new(0),
+        buttons: OnceCell::new(),
+        last: Cell::default(),
         closing: Cell::new(false),
         redraw: Cell::new(Redraw::Idle),
     });

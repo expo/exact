@@ -379,6 +379,25 @@ fn seeded_partial_font_queries_match_full_system_fallback(
     Ok(())
 }
 
+use local as fallback;
+
+fn field_format(factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+    unsafe {
+        factory.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            16.,
+            w!(""),
+        )
+    }
+}
+
+#[path = "worker.rs"]
+mod worker;
+
 mod local {
     include!("../../src/tsf/fallback.rs");
 
@@ -439,36 +458,65 @@ mod local {
         let defer = |text: &[u16]| defer_layout(text.len(), text.iter().copied());
         assert!(!defer(&units[..1023]));
         assert!(defer(&units[..1024]));
-        for syllable in [0x4e00, 0xac00] {
-            let mut text = [65; 1024];
-            for i in 0..31 {
-                text[i * 32 + 1] = syllable;
+        for source in [65, 97, 48, 57] {
+            for syllable in [0x4e00, 0xac00] {
+                let mut text = [source; 1024];
+                for i in 0..31 {
+                    text[i * 32 + 1] = syllable;
+                }
+                assert!(!defer(&text));
+                text[1023] = syllable;
+                assert!(defer(&text), "source {source}, label {syllable}");
             }
-            assert!(!defer(&text));
-            text[1023] = syllable;
-            assert!(defer(&text));
         }
+        for phrase in ["第1区 第2区 第3区 第4区 ", "1호선 2호선 3호선 4호선 "] {
+            let text: Vec<_> = phrase.repeat(80).encode_utf16().collect();
+            assert!(!defer(&text[..1023]));
+            assert!(defer(&text));
+            assert!(!frequent(&text));
+            assert!(!dense_fallback(text.len(), text.iter().copied()));
+        }
+        assert!(!defer(&[48; 8191]));
+        assert!(!defer(
+            &"12.5% 3,456.78 "
+                .repeat(256)
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        ));
+    }
+
+    #[test]
+    fn seeded_plain_worker_can_stop_without_replacing_system_fallback() -> Result<()> {
+        let text: Vec<_> = "Latin עברית كتب ".repeat(64).encode_utf16().collect();
+        unsafe {
+            let f: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let format = super::field_format(&f)?;
+            let stale = f.CreateTextLayout(&text, &format, 406., f32::MAX)?;
+            let stop = Arc::new(AtomicBool::new(true));
+            assert!(Table::for_text(&text, Some(&stop)).is_none());
+            assert_eq!(
+                measure(&f, &stale, &text, Some(&stop)).unwrap_err().code(),
+                windows::Win32::Foundation::E_ABORT
+            );
+            let fresh = f.CreateTextLayout(&text, &format, 406., f32::MAX)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            fresh.GetMetrics(&mut metrics)?;
+            assert_eq!(measure(&f, &stale, &text, None)?, metrics);
+        }
+        Ok(())
     }
 
     fn compare_layout(text: &[u16]) -> Result<()> {
         unsafe {
             let f: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = f.CreateTextFormat(
-                w!("Segoe UI"),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                16.,
-                w!(""),
-            )?;
+            let format = super::field_format(&f)?;
             format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 22., 17.)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
             let native = f.CreateTextLayout(text, &format, 406., f32::MAX)?;
             let fast = f.CreateTextLayout(text, &format, 406., f32::MAX)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             native.GetMetrics(&mut metrics)?;
-            assert_eq!(metrics, measure(&f, &fast, text)?);
+            assert_eq!(metrics, measure(&f, &fast, text, None)?);
             fast.cast::<IDWriteTextLayout2>()?.GetFontFallback()?;
             for at in 0..=text.len() as u32 {
                 for trailing in [false, true] {
@@ -489,7 +537,9 @@ mod local {
     fn seeded_local_mapping_requires_the_whole_request() -> Result<()> {
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let stop = Arc::new(AtomicBool::new(false));
             let table = Arc::new(Table {
+                stop: Some(stop.clone()),
                 reuse: true,
                 ..Default::default()
             });
@@ -545,6 +595,11 @@ mod local {
                 call(&i.to_string(), 0, i.to_string().len() as u32, normal)?;
             }
             assert_eq!(count(), 1024);
+            stop.store(true, Relaxed);
+            assert_eq!(
+                call("A", 0, 1, normal).unwrap_err().code(),
+                windows::Win32::Foundation::E_ABORT
+            );
             drop(table);
             assert_eq!(call("A", 0, 1, normal)?, regular);
             assert!(adapter.table.upgrade().is_none());
@@ -691,7 +746,7 @@ mod local {
         }
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let table = Table::for_text(&dense).unwrap();
+            let table = Table::for_text(&dense, None).unwrap();
             assert!(table.dense && !table.reuse);
             let local = Local::new(&factory, &table).unwrap();
             let adapter = local.to_interface::<IDWriteFontFallback1>();
