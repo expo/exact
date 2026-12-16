@@ -152,9 +152,17 @@ impl<'a> Framework<'a> {
                 "framework minimum OS {minos} exceeds the app's {minimum}"
             ));
         }
+        let system_concurrency =
+            matches!(platform, "IOSSIMULATOR" | "IOS") && version(minimum)? >= [15, 0, 0];
         let dependencies = tool(&["otool", "-arch", arch, "-L", input])?
             .lines()
             .skip(2)
+            .filter(|s| {
+                !(system_concurrency
+                    && s.trim_start()
+                        .starts_with("@rpath/libswift_Concurrency.dylib (")
+                    && s.ends_with(", weak)"))
+            })
             .map(|s| s.trim().split(" (compatibility").next().unwrap().to_owned())
             .filter(|s| !(s.starts_with("/usr/lib/") || s.starts_with("/System/Library/")))
             .collect();
