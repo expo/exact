@@ -206,7 +206,8 @@ extension SessionView {
     let rounded = painted.map { hasCornerRadii($0) } ?? false
     #if BOX_PAINT
       if let scroll,
-        scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
+        scroll.clipsToBounds && r.x == 0 && r.y == 0
+          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)
           && CGFloat(r.height) == view.bounds.height
       {
         if !rounded { return clearClip() }
@@ -738,3 +739,7 @@ private func borderStrokeHook<T: UIView>(
 private func adjustInspectorPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
 
 @inline(__always) private func paintGroupedLines<T: UIView>(_: T, _: UInt32) {}
+
+@inline(__always) private func stripClipWidth<T: UIView>(_: T, _ width: CGFloat) -> CGFloat {
+  width
+}

@@ -4,6 +4,21 @@ import UIKit
   class ViewportScroll: ViewportScrollBase {
     fileprivate weak var insetOwner: SessionView?
 
+    // The document keeps the safe width. Only the native window on it widens.
+    fileprivate(set) var stripInsets = UIEdgeInsets.zero
+
+    func stripFrame(_ rect: CGRect) -> CGRect {
+      CGRect(
+        x: rect.minX - stripInsets.left, y: rect.minY,
+        width: rect.width + stripInsets.left + stripInsets.right, height: rect.height)
+    }
+
+    fileprivate func extendStrip(_ sides: UIEdgeInsets) {
+      let rect = frame.inset(by: stripInsets)
+      stripInsets = sides
+      frame = stripFrame(rect)
+    }
+
     override var accessibilityFrame: CGRect {
       get {
         guard let window, let owner = insetOwner, let id = UInt32(exactly: tag),
@@ -155,6 +170,7 @@ import UIKit
       (view as? ViewportScroll)?.insetOwner = nil
       let old = scrollInsets.remove(id)
       guard !keepingDisplay, let scroll = view as? UIScrollView else { return }
+      if let port = scroll as? ViewportScroll, port.stripInsets != .zero { port.extendStrip(.zero) }
       if let old { ViewportScrollInsets.Contribution().replace(old, on: scroll) }
       setHeaderCredit(scroll, 0)
     }
@@ -198,6 +214,41 @@ import UIKit
       private func scrollRoute(_ parent: UIView?, detached: UInt32? = nil) -> UInt32? { nil }
       private func hasScrollInsetBar(_ route: UInt32?) -> Bool { false }
     #endif
+    private func stripSides(
+      _ strip: ViewportScroll, _ revision: UInt64, _ credit: ExactSafeAreaInsets
+    ) -> UIEdgeInsets {
+      guard credit.left == 0, credit.right == 0, strip.contentSize.height <= strip.bounds.height,
+        strip.contentInsetAdjustmentBehavior == .automatic, strip.transform.isIdentity
+      else { return .zero }
+      let rect = strip.frame.inset(by: strip.stripInsets)
+      guard strip.contentSize.width > rect.width,
+        strip.clipsToBounds, strip.layer.mask == nil, strip.layer.cornerRadius == 0,
+        let group = strip.superview
+      else { return .zero }
+      var ancestor: UIView? = group
+      while let view = ancestor, view !== self {
+        guard view.transform.isIdentity, view.layer.mask == nil else { return .zero }
+        if let parent = view as? UIScrollView {
+          guard let id = UInt32(exactly: parent.tag), views[id] === parent,
+            parent.contentSize.width <= parent.bounds.width,
+            parent.contentSize.height > parent.bounds.height,
+            parent.adjustedContentInset.left == 0, parent.adjustedContentInset.right == 0
+          else { return .zero }
+          let safe = parent.safeAreaInsets
+          guard safe.left > 0 || safe.right > 0 else { return .zero }
+          let local = group.convert(rect, to: parent)
+          guard local.minX == safe.left, local.maxX == parent.bounds.width - safe.right,
+            let paid = scrollPaddingHook(self, revision, id)?.credit,
+            CGFloat(paid.left) == safe.left, CGFloat(paid.right) == safe.right
+          else { return .zero }
+          return UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)
+        }
+        if view.clipsToBounds { return .zero }
+        ancestor = view.superview
+      }
+      return .zero
+    }
+
     // Apply the change in our contribution, retaining the scroll view's own
     // content and indicator insets. Keep a scrolled reader on the same row.
     func applyReportedInsets(
@@ -230,7 +281,22 @@ import UIKit
         let reported = scrollTermsHook(self, revision, id)
         if usesScrollTerms(self) && reported == nil { continue }
         let terms = reported ?? ExactScrollTerms()
-        let overlap = terms.overlap
+        var overlap = terms.overlap
+        let measured = usesScrollPadding(self) ? scrollPaddingHook(self, revision, id) : nil
+        if usesScrollPadding(self) && measured == nil { continue }
+        if let paid = measured?.credit, let port = scroll as? ViewportScroll {
+          let sides = stripSides(port, revision, paid)
+          if sides != port.stripInsets {
+            returning =
+              scrollInsets.beforeWindowChange.removeValue(forKey: id)
+              ?? returning ?? positions[id] ?? .init(scroll)
+            port.extendStrip(sides)
+          }
+          // A plain group can stop UIKit's propagation. Use the same
+          // remainder as a controller, including the indicator allowance.
+          overlap.left = max(overlap.left, Float(sides.left))
+          overlap.right = max(overlap.right, Float(sides.right))
+        }
         let bottom = max(overlap.bottom, terms.keyboard.bottom - terms.reach.bottom)
         let before = scroll.adjustedContentInset
         let own = scroll.contentInset
@@ -253,8 +319,7 @@ import UIKit
         var content = remainder(native.top, native.left, native.bottom, native.right)
         var padding = UIEdgeInsets.zero
         var deducted = UIEdgeInsets.zero
-        if usesScrollPadding(self) {
-          guard let measured = scrollPaddingHook(self, revision, id) else { continue }
+        if let measured {
           let paid = measured.credit
           padding = UIEdgeInsets(
             top: CGFloat(measured.padding.top), left: CGFloat(measured.padding.left),
