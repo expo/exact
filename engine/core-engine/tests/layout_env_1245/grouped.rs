@@ -1341,3 +1341,50 @@ component App:
         }
     }
 }
+
+#[cfg(all(exact_canvas_images, not(exact_no_scene_colours)))]
+#[test]
+fn grouped_symbol_uses_the_row_metric_unless_coloured() {
+    let plan = compile(
+        r##"
+component App:
+  view:
+    main accent-color="#8844cc":
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first" min-height=52:
+            image "symbol:sf/book.closed" testId="lead"
+            text "Books"
+            image "symbol:forward-chevron" testId="arrow"
+          link href="/second" min-height=52:
+            image "symbol:sf/map" color="#cc4411" testId="explicit"
+            text "Map"
+            image "symbol:forward-chevron"
+"##,
+    );
+    let mut inputs = host(sample_at(402., 874.).viewport());
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        #[cfg(exact_native)]
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
+        ),
+        #[cfg(not(exact_native))]
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let mut ink = |key| {
+        let id = node_id(&mut engine, key);
+        let s = scene.row::<exact_scene::ImageStyle>(id).unwrap().0;
+        (s.tint, s.symbol_ink, s.light, s.dark)
+    };
+    assert_eq!(ink("explicit"), (1, 0, 0xcc4411ff, 0xcc4411ff));
+    let arrow = ink("arrow");
+    let lead = ink("lead");
+    assert_ne!(lead, arrow);
+    assert!(lead.1 > 0 && exact_kernel_style::style::roles::is_tint_role((lead.1 - 1) as u8));
+}

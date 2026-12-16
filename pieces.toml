@@ -1251,6 +1251,7 @@ grow = [
   [27, "Measure the sample in a UIKit text field and keep label measurements separate."],
   [-7, "Share editor cleanup and delivery hooks while handling default UIKit Return."],
   [35, "Expose the visible scroll area to UIKit accessibility and select the viewport scroll base."],
+  [36, "Carry the enclosing accent into a routed content view when the product uses colour scopes (LLP 1263.004 D7)."],
   [4, "Paint the background of each inline word on its owning UIKit label."],
   [40, "Keep inline word highlights visible on shaped UIKit paragraphs and clear them on paint updates."],
 ]
@@ -1945,6 +1946,8 @@ grow = [
   [3, "Dispatch single-line editor measurement separately from text areas."],
   [7, "Carry the authored length limit with existing field preferences (LLP 1197 D2)."],
   [40, "Publish GTK control metadata with each canvas revision and restore it after refusal (LLP 1231.000 D30)."],
+  [2, "Publish the submit handler beside existing input facts for Windows fields (LLP 1197 D2)."],
+  [16, "Keep the grouped symbol accent live in the UIKit link and select label ink for the Mac (LLP 1263.004 D7)."],
 ]
 
 [[piece]]
@@ -3330,6 +3333,9 @@ check = "cargo test -p exact-windows-form"
 seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
+grow = [
+  [81, "Submit single-line input in edit order and reject writes to any live field (LLP 1197 D2)."],
+]
 
 [[piece]]
 path = "host/windows/password"

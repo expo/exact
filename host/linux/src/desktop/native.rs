@@ -29,6 +29,19 @@ impl Background {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/desktop/native.rs"]
+mod tests;
+
+fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
+    use std::fmt::Write;
+    write!(css, "background: #{rgba:08x};").unwrap();
+    if kind == Kind::Pressable {
+        // The scene owns the fill, including any intermediate colors.
+        css.push_str(" transition: none;");
+    }
+}
+
 pub(super) struct Native {
     #[cfg(feature = "providers")]
     pub child: Option<views::Mount>,
@@ -185,33 +198,6 @@ fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bool {
     field.update_state(&[State::Invalid(invalid)]);
     field.update_property(&[Property::ReadOnly(read_only)]);
     !read_only
-}
-
-#[test]
-fn seeded_secret_and_literal_fields_override_word_completion() {
-    let mut meta = exact_core_engine::TerminalNodeMeta {
-        preferences: Some(Box::new(exact_core_engine::FieldPreferences {
-            autocorrect: Some("on".into()),
-            spellcheck: Some(true),
-            ..Default::default()
-        })),
-        ..Default::default()
-    };
-    assert_eq!(
-        field_hints(&meta).1,
-        InputHints::SPELLCHECK | InputHints::WORD_COMPLETION
-    );
-    meta.preferences.as_mut().unwrap().text_replacement = Some(false);
-    assert_eq!(field_hints(&meta).1, InputHints::SPELLCHECK);
-    meta.preferences.as_mut().unwrap().text_replacement = None;
-    meta.secure = true;
-    assert_eq!(
-        field_hints(&meta),
-        (
-            InputPurpose::Password,
-            InputHints::PRIVATE | InputHints::NO_SPELLCHECK
-        )
-    );
 }
 
 fn field_hints(meta: &exact_core_engine::TerminalNodeMeta) -> (InputPurpose, InputHints) {
@@ -569,7 +555,7 @@ impl Native {
         if let Some(p) = c.background {
             use std::fmt::Write;
             if p.background_light & 255 != 0 {
-                write!(properties, "background: #{:08x};", p.background_light).unwrap();
+                push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
                 || p.background_light & 255 != 0

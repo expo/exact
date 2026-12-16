@@ -52,3 +52,19 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
     assert_eq!(swatch.background.unwrap().background_light, 0xff4f27ff);
     assert_eq!(base.frame.pixel(10, 10), base.frame.pixel(190, 10));
 }
+
+#[test]
+fn seeded_background_reuses_only_identical_presented_pixels() {
+    let frame = crate::Frame::new(2, 3, 0x123456ff);
+    let fresh = background_bytes(&frame, None).unwrap();
+    assert_eq!(fresh.len(), 4);
+    assert_eq!(&fresh[0..4], &0xff123456_u32.to_ne_bytes());
+    assert!(background_bytes(&frame, Some(&frame)).is_none());
+    let mut changed = frame.clone();
+    changed.pixels[5] ^= 1;
+    let bytes = background_bytes(&changed, Some(&frame)).unwrap();
+    assert_eq!(bytes.len(), 24);
+    assert_eq!(&bytes[20..24], &0xff123457_u32.to_ne_bytes());
+    let resized = crate::Frame::new(3, 2, 0x123456ff);
+    assert_eq!(background_bytes(&resized, Some(&frame)).unwrap(), fresh);
+}

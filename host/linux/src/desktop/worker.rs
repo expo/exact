@@ -143,6 +143,18 @@ pub(super) struct Modal {
     pub rect: Rect,
     pub alert: bool,
 }
+
+fn background_bytes(frame: &crate::Frame, shown: Option<&crate::Frame>) -> Option<Vec<u8>> {
+    if shown == Some(frame) {
+        return None;
+    }
+    let pixels = &frame.pixels;
+    if pixels.len() > 1 && pixels[1..] == pixels[..pixels.len() - 1] {
+        return Some(pixels[0].to_ne_bytes().to_vec());
+    }
+    Some(pixels.iter().flat_map(|p| p.to_ne_bytes()).collect())
+}
+
 #[derive(Default)]
 pub(super) struct Frame {
     #[cfg(feature = "providers")]
@@ -154,7 +166,8 @@ pub(super) struct Frame {
     pub title: Option<String>,
     pub url: String,
     pub live: Vec<(Target, bool, String)>,
-    pub pixels: Vec<u8>,
+    // None retains the presented ground. One native-endian RGB24 word fills the viewport.
+    pub pixels: Option<Vec<u8>>,
     pub size: (u32, u32),
     pub controls: Vec<Control>,
     pub layers: layers::Stack,
@@ -899,7 +912,7 @@ pub(super) fn drive<const MOTION: bool>(
                     hold = None;
                     live = LiveRegions::default();
                     let blank = Frame {
-                        pixels: vec![255; 4],
+                        pixels: Some(vec![255; 4]),
                         size: (1, 1),
                         screen: account::Screen::Waiting,
                         ..Default::default()
@@ -1025,12 +1038,7 @@ pub(super) fn drive<const MOTION: bool>(
                     title: surface.title(),
                     live: live.changes(&controls),
                     layers: layers::Stack::read(&surface, active),
-                    pixels: staged
-                        .frame
-                        .pixels
-                        .iter()
-                        .flat_map(|p| p.to_ne_bytes())
-                        .collect(),
+                    pixels: background_bytes(&staged.frame, surface.presented.map(|p| &p.frame)),
                     size: surface.view.size,
                     controls,
                     back: (dialog.is_some() || surface.nav.back).then_some(active),

@@ -837,6 +837,17 @@ impl SwiftHooks {
 
     fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_shadow(out, self);
+        if self.colour_scopes {
+            let content = if self.window_host {
+                "host.controllers[visit]?.viewIfLoaded"
+            } else {
+                "nil"
+            };
+            let _ = writeln!(
+                out,
+                "@MainActor @inline(__always) func routeScopeRoot(_ host: SessionView, _ visit: UInt64) -> UIView? {{ {content} }}"
+            );
+        }
         if self.appearance && !self.colour_scopes {
             out.push_str("extension SceneBox { @inline(__always) func refreshScopedPaint(after _: UITraitCollection?) {} }\n");
         }

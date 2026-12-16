@@ -91,6 +91,11 @@ fn engine(
                 for event in available.take(TURN) {
                     match event {
                         Event::Edit(edit) => form.edit(edit)?,
+                        Event::Submit {
+                            field,
+                            displayed,
+                            revision,
+                        } => form.submit(field, displayed, revision)?,
                         Event::Paint(size) => pending = Some(size),
                         Event::Close => break 'running,
                     }
@@ -368,7 +373,6 @@ unsafe fn mount(window: &Window) -> Result<()> {
     }
     SetWindowTextW(window.hwnd, w!("Exact   ·   Form preview"))?;
     SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, window as *const _ as isize);
-    let _ = ShowWindow(window.hwnd, SW_SHOWNORMAL);
     Ok(())
 }
 
@@ -376,6 +380,7 @@ unsafe fn pump(window: &Window) -> Result<()> {
     use std::time::{Duration, Instant};
 
     mount(window)?;
+    let _ = ShowWindow(window.hwnd, SW_SHOWNORMAL);
     let mut following = None;
     loop {
         let mut msg = MSG::default();
