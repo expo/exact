@@ -443,7 +443,7 @@ fn scrolling_one_row_does_not_copy_the_retained_window_keys() {
         let (_, bytes) = crate::state::work_tests::allocation_work(|| {
             if copy {
                 let old = s.list(id).unwrap();
-                for m in &old.mounted {
+                for m in old.mounted.iter() {
                     std::hint::black_box(old.key(m.child));
                 }
             }

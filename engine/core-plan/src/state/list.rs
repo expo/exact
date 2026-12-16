@@ -77,7 +77,7 @@ pub(crate) struct List {
     measured_reads: MeasuredReads,
     bytes: usize,
     zeroes: Rc<RefCell<Zeroes>>,
-    mounted: Vec<Mounted>,
+    mounted: Rc<Vec<Mounted>>,
     /// The port's height and width and the session's body at the last report: what the
     /// measured heights were measured under.
     port: Option<(f64, f64, exact_core::style_ir::BodyFont)>,
@@ -96,7 +96,7 @@ pub(crate) struct List {
     /// A mounted row was rendered again since its height was last measured: the extent
     /// the list holds may be stale until a report measures it.
     remeasure: bool,
-    mounts: generations::Mounts,
+    mounts: Rc<generations::Mounts>,
     /// Pending native reorder drop for scroll-anchor preservation (`LLP 1215.004`).
     pending_reorder_drop: Option<(String, Option<String>)>,
     /// Discontinuous jumps use a smaller buffer until movement resumes (LLP 1250.001 D4).
@@ -464,9 +464,10 @@ impl List {
     fn prime(&mut self, turn: &Turn<'_>, parent: SlotId) {
         self.placed(turn, parent);
         let mut walk = generations::Walk::default();
-        for m in &self.mounted {
+        let mounts = Rc::make_mut(&mut self.mounts);
+        for m in self.mounted.iter() {
             for id in walk.subtree(turn, m.slot.unwrap()) {
-                self.mounts.live.insert(id, 1);
+                mounts.live.insert(id, 1);
             }
         }
     }
@@ -513,7 +514,7 @@ impl List {
             measured_reads: Default::default(),
             bytes: 0,
             zeroes: Default::default(),
-            mounted: vec![],
+            mounted: Default::default(),
             port: None,
             offset: 0.,
             observed_offset: 0.,
@@ -532,8 +533,10 @@ impl List {
         };
         list.replace(program, p, scope, false)?;
         list.fold();
-        let mut nodes = Vec::new();
-        for child in list.children()? {
+        let window = list.children()?;
+        let mut nodes = Vec::with_capacity(window.len());
+        let mut mounted = Vec::with_capacity(window.len());
+        for child in window {
             let RenderedChild {
                 node,
                 reads,
@@ -553,7 +556,7 @@ impl List {
             list.body_reads.extend(&reads);
             list.bytes = list.charge_row(list.bytes, bytes, limit)?;
             nodes.push(node);
-            list.mounted.push(Mounted {
+            mounted.push(Mounted {
                 child,
                 slot: None,
                 reads,
@@ -562,6 +565,7 @@ impl List {
                 panels,
             });
         }
+        list.mounted = Rc::new(mounted);
         Ok((nodes, list))
     }
 
@@ -1100,7 +1104,7 @@ impl List {
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();
-        for (m, slot) in self.mounted.iter_mut().zip(slots) {
+        for (m, slot) in Rc::make_mut(&mut self.mounted).iter_mut().zip(slots) {
             m.slot = Some(slot);
         }
     }
@@ -1248,7 +1252,7 @@ impl List {
                 removed.push(address(&self.site.path, key));
             }
         }
-        self.mounted.clear();
+        let mut mounted = Vec::with_capacity(children.len());
         self.body_reads.clear();
         // Newly inserted rows affect the edit destination, but never the order of survivors.
         let mut rank = 0;
@@ -1310,7 +1314,7 @@ impl List {
                 )
             };
             self.body_reads.extend(&reads);
-            self.mounted.push(Mounted {
+            mounted.push(Mounted {
                 child,
                 slot,
                 reads,
@@ -1329,17 +1333,18 @@ impl List {
             crate::held,
             program.publish,
         )?;
+        self.mounted = Rc::new(mounted);
         self.placed(turn, parent);
+        let mounts = Rc::make_mut(&mut self.mounts);
         for (root, before) in updated {
             let mut after = BTreeSet::new();
             for id in walk.subtree(turn, root) {
                 after.insert(id);
-                self.mounts.keep_or_take(id);
+                mounts.keep_or_take(id);
             }
             dropped.extend(before.into_iter().filter(|id| !after.contains(id)));
         }
-        self.mounts
-            .exchange(&self.mounted, &dropped, &mut walk, turn);
+        mounts.exchange(&self.mounted, &dropped, &mut walk, turn);
         Ok(Patch {
             index_turn: None,
             #[cfg(test)]

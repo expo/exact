@@ -325,10 +325,10 @@ fn a_measured_zero_height_gap_does_not_spend_a_mac_row_on_a_jump() {
     // Vary the available rows, including a shortfall on either side of
     // the gap. The compact band must fit even when it needs new slots.
     let mut list = s.list(id).unwrap().clone();
-    list.mounted.retain(|m| matches!(m.child, Child::Row(_)));
+    Rc::make_mut(&mut list.mounted).retain(|m| matches!(m.child, Child::Row(_)));
     let index = list.index.borrow();
     for slots in (30..=38).rev() {
-        list.mounted.truncate(slots);
+        Rc::make_mut(&mut list.mounted).truncate(slots);
         for offset in [0., 8., 364., 450., 451., 541., 887., 895.] {
             list.offset = offset;
             let window = list.row_window(&index, 100.).unwrap();
@@ -392,7 +392,7 @@ fn matching_measurements_leave_mounted_keys_alone() {
         assert_eq!(s.target("row-45"), Some(row));
         assert!(s.take_revision().is_none());
         assert!(
-            moved <= 32 * 1024,
+            moved <= 8 * 1024,
             "rebuilt the window on a small step: {moved}"
         );
         (calls, bytes)
@@ -401,7 +401,7 @@ fn matching_measurements_leave_mounted_keys_alone() {
     let (long_calls, long) = measure(1024);
     eprintln!("matching measurement: {short_calls}/{short} vs {long_calls}/{long}");
     assert!(
-        long <= 32 * 1024,
+        long <= 12 * 1024,
         "rebuilt the measured window in {long} bytes"
     );
     assert!(long <= short + 512, "copied row keys: {short} to {long}");

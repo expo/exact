@@ -401,7 +401,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut first = None;
         let mut last = None;
         let mut count = 0usize;
-        for m in &list.mounted {
+        for m in list.mounted.iter() {
             if let Child::Row(i) = m.child {
                 if first.is_none() {
                     first = Some(i);
@@ -430,7 +430,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // if every live wrapper still matches its indexed extent. The next
             // report must measure normally and record the current readers.
             let reader = self.core.reader();
-            for m in &list.mounted {
+            for m in list.mounted.iter() {
                 if let Child::Row(i) = m.child {
                     let height = reader.get(m.slot?)?.frame()[3];
                     if f64::from(height) != index.height(i)? {
