@@ -1008,6 +1008,9 @@ def images(cli, mode, tinted=True):
         source = path.read_text().replace("http://127.0.0.1:1", url)
         if not tinted:
             source = "\n".join(line for line in source.splitlines() if "-exact-tint-color" not in line) + "\n"
+            # An opaque group can lack metadata. Its children must still paint.
+            head, body = source.split("    column gap=8")
+            source = head + '    column role="group" gap=8' + body
             # A failed replacement must retain the last good picture.
             source = source.replace("replaced && r.id == 11 ?", f'cached && r.id == 11 ? "{url}/fail" : replaced && r.id == 11 ?')
             source = source.replace('text "Cache"', 'text (cached ? "Changed" : "Cache")')
