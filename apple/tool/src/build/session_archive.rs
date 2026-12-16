@@ -9,6 +9,7 @@ pub(super) struct SessionArchive {
     pub ibex_carrier: bool,
     pub select_control: bool,
     pub key_routes: bool,
+    pub wall_clock: bool,
 }
 
 /// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
@@ -30,11 +31,13 @@ impl SessionArchive {
         let gestures = swift_hooks::needs_gesture_bridge(plan);
         let select_control = crate::selection::select_control(plan, false, false);
         let key_routes = crate::selection::window_keys(plan);
-        (gestures || ibex_carrier || select_control || key_routes).then_some(Self {
-            key_routes,
+        let wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+        (gestures || ibex_carrier || select_control || key_routes || wall_clock).then_some(Self {
             gestures,
             ibex_carrier,
             select_control,
+            key_routes,
+            wall_clock,
         })
     }
 
@@ -66,6 +69,10 @@ impl SessionArchive {
         if self.select_control {
             dir.push_str("-select");
             flags.extend(["--cfg", "exact_select_control"]);
+        }
+        if self.wall_clock {
+            dir.push_str("-wall-clock");
+            flags.extend(["--cfg", "exact_wall_clock"]);
         }
         let package = format!("exact-apple-{}", piece.replace('_', "-"));
         let mut args = rust_archive_in(target, &dir, &package);

@@ -65,6 +65,7 @@ pub(super) struct Selected {
     pub(super) bound_path: bool,
     pub(super) date_picker: bool,
     select_control: bool,
+    wall_clock: bool,
     pub(super) button_metrics: bool,
     links: Option<String>,
 }
@@ -203,6 +204,7 @@ impl Selected {
             bound_path: false,
             date_picker: false,
             select_control: false,
+            wall_clock: false,
             button_metrics: false,
             links: None,
         }
@@ -401,6 +403,7 @@ impl Selected {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
             self.key_routes = crate::selection::window_keys(plan);
+            self.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             let mut gaps = Vec::new();
             let development = self.development && self.packages.can_reuse_host();
             self.links = Some(
@@ -533,6 +536,7 @@ impl Selected {
             bound_path: self.bound_path,
             date_picker: self.date_picker,
             select_control: self.select_control,
+            wall_clock: self.wall_clock,
             button_metrics: self.button_metrics,
             mac_store: None,
             mac_store_package: None,
@@ -794,6 +798,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         if plan.button_metrics {
             flags.extend(["--cfg", "exact_button_metrics"]);
         }
+        if plan.wall_clock {
+            flags.extend(["--cfg", "exact_wall_clock"]);
+        }
         if plan.select_control {
             flags.extend(["--cfg", "exact_select_control"]);
         }
@@ -857,7 +864,7 @@ fn dynamic_recipe(
             flags.extend(["--cfg", "exact_bound_path"]);
         }
         flags.extend(["--cfg", "exact_file_input"]);
-        flags.extend(["--cfg", "exact_select_control"]);
+        flags.extend(["--cfg", "exact_select_control", "--cfg", "exact_wall_clock"]);
     }
     catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));
     for &cfg in extra_cfgs {
@@ -961,6 +968,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub date_picker: bool,
     pub select_control: bool,
+    pub wall_clock: bool,
     pub button_metrics: bool,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
