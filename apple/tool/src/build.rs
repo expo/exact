@@ -784,7 +784,7 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                dialogs.is_some(),
+                hosts.needs_shown_input(dialogs.is_some()),
             )
         };
         let worker_native_hints = native_hints && !uses_transform && !own.button_metrics;
