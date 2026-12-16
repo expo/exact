@@ -329,6 +329,13 @@ pub(crate) struct OwnerPolicy {
     pub routed: bool,
 }
 
+fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_ {
+    specs
+        .iter()
+        .filter(|(_, stops)| stops.iter().any(|stop| stop == "fit-content"))
+        .map(|(route, _)| *route)
+}
+
 pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let widget = plan
         .bindings
@@ -396,8 +403,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                     b.kind == exact_plan::BindingKind::Style
                         && b.id == exact_schema::StyleId::SafeArea as u16
                 }));
+    // A fitted sheet needs its controller's safe area before its content changes size.
+    let fitted = fitted_routes(&route_detent_specs(plan)).next().is_some();
     OwnerPolicy {
-        enabled: widget.is_some() || local || owner_keyboard || clear_scroll,
+        enabled: widget.is_some() || local || owner_keyboard || clear_scroll || fitted,
         regions,
         routed,
         owner_keyboard,
@@ -574,16 +583,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if hooks.modal_sheets {
         out.push_str("@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     }
-    let fit: Vec<_> = hooks
-        .route_detents
-        .iter()
-        .filter_map(|(route, words)| {
-            words
-                .iter()
-                .any(|word| word == "fit-content")
-                .then_some(*route)
-        })
-        .collect();
+    let fit: Vec<_> = fitted_routes(&hooks.route_detents).collect();
     if !fit.is_empty() {
         if hooks.appearance {
             out.push_str(include_str!("../../../swift/FitSheet.swift"));
