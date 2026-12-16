@@ -468,6 +468,8 @@ grow = [
   [65, "Stage a verified EAS Submit directory from an approved worker input or signed export (LLP 1265.002 D1)."],
   [12, "Supply the native TypeScript build for imported app data in authored tests (LLP 1208 D4)."],
   [1, "Use the shared imported-file watch for Linux development (LLP 1231.000)."],
+  [256, "Stage Linux providers and check the installed SDK, build inputs and linked application (LLP 1231.000)."],
+  [7, "Bind the linked presenter to the selected HTTP dependencies (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -1888,6 +1890,7 @@ grow = [
   [86, "Combine native form capabilities, presentation metadata and the shared reader catalogue (LLP 1231.000)."],
   [97, "Move the local document rules and AppKit event checks into the shared catalogue (LLP 1231.000)."],
   [50, "Admit image errors and recheck the image source and generation on delivery (LLP 1231.000)."],
+  [64, "Round open box percentages to basis points and select the mounted parser for rows that can return them (LLP 1190)."],
 ]
 
 [[piece]]
@@ -3371,6 +3374,8 @@ grow = [
   [-78, "Share the presentation and recycling paths across desktop hosts (LLP 1231.000)."],
   [104, "Bind image outcomes to presented frames and reject stale callbacks (LLP 1231.000)."],
   [6, "Keep the GTK children of an ordinary untagged box visible when the display omits its metadata (LLP 1231.000)."],
+  [421, "Run typed app services off the GTK thread with bounded admission and generation-scoped replies (LLP 1231.000)."],
+  [29, "Share submission lifetime and notices with linked services (LLP 1231.000)."],
 ]
 
 [[piece]]
@@ -3379,6 +3384,10 @@ check = "cargo test -p exact-linux --test desktop"
 seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
+grow = [
+  [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
+  [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
+]
 
 [[piece]]
 path = "host/linux/trials/gtk"

@@ -28,25 +28,32 @@ final class KeyWindow: UIWindow {
       responder = current.next
     }
     #if FIELD
-      if let field = (responder as? any TextInputView) ?? (editing as? any TextInputView),
-        field.isFirstResponder
-      {
-        let id = UInt32(clamping: field.tag)
-        guard let host = field.textInputHost, host.views[id] === field, field.textInputIsEnabled,
+      if let input = responder ?? editing {
+        guard let field = input as? any TextInputView, let id = UInt32(exactly: field.tag),
+          let host = field.textInputHost, host.views[id] === field, field.textInputIsEnabled,
           let scene = host.snapshot, !scene.fieldInert(id), let node = scene.node(id),
-          node.flags & SceneFlag.disabled == 0,
-          node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id)
+          node.flags & SceneFlag.disabled == 0
         else { return }
-        // Keep the field as the event target so the recorder masks secure edits.
-        host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
-        return
+        if field.isFirstResponder {
+          guard node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id) else { return }
+          // Keep the field as the event target so the recorder masks secure edits.
+          host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
+          return
+        }
+        // iPad can report an idle field as the responder. Only its page may own the shortcut.
+        guard editing == nil, field.window === self, host === screen.sessions.first,
+          node.kind == SceneKind.field.rawValue, !scene.inert(id)
+        else { return }
+        var root = id
+        while let parent = UInt32(exactly: scene.parent(root)) { root = parent }
+        guard host.mountedRoots == [root] else { return }
       }
+    #else
+      guard responder == nil else { return }
     #endif
-    // Another editor or a presented controller owns its own shortcuts.
-    guard responder == nil, isKeyWindow,
-      screen.presentedViewController == nil, screen.sessions.count == 1,
+    guard isKeyWindow, screen.presentedViewController == nil, screen.sessions.count == 1,
       let host = screen.sessions.first, host.window === self, let scene = host.snapshot,
-      let id = host.keyListener(source as? UIView, scene)
+      let id = host.keyListener(responder == nil ? source as? UIView : nil, scene)
     else { return }
     host.receiveKey(key, id, scene, composing: false)
   }
@@ -118,10 +125,9 @@ private func keyboardNames(_ hid: Int) -> (String?, String) {
     return (nil, "Key" + String(UnicodeScalar(65 + hid - 0x04)!))
   case 0x1e...0x27:
     return (nil, "Digit\((hid - 0x1d) % 10)")
-  case 0x28: return ("Enter", "Enter")
-  case 0x29: return ("Escape", "Escape")
-  case 0x2a: return ("Backspace", "Backspace")
-  case 0x2b: return ("Tab", "Tab")
+  case 0x28...0x2b:
+    let name = ["Enter", "Escape", "Backspace", "Tab"][hid - 0x28]
+    return (name, name)
   case 0x2c: return (" ", "Space")
   case 0x2d...0x38:
     return (
@@ -135,16 +141,12 @@ private func keyboardNames(_ hid: Int) -> (String?, String) {
   case 0x3a...0x45:
     let name = "F\(hid - 0x39)"
     return (name, name)
-  case 0x49: return ("Insert", "Insert")
-  case 0x4a: return ("Home", "Home")
-  case 0x4b: return ("PageUp", "PageUp")
-  case 0x4c: return ("Delete", "Delete")
-  case 0x4d: return ("End", "End")
-  case 0x4e: return ("PageDown", "PageDown")
-  case 0x4f: return ("ArrowRight", "ArrowRight")
-  case 0x50: return ("ArrowLeft", "ArrowLeft")
-  case 0x51: return ("ArrowDown", "ArrowDown")
-  case 0x52: return ("ArrowUp", "ArrowUp")
+  case 0x49...0x52:
+    let name = [
+      "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
+      "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp",
+    ][hid - 0x49]
+    return (name, name)
   case 0x58: return ("Enter", "NumpadEnter")
   case 0xe0...0xe7:
     let name = ["Control", "Shift", "Alt", "Meta"][hid % 4]

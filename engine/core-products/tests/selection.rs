@@ -66,6 +66,64 @@ fn find(engine: &mut impl Engine, id: &str) -> Node {
     node
 }
 
+fn check_fractional_bars(mut engine: impl Engine) {
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    let bar = find(&mut engine, "bar");
+    assert_eq!(scene.item(bar).unwrap().node.width, 300.);
+    let go = find(&mut engine, "go");
+    assert_eq!(engine.post(Event::Press { node: go }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    drain_scene(&mut engine, &mut scene);
+    for id in ["bar", "row-0", "row-1", "row-2", "row-3"] {
+        let node = find(&mut engine, id);
+        let width = scene.item(node).unwrap().node.width;
+        assert!((width - 297.18).abs() <= 1. / 64., "{id}: {width}");
+    }
+}
+
+fn fractional_bar_plan() -> Plan {
+    Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/fractional-percent.plan"
+    )))
+    .unwrap()
+}
+
+#[test]
+fn fractional_percent_widths_update_existing_bars_and_mount_new_rows() {
+    check_fractional_bars(CoreEngine::new(&fractional_bar_plan(), 7, measured()).unwrap());
+}
+
+#[test]
+fn fractional_percent_parser_is_absent_for_numeric_and_pixel_rows() {
+    const PIXELS: Links = include!(concat!(env!("OUT_DIR"), "/row-length.with.rs"));
+    const NUMBER: Links = include!(concat!(env!("OUT_DIR"), "/row-length.without.rs"));
+    assert_eq!(
+        [NUMBER, PIXELS].map(|links| links.selection() & (BOUND_STYLE | MOUNTED_STYLE)),
+        [BOUND_STYLE; 2]
+    );
+}
+
+#[test]
+fn fractional_percent_widths_reach_mounted_rows_in_a_generated_product() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/fractional-percent.with.rs"));
+    const STATIC_ROWS: Links = include!(concat!(env!("OUT_DIR"), "/fractional-percent.without.rs"));
+    let plan = fractional_bar_plan();
+    check_fractional_bars(
+        CoreEngine::<
+            { LINKS.data.is_some() },
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product(&plan, 7, measured(), LINKS)
+        .unwrap(),
+    );
+    assert_ne!(LINKS.selection() & MOUNTED_STYLE, 0);
+    assert_eq!(STATIC_ROWS.selection() & MOUNTED_STYLE, 0);
+}
+
 #[test]
 fn route_text_colour_tracks_the_selected_tab() {
     const WITH: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.with.rs"));

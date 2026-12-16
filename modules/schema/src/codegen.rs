@@ -715,6 +715,10 @@ fn kotlin_type(ty: &TypeRef, optional: bool) -> String {
 /// Declares the enums and shapes `slice` reaches ([`reachable_types`]) and no other, and
 /// refuses two sources of one top-level name.
 pub fn generate_rust(schema: &ModuleSchema, slice: &str) -> Result<GeneratedFile, String> {
+    rust_bindings(schema, slice, false)
+}
+
+fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<GeneratedFile, String> {
     declared_slices(schema, &[slice])?;
     let types = reachable_types(schema, &[slice]);
     let mod_name = format!("{}_{}", snake_slug(&schema.package_id), snake_slug(slice));
@@ -793,6 +797,12 @@ pub fn generate_rust(schema: &ModuleSchema, slice: &str) -> Result<GeneratedFile
         writeln!(out, "}}\n").unwrap();
     }
 
+    if linux {
+        return Ok(GeneratedFile {
+            relative_path: "api.rs".into(),
+            content: out,
+        });
+    }
     writeln!(out, "pub trait {trait_name}: Send + Sync {{").unwrap();
     for op in &ops {
         let arg_ty = format!("{}Args", pascal_ident(&op.name));
@@ -811,6 +821,87 @@ pub fn generate_rust(schema: &ModuleSchema, slice: &str) -> Result<GeneratedFile
         relative_path: format!("generated/rust/{mod_name}.rs"),
         content: out,
     })
+}
+
+/// Emit the typed worker side of one Linux package (LLP 1231.000 D29).
+pub fn generate_linux_service(schema: &ModuleSchema) -> Result<String, String> {
+    if !schema.streams.is_empty()
+        || !schema.views.is_empty()
+        || !schema.published_values.is_empty()
+        || schema.operations.is_empty()
+    {
+        return Err(format!(
+            "{} requires more than a Linux worker service",
+            schema.package_id
+        ));
+    }
+    let mut out = rust_bindings(schema, "core", true)?.content;
+    out.push_str("pub use exact_linux::providers::Context;\n");
+    out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
+    out.push_str("use super::implementation::Provider;\n");
+    out.push_str("pub trait Operations: Send {\n");
+    for op in &schema.operations {
+        if op.affinity != ExecutionAffinity::Pool
+            || !op.grants.is_empty()
+            || !matches!(
+                op.result,
+                TypeRef::Bool | TypeRef::String { .. } | TypeRef::Float { .. } | TypeRef::Unit
+            )
+        {
+            return Err(format!(
+                "unsupported Linux operation {}.{}",
+                schema.package_id, op.name
+            ));
+        }
+        writeln!(
+            out,
+            "fn {}(&mut self, context: &Context, args: {}Args) -> Result<{}, String>;",
+            snake_ident(&op.name),
+            pascal_ident(&op.name),
+            rust_type(&op.result, false)
+        )
+        .unwrap();
+    }
+    out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
+    for op in &schema.operations {
+        writeln!(
+            out,
+            "{:?} => {{ let args = {}Args {{",
+            op.name,
+            pascal_ident(&op.name)
+        )
+        .unwrap();
+        for field in &op.args {
+            let read = match field.ty {
+                TypeRef::Bool => "as_bool()",
+                TypeRef::Float { .. } => "as_f64()",
+                TypeRef::String { .. } => "as_str().map(str::to_owned)",
+                _ => {
+                    return Err(format!(
+                        "unsupported Linux argument {}.{}",
+                        op.name, field.name
+                    ))
+                }
+            };
+            if field.optional {
+                return Err(format!(
+                    "optional Linux argument {}.{} is unsupported",
+                    op.name, field.name
+                ));
+            }
+            writeln!(
+                out,
+                "{}: fields.get({:?}).and_then(|v|v.{}).ok_or(\"invalid module field\")?,",
+                snake_ident(&field.name),
+                field.name,
+                read
+            )
+            .unwrap();
+        }
+        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args)?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
+    }
+    out.push_str("_=>Err(\"unknown Linux module method\".into()),\n}\n}\n}\n");
+    Ok(out)
 }
 
 fn emit_rust_validation(out: &mut String, f: &FieldDecl) {

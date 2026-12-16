@@ -341,6 +341,15 @@ fn set(
             .map(Declaration::Paint);
     }
     let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
+    // Read a computed percentage from its original text before the row setter
+    // narrows it to f32. Authored dimensions still go through box_values.
+    if box_property.is_some()
+        && id.codec() == exact_kernel_style::StyleCodec::Dimension
+        && value.as_str().is_some_and(|s| s.trim_end().ends_with('%'))
+        && super::binding_closed_values(plan, binding, |_| Some(())).is_none()
+    {
+        return super::parse_scalar_open(plan, binding, value);
+    }
     if box_property.is_none()
         && !matches!(
             id,
@@ -936,6 +945,36 @@ pub(super) fn guards(
         }
     };
     Some(std::iter::once((false, guard)).chain(alias))
+}
+
+// Only rule out a percentage when the final value is known. A branch
+// could skip the last instruction and return a different unit.
+pub(super) fn may_return_percent(plan: &Plan, binding: &BindingsRow) -> bool {
+    use exact_plan::{Opcode::*, SlotsId, StrId, TypeKind};
+    let mut reader = exact_plan::bytes::Reader::new(plan.code(binding.expr));
+    let mut possible = true;
+    let mut fixed_suffix = false;
+    while !reader.is_empty() {
+        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
+            return true;
+        };
+        let arg = args[0] as u32;
+        possible = match op {
+            Return => return possible,
+            Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
+            Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
+            LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
+            LoadDerive => plan.type_(plan.derives[arg as usize].ty).kind != TypeKind::Number,
+            Concat => !fixed_suffix,
+            DropLocal => possible,
+            _ => true,
+        };
+        fixed_suffix = op == Str && {
+            let suffix = plan.str(StrId(arg)).trim_end();
+            !suffix.is_empty() && !suffix.ends_with('%')
+        };
+    }
+    true
 }
 
 /// A product needs the host reading even if a conditional overlay is absent

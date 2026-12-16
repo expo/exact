@@ -499,6 +499,10 @@ fn package(provider: api::Provider) -> Result<Option<(Vec<u8>, bool)>, String> {
         api::script::decode_for(&bytes, provider)?;
         return Ok(None);
     }
+    #[cfg(feature = "providers")]
+    if provider == api::Provider::Providers && args.len() == 1 && args[0] == "--verify" {
+        return Ok(Some((bytes, false)));
+    }
     if !args.is_empty() && !dev {
         return Err("unexpected Linux host arguments".into());
     }
@@ -542,29 +546,42 @@ pub fn run_sends() -> Result<(), String> {
         return Err("wrong Linux host or launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let (sender, notices) = unbounded();
-    window(
-        app.name.clone(),
+    with_sends(
+        app,
+        plan,
+        (),
+        catalogue,
         Options {
             dev,
-            drain_on_close: true,
-            notices: Some(notices),
             ..Default::default()
         },
-        move |font, channels| {
-            let path = data_dir(&app)?.join("submissions");
-            let http = crate::sends::Sends::open(&path, &plan, sender)?;
-            worker::work::<false, _>(
-                plan,
-                false,
-                ((), http),
-                catalogue,
-                app.images,
-                font,
-                channels,
-            )
-        },
     )
+}
+
+#[cfg(feature = "sends")]
+fn with_sends(
+    app: api::App,
+    plan: exact_plan::Plan,
+    calls: impl crate::Calls + Send + 'static,
+    catalogue: vector::Catalogue,
+    mut options: Options,
+) -> Result<(), String> {
+    let (sender, notices) = unbounded();
+    options.drain_on_close = true;
+    options.notices = Some(notices);
+    window(app.name.clone(), options, move |font, channels| {
+        let path = data_dir(&app)?.join("submissions");
+        let http = crate::sends::Sends::open(&path, &plan, sender)?;
+        worker::work::<false, _>(
+            plan,
+            false,
+            (calls, http),
+            catalogue,
+            app.images,
+            font,
+            channels,
+        )
+    })
 }
 
 #[cfg(feature = "queries")]
@@ -600,6 +617,75 @@ pub fn run_queries() -> Result<(), String> {
         .join()
         .map_err(|_| "Linux query supervisor failed")?;
     result
+}
+
+#[cfg(feature = "providers")]
+pub fn run_providers(
+    identity: [u8; 32],
+    release: &[u8],
+    packages: Vec<crate::providers::Package>,
+) -> Result<(), String> {
+    let provider = api::Provider::Providers;
+    let Some((bytes, dev)) = package(provider)? else {
+        return Ok(());
+    };
+    let (app, plan) = api::providers::decode(&bytes, identity)?;
+    if dev && !app.dev {
+        return Err("wrong Linux module launch mode".into());
+    }
+    let catalogue = vector::decode(&app)?;
+    let release: exact_module_schema::local::Release =
+        serde_json::from_slice(release).map_err(|e| e.to_string())?;
+    if release.target != exact_module_schema::Target::Linux
+        || release.surface.artifact_id != app.id
+        || !release.grants.is_empty()
+        || !release.protocol_routes.is_empty()
+        || !release
+            .implementations
+            .keys()
+            .eq(packages.iter().map(|p| &p.schema.package_id))
+    {
+        return Err("Linux package registry and release disagree".into());
+    }
+    let calls = crate::providers::Services::start(&plan, packages)?;
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
+        return Ok(());
+    }
+    use api::providers::Transport;
+    let options = Options {
+        dev,
+        ..Default::default()
+    };
+    match api::providers::transport(&app, &plan) {
+        Transport::Offline => window(app.name, options, move |font, channels| {
+            worker::work::<false, _>(
+                plan,
+                false,
+                (calls, ()),
+                catalogue,
+                app.images,
+                font,
+                channels,
+            )
+        }),
+        #[cfg(feature = "reads")]
+        Transport::Reads => window(app.name, options, move |font, channels| {
+            let reads = crate::reads::Reads::open()?;
+            worker::work::<false, _>(
+                plan,
+                false,
+                (calls, reads),
+                catalogue,
+                app.images,
+                font,
+                channels,
+            )
+        }),
+        #[cfg(feature = "sends")]
+        Transport::Sends => with_sends(app, plan, calls, catalogue, options),
+        #[cfg(not(feature = "sends"))]
+        _ => Err("Linux module presenter lacks the required HTTP transport".into()),
+    }
 }
 
 pub fn run<const MOTION: bool, H: Http + 'static>(

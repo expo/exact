@@ -112,7 +112,7 @@ final class ControlSession: XCTestCase {
       defer { app.terminate() }
       let page = app.buttons["Native readers"]
       XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
-      page.tap()
+      app.typeKey("j", modifierFlags: [])
       let field = app.textFields["Keyboard field"]
       XCTAssertTrue(field.waitForExistence(timeout: 5))
       field.tap()

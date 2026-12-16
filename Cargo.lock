@@ -2405,6 +2405,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-linux-api",
  "exact-markdown",
+ "exact-module-door",
+ "exact-module-schema",
  "exact-motion",
  "exact-origin-start",
  "exact-origin-state",

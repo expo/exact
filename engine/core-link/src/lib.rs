@@ -1200,6 +1200,14 @@ fn style_entries(
                 } else if style_operand(id).is_some_and(exact_core_plan::open_style_supported) {
                     computed = true;
                     open_scalar = true;
+                    // A mounted row needs the open parser for percentages between
+                    // basis points even when it has no paint or baked constants.
+                    if id.codec() == exact_kernel_style::StyleCodec::Dimension
+                        && !id.refuses_percent()
+                        && style::may_return_percent(p, &b)
+                    {
+                        table_choices.insert(exact_plan::BindingsId(index as u32));
+                    }
                     if let Some(value) = style::fixed_template(p, &b) {
                         if let Some(
                             d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_)),
