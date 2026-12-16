@@ -117,6 +117,7 @@ struct WindowState {
     url: String,
     window: Window,
     ground: DrawingArea,
+    fill: native::Background,
     #[cfg(feature = "world-trial")]
     picture: Option<gtk4::Picture>,
     fixed: Fixed,
@@ -148,10 +149,9 @@ impl WindowState {
         }
     }
     fn background(
-        &self,
+        &mut self,
         pixels: Vec<u8>,
-        width: u32,
-        height: u32,
+        size: (u32, u32),
     ) -> Result<Option<cairo::ImageSurface>, String> {
         #[cfg(feature = "world-trial")]
         if let Some(picture) = &self.picture {
@@ -161,6 +161,7 @@ impl WindowState {
             } else {
                 gdk::MemoryFormat::A8r8g8b8Premultiplied
             };
+            let (width, height) = if pixels.len() == 4 { (1, 1) } else { size };
             let texture = gdk::MemoryTexture::new(
                 width as i32,
                 height as i32,
@@ -171,15 +172,20 @@ impl WindowState {
             picture.set_paintable(Some(&texture));
             return Ok(None);
         }
-        cairo::ImageSurface::create_for_data(
-            pixels,
-            cairo::Format::Rgb24,
-            width as i32,
-            height as i32,
-            (width * 4) as i32,
-        )
-        .map(Some)
-        .map_err(|e| e.to_string())
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        if let Ok(pixel) = pixels.as_slice().try_into() {
+            // The scrolling allocation may extend beyond the painted viewport.
+            let rgb = u32::from_ne_bytes(pixel) & 0xffffff;
+            let css = format!(
+                "background: linear-gradient(#{rgb:06x}, #{rgb:06x}) no-repeat; background-size: {w}px {h}px;"
+            );
+            self.fill.apply(&self.ground, css);
+            return Ok(None);
+        }
+        self.fill.apply(&self.ground, String::new());
+        cairo::ImageSurface::create_for_data(pixels, cairo::Format::Rgb24, w, h, w * 4)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
@@ -205,8 +211,10 @@ impl WindowState {
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
         }
-        let (width, height) = frame.size;
-        let surface = self.background(frame.pixels, width, height)?;
+        let update = frame
+            .pixels
+            .map(|p| self.background(p, frame.size))
+            .transpose()?;
         self.visit.set(frame.back);
         self.back.set_visible(frame.back.is_some());
         let modal_changed = frame.dialog.is_some() != self.card.is_visible();
@@ -505,15 +513,17 @@ impl WindowState {
         let clock = self.clock.clone();
         clock.drawn.set(false);
         clock.pending.replace(Some(frame.receipt.id));
-        self.ground.set_draw_func(move |_, ctx, _, _| {
-            if surface.as_ref().is_none_or(|image| {
-                ctx.set_source_surface(image, 0., 0.)
-                    .and_then(|_| ctx.paint())
-                    .is_ok()
-            }) {
-                clock.drawn.set(true)
-            }
-        });
+        if let Some(surface) = update {
+            self.ground.set_draw_func(move |_, ctx, _, _| {
+                if surface.as_ref().is_none_or(|image| {
+                    ctx.set_source_surface(image, 0., 0.)
+                        .and_then(|_| ctx.paint())
+                        .is_ok()
+                }) {
+                    clock.drawn.set(true)
+                }
+            });
+        }
         self.ground.queue_draw();
         Ok(())
     }
@@ -1120,6 +1130,7 @@ async fn session(
         name,
         window: window.clone(),
         ground,
+        fill: native::Background::default(),
         #[cfg(feature = "world-trial")]
         picture,
         fixed,
