@@ -1942,6 +1942,7 @@ grow = [
   [34, "Resolve UIKit title allowances per axis and retain authored zero padding across layout updates (LLP 1258.003 D1)."],
   [3, "Dispatch single-line editor measurement separately from text areas."],
   [7, "Carry the authored length limit with existing field preferences (LLP 1197 D2)."],
+  [40, "Publish GTK control metadata with each canvas revision and restore it after refusal (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

@@ -884,7 +884,10 @@ where
         Ok(closed)
     }
 
-    fn extract_terminal_companion<const SPARSE: bool>(&self, revision: u64) -> TerminalCompanion {
+    pub(super) fn extract_terminal_companion<const SPARSE: bool>(
+        &self,
+        revision: u64,
+    ) -> TerminalCompanion {
         let Some(session) = self.session.as_ref() else {
             return TerminalCompanion {
                 revision,
