@@ -51,6 +51,7 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
     assert_eq!(swatch.parent.unwrap().node, button);
     assert_eq!(swatch.background.unwrap().background_light, 0xff4f27ff);
     assert_eq!(base.frame.pixel(10, 10), base.frame.pixel(190, 10));
+    assert_eq!(base.frame.pixels.len(), 1);
 }
 
 #[test]

@@ -715,7 +715,11 @@ fn project(
     let staged = paint::paint_with::<false>(
         &host.view,
         host.nav,
-        ground,
+        Some(ground.unwrap_or_else(|| crate::Frame {
+            width: host.view.size.0,
+            height: host.view.size.1,
+            pixels: vec![crate::frame::opaque(paint::GROUND)],
+        })),
         Vec::new(),
         &mut native,
         None,
