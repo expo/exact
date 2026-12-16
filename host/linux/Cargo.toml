@@ -8,7 +8,7 @@ description = "Linux host: the scene painted in whole pixels into a Wayland surf
 publish = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)'] }
 
 [lib]
 bench = false
@@ -95,6 +95,7 @@ region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-trial = ["desktop", "exact-core-engine/typed-drag"]
 reader-trial = ["desktop", "exact-core-engine/document-reader", "dep:tempfile", "dep:webkit6"]
 world-trial = ["desktop"]
+canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
