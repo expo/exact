@@ -322,6 +322,20 @@ impl<P: Into<Motion> + 'static> Session<P> {
     }
 }
 
+fn projection_canvas<'a>(
+    scene: &'a exact_scene::Snapshot,
+    nav: &Navigation,
+    binding: &CanvasBinding,
+) -> Result<Option<&'a exact_scene::Item>, String> {
+    let canvas = scene.item(binding.node).ok_or("missing canvas node")?;
+    if canvas.node.generation != binding.generation
+        || Kind::of(canvas.node.kind) != Some(Kind::Canvas)
+    {
+        return Err("stale canvas binding".into());
+    }
+    Ok((!nav.covered(scene, binding.node)).then_some(canvas))
+}
+
 impl<P: Into<Motion> + 'static> Backend for Session<P> {
     fn surface(&self) -> Surface<'_> {
         Surface {
@@ -355,11 +369,13 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         let mounted: HashMap<_, _> = controls.iter().map(|c| (c.target.node, c)).collect();
         let mut layers = Vec::with_capacity(self.bindings.len());
         for binding in &self.bindings {
+            let Some(canvas) = projection_canvas(&self.scene, &self.nav, binding)? else {
+                continue;
+            };
             let owner = mounted.get(&binding.node).ok_or("missing host canvas")?;
             if owner.kind != Kind::Canvas || owner.target.generation != binding.generation {
                 return Err("stale host canvas".into());
             }
-            let canvas = self.scene.item(binding.node).ok_or("missing canvas node")?;
             let mut children = Vec::with_capacity(canvas.children.len());
             let mut targets = Vec::with_capacity(canvas.children.len());
             for &id in &canvas.children {
