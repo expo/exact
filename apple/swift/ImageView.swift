@@ -102,7 +102,8 @@ final class SceneImageView: UIImageView {
     func clearImageScopeTint() { scopeTint = nil }
     private func applyImageTint() {
       tintColor =
-        (kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? authoredTint : nil)
+        (kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate
+          ? authoredTint : nil)
         ?? scopeTint
     }
   #endif
@@ -215,7 +216,8 @@ final class SceneImageView: UIImageView {
     }
     authoredTint = tint
     #if !COLOUR_SCOPES
-      let nextTint = kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? tint : nil
+      let nextTint =
+        kind == 1 || kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? tint : nil
       if tintColor != nextTint { tintColor = nextTint }
     #endif
     let changed = self.kind != kind || !self.source.utf8.elementsEqual(source.utf8)
@@ -325,7 +327,8 @@ final class SceneImageView: UIImageView {
           self.applyImageTint()
         #else
           self.tintColor =
-            self.kind == 1 || self.displayedImage?.renderingMode == .alwaysTemplate ? self.authoredTint : nil
+            self.kind == 1 || self.displayedImage?.renderingMode == .alwaysTemplate
+            ? self.authoredTint : nil
         #endif
         self.untintedAsset = nil
         self.updateAssetTint()
