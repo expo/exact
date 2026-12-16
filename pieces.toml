@@ -1954,6 +1954,7 @@ grow = [
   [32, "Identify leading grouped symbols whose glyph size belongs to the cell (LLP 1263.004 D8)."],
   [14, "Dispatch load to the current passive document after the GTK reader measures it (LLP 1231.000 D20)."],
   [77, "Share declaration checks across reader profiles and validate the current page before dispatching a string (LLP 1231.000 D30)."],
+  [39, "Publish host canvas arguments with the display when a material changes without a draw or scene edit (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
