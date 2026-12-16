@@ -23,14 +23,10 @@ final class SceneImageView: UIImageView {
   // UIKit can redraw an image returned by UIImageView.image after a fold.
   // With extended edges the sharp content view alone owns the pixels.
   var displayedImage: UIImage? {
-    didSet { refreshBitmap() }
-  }
-
-  private func refreshBitmap() {
-    // Keep the decoded image intact so removing the tint restores its colors.
-    let bitmap = kind == 1 && authoredTint != nil
-      ? displayedImage?.withRenderingMode(.alwaysTemplate) : displayedImage
-    if let backdrop { backdrop.1.image = bitmap } else { super.image = bitmap }
+    get { backdrop?.1.image ?? super.image }
+    set {
+      if let backdrop { backdrop.1.image = newValue } else { super.image = newValue }
+    }
   }
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -84,9 +80,20 @@ final class SceneImageView: UIImageView {
   #endif
   private var onNatural: ((CGSize?) -> Void)?
   private var decodedOnMain = false
+  private var untintedAsset: UIImage?
+  private func updateAssetTint() {
+    guard kind == 1 else { return }
+    if authoredTint != nil, let bitmap = displayedImage, bitmap.renderingMode != .alwaysTemplate {
+      untintedAsset = bitmap
+      displayedImage = bitmap.withRenderingMode(.alwaysTemplate)
+    } else if authoredTint == nil, let original = untintedAsset {
+      displayedImage = original
+      untintedAsset = nil
+    }
+  }
   private var authoredTint: UIColor? {
     didSet {
-      if kind == 1 && (oldValue == nil) != (authoredTint == nil) { refreshBitmap() }
+      if (oldValue == nil) != (authoredTint == nil) { updateAssetTint() }
     }
   }
   private var hasCornerClip = false
@@ -160,6 +167,7 @@ final class SceneImageView: UIImageView {
     cancelImageRequest()
     (deferredLazyLoad, deferredLazySize) = (false, nil)
     symbolFont = nil
+    untintedAsset = nil
     (source, displayedImage, pixels, natural) = ("", nil, .zero, .zero)
   }
   func retireImage(keepingDisplay: Bool) {
@@ -319,6 +327,8 @@ final class SceneImageView: UIImageView {
           self.tintColor =
             self.kind == 1 || self.displayedImage?.renderingMode == .alwaysTemplate ? self.authoredTint : nil
         #endif
+        self.untintedAsset = nil
+        self.updateAssetTint()
         self.natural = loaded.natural
         self.decodedOnMain = loaded.decodedOnMain
         if self.fit == 5 { self.updateMode() }
