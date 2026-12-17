@@ -2003,6 +2003,7 @@ grow = [
   [51, "Resolve presentation and edge clearance from mounted panes for layout and scene publication (LLP 1263.001 D1 and D2)."],
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
+  [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3618,6 +3619,7 @@ grow = [
   [24, "Verify the installed Linux launcher before opening private state (LLP 1231.000 D30)."],
   [18, "Retire the development pipe watch with its window on in-process reload (LLP 1231.000 D30)."],
   [22, "Let the Windows form host set the root font size and scroll position on the shared display (LLP 1197 D2)."],
+  [29, "Carry the window allocation and scale together through the GTK input queue (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3975,6 +3977,7 @@ grow = [
   [44, "Route local and text drops through the active AppKit window and its field editor (LLPs 1252 D3 and 1263.003 D2)."],
   [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
   [6, "Accept the development handshake in debug drawing presenters (LLP 1231.000 D30)."],
+  [-6, "Remove the Linux development handshake allowance from AppKit because the GTK trial has its own exception (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
