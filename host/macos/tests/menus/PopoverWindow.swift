@@ -43,7 +43,8 @@ extension ExactMacAppDelegate {
       let rect = owner.convertToScreen(view.convert(view.bounds, to: nil))
       let frame = panel.frame
       guard frame.minX <= rect.midX && frame.maxX >= rect.midX else { return false }
-      return view !== button || abs(frame.maxY - rect.minY) <= rect.height
+      let below = abs(frame.maxY - rect.minY) <= rect.height
+      return below || (view !== button && abs(frame.minY - rect.maxY) <= rect.height)
     }
     until("popover on the status button") { anchored(to: button) }
     guard let panel = content.window, !window.isVisible else { fatalError("primary window opened") }
@@ -51,11 +52,15 @@ extension ExactMacAppDelegate {
     // Measure AppKit's border and arrow once, independent of the host's theme.
     until("initial window size") { panel.frame.height >= 100 && content.bounds.height == 100 }
     let chromeHeight = panel.frame.height - content.bounds.height
+    func matchesHeight(_ height: CGFloat) -> Bool {
+      guard let current = content.window else { return false }
+      return abs(current.frame.height - chromeHeight - height) <= 1
+    }
     func checkSize(_ height: CGFloat) {
       let size = NSSize(width: 240, height: height)
       until("popover size \(size)") {
         host.snapshot?.node(find("panel"))?.frame.size == size && content.bounds.size == size
-          && abs(panel.frame.height - chromeHeight - height) <= 1 && anchored(to: button)
+          && matchesHeight(height) && anchored(to: button)
       }
       guard content.window === panel && panel.isVisible && !window.isVisible else {
         fatalError("resizing replaced or closed the popover")
@@ -77,7 +82,8 @@ extension ExactMacAppDelegate {
     content.setFrameSize(NSSize(width: 240, height: 100))
     button.performClick(nil)
     until("reopened popover") {
-      anchored(to: button) && content.bounds.size == NSSize(width: 240, height: 180)
+      anchored(to: button) && matchesHeight(180)
+        && content.bounds.size == NSSize(width: 240, height: 180)
     }
     guard dialogs.presentedCount == presentations + 1 && !window.isVisible else {
       fatalError("reopening changed the primary window or presentation count")
