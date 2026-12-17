@@ -528,36 +528,23 @@ fn has_enclosing_repeat(plan: &Plan, node: &NodesRow) -> bool {
     }
 }
 
-enum Retention {
-    Pruned,
-    Dead,
-    Shell,
-    ShortRepeat,
-    Kept,
-}
-
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
         let id = NodesId(site as u32);
         let node = plan.node(id);
-        let retention = match () {
-            _ if !crate::regions::included(plan, node.parent, node.arm) => Retention::Pruned,
-            _ if crate::bindings::dead_length_site(plan, &node) => Retention::Dead,
-            _ if crate::resource::outlet_key(plan).is_some()
-                && crate::resource::navigation_shell(plan, id) =>
-            {
-                Retention::Shell
-            }
-            _ if !qualified_keys && has_enclosing_repeat(plan, &node) => Retention::ShortRepeat,
-            _ => Retention::Kept,
-        };
-        match retention {
-            Retention::Pruned | Retention::Dead | Retention::Shell => {}
-            // A short enclosing key disables kept heights for every measured window in the document's one runtime.
-            Retention::ShortRepeat => return None,
-            Retention::Kept => ports = (true, ports.1 || window.document),
+        if !crate::regions::included(plan, node.parent, node.arm)
+            || crate::bindings::dead_length_site(plan, &node)
+            || (crate::resource::outlet_key(plan).is_some()
+                && crate::resource::navigation_shell(plan, id))
+        {
+            continue;
         }
+        // A short enclosing key disables height reuse for the whole document.
+        if !qualified_keys && has_enclosing_repeat(plan, &node) {
+            return None;
+        }
+        ports = (true, ports.1 || window.document);
     }
     Some(ports)
 }
@@ -770,30 +757,22 @@ pub(crate) fn runtime(
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
-    let counter = |body| if development { body } else { "" };
-    let pins = |body| {
-        if selection.pins || selection.edge_margin {
-            body
-        } else {
-            ""
-        }
-    };
-    let focus = |body| if selection.pins { body } else { "" };
-    let margin = |body| if selection.edge_margin { body } else { "" };
-    let measured = |body| if selection.estimated { body } else { "" };
     let kept = keep_heights && selection.estimated;
-    let keep = |body| if kept { body } else { "" };
     let fresh = kept && selection.measured_reach;
-    let fresh_only = |body| if fresh { body } else { "" };
-    let approach = |body| if selection.measured_end { body } else { "" };
-    let cold = |body| if baked { body } else { "" };
     let save_height = selection.reach || selection.measured_element;
-    let fragments = |body| if selection.fragments { body } else { "" };
-    let fragment_count = if selection.fragment_children {
-        "node.windowRowWork.fragmentNodes=0;"
-    } else {
-        ""
-    };
+    let when = |enabled| move |body| if enabled { body } else { "" };
+    let counter = when(development);
+    let pins = when(selection.pins || selection.edge_margin);
+    let focus = when(selection.pins);
+    let margin = when(selection.edge_margin);
+    let measured = when(selection.estimated);
+    let keep = when(kept);
+    let fresh_only = when(fresh);
+    let approach = when(selection.measured_end);
+    let cold = when(baked);
+    let fragments = when(selection.fragments);
+    let child = when(selection.fragment_children);
+    let fragment_count = child("node.windowRowWork.fragmentNodes=0;");
     let either_port = selection.document && selection.element;
     let mixed_extent = selection.proven && selection.estimated;
     let mixed_pins = selection.pins && selection.unpinned;
@@ -824,21 +803,15 @@ pub(crate) fn runtime(
     } else {
         remove_items.to_owned()
     };
-    let port_part = |element, document, both| {
-        if either_port {
-            both
-        } else if selection.document {
-            document
-        } else {
-            element
+    let ports = |element, document| {
+        move |local, page, both| match (element, document) {
+            (true, true) => both,
+            (false, true) => page,
+            _ => local,
         }
     };
-    let kept_port =
-        |element, document, both| match (selection.measured_element, selection.measured_document) {
-            (true, true) => both,
-            (false, true) => document,
-            _ => element,
-        };
+    let port_part = ports(selection.element, selection.document);
+    let kept_port = ports(selection.measured_element, selection.measured_document);
     let extent = |publish: &str, proven: &str| {
         if mixed_extent {
             format!("if(state.publish){publish}else {proven}")
@@ -864,11 +837,7 @@ pub(crate) fn runtime(
         "(port===node?y:-rail.getBoundingClientRect().top)",
     );
     let samples = counter("node.windowRowWork.endMoves++;");
-    let end_work = if selection.measured_end {
-        "endMoves:0,"
-    } else {
-        ""
-    };
+    let end_work = approach("endMoves:0,");
     let snapshot = if selection.measured_end {
         format!(
             concat!(
@@ -894,11 +863,8 @@ pub(crate) fn runtime(
     } else {
         measured("state.scrolling=true;").to_owned()
     };
-    let scroll_report = if selection.scroll {
-        "if(row.windowScroll)state.scrollPending=true;"
-    } else {
-        ""
-    };
+    let report = when(selection.scroll);
+    let scroll_report = report("if(row.windowScroll)state.scrollPending=true;");
     let read_offset = port_part(
         "port.scrollTop",
         "-rail.getBoundingClientRect().top",
@@ -1030,7 +996,7 @@ pub(crate) fn runtime(
                 "const rect=port===node?null:rail.getBoundingClientRect();",
             )),
             ("hidden-document-rail", port_part("", "||!rect.width&&!rect.height", "||rect&&!rect.width&&!rect.height")),
-            ("scroll-record", if selection.scroll { "scrollRecord:row.windowScroll," } else { "" }),
+            ("scroll-record", report("scrollRecord:row.windowScroll,")),
             ("fragment-open", fragments("if(row.windowFragment)windowFragmentLists.add(state);")),
             ("fragment-close", fragments("windowFragmentLists.delete(state);")),
             ("fragment-queue", fragments("if(row.windowFragment)windowQueueFragment();")),
@@ -1257,13 +1223,24 @@ pub(crate) fn runtime(
         )?);
     }
     if selection.fragments {
-        if selection.fragment_children {
+        let (test, target) = if selection.fragment_children {
             let arg = counter(",work");
             let count = counter("work.fragmentNodes++;");
             source.push_str(&format!(
                 "function windowFragmentRow(row,id{arg}){{{count}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
             ));
-        }
+            let test = if development {
+                "windowFragmentRow(row,id,state.node.windowRowWork)"
+            } else {
+                "windowFragmentRow(row,id)"
+            };
+            (test, "document.getElementById(id)")
+        } else {
+            (
+                "row.attrs.id===id",
+                "state.slots.get(index)?.firstElementChild",
+            )
+        };
         source.push_str(&crate::control_emission::parts(
             include_str!("list-window-fragment.js"),
             &[
@@ -1271,33 +1248,11 @@ pub(crate) fn runtime(
                     "fragment-read",
                     counter("state.node.windowRowWork.fragments++;"),
                 ),
-                (
-                    "fragment-match",
-                    if selection.fragment_children {
-                        if development {
-                            "windowFragmentRow(row,id,state.node.windowRowWork)"
-                        } else {
-                            "windowFragmentRow(row,id)"
-                        }
-                    } else {
-                        "row.attrs.id===id"
-                    },
-                ),
-                (
-                    "fragment-target",
-                    if selection.fragment_children {
-                        "document.getElementById(id)"
-                    } else {
-                        "state.slots.get(index)?.firstElementChild"
-                    },
-                ),
+                ("fragment-match", test),
+                ("fragment-target", target),
                 (
                     "click-fallback",
-                    if route_links {
-                        "if(!window.navigation)"
-                    } else {
-                        ""
-                    },
+                    when(route_links)("if(!window.navigation)"),
                 ),
             ],
         )?);
