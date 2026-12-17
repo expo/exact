@@ -25,10 +25,14 @@ final class SceneVideoView: NSView, MacBorderSurface {
   /// The playhead to give the next current item after a change to `loop`.
   private var resumeAt: CMTime?
   private(set) var source = ""
-  private var isBundled = false
-  private var isPaused = true
-  private var isLooping = false
-  private var isMuted = true
+  private struct Playback {
+    var flags: UInt32 = 0b101  // paused, muted
+    var paused: Bool { flags & 1 != 0 }
+    var looping: Bool { flags & (1 << 1) != 0 }
+    var muted: Bool { flags & (1 << 2) != 0 }
+    var bundled: Bool { flags & (1 << 4) != 0 }
+  }
+  private var playback = Playback()
   private var fit: UInt32 = 0
   private var resolvedAssetURL: URL?
   private var boxPaint: ExactScenePaint?
@@ -73,10 +77,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     resolvedAssetURL = nil
     boxPaint = nil
     applyBoxChrome()
-    isBundled = false
-    isPaused = true
-    isLooping = false
-    isMuted = true
+    playback = Playback()
     fit = 0
     axHidden = false
     setAccessibilityLabel(nil)
@@ -107,39 +108,28 @@ final class SceneVideoView: NSView, MacBorderSurface {
   func configure(
     source: String, flags: UInt32, fit: UInt32, label: String, paint: ExactScenePaint? = nil
   ) {
-    let paused = (flags & (1 << 0)) != 0
-    let loop = (flags & (1 << 1)) != 0
-    let muted = (flags & (1 << 2)) != 0
-    let bundled = (flags & (1 << 4)) != 0
-    let showsControls = (flags & (1 << 5)) != 0
-
     boxPaint = paint
     applyBoxChrome()
     setAccessibilityLabel(label.isEmpty ? nil : label)
     setAccessibilityRole(.group)
+    let previous = playback
+    playback.flags = flags
+    let showsControls = flags & (1 << 5) != 0
     let layoutChanged = self.fit != fit || wantsControls != showsControls
-    let sourceChanged = self.source != source || self.isBundled != bundled
-    let loopChanged = self.isLooping != loop
-    let pausedChanged = self.isPaused != paused
-    let mutedChanged = self.isMuted != muted
-    self.fit = fit
     wantsControls = showsControls
-    self.isPaused = paused
-    self.isLooping = loop
-    self.isMuted = muted
-    if sourceChanged {
+    self.fit = fit
+    if self.source != source || previous.bundled != playback.bundled {
       self.source = source
-      self.isBundled = bundled
       rebuildPlayer()
       return
     }
-    if loopChanged { requeue() }
+    if previous.looping != playback.looping { requeue() }
     if layoutChanged { updateVideoLayout() }
     // The transport owns play state and volume between authored changes.
     guard let player else { return }
-    if mutedChanged { player.isMuted = muted }
-    if pausedChanged {
-      if paused { player.pause() } else { player.play() }
+    if previous.muted != playback.muted { player.isMuted = playback.muted }
+    if previous.paused != playback.paused {
+      if playback.paused { player.pause() } else { player.play() }
     }
   }
 
@@ -179,7 +169,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   private func resolveURL() -> URL? {
     guard !source.isEmpty else { return nil }
-    if !isBundled {
+    if !playback.bundled {
       guard let url = URL(string: source),
         let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http",
@@ -233,7 +223,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return }
     let queuePlayer = AVQueuePlayer()
-    queuePlayer.isMuted = isMuted
+    queuePlayer.isMuted = playback.muted
     fillQueue(queuePlayer, url)
     player = queuePlayer
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
@@ -244,14 +234,14 @@ final class SceneVideoView: NSView, MacBorderSurface {
       }
     }
     updateVideoLayout()
-    if !isPaused { queuePlayer.play() }
+    if !playback.paused { queuePlayer.play() }
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
     // Keep a finished item so that the transport can replay it.
-    queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
+    queuePlayer.actionAtItemEnd = playback.looping ? .advance : .pause
     let item = AVPlayerItem(url: url)
-    if isLooping {
+    if playback.looping {
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
@@ -284,43 +274,29 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let natural = player?.currentItem?.presentationSize ?? .zero
     let hasIntrinsic =
       natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite
-    let centeredIntrinsicFrame = CGRect(
-      x: bounds.midX - natural.width * 0.5,
-      y: bounds.midY - natural.height * 0.5,
-      width: natural.width,
-      height: natural.height)
+    // none centers the natural picture and clips it to bounds. scale-down centers it if it fits.
+    let fits = hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height
+    let unscaled = fit == 4 || (fit == 5 && fits)
+    if unscaled && hasIntrinsic {
+      playerLayer.frame = CGRect(
+        x: bounds.midX - natural.width * 0.5,
+        y: bounds.midY - natural.height * 0.5,
+        width: natural.width,
+        height: natural.height)
+    } else {
+      playerLayer.frame = bounds
+    }
+    snapshotStillLayer.frame = bounds
     switch fit {
     case 1:  // fill
       playerLayer.videoGravity = .resize
-      playerLayer.frame = bounds
       snapshotStillLayer.contentsGravity = .resize
-      snapshotStillLayer.frame = bounds
     case 3:  // cover
       playerLayer.videoGravity = .resizeAspectFill
-      playerLayer.frame = bounds
       snapshotStillLayer.contentsGravity = .resizeAspectFill
-      snapshotStillLayer.frame = bounds
-    case 4:  // none (natural unscaled points centered and clipped to bounds)
+    default:  // contain, none or scale-down
       playerLayer.videoGravity = .resizeAspect
-      playerLayer.frame = hasIntrinsic ? centeredIntrinsicFrame : bounds
-      snapshotStillLayer.contentsGravity = .center
-      snapshotStillLayer.frame = bounds
-    case 5:  // scale-down
-      playerLayer.videoGravity = .resizeAspect
-      if hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height {
-        playerLayer.frame = centeredIntrinsicFrame
-        snapshotStillLayer.contentsGravity = .center
-        snapshotStillLayer.frame = bounds
-      } else {
-        playerLayer.frame = bounds
-        snapshotStillLayer.contentsGravity = .resizeAspect
-        snapshotStillLayer.frame = bounds
-      }
-    default:  // contain
-      playerLayer.videoGravity = .resizeAspect
-      playerLayer.frame = bounds
-      snapshotStillLayer.contentsGravity = .resizeAspect
-      snapshotStillLayer.frame = bounds
+      snapshotStillLayer.contentsGravity = unscaled ? .center : .resizeAspect
     }
     placePicture()
   }
