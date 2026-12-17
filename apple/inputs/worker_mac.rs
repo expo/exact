@@ -166,6 +166,14 @@ pub(super) fn apply_window(
     event: exact_engine_worker::WindowEvent,
 ) -> Verdict {
     use exact_engine_worker::WindowEvent;
+    #[cfg(exact_native)]
+    if let WindowEvent::ScrollGeometry(revision, id, edges) = event {
+        // Observing a clip is neither a resize nor a new user input.
+        return core
+            .loaded
+            .engine
+            .update_scroll_geometry(revision, id, edges);
+    }
     core.new_input();
     let result = match event {
         #[cfg(exact_native)]
@@ -310,8 +318,9 @@ impl WorkerCore {
         // Each report sets the gesture it belongs to, as main does before a direct post.
         if let Event::Observed { record, .. } = &event {
             if record.kind == exact_scene::Observed::Scroll as u32 {
-                let live = record.interaction != 0;
-                self.loaded.engine.set_scroll_interactive(live);
+                self.loaded
+                    .engine
+                    .set_scroll_interactive(record.interaction != 0);
             }
         }
         let request = match &event {
@@ -831,6 +840,8 @@ pub(super) struct Projection {
 pub(super) struct Frame {
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    scroll_targets: Vec<(ContentOwnerId, Option<SafeAreaInsets>)>,
     #[cfg(exact_host_appkit)]
     list_rows: BTreeMap<u32, exact_apple_session::ListRows>,
     #[cfg(all(exact_core_product, exact_tier2_text))]
@@ -947,9 +958,7 @@ pub unsafe extern "C" fn exact_worker_list_rows(
 }
 
 /// # Safety
-/// The caller owns this live worker session on the main thread. The host
-/// applies list placement requests; `pixel` is its points per physical pixel,
-/// or zero when unknown (LLP 1172.002.001).
+/// The main thread owns the live session. Pass points per display pixel or zero if unknown.
 #[cfg(all(exact_host_appkit, exact_native))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_place_lists(raw: *mut c_void, pixel: f64) -> bool {
@@ -957,21 +966,17 @@ pub unsafe extern "C" fn exact_worker_place_lists(raw: *mut c_void, pixel: f64) 
     let Some(worker) = &session.worker else {
         return false;
     };
-    match worker.place_lists(pixel) {
-        Ok(_) => true,
-        Err(error) => {
-            session.error = format!("list placement refused ({error:?})");
-            false
-        }
+    if let Err(error) = worker.place_lists(pixel) {
+        session.error = format!("list placement refused ({error:?})");
+        return false;
     }
+    true
 }
 
 /// # Safety
-/// The caller owns this live worker session on the main thread and supplies a
-/// readable target. Answers a list's placement request, or with sequence 0
-/// reports a gesture's input epoch (LLP 1172.002.001 D2, D3). A full queue
-/// records no error: the worker wakes the host when the answer fits, even
-/// after a quiet turn, and the host answers again.
+/// The main thread owns the live session and supplies a readable target.
+/// Sequence zero reports a gesture epoch (LLP 1172.002.001 D2, D3).
+/// On a full queue the worker wakes the host to retry, even after a quiet turn.
 #[cfg(all(exact_host_appkit, exact_native))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_placed(
@@ -1044,6 +1049,16 @@ impl WorkerCore {
         let mut names = Frame {
             #[cfg(all(exact_host_appkit, exact_native))]
             resized: std::mem::take(&mut self.requests.resized),
+            #[cfg(all(exact_host_appkit, exact_native))]
+            scroll_targets: {
+                let mut cursor = 0;
+                std::iter::from_fn(|| {
+                    self.loaded
+                        .engine
+                        .next_projected_scroll_geometry(&mut cursor)
+                })
+                .collect()
+            },
             shown: Some(self.loaded.engine.shown_identity()),
             quiet: self.quiet_intervals(),
             #[cfg(exact_host_appkit)]
@@ -1439,5 +1454,45 @@ pub unsafe extern "C" fn exact_worker_update_sheet(
     let session = &mut *raw.cast::<WorkerSession>();
     session.post_window("sheet update", (-1, -2), |worker| {
         worker.update_sheet(owner, report, geometry)
+    })
+}
+
+/// # Safety
+/// The session is live, cursor initialized, and all outputs writable.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_next_scroll_geometry(
+    raw: *mut c_void,
+    cursor: *mut usize,
+    out: *mut ContentOwnerId,
+    prior: *mut SafeAreaInsets,
+) -> i32 {
+    let session = &*raw.cast::<WorkerSession>();
+    let Some((id, edges)) = session.frame_value(|f| f.scroll_targets.get(*cursor).copied()) else {
+        return 0;
+    };
+    *cursor += 1;
+    out.write(id);
+    if let Some(insets) = edges {
+        prior.write(insets);
+        2
+    } else {
+        1
+    }
+}
+
+/// # Safety
+/// The caller owns this live worker and a non-null sample is readable.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_update_scroll_geometry(
+    raw: *mut c_void,
+    revision: u64,
+    id: ContentOwnerId,
+    adjusted: *const SafeAreaInsets,
+) -> i32 {
+    let session = &mut *raw.cast::<WorkerSession>();
+    session.post_window("scroll geometry", (-1, -2), |worker| {
+        worker.update_scroll_geometry(revision, id, adjusted.as_ref().copied())
     })
 }

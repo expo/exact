@@ -7,11 +7,41 @@
 use crate::build::SelectedPlan;
 use contract_types::url::{allowed_schemes, UrlSink};
 
+#[path = "links_placement.rs"]
+mod placement;
+use placement::emit_list_placement;
+pub(crate) use placement::list_placement_prefix;
+
 pub(crate) fn emit_optional_host_links(
     selected: &SelectedPlan,
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.scroll && selected.scroll_geometry && !selected.origin {
+        if selected.worker_engine {
+            header.push_str("int32_t exact_worker_next_scroll_geometry(void *, size_t *, ExactContentOwnerId *, ExactSafeAreaInsets *);\nint32_t exact_worker_update_scroll_geometry(void *, uint64_t, ExactContentOwnerId, const ExactSafeAreaInsets *);\n");
+            swift.push_str("let nextMacScrollGeometry = exact_worker_next_scroll_geometry\nlet exact_session_update_scroll_geometry = exact_worker_update_scroll_geometry\n");
+        } else {
+            swift.push_str(
+                r#"
+func nextMacScrollGeometry(_ session: UnsafeMutableRawPointer, _ cursor: inout Int,
+  _ id: inout ExactContentOwnerId, _ prior: inout ExactSafeAreaInsets) -> Int32 {
+  exact_session_next_scroll_geometry(session, &cursor, &id) ? 1 : 0
+}
+"#,
+            );
+        }
+        swift.push_str(include_str!("../swift/ScrollGeometry.swift"));
+    } else {
+        swift.push_str(
+            r#"
+struct MacScrollGeometry {
+  func schedule(_ host: SessionView, node: UInt32? = nil) {}
+  func retry(_ host: SessionView) {}
+}
+"#,
+        );
+    }
     emit_list_placement(selected, header, swift);
     if selected.archive_plan.images && selected.symbol_paint {
         swift.push_str(exact_scene_images::SYMBOL_INK_SWIFT);
@@ -488,7 +518,26 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
   scroll.host = host
-  if macosHasScrollIndicators, let node = snapshot.node(id) {
+"#,
+        );
+        if selected.scroll_policy {
+            swift.push_str(
+                r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
+  scroll.setScrollPolicy(policy.map { row in
+    MacScrollPolicy(
+      manual: row.mode == 4, automaticIndicators: row.indicators != 2,
+      content: NSEdgeInsets(
+        top: CGFloat(row.content_top), left: CGFloat(row.content_left),
+        bottom: CGFloat(row.content_bottom), right: CGFloat(row.content_right)),
+      track: NSEdgeInsets(
+        top: CGFloat(row.vertical_top), left: CGFloat(row.horizontal_left),
+        bottom: CGFloat(row.vertical_bottom), right: CGFloat(row.horizontal_right)))
+  })
+"#,
+            );
+        }
+        swift.push_str(
+            r#"  if macosHasScrollIndicators, let node = snapshot.node(id) {
     scroll.setIndicators(
       hidden: node.flags & SceneFlag.scrollbarHidden != 0,
       thin: node.flags & SceneFlag.scrollbarThin != 0)
@@ -1182,8 +1231,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       fieldChanged = true
       let item = MacToolbarHost.ItemSpec(identifier: "exact.search.\(id).\(node.generation)",
         title: snapshot.name(id), toolTip: nil, symbolName: nil, nodeId: id,
-        enabled: snapshot.acceptsTarget(id, generation: node.generation))
-      return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, trailing: false, item: item, field: true)
+        enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
+      return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
     let raw = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.chromeitem.rawValue, UInt64(id), $0)
@@ -1195,8 +1244,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
-      nodeId: id, enabled: enabled)
-    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, trailing: (row.flags & 1) != 0, item: item)
+      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0)
+    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged else { return }
@@ -1212,7 +1261,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let items = actions.filter { action in
       !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
     }.sorted {
-      $0.trailing != $1.trailing ? !$0.trailing : $0.ordinal < $1.ordinal
+      $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
     }.map(\.item)
     if let route = backRoute, route != 0,
       let chrome: ExactSceneChrome = snapshot.row(route, .chrome),
@@ -1237,6 +1286,12 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       // Preserve `SessionView`'s exact content size across `win.toolbar` attachment so AppKit
       // never adds a +32pt dead band below the laid-out scene (`Wave 5a B2`).
       let prevSize = win.contentView?.bounds.size ?? .zero
+      if win is ExactWindow,
+        let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any],
+        options["compactToolbar"] as? Bool == true
+      {
+        win.toolbarStyle = .unifiedCompact
+      }
       win.toolbar = th.toolbar
       if prevSize.width > 0 && prevSize.height > 0 {
         win.setContentSize(prevSize)
@@ -1415,56 +1470,4 @@ fn emit_materials(swift: &mut String) {
         }
     }
     swift.push_str("  default: return nil\n  }\n}\n");
-}
-
-/// The prefix of the session entries that answer a windowed list's placement requests,
-/// when this product links the scene consumer (LLP 1172.002.001). Only a standalone
-/// product with a captured session and a windowed list links it.
-pub(crate) fn list_placement_prefix(selected: &SelectedPlan) -> Option<&'static str> {
-    let captured = selected
-        .captured
-        .filter(|_| selected.scroll && selected.virtual_lists && !selected.origin)?;
-    Some(if selected.worker_engine {
-        "exact_worker_"
-    } else {
-        captured.prefix()
-    })
-}
-
-/// A list's row count and end tolerance for the native inset rules, and the entries that
-/// enable placement and answer its requests. Without the consumer core publishes none.
-fn emit_list_placement(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    let Some(prefix) = list_placement_prefix(selected) else {
-        if selected.scroll {
-            swift.push_str(
-                r#"@inline(__always) func appListRows(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ endSlack: UnsafeMutablePointer<Double>?) -> Int { 0 }
-@inline(__always) func appListPlaced(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32, _ applied: Double, _ offset: Double, _ cancelled: Bool) -> Bool { true }
-"#,
-            );
-        }
-        swift.push_str(
-            "@inline(__always) func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n",
-        );
-        return;
-    };
-    let enabled = if selected.worker_engine {
-        "bool"
-    } else {
-        "void"
-    };
-    header.push_str(&format!(
-        "size_t {prefix}list_rows(void *, uint32_t, double *);\n\
-         bool {prefix}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\n\
-         {enabled} {prefix}place_lists(void *, double);\n"
-    ));
-    swift.push_str(&format!(
-        r#"let appListRows = {prefix}list_rows
-let appListPlaced = {prefix}placed
-/// Core publishes placement requests once the host answers them, at this display's pixel.
-@MainActor func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
-  let scale = host.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 0
-  _ = {prefix}place_lists(session, scale > 0 ? 1 / Double(scale) : 0)
-}}
-"#
-    ));
 }
