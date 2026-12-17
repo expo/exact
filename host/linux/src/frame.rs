@@ -513,6 +513,10 @@ impl Frame {
     /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
     /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
     pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
+        self.paint_picture(picture, rect, clip, 255);
+    }
+
+    pub(crate) fn paint_picture(&mut self, picture: &Picture, rect: Rect, clip: Clip, alpha: u32) {
         self.materialize();
         let (pw, ph) = (picture.width as usize, picture.height as usize);
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
@@ -527,7 +531,7 @@ impl Frame {
             for x in seen.x..seen.x + seen.w {
                 let across = (x - rect.x) as usize * pw / rw;
                 let rgba = picture.pixels[row_base + across];
-                self.row(clip, y, x, x + 1, rgba);
+                self.row(clip, y, x, x + 1, faded(rgba, alpha));
             }
         }
     }
