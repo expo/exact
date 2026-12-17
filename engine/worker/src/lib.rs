@@ -80,6 +80,7 @@ enum Admission {
     ReserveSettlement,
     CoalesceScroll,
     ReserveOrWake,
+    CoalescePointer,
 }
 
 impl<C> Call<C> {
@@ -100,6 +101,37 @@ impl<C> Call<C> {
             && held.node == next.node
             && held.node_generation == next.node_generation
             && held.revision <= next.revision
+    }
+
+    // A move carries an absolute position, so a newer move for the same shown node
+    // supersedes one queued at the tail. W3C Pointer Events also coalesces moves.
+    fn moved_pointer(&self) -> Option<(u64, exact_scene::Target)> {
+        match self {
+            #[cfg(exact_native)]
+            Self::Post(
+                Event::Shown {
+                    revision, input, ..
+                },
+                _,
+            ) => match **input {
+                Event::Native {
+                    target,
+                    kind: exact_scene::NativeEvent::PointerMove,
+                    ..
+                } => Some((*revision, target)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn follows_pointer(&self, previous: &Self) -> bool {
+        let (Some((revision, next)), Some((held_revision, held))) =
+            (self.moved_pointer(), previous.moved_pointer())
+        else {
+            return false;
+        };
+        held.node == next.node && held.generation == next.generation && held_revision <= revision
     }
 }
 
@@ -461,15 +493,23 @@ where
     }
     fn enqueue(
         &self,
-        mut call: Call<E::Capability>,
+        call: Call<E::Capability>,
         admission: Admission,
     ) -> Result<Sequence, Verdict> {
+        self.enqueue_replacing(call, admission)
+            .map(|(sequence, _)| sequence)
+    }
+    fn enqueue_replacing(
+        &self,
+        mut call: Call<E::Capability>,
+        admission: Admission,
+    ) -> Result<(Sequence, bool), Verdict> {
         let synchronous = admission == Admission::Synchronous;
         let coalescible = matches!(
             admission,
             Admission::CoalesceScroll | Admission::ReserveOrWake
         );
-        let reserve = coalescible || admission == Admission::ReserveSettlement;
+        let reserve = !matches!(admission, Admission::Synchronous | Admission::Ordinary);
         let mut s = self.mailbox.shared.state.lock().unwrap();
         while synchronous && s.queue.len() >= s.capacity && !s.stopping {
             s = self.mailbox.shared.ready.wait(s).unwrap();
@@ -477,10 +517,10 @@ where
         if s.stopping {
             return Err(Verdict::Ended);
         }
-        let replace = coalescible
-            && s.queue
-                .back()
-                .is_some_and(|(_, tail)| call.follows_scroll(tail.changed_scroll()));
+        let replace = s.queue.back().is_some_and(|(_, tail)| {
+            (coalescible && call.follows_scroll(tail.changed_scroll()))
+                || (admission == Admission::CoalescePointer && call.follows_pointer(tail))
+        });
         if !synchronous && !replace && s.full(reserve) {
             // A resting offset cannot be superseded. Keep its sequence here so
             // later presses and acknowledgements cannot pass it during a drain.
@@ -511,7 +551,7 @@ where
             // Only replace after validating the clock. The queued call already has a wake.
             let (seq, tail) = s.queue.back_mut().unwrap();
             *tail = call;
-            return Ok(*seq);
+            return Ok((*seq, true));
         }
         #[cfg(test)]
         let seed = s.seed;
@@ -525,7 +565,7 @@ where
         if seed == tests::Seed::Wait && !synchronous {
             self.turns(0)?;
         }
-        Ok(sequence)
+        Ok((sequence, false))
     }
     /// Nonblocking admission. `QueueFull` enqueues nothing; retry after a host drain.
     /// The notification carries the eventual turn verdict, rather than `Queued`.
@@ -535,6 +575,11 @@ where
     /// Admit input while reserving one queue slot for settlement, counting active work too.
     pub fn post_reserving_slot(&self, event: Event) -> Result<Sequence, Verdict> {
         self.enqueue(Call::Post(event, None), Admission::ReserveSettlement)
+    }
+    /// Like post_reserving_slot, but a pointer move replaces a move for the same
+    /// shown node at the queue's tail. True when it replaced that queued move.
+    pub fn post_pointer_coalesced(&self, event: Event) -> Result<(Sequence, bool), Verdict> {
+        self.enqueue_replacing(Call::Post(event, None), Admission::CoalescePointer)
     }
     /// Only the contiguous tail for the same scroll target may be replaced.
     /// A completion keeps its own sequence even under pressure (LLP 1250.001 D2).
