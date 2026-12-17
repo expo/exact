@@ -3303,6 +3303,7 @@ grow = [
   [-53, "Move the Android SDK platform resolver into the toolchain API for use by setup and build."],
   [162, "Check unsigned content and stage the same signed pair using the delivery verifier (LLP 1209.002.000)."],
   [53, "Restore the delivery lines deducted for the Android SDK resolver. That move removed no delivery code."],
+  [1, "Expose the shared stability interval to the GTK host (LLP 1172.014 E4)."],
 ]
 
 [[piece]]
@@ -3594,6 +3595,7 @@ grow = [
   [345, "Bake the Vulkan painter and share a readback device across Linux canvases (LLP 1231.000 D30)."],
   [4, "Start the installed page edition after checking its WebKit process (LLP 1231.000 D30)."],
   [10, "Allow software Vulkan to prepare the painter on first use (LLP 1231.000 D30)."],
+  [401, "Verify signed GTK content, pin the selected files and report health for the window that painted (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
