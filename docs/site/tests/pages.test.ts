@@ -7,7 +7,7 @@ import { marked } from 'marked';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
-import { bySection, checkSitemapSectionTypes } from '../tools/page-lists.ts';
+import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
 
 const latestPages = pages.filter(page => (page.version ?? LATEST_VERSION) === LATEST_VERSION);
@@ -399,6 +399,15 @@ test("sitemap.md gives each page its section's type and names what to read first
   for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/reference/elements', '/docs/reference/web']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
   }
+  expect(() => checkSitemapSectionTypes(['Core', 'Modules', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
+  expect([
+    SITEMAP_SECTION_TYPES.Core,
+    SITEMAP_SECTION_TYPES.Modules,
+    SITEMAP_SECTION_TYPES.Games,
+    SITEMAP_SECTION_TYPES['CLI & config'],
+    SITEMAP_SECTION_TYPES['Language & UI'],
+    SITEMAP_SECTION_TYPES['Web & games'],
+  ]).toEqual(['Guide', 'Guide', 'Guide', 'Reference', 'Reference', 'Reference']);
   expect(() => checkSitemapSectionTypes(['Learn', 'Unknown'])).toThrow('Unknown');
   const missingHtml = await (await fetch(`${origin}/nope`)).text();
   expect(missingHtml).toContain('Build a website');
