@@ -1375,6 +1375,7 @@ grow = [
   [27, "Read live field focus when running authored assertions and report an unfocused or missing target (LLP 1172.025.000)."],
   [109, "Check authored state paths on committed turns without advancing the app clock (LLP 1172.025.000)."],
   [138, "Report refused turns and unexpected request failures across authored reloads (LLP 1172.025.000)."],
+  [64, "Resolve the authored epoch and time zone once for ordinary and collection tests, including reloads (LLP 1172.025.000 §1.1)."],
 ]
 
 [[piece]]
