@@ -906,7 +906,7 @@ extension SessionView: UINavigationControllerDelegate {
     dirtyFields[id] = nil
     composingFields[id] = nil
   }
-  func installField(_ field: UITextField) {}
+  func installField(_ field: UITextField, inPrompt: Bool = false) {}
   func fieldFace(_ id: UInt32) {}
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func updateTestIdentifier(_ id: UInt32) {}
