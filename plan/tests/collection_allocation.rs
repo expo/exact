@@ -3,7 +3,7 @@ use exact_plan::{
     builder::PlanBuilder,
     bytes::{Reader, Writer},
     collection::{Admission, CollectionPlan, Declaration, Error, KEY_ASCENDING, ORIGIN},
-    BindingKind, BindingsRow, FieldsId, Plan, PlanError, RegionKind, TypeKind, Value,
+    BindingKind, BindingsRow, FieldsId, Plan, PlanError, RegionKind, TypeKind, TypesId, Value,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -15,24 +15,35 @@ struct ProbeAllocator;
 
 thread_local! {
     static WATCH: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    static REALLOCS: Cell<usize> = const { Cell::new(0) };
 }
 
 #[global_allocator]
 static ALLOCATOR: ProbeAllocator = ProbeAllocator;
 
+fn record_allocation(bytes: usize) {
+    let _ = WATCH.try_with(|watch| {
+        let (size, count) = watch.get();
+        if size == usize::MAX || bytes == size {
+            watch.set((size, count + 1));
+        }
+    });
+}
+
 unsafe impl GlobalAlloc for ProbeAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = WATCH.try_with(|watch| {
-            let (size, count) = watch.get();
-            if size == usize::MAX || layout.size() == size {
-                watch.set((size, count + 1));
-            }
-        });
+        record_allocation(layout.size());
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        record_allocation(size);
+        let _ = REALLOCS.try_with(|count| count.set(count.get() + 1));
+        unsafe { System.realloc(ptr, layout, size) }
     }
 }
 
@@ -63,10 +74,25 @@ fn schema_skips_unrelated_pools_and_tables() {
     let string = b.primitive(TypeKind::String);
     let record = b.record("Row", &[("clé", string)]);
     let rows = b.list_with_maximum(record, NonZeroU32::new(3));
+    let source = b.source("load", &[string, record], rows);
+    b.source("save", &[record], string);
+    b.source("all", &[], rows);
     let lean = b.plan().clone();
+    b.module(
+        source,
+        ("example", "data"),
+        "load",
+        false,
+        false,
+        "always",
+        "",
+        "{}",
+    );
     let expr = b.constant(&Value::str("value"));
+    b.derive("derived", string, expr);
     b.resource("rows", "load", &[expr], rows, None);
     b.action("save", &[("value", string)], &[], expr);
+    b.region(RegionKind::Each, None, None, 1, expr, expr, 1);
     b.node(
         0,
         None,
@@ -95,17 +121,45 @@ fn schema_skips_unrelated_pools_and_tables() {
 
     let read = |bytes: &[u8]| {
         WATCH.with(|watch| watch.set((usize::MAX, 0)));
+        REALLOCS.with(|count| count.set(0));
         let schema = Plan::decode_schema(bytes).unwrap();
         let (_, count) = WATCH.with(|watch| watch.replace((0, 0)));
+        assert_eq!(REALLOCS.with(Cell::get), 0);
         (schema, count)
     };
     let (schema, count) = read(&bytes);
     assert_eq!(count, read(&lean.encode()).1);
+    // String text and offsets, then one allocation for each of the four row tables.
+    assert_eq!(count, 6);
     assert_eq!(schema.types, full.types);
     assert_eq!(schema.fields, full.fields);
     assert_eq!(schema.strings, full.strings);
+    assert_eq!(schema.sources, full.sources);
+    assert_eq!(schema.source_params, full.source_params);
     assert_eq!(schema.types.capacity(), schema.types.len());
     assert_eq!(schema.fields.capacity(), schema.fields.len());
+    assert_eq!(schema.sources.capacity(), schema.sources.len());
+    assert_eq!(schema.source_params.capacity(), schema.source_params.len());
+}
+
+#[test]
+fn schema_does_not_grow_the_type_stack_for_forward_references() {
+    let mut b = PlanBuilder::new(1, 1);
+    let mut ty = b.primitive(TypeKind::String);
+    for _ in 0..64 {
+        ty = b.option(ty);
+    }
+    let mut plan = b.finish().unwrap();
+    plan.types.reverse();
+    for (i, row) in plan.types.iter_mut().enumerate() {
+        row.elem = row.elem.map(|_| TypesId(i as u32 + 1));
+    }
+    let bytes = plan.encode();
+    REALLOCS.with(|count| count.set(0));
+    let schema = Plan::decode_schema(&bytes).unwrap();
+    assert_eq!(REALLOCS.with(Cell::get), 0);
+    assert_eq!(schema.types, plan.types);
+    assert!(schema.sources.is_empty() && schema.source_params.is_empty());
 }
 
 #[test]
@@ -114,6 +168,7 @@ fn schema_and_full_decode_reject_the_same_framing_and_type_errors() {
     let string = b.primitive(TypeKind::String);
     let row = b.record("Row", &[("clé", string)]);
     b.list_with_maximum(row, NonZeroU32::new(2));
+    b.source("load", &[string], row);
     let plan = b.finish().unwrap();
     let bytes = plan.encode();
     let refuse = |input: &[u8]| {

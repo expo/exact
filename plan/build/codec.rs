@@ -599,16 +599,24 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
 
     w.push_str(
-        r#"    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS);
+        r#"    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
+        | (1 << table_id::SOURCES) | (1 << table_id::SOURCE_PARAMS);
 
-    /// Read a GUI plan's strings, types and fields for a store codec.
-    /// Checks the format and optional table digests, framing and type graph.
+    /// Read a GUI plan's strings, type graph and source signatures for a store codec.
+    /// Checks the format and optional table digests, framing, references and type cycles.
     /// Use [`Plan::decode`] for admission. Other rows and bytecode are skipped.
     pub fn decode_schema(bytes: &[u8]) -> Result<crate::TypeSchema, PlanError> {
         let plan = Self::read_tables::<{ table_id::ALL_MASK }, true>(bytes, None, None, false)?;
+        plan.validate_header_refs::<{ Self::SCHEMA_TABLES }>()?;
         plan.validate_rows::<{ Self::SCHEMA_TABLES }>()?;
         plan.validate_acyclic_types()?;
-        Ok(crate::TypeSchema { strings: plan.strings, types: plan.types, fields: plan.fields })
+        Ok(crate::TypeSchema {
+            strings: plan.strings,
+            types: plan.types,
+            fields: plan.fields,
+            sources: plan.sources,
+            source_params: plan.source_params,
+        })
     }
 
     fn decode_from_admitted<const ADMITTED: u128>(bytes: &[u8], lent: Option<&'static [u8]>, snapshot: Option<&str>, terminal: bool) -> Result<Plan, PlanError> {
@@ -887,14 +895,10 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         w,
         "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{"
     );
-    for f in &schema.header {
-        if f.codec != "string" {
-            let Codec::Opt(t) = parse_codec(&f.codec) else {
-                unreachable!()
-            };
-            let _ = writeln!(w, "        if let Some(v) = self.{f} {{ if v.0 as usize >= self.{t}.len() {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"{f}\" }}); }} }}", f = f.name);
-        }
-    }
+    let _ = writeln!(
+        w,
+        "        self.validate_header_refs::<{{ table_id::ALL_MASK }}>()?;"
+    );
     let _ = writeln!(w, "        self.validate_rows::<ADMITTED>()?;");
     let _ = writeln!(w, "        self.validate_base_semantics()?;");
     let _ = writeln!(
@@ -905,6 +909,26 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         w,
         "        if (ADMITTED & (table_id::COMPONENT_MASK | table_id::FRAMES_MASK)) != 0 {{ self.validate_components()?; }}"
     );
+    let _ = writeln!(w, "        Ok(()) }}");
+    let _ = writeln!(
+        w,
+        "    fn validate_header_refs<const TABLES: u128>(&self) -> Result<(), PlanError> {{"
+    );
+    for f in &schema.header {
+        if f.codec != "string" {
+            let Codec::Opt(t) = parse_codec(&f.codec) else {
+                unreachable!()
+            };
+            let _ = writeln!(
+                w,
+                r#"        if TABLES & (1 << table_id::{id}) != 0 && self.{f}.is_some_and(|v| v.0 as usize >= self.{t}.len()) {{
+            return Err(PlanError::BadReference {{ table: "header", row: 0, field: "{f}" }});
+        }}"#,
+                id = t.to_ascii_uppercase(),
+                f = f.name
+            );
+        }
+    }
     let _ = writeln!(w, "        Ok(()) }}");
     let _ = writeln!(
         w,
