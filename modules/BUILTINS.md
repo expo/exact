@@ -180,6 +180,14 @@ read the running activities with `exactActivities()`. Linux shows each
 activity in a desktop window. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
 
+## Read a game world
+
+On a website that mounts a game, `exactSurface("world")` reads the HUD
+that the game publishes, and `exactCanvasPerformance("world")` reads the
+pixel size of its canvas. The argument is the world's name under `worlds`
+in `app.json`. See [mount a built
+game](../web/AUTHORING.md#mount-a-built-game).
+
 ## Sign in to an account
 
 On the web, `exactAccount()` reads the signed-in account, and
