@@ -23,6 +23,7 @@ pub struct SelectedPlan {
     pub visual_effects: bool,
     pub snap: bool,
     pub scroll_indicators: bool,
+    pub scroll_policy: bool,
     pub scroll: bool,
     pub virtual_lists: bool,
     pub pinned_headers: bool,
@@ -30,6 +31,7 @@ pub struct SelectedPlan {
     pub viewport: bool,
     pub window_content_insets: bool,
     pub screen_insets: bool,
+    pub native_chain: bool,
     pub opening_cover: bool,
     pub window_page: bool,
     pub window_name: bool,
@@ -457,7 +459,11 @@ pub(crate) fn select_with_modules(
     let growing_textarea = selection::growing_textarea(plan);
     let image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
     let pointer_or_field_keys = hover || pointer || mouse_press || field_keys;
+    let scroll_policy = exact_schema::safe_area::SCROLL_PROPERTIES
+        .iter()
+        .any(|&key| plan_uses_prop(plan, key));
     let native_hints = native_views
+        || scroll_policy
         || image_events.any()
         || growing_textarea
         || focus_ring_override
@@ -625,6 +631,7 @@ pub(crate) fn select_with_modules(
         visual_effects,
         snap,
         scroll_indicators: selection::scroll_indicators(plan),
+        scroll_policy,
         pinned_headers: scroll && selection::pinned_headers(plan),
         grouped_rows: plan
             .bindings
@@ -635,6 +642,7 @@ pub(crate) fn select_with_modules(
         viewport,
         window_content_insets,
         screen_insets,
+        native_chain: selection::native_chain(plan),
         // Only the first unconditional root is known before the worker opens its URL.
         opening_cover: worker_engine
             && viewport
@@ -811,6 +819,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         visual_effects: true,
         snap: true,
         scroll_indicators: true,
+        scroll_policy: true,
         scroll: true,
         virtual_lists: true,
         pinned_headers: true,
@@ -818,6 +827,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         viewport: true,
         window_content_insets: true,
         screen_insets: true,
+        native_chain: true,
         opening_cover: false,
         window_page: true,
         window_name: true,
