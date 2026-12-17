@@ -1301,6 +1301,7 @@ grow = [
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
   [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
   [38, "Send visit titles to native Back items on metadata changes while preserving the chevron (LLP 1172.007 E7)."],
+  [45, "Keep authored header groups on native horizontal and vertical toolbars (LLP 1172.007 E7)."],
 ]
 
 [[piece]]
