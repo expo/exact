@@ -966,16 +966,10 @@ impl Session {
                 } else {
                     None
                 };
-                let font_size = self
-                    .snapshot
-                    .row::<Font>(id)
-                    .map(|(f, _)| f.size)
-                    .or_else(|| self.snapshot.row::<Heading>(id).map(|(h, _)| h.size))
-                    .unwrap_or(0.0);
-                let mut font_weight: u16 = self
-                    .snapshot
-                    .row::<Heading>(id)
-                    .map_or(400, |(h, _)| h.weight as u16);
+                let heading = self.snapshot.row::<Heading>(id).map(|(h, _)| h);
+                let font = self.snapshot.row::<Font>(id).map(|(f, _)| f.size);
+                let font_size = font.or_else(|| heading.map(|h| h.size)).unwrap_or_default();
+                let mut font_weight = heading.map_or(400, |h| h.weight as u16);
                 #[allow(unused_mut)]
                 let mut line_height = 0.0f32;
                 let mut text_align = 0u8;
@@ -1026,6 +1020,10 @@ impl Session {
                         text_flags = (ts.numeric & 1) as u8 | (u8::from(ts.slant != 0) << 1);
                         if cfg!(feature = "inline-text") {
                             text_flags |= ((ts.decoration & 3) as u8) << 2;
+                        }
+                        if crate::measure::single_line(ts.whitespace, ts.clamp) {
+                            let ellipsis = ts.clamp == 1 || ts.overflow != 0;
+                            text_flags |= (1 << 6) | (u8::from(ellipsis) << 7);
                         }
                         font_family = ts.family.min(u32::from(u16::MAX)) as u16;
                     }
