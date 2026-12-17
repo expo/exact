@@ -3632,7 +3632,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [249, "Observe drag hover, open live Linux links and refresh stationary drops after navigation (LLP 1231.000 D21)."],
+  [253, "Observe drag hover, open live Linux links and refresh stationary drops after navigation (LLP 1231.000 D21)."],
   [576, "Deliver HTML and named photos on request and keep completed Linux exports readable after exit (LLP 1231.000 D21)."],
   [84, "Ship the Linux transfer presenter, recheck stationary previews and expire unclaimed releases (LLP 1231.000 D21)."],
   [114, "Preserve Linux accessible structure and input through GTK group updates (LLP 1231.000 D3)."],

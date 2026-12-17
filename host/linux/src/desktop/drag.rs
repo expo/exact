@@ -441,6 +441,12 @@ impl Display {
                 ..
             }) = controller.widget().and_then(|w| ui.aim(&w, drop, x, y))
             else {
+                // A stationary receiver can withdraw after X11 has already
+                // selected COPY. Finish our own outstanding drop as refused.
+                if ui.owns(drop) {
+                    drop.finish(DragAction::empty());
+                    return true;
+                }
                 return false;
             };
             let (answer, result) = oneshot::channel();
