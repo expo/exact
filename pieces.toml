@@ -3413,6 +3413,7 @@ grow = [
   [68, "Apply live Windows contrast colors to form backgrounds, labels, borders and field text, and reject stale frames (LLP 1197 D2 and D5)."],
   [72, "Follow Windows text size in active editors, including masked text and fields with fixed bounds (LLP 1197 D2 and D5)."],
   [184, "Reflow form fields at Windows text size and scroll the root to reveal keyboard focus (LLP 1197 D2 and D5)."],
+  [55, "Fit the system font to native Windows buttons as text size and space change (LLP 1197 D5)."],
 ]
 
 [[piece]]

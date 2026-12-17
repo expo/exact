@@ -332,7 +332,10 @@ earlier and the same words stay selected. Return to the original size
 and undo your edit. The preview scales field text, hints and password
 bullets. Give a single-line field a minimum height in `rem` so it can
 grow with the text. A fixed box limits growth to keep one line visible.
-Labels and button captions still need a separate sizing pass.
+Reservation field labels grow with the editors. The summary and
+**Review** can move onto separate lines. Native buttons use the
+system font and limit enlargement to the available width and height.
+Headings and other fixed-size labels keep their original size.
 
 The form preview follows [Windows contrast themes](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/high-contrast-themes).
 The page, field backgrounds, text, hints and borders use the window

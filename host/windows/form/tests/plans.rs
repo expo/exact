@@ -21,6 +21,15 @@ fn seeded_root_scroll_keeps_the_review_button_reachable() {
     assert_eq!(first.content_height, 446);
     assert_eq!(first.fields[0].area.h, 40);
     assert_eq!(first.fields[0].area.y, 168);
+    let prompt = |page: &exact_windows_form::Page| {
+        let label = page
+            .labels
+            .iter()
+            .find(|l| l.text == "Enter guest count")
+            .unwrap();
+        (label.area, label.size)
+    };
+    assert_eq!(prompt(&first).0.y, first.buttons[0].area.y);
     assert_eq!(first.fields[2].area.y, first.fields[3].area.y);
     let guests = first.fields[2].field;
     let mut draft = Document::new(guests, first.revision, "").unwrap();
@@ -31,6 +40,14 @@ fn seeded_root_scroll_keeps_the_review_button_reachable() {
     assert!(page.fields[2].area.y < page.fields[3].area.y);
     let review = &page.buttons[0];
     assert!(review.area.y + review.area.h > 446);
+    let (hint, size_px) = prompt(&page);
+    assert!(hint.w >= 324 && hint.y + hint.h <= review.area.y);
+    assert_eq!(size_px, 36.);
+    for f in &page.fields {
+        let label = page.labels.iter().find(|l| l.text == f.label).unwrap();
+        assert_eq!(label.size, 31.5);
+        assert!(label.area.h >= 45 && label.area.y + label.area.h <= f.area.y);
+    }
     form.present(page.painted).unwrap();
     form.edit(draft.replace(0..0, "5").unwrap().unwrap())
         .unwrap();

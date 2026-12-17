@@ -533,7 +533,7 @@ impl Window {
             }
         }
         for (button, face) in children.buttons.iter().zip(page.buttons) {
-            button.install(view, face.area, page.revision)?;
+            button.install(view, &face, page.revision)?;
         }
         if changed {
             // Tab and accessibility follow sibling order, including an insertion
@@ -695,11 +695,14 @@ impl Window {
             WM_MOVE | WM_FONTCHANGE | WM_SETTINGCHANGE => {
                 if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
                     for button in &self.children().buttons {
-                        button.set_font(GetDpiForWindow(hwnd))?;
+                        button.invalidate_font();
                     }
                 }
                 for field in &self.children().fields {
                     field.invalidate(msg)?;
+                }
+                if msg == WM_FONTCHANGE {
+                    self.request_paint()?;
                 }
                 if msg == WM_SETTINGCHANGE {
                     self.refresh_text_size()?;

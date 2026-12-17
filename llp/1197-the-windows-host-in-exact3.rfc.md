@@ -2227,8 +2227,17 @@ copying pixels and again before placing children. A scrollbar can change
 the client width. Reflow at the new width before installing controls.
 [Traverse the reservation](../host/windows/form/tests/desktop/reflow.rs)
 at 420 by 446 DIPs through 100%, 200%, 225% and back, including a
-stalled frame. Full sizing still requires wrapping labels and sizing
-button captions with their rows.
+stalled frame. Give the field labels room to grow in `rem`. Reserve
+nine `rem` for the guest prompt and let **Review** move to the next line.
+Longer headings and prose still need line wrapping.
+
+Use the [system message font](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfofordpi)
+for native buttons. For larger text, target a nine-point caption scaled
+by the preference and DPI. Keep the system size as a minimum so a font
+the system already enlarged does not scale twice. [Measure the caption](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gettextextentpoint32w)
+in the candidate font and reduce the increase until it fits with four
+DIPs on each side. Check both dimensions again when the box changes.
+The plan must provide room for at least the system font.
 
 [Change size with a selection](../host/windows/form/tests/desktop/reflow.rs)
 and undo the edit. [Compare each painter](../host/windows/form/tests/desktop/device.rs)

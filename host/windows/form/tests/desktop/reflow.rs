@@ -98,6 +98,17 @@ pub(super) unsafe fn check_scroll(
     let children = window.children();
     let email = &children.fields[0];
     let review = children.buttons[0].hwnd;
+    let font_height = || {
+        let font = SendMessageW(review, WM_GETFONT, None, None);
+        let mut face = LOGFONTW::default();
+        let bytes = size_of::<LOGFONTW>() as i32;
+        assert_eq!(
+            GetObjectW(HGDIOBJ(font.0 as _), bytes, Some((&raw mut face).cast())),
+            bytes
+        );
+        face.lfHeight.abs()
+    };
+    let normal = font_height();
     window.activate(0);
     let store = email.store();
     store.insert("draft")?;
@@ -129,6 +140,21 @@ pub(super) unsafe fn check_scroll(
         assert_eq!(store.selection(), 1..4);
         assert!(email.area.get().bottom - email.area.get().top >= px(scale * 22.) + 4);
         visible(email.hwnd, top)?;
+        let large = font_height();
+        assert!(large >= px(12. * scale));
+        // Change one dimension at a time without changing DPI or text size.
+        let page = form.stage().unwrap();
+        let mut face = page.buttons.into_iter().next().unwrap();
+        let full = face.area;
+        for (w, h) in [(60, full.h), (full.w, 26)] {
+            face.area = Rect { w, h, ..full };
+            children.buttons[0].install(top, &face, page.revision)?;
+            let fitted = font_height();
+            assert!(fitted >= normal && (normal == large || fitted < large));
+            face.area = full;
+            children.buttons[0].install(top, &face, page.revision)?;
+            assert_eq!(font_height(), large);
+        }
         for pair in children.order.windows(2) {
             window.tab(Some(pair[0]), false)?;
             visible(pair[1], settle(form)?)?;
@@ -169,6 +195,7 @@ pub(super) unsafe fn check_scroll(
     window.change_text_size(1.)?;
     assert!(settle(form)? == initial);
     assert_eq!(email.area.get(), original);
+    assert_eq!(font_height(), normal);
     assert_eq!(store.value()?, "draft");
     assert_eq!(store.selection(), 1..4);
     assert!(store.undo()?);
