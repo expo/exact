@@ -3868,6 +3868,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-unit",
+ "exact-markdown",
  "exact-text",
  "exact-text-tables",
  "ropey",
