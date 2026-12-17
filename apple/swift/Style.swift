@@ -31,10 +31,11 @@ final class SceneScroll: SceneScrollBase {
   // A pop can place UIKit's edge below the retained rows. Move only scene layers,
   // keeping their order, including backgrounds on wrappers without a view.
   func lowerBarContent() {
-    guard let host, let snapshot = host.snapshot else { return }
+    guard let host, let snapshot = host.snapshot, let stack = layer.sublayers else { return }
     var pending = snapshot.children(UInt32(tag))
     var content = Set<CALayer>()
     while let id = pending.popLast() {
+      content.formUnion(outerShadowLayers(host, id))
       if let backing = host.layers[id] { content.insert(backing) }
       if let view = host.views[id] {
         content.insert(view.layer)
@@ -42,7 +43,6 @@ final class SceneScroll: SceneScrollBase {
         pending += snapshot.children(id)
       }
     }
-    let stack = layer.sublayers ?? []
     if stack.prefix(while: content.contains).count == content.count { return }
     for item in stack.reversed() where content.contains(item) {
       layer.insertSublayer(item, at: 0)
@@ -734,6 +734,8 @@ private func refreshMaterialAppearanceHook<T: UIView>(_: T) {}
 private func presentsTransforms<T: UIView>(_: T) -> Bool { false }
 @inline(__always)
 private func boxShadowFaceHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 @inline(__always)
 private func refreshBoxShadowAppearanceHook<T: UIView>(_: T) {}
 @inline(__always)
