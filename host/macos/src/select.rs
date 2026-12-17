@@ -354,7 +354,7 @@ pub(crate) fn select_with_modules(
     let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
     let typography =
         selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
-    let reveal = exact_core_plan::any_command(plan, |name, _| name == "scrollIntoView");
+    let reveal = exact_core_link::plan_uses_element_scroll(plan);
     let share = exact_core_plan::any_command(plan, |name, _| name == "share");
     let open_url = exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 1);
     let host_commands =
