@@ -994,7 +994,14 @@ pub(super) unsafe fn check(
         assert_eq!(drain(form, None), [(expected..expected + 1, "X".into())]);
         let placed = settle(hwnd)?;
         assert_eq!(note.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
-        settle(hwnd)?;
+        // Undo restores the selected letter, so there is no caret.
+        while note.store().preparing() {
+            paint(hwnd)?;
+        }
+        assert_eq!(
+            note.store().painted_selection().unwrap().0,
+            expected..expected + 1
+        );
         assert_eq!(
             drain(form, None),
             [(
