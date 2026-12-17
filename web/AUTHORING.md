@@ -88,12 +88,8 @@ To open an editor during a game build, add `"wait_for_bundle": true` beside `dir
 A whole-game page may combine `devices: true` and `embed` in `page.mjs`. The game receives its device bindings while the Contract page retains its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the backing canvas to read a supported game’s frame report in `event.detail`.
 
 ```contract
-type Count = {
-  count: number,
-}
-type Hud = {
-  count: Count,
-}
+type Count = { count: number }
+type Hud = { count: Count }
 component App:
   resource hud = exactSurface("world") as shape Hud
   state problem = ""
@@ -114,9 +110,7 @@ This example uses the bridge fixture’s `count` publication and text command. A
 Use `sendGameMessage("world", "topic", value)` for a named input. The publisher checks the topic and the Contract payload type against the bundle’s `bridge.json`. Record fields match by name, including nested records and lists. For the counter game, these two messages add 12 and emit two `added` edits in order.
 
 ```contract
-type Delta = {
-  amount: number,
-}
+type Delta = { amount: number }
 component App:
   action addBoth:
     sendGameMessage("world", "commands", "add 7")
