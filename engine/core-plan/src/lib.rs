@@ -282,6 +282,11 @@ impl Links {
         SELECT & self.property_mask & PAGINATED != 0 && self.data.is_some_and(|link| link.paginated)
     }
 
+    /// Use the same presenter for scene publication and admission.
+    pub fn uikit_scene(self) -> bool {
+        native_tables::uikit_scene(self.admission_host(), self.style_column)
+    }
+
     fn admission_host(self) -> AdmissionHost {
         // Linux builds with embedded views use native rows and still select GTK.
         #[cfg(any(not(exact_native), target_os = "linux"))]
