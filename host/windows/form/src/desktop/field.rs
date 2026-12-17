@@ -226,7 +226,11 @@ impl Control {
 
     fn post(&self, window: &Window, mut edit: Edit) -> Result<()> {
         edit.displayed = self.revision.get();
-        window.post(Event::Edit(edit))
+        window.post(Event::Edit(edit))?;
+        if self.active.borrow().is_some() {
+            unsafe { window.reveal_area(self.area.get(), None)? };
+        }
+        Ok(())
     }
 
     fn flush(&self, window: &Window) -> Result<()> {
@@ -503,6 +507,9 @@ impl Control {
     }
 
     pub unsafe fn invalidate(&self, msg: u32) -> Result<()> {
+        if self.active.borrow().is_some() {
+            self.store().clear_caret()?;
+        }
         if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
             self.store().invalidate_layout();
         } else {
@@ -865,6 +872,7 @@ impl Control {
                     VK_END => Motion::End,
                     _ => return Ok(false),
                 };
+                window.reveal_area(self.area.get(), None)?;
                 if !self.buffer(window, Input::Move(motion, shift, count))? {
                     self.navigate(motion, shift, count)?;
                     self.paint()?;
@@ -913,6 +921,11 @@ impl Control {
             self.resume(window, true)?;
         }
         match msg {
+            REVEAL_RANGE => {
+                window.reveal_area(self.area.get(), Some(w.0 != 0))?;
+                InvalidateRect(Some(self.hwnd), None, false).ok()?;
+                return Ok(LRESULT(1));
+            }
             WM_SETFOCUS => {
                 window.last.set(self.hwnd);
                 window.reveal()?;

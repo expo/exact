@@ -387,7 +387,10 @@ focus to that field. The private code denies both operations.
 
 In any ordinary field, a client can read text, find a phrase, select it
 and track the selection through edits and Undo. Ask for the visible
-text or scroll a range into view without moving the caret. On a wrapped
+text or scroll a range into view without moving the caret. In the
+reservation at 225% text size, focus **Review** and ask UI Automation
+to show the email range. The page should reveal the email field
+while focus stays on **Review**. On a wrapped
 line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
 has laid out, line navigation follows paragraph breaks. The private
@@ -436,8 +439,10 @@ Try the smallest window with **Text size** at 225%. **Guests** and
 **Budget per guest** stack. Tab through **Review** and back with
 **Shift+Tab**. The page scrolls to keep the focused control in view.
 Use the wheel, the vertical scrollbar or **Page Up** and **Page Down**
-to move the page without moving focus. A multiline field handles its
-own scrolling. Restore your original text size when done.
+to move the page without moving focus. Scroll **Email address** out
+of sight while it has focus. Type a letter to bring it back. Repeat
+with **Left Arrow** and **Ctrl+Z**. A multiline field handles its own
+scrolling. Restore your original text size when done.
 
 The `submit` handler on a single-line input and the `press` handler
 on a button can use the same action. Give the button a short,

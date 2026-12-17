@@ -1358,6 +1358,13 @@ dismissal against the picker window itself.
     Keep `TS_E_NOLAYOUT` for text services. [Hold a range](../host/windows/tests/multiline/reflow/dense.rs)
     on the last emoji through a pending insertion, undo and redo.
     Check its bounds before the edit and against fresh layout after paint.
+  - Keep the full field for wrapping and navigation. Clip the
+    [text service bounds](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-gettextext),
+    automation rectangles and system caret to the visible part of the
+    field. Retire the caret when the child moves. [Scroll half a row](../host/windows/form/tests/desktop/reflow.rs)
+    above the form and check that its text stays readable through
+    automation. Scroll the entire field away and require zero screen
+    bounds, no caret, no rectangles and one empty visible range.
   - Expose the composition and target through [TextEdit](https://learn.microsoft.com/en-us/windows/win32/winauto/textedit-control-pattern).
     Send changed text before target notifications. [Check externally](../host/windows/form/tests/desktop/conversion.rs)
     for the final marked text on Enter and an empty string after
@@ -2221,9 +2228,12 @@ Allow one vertical scroll area covering the client. Reject overlapping
 controls and controls that scrolling cannot fully reveal. Give the
 [Windows scrollbar](https://learn.microsoft.com/en-us/windows/desktop/api/Winuser/nf-winuser-getscrollinfo)
 the content and page heights in DIPs. Use the full tracking position
-while dragging. When focus moves, measure from the displayed offset.
-A pending scroll may still be waiting for its frame. Leave motion
-within a multiline field to the editor.
+while dragging. Reveal the focused control on a focus change, edit
+or caret movement. Measure from the displayed offset even if a scroll
+is waiting for its frame. Leave motion within a multiline field to the
+editor. For [ScrollIntoView](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-scrollintoview),
+align the field and its text range to the requested edge within the
+available scroll distance. Preserve focus, selection and draft.
 
 Check the scale and scroll position with the client size and DPI before
 copying pixels and again before placing children. A scrollbar can change

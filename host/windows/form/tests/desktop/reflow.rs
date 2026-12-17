@@ -190,9 +190,95 @@ pub(super) unsafe fn check_scroll(
         assert_eq!(settle(form)?.offset, 0);
         SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
         visible(review, settle(form)?)?;
+        if scale == 2.25 {
+            assert!(email.area.get().bottom <= 0);
+            let text: ITextProvider2 = email
+                .automation()
+                .GetPatternProvider(UIA_TextPattern2Id)?
+                .cast()?;
+            let range = text.DocumentRange()?;
+            for align_top in [true, false] {
+                range.ScrollIntoView(align_top)?;
+                let view = settle(form)?;
+                let r = email.area.get();
+                assert_eq!(GetFocus(), review);
+                assert_eq!(store.selection(), 1..4);
+                assert_eq!(store.value()?, "draft");
+                let gap = if align_top {
+                    r.top
+                } else {
+                    view.pixels.1 - r.bottom
+                };
+                assert!((0..=px(1.)).contains(&gap), "range gap {gap}, {r:?}");
+            }
+            SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+            visible(review, settle(form)?)?;
+        }
         for pair in children.order.windows(2).rev() {
             window.tab(Some(pair[1]), true)?;
             visible(pair[0], settle(form)?)?;
+        }
+        if scale == 2.25 {
+            let hide = |form: &mut Form| -> Result<()> {
+                SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+                settle(form)?;
+                assert_eq!(GetFocus(), email.hwnd);
+                assert!(email.area.get().bottom <= 0);
+                Ok(())
+            };
+            hide(form)?;
+            email.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+            visible(email.hwnd, settle(form)?)?;
+            assert_eq!(store.value()?, "dXt");
+            let paint = || email.handle(window, WM_PAINT, WPARAM(0), LPARAM(0));
+            let tsf = store.to_interface::<ITextStoreACP>();
+            let extent = || tsf.GetScreenExt(tsf.GetActiveView()?);
+            paint()?;
+            assert!(store.owned_caret()?.is_some());
+            hide(form)?;
+            assert_eq!(store.owned_caret()?, None, "retired frame");
+            paint()?;
+            assert_eq!(store.owned_caret()?, None);
+            assert_eq!(extent()?, RECT::default());
+            assert!(store.span_rects(0..3)?.is_empty());
+            let spans = store.visible_spans()?;
+            assert_eq!(spans.len(), 1);
+            assert!(spans[0].is_empty());
+            press_key(window, email, VK_LEFT, false, false, 1)?;
+            let shown = settle(form)?;
+            visible(email.hwnd, shown)?;
+            assert_eq!(store.selection(), 1..1);
+            paint()?;
+            let full = extent()?;
+            let visible_text = store.visible_spans()?;
+            assert_eq!(visible_text.len(), 1);
+            assert_eq!(visible_text[0], 0..3);
+            // A page request in flight must not hide the next movement.
+            SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+            assert!(scroll_info(hwnd).nPos > shown.offset);
+            press_key(window, email, VK_END, false, false, 1)?;
+            assert_eq!(settle(form)?.offset, shown.offset);
+            assert_eq!(store.selection(), 3..3);
+            // Scroll the top half of the field out of the window.
+            let r = email.area.get();
+            window.move_to(
+                shown.offset + ((r.top + r.bottom) as f32 / (2. * shown.scale())).round() as i32,
+            )?;
+            settle(form)?;
+            paint()?;
+            let mut origin = POINT::default();
+            ClientToScreen(hwnd, &mut origin).ok()?;
+            let partial = extent()?;
+            assert_eq!(partial.top, origin.y);
+            assert!((1..full.bottom - full.top).contains(&(partial.bottom - partial.top)));
+            let rects = store.span_rects(0..3)?;
+            assert_eq!(rects.len(), 1);
+            assert_eq!(rects[0].top, origin.y);
+            assert_eq!(store.visible_spans()?, visible_text);
+            assert_eq!(store.owned_caret()?.unwrap().top, -email.area.get().top);
+            hide(form)?;
+            press_key(window, email, VK_Z, true, false, 1)?;
+            visible(email.hwnd, settle(form)?)?;
         }
         SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
         settle(form)?;

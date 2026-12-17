@@ -3419,6 +3419,7 @@ grow = [
   [55, "Fit the system font to native Windows buttons as text size and space change (LLP 1197 D5)."],
   [39, "Measure and wrap Windows form paragraphs at the selected text size (LLP 1197 D3 and D5)."],
   [5, "Use the Windows form presenter’s text style in checks of the preview labels (LLP 1197 D5)."],
+  [25, "Reveal a Windows edit or automation range after scrolling the form and update the visible field area (LLP 1197 D2 and D5)."],
 ]
 
 [[piece]]
@@ -3446,6 +3447,7 @@ grow = [
   [99, "Paint missing Windows highlight pixels in one clip and retain coverage across rows (LLP 1197 D2)."],
   [41, "Allow text services to select read-only text and reject writes and composition (LLP 1197 D2)."],
   [4, "Detect UI Automation selection and value changes during keyboard replay with the same check as TSF writes (LLP 1197 D2)."],
+  [41, "Clip Windows text service bounds, visible ranges and the system caret to the form viewport (LLP 1197 D2)."],
 ]
 
 [[piece]]

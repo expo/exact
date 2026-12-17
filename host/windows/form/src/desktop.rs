@@ -31,6 +31,7 @@ use windows_core::{w, Error, Result};
 const READY: u32 = WM_APP + 1;
 const DONE: u32 = WM_APP + 2;
 const TEXT_SIZE: u32 = WM_APP + 3;
+const REVEAL_RANGE: u32 = WM_APP + 4;
 
 struct TextSettings {
     source: UISettings,
@@ -394,24 +395,30 @@ impl Window {
     }
 
     unsafe fn reveal(&self) -> Result<()> {
+        let focus = GetFocus();
+        if let Some(field) = self.field(focus) {
+            self.reveal_area(field.area.get(), None)?;
+        } else if let Some(button) = self.children().buttons.iter().find(|b| b.hwnd == focus) {
+            self.reveal_area(button.area.get(), None)?;
+        }
+        Ok(())
+    }
+
+    unsafe fn reveal_area(&self, r: RECT, align_top: Option<bool>) -> Result<()> {
         let Some(view) = self.shown.get() else {
             return Ok(());
         };
-        let focus = GetFocus();
-        if !self.children().order.contains(&focus) || scroll_info(self.hwnd).nPage == 0 {
+        // The child rectangles belong to the installed frame. The thumb
+        // may already point at a page that will hide this control.
+        let bottom = r.bottom - view.pixels.1;
+        let delta = if align_top.unwrap_or(r.top < 0) {
+            (r.top as f32 / view.scale()).floor()
+        } else if align_top.is_some() || bottom > 0 {
+            (bottom as f32 / view.scale()).ceil()
+        } else if matches!(self.redraw.get(), Redraw::Idle) {
             return Ok(());
-        }
-        let mut r = RECT::default();
-        GetWindowRect(focus, &mut r)?;
-        let mut origin = POINT::default();
-        ClientToScreen(self.hwnd, &mut origin).ok()?;
-        // These coordinates belong to the installed frame, even with several tabs in flight.
-        let top = r.top - origin.y;
-        let bottom = r.bottom - origin.y - view.pixels.1;
-        let delta = if top < 0 {
-            (top as f32 / view.scale()).floor()
         } else {
-            (bottom.max(0) as f32 / view.scale()).ceil()
+            0.
         };
         self.move_to(view.offset.saturating_add(delta as i32))
     }
@@ -527,9 +534,13 @@ impl Window {
             field.fit_text(view.text_scale, view.dpi, r)?;
             field.set_limit(face.max_length);
             field.revision.set(page.revision);
+            let clipped = field.line.set_vertical_clip(r, view.pixels.1);
             if field.area.replace(r) != r {
                 SetWindowLongPtrW(field.hwnd, GWLP_USERDATA, self as *const Self as isize);
                 place(field.hwnd, r)?;
+            } else if clipped {
+                // Resizing the page need not move the field.
+                field.invalidate(WM_SIZE)?;
             }
         }
         for (button, face) in children.buttons.iter().zip(page.buttons) {
