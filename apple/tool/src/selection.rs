@@ -1281,6 +1281,13 @@ fn reads_layout_region(text: &str) -> bool {
         .any(|region| text.contains(region.prefix()))
 }
 
+/// Select the two optional document measurements independently.
+pub fn appkit_window_insets(plan: &exact_plan::Plan) -> (bool, bool) {
+    use exact_kernel_style::style::env::{SCREEN_PREFIX, WINDOW_PREFIX};
+    let reads = |prefix: &str| style_reads(plan, |_, _, text| text.contains(prefix));
+    (reads(WINDOW_PREFIX), reads(SCREEN_PREFIX))
+}
+
 /// A window can receive additional insets even with its normal title bar.
 pub fn appkit_viewport(plan: &exact_plan::Plan) -> bool {
     viewport(plan)

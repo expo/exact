@@ -371,6 +371,7 @@ grow = [
   [28, "Encode the checked tab context directly and test opening and live URLs without query declarations (LLP 1212 D4)."],
   [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
   [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
+  [2, "Leave window and screen fallback expressions intact in CSS (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -1311,6 +1312,7 @@ grow = [
   [12, "Refresh system bar preferences once UIKit attaches a revealed page (LLP 1105)."],
   [21, "Limit image snapshot exports to the linked scene interface and check both configurations (LLP 1172.023.000)."],
   [1, "Select the AppKit safe-area observer for layout region reads (LLP 1252 D3)."],
+  [87, "Route window and screen measurements through the selected AppKit session or worker (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -2039,6 +2041,7 @@ grow = [
   [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
   [20, "Resolve controller allocations against the published visit index with a fallback during design replacement (LLP 1245.000 S3)."],
   [27, "Publish system bar preferences with the native viewport (LLP 1105)."],
+  [99, "Bind window and display insets to one viewport update and preserve their individual fallbacks (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -3109,6 +3112,7 @@ grow = [
   [1, "Distinguish a matching zero inset from fixed padding. LLP 1245.000."],
   [3, "Expose pending and in-flight scene changes for update waits (LLP 1258.003 D3)."],
   [-2, "Keep the resolved label colour and stop inheritance at the native control in one step (LLP 1190 C10)."],
+  [12, "Validate the two optional window and screen edge reports in the layout environment (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -4061,6 +4065,7 @@ grow = [
   [23, "Preserve native segment identifiers across selection, replacement and accessibility changes (LLP 1252 D3)."],
   [40, "Locate unsupported roles, fields and SVG bindings and classify window manifest failures before AppKit packaging (LLP 1252 D2)."],
   [26, "Apply ordered relative motion to the live AppKit clip with its remaining safe insets (LLP 1258.001 D3)."],
+  [113, "Observe AppKit content layout and display changes only for styles that read them (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
