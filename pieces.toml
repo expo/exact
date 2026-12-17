@@ -384,7 +384,6 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
-  [12, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1258.001 D3)."],
   [10, "Check the same fixed iOS queries as the build and report stale answers before admission (LLP 1245.000 S4)."],
   [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
   [73, "Resolve installed Android and macOS host parts and prepare AppDrop APKs (LLP 1172.008.002)."],
@@ -487,6 +486,7 @@ grow = [
   [21, "Pass the Linux package version and requested build number to the query presenter (LLP 1231.000 D30)."],
   [5, "Select and verify the GTK presenter for installed status (LLP 1231.000 D30)."],
   [2, "Verify and reload the timed GTK presenter (LLP 1231.000 D30)."],
+  [12, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1258.001 D3)."],
 ]
 
 [[piece]]
@@ -616,6 +616,8 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [83, "Check guarded bar menus and present sibling groups with live radio choices (LLP 1245.000 S4)."],
+  [20, "Publish native controls beside the selected tab without duplicating the page (LLP 1172.007 E7)."],
   [29, "Load fixed Rust answers for Duo Lab and retain UIKit checks on all potentially active arms (LLP 1245.000 S4)."],
   [3, "Use dynamic Core links in the AppKit module preview archive (LLP 1172.008.002 D5)."],
   [3, "Resolve macOS host sources from the installed compiler core (LLP 1172.008.002 D5)."],
@@ -1348,7 +1350,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
-  [100, "Admit standalone Android openURL commands, reject replies and select the bridge links (LLP 1258.001 D3)."],
+  [26, "Resolve sibling menu groups and their closing actions within one mounted visit (LLP 1245.000 S4)."],
   [35, "Keep typed provider delivery and conditional clipboard admission alongside native list feedback and its checks (LLP 1172.008.003 D4)."],
   [120, "Select development evaluation while preserving platform-specific admission, settings and measurements (LLP 1172.008.002 D1)."],
   [2, "Guard the terminal wake and dispose of caught callback payloads."],
@@ -1990,6 +1992,7 @@ grow = [
   [2, "Read current card frames before dispatching a companion action (LLPs 1211 D3 and 1263.003 D1)."],
   [51, "Resolve presentation and edge clearance from mounted panes for layout and scene publication (LLP 1263.001 D1 and D2)."],
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
+  [100, "Admit standalone Android openURL commands, reject replies and select the bridge links (LLP 1258.001 D3)."],
 ]
 
 [[piece]]
@@ -3194,7 +3197,6 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
-  [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1258.001 D3)."],
   [-3, "Consolidate Android window entry points for app-owned previews and products (LLP 1172.008.003 D4)."],
   [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
   [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
@@ -3256,6 +3258,7 @@ grow = [
   [44, "Borrow Android text on measurement hits and retain recent labels in the bounded session table (LLP 1172.001 E13)."],
   [294, "Sample committed layout boxes for painting, touch and accessibility in apps that select Android layout motion (LLP 1172.012 E4)."],
   [181, "Deliver committed clipboard writes in order and discard requests from a previous foreground session."],
+  [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1258.001 D3)."],
 ]
 
 [[piece]]
