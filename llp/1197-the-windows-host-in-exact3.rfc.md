@@ -421,9 +421,19 @@ pixels at 96 DPI, then to 234 pixels at 144 DPI. Alternate the first and
 last settings twelve times. Require zero new layouts and match the initial
 caret, text service hit and 96-pixel strip at each size. Insert a letter,
 resize and return. Undo must recover the layout without a worker request.
-At 120 DPI in a hidden window, hold the clip at 191 pixels and change
-153 logical pixels to 152 and back. Check Home and the side of the bidi
-boundary at both widths. A font change retires both layouts.
+At 120 DPI in a hidden window on a private desktop, hold the field at
+191 pixels and change 153 logical pixels to 152 and back. Check Home
+and the side of the bidi boundary at both widths. A font change
+retires both layouts.
+
+A hidden window can supply a valid drawing context with no visible
+pixels. On Windows 11 x64 build 26300, [copying the field](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-bitblt)
+to this window failed with an invalid handle. When [GetClipBox](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getclipbox)
+returns `NULLREGION`, keep the rendered bitmap and skip only that copy.
+A query error gives no such permission. [Flush](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gdiflush)
+the pending drawing in either case. Show the window without activation
+and require zero new layouts on the first visible paint. Compare all
+191 × 110 pixels with a fresh field at the same logical width.
 
 On Windows 11 x64 build 26300, alternate build order over four pairs.
 For 48 returns per build through GdiFlush, measurement took 114.0 ms at
