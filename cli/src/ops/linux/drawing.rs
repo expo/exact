@@ -162,6 +162,34 @@ fn sources(root: &Path, projector: bool) -> Result<Sources, String> {
     Ok(files)
 }
 
+fn source_digest(inputs: &Sources, unit: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(Sha256::digest(unit.as_bytes()));
+    for (path, bytes) in inputs {
+        hash.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
+        hash.update(Sha256::digest(bytes));
+    }
+    hash.finalize().into()
+}
+
+pub(super) fn check_sources(
+    root: &Path,
+    app: &api::App,
+    native: &api::delivery::linked::Native,
+) -> Result<(), String> {
+    let receipt = api::live::receipt(app).ok_or("Missing drawing worker")?;
+    let (roles, _) = api::live::drawing(app).ok_or("Missing drawing roles")?;
+    let selection = live::selection(root, &receipt.package)?;
+    let inputs = sources(root, roles.projector.is_some())?;
+    if source_digest(&inputs, &selection.constructor) != native.sources {
+        return Err(
+            "The Linux data or projector sources changed. Make a new native release.".into(),
+        );
+    }
+    Ok(())
+}
+
 fn io(error: impl std::fmt::Display) -> String {
     format!("Linux drawing build: {error}")
 }
@@ -302,6 +330,7 @@ pub(super) fn link(
     plan: &exact_plan::Plan,
     release: bool,
     out: &Path,
+    updates: Option<(&mut updates::Package, &str)>,
 ) -> Result<(), String> {
     let receipt = api::live::receipt(app).ok_or("Missing drawing worker")?;
     let (roles, page) = api::live::drawing(app).ok_or("Missing drawing roles")?;
@@ -321,7 +350,16 @@ pub(super) fn link(
     } else {
         ("Drawing.lock", "vulkan-canvas", "installed_vulkan")
     };
-    let lock = fs::read(sdk.join(lock))
+    let (lock, feature, launch) = if updates.is_some() {
+        (
+            lock.replace(".lock", "Updates.lock"),
+            format!(r#"{feature}","signed-network"#),
+            "updated_vulkan",
+        )
+    } else {
+        (lock.to_owned(), feature.to_owned(), launch)
+    };
+    let lock = fs::read(sdk.join(&lock))
         .map_err(|e| format!("Install a matching Linux SDK with {lock}: {e}"))?;
     if fs::read(sdk.join("rust-toolchain.toml")).map_err(io)?
         != include_bytes!("../../../../rust-toolchain.toml")
@@ -338,7 +376,7 @@ pub(super) fn link(
     guard.lock().map_err(io)?;
     let tmp = tempfile::tempdir().map_err(io)?;
     let dir = tmp.path();
-    workspace(dir, &sdk, &inputs, feature, projector)?;
+    workspace(dir, &sdk, &inputs, &feature, projector)?;
     fs::write(dir.join("Cargo.lock"), lock).map_err(io)?;
     let unit = &selected.constructor;
     let queries = format!("fn main() {{ exact_engine_carrier::serve(app_data::{unit}); }}");
@@ -348,11 +386,16 @@ pub(super) fn link(
     } else {
         "None"
     };
+    let checksum = if updates.is_some() {
+        ""
+    } else {
+        r#"include_bytes!("checksum.bin"),"#
+    };
     let launcher = format!(
         r#"
 use exact_linux::desktop::canvas;
 fn main()->Result<(),String>{{
-    canvas::{launch}::<_,canvas::Motion>(include_bytes!("checksum.bin"),canvas::BackingScale::Window,||{{
+    canvas::{launch}::<_,canvas::Motion>({checksum}canvas::BackingScale::Window,||{{
         (app_data::{unit},{projection})
     }})
 }}
@@ -368,12 +411,28 @@ fn main()->Result<(),String>{{
         projector,
     };
     build.compile("queries", out.join(api::live::FILE))?;
-    let mut bound = app.clone();
-    api::live::seal(&mut bound, plan, &out.join(api::live::FILE))?;
-    let bytes = api::encode(&bound, plan)?;
-    fs::write(dir.join("checksum.bin"), &bytes[..32]).map_err(io)?;
-    fs::write(out.join("app.exact"), bytes).map_err(io)?;
+    if updates.is_none() {
+        let mut bound = app.clone();
+        api::live::seal(&mut bound, plan, &out.join(api::live::FILE))?;
+        let bytes = api::encode(&bound, plan)?;
+        fs::write(dir.join("checksum.bin"), &bytes[..32]).map_err(io)?;
+        fs::write(out.join("app.exact"), bytes).map_err(io)?;
+    }
     build.compile("presenter", out.join("app"))?;
+    if let Some((package, version)) = updates {
+        use api::delivery::linked::{measure, Native};
+        package.bind(
+            out,
+            app,
+            plan,
+            Native {
+                sources: source_digest(&inputs, unit),
+                version: version.to_owned(),
+                presenter: measure(fs::File::open(out.join("app")).map_err(io)?)?,
+                worker: measure(fs::File::open(out.join(api::live::FILE)).map_err(io)?)?,
+            },
+        )?;
+    }
     if live::selection(root, &receipt.package)? != selected
         || sources(root, projector)? != inputs
         || providers::sdk_identity(&sdk).map_err(io)? != sdk_id
