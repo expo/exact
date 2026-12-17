@@ -103,6 +103,12 @@ func inlineParagraph(
       CGFloat(run?.spacing ?? 0), direction, hyphenate: hyphenate)
     attributes.merge(textDecoration(run?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
+    #if APPEARANCE
+      if let paint: ExactScenePaint = snapshot.row(child, .paint) {
+        attributes[.backgroundColor] =
+          host.packedColour(paint.background_light, paint.background_dark)
+      }
+    #endif
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
     content.append(NSAttributedString(string: text, attributes: attributes))
