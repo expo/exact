@@ -711,20 +711,7 @@ impl Session {
                 request: 0,
                 value,
             };
-            let identity = self.shown_identity;
-            if exact_engine_api::ShownInputs::post_shown(
-                &mut self.engine,
-                identity,
-                revision,
-                generation,
-                exact_engine_api::ShownInput::from(ev),
-            ) != Verdict::Queued
-            {
-                return false;
-            }
-            let v = self.drain_engine();
-            self.pump_loader(now_ms);
-            matches!(v, Verdict::Accepted | Verdict::Idle)
+            self.run_displayed(revision, generation, ev.into(), now_ms, false)
         }
         #[cfg(not(exact_native))]
         {
