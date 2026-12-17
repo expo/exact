@@ -1306,8 +1306,7 @@ component App:
     }
 }
 
-#[test]
-fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
+pub(super) fn drawing_sample() -> (String, String, &'static [u8]) {
     let source=include_str!("../../../host/linux/trials/gtk/departure/app.contract")
         .replace("component App:", "component App:\n  resource train = twice(55) as shape number")
         .replace("train=101", "train=train")
@@ -1317,6 +1316,12 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
         "\"live_activities\":",
         r#""rust":{"module":{"package":"sample-logic"}},"host":{"linux":{"drawing":{"drawers":["chart"],"projector":"deck"}}},"live_activities":"#,
     );
+    (source, app, placement)
+}
+
+#[test]
+fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
+    let (source, app, placement) = drawing_sample();
     let logic=b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries); exact_logic_abi::export_draw!(sample_data::Queries);";
     let projector = (
         "projector/src/lib.rs",
@@ -1380,6 +1385,31 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
         let mut script = files.clone();
         script.push(("projector/build.rs", b"fn main(){}"));
         assert_ne!(run(command, &script).0.exit_code, 0);
+        if !command.contains("build") || command.contains("--release") {
+            let signed = app.replace("org.example.departure", "test.app").replace(
+                "\"drawing\":",
+                r#""updates":{"mode":"nextLaunch"},"drawing":"#,
+            );
+            let boot =
+                super::updates::bootstrap(&mut super::mobile::common::Fixture::new()).to_string();
+            let mut signed_files = files.clone();
+            signed_files[1].1 = signed.as_bytes();
+            assert_ne!(run(command, &signed_files).0.exit_code, 0);
+            signed_files.push(("delivery.json", boot.as_bytes()));
+            let (out, dir) = run(command, &signed_files);
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            assert!(!dir.0.join("target").exists());
+            if command.contains("build") {
+                let host = &out.result["host"];
+                assert_eq!(host["runner"], "exact-linux-drawing-activities");
+                assert_eq!(host["updates"]["mode"], "nextLaunch");
+                assert!(host["updates"]["target"].is_null());
+                assert!(host["updates"]["embedded_bundle_id"].is_null());
+            }
+            let live = signed.replace(r#""nextLaunch""#, r#""live","slots":{}"#);
+            signed_files[1].1 = live.as_bytes();
+            assert_ne!(run(command, &signed_files).0.exit_code, 0);
+        }
         let page = app.replace(
             r#""projector":"deck""#,
             r#""projector":"deck","page":["deck/index.html"]"#,

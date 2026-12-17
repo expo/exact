@@ -367,13 +367,27 @@ enum Package<'a> {
     Ordinary(Option<&'a std::path::Path>),
     #[cfg(feature = "drawing-activities")]
     Drawing(&'a std::path::Path, &'a Drawing, bool),
+    #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+    Update,
 }
 
 fn decode_package(bytes: &[u8], package: Package<'_>) -> Result<Local, String> {
+    let (app, plan) = unpack(bytes, package)?;
+    local(app, plan)
+}
+
+#[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+pub(super) fn update(bytes: &[u8]) -> Result<(App, Plan), String> {
+    unpack(bytes, Package::Update)
+}
+
+fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
     let (mut header, body) = super::unpack(bytes)?;
     let (presenter, file) = match package {
         #[cfg(feature = "drawing-activities")]
         Package::Drawing(path, ..) => (Provider::DrawingActivities, Some(path)),
+        #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+        Package::Update => (Provider::DrawingActivities, None),
         #[cfg(feature = "activity-queries")]
         Package::Ordinary(Some(path)) => (Provider::ActivityQueries, Some(path)),
         Package::Ordinary(path) => (Provider::Activities, path),
@@ -385,6 +399,14 @@ fn decode_package(bytes: &[u8], package: Package<'_>) -> Result<Local, String> {
     let (receipt, body) = match file {
         Some(path) => {
             let (r, body) = live::Receipt::read(body, path, presenter)?;
+            (Some(r), body)
+        }
+        #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+        None if matches!(package, Package::Update) => {
+            let (r, body) = live::Receipt::parse(body, presenter)?;
+            if r.native.is_none() {
+                return Err("Missing signed drawing profile".into());
+            }
             (Some(r), body)
         }
         None => (None, body),
@@ -445,6 +467,21 @@ fn decode_package(bytes: &[u8], package: Package<'_>) -> Result<Local, String> {
             }
             actual.admit(&plan, &mut placements, None, installed.as_ref(), bundled)?;
         }
+        #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+        Package::Update => {
+            let r = receipt.as_ref().ok_or("Missing drawing receipt")?;
+            #[cfg(feature = "page-activities")]
+            let bundled = r.page.is_some();
+            #[cfg(not(feature = "page-activities"))]
+            let bundled = false;
+            r.drawing.as_ref().ok_or("Missing drawing roster")?.admit(
+                &plan,
+                &mut placements,
+                None,
+                installed.as_ref(),
+                bundled,
+            )?;
+        }
         Package::Ordinary(_) => admit(
             &mut placements,
             &plan,
@@ -458,7 +495,11 @@ fn decode_package(bytes: &[u8], package: Package<'_>) -> Result<Local, String> {
     #[cfg(not(feature = "activity-queries"))]
     let payload = Payload::Activities(placements);
     header.app.payload = Some(payload);
-    let mut app = super::validate_header::<false, true>(header, &plan)?;
+    Ok((super::validate_header::<false, true>(header, &plan)?, plan))
+}
+
+pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
+    let installed = delivery::installed(&app).cloned();
     #[cfg(feature = "page-activities")]
     let page = match &mut app.payload {
         Some(Payload::ActivityQueries(_, r)) => {
