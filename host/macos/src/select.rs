@@ -488,11 +488,9 @@ pub(crate) fn select_with_modules(
     let field = selection::native(plan, "Field");
     let textarea = selection::textarea(plan);
     let tier2 = selection::needs_tier2_text(plan);
-    let heading = selection::heading(plan);
     let test_identifiers = selection::test_identifiers(plan);
     let router = plan.router.is_some();
     let clock = selection::clock(plan);
-    let frame_timers = plan.timers.iter().any(|t| t.frame);
     let captured = CapturedInputs::for_plan(
         plan,
         clock || dialog_commands,
@@ -684,8 +682,8 @@ pub(crate) fn select_with_modules(
         vectors,
         transport,
         clock,
-        frame_timers,
-        heading,
+        frame_timers: plan.timers.iter().any(|t| t.frame),
+        heading: selection::heading(plan),
         test_identifiers,
         router,
         route_sheets: router
