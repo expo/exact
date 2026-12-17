@@ -25,20 +25,6 @@ pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), S
         .map_err(|failure| failure.message())
 }
 
-/// Structured macOS refusal for plans declaring pull-to-refresh (`refresh=` / `refreshing=`),
-/// since macOS has no `UIRefreshControl` presenter (`P11`).
-fn pull_to_refresh_refusal(plan: &Plan) -> Option<MacosAdmissionRefusal> {
-    let sites: BTreeSet<_> = exact_core_link::refresh_sites(plan).collect();
-    (!sites.is_empty()).then(|| MacosAdmissionRefusal {
-        sites,
-        key: Some("host.macos.pull-to-refresh".into()),
-        message:
-            "macOS native host does not yet present pull-to-refresh (`refresh=` / `refreshing=`)"
-                .into(),
-        guidance: Some("remove `refresh=`/`refreshing=` on macOS or target iOS".into()),
-    })
-}
-
 fn opacity_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
     use exact_core_plan::Declaration;
     let supported = |d: &Declaration| match d {
@@ -61,42 +47,41 @@ fn opacity_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-pub(super) fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>, bool) {
-    let mut out = Vec::from_iter(pull_to_refresh_refusal(plan));
-    let before_motion = out.len();
-    let sites: BTreeSet<_> = exact_core_link::press_feedback_bindings(plan)
-        .map(AdmissionSite::Binding)
-        .collect();
-    if !sites.is_empty() {
+fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>, bool) {
+    let mut out = Vec::new();
+    let mut report = |sites: BTreeSet<_>, key: &str, message: &str, repair: &str| {
+        if sites.is_empty() {
+            return false;
+        }
         out.push(MacosAdmissionRefusal {
             sites,
-            key: Some("host.macos.press-feedback".into()),
-            message:
-                "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)"
-                    .into(),
-            guidance: Some(
-                "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS"
-                    .into(),
-            ),
+            key: Some(format!("host.macos.{key}")),
+            message: message.into(),
+            guidance: Some(repair.into()),
         });
-    }
-    let sites: BTreeSet<_> = exact_core_link::animation_bindings(plan)
-        .filter(|id| !opacity_keyframes(plan, &plan.binding(*id)))
-        .map(AdmissionSite::Binding)
-        .collect();
-    if !sites.is_empty() {
-        out.push(MacosAdmissionRefusal {
-            sites,
-            key: Some("host.macos.keyframe-animations".into()),
-            message:
-                "macOS native host supports only opacity tracks in CSS keyframe animations (`Table::KeyframeAnim`)"
-                    .into(),
-            guidance: Some(
-                "use opacity keyframes with fixed timing choices or target iOS".into(),
-            ),
-        });
-    }
-    let has_motion = out.len() != before_motion;
+        true
+    };
+    report(
+        exact_core_link::refresh_sites(plan).collect(),
+        "pull-to-refresh",
+        "macOS native host does not yet present pull-to-refresh (`refresh=` / `refreshing=`)",
+        "remove `refresh=`/`refreshing=` on macOS or target iOS",
+    );
+    let presses = report(
+        exact_core_link::press_feedback_bindings(plan).map(AdmissionSite::Binding).collect(),
+        "press-feedback",
+        "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)",
+        "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS",
+    );
+    let animations = report(
+        exact_core_link::animation_bindings(plan)
+            .filter(|id| !opacity_keyframes(plan, &plan.binding(*id)))
+            .map(AdmissionSite::Binding)
+            .collect(),
+        "keyframe-animations",
+        "macOS native host supports only opacity tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
+        "use opacity keyframes with fixed timing choices or target iOS",
+    );
     if exact_core_link::plan_uses_vectors(plan) {
         let (_, issues) = exact_vector::lower::lower_catalogue(plan, None, false);
         for issue in issues {
@@ -113,7 +98,7 @@ pub(super) fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>,
             });
         }
     }
-    (out, has_motion)
+    (out, presses || animations)
 }
 
 /// Checks whether `plan` at `app_dir` is admitted for native macOS without invoking Cargo or Swift.
