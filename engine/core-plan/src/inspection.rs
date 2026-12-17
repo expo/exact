@@ -173,14 +173,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             mapped(catalog::qualified(prefix, value), 1);
         }
     });
-    let native_clipboard = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    );
     let writer = links.property_mask & CLIPBOARD_WRITER != 0;
     let mut required = None;
     let mut admits_clipboard = |site| {
-        native_clipboard
+        host.supports_clipboard()
             && links
                 .clipboard
                 .is_some_and(|check| check(p, site, writer, &mut required))
@@ -512,7 +508,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         if b.kind == BindingKind::Style
             && b.id == exact_schema::StyleId::SafeArea as u16
-            && !matches!(scan.literal(p.code(b.expr)), Ok(code::Value::Str(id)) if exact_schema::safe_area::Ignore::from_plan(p.str(id)).is_some())
+            && code::binding_values::<SELECT>(p, &b, true, false, |value| {
+                exact_schema::safe_area::Ignore::from_plan(value.as_str()?).map(|_| ())
+            })
+            .is_none()
         {
             mapped("value.style.safe_area".into(), 1);
         }

@@ -92,6 +92,25 @@ pub(super) struct Measurer {
 }
 
 impl Font {
+    pub(super) fn prepare(&self, plan: &exact_plan::Plan) -> Option<Measurer> {
+        use exact_schema::NodeType;
+        plan.nodes
+            .iter()
+            .any(|node| {
+                matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::Text | NodeType::TextInput)
+                )
+            })
+            .then(|| {
+                let measure = self.measurer();
+                if let Some(face) = measure.context.font_description() {
+                    let _ = measure.context.load_font(&face);
+                }
+                measure
+            })
+    }
+
     pub fn measurer(&self) -> Measurer {
         let context = pangocairo::FontMap::new().create_context();
         context.set_round_glyph_positions(self.round);
@@ -140,10 +159,12 @@ impl Measurer {
         let layout = pango::Layout::new(&self.context);
         let attrs = pango::AttrList::new();
         let mut text = String::new();
+        let mut spacing = 0.0_f32;
         for run in m.runs {
             let start = text.len() as u32;
             text.push_str(&run.text);
             let s = run.style;
+            spacing = spacing.max(s.letter_spacing);
             Run {
                 end: text.len() as u32,
                 face: ParagraphFacts {
@@ -162,7 +183,8 @@ impl Measurer {
         }
         layout.set_text(&text);
         layout.set_attributes(Some(&attrs));
-        if !matches!(p.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
+        let wrap = !matches!(p.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+        if wrap {
             match m.width {
                 AxisOffer::Definite(w) => {
                     layout.set_wrap(pango::WrapMode::WordChar);
@@ -180,13 +202,29 @@ impl Measurer {
             layout.set_ellipsize(pango::EllipsizeMode::End);
         }
         let (_, h) = layout.pixel_size();
-        let w = (layout.size().0 as f32 / SCALE).ceil();
+        let mut w = (layout.size().0 as f32 / SCALE).ceil();
         let mut height = h as f32;
         if p.strut.line_height.is_none() && layout.line_count() <= 1 {
             height = height.max(minimum);
         }
         let baseline =
             (layout.baseline() as f32 / SCALE + (height - h as f32) / 2.).clamp(0., height);
+        // Pango can omit the outer letter spacing from the reported width
+        // and still count it when deciding where to break the line.
+        if wrap && spacing > 0. && p.line_clamp == 0 {
+            let limit = match layout.width() {
+                -1 => f32::INFINITY,
+                px => px as f32 / SCALE,
+            };
+            if w < limit {
+                let lines = layout.line_count();
+                layout.set_wrap(pango::WrapMode::WordChar);
+                layout.set_width(units(w));
+                if layout.line_count() > lines {
+                    w = (w + spacing).min(limit).ceil();
+                }
+            }
+        }
         Metrics::new(w, height, baseline)
     }
 }
@@ -275,7 +313,9 @@ pub(super) fn apply(label: &Label, c: &Control) {
     if c.role == Role::Link {
         attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
     }
-    label.set_attributes(Some(&attrs));
+    if label.attributes().as_ref() != Some(&attrs) {
+        label.set_attributes(Some(&attrs));
+    }
     if c.kind != Kind::Text {
         return;
     }
@@ -297,16 +337,15 @@ pub(super) fn apply(label: &Label, c: &Control) {
     label.set_selectable(!c.meta.pointer_ignored);
     // A selectable label can trap Tab even when its focusable flag is off.
     label.set_can_focus(false);
-    let alignment = c.style.map(|s| s.alignment);
-    label.set_xalign(match alignment {
-        Some(1) => 0.5,
-        Some(2) => 1.,
-        _ if face.rtl == Some(true) => 1.,
-        _ => 0.,
-    });
+    let alignment = c.style.map_or(0, |s| s.alignment);
+    label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
         let layout = label.layout().copy();
         layout.set_width(units(c.rect.w as f32));
         label.set_width_request(balanced(&layout, c.rect.w));
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/desktop/text.rs"]
+mod tests;

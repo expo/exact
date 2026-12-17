@@ -7,7 +7,18 @@ private final class ChromeBarCacheAssocKey {
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
-private class ProjectedBarButton: UIBarButtonItem {}
+private class ProjectedBarButton: UIBarButtonItem {
+  #if BUTTON
+    private var foreground: UInt64?
+    func applyTint(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+      let ink: ExactSceneTextColour? = scene.row(id, .textcolour)
+      let next = ink.map { UInt64($0.light) << 32 | UInt64($0.dark) }
+      guard next != foreground else { return }
+      foreground = next
+      tintColor = ink.map { host.packedControlColour($0.light, $0.dark) }
+    }
+  #endif
+}
 
 @MainActor
 private func replacingProjectedButtons(
@@ -338,6 +349,14 @@ extension SessionView {
   var projectedBarItems: [UInt32: UIBarButtonItem] {
     ChromeBarCache.attached(to: self)?.itemsByNode ?? [:]
   }
+  #if BUTTON
+    func refreshChromeItemTints(_ touched: Set<UInt32>) {
+      guard let snapshot, let cache = ChromeBarCache.attached(to: self) else { return }
+      for (id, item) in cache.itemsByNode where touched.contains(id) {
+        (item as? ProjectedBarButton)?.applyTint(id, in: snapshot, host: self)
+      }
+    }
+  #endif
   func updateChromeBarItemTestIdentifier(_ id: UInt32, _ identifier: String?) {
     guard let cache = ChromeBarCache.attached(to: self) else { return }
     let next = (identifier?.isEmpty == false) ? identifier : nil
@@ -443,6 +462,9 @@ extension SessionView {
       if let testId = item.testId {
         barButton.accessibilityIdentifier = testId
       }
+      #if BUTTON
+        barButton.applyTint(id, in: s, host: self)
+      #endif
       projectChromeBadge(self, id, barButton)
       cache.itemsByNode[id] = barButton
       cache.routeOfItem[id] = routeNode
@@ -561,8 +583,13 @@ extension SessionView {
         guard let nav = (col == 0 ? navigation[outlet] : splitColumnNav(outlet, col)) else {
           continue
         }
-        let hidden = syncChromeBackBindings(for: colGroup)
-        nav.navigationBar.prefersLargeTitles = colGroup.contains { chrome($0.node)?.large == 1 }
+        // A pushed page can hide its bar without changing the result root's title style.
+        let results = searchDetailRoot(nav)
+        let hidden =
+          syncChromeBackBindings(for: colGroup)
+          && !(results != nil && nav.topViewController === results)
+        nav.navigationBar.prefersLargeTitles =
+          results != nil || colGroup.contains { chrome($0.node)?.large == 1 }
         for entry in colGroup {
           guard let c = controllers[entry.visit] else { continue }
           worked("chrome", entry.node)
@@ -627,3 +654,9 @@ private func deferPendingModalBarHidden<T: UIView>(_: T, group: UInt32, hidden: 
 @inline(__always)
 private func refreshInspectorPaint<T: UIView>(_: T, _: UINavigationController, _: ExactSceneEntry?)
 {}
+
+@inline(__always) private func searchDetailRoot<T: UINavigationController>(_: T)
+  -> UIViewController?
+{
+  nil
+}

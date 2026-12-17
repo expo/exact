@@ -102,11 +102,9 @@ enum MacSheetHeight {
   case share(CGFloat)
 
   init?(_ detents: String) {
-    guard let first = detents.split(separator: " ", maxSplits: 1).first else {
-      self = .automatic
-      return
-    }
+    let first = detents.split(separator: " ", maxSplits: 1).first ?? ""
     switch first {
+    case "": self = .automatic
     case "medium": self = .share(0.5)
     case "large": self = .share(1)
     case "fit-content": self = .fit
@@ -307,12 +305,10 @@ final class MacDialogHost {
     partOwner: UInt32?, partKind: UInt32?, mouseValue: String,
     snapshot: Snapshot
   ) -> Bool {
-    guard let host, let session = host.session, let node = snapshot.node(buttonId) else {
-      return false
-    }
     let hasPart = partKind == 4 && partOwner != nil
-    let hasInv = invTarget != nil && invCommand != nil
-    guard hasPart || hasInv else { return false }
+    guard hasPart || (invTarget != nil && invCommand != nil),
+      let host, let session = host.session, let node = snapshot.node(buttonId)
+    else { return false }
 
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: buttonId, generation: node.generation)
@@ -330,23 +326,18 @@ final class MacDialogHost {
         return true
       }
     }
-    if let tgt = invTarget, let cmd = invCommand {
-      switch cmd {
-      case 1, 4:  // show-modal / show-popover
-        showDialog(tgt, invoker: buttonId)
-      case 2, 5:  // close / hide-popover
-        dismissDialog(tgt, notifyClose: true)
-      case 3:  // request-close (checks `cancel` / `preventDefault()`)
-        requestCloseDialog(tgt)
-      case 6:  // toggle-popover
-        if openDialogIds.contains(tgt) {
-          dismissDialog(tgt, notifyClose: true)
-        } else {
-          showDialog(tgt, invoker: buttonId)
-        }
-      default:
-        break
-      }
+    guard let tgt = invTarget, var cmd = invCommand else { return true }
+    // Resolve toggle-popover against the stack left by the action.
+    if cmd == 6 { cmd = openDialogIds.contains(tgt) ? 5 : 4 }
+    switch cmd {
+    case 1, 4:  // show-modal / show-popover
+      showDialog(tgt, invoker: buttonId)
+    case 2, 5:  // close / hide-popover
+      dismissDialog(tgt, notifyClose: true)
+    case 3:  // request-close (checks `cancel` / `preventDefault()`)
+      requestCloseDialog(tgt)
+    default:
+      break
     }
     return true
   }
@@ -377,14 +368,10 @@ final class MacDialogHost {
 
   func showDialog(_ dialogId: UInt32, invoker: UInt32?) {
     guard let host, let snapshot = host.snapshot,
-      let spec = snapshotDialogSpec(snapshot, dialogId)
+      let spec = snapshotDialogSpec(snapshot, dialogId),
+      !isExternallyHostedDialog(dialogId), openAlerts[dialogId] == nil,
+      let dNode = snapshot.node(dialogId)
     else { return }
-    if openSheets[dialogId] != nil || openAlerts[dialogId] != nil
-      || openPopovers[dialogId] != nil
-    {
-      return
-    }
-    guard let dNode = snapshot.node(dialogId) else { return }
     let dTarget = ExactSceneTarget(
       revision: snapshot.header.revision, node: dialogId, generation: dNode.generation)
 
@@ -459,30 +446,12 @@ final class MacDialogHost {
         let h = max(80, spec.height > 0 ? spec.height : 180)
         let anchorRect =
           anchorView === surface
-          ? NSRect(
-            x: floor(max(0, (surface.bounds.width - w) * 0.5)),
-            y: floor(max(0, (surface.bounds.height - h) * 0.5)), width: 0, height: 0)
+          ? NSRect(origin: sheetCardFrame(surface.bounds, w, h).origin, size: .zero)
           : anchorView.convert(anchorView.bounds, to: surface)
         let x = floor(max(8, min(surface.bounds.width - w - 8, anchorRect.minX)))
         let y = floor(max(8, min(surface.bounds.height - h - 8, anchorRect.maxY + 6)))
-        let cardFrame = NSRect(x: x, y: y, width: w, height: h)
-        let overlay = NSView(frame: cardFrame)
-        overlay.wantsLayer = true
-        overlay.layer?.zPosition = 9_998
-        overlay.layer?.shadowColor = NSColor.black.cgColor
-        overlay.layer?.shadowOpacity = 0.22
-        overlay.layer?.shadowRadius = 12
-        overlay.layer?.shadowOffset = CGSize(width: 0, height: -4)
-        overlay.layer?.shadowPath = CGPath(
-          roundedRect: CGRect(origin: .zero, size: cardFrame.size), cornerWidth: 10,
-          cornerHeight: 10, transform: nil)
-        content.removeFromSuperview()
-        content.isHidden = false
-        content.frame = NSRect(origin: .zero, size: cardFrame.size)
-        content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, 10)
-        content.layer?.cornerCurve = .continuous
-        content.layer?.masksToBounds = true
-        overlay.addSubview(content)
+        let frame = NSRect(x: x, y: y, width: w, height: h)
+        let overlay = backgroundCard(content, cardFrame: frame, popover: true)
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
@@ -495,8 +464,7 @@ final class MacDialogHost {
     }
 
     // General modal `<dialog>` sheet (`kind == 1`).
-    guard let parentWin = presenter, let content = host.views[dialogId]
-    else { return }
+    guard let parentWin = presenter, let content = host.views[dialogId] else { return }
     let w = max(240, spec.width > 0 ? spec.width : 360)
     guard let height = MacSheetHeight(spec.detents) else {
       host.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
@@ -530,22 +498,7 @@ final class MacDialogHost {
       scrim.autoresizingMask = [.width, .height]
       scrim.layer?.backgroundColor = NSColor(white: 0, alpha: 0.36).cgColor
       scrim.layer?.zPosition = 9_999
-      let cardFrame = sheetCardFrame(surface.bounds, w, h)
-      let shadowHost = NSView(frame: cardFrame)
-      shadowHost.wantsLayer = true
-      shadowHost.layer?.shadowColor = NSColor.black.cgColor
-      shadowHost.layer?.shadowOpacity = 0.28
-      shadowHost.layer?.shadowRadius = 18
-      shadowHost.layer?.shadowOffset = CGSize(width: 0, height: -8)
-      shadowHost.layer?.shadowPath = sheetShadow(shadowHost.bounds)
-      content.removeFromSuperview()
-      content.isHidden = false
-      content.frame = NSRect(origin: .zero, size: cardFrame.size)
-      content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, 12)
-      content.layer?.cornerCurve = .continuous
-      content.layer?.masksToBounds = true
-      shadowHost.addSubview(content)
-      scrim.addSubview(shadowHost)
+      scrim.addSubview(backgroundCard(content, cardFrame: sheetCardFrame(surface.bounds, w, h)))
       surface.addSubview(scrim)
       openBackgroundOverlays[dialogId] = scrim
       focusInitialField()
@@ -554,11 +507,11 @@ final class MacDialogHost {
     // Host `content` inside a flipped container view rather than assigning the `SceneBoxView`
     // directly as `sheetWin.contentView` so AppKit's sheet chrome never overrides its layer
     // backing, `isFlipped`, or appearance, and force a display refresh once attached (`LLP 1252`).
-    let container = MacSheetContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+    let container = MacSheetContainerView(frame: frame)
     container.autoresizingMask = [.width, .height]
     content.removeFromSuperview()
     content.isHidden = false
-    content.frame = NSRect(x: 0, y: 0, width: w, height: h)
+    content.frame = frame
     content.autoresizingMask = [.width, .height]
     container.addSubview(content)
     sheetWin.contentView = container
@@ -567,11 +520,7 @@ final class MacDialogHost {
     if background { return }
     transitions.enqueue(on: parentWin) {
       [weak self, weak parentWin, weak sheetWin, weak content] done in
-      guard let self, let parentWin, let sheetWin else {
-        done()
-        return
-      }
-      guard self.openSheets[dialogId] === sheetWin else {
+      guard let self, let parentWin, let sheetWin, self.openSheets[dialogId] === sheetWin else {
         done()
         return
       }
@@ -597,9 +546,8 @@ final class MacDialogHost {
 
   func requestCloseDialog(_ dialogId: UInt32) {
     guard let host, let session = host.session, let snapshot = host.snapshot,
-      let node = snapshot.node(dialogId)
+      let node = snapshot.node(dialogId), openDialogIds.contains(dialogId)
     else { return }
-    guard openDialogIds.contains(dialogId) else { return }
     if let spec = snapshotDialogSpec(snapshot, dialogId), spec.closedBy == 0 {
       return
     }
@@ -632,12 +580,11 @@ final class MacDialogHost {
       }
     }
     let alert = openAlerts.removeValue(forKey: dialogId)
-    let hadAlert = alert != nil
     let alertWin = alert?.window
     let sheetWin = openSheets.removeValue(forKey: dialogId)
     let hadPopover = openPopovers.removeValue(forKey: dialogId) != nil
     if stack.last?.node == dialogId { cancelPointer() }
-    guard hadAlert || sheetWin != nil || hadPopover else { return }
+    guard alert != nil || sheetWin != nil || hadPopover else { return }
     sheetWin?.makeFirstResponder(nil)
     if !background, let window = alertWin ?? sheetWin { transitions.end(window) }
     if hadPopover, !background, let host {
@@ -646,7 +593,7 @@ final class MacDialogHost {
     if retiring {
       // The new scene decides visibility and placement, even for a former alert.
       host?.views[dialogId]?.isHidden = false
-    } else if !hadAlert, let host, let content = host.views[dialogId] {
+    } else if alert == nil, let host, let content = host.views[dialogId] {
       content.removeFromSuperview()
       content.isHidden = true
       let parent = host.snapshot.map { host.placement(dialogId, in: $0).0 } ?? host
@@ -691,17 +638,35 @@ private func sheetCardFrame(_ bounds: NSRect, _ width: CGFloat, _ height: CGFloa
     y: floor(max(0, (bounds.height - height) * 0.5)), width: width, height: height)
 }
 
-private func sheetShadow(_ bounds: NSRect) -> CGPath {
-  CGPath(roundedRect: bounds, cornerWidth: 12, cornerHeight: 12, transform: nil)
+private func sheetShadow(_ bounds: NSRect, radius: CGFloat = 12) -> CGPath {
+  CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+}
+
+private func backgroundCard(_ content: NSView, cardFrame: NSRect, popover: Bool = false) -> NSView {
+  let shadowHost = NSView(frame: cardFrame)
+  let radius: CGFloat = popover ? 10 : 12
+  shadowHost.wantsLayer = true
+  if popover { shadowHost.layer?.zPosition = 9_998 }
+  shadowHost.layer?.shadowColor = NSColor.black.cgColor
+  shadowHost.layer?.shadowOpacity = popover ? 0.22 : 0.28
+  shadowHost.layer?.shadowRadius = popover ? 12 : 18
+  shadowHost.layer?.shadowOffset = CGSize(width: 0, height: popover ? -4 : -8)
+  shadowHost.layer?.shadowPath = sheetShadow(shadowHost.bounds, radius: radius)
+  content.removeFromSuperview()
+  content.isHidden = false
+  content.frame = shadowHost.bounds
+  content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, radius)
+  content.layer?.cornerCurve = .continuous
+  content.layer?.masksToBounds = true
+  shadowHost.addSubview(content)
+  return shadowHost
 }
 
 private func refreshSheetSubtreeDisplay(_ view: NSView) {
   view.needsLayout = true
   view.needsDisplay = true
-  if let box = view as? SceneBoxView {
-    box.updateLayer()
-  } else if let text = view as? SceneTextView {
-    text.updateLayer()
+  if view is SceneBoxView || view is SceneTextView {
+    view.updateLayer()
   }
   for child in view.subviews {
     refreshSheetSubtreeDisplay(child)
