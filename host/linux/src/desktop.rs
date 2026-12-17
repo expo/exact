@@ -695,17 +695,16 @@ mod origin;
 
 #[cfg(feature = "origin")]
 pub fn run_origin() -> Result<(), String> {
-    let Some((bytes, dev, entry)) = package(api::Provider::Origin)? else {
+    let Some((bundle, dev, entry)) = package(api::Provider::Origin)? else {
         return Ok(());
     };
-    let (app, plan) = api::origin::decode(&bytes)?;
+    let (app, plan) = bundle.decode(api::origin::decode)?;
     entry.check(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
     let name = app.name.clone();
-    drop(bytes);
     window(
         name,
         Options {
@@ -721,10 +720,10 @@ pub fn run_origin() -> Result<(), String> {
 #[cfg(feature = "sends")]
 pub fn run_sends() -> Result<(), String> {
     let provider = api::Provider::Sends;
-    let Some((bytes, dev, entry)) = package(provider)? else {
+    let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
-    let (app, plan) = api::decode_for::<false>(&bytes)?;
+    let (app, plan) = bundle.decode(api::decode_for::<false>)?;
     entry.check(&plan)?;
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());
@@ -772,13 +771,13 @@ pub fn run_timed_queries() -> Result<(), String> {
 
 #[cfg(feature = "queries")]
 fn queries(provider: api::Provider) -> Result<(), String> {
-    let Some((bytes, dev, entry)) = package(provider)? else {
+    let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
-    let (app, plan) = api::live::decode(&bytes, &file, provider)?;
+    let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
@@ -800,10 +799,10 @@ pub fn run_providers(
     factories: &[views::Bindings],
 ) -> Result<(), String> {
     let provider = api::Provider::Providers;
-    let Some((bytes, dev, entry)) = package(provider)? else {
+    let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
-    let (app, plan) = api::providers::decode(&bytes, identity)?;
+    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
@@ -873,11 +872,12 @@ pub fn run<const MOTION: bool, H: Http + 'static>(
     provider: api::Provider,
     open: impl FnOnce(&api::App) -> Result<H, String> + Send + 'static,
 ) -> Result<(), String> {
-    let Some((bytes, dev, entry)) = package(provider)? else {
+    let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
-    let (app, plan) =
-        api::decode_desktop::<MOTION, { cfg!(any(feature = "reads", feature = "local")) }>(&bytes)?;
+    let (app, plan) = bundle.decode(
+        api::decode_desktop::<MOTION, { cfg!(any(feature = "reads", feature = "local")) }>,
+    )?;
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());
     }

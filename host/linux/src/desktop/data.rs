@@ -6,10 +6,10 @@ fn launch<const MOTION: bool>(
     window: api::MotionWindow,
 ) -> Result<Option<(api::App, Plan, LaunchUrl, bool)>, String> {
     let provider = window.presenter(MOTION);
-    let Some((bytes, dev, entry)) = package(provider)? else {
+    let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(None);
     };
-    let (app, plan) = api::decode_for::<MOTION>(&bytes)?;
+    let (app, plan) = bundle.decode(api::decode_for::<MOTION>)?;
     entry.check(&plan)?;
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());

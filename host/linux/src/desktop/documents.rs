@@ -8,10 +8,11 @@ mod tests;
 
 pub fn run<const MOTION: bool>() -> Result<(), String> {
     let provider = api::MotionWindow::Documents.presenter(MOTION);
-    let Some((bytes, dev, entry)) = entry::package_for::<MOTION>(provider)? else {
+    let Some((bundle, dev, entry)) = entry::package_for::<MOTION>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) = api::script::decode_window::<MOTION>(&bytes, provider)?;
+    let (mut app, plan) =
+        bundle.decode(|data| api::script::decode_window::<MOTION>(data, provider))?;
     entry.check(&plan)?;
     let Some(api::Payload::Documents(binding, module)) = app.payload.take() else {
         return Err("Missing document binding".into());
@@ -28,7 +29,6 @@ pub fn run<const MOTION: bool>() -> Result<(), String> {
         };
         path
     };
-    drop(bytes);
     windows::run::<MOTION, _>(app, plan, entry, dev, move |plan| {
         open(
             library.clone(),
