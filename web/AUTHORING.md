@@ -67,9 +67,8 @@ component App:
 
 ## Publish gestures
 
-For a control with `gesture="tap(taps=2)"`, bind `dblclick` to the action that accepts the second tap. Each mounted control owns its pending taps, including inside `if` branches and keyed rows.
-
-A gesture build includes `exact-motion.mjs` and `motion.wasm`. From a checkout, install the `wasm32-unknown-unknown` Rust target so the publisher can build a missing runtime. With a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the `exact_web_motion.wasm` built from the matching checkout.
+- Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap. Each mounted control tracks its own taps, including in `if` branches and keyed rows.
+- Gesture builds include `exact-motion.mjs` and `motion.wasm`. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. The publisher builds missing WebAssembly offline. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout.
 
 ## Mount a built game
 
