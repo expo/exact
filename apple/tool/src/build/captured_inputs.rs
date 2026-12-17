@@ -25,10 +25,10 @@ impl CapturedInputs {
         clock: bool,
         scroll: bool,
         companion: bool,
-        dialogs: bool,
+        host_shown: bool,
     ) -> Option<Self> {
         use exact_plan::EventKind;
-        let shown = dialogs
+        let shown = host_shown
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
@@ -175,6 +175,12 @@ impl CapturedInputs {
             "update_controller",
             "int32_t",
             "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *",
+        );
+        emit(
+            navigation && native,
+            "update_controller_chain",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *, const ExactNativeBand *, size_t",
         );
         emit(
             navigation && native,
@@ -1228,7 +1234,7 @@ mod field_observation_selection {
                     );
                     if companion {
                         let (image_header, image_swift) =
-                            super::super::images::image_api().unwrap();
+                            super::super::images::image_api(false).unwrap();
                         header += &image_header;
                         swift += &image_swift;
                     }
@@ -1454,6 +1460,7 @@ mod turn_record_selection {
             "exact_session_update_owner_with_keyboard",
             "exact_session_update_controller",
             "exact_session_update_controller_regions",
+            "exact_session_update_controller_chain",
             "exact_session_scroll_terms",
             "exact_session_scroll_padding",
             "exact_session_scroll_clearance",
