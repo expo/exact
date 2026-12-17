@@ -390,3 +390,57 @@ MainActor.assumeIsolated {
     }
   }
 }
+
+// Bottom clearance can move the last legal origin through document padding
+// alone. AppKit owns the clip during the gesture, including its temporary clamp.
+MainActor.assumeIsolated {
+  let frame = NSMakeRect(0, 0, 450, 320)
+  let sheet = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  let pane = NSView(frame: frame)
+  sheet.contentView = pane
+  let center = NotificationCenter.default
+  enum Change: CaseIterable { case stationary, moved, edited }
+  for start: CGFloat in [900, 912, 914, 916] {
+    for change in Change.allCases {
+      let host = SessionView()
+      let list = SceneScrollView(nodeId: 8, frame: frame)
+      host.views[8] = list
+      list.host = host
+      host.rowCount = 60
+      host.endSlack = 4
+      pane.addSubview(list)
+      defer { list.removeFromSuperview() }
+      func apply(_ bottom: CGFloat) {
+        let edges = NSEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+        pane.additionalSafeAreaInsets = edges
+        list.updateExtent(CGSize(width: 450, height: 1200 + bottom))
+        list.setNavigationInsets(
+          primary: true, creditLimit: edges, padding: edges, readsInset: true)
+        pane.layoutSubtreeIfNeeded()
+        precondition(list.contentView.contentInsets.bottom == 0)
+        precondition(list.mainAxis().maximum == 880 + bottom)
+      }
+      apply(36)
+      list.contentView.scrollToPosition(CGPoint(x: 0, y: start))
+      center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+      apply(0)
+      precondition(list.mainAxis().offset == 880)
+      let expected: CGFloat
+      switch change {
+      case .stationary: expected = start
+      case .moved:
+        list.contentView.scrollToPosition(CGPoint(x: 0, y: 840))
+        expected = 840
+      case .edited:
+        host.anchorShift = -20
+        expected = start - 20
+      }
+      apply(36)
+      precondition(list.mainAxis().offset == (change == .moved ? 840 : 880))
+      center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+      precondition(
+        list.mainAxis().offset == expected,
+        "padding round trip settled at \(list.mainAxis().offset) instead of \(expected)")
+    }
+  }
+}

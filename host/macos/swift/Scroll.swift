@@ -870,8 +870,11 @@ final class SceneScrollView: NSScrollView {
     let correction = isLiveScrolling ? 0 : pendingShift
     if prev != target || correction != 0 || paddingChanged {
       let position = contentView.scrollPosition
+      // A shorter document can clamp a live reader just like a smaller inset.
+      if isLiveScrolling, sameCount, target.height < prev.height, pendingPosition == nil {
+        pendingPosition = listPosition(sameCount: true, mayClamp: true)
+      }
       // Only an opted-in list follows a changed row count or its first overflow.
-      // Sample the clip before the document grows, including native insets.
       let growingList = continued && target.height > prev.height
       let end = growingList && (sameCount || follows) ? listPosition(sameCount: sameCount) : nil
       if primary && !isLiveScrolling {
