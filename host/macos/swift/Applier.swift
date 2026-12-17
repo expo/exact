@@ -271,7 +271,7 @@ extension SessionView {
     // Mount and frame strictly `placementIds` (`O(changed)` on incremental revisions; `LLP 1253.000` D1).
     var placedCount = 0
     for id in placementIds {
-      guard let view = views[id], snapshot.node(id) != nil else { continue }
+      guard let view = views[id], let node = snapshot.node(id) else { continue }
       placedCount += 1
       if macosHasDialogs && isExternallyHostedAppDialog(self, id) {
         updateAppScrollExtent(view, snapshot.scrollExtent(id), revision: revision)
@@ -298,6 +298,9 @@ extension SessionView {
         if !placedBeforeAttachment && placeMacView(view, snapped, id, snapshot) {
           attachedOrMoved = true
         }
+      }
+      if node.kind == SceneKind.field.rawValue {
+        fieldMaterials.place(view, node, snapshot)
       }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
@@ -370,6 +373,7 @@ extension SessionView {
   private func retireView(_ id: UInt32) {
     MacImageResults.reset(self, id: id)
     guard let view = views.removeValue(forKey: id) else { return }
+    fieldMaterials.remove(id)
     retireMacNativeView(view)
     retireMacVideo(view)
     if macosHasMaterial, let box = view as? SceneBoxView {
@@ -867,6 +871,7 @@ extension SessionView {
         for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
           desired.append(carrier)
         }
+        if let background = fieldMaterials[nid] { desired.append(background) }
         desired.append(v)
       }
       let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }

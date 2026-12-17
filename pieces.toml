@@ -4216,6 +4216,7 @@ grow = [
   [4, "Preserve covered AppKit edges when negative content margins shorten clip insets (LLP 1263.000 D5.1)."],
   [7, "Read the AppKit clip range on the listener axis through reconfiguration and reuse (LLP 1172.002 E7)."],
   [7, "Preserve AppKit clip positions when a resized pane reaches a covered edge at unchanged padding (LLP 1252 D3)."],
+  [70, "Keep AppKit field materials behind their editors through appearance, size and order changes (LLP 1252 D3)."],
 ]
 
 [[piece]]
