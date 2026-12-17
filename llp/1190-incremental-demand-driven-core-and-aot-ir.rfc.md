@@ -813,6 +813,9 @@ keeps ordinary dispatch and the upper bounds limit preparation work.
 Map jump targets to the emitted operations after removing steps that
 only bind a register. Arithmetic can read a register directly in place
 of an adjacent copy if no branch enters between the copy and its use.
+Load up to eight literal numbers into separate read-only registers
+per evaluation. Later constants use ordinary literal operations.
+Keep all 32 stack registers available, even in a binding with literals.
 Keep the order of arithmetic operations and their original precision.
 A nonnumeric input or a missing field resumes the selected steps
 immediately after the slot read with its original value. Keep the

@@ -619,3 +619,41 @@ fn projected_operands_keep_the_value_selected_at_a_join() {
         }
     }
 }
+
+#[test]
+fn projected_literals_survive_full_stack_and_repeated_evaluation() {
+    use exact_core_eval::{one_nan, row_number};
+    use exact_plan::asm::{Arg, Asm};
+
+    let plan = plan();
+    let mut a = Asm::new();
+    a.load_slot(SlotsId(0));
+    for _ in 1..32 {
+        a.load_item(0).op(Opcode::Field, &[Arg::U16(0)]);
+    }
+    for _ in 1..32 {
+        a.simple(Opcode::Add);
+    }
+    for n in 1..=12 {
+        a.number(n as f64).simple(Opcode::Sub);
+    }
+    let wire = a.finish();
+    let steps = lower(&wire).unwrap();
+    let fast = row_number(&wire, &steps).unwrap();
+    let bits = |v| one_nan(v).as_number().unwrap().to_bits();
+    for n in [2., -0., f64::MAX, f64::NEG_INFINITY, f64::NAN, -3.75] {
+        let item = Value::record(vec![Value::Number(n)]);
+        let mut row = Row {
+            input: Value::Number(16.),
+            item: item.clone(),
+            reads: 0,
+            copies: 0.into(),
+        };
+        let expected = run(&steps, &plan, &mut row).unwrap();
+        row.copies.set(0);
+        let got = fast(&plan, &mut row, &item).unwrap();
+        assert_eq!(bits(expected), bits(got), "{n:?}");
+        assert_eq!(row.reads, 2);
+        assert_eq!(row.copies.get(), 0);
+    }
+}
