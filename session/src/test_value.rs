@@ -113,20 +113,23 @@ fn leaf(value: &Value) -> Result<TestValue, String> {
     }
 }
 
-/// The resources, then the sends, that stand failed, each in declaration order.
-pub(super) fn failures(engine: &CoreEngine) -> Vec<TestFailure> {
-    let failed = |send: bool, (target, message): (String, String)| TestFailure {
-        target,
+pub(super) fn failure(engine: &CoreEngine, work: &crate::state::Seen) -> Option<TestFailure> {
+    let target = &work.target;
+    let (send, message) = if let Some(message) = engine.failed_send(target) {
+        (true, message)
+    } else {
+        let (_, message) = engine
+            .failed_resources()
+            .into_iter()
+            .find(|(name, _)| name == target)?;
+        (false, message)
+    };
+    Some(TestFailure {
+        ticket: work.capability.ticket,
+        target: target.clone(),
         send,
         message,
-        ticket: None,
-    };
-    let resources = engine.failed_resources().into_iter();
-    let sends = engine.failed_sends().into_iter();
-    resources
-        .map(|failure| failed(false, failure))
-        .chain(sends.map(|failure| failed(true, failure)))
-        .collect()
+    })
 }
 
 fn literal(expr: &Expr) -> Result<TestValue, String> {

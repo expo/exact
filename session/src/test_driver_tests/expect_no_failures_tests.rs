@@ -207,6 +207,34 @@ fn an_arranged_failure_cannot_mask_a_decode_error_after_reload() {
 }
 
 #[test]
+fn a_failed_reply_survives_a_success_in_the_same_clock_step() {
+    let app = CARD.replace(
+        "  action save:",
+        r#"  task pulse mount:
+    every(50, tick)
+  action tick:
+    id = id == "a" ? "b" : "c"
+  action save:"#,
+    );
+    let rows = reported(
+        &app,
+        r#"test "a short-lived decode failure":
+  answer fetch "https://cards.example/items/a" with 200 {"id":"a","title":"First"}
+  answer fetch "https://cards.example/items/b" with 200 "unreadable"
+  answer fetch "https://cards.example/items/c" with 200 {"id":"c","title":"Last"}
+  clock +100 real
+  expect text "title" == "Last"
+  expect no failures
+  expect no failures
+"#,
+    );
+    assert!(
+        one(&rows[0]).starts_with("resource shown failed: "),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn a_reload_keeps_pending_failures_and_observes_new_turns_from_launch() {
     let rows = reported(
         include_str!("../../tests/refused-reply.contract"),

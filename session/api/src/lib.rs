@@ -35,16 +35,13 @@ pub enum TestValue {
     Unavailable(String),
 }
 
-/// A resource or send whose last reply failed, as an authored test reads it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// One failed reply. Retries have distinct tickets even when the message repeats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestFailure {
-    /// The declared name of the resource or send.
+    pub ticket: Ticket,
     pub target: String,
     pub send: bool,
     pub message: String,
-    /// The request whose reply failed it, or none where no reply in the journal did. A later
-    /// reply that fails it the same way is another request.
-    pub ticket: Option<Ticket>,
 }
 
 /// A drag assertion reads data or an export name. File bytes stay with the host.
@@ -83,7 +80,7 @@ pub enum Op {
     State(exact_session_host::StateRead),
     /// Only available in an authored test session.
     TestValue(String),
-    /// The resources and sends that stand failed. Only available in an authored test session.
+    /// Take failed resource and send deliveries since the preceding authored assertion read.
     TestFailures,
     Screen,
     /// Read the requested test IDs and dimensions from one settled hostless scene.

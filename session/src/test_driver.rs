@@ -187,6 +187,10 @@ pub(crate) fn run_case<T>(
         faults: Faults::default(),
         settings: reloads(test).then(Arc::default),
     };
+    case.faults.lock().watch_failures = test
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::ExpectNoFailures { .. }));
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
         let ended = crate::close(&dir.0).map_err(|refusal| refusal.message)?;
@@ -389,14 +393,8 @@ fn run_lines(
     });
     let mut observed_hits = 0;
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
-    let last_failure_check = steps
-        .iter()
-        .rposition(|step| matches!(step, Step::ExpectNoFailures { .. }));
     let mut watch = unarranged::Unarranged::default();
-    for (index, step) in steps.iter().enumerate() {
-        if last_failure_check.is_some_and(|last| index <= last) {
-            watch.observe(client, faults)?;
-        }
+    for step in steps {
         if faults.lock().arm(step) {
             continue;
         }
@@ -404,9 +402,12 @@ fn run_lines(
             |client: &mut Client| take_work_requests(client, faults, &mut observed_hits);
         match step {
             Step::Reload { .. } => {
-                watch.reload(faults.lock().hits.len());
+                if faults.lock().watch_failures {
+                    watch.observe(client, faults)?;
+                }
                 *client = restart()?;
                 observed_hits = faults.lock().hits.len();
+                watch.reload(observed_hits);
                 open_at_size(client, viewport)?;
             }
             Step::ExpectTree {
@@ -587,6 +588,7 @@ fn run_lines(
                 }
             }
             Step::ExpectNoFailures { .. } => {
+                watch.observe(client, faults)?;
                 watch.report(assertions);
             }
             Step::ExpectNoRequests { .. } => {

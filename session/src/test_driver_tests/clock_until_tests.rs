@@ -26,11 +26,31 @@ fn clock_until_checks_the_current_value_without_moving_time() {
   clock +1
   clock until state ready == false within 100
   expect state ticks == 1
+  clock +200
+  clock until state ticks == 3 within 1
 "#,
     )
     .unwrap();
     let outcome = exact_test(&dir.0, "app.test.contract");
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn a_state_wait_reads_the_settled_value_after_a_batch_of_ticks() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), TICKS).unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "both ticks have committed"
+  clock +200
+  clock until state ticks == 1 within 1
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    let rows = failures(&outcome);
+    assert_eq!(rows[0].1.len(), 1, "{rows:?}");
+    assert!(rows[0].1[0].ends_with("last seen: 2"), "{rows:?}");
 }
 
 #[test]

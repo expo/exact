@@ -235,11 +235,17 @@ where
             .map_or_else(Vec::new, Session::failed_resources)
     }
 
-    /// Return `(send_name, failure_message)` for every send whose last reply failed.
-    pub fn failed_sends(&self) -> Vec<(String, String)> {
-        self.session
-            .as_ref()
-            .map_or_else(Vec::new, Session::failed_sends)
+    /// The committed failure of a named send, including a reply that failed to decode.
+    pub fn failed_send(&self, name: &str) -> Option<String> {
+        let (_, Value::Option(Some(failure))) = self.session.as_ref()?.mutation_snapshot(name)?
+        else {
+            return None;
+        };
+        let message = match failure.as_ref() {
+            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
+            _ => None,
+        };
+        Some(message.unwrap_or("failed").to_owned())
     }
 
     /// Append a line to the open session's journal buffer.

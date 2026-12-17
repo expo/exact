@@ -53,39 +53,50 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     ticket,
                     saved.expect("admitted reply has no journal record"),
                 )));
+                self.record_test_failure(ticket, verdict);
                 verdict
             }
         }
     }
 
-    /// The failed resources and sends, each with the request whose reply failed it: the last
-    /// delivered to it in a turn that stood, or whose reply was refused and so failed it.
-    pub(super) fn test_failures(&self) -> Result<Vec<api::TestFailure>, String> {
-        if self.test_work.is_none() {
-            return Err("reading test failures requires an authored test session".into());
-        }
-        let mut failed = self.engine.test_failures()?;
-        if failed.is_empty() {
-            return Ok(failed);
-        }
-        let turns = self.engine.turns(0);
-        let landed = |turn: usize| {
-            let verdict = turns.get(turn).map(|turn| turn.verdict);
-            matches!(verdict, Some(Verdict::Accepted | Verdict::ReplyRefused))
+    pub fn enable_test_work(&mut self, watch_failures: bool) {
+        self.pending_failures = watch_failures.then(|| Ok(Vec::new()));
+        self.test_work = Some(std::mem::take(&mut self.work));
+    }
+
+    pub fn take_test_work(&mut self) -> Vec<Seen> {
+        std::mem::take(self.test_work.as_mut().expect("test session"))
+    }
+
+    pub fn release_test_work(&mut self, work: Seen) {
+        self.work.push(work);
+    }
+
+    pub fn test_live(&self, ticket: Ticket) -> bool {
+        self.books.outstanding.contains(&ticket)
+    }
+
+    /// A second delivery can clear this failure before the driver reads the next step.
+    fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+        let Some(Ok(events)) = &mut self.pending_failures else {
+            return;
         };
-        let target = |ticket: &Ticket| self.books.held.get(ticket).map(|(_, seen)| &seen.target);
-        for failure in &mut failed {
-            let mut delivered = self.journal.iter().enumerate().rev();
-            failure.ticket = delivered.find_map(|(turn, entry)| match entry {
-                Entry::Deliver(ticket, _)
-                    if landed(turn) && target(ticket) == Some(&failure.target) =>
-                {
-                    Some(*ticket)
-                }
-                _ => None,
-            });
+        if !matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
+            return;
         }
-        Ok(failed)
+        match self.engine.test_failure(&self.books.held[&ticket].1) {
+            Ok(Some(failure)) => events.push(failure),
+            Ok(None) => {}
+            Err(why) => self.pending_failures = Some(Err(why)),
+        }
+    }
+
+    pub(super) fn test_failures(&mut self) -> Result<Vec<api::TestFailure>, String> {
+        match &mut self.pending_failures {
+            Some(Ok(events)) => Ok(std::mem::take(events)),
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("reading failures requires an authored failure assertion".into()),
+        }
     }
 
     pub fn test_delivery(&mut self, ticket: Ticket, reply: Reply) -> Result<Seen, String> {

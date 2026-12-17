@@ -113,7 +113,7 @@ pub trait Resolved {
     fn test_value(&self, _path: &str) -> Result<api::TestValue, String> {
         Err("the engine cannot read authored test values".into())
     }
-    fn test_failures(&self) -> Result<Vec<api::TestFailure>, String> {
+    fn test_failure(&self, _work: &state::Seen) -> Result<Option<api::TestFailure>, String> {
         Err("the engine cannot read authored test failures".into())
     }
     fn screen(&self) -> Result<Vec<String>, String>;
@@ -292,8 +292,8 @@ impl Resolved for CoreEngine {
     fn test_value(&self, path: &str) -> Result<api::TestValue, String> {
         test_value::read(self, path)
     }
-    fn test_failures(&self) -> Result<Vec<api::TestFailure>, String> {
-        Ok(test_value::failures(self))
+    fn test_failure(&self, work: &state::Seen) -> Result<Option<api::TestFailure>, String> {
+        Ok(test_value::failure(self, work))
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         CoreEngine::screen(self)
@@ -515,8 +515,8 @@ impl Begun {
         let hosts = hosts::Running::new(hosts, &dir, app, Some(tell));
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
         let mut state = state::State::new(engine, make, app, name.unwrap_or_default());
-        if test_faults.is_some() {
-            state.enable_test_work();
+        if let Some(faults) = &test_faults {
+            state.enable_test_work(faults.lock().watch_failures);
         }
         state.board_config = Some(board_config);
         let closing = serve(state, (hosts, verifier), inbox, carried, test_faults);
