@@ -3052,6 +3052,7 @@ grow = [
   [3, "Store compact break points and matching edit states as the breaker emits them (LLP 1186 E9, LLP 1197 D3)."],
   [-19, "Separate edit tests from source while bounding retries and resuming after numbered words (LLP 1186 E9, LLP 1197 D3)."],
   [19, "Resolve each system weight and slant through Core Text (LLP 1186.003)."],
+  [4, "Double late edit windows to retain nearby wraps within the retry budget (LLP 1186 E9, LLP 1197 D3)."],
 ]
 
 [[piece]]
