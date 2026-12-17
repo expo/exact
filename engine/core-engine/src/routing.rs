@@ -49,6 +49,8 @@ fn inspected_pair(
     let panel = entries.rows.get(&info.id)?.0;
     (base.modal_group == 0
         && base.column > 0
+        && (panel.presentation == Presentation::Sheet as u32
+            || panel.presentation == Presentation::Inspector as u32)
         && plan
             .route_inspectors
             .binary_search_by_key(&panel.route, |r| r.route.0 + 1)
@@ -85,11 +87,15 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
 pub(super) fn viewport_geometry_from_fold(
     viewport: Constraints,
     fold: &exact_core::layout_seam::ViewportFold,
+    preferences: u32,
 ) -> exact_route::ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
     let dual_screen = fold.cols >= 2;
     if !dual_screen {
-        return exact_route::ViewportGeometry::new(width_px, false);
+        return exact_route::ViewportGeometry {
+            compact_split: preferences & (1 << 30) != 0,
+            ..exact_route::ViewportGeometry::new(width_px, false)
+        };
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
@@ -211,12 +217,13 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
-    let projected = exact_route::project_stacks_for_viewport(
+    let projected = exact_route::project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
         routes.splits(),
         geom,
+        |visit| session.presentation_request(visit),
     );
     #[cfg(exact_native)]
     let mut modal_group_counts: alloc::collections::BTreeMap<u32, u32> =
@@ -417,6 +424,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    pub(super) fn navigate_link(
+        &mut self,
+        id: exact_core::SlotId,
+        value: &str,
+        link_target: Option<&str>,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let session = self.session.as_ref().expect("mounted target");
+        let reader = session.reader();
+        let kind = exact_plan::EventKind::Navigate;
+        let handler = reader.ancestor(id, |i| session.handler(i, kind).is_some());
+        // A Mac window owns its route. Only local navigation goes to the source's router.
+        if let Some(verdict) = link_target
+            .filter(|_| cfg!(exact_host_appkit) || handler.is_none())
+            .and_then(|t| self.open_link_target(value, t))
+        {
+            verdict
+        } else if let Some(id) = handler {
+            self.deliver_action(id, kind, Some(exact_plan::Value::str(value)), writes)
+        } else {
+            self.go(value, writes)
+        }
+    }
+
     pub(super) fn go(&mut self, location: &str, writes: &mut Vec<Write>) -> Verdict {
         self.navigate(
             |table, _, resolve, router| exact_route::go(table, router, &resolve(location)).0,

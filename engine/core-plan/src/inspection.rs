@@ -173,14 +173,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             mapped(catalog::qualified(prefix, value), 1);
         }
     });
-    let native_clipboard = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    );
     let writer = links.property_mask & CLIPBOARD_WRITER != 0;
     let mut required = None;
     let mut admits_clipboard = |site| {
-        native_clipboard
+        host.supports_clipboard()
             && links
                 .clipboard
                 .is_some_and(|check| check(p, site, writer, &mut required))
@@ -512,7 +508,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         if b.kind == BindingKind::Style
             && b.id == exact_schema::StyleId::SafeArea as u16
-            && !matches!(scan.literal(p.code(b.expr)), Ok(code::Value::Str(id)) if exact_schema::safe_area::Ignore::from_plan(p.str(id)).is_some())
+            && code::binding_values::<SELECT>(p, &b, true, false, |value| {
+                exact_schema::safe_area::Ignore::from_plan(value.as_str()?).map(|_| ())
+            })
+            .is_none()
         {
             mapped("value.style.safe_area".into(), 1);
         }
@@ -892,7 +891,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 let b = p.binding(*id);
                 b.kind == BindingKind::Style && b.id == exact_schema::StyleId::Filter as u16
             }) {
-                if !is_leaf(i) || !sites::foreground_text(p, exact_plan::NodesId(i as u32)) {
+                if !is_leaf(i)
+                    || (n.node_type != vocab::NodeType::Image as u8
+                        && !sites::foreground_text(p, exact_plan::NodesId(i as u32)))
+                {
                     let key = "value.style.filter";
                     site(AdmissionSite::Binding(id), key);
                     mapped(key.into(), 1);
@@ -971,20 +973,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         #[cfg(exact_native)]
         if SELECT & PROPERTY_WORDS != 0 && name == Some("TextInput") {
             for id in n.bindings.iter() {
-                let b = p.binding(id);
-                if b.kind == BindingKind::Prop
-                    && b.id == crate::vocab::PropId::Type as u16
-                    && direct(p.code(b.expr), Opcode::Str).is_some_and(|s| {
-                        let word = p.str(exact_plan::StrId(s));
-                        !word.eq_ignore_ascii_case("password")
-                            && !catalog::KEYBOARDS
-                                .iter()
-                                .any(|k| k.eq_ignore_ascii_case(word))
-                    })
+                if bindings[id.0 as usize].literal.is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
                 {
-                    if bindings[id.0 as usize].literal.is_some() {
-                        mapped("value.prop.type".into(), 1);
-                    }
+                    mapped("value.prop.type".into(), 1);
                 }
             }
         }
@@ -1133,6 +1125,9 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 refuse(location, "value.style.control_size".into());
             }
+            if is_style(StyleId::ClipRule) && !sites::literal_clip_rule(p, &n, &b) {
+                refuse(location, "value.style.clip_rule".into());
+            }
             if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))
                 && bindings[id.0 as usize].rule.is_some()
                 && !sites::editor_sizing(p, &n, &b)
@@ -1143,6 +1138,13 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {
                 refuse(location, "value.style.press_haptic".into());
+            }
+            if is_style(StyleId::FlexDirection)
+                && matches!(name, Some("ScrollView" | "List"))
+                && sites::reverses_scroll(p, &b)
+            {
+                let key = exact_core::layout_seam::LayoutRefusalKey::ReverseScroll;
+                refuse(location, key.key().into());
             }
             if name != Some("View") && is_style(StyleId::BackgroundImage) {
                 refuse(location, "value.style.background_image".into());
@@ -1442,18 +1444,16 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
     }
+    #[cfg(any(exact_native, not(exact_core_no_std)))]
+    let sheet_host = host == AdmissionHost::AndroidCanvas
+        || native_tables::uikit_scene(host, links.style_column);
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
-        native.admit(
-            p,
-            native_tables::dialog_sheets(host, links.style_column),
-            &mut a,
-        );
+        native.admit(p, sheet_host, &mut a);
     }
     #[cfg(not(any(exact_native, exact_core_no_std)))]
     if a.used.contains_key("prop.navigationDetent") || a.used.contains_key("prop.navigationGrabber")
     {
-        let sheet_host = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas);
         for node in p.nodes.iter() {
             for b in node
                 .bindings

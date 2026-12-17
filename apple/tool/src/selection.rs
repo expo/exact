@@ -193,8 +193,7 @@ fn scan_required_links(
         requests: requests.then(|| RequestFlag(needs_account())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.slots.iter().any(|s| s.persist && s.owner.is_none()))
-            .then_some(()),
+        settings: (!origin && plan.root_settings_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek && lists)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),
@@ -531,6 +530,7 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
             .iter()
             .any(|b| exact_core_plan::presentation::rotates(&b))
         || press_haptics(plan)
+        || exact_apple_stamp::classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
         || exact_core_plan::lists::places(plan)
@@ -579,6 +579,7 @@ fn selects_style(
             .expect("kernel schema");
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
+            && !exact_core_plan::visibility::declaration(&b)
             && schema["styles"].as_array().unwrap().iter().any(|s| {
                 let field = s["field"].as_str().unwrap();
                 s["bit"].as_u64() == Some(u64::from(b.id)) && selects(s, field)
@@ -610,7 +611,7 @@ pub fn heading(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
 }
 
-fn control_kind(
+pub fn control_kind(
     plan: &exact_plan::Plan,
     n: &exact_plan::NodesRow,
 ) -> Option<exact_schema::ControlKind> {
@@ -832,6 +833,7 @@ pub(crate) fn style_refusals_for_product(
                 .extend(ancestor_nodes(plan, Some(exact_plan::NodesId(site)), None).map(|id| id.0));
         }
     }
+    let menus = std::cell::OnceCell::new();
     exact_apple_stamp::classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -839,6 +841,7 @@ pub(crate) fn style_refusals_for_product(
                 exact_apple_stamp::classify::uikit_node_style(plan, exact_plan::NodesId(i as u32));
             let reorder_handle = has_reorder_handle(plan, &n);
             let (parents, promoted) = (&parents, &promoted);
+            let menus = &menus;
             let competing_pan = n
                 .handlers
                 .iter()
@@ -878,6 +881,10 @@ pub(crate) fn style_refusals_for_product(
                         return Some((i as u32, name));
                     }
                     let carried = carried
+                        // UIKit positions only admitted menu popovers itself.
+                        || (id == StyleId::PositionArea as u32
+                            && n.node_type == NodeType::View as u8
+                            && menus.get_or_init(|| crate::admit::bar_menu_nodes(plan)).contains(&exact_plan::NodesId(i as u32)))
                         || (tier2 && tier2_carried_style(id))
                         || (gesture && gesture_carried_style(id))
                         || (reorder_handle && id == StyleId::TouchAction as u32)
@@ -886,6 +893,7 @@ pub(crate) fn style_refusals_for_product(
                 })
                 .chain(competing_pan.then_some((i as u32, "pan")))
         })
+        .filter(|&(id, _)| !crate::admit::inactive_site(plan, exact_plan::NodesId(id)))
         .chain(exact_core_plan::presentation::invalid_handles(plan))
         .collect()
 }
@@ -1280,53 +1288,46 @@ pub fn keyboard_geometry(plan: &exact_plan::Plan) -> bool {
         .any(|h| h.event == exact_plan::EventKind::Keyboardgeometrychange)
 }
 
-/// Preferences need reports on trait changes even at a fixed window size.
-pub fn viewport_preferences(plan: &exact_plan::Plan) -> bool {
+fn reads_viewport(plan: &exact_plan::Plan, names: &[&str]) -> bool {
     plan.resources.iter().any(|res| {
-        plan.str(res.source) == "exactViewport"
-            && plan.type_(res.ty).fields.iter().any(|id| {
-                matches!(
-                    plan.str(plan.field(id).name),
-                    "prefersReducedMotion"
-                        | "prefersReducedTransparency"
-                        | "prefersContrast"
-                        | "prefersColorScheme"
-                )
-            })
+        let reads = |id| names.contains(&plan.str(plan.field(id).name));
+        plan.str(res.source) == "exactViewport" && plan.type_(res.ty).fields.iter().any(reads)
     })
 }
 
-/// Opt-in foldable posture & layout-region sampling selection (`LLP 1245.000` S1, `P9`).
-///
-/// Select sampling for split routes, viewport fields and styles that read fold geometry.
+/// Preferences need reports on trait changes even at a fixed window size.
+pub fn viewport_preferences(plan: &exact_plan::Plan) -> bool {
+    reads_viewport(
+        plan,
+        &[
+            "screenReader",
+            "prefersReducedMotion",
+            "prefersReducedTransparency",
+            "prefersContrast",
+            "prefersColorScheme",
+        ],
+    )
+}
+
+/// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
 pub fn fold_env(plan: &exact_plan::Plan) -> bool {
     if !plan.route_splits.is_empty() || keyboard_geometry(plan) || viewport_preferences(plan) {
         return true;
     }
-    let reads_viewport_fold = plan.resources.iter().any(|res| {
-        if plan.str(res.source) != "exactViewport" {
-            return false;
-        }
-        let ty = plan.type_(res.ty);
-        if ty.kind != exact_plan::TypeKind::Record {
-            return false;
-        }
-        ty.fields.iter().any(|field_id| {
-            matches!(
-                plan.str(plan.field(field_id).name),
-                "devicePosture"
-                    | "horizontalViewportSegments"
-                    | "verticalViewportSegments"
-                    | "segments"
-                    | "safeAreaTop"
-                    | "safeAreaRight"
-                    | "safeAreaBottom"
-                    | "safeAreaLeft"
-                    | "keyboardHeight"
-            )
-        })
-    });
-    if reads_viewport_fold {
+    if reads_viewport(
+        plan,
+        &[
+            "devicePosture",
+            "horizontalViewportSegments",
+            "verticalViewportSegments",
+            "segments",
+            "safeAreaTop",
+            "safeAreaRight",
+            "safeAreaBottom",
+            "safeAreaLeft",
+            "keyboardHeight",
+        ],
+    ) {
         return true;
     }
     style_reads(plan, |_, _, text| {

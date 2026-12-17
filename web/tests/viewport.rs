@@ -55,6 +55,39 @@ fn publish(
     (temp, result)
 }
 #[test]
+fn screen_reader_status_is_unknown_in_browser_documents() {
+    let source = r#"type Window = { screenReader: string }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text viewport.screenReader
+"#;
+    let (temp, result) = publish("reader", source, false, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("reader/index.html")).unwrap();
+    assert!(html.contains(">unknown<"));
+}
+
+#[test]
+fn arrangement_availability_is_false_in_browser_documents() {
+    let source = r#"type Window = { arrangementAvailable: bool }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text (viewport.arrangementAvailable ? "Native panes" : "Authored panes")
+"#;
+    for development in [false, true] {
+        let (temp, result) = publish("panes", source, false, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("panes/index.html")).unwrap();
+        assert!(html.contains(">Authored panes<"));
+        let wrong = source.replace(": bool", ": number");
+        let (_, refusal) = publish("invalid", &wrong, false, development);
+        assert_ne!(refusal.exit_code, 0);
+    }
+}
+
+#[test]
 fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
     let declarations = include_str!("fixtures/viewport/unprovided.contract");
     for field in exact_plan_analysis::viewport::FIELDS.iter().filter(|f| {
@@ -64,6 +97,7 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "devicePixelRatio",
             "pointer",
             "accessibilityTextSize",
+            "arrangementAvailable",
             "prefersColorScheme",
             "prefersReducedMotion",
             "prefersReducedTransparency",

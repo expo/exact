@@ -6,6 +6,12 @@ enum SceneTable: UInt32 {
   case chromeitem = 2
   case covered = 3
   case paint = 4
+  case textcolour = 5
+}
+
+struct ExactSceneTextColour {
+  var light: UInt32
+  var dark: UInt32
 }
 
 struct ExactScenePaint {
@@ -53,6 +59,7 @@ struct ExactSceneCovered {
   var whole: UInt32
 }
 
+enum SceneRole { case none, group }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 
 struct ExactSceneNode {
@@ -100,28 +107,40 @@ final class Snapshot {
   func text(_ id: UInt32) -> String { subtitles[id] ?? "" }
   let store = FakeSideStore()
   var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(store).toOpaque() }
+  var groups: Set<UInt32> = []
+  func role(_ id: UInt32) -> SceneRole { groups.contains(id) ? .group : .none }
   var kids: [UInt32: [UInt32]] = [:]
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var chromeItems: [UInt32: ExactSceneChromeItem] = [:]
   var kinds: [UInt32: SceneKind] = [:]
+  var colours: [UInt32: ExactSceneTextColour] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
   var covered: [UInt32: ExactSceneCovered] = [:]
-  var all: [UInt32] { Array(chromes.keys) + Array(covered.keys) + Array(chromeItems.keys) }
+  var entries: [ExactSceneEntry] = []
+  var mounting: [UInt32] = []
+  var all: [UInt32] {
+    mounting + Array(chromes.keys) + Array(covered.keys) + Array(chromeItems.keys)
+  }
   var blockedTargets: Set<UInt32> = []
+  var generations: [UInt32: UInt32] = [:]
 
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func node(_ id: UInt32) -> ExactSceneNode? {
-    ExactSceneNode(kind: (kinds[id] ?? .button).rawValue, node: id, generation: 7)
+    ExactSceneNode(
+      kind: (kinds[id] ?? .button).rawValue, node: id, generation: generations[id] ?? 7)
   }
   func parent(_ id: UInt32) -> Int64 {
     kids.first { $0.value.contains(id) }.map { Int64($0.key) } ?? -1
   }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !blockedTargets.contains(id) }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    node(id)?.generation == generation && !blockedTargets.contains(id)
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .chrome: return chromes[id] as? T
     case .chromeitem: return chromeItems[id] as? T
     case .covered: return covered[id] as? T
+    case .textcolour: return colours[id] as? T
     case .paint: return paints[id] as? T
     }
   }
@@ -162,6 +181,24 @@ final class SessionView: UIView {
 
 @MainActor func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
   host.glassItems.contains(id)
+}
+
+@MainActor func layoutSearchPanes(_ host: SessionView) {}
+@MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
+  frame
+}
+@MainActor func tabBarOwnsOutletHook(_ host: SessionView, _ outlet: UInt32) -> Bool { false }
+@MainActor func layoutTabBarHostHook(_ host: SessionView) {}
+@MainActor func restoreExitOrderHook(_ host: SessionView) {}
+@MainActor func columnContainer(_ nav: UINavigationController) -> UIViewController { nav }
+
+extension SessionView {
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
+  func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
+  func layoutSplitColumns(_ outlet: UInt32) {}
+  func splitColumnCount(_ outlet: UInt32) -> Int { 1 }
+  func splitColumnNavs() -> [UINavigationController] { [] }
+  func splitColumnOwner(_ nav: UINavigationController) -> (outlet: UInt32, column: UInt32)? { nil }
 }
 
 @main
@@ -221,6 +258,7 @@ struct ChromeBarItemsMain {
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 24] =
       "0:9:gearshape8:Settings"
 
+    snap.colours[24] = ExactSceneTextColour(light: 0xff00_00ff, dark: 0x0000_ffff)
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
@@ -245,9 +283,19 @@ struct ChromeBarItemsMain {
       "rightmost item must be Settings, got \(String(describing: rightItems[0].accessibilityLabel))"
     )
     check(rightItems[0].image != nil, "SF Symbol trailing button must carry UIImage")
+    check(rightItems[0].title == "Settings", "overflow lost the symbol button's name")
     check(
       rightItems[1].title == "Restore",
       "second-from-right item must be Restore, got \(String(describing: rightItems[1].title))")
+
+    let light = UITraitCollection(userInterfaceStyle: .light)
+    let dark = UITraitCollection(userInterfaceStyle: .dark)
+    let gear = rightItems[0]
+    check(
+      gear.tintColor?.resolvedColor(with: light) == UIColor.red
+        && gear.tintColor?.resolvedColor(with: dark) == UIColor.blue,
+      "symbol item lost its authored foreground")
+    check(rightItems[1].tintColor == nil, "unstyled item must inherit UIKit tint")
 
     // Re-applying with unchanged spec keeps exact UIBarButtonItem instances (P1).
     session.applyNavigationChrome(changed: true, coverage: [])
@@ -255,6 +303,16 @@ struct ChromeBarItemsMain {
       detailVC.navigationItem.rightBarButtonItems?[1] === rightItems[1],
       "unchanged ChromeItem must reuse UIBarButtonItem instance"
     )
+
+    snap.colours[24] = ExactSceneTextColour(light: 0x0000_ffff, dark: 0xff00_00ff)
+    session.refreshChromeItemTints([24])
+    check(
+      detailVC.navigationItem.rightBarButtonItems?[0] === gear
+        && gear.tintColor?.resolvedColor(with: light) == UIColor.blue,
+      "foreground change missed or replaced the symbol item")
+    snap.colours[24] = nil
+    session.refreshChromeItemTints([24])
+    check(gear.tintColor == nil, "removed foreground must restore UIKit tint")
 
     // Test identifier updates propagate live onto projected UIBarButtonItems after apply.
     session.updateChromeBarItemTestIdentifier(23, "restore-btn")
@@ -285,6 +343,19 @@ struct ChromeBarItemsMain {
       detailVC.navigationItem.rightBarButtonItems?[1].title == "Restoring",
       "scoped itemRoutes update must update Restore title to Restoring"
     )
+
+    // An outstanding action cannot acquire a new target when the same face is rebound.
+    snap.blockedTargets.remove(23)
+    let old = detailVC.navigationItem.rightBarButtonItems![1]
+    snap.generations[23] = 8
+    session.applyNavigationChrome(changed: true, coverage: [])
+    old.primaryAction?.performWithSender(nil, target: nil)
+    check(session.pressed.count == 1, "old bar action reached the replacement node")
+    let fresh = detailVC.navigationItem.rightBarButtonItems![1]
+    fresh.primaryAction?.performWithSender(nil, target: nil)
+    check(
+      session.pressed.count == 2 && session.pressed.last?.0 == 23 && session.pressed.last?.1 == 8,
+      "replacement bar action did not reach its own generation")
 
     // A covered header has no layout frames. Its filled box still supplies the
     // face of the native item, including the time before the image arrives.
@@ -397,6 +468,48 @@ struct ChromeBarItemsMain {
       bar.rightBarButtonItems?.count == 2 && bar.rightBarButtonItems?.last === filter,
       "removing an action displaced its neighbour")
 
+    if #available(iOS 26, *) {
+      // The nested wrapper is transparent. Only authored groups split shared glass.
+      bar.rightBarButtonItems = [filter]
+      snap.kids[21] = [22, 30]
+      snap.kids[30] = [31, 32]
+      snap.kids[31] = [23]
+      snap.kids[32] = [24]
+      snap.groups = [30, 31]
+      func refresh() {
+        session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      }
+      refresh()
+      let divided = bar.rightBarButtonItems ?? []
+      check(
+        divided.count == 4 && divided[0] === filter && divided[1].title == "Settings"
+          && divided[2].primaryAction == nil && divided[2].menu == nil
+          && divided[3].title == "Done",
+        "nested toolbar group lost its boundary")
+      refresh()
+      check(bar.rightBarButtonItems == divided, "unchanged group replaced its items")
+      snap.groups = [30]
+      refresh()
+      let joined = bar.rightBarButtonItems ?? []
+      check(
+        joined.count == 3 && joined[0] === filter && joined[1].title == "Settings"
+          && joined[2].title == "Done", "one group retained a spacer")
+      snap.groups = [32]
+      refresh()
+      check(bar.rightBarButtonItems?.count == 4, "ungrouped neighbour shared the group")
+      snap.chromeItems[23]?.flags = 0
+      refresh()
+      let left = bar.leftBarButtonItems ?? []
+      check(left.contains(tools) && left.count == 3, "trailing group crossed to leading side")
+      snap.groups.insert(31)
+      bar.leftBarButtonItems = left.filter { $0 !== tools }
+      refresh()
+      let separated = bar.leftBarButtonItems ?? []
+      check(
+        separated.count == 3 && separated[0].title == "Profile" && separated[2].title == "Done",
+        "leading group lost its boundary")
+      bar.leftBarButtonItems = separated + [tools]
+    }
     // Hiding the bar removes its projected buttons and reveals the header.
     snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)
     snap.covered.removeValue(forKey: 21)
@@ -413,6 +526,28 @@ struct ChromeBarItemsMain {
       "hidden bar must clear rightBarButtonItems")
     check(
       detailVC.navigationItem.leftBarButtonItems == nil, "hidden bar must clear leftBarButtonItems")
+
+    // Only the overlay and the outlet share a parent. A scroll view owns
+    // the order of its document relative to the native edge and indicators.
+    let overlay = UIView()
+    let scroll = UIScrollView()
+    let document = UIView()
+    let decoration = UIView()
+    session.addSubview(overlay)
+    detailVC.view.addSubview(scroll)
+    scroll.addSubview(document)
+    scroll.addSubview(decoration)
+    session.views = [43: scroll, 44: document, 45: overlay]
+    snap.mounting = [1, 43, 44, 45]
+    let original = scroll.subviews
+    for _ in 0..<2 {
+      session.layoutEntries()
+      check(
+        session.subviews.last === overlay && nav.view.superview === session,
+        "navigation covered a later sibling")
+      check(
+        scroll.subviews == original, "navigation raised the document above native scroll chrome")
+    }
 
     print("CHROME_BAR_ITEMS_PASSED")
     exit(0)

@@ -156,15 +156,10 @@ extension SessionView {
       let removedEntries = Set(
         revision.removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
       #if BACK_GUARDS
-        #if RESIDENT
-          let navChanged =
-            whole || !removedEntries.isEmpty
-            || (usesBackGuards
-              ? changesNavigation(revision.entries, from: snapshot) : !revision.entries.isEmpty)
-        #else
-          let navChanged =
-            whole || !removedEntries.isEmpty || changesNavigation(revision.entries, from: snapshot)
-        #endif
+        let navChanged =
+          whole || !removedEntries.isEmpty
+          || (backGuardsActive
+            ? changesNavigation(revision.entries, from: snapshot) : !revision.entries.isEmpty)
         let entryChanges = navChanged ? revision.entries : UnsafeBufferPointer(start: nil, count: 0)
       #else
         let entryChanges = revision.entries
@@ -244,9 +239,21 @@ extension SessionView {
     #if SCROLL && VIEWPORT && NAV_CHROME
       // Navigation can retag a controller without moving its view.
       var checkScrollRoutes = navChanged && !scrollInsets.routes.isEmpty
+      // Removing an inline header can briefly enlarge the list before
+      // UIKit reveals the bar. Save the reader before that frame clamps it.
+      var barReaders: [(UInt32, UIScrollView, ViewportScrollInsets.Position)] = []
       let insetBarChanges =
-        revision.chrome.compactMap {
-          ((chrome($0.node)?.bar ?? 2) == 2) != ($0.bar == 2) ? $0.node : nil
+        revision.chrome.compactMap { row -> UInt32? in
+          let old = chrome(row.node)
+          guard ((old?.bar ?? 2) == 2) != (row.bar == 2) else { return nil }
+          if old != nil, row.bar != 2, row.scroll != 0,
+            scrollInsets.routes[row.scroll] == .some(row.node),
+            let list = views[row.scroll] as? UIScrollView
+          {
+            let position = ViewportScrollInsets.Position(list)
+            if !position.top { barReaders.append((row.scroll, list, position)) }
+          }
+          return row.node
         }
         + revision.removals.compactMap {
           $0.table == SceneTable.chrome.rawValue ? UInt32(truncatingIfNeeded: $0.key) : nil
@@ -299,11 +306,19 @@ extension SessionView {
     adoptRecycledViews(recycled)
     let pairedChildSet = recycledPairedChildren(recycle, snapshot)
     #if NAVIGATION
-      if navChanged { try presentEntries(animatePush: prevAnim && !whole) }
-      #if BACK_GUARDS && RESIDENT
-        if usesBackGuards { applyBackGuards(revision.entries) }
-      #elseif BACK_GUARDS
-        applyBackGuards(revision.entries)
+      if navChanged {
+        try presentEntries(animatePush: prevAnim && !whole)
+        // A retained scroll view can already expose its accessibility elements while still
+        // blocking touches. Select gates from the change in coverage before updating views.
+        if !whole {
+          let changedEntries: [UInt32] = entryNodes.filter {
+            snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
+          }
+          gates.formUnion(snapshot.subtree(changedEntries))
+        }
+      }
+      #if BACK_GUARDS
+        if backGuardsActive { applyBackGuards(revision.entries) }
       #endif
     #endif
     publishShownInputs(snapshot, session)
@@ -450,6 +465,34 @@ extension SessionView {
       }
     }
     let (frameSet, orderSet, tailSet) = (Set(frames), Set(ordered), Set(tailOrdered))
+    #if SCROLL || NOTES
+      #if VIEWPORT && SCROLL
+        var positions: [UInt32: ViewportScrollInsets.Position] = [:]
+      #endif
+      func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
+        if scroll.contentSize != size {
+          #if VIEWPORT && SCROLL
+            if positions[id] == nil {
+              if scrollInsets.cover || usesScrollPadding(self) { positions[id] = .init(scroll) }
+            }
+          #endif
+          scroll.contentSize = size
+        }
+      }
+      for extent in revision.scroll_extents {
+        let id = extent.node
+        scrolls.insert(id)
+        // Grow before UIKit clamps to the new frame and shrink after the frame fits.
+        guard frameSet.contains(id), let scroll = views[id] as? UIScrollView,
+          !(scroll is UITextView), scroll.contentSize != .zero
+        else { continue }
+        let old = scroll.contentSize
+        let size = CGSize(
+          width: max(old.width, CGFloat(extent.width)),
+          height: max(old.height, CGFloat(extent.height)))
+        resizeScroll(scroll, id, size)
+      }
+    #endif
     orderIndex = [:]
     orderKeeps.removeAll(keepingCapacity: true)
     var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
@@ -499,10 +542,6 @@ extension SessionView {
     orderIndex = nil
     orderKeeps.removeAll(keepingCapacity: true)
     #if SCROLL || NOTES
-      #if VIEWPORT && SCROLL
-        var positions: [UInt32: ViewportScrollInsets.Position] = [:]
-      #endif
-      scrolls.formUnion(revision.scroll_extents.map(\.node))
       for removal in revision.removals where removal.table == SceneTable.scrollextent.rawValue {
         scrolls.insert(UInt32(truncatingIfNeeded: removal.key))
       }
@@ -514,12 +553,7 @@ extension SessionView {
               rawValue: Int(scrollRow?.keyboard_dismissal ?? 0)) ?? .none
           if scroll.keyboardDismissMode != dismissal { scroll.keyboardDismissMode = dismissal }
           let size = snapshot.scrollExtent(id)
-          if scroll.contentSize != size {
-            #if VIEWPORT && SCROLL
-              if scrollInsets.cover || usesScrollPadding(self) { positions[id] = .init(scroll) }
-            #endif
-            scroll.contentSize = size
-          }
+          resizeScroll(scroll, id, size)
           #if APPEARANCE
             if let sceneScroll = scroll as? SceneScroll {
               sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
@@ -528,21 +562,13 @@ extension SessionView {
         }
       }
     #endif
-    var gateSubtrees = snapshot.subtree(movedChildren)
-    #if NAVIGATION
-      if navChanged {
-        gateSubtrees += snapshot.subtree(
-          entryNodes.filter {
-            snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
-          })
-      }
-    #endif
+    let movedSubtrees = snapshot.subtree(movedChildren)
     #if ACCESSIBILITY_HIDDEN
       if !whole { projectUnmountedHidden() }
-      gates.formUnion(gateSubtrees)
+      gates.formUnion(movedSubtrees)
     #else
       gates.formUnion(
-        gateSubtrees.filter { views[$0]?.accessibilityElementsHidden != snapshot.inert($0) })
+        movedSubtrees.filter { views[$0]?.accessibilityElementsHidden != snapshot.inert($0) })
     #endif
     #if AUTHORED_INERT
       let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)
@@ -645,9 +671,30 @@ extension SessionView {
         || revision.removals.contains { $0.table == SceneTable.chrome.rawValue }
       var itemRoutes = removedChromeItemRoutes
       for row in revision.chrome_items { itemRoutes.insert(row.route) }
+      // A wrapper can change groups without changing any button row.
+      if !chromeChanged,
+        !reordered.isEmpty || !revision.roles.isEmpty
+          || revision.removals.contains(where: { $0.table == SceneTable.authored.rawValue })
+      {
+        for route in ancestors where entryByNode[route] != nil {
+          if let header = chrome(route)?.header, header != 0,
+            touched.contains(header) || ancestors.contains(header)
+          {
+            itemRoutes.insert(route)
+          }
+        }
+      }
       applyNavigationChrome(
         changed: chromeChanged, coverage: coverage, itemRoutes: itemRoutes, gates: gates,
         nodesRemoved: !removed.isEmpty)
+      #if SCROLL && VIEWPORT
+        for (id, list, position) in barReaders where views[id] === list {
+          restoreBarReader(list, position)
+        }
+      #endif
+      #if BUTTON
+        refreshChromeItemTints(touched)
+      #endif
       if !chromeChanged { refreshChromeTitles(touched) }
       refreshChromeBadges(self, touched, ancestors)
       let titleCoverageChanged = chromeChanged || !coverage.isEmpty
@@ -669,8 +716,11 @@ extension SessionView {
           revision, mounted: created + replaced + reparented + movedRoots + entryScope)
       }
     #endif
-    #if APPEARANCE && (SCROLL || NOTES)
-      applySectionHeaders(self, snapshot, scrolls, touched)
+    #if APPEARANCE
+      groupedLines.apply(self, snapshot, touched, ancestors)
+      #if SCROLL || NOTES
+        applySectionHeaders(self, snapshot, scrolls, touched)
+      #endif
     #endif
     announceModal()
     #if ALERTS
@@ -684,6 +734,7 @@ extension SessionView {
     #endif
     syncReorderScene()
     syncTabBarHostHook(self)
+    syncArrangements(self, revision)
     flushPendingBeginRefreshingHook(self)
     applyTransformDeltaHook(self, revision)
     syncMotionApplyHook(self, touched.union(gates))
@@ -692,6 +743,7 @@ extension SessionView {
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
+    applySystemBars(self, revision)
     return autofocus
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
@@ -788,6 +840,7 @@ extension SessionView {
       view.removeFromSuperview()
     }
     #if APPEARANCE
+      groupedLines.retire(id, departing)
       if let layer = layers.removeValue(forKey: id) {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
         #if NAVIGATION || ALERTS
@@ -835,7 +888,7 @@ extension SessionView {
       view.accessibilityLabel =
         (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
     }
-    setSceneTraits(self, view, role.traits.union(disabled ? .notEnabled : []))
+    setSceneTraits(self, view, role.traits(for: n.kind).union(disabled ? .notEnabled : []))
     if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
@@ -1042,7 +1095,7 @@ extension SessionView {
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
-      if parent == nil { parent = resultParent(self, id) }
+      if parent == nil { parent = arrangedParent(self, id) ?? resultParent(self, id) }
       if parent == nil { entryPlacement(id) }
     #endif
     var anchor: Int64 = -1
@@ -1217,7 +1270,7 @@ extension SessionView {
           // when the label's origin is on a pixel. Never lose a final line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
-        frameView(object, backing)
+        frameView(object, stripBacking(object, backing))
       }
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }
@@ -1402,3 +1455,10 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits
 }
+
+@inline(__always) private func stripBacking<T: UIView>(_: T, _ frame: CGRect) -> CGRect { frame }
+
+@inline(__always) private func syncArrangements<T: UIView>(_: T, _: Revision) {}
+@inline(__always) private func arrangedParent<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
+
+@inline(__always) private func applySystemBars<T: UIView>(_: T, _: Revision) {}

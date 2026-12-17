@@ -1,11 +1,20 @@
 //! Selected Canvas 2D engine wrapper over [`CoreEngine`].
 #![cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 
-use super::draw_records::{CanvasKey, DrawRecords, SurfaceInputs};
+pub use super::draw_records::CanvasBinding;
+use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
 use super::*;
 use std::collections::BTreeSet;
+
+/// Inert until the owner commits the verified drawing release.
+pub struct DrawingPresentation<const DATA: bool, const SELECT: u32> {
+    session: u64,
+    edit: exact_core_plan::presentation::literals::Edit,
+    admitted: Admitted<DATA, SELECT>,
+    sites: publication::Sites<SELECT>,
+}
 
 /// Authority for HTTP, app calls, or a Canvas 2D draw on [`CoreDrawing`].
 #[derive(Clone, Debug)]
@@ -81,6 +90,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
+fn check_scale(scale: f64) -> Result<(), String> {
+    if !scale.is_finite() || scale <= 0. {
+        return Err("supply a positive finite Canvas 2D scale".into());
+    }
+    Ok(())
+}
+
 fn draw_ticket(identity: &DrawIdentity) -> Ticket {
     u64::MAX - identity.version
 }
@@ -90,6 +106,72 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    /// Check the complete candidate without disturbing the current frame or its work.
+    pub fn prepare_presentation(
+        &self,
+        plan: Plan,
+    ) -> Result<DrawingPresentation<DATA, SELECT>, String> {
+        let shared = exact_core_plan::PlanRef::new(plan);
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.core.links)?;
+        let sites = publication::Sites::new(shared.clone(), admitted.used(), self.core.links)?;
+        let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
+            self.core.plan.clone(),
+            shared,
+            self.core.links,
+        )?;
+        Ok(DrawingPresentation {
+            session: self.core.session_id(),
+            edit,
+            admitted,
+            sites,
+        })
+    }
+
+    /// Retain service capabilities and retire every pre-edit drawing version.
+    pub fn apply_presentation(
+        &mut self,
+        prepared: DrawingPresentation<DATA, SELECT>,
+    ) -> Result<(), String> {
+        let DrawingPresentation {
+            session,
+            edit,
+            admitted,
+            mut sites,
+        } = prepared;
+        if session != self.core.session_id() || self.flight.is_some() {
+            return Err("Apply a drawing edit to its owner after the current frame.".into());
+        }
+        let core = &mut self.core;
+        core.session
+            .as_mut()
+            .ok_or("Open the drawing first.")?
+            .apply_presentation(edit, core.links, &core.view.sites.roots)?;
+        sites.back_guards = core.view.sites.back_guards;
+        #[cfg(exact_canvas_images)]
+        {
+            sites.portable_symbols = core.view.sites.portable_symbols;
+        }
+        sites.roots = core::mem::take(&mut core.view.sites.roots);
+        core.plan = sites.plan.clone();
+        core.admitted = admitted;
+        core.view.sites = sites;
+        core.view.last = None;
+        core.view.status.changed(true);
+        self.draws.rescale();
+        self.committed_inputs();
+        Ok(())
+    }
+
+    /// Replace the backing pixels without changing layout or withdrawing a frame in flight.
+    pub fn set_backing_scale(&mut self, scale: f64) -> Result<(), String> {
+        check_scale(scale)?;
+        if self.scale != scale {
+            self.scale = scale;
+            self.draws.rescale();
+        }
+        Ok(())
+    }
+
     /// Borrow the underlying [`CoreEngine`] (matches `Drawing::calling`).
     pub fn calling(&self) -> &CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &self.core
@@ -112,9 +194,7 @@ where
                 "select Canvas 2D before boot, for a plan that names a registered drawer".into(),
             );
         }
-        if !scale.is_finite() || scale <= 0. {
-            return Err("supply a positive finite Canvas 2D scale".into());
-        }
+        check_scale(scale)?;
         #[cfg(exact_app_calls)]
         let resources = Resources::new(&core.plan, drawers);
         Ok(Self {
@@ -159,6 +239,27 @@ where
 
     pub fn drawing_only(&self) -> bool {
         self.flight.is_some_and(|flight| flight.scene.is_none())
+    }
+
+    /// Terminal image sizes describe the acknowledged drawing revision.
+    /// A draw alone can advance it without changing the core scene.
+    pub fn terminal_image_sizes(&mut self, sizes: &[exact_image_api::ImageSize]) -> Verdict {
+        let Some(shown) = self.shown else {
+            return Verdict::Dropped;
+        };
+        if sizes.iter().any(|size| size.revision != shown.outer) {
+            return Verdict::Dropped;
+        }
+        let verdict = self.core.image_sizes_for_scene(
+            self.core.view.scene.session(),
+            shown.outer,
+            self.scene_generation(),
+            sizes,
+        );
+        if verdict == Verdict::Accepted {
+            self.committed_inputs();
+        }
+        verdict
     }
 
     #[cfg(exact_canvas_images)]
@@ -255,13 +356,11 @@ where
         Ok(result)
     }
 
-    fn committed_inputs(&mut self) {
+    fn bindings(&self, names: &BTreeSet<String>) -> Vec<CanvasBinding> {
         let Some(session) = self.core.session.as_ref() else {
-            return;
+            return Vec::new();
         };
-        let now_ms = session.now();
-        let evaluated =
-            session.evaluate_canvas_surfaces(&self.core.view.sites.roots, &self.drawers);
+        let evaluated = session.evaluate_canvas_surfaces(&self.core.view.sites.roots, names);
         let reader = session.reader();
         let mut live = Vec::with_capacity(evaluated.len());
         for (slot, name, names, values) in evaluated {
@@ -275,17 +374,24 @@ where
                 let Some(generation) = self.core.node_generation(node) else {
                     continue;
                 };
-                live.push((
-                    (node, generation),
-                    SurfaceInputs {
-                        node,
-                        name,
-                        names,
-                        values,
-                    },
-                ));
+                live.push(CanvasBinding {
+                    node,
+                    generation,
+                    name,
+                    names,
+                    values,
+                });
             }
         }
+        live
+    }
+
+    fn committed_inputs(&mut self) {
+        let Some(session) = self.core.session.as_ref() else {
+            return;
+        };
+        let now_ms = session.now();
+        let live = self.bindings(&self.drawers);
         self.draws.observe(live, now_ms);
         #[cfg(exact_app_calls)]
         self.draws.wake(std::mem::take(&mut self.resources.ready));
@@ -726,10 +832,86 @@ where
     }
 
     fn take_canvas_revision(&mut self) -> Result<Option<CanvasPublication>, String> {
+        self.publish_canvas(false, Engine::take_revision)
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreDrawing<DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    /// Keep the sparse display metadata in step with the outer canvas revision.
+    /// Pass the last companion back on each call, including after a drawing-only frame.
+    pub fn take_canvas_with_display(
+        &mut self,
+        display: &mut TerminalCompanion,
+    ) -> Result<Option<CanvasPublication>, String> {
+        self.publish_display(display, false)
+    }
+
+    /// Publish mounted surfaces managed by the host alongside the display and draw lists.
+    /// Pass the same provider names and last bindings from the first frame onward.
+    /// Resolve child IDs and generations from this publication's scene after applying it.
+    pub fn take_canvas_with_bindings(
+        &mut self,
+        display: &mut TerminalCompanion,
+        providers: &BTreeSet<String>,
+        bindings: &mut Vec<CanvasBinding>,
+    ) -> Result<Option<CanvasPublication>, String> {
+        if self.flight.is_some() {
+            return Ok(None);
+        }
+        if !providers.is_disjoint(&self.drawers) {
+            return Err("a canvas surface cannot have both a drawer and a host provider".into());
+        }
+        let next = self.bindings(providers);
+        let frame = self.publish_display(display, next != *bindings)?;
+        if frame.is_some() {
+            *bindings = next;
+        }
+        Ok(frame)
+    }
+
+    fn publish_display(
+        &mut self,
+        display: &mut TerminalCompanion,
+        bindings_changed: bool,
+    ) -> Result<Option<CanvasPublication>, String> {
+        let whole = self.whole;
+        let frame = self.publish_canvas(bindings_changed, |core| {
+            Ok(core
+                .take_revision_with_display(Some(display))?
+                .map(|(scene, next)| {
+                    *display = next;
+                    scene
+                }))
+        })?;
+        if let Some(frame) = &frame {
+            let revision = frame.scene.header.revision;
+            if whole {
+                *display = self.core.extract_terminal_companion::<true>(revision);
+            } else {
+                display.revision = revision;
+            }
+        }
+        Ok(frame)
+    }
+
+    fn publish_canvas(
+        &mut self,
+        bindings_changed: bool,
+        take: impl FnOnce(
+            &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        ) -> Result<Option<Revision>, String>,
+    ) -> Result<Option<CanvasPublication>, String> {
         if self.flight.is_some() {
             return Ok(None);
         }
         self.refresh();
+        if self.draws.waiting_for_scale() {
+            return Ok(None);
+        }
         #[cfg(exact_canvas_images)]
         if self.waiting_on_canvas_mount() {
             return Ok(None);
@@ -760,7 +942,7 @@ where
                 (scene, None)
             }
         } else {
-            let core = self.core.take_revision()?;
+            let core = take(&mut self.core)?;
             let scene_ack = core.as_ref().map(|scene| {
                 let h = scene.header;
                 self.scene = Some(SceneHead {
@@ -771,7 +953,7 @@ where
             });
             let scene = match core {
                 Some(scene) => scene,
-                None if self.draws.ready() => {
+                None if bindings_changed || self.draws.ready() => {
                     let last = self
                         .scene
                         .as_ref()

@@ -237,6 +237,10 @@ fn exercise_scroll_actions(worker: bool) {
       scrollIntoView("inbox", rowId, offset=-7)
   action reveal
     scrollIntoView("page-end", inline="end")
+  action nudge
+    scrollBy("strip", 200, 0)
+    scrollBy("inbox", 0, -16)
+    scrollBy("strip", -48, 0)
   action paged(x: number, y: number, e: ScrollEvent)
     page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
   view
@@ -256,7 +260,7 @@ fn exercise_scroll_actions(worker: bool) {
         text `${inset}` testId="inset"
         text position testId="reading"
       text page testId="page"
-      scroll width=240 height=60 border-radius=12 overflow-x="auto" overflow-y="hidden" scroll=paged testId="strip" scroll-padding-right=20
+      scroll id="strip" width=240 height=60 border-radius=12 overflow-x="auto" overflow-y="hidden" scroll=paged testId="strip" scroll-padding-right=20
         row width=720 height=40 flex-shrink=0
           text "Pages" width=540
           column id="page-end" scroll-margin-right=8 width=40 height=40
@@ -270,6 +274,7 @@ fn exercise_scroll_actions(worker: bool) {
         button "Earlier" press=seek("r50", 4) testId="earlier"
         button "Missing" press=seek("absent", 2) testId="missing"
         button "Reveal" press=reveal testId="reveal"
+        button "Nudge" press=nudge testId="nudge"
       button "Change targets" press=advance testId="advance"
       text `${stage}` testId="stage"
       scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type=(stage == 3 ? "x proximity" : "x mandatory") testId="pages"
@@ -714,12 +719,12 @@ fn exercise_mail(ibex: bool) {
     let probe = run_with_probe_and_script(
         &out.join("MailBench.app/Contents/MacOS/MailBench"),
         &home.path().join("script.json"),
-        Some("key:Tab:48;key:j:38;key:s:1;range:batch:25"),
+        Some("key:Tab:48;key:j:38;key:s:1;range:batch:50"),
     );
     assert_eq!(probe["script"]["missed"], serde_json::json!([]));
     assert_eq!(probe["script"]["steps"], 4);
     let texts = probe["texts"].as_array().unwrap();
-    for text in ["Updates", "Thread 50001", "later unread 25"] {
+    for text in ["Updates", "Thread 50001", "later unread 50"] {
         assert!(texts.iter().any(|value| value == text), "missing {text}");
     }
     let bytes = fs::read(home.path().join("report.json")).unwrap();
@@ -792,9 +797,9 @@ fn mail_replay_attaches_to_the_shipping_entry() {
 pub(super) fn live_bridge(root: &Path, worker: bool) -> PathBuf {
     let bridge = root.join("MailBridge.h");
     let query = if worker {
-        r#"bool exact_worker_draft_ready(void *);
+        r#"bool exact_worker_settled(void *, bool);
 static inline bool mailSessionSettled(void *session) {
-  return exact_worker_draft_ready(session);
+  return exact_worker_settled(session, true);
 }"#
     } else {
         "static inline bool mailSessionSettled(void *session) { return true; }"
@@ -1117,6 +1122,63 @@ fn exercise_list_share(worker: bool) {
         "Share",
         include_str!("share.contract"),
         include_str!("ShareWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "holds the first local store answer across native window keystrokes"]
+fn opening_keys_wait_for_local_rows() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{
+        "app":{"name":"Opening","id":"org.example.opening"},
+        "host":{"macos":{"store":true,"workerEngine":true}}
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  state log = ""
+  resource row = firstRow() as shape string else empty()
+  action record(k: string):
+    log = log + row + k
+  view:
+    column keydown=record:
+      text row testId="row"
+      text log testId="log"
+      list virtualized=true width=320 height=180:
+        for i in range(80) key=`r${i}`:
+          row height=40:
+            text `${row} ${i}`
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("store.rs"),
+        r#"pub struct Store;
+impl Store {
+    pub fn open(_: std::path::PathBuf) -> Result<Self, String> { Ok(Self) }
+    pub fn call(&mut self, _: &str, _: &[u8]) -> exact_engine_api::Reply {
+        let start = std::time::Instant::now();
+        while !std::path::Path::new("release-row").is_file() {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let row = exact_plan::Value::str("row");
+        exact_engine_api::Reply::Called(Ok(row.to_bytes()))
+    }
+}"#,
+    )
+    .unwrap();
+    exercise_window(
+        dir,
+        &workspace_root().join("target/macos-opening"),
+        "Opening",
+        include_str!("OpeningWindow.swift"),
+        false,
     );
 }
 

@@ -1235,9 +1235,12 @@ fn an_accessibility_role_or_state_selects_its_presenter_and_hello_and_notes_sele
     for body in [
         "      row role=(on ? \"tablist\" : \"list\")\n",
         "      button aria-selected=on aria-label=\"Go\"\n        text \"Go\"\n",
+        "      button role=\"switch\" aria-label=\"Enabled\"\n        text \"Enabled\"\n",
         "      progress aria-label=\"Busy\"\n",
     ] {
-        assert!(accessibility(&view(body)), "{body}");
+        let plan = view(body);
+        assert!(accessibility(&plan), "{body}");
+        assert!(!switch_control(&plan, false, false), "{body}");
     }
 }
 
@@ -1471,3 +1474,24 @@ mod registry;
 mod suspension;
 #[path = "tier2_selection_tests.rs"]
 mod tier2;
+
+#[test]
+fn status_bar_declarations_select_native_rows_without_a_router() {
+    let selects = |attr| {
+        let plan = contract::compile(&format!(
+            "component App\n  state night = true\n  view\n    column {attr}\n"
+        ))
+        .unwrap();
+        assert!(!navigation_chrome(&plan));
+        native_hints(&plan)
+            && exact_core_plan::native_tables::selection_for_native(&plan, false) != 0
+    };
+    assert!(!selects(""));
+    assert!(!selects("status-bar-animation=\"fade\""));
+    assert!(selects("status-bar-style=\"auto\""));
+    assert!(selects(
+        "status-bar-style=(night ? \"light-content\" : \"dark-content\")"
+    ));
+    assert!(selects("system-bars-hidden=false"));
+    assert!(selects("system-bars-hidden=night"));
+}

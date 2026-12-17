@@ -19,7 +19,7 @@ use exact_apple_tool::{
     build::{
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
-        core_archive_recipe, delivery,
+        core_archive_recipe, delivery, link_swift_product,
         native_views::{local, reuse},
         scene_headers,
     },
@@ -185,7 +185,9 @@ impl std::fmt::Display for BuildError {
                     }
                     f.write_str(&refusal.message)?;
                     if let Some(hint) = &refusal.guidance {
-                        write!(f, "; fix: {hint}")?;
+                        if !refusal.message.ends_with(hint) {
+                            write!(f, "; fix: {hint}")?;
+                        }
                     }
                 }
                 Ok(())
@@ -208,8 +210,7 @@ fn compile_presented_app(
 ) -> Result<PresentedApp, BuildError> {
     let (plan, map, envelope) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
-    let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
-    refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
+    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,
@@ -263,7 +264,7 @@ pub fn build_artifacts(
     let app_dir = app_dir
         .canonicalize()
         .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
-    let mut config = MacosAppConfig::load(&app_dir)?;
+    let mut config = MacosAppConfig::load(&app_dir).map_err(BuildError::Admission)?;
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }
@@ -398,13 +399,12 @@ fn build_compiled(
     } else {
         None
     };
-    let mut world_archive: Option<PathBuf> = None;
-    if let Some((w_arc, _)) = world_build {
+    let world_archive = world_build.map(|(archive, _)| archive);
+    if world_archive.is_some() {
         selected.worlds = true;
         selected.archive_plan.worlds = true;
         selected.no_std = false;
         selected.styled_measure = true;
-        world_archive = Some(w_arc);
     }
 
     if selected.origin
@@ -841,7 +841,7 @@ fn build_compiled(
         swift_args.push(w_arc.display().to_string());
     }
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
-    run_swift(&swift_args, &work_dir)
+    link_swift_product(&mut swift_args, &work_dir, &stage_exec, selected.worlds)
         .map_err(|e| format!("compile/link macOS Swift host: {e:?}"))?;
 
     let dsym_archive = if options.release {

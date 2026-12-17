@@ -12,6 +12,9 @@ impl swift_hooks::SwiftHooks {
     ) {
         if universal || exact_core_link::plan_uses_foreground_blur(plan) {
             sources.push(root().join("apple/foreground/ForegroundBlur.swift"));
+            if self.images {
+                out.push_str("extension SceneImageView: ImageBlurSurface {}\n");
+            }
             if self.tier2_text {
                 sources.push(root().join("apple/foreground/BlurredGlyphTextView.swift"));
             } else {
@@ -21,6 +24,20 @@ impl swift_hooks::SwiftHooks {
         } else {
             out.push_str("@MainActor @inline(__always) func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { base }\n@MainActor @inline(__always) func applyForegroundBlur(_ host: SessionView, _ id: UInt32) {}\n");
         }
+    }
+}
+
+pub(super) fn view_hooks(
+    registry: &mut String,
+    plan: &exact_plan::Plan,
+    paragraphs: bool,
+    reloadable: bool,
+) {
+    if paragraphs {
+        *registry += include_str!("../../../swift/InlineParagraph.swift");
+    }
+    if reloadable || exact_apple_stamp::classify::system_bars(plan) {
+        *registry += include_str!("../../../swift/SystemBars.swift");
     }
 }
 
@@ -423,10 +440,10 @@ pub(super) fn compile_and_link(
     );
     sdui::attach(&root(), ctx.sdui, &mut bridge, &mut sources);
     fs::write(ctx.out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
-    let mut args = strings(&[
-        "--sdk",
-        ctx.sdk_name,
-        "swiftc",
+    let driver = ["--sdk", ctx.sdk_name, "swiftc"];
+    let target = ["-sdk", ctx.sdk, "-target", ctx.triple];
+    let mut args = strings(&driver);
+    args.extend(strings(&[
         "-parse-as-library",
         SWIFT_OPTIMIZATION,
         "-whole-module-optimization",
@@ -434,12 +451,9 @@ pub(super) fn compile_and_link(
         "5",
         "-module-name",
         "ExactHello",
-        "-sdk",
-        ctx.sdk,
-        "-target",
-        ctx.triple,
-        "-import-objc-header",
-    ]);
+    ]));
+    args.extend(strings(&target));
+    args.push("-import-objc-header".into());
     args.push(ctx.out.join("Bridge.h").display().to_string());
     let separate = (development || ctx.own.module_host)
         && !ctx.compile_only
@@ -450,18 +464,14 @@ pub(super) fn compile_and_link(
     source_paths(&mut args, ctx.out, ctx.sdk);
     let mut link = Vec::new();
     if separate {
-        link.extend(strings(&[
-            "--sdk",
-            ctx.sdk_name,
-            "swiftc",
-            "-sdk",
-            ctx.sdk,
-            "-target",
-            ctx.triple,
-        ]));
+        link.extend(strings(&driver));
+        link.extend(strings(&target));
         paths::link_paths(&mut link);
     } else {
         paths::link_paths(&mut args);
+        if simulator && ctx.own.is_core() && !ctx.compile_only {
+            args.extend(native_views::reuse::cache_flags(ctx.out)?);
+        }
     }
     if ctx.clipboard_writer {
         super::clipboard::attach(
@@ -841,12 +851,12 @@ fn link_and_finalize(
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    entitle_simulator_native_views(
+    let entitlements = entitle_simulator_app_modules(
         &mut args,
         ctx.bundle,
         ctx.identifier,
         simulator,
-        ctx.native_views,
+        &ctx.own.packages,
         ctx.origin.is_some_and(|origin| origin.account.is_some()),
     )?;
     world::link_if_selected(
@@ -887,7 +897,13 @@ fn link_and_finalize(
     if let BuildAction::OriginLinkSeed { edit, .. } = &action {
         edit(&mut args)?;
     }
-    run_swift(&args, ctx.out)?;
+    world::link_swift_product(
+        &mut args,
+        ctx.out,
+        ctx.executable,
+        !ctx.app_worlds.is_empty(),
+    )?;
+    entitlements.remove()?;
     if let Some(path) = symbols_out {
         fs::rename(ctx.executable.with_extension("dSYM"), path)
             .map_err(|e| format!("preserve device dSYM: {e}"))?;
@@ -1053,9 +1069,7 @@ fn link_and_finalize(
         .extend(ctx.own.packages.purposes.clone());
     opts.authentication_schemes = ctx.own.packages.callbacks.iter().cloned().collect();
     for scheme in ctx.own.packages.url_schemes() {
-        if !opts.url_schemes.contains(&scheme) {
-            opts.url_schemes.push(scheme);
-        }
+        opts.add_url_scheme(&scheme);
     }
     let plist = ctx
         .own
@@ -1070,20 +1084,67 @@ fn link_and_finalize(
     )?))
 }
 
-/// Embed Simulator Keychain entitlements when linking app-owned `modules/apple/*.swift`
-/// (`LLP 1024`) without an `origin.account` product so `SecItem*` calls succeed on Simulator.
-pub(super) fn entitle_simulator_native_views(
+const KEYCHAIN_ENTITLEMENT_FILES: [&str; 2] =
+    ["Keychain.entitlements", "Keychain.entitlements.der"];
+
+/// Temporary Simulator Keychain entitlement files written beside a bundle during linking.
+#[must_use]
+pub(super) struct SimulatorEntitlements {
+    dir: Option<PathBuf>,
+}
+
+impl SimulatorEntitlements {
+    /// Remove the temporary entitlement files after linking succeeds.
+    pub(super) fn remove(mut self) -> Result<()> {
+        if let Some(dir) = self.dir.take() {
+            for file in KEYCHAIN_ENTITLEMENT_FILES {
+                let path = dir.join(file);
+                fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SimulatorEntitlements {
+    fn drop(&mut self) {
+        if let Some(dir) = self.dir.take() {
+            for file in KEYCHAIN_ENTITLEMENT_FILES {
+                let _ = fs::remove_file(dir.join(file));
+            }
+        }
+    }
+}
+
+/// Whether a Simulator link for `packages` needs Keychain entitlements embedded.
+pub(super) fn needs_simulator_keychain_entitlements(
+    simulator: bool,
+    packages: &native_views::local::Packages,
+    has_account_origin: bool,
+) -> bool {
+    simulator && (packages.views || packages.calls) && !has_account_origin
+}
+
+/// Embed Simulator Keychain entitlements when linking app-owned Swift calls or views
+/// (`LLP 1024`, `LLP 1172.008.003`) without an `origin.account` product so `SecItem*`
+/// calls succeed on Simulator.
+pub(super) fn entitle_simulator_app_modules(
     args: &mut Vec<String>,
     bundle: &Path,
     identifier: &str,
     simulator: bool,
-    native_views: bool,
+    packages: &native_views::local::Packages,
     has_account_origin: bool,
-) -> Result<()> {
-    if simulator && native_views && !has_account_origin {
+) -> Result<SimulatorEntitlements> {
+    if needs_simulator_keychain_entitlements(simulator, packages, has_account_origin) {
         account_origin::entitle(args, bundle, identifier)?;
+        let dir = bundle
+            .parent()
+            .ok_or("the bundle has no product directory")?
+            .to_path_buf();
+        return Ok(SimulatorEntitlements { dir: Some(dir) });
     }
-    Ok(())
+    Ok(SimulatorEntitlements { dir: None })
 }
 
 #[cfg(test)]
