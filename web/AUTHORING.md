@@ -78,9 +78,9 @@ For plain client routes, `web_routes.reserved_literals` lets a literal declared 
 
 ## When a page ships script
 
-A static page can ship without script in a release build. A tab list can add script for keyboard focus. Links and browser controls can work without app script. Measure delivered bytes with a release build. A build with `--dev` can add script for inspection. A region can display a value in text or a field and update it in response to a press. Exact puts the starting value in the HTML and updates the existing DOM after activation. The [counter example](../apps/web-fixture/counter) does this on `/counter` and leaves `/` static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after it. The script alone is 260 bytes before compression and 150 bytes after it.
-
-Routes with parameters, live URL bindings and actions that handle navigation use a browser session that tracks the route. Supported visit state, live resources and controls can also use that session. The app's bindings and actions determine which code Exact ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal, [tooltips](INTERACTIONS.md#show-a-tooltip) and [previews of another app](INTERACTIONS.md#preview-another-app).
+- **Static pages.** Links and browser controls can work without app script. A tab list can still need script for keyboard focus. Measure a release build because `--dev` can add inspection code.
+- **Interactive regions.** Exact puts the initial text or field value in the HTML and updates the existing DOM after activation. In the [counter example](../apps/web-fixture/counter), a press updates `/counter` while `/` stays static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after. Its script accounts for 260 and 150 bytes respectively.
+- **Browser sessions.** Parameterized routes, live URL bindings and navigation actions use a session to track the route. Supported visit state, live resources and controls can share it. Bindings and actions determine which code ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip). See [Preview another app](INTERACTIONS.md#preview-another-app) for fixed and interactive iframe examples and the readiness callback.
 
 ## Data and `app.ts`
 
@@ -124,7 +124,7 @@ The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS
 
 Use a Contract `keyframes` declaration and the `animation` shorthand on a standalone page. For example, `animation="appear 200ms ease-out both"` plays the rule named `appear`. A state binding can switch between that shorthand and `"none"`. The browser runs the animation, so a page with only a constant animation can ship zero JavaScript. See the [two-animation example](../contract/corpus/keyframes.contract).
 
-For a control with `gesture="tap(taps=2)"`, bind `dblclick` to the action that accepts the second tap. Each mounted control owns its pending taps, including inside `if` branches and keyed rows. A gesture build includes `exact-motion.mjs` and `motion.wasm`. From a checkout, install the `wasm32-unknown-unknown` Rust target so the publisher can build a missing runtime. With a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the `exact_web_motion.wasm` built from the matching checkout.
+Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap. Each mounted control tracks its own taps, including in `if` branches and keyed rows. Gesture builds include `exact-motion.mjs` and `motion.wasm`. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. The publisher builds missing WebAssembly offline. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout.
 
 ## Serve and deploy
 
