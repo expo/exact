@@ -507,15 +507,13 @@ pub(crate) fn select_with_modules(
         None if transport => "transport",
         None => "session",
     };
-    let catalogue = scene_catalogue(vectors, scene_admission, native_hints, typography, images);
-    let development = !release;
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
     let mut archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
-        development,
-        catalogue,
+        development: !release,
+        catalogue: scene_catalogue(vectors, scene_admission, native_hints, typography, images),
         piece: piece.to_owned(),
         images,
         worlds: false,
