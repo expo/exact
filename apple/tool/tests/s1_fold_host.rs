@@ -798,6 +798,7 @@ struct FoldHostProbeMain {
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     check(probe_min_left() == 0 && probe_min_right() == 0, "explicit zero minimums")
     verifyNativeChain(view, content)
+    verifyDocumentChain()
     let beforeBurst = probe_owner_calls()
     let beforeTakes = view.takes
     for i in 0..<8 {
@@ -1331,6 +1332,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 fold,
                 &vp_path,
                 &owner_path,
+                &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
                 &harness_path,
             ],

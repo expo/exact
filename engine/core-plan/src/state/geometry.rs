@@ -129,7 +129,6 @@ pub(super) struct Samples {
     project: Project,
     safe: bool,
     chain: bool,
-    document: Option<alloc::rc::Rc<[NativeBand]>>,
     entries: BTreeMap<usize, Entry>,
     generation: u64,
 }
@@ -168,7 +167,6 @@ impl Samples {
                 entries,
                 safe,
                 chain,
-                document: None,
                 generation: 0,
             })
         }))
@@ -268,17 +266,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn prepare_geometry(
         &mut self,
         host: &mut exact_core::HostPublication,
-        environment: impl FnOnce() -> (exact_core::layout_seam::LayoutEnv, Option<[NativeBand; 6]>),
+        environment: impl FnOnce() -> (
+            exact_core::layout_seam::LayoutEnv,
+            Option<alloc::rc::Rc<[NativeBand]>>,
+        ),
     ) -> Result<(), String> {
         if !DATA || !host.dirty() || host.in_flight() || !self.reads_geometry() {
             return Ok(());
         }
         let (env, bands) = environment();
-        let samples = self.state.as_mut().unwrap().geometry.as_mut().unwrap();
-        let next = bands.as_ref().map(|b| b.as_slice());
-        if samples.chain && samples.document.as_deref() != next {
-            samples.document = next.map(Into::into);
-        }
         let mut document =
             OwnerBlock::from_points(env.viewport[0], env.viewport[1], env.safe_area, true);
         if let Some(owner) = &mut document {
@@ -297,8 +293,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let target = ids[name];
                 let mut reading = if self.plan.str(row.source) == "exactNativeChain" {
                     Reading {
-                        chain: target
-                            .and_then(|id| self.native_chain(id, samples.document.as_ref())),
+                        chain: target.and_then(|id| self.native_chain(id, bands.as_ref())),
                         ..Reading::default()
                     }
                 } else {

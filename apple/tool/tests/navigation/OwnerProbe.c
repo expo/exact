@@ -52,3 +52,10 @@ int32_t exact_session_update_controller_chain(void *s, ExactContentOwnerId id, c
     memcpy(g_chain, chain, count * sizeof(*chain));
     return exact_session_update_controller_regions(s, id, sample, left, right, keyboard, regions);
 }
+
+int32_t exact_session_resize_placed_chain(void *s, const ExactViewportSample *sample, float gap, const ExactNativeBand *chain, size_t count) {
+    if (count > 16 || !chain || !count) return -1;
+    g_count = count;
+    memcpy(g_chain, chain, count * sizeof(*chain));
+    return exact_session_resize_placed(s, sample, gap);
+}
