@@ -1018,6 +1018,70 @@ console.log(JSON.stringify(out));
 }
 
 #[test]
+fn guarded_tab_selection_uses_the_writes_of_the_same_turn() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab other "/other":
+    when allowed else redirect home
+
+component App:
+  state allowed = false
+  action visit:
+    allowed = true
+    nav = select(nav, "other")
+  view:
+    button top(nav).name press=visit
+"#,
+    )
+    .unwrap();
+    let mut script = String::new();
+    for development in [true, false] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        let reached = crate::active::reached(&plan);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(plan.str(plan.slots[reached[0] as usize].name), "allowed");
+        let codec = emit_for_plan(&plan);
+        let session = crate::routes::session(&plan, false, false, false, (false, false)).unwrap();
+        let guards = emit_guards(&plan, &reached).unwrap();
+        script.push_str(&format!(
+            r#"for (const pathname of ['/', '/other']) for (const grant of [false, true]) (() => {{
+const location = {{pathname, search: '', hash: '', origin: 'http://localhost'}};
+const history = {{state: null}}, addEventListener = () => {{}};
+const BroadcastChannel = null, localStorage = null, sessionStorage = null;
+const r = {{set textContent(text) {{ throw Error('initial URL refused: ' + text); }} }};
+{codec}
+{session}
+let s0 = false;
+const edits = [];
+{guards}
+function expectTab(name, url) {{
+  routeGuardEnforce();
+  const top = routeTop();
+  if (nav.tab !== name || top[1] !== name || top[2] !== url)
+    throw Error('expected ' + name + ' from ' + pathname + ', got ' + JSON.stringify(top));
+}}
+expectTab('home', '/');
+// A transactional action stages its slot writes until the body returns.
+edits.push([0, grant]);
+nav = routeMove('select', nav, 'other');
+for (const [, value] of edits) s0 = value;
+if (grant) expectTab('other', '/other');
+else expectTab('home', '/');
+}})();
+"#
+        ));
+    }
+    let output = crate::tests::bun::run(&script);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn web_session_boots_without_navigation_api_and_fences_reload_after_reset() {
     let source = r#"routes nav
   notes "/" NotesList
