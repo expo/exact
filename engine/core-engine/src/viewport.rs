@@ -540,7 +540,20 @@ where
 
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
-        self.resize_placed_at::<true>(sample_in, gap, None)
+        self.resize_placed_at::<true>(sample_in, gap, None, None)
+    }
+
+    /// Install the document's native targets and viewport as a single sample.
+    pub fn resize_placed_chain(
+        &mut self,
+        sample: ViewportSample,
+        gap: f32,
+        bands: &[exact_core_plan::NativeBand],
+    ) -> Verdict {
+        if !exact_core_plan::NativeBand::valid_chain(bands) {
+            return Verdict::AppRefused;
+        }
+        self.resize_placed_at::<true>(sample, gap, None, Some(bands))
     }
 
     fn resize_placed_at<const DRAIN: bool>(
@@ -548,6 +561,7 @@ where
         sample_in: ViewportSample,
         gap: f32,
         window: Option<exact_engine_api::WindowInsets>,
+        document: Option<&[exact_core_plan::NativeBand]>,
     ) -> Verdict {
         self.log.resize_refused = None;
         if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
@@ -568,10 +582,8 @@ where
             return Verdict::AppRefused;
         };
         let prev_env = self.window.layout_env();
-        let previous_frames = self.window.env.as_deref().and_then(|e| e.frames);
-        let frames = window.map_or(previous_frames, |w| w.frames);
         if let Some(window) = window {
-            if frames.is_some_and(|f| !window::valid_frames(f)) {
+            if window.frames.is_some_and(|f| !window::valid_frames(f)) {
                 return Verdict::AppRefused;
             }
             let points = |v: SafeAreaInsets| [v.top, v.right, v.bottom, v.left];
@@ -584,6 +596,25 @@ where
             core_env.window_content = prev_env.window_content;
             core_env.screen = prev_env.screen;
         }
+        // Keep one immutable answer through layout and publication. Updates to
+        // unrelated viewport facts (for example a keyboard event) retain it.
+        let previous = self.window.env.as_deref().and_then(|e| e.chain.as_ref());
+        let mac = window
+            .and_then(|w| w.frames)
+            .map(|f| window::appkit_bands(f, &core_env));
+        let bands = if window.is_some() {
+            mac.as_ref().map(|rows| rows.as_slice())
+        } else if let Some(entries) = document {
+            (!entries.is_empty()).then_some(entries)
+        } else {
+            previous.map(|p| p.as_ref())
+        };
+        let chain_changed = previous.map(|p| p.as_ref()) != bands;
+        let chain = if chain_changed {
+            bands.map(Into::into)
+        } else {
+            previous.cloned()
+        };
         let points = [sample_in.width, sample_in.height];
         let viewport_changed = next != self.window.viewport
             || body != self.window.body
@@ -599,15 +630,15 @@ where
                 || routing::width_class(next) != routing::width_class(self.window.viewport)
                 || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
         if !viewport_changed && !env_changed && !split_changed {
-            if frames == previous_frames {
+            if !chain_changed {
                 return Verdict::Idle;
             }
-            // A window move changes display coordinates without changing constraints.
+            // An ancestor can move without changing any layout constraints.
             if self.window.env.is_some() {
                 if DRAIN {
                     self.drain();
                 }
-                self.window.env.as_deref_mut().unwrap().frames = frames;
+                self.window.env.as_deref_mut().unwrap().chain = chain;
                 if self
                     .session
                     .as_ref()
@@ -686,11 +717,7 @@ where
                 return Verdict::CommitRefused;
             }
             published = epoch != session.reader().epoch()
-                || (session.reads_native_chain()
-                    && (frames != previous_frames
-                        || core_env.window_content != prev_env.window_content
-                        || core_env.screen != prev_env.screen
-                        || core_env.safe_area != prev_env.safe_area))
+                || (session.reads_native_chain() && chain_changed)
                 || ((core_env.safe_area != prev_env.safe_area
                     || core_env.regions != prev_env.regions)
                     && session.reads_safe_geometry());
@@ -718,7 +745,7 @@ where
         self.window.body = body;
         self.window.insets = next_insets;
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
-        if frames.is_some()
+        if chain.is_some()
             || core_env.window_content.is_some()
             || core_env.screen.is_some()
             || core_env.regions.present
@@ -728,7 +755,7 @@ where
             || self.window.env.is_some()
         {
             self.window.env = Some(Box::new(state::BoxedEnv {
-                frames,
+                chain,
                 announced_keyboard: self
                     .window
                     .env
