@@ -41,15 +41,21 @@ extension ExactMacAppDelegate {
         panel.isVisible
       else { return false }
       let rect = owner.convertToScreen(view.convert(view.bounds, to: nil))
-      return panel.frame.minX <= rect.midX && panel.frame.maxX >= rect.midX
+      let frame = panel.frame
+      guard frame.minX <= rect.midX && frame.maxX >= rect.midX else { return false }
+      return view !== button || abs(frame.maxY - rect.minY) <= rect.height
     }
     until("popover on the status button") { anchored(to: button) }
     guard let panel = content.window, !window.isVisible else { fatalError("primary window opened") }
     let presentations = dialogs.presentedCount
+    // Measure AppKit's border and arrow once, independent of the host's theme.
+    until("initial window size") { panel.frame.height >= 100 && content.bounds.height == 100 }
+    let chromeHeight = panel.frame.height - content.bounds.height
     func checkSize(_ height: CGFloat) {
       let size = NSSize(width: 240, height: height)
       until("popover size \(size)") {
         host.snapshot?.node(find("panel"))?.frame.size == size && content.bounds.size == size
+          && abs(panel.frame.height - chromeHeight - height) <= 1 && anchored(to: button)
       }
       guard content.window === panel && panel.isVisible && !window.isVisible else {
         fatalError("resizing replaced or closed the popover")
