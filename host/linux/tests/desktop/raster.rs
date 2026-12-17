@@ -58,3 +58,46 @@ fn seeded_source_follows_the_new_context_without_converting_again() {
     assert_eq!(pixels[2], pixels[0]);
     assert_eq!(pixels[5], pixels[1]);
 }
+
+#[test]
+fn seeded_cairo_pixels_match_the_native_conversion_at_every_alpha() {
+    let rgba = (0..=255u8)
+        .flat_map(|a| (0..=255u8).flat_map(move |v| [v, 255 - v, v.rotate_left(3), a]))
+        .collect::<Vec<_>>();
+    let original = gtk4::gdk_pixbuf::Pixbuf::from_bytes(
+        &glib::Bytes::from_owned(rgba.clone()),
+        gtk4::gdk_pixbuf::Colorspace::Rgb,
+        true,
+        8,
+        256,
+        256,
+        1024,
+    );
+    let image = Arc::new(api::Raster {
+        width: 256,
+        height: 256,
+        rgba,
+    });
+    let render = |native| {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 256, 256).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        if native {
+            cr.set_source_pixbuf(&original, 0., 0.);
+            cr.paint().unwrap();
+        } else {
+            paint_pixels(&cr, &std::cell::OnceCell::new(), &image).unwrap();
+        }
+        drop(cr);
+        let result = surface.data().unwrap().to_vec();
+        result
+    };
+    let expected = render(true);
+    let actual = render(false);
+    for (i, (a, b)) in actual
+        .chunks_exact(4)
+        .zip(expected.chunks_exact(4))
+        .enumerate()
+    {
+        assert_eq!(a, b, "channel {}, alpha {}", i % 256, i / 256);
+    }
+}

@@ -260,33 +260,40 @@ impl Cache {
     }
 }
 
-impl AsRef<[u8]> for Pixels {
-    fn as_ref(&self) -> &[u8] {
-        &self.0.rgba
-    }
+fn cairo_pixel([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let scale = |channel: u8| {
+        let product = u16::from(channel) * u16::from(a);
+        ((product + 127) / 255) as u8
+    };
+    u32::from_be_bytes([a, scale(r), scale(g), scale(b)]).to_ne_bytes()
 }
-struct Pixels(Arc<api::Raster>);
 
 // The pattern holds pixels in image coordinates. Each draw sets its own transform.
 fn paint_pixels(
     cr: &cairo::Context,
     source: &std::cell::OnceCell<cairo::Pattern>,
-    p: &Arc<api::Raster>,
+    p: &api::Raster,
 ) -> Result<(), cairo::Error> {
     if let Some(pattern) = source.get() {
         cr.set_source(pattern)?;
     } else {
-        let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_bytes(
-            &glib::Bytes::from_owned(Pixels(p.clone())),
-            gtk4::gdk_pixbuf::Colorspace::Rgb,
-            true,
-            8,
+        let data = p
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(cairo_pixel)
+            .collect::<Vec<_>>()
+            .into_flattened();
+        let surface = cairo::ImageSurface::create_for_data(
+            data,
+            cairo::Format::ARgb32,
             p.width as i32,
             p.height as i32,
             (4 * p.width) as i32,
-        );
-        cr.set_source_pixbuf(&pixbuf, 0., 0.);
-        cr.status()?;
+        )?;
+        cr.set_source_surface(&surface, 0., 0.)?;
         let pattern = cr.source();
         pattern.set_extend(cairo::Extend::Pad);
         pattern.status()?;
