@@ -162,7 +162,7 @@ Removing a slot present in the acknowledged snapshot or the frozen in-flight pre
 
 The reader holds a separate immutable, slot-paged **scene projection**. Mutating a session column cannot change a reader page. Publication shares untouched pages and directory branches across epochs. The fallible prepare phase reserves and constructs the touched pages, including bounded page-directory paths, before the swap. Copy bytes, directory work, disposal on refusal and eventual reclamation are charged to the turns that incur them. A test holds an old reader across an edit, a removal and a refusal and compares its bytes throughout.
 
-A write updates each branch count by the change in its edited child’s count. Sibling counts stay valid even when a page splits from a held reader. Composition borrows the previous edit and the original scene row for comparison and releases both borrows before writing to their pools. Only an unpublished update needs to retain its original row.
+A write updates each branch count by the change in its edited child’s count. Sibling counts stay valid even when a page splits from a held reader. Composition borrows the previous edit and the original scene row for comparison and releases both borrows before writing to their pools. Only an unpublished update needs to retain its original row. Resolving a host number checks the slot generation in place. It borrows the reader row without retaining its text or style handles.
 
 ### C2. Phase snapshots and guarded demand
 
