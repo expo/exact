@@ -39,7 +39,12 @@ struct TextSettings {
 
 impl TextSettings {
     fn watch(hwnd: HWND) -> Result<Self> {
-        let source = UISettings::new()?;
+        use windows::Win32::System::WinRT::IActivationFactory;
+        use windows_core::{factory, Interface};
+
+        // UISettings::new caches the activation factory beyond OLE shutdown.
+        let activation = factory::<UISettings, IActivationFactory>()?;
+        let source: UISettings = unsafe { activation.ActivateInstance()?.cast()? };
         // Windows can notify on another thread. Read the latest value
         // on the owner thread even if several changes arrive together.
         let handle = hwnd.0 as usize;

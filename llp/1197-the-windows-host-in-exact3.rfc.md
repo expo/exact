@@ -2196,8 +2196,12 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
 
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
-per window. Read the latest value on the window thread. Keep it
-through page stalls and use it when installing a delayed field.
+per window. Acquire a fresh [activation factory](https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-rogetactivationfactory)
+for that window. Release the factory and subscription before OLE
+shuts down on its thread. A new window on another thread must be
+able to subscribe after the first exits. Read the latest value on
+the window thread. Keep it through page stalls and use it when
+installing a delayed field.
 
 In the fixed layouts, reduce vertical padding first. Reserve four
 physical pixels for the focus borders and fit one 22 DIP row. Stop
