@@ -20,6 +20,8 @@ pub mod camera;
 pub mod canvas;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
+pub mod data;
 #[cfg(feature = "drag-trial")]
 mod drag;
 #[cfg(feature = "providers")]
@@ -714,16 +716,7 @@ pub fn run_origin() -> Result<(), String> {
 
 #[cfg(feature = "sends")]
 pub fn run_sends() -> Result<(), String> {
-    start_sends(api::Provider::Sends)
-}
-
-#[cfg(all(feature = "sends", feature = "commands"))]
-pub fn run_sends_commands() -> Result<(), String> {
-    start_sends(api::Provider::SendsCommands)
-}
-
-#[cfg(feature = "sends")]
-fn start_sends(provider: api::Provider) -> Result<(), String> {
+    let provider = api::Provider::Sends;
     let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
@@ -1310,7 +1303,7 @@ async fn session(
     #[cfg(feature = "sends")]
     let submitting = notices.is_some();
     #[cfg(feature = "sends")]
-    if let Some(mut notices) = notices {
+    let warning = notices.map(|mut notices| {
         let parent = window.clone();
         let input = state.input.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -1319,15 +1312,15 @@ async fn session(
                     .message("Submission outcome unknown")
                     .detail(notice.detail)
                     .buttons(["I understand"])
-                    .cancel_button(0)
                     .build();
-                if alert.choose_future(Some(&parent)).await.is_ok() {
+                if alert.choose_future(Some(&parent)).await == Ok(0) {
                     let _ = notice.acknowledge.send(());
-                    let _ = input.send(Action::Wake);
                 }
+                drop(notice.acknowledge);
+                let _ = input.send(Action::Wake);
             }
-        });
-    }
+        })
+    });
     #[cfg(feature = "providers")]
     let mut presentation = Box::pin(editor::serve(presentations, &window, state.card.clone()));
     window.present();
@@ -1407,6 +1400,10 @@ async fn session(
     }
     #[cfg(feature = "providers")]
     drop(presentation);
+    #[cfg(feature = "sends")]
+    if let Some(task) = warning {
+        task.abort();
+    }
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     if drain_on_close {
