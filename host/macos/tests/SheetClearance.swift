@@ -317,6 +317,46 @@ MainActor.assumeIsolated {
   }
 }
 
+// Growing a quiet strip at rest must not create vertical travel while
+// AppKit aligns it to a fractionally scrolled parent.
+MainActor.assumeIsolated {
+  let frame = NSMakeRect(0, 0, 580, 420)
+  let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  let page = SceneScrollView(nodeId: 4, frame: frame)
+  window.contentView?.addSubview(page)
+  page.updateExtent(CGSize(width: 580, height: 1528.21875))
+  for id: UInt32 in [33, 5] {
+    let owner = SessionView()
+    let strip = SceneScrollView(nodeId: id, frame: NSMakeRect(0, 1200, 580, 140))
+    owner.views[id] = strip
+    strip.host = owner
+    page.flippedDoc.addSubview(strip)
+    defer { strip.removeFromSuperview() }
+    strip.updateExtent(strip.frame.size)
+    window.contentView?.layoutSubtreeIfNeeded()
+    page.contentView.scrollToPosition(CGPoint(x: 0, y: 1108.21875))
+    page.reflectScrolledClipView(page.contentView)
+    owner.flushMacScrollReports()
+    let initial = owner.scrollReports.postedCount
+    let next = CGSize(width: 930, height: 192)
+    updateAppScrollExtent(strip, next) {
+      precondition(strip.contentView.scrollRange.height == 0, "temporary vertical travel")
+      strip.frame.size = next
+      // Pixel alignment can notify even when the legal position stays at zero.
+      NotificationCenter.default.post(
+        name: NSView.boundsDidChangeNotification, object: strip.contentView)
+    }
+    window.contentView?.layoutSubtreeIfNeeded()
+    owner.flushMacScrollReports()
+    precondition(strip.contentView.scrollPosition == .zero)
+    // Only node 5 needs a viewport report from the host.
+    precondition(
+      owner.scrollReports.postedCount == initial + (id == 5 ? 1 : 0),
+      "unexpected viewport report count for strip \(id)")
+    precondition(owner.ends.isEmpty)
+  }
+}
+
 // Neither a whole-frame nor a whole-document update can go first here.
 // One axis would temporarily allow just 20 or 30 points of travel.
 MainActor.assumeIsolated {

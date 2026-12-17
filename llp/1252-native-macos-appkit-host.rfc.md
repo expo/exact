@@ -626,15 +626,26 @@ Settle the drag when the gesture ends. Growing the document below
 a stationary row preserves its hover target.
 
 When the document and pane resize together, sample the reader and any
-list follow decision against the old clip. Apply growth on each axis
-before placing the pane and shrinkage afterward. Otherwise AppKit can
-clamp a valid position against a temporary range. Measure the new
-viewport after placement. Report the final position and range once
-without ending a gesture.
+list follow decision against the old clip. Away from the resting origin,
+apply growth on each axis before placing the pane and shrinkage afterward.
+Otherwise AppKit can clamp a valid position against a temporary range.
+At the origin, place the pane first. Growing a strip’s document first
+can introduce vertical travel while AppKit aligns its clip to a pixel
+in a fractionally scrolled parent.
+
+Ignore a bounds notification during geometry adjustment when the clip
+has no reported range, stays at the logical origin and has no live
+gesture. Measure the new viewport after placement. A listener or list
+that needs a report still gets one through the viewport check. Once
+the engine has received a range, report changes to the final position
+and range together without ending a gesture.
 
 In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`,
-a reader 91 points into an 868-point strip keeps that position as
-the pane grows from 580 to 930 and the document grows to 1159.
+grow a strip from 140 to 192 points high under a fractional offset.
+Check that a bounds notification at rest sends no report for a quiet
+strip and one for a listener. A reader 91 points into an 868-point
+strip keeps that position as the pane grows from 580 to 930 and the
+document grows to 1159.
 At a document width of 986 only 56 points remain. Also check a page
 that narrows while growing taller. Preserve 91 points on both axes
 through the round trip. In a sheet growing from 200 to 340 points,
