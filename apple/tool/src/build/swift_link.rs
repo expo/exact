@@ -12,6 +12,9 @@ impl swift_hooks::SwiftHooks {
     ) {
         if universal || exact_core_link::plan_uses_foreground_blur(plan) {
             sources.push(root().join("apple/foreground/ForegroundBlur.swift"));
+            if self.images {
+                out.push_str("extension SceneImageView: ImageBlurSurface {}\n");
+            }
             if self.tier2_text {
                 sources.push(root().join("apple/foreground/BlurredGlyphTextView.swift"));
             } else {

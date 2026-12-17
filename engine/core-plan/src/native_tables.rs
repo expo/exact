@@ -1,6 +1,13 @@
 //! Optional native scene readers selected from property and style declarations.
 use exact_plan::{BindingKind, BindingsRow, Opcode, Plan, StrId};
 
+/// Asset paths must resolve inside the app bundle on every host.
+pub fn bundled_tab_icon(src: &str) -> bool {
+    src.starts_with("assets/")
+        && src.ends_with(".png")
+        && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
+}
+
 /// Native fields accept a password or a keyboard from the scene table.
 /// Live type changes use the field hint reader's fallback (LLP 1246.000).
 pub fn unsupported_field_type<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
