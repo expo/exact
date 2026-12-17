@@ -2081,6 +2081,7 @@ grow = [
   [51, "Resolve presentation and edge clearance from mounted panes for layout and scene publication (LLP 1263.001 D1 and D2)."],
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
+  [198, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
