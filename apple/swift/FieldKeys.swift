@@ -37,8 +37,7 @@ final class KeyWindow: UIWindow {
         if field.isFirstResponder {
           guard node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id) else { return }
           // Keep the field as the event target so the recorder masks secure edits.
-          host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
-          return
+          return host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
         }
         // iPad can report an idle field as the responder. Only its page may own the shortcut.
         guard editing == nil, field.window === self, host === screen.sessions.first,
@@ -83,11 +82,8 @@ extension SessionView {
     var view = responder
     while let current = view, current !== self {
       if let id = UInt32(exactly: current.tag), views[id] === current {
-        var next: UInt32? = id
-        while let at = next {
-          if eligible(at) { return at }
-          next = UInt32(exactly: scene.parent(at))
-        }
+        let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+        if let target = path.first(where: eligible) { return target }
         break
       }
       view = current.superview
