@@ -2406,6 +2406,18 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      Keep native line breaking in the preview while the shared path
      still misses the 16 ms target.
 
+   - **How much to retry.** Repeat the four pairs with the
+     [cumulative budget](1186-css-layoutng-and-unified-text-engine.rfc.md#56-edit-receipts-and-streamed-text-e9)
+     for a third or later attempt set to half or a quarter of the
+     edited tail. On Windows 11 x64, the quarter limit saved 235
+     to 298 line visits on nine of 40 measured edits in the mixed
+     paragraph. Median p95 through software paint fell from 51.8
+     to 46.8 ms. English fell from 34.2 to 30.4 ms and Japanese
+     from 12.4 to 11.3 ms. With numbered words only one edit
+     saved line visits and p95 rose from 61.1 to 61.6 ms. All
+     1,408 edits matched fresh layout and sampled pixels. The
+     16 ms input-to-present target remains open.
+
    - **Time to the first visible rows.** In the isolated trial use
      4,096 copies of the same mixed phrase at 406 px and 96 DPI.
      Insert 44 letters as above, starting at offset two. Keep full

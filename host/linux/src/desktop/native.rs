@@ -59,6 +59,7 @@ glib::wrapper! {
 #[derive(Default)]
 struct PressableData {
     fill: Cell<u32>,
+    caption: RefCell<Option<(String, pango::AttrList)>>,
 }
 
 #[glib::object_subclass]
@@ -71,6 +72,7 @@ impl ObjectSubclass for PressableData {
 impl ObjectImpl for PressableData {}
 impl ButtonImpl for PressableData {}
 impl WidgetImpl for PressableData {
+    #[allow(deprecated)]
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         let rgba = self.fill.get();
         if rgba & 255 != 0 {
@@ -82,10 +84,62 @@ impl WidgetImpl for PressableData {
             );
         }
         self.parent_snapshot(snapshot);
+        // Rows can leave the list before GTK draws them. Shape text only here.
+        let caption = self.caption.borrow();
+        let Some((text, attrs)) = caption.as_ref() else {
+            return;
+        };
+        let w = self.obj();
+        let layout = w.create_pango_layout(Some(text));
+        layout.set_attributes(Some(attrs));
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+        layout.set_width(w.width().saturating_mul(pango::SCALE));
+        let (_, logical) = layout.pixel_extents();
+        // A right-to-left line already has an offset inside its layout.
+        let x = ((w.width() - logical.width()).div_euclid(2) - logical.x()).max(0);
+        let y = (w.height() - logical.height()).div_euclid(2) - logical.y();
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(x as f32, y as f32));
+        snapshot.append_layout(&layout, &w.style_context().color());
+        snapshot.restore();
     }
 }
 
 impl Pressable {
+    fn update_caption(&self, c: &Control) -> bool {
+        let caption = &self.imp().caption;
+        // Keep a label when its words add to the accessible name.
+        if c.symbol.is_some()
+            || c.graphic.is_some()
+            || c.photo.is_some()
+            || c.title.is_empty()
+            || c.title.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+            || (!c.name.is_empty()
+                && c.name != c.title
+                && c.name
+                    .split_ascii_whitespace()
+                    .ne(c.title.split_ascii_whitespace()))
+        {
+            if caption.take().is_some() {
+                self.queue_draw();
+            }
+            return false;
+        }
+        if self.child().is_some() {
+            self.set_child(None::<&Widget>);
+        }
+        let attrs = text::attrs(c);
+        if !caption
+            .borrow()
+            .as_ref()
+            .is_some_and(|(s, a)| *s == c.title && *a == attrs)
+        {
+            caption.replace(Some((c.title.clone(), attrs)));
+            self.queue_draw();
+        }
+        true
+    }
+
     // A solid face needs only a paint invalidation. Keep shaped faces in CSS.
     fn update_face(&self, c: &Control) -> bool {
         let fill = c.background.filter(|p| {
@@ -689,7 +743,12 @@ impl Native {
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
         }
-        if c.palette.styled {
+        if c.kind == Kind::Field {
+            if let Some(pair) = c.palette.caret {
+                write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
+            }
+        }
+        if c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some()) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
@@ -704,7 +763,13 @@ impl Native {
             }
         }
         if c.symbol.is_some() {
-            if let Some(ink) = c.meta.tint.map(|pair| c.palette.pick(pair)).or(c.ink) {
+            if let Some(ink) = c
+                .meta
+                .tint
+                .map(|pair| c.palette.pick(pair))
+                .or(c.ink)
+                .or_else(|| c.palette.accent.map(|pair| c.palette.pick(pair)))
+            {
                 write!(properties, "color: #{ink:08x};").unwrap();
             }
         }
@@ -809,6 +874,10 @@ impl Native {
             self.applying.set(true);
             forms::apply(w, form);
             self.applying.set(false);
+        }
+        if pressable.is_some_and(|button| button.update_caption(c)) {
+            w.update_property(&[Property::Label(name)]);
+            return;
         }
         if c.kind == Kind::Button
             && !c.title.is_empty()
