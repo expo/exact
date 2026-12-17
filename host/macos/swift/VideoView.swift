@@ -182,25 +182,16 @@ final class SceneVideoView: NSView, MacBorderSurface {
     while rel.hasPrefix("/") { rel.removeFirst() }
     guard !rel.isEmpty, !rel.contains("\\"), !rel.contains("%") else { return nil }
     let segments = rel.split(separator: "/", omittingEmptySubsequences: false)
-    guard
-      !segments.contains(where: {
-        $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".")
-      })
-    else { return nil }
+    if segments.contains(where: { $0.isEmpty || $0 == ".." || $0.hasPrefix(".") }) { return nil }
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
     guard let resDir = Bundle.main.resourceURL else { return nil }
     let path = rel.hasPrefix("assets/") ? rel : "assets/\(rel)"
-    let assetsRoot =
-      resDir
-      .appendingPathComponent("assets")
-      .resolvingSymlinksInPath()
-      .standardizedFileURL
-    let candidate =
-      resDir
-      .appendingPathComponent(path)
-      .resolvingSymlinksInPath()
-      .standardizedFileURL
+    func resource(_ name: String) -> URL {
+      resDir.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL
+    }
+    let assetsRoot = resource("assets")
+    let candidate = resource(path)
     guard candidate.path.hasPrefix(assetsRoot.path + "/") else { return nil }
     return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
   }
@@ -278,11 +269,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let fits = hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height
     let unscaled = fit == 4 || (fit == 5 && fits)
     if unscaled && hasIntrinsic {
-      playerLayer.frame = CGRect(
-        x: bounds.midX - natural.width * 0.5,
-        y: bounds.midY - natural.height * 0.5,
-        width: natural.width,
-        height: natural.height)
+      let origin = CGPoint(
+        x: bounds.midX - natural.width * 0.5, y: bounds.midY - natural.height * 0.5)
+      playerLayer.frame = CGRect(origin: origin, size: natural)
     } else {
       playerLayer.frame = bounds
     }
