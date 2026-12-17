@@ -1772,6 +1772,28 @@ dismissal against the picker window itself.
     18.66 ms to 0.4 µs. With 4,096 copies of `Latin עברית كتب ` and
     the same suffix, a request for 65,535 steps went from 0.3 µs to
     1.62 ms because the first move no longer saved the entire line.
+  - With more than 256 steps left at a line start, give ICU a block
+    of complete lines in the requested direction. Look at most 4,096
+    Unicode scalars ahead or behind. Stop before a line containing kana
+    so its dictionary sees just that line. Use the ordinary line walk
+    when no complete line fits. Never retain a block after the request.
+    [Word break rules WB3 through WB3b](https://www.unicode.org/reports/tr29/#Word_Boundary_Rules)
+    separate the lines. Count LF or CRLF as one step. Stop on both
+    sides, including before indentation and between empty lines.
+  - [Compare counted moves](../host/windows/editor/tests/words.rs)
+    with individual steps through mixed scripts, blank lines, a Japanese
+    line and a 4,500-letter word. Check both endpoints and expanded
+    ranges. In an optimized build, require one request for 16,384 steps
+    to take less than half the time of the individual steps in either
+    direction on 4,096 lines of `Latin עברית كتب ` ending in CRLF.
+    Use the fourth of eight sorted times after one warmup.
+  - On Windows 11 x64, compare the first request on fresh stores with
+    the same request using one ICU iterator per line. Request the largest
+    magnitude in each direction and verify the actual count and offset.
+    Use the same sample and timing method, excluding paint. In four pairs,
+    reversing the order in the middle two, the median fell from 18.33 to
+    1.99 ms forward and from 17.97 to 1.98 ms backward. On 64 copies of
+    `本日は東京です` with CRLF, forward time went from 10.13 to 10.31 ms.
   - A language-neutral tokenizer can split Chinese and Thai text into
     individual characters. ICU supplies dictionary boundaries. On lines
     with kana, merge stops inside kana-bearing tokens returned by the
