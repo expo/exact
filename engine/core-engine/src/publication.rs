@@ -1386,12 +1386,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                     let typography = extended.map_or_else(Default::default, |row| row.typography);
                     let whitespace = exact_schema::WhiteSpace::from_wire(typography.whitespace)
                         .ok_or("publish a valid white-space operand")?;
-                    let whitespace =
-                        if is_markdown && whitespace == exact_schema::WhiteSpace::Normal {
-                            exact_schema::WhiteSpace::PreWrap
-                        } else {
-                            whitespace
-                        };
                     TextStyle {
                         direction: text.direction,
                         clamp: typography.clamp,
@@ -1404,8 +1398,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                         slant: text.face.slant.into(),
                         numeric: text.face.numeric.into(),
                         family: text.face.family.into(),
-                        whitespace: crate::viewport::field_white_space(
+                        whitespace: crate::viewport::text_white_space(
                             site.node_type == NodeType::TextInput as u8,
+                            is_markdown,
                             whitespace,
                         ) as u32,
                         baseline: text.baseline,
