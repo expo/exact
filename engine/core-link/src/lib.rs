@@ -181,7 +181,13 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
     property_mask: DYNAMIC.property_mask | exact_core_plan::LITERAL_COLOURS,
     styles: Some(&StyleUnit {
         metric: Some(style::metric_literal_colours),
-        parse: style::parse_ios_literal_colours,
+        // A bound disabled state selects between implicit grouped button inks.
+        parse: |plan, b, value| match (b.written, value.as_str()) {
+            (false, Some("-exact-grouped-action-color" | "-exact-grouped-symbol-tint")) => {
+                style::metric_literal_colours(plan, b, value, StyleColumn::Ios)
+            }
+            _ => style::parse_literal_colours(plan, b, value),
+        },
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC
