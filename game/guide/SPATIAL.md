@@ -111,7 +111,9 @@ Use the same ids in each entity's `Solid::new(deck, teal)` look. A fixed palette
 
 ## Cull static scenery per view
 
-This viaduct has 129 piers over a kilometre. The portrait view below needs nine. Keep the total for the HUD in `present.global` and choose which piers to draw in `Game::view`. The session calls it when a view attaches or changes size, even while paused. Key each pier by its permanent position in the row so it keeps its identity as neighbours enter and leave.
+For a moving camera or irregular terrain, try `Solids::cull()` before `renderer.add(solids)` to skip chunks outside the view. Run `./game inspect --shot wide:60 --report` before and after the change. A draw can submit fewer instances, so `direct indices` can fall even when `draws` stays the same.
+
+For a fixed camera and a regular row, you can select the visible instances yourself. This viaduct has 129 piers over a kilometre. The portrait view below needs nine. Keep the total for the HUD in `present.global` and choose which piers to draw in `Game::view`. The session calls it when a view attaches or changes size, even while paused. Key each pier by its permanent position in the row so it keeps its identity as neighbours enter and leave.
 
 The camera looks down −Z with a 90° vertical field of view. At depth `d` the picture extends `d × width / height` metres to either side. Use the far face of the pier and add its half-width so a corner can enter before the centre. Dividing by the spacing gives the last index on either side without scanning the row.
 
@@ -255,7 +257,7 @@ To check a native game, save these lines as `resize.script` in its directory.
 
 Run `cargo run -- --held --ticks 0 --input resize.script --screenshot resized.png`. The explicit draw renders the portrait view offscreen. The final draw captures the panorama at the same tick. Compare it with a fresh draw from `cargo run -- --held --ticks 0 --size 3200x720 --screenshot wide.png`.
 
-Use this shortcut for a fixed camera and a regular row. For a moving camera or irregular terrain, try `Solids::cull()` for chunk culling. If you select chunks yourself, include geometry needed during interpolation and any offscreen shadow casters or reflections. Each view owns a separate set of these records. Keep shared scenery in `present` when all views need it.
+If you select chunks yourself, include geometry needed during interpolation and any offscreen shadow casters or reflections. Each view owns a separate set of these records. Keep shared scenery in `present` when all views need it.
 
 ## Lower the world resolution and keep the HUD sharp
 
