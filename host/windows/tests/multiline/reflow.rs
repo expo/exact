@@ -22,8 +22,12 @@ fn await_paint(hwnd: HWND, deadline: Instant) -> Result<()> {
 }
 
 fn draw(hwnd: HWND, line: &Line, store: &Store) -> Result<usize> {
-    let shaped = match line.draw(store, RECTANGLE, 96, 0) {
-        Err(e) if e.code() == TS_E_NOLAYOUT => finish(hwnd, line, store, RECTANGLE, 96)?,
+    draw_at(hwnd, line, store, RECTANGLE, 96)
+}
+
+fn draw_at(hwnd: HWND, line: &Line, store: &Store, area: RECT, dpi: u32) -> Result<usize> {
+    let shaped = match line.draw(store, area, dpi, 0) {
+        Err(e) if e.code() == TS_E_NOLAYOUT => finish(hwnd, line, store, area, dpi)?,
         result => result?,
     };
     unsafe {
@@ -255,13 +259,15 @@ fn seeded_single_line_arrows_before_layout_match_directwrite() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a focused Windows desktop"]
+#[ignore = "run alone on a signed-in Windows desktop"]
 fn seeded_uncertain_arrows_still_require_layout() -> Result<()> {
+    let _desktop = isolated::enter()?;
     let window = window()?;
     let hwnd = window.0;
     show(hwnd)?;
     let prefix = "W".repeat(8192);
     let beyond = ".".repeat(65);
+    let marks = "e".to_owned() + &"\u{301}".repeat(64);
     for (tail, range, wrapped) in [
         (beyond.as_str(), 65..65, false),
         ("abאב", 2..2, false),
@@ -283,12 +289,15 @@ fn seeded_uncertain_arrows_still_require_layout() -> Result<()> {
         ("tail", 2..3, false),
         ("tail", 2..2, true),
         ("tail", 3..4, true),
-        ("end ", 4..4, true),
+        (marks.as_str(), 65..65, true),
+        ("end \u{301}", 5..5, true),
         ("אב)", 3..3, true),
         ("אב!", 3..3, true),
         ("ابت12", 5..5, true),
         ("e.\u{301}", 3..3, true),
-        ("e\u{301}", 2..2, true),
+        ("א\u{301}", 2..2, true),
+        ("1️⃣", 3..3, true),
+        ("\u{202e}🦊", 3..3, true),
         ("\u{202e}end", 4..4, true),
         ("אב", 2..2, true),
     ] {
@@ -1089,11 +1098,7 @@ fn seeded_restoring_a_wrapped_view_preserves_undo() -> Result<()> {
         let area = RECT { right, ..RECTANGLE };
         store.invalidate_geometry();
         let start = Instant::now();
-        let shaped = match line.draw(&store, area, dpi, 0) {
-            Err(e) if e.code() == TS_E_NOLAYOUT => finish(hwnd, &line, &store, area, dpi)?,
-            result => result?,
-        };
-        unsafe { GdiFlush().ok()? };
+        let shaped = draw_at(hwnd, &line, &store, area, dpi)?;
         let elapsed = start.elapsed();
         let caret = store.owned_caret()?.unwrap();
         let hit = query(&binding, 2)?;
@@ -1128,7 +1133,7 @@ fn seeded_restoring_a_wrapped_view_preserves_undo() -> Result<()> {
     binding.character(u16::from(b'Z'))?;
     assert_eq!(draw(hwnd, &line, &store)?, 1);
     assert_eq!(resize(248, 144)?.0, 1);
-    // There is room for one extra view. The start of the typing group owns it.
+    // A resize must leave the start of the typing group available for Undo.
     assert_eq!(resize(420, 96)?.0, 1);
     assert!(store.undo()?);
     let (count, _, restored) = resize(420, 96)?;

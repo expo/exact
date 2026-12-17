@@ -8,9 +8,7 @@ final class ScrollEdgeHost {
   private var active: Set<UInt32> = []
 
   private static let token = NSObject()
-  private static var key: UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-  }
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
   static func attached(to view: SessionView) -> ScrollEdgeHost? {
     objc_getAssociatedObject(view, key) as? ScrollEdgeHost
