@@ -3537,6 +3537,7 @@ grow = [
   [9, "Reuse a long paragraph after a jump or resize while preserving a saved Windows undo view (LLP 1197 D2)."],
   [21, "Recognize a return to the displayed paragraph and stop distant Windows layout work after a jump (LLP 1197 D2)."],
   [17, "Reuse whole Windows font requests for repeated labels beside other scripts or tabs (LLP 1197 D2)."],
+  [26, "Reuse native layouts for moved and copied paragraphs and keep two recent views within the Windows history limits (LLP 1197 D2)."],
 ]
 
 [[piece]]
