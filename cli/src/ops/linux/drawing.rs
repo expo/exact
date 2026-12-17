@@ -60,6 +60,7 @@ exact-scene={path="sdk/scene"}
 pub(super) struct Setting {
     drawers: Vec<String>,
     projector: Option<String>,
+    artwork: Option<String>,
     page: Option<Vec<String>>,
 }
 
@@ -101,6 +102,7 @@ impl Setting {
                 .map(bind)
                 .collect::<Result<_, _>>()?,
             projector: self.projector.map(bind).transpose()?,
+            artwork: self.artwork.map(bind).transpose()?,
         };
         let app = match self.page {
             Some(names) => roles.product_with_page(
@@ -112,7 +114,7 @@ impl Setting {
             )?,
             None => roles.product(root, plan, name, release)?,
         };
-        sources(root, roles.projector.is_some())?;
+        sources(root, roles.needs_projector_crate())?;
         Ok(app)
     }
 }
@@ -181,7 +183,7 @@ pub(super) fn check_sources(
     let receipt = api::live::receipt(app).ok_or("Missing drawing worker")?;
     let (roles, _) = api::live::drawing(app).ok_or("Missing drawing roles")?;
     let selection = live::selection(root, &receipt.package)?;
-    let inputs = sources(root, roles.projector.is_some())?;
+    let inputs = sources(root, roles.needs_projector_crate())?;
     if source_digest(&inputs, &selection.constructor) != native.sources {
         return Err(
             "The Linux data or projector sources changed. Make a new native release.".into(),
@@ -338,7 +340,7 @@ pub(super) fn link(
     if !selected.drawing {
         return Err("Restore the declared drawing export.".into());
     }
-    let projector = roles.projector.is_some();
+    let projector = roles.needs_projector_crate();
     let inputs = sources(root, projector)?;
     let sdk = selected.sdk.canonicalize().map_err(io)?;
     let (lock, feature, launch) = if page {
@@ -381,10 +383,18 @@ pub(super) fn link(
     let unit = &selected.constructor;
     let queries = format!("fn main() {{ exact_engine_carrier::serve(app_data::{unit}); }}");
     fs::write(dir.join("queries.rs"), queries).map_err(io)?;
-    let projection = if projector {
+    let projection = if roles.projector.is_some() {
         "Some(Box::new(projector::Projection))"
     } else {
         "None"
+    };
+    let (launch, hosts) = if roles.artwork.is_some() {
+        let hosts = format!(
+            "canvas::Hosts{{projector:{projection},artwork:Some(Box::new(projector::Composition))}}"
+        );
+        (format!("{launch}_with_hosts"), hosts)
+    } else {
+        (launch.to_owned(), projection.to_owned())
     };
     let checksum = if updates.is_some() {
         ""
@@ -396,7 +406,7 @@ pub(super) fn link(
 use exact_linux::desktop::canvas;
 fn main()->Result<(),String>{{
     canvas::{launch}::<_,canvas::Motion>({checksum}canvas::BackingScale::Window,||{{
-        (app_data::{unit},{projection})
+        (app_data::{unit},{hosts})
     }})
 }}
 "#
