@@ -507,7 +507,9 @@ extension SessionView {
   ) -> ExactSceneChrome? {
     let row = chrome(node)
     c.title = chromeTitle(node)
-    c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never
+    if !arrangementOwnsBar(self, c) {
+      c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never
+    }
     let key = ObjectIdentifier(c)
     let prior = ChromeBarCache.attached(to: self)?.titles[key]
     let styled = row.map { $0.mode == 2 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
@@ -556,6 +558,7 @@ extension SessionView {
       && !(results != nil && nav.topViewController === results)
     nav.navigationBar.prefersLargeTitles =
       results != nil || entries.contains { chrome($0.node)?.large == 1 }
+      || (nav.navigationBar.prefersLargeTitles && arrangementOwnsBar(self, nav))
     let zeroIsView = column && allowZeroScrollSeed()
     for entry in entries {
       guard let c = controllers[entry.visit] else { continue }
@@ -564,7 +567,7 @@ extension SessionView {
       let scroll = r.flatMap {
         $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
       }
-      c.setContentScrollView(scroll, for: .top)
+      if !arrangementOwnsBar(self, c) { c.setContentScrollView(scroll, for: .top) }
       applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
     }
     if deferHidden(hidden) { return }
@@ -652,4 +655,8 @@ private func refreshInspectorPaint<T: UIView>(_: T, _: UINavigationController, _
   -> UIViewController?
 {
   nil
+}
+
+@inline(__always) private func arrangementOwnsBar<T: UIView>(_: T, _: UIViewController) -> Bool {
+  false
 }

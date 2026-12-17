@@ -897,8 +897,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "      results != nil || entries.contains { chrome($0.node)?.large == 1 }\n",
-      "replace": "      (!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })\n"
+      "find": "results != nil || entries.contains { chrome($0.node)?.large == 1 }",
+      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })"
     },
     {
       "file": "Chrome.swift",
@@ -906,8 +906,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "    c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never\n",
-      "replace": "    c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n"
+      "find": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never",
+      "replace": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never"
     },
     {
       "file": "Chrome.swift",
@@ -915,8 +915,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "      c.setContentScrollView(scroll, for: .top)\n",
-      "replace": "      c.setContentScrollView(column && seeded(\"chrome-scroll\") ? nil : scroll, for: .top)\n"
+      "find": "c.setContentScrollView(scroll, for: .top)",
+      "replace": "c.setContentScrollView(column && seeded(\"chrome-scroll\") ? nil : scroll, for: .top)"
     },
     {
       "file": "Chrome.swift",
