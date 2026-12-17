@@ -1379,6 +1379,7 @@ grow = [
   [18, "Carry a context gesture through the authored test and its replay record (LLP 1172.025.000 §1.5)."],
   [17, "Record and replay keyboard height and release in authored tests (LLP 1172.025.000 §1.6)."],
   [130, "Check drag formats and bundled file metadata in authored sessions (LLP 1172.025.000 §1.7)."],
+  [26, "Execute authored Step::TapRefusal and Step::TypeRefusal steps and invert verdict checking in session/src/test_driver.rs."],
   [40, "Distinguish shared nested callers at selection and refuse ambiguous edits after a rebuild (LLP 1172.020 E7)."],
   [27, "Read live field focus when running authored assertions and report an unfocused or missing target (LLP 1172.025.000)."],
   [109, "Check authored state paths on committed turns without advancing the app clock (LLP 1172.025.000)."],
@@ -3038,6 +3039,7 @@ grow = [
   [7, "Revalidate the caller that places an absolute or fixed descendant across static parents (LLP 1186.001 W8D)."],
   [19, "Check that a fixed button supplies the width and local origin of a Tier 2 text caption (LLP 1186)."],
   [111, "Reuse independent block rows on height-only scrollport changes. LLP 1245.000."],
+  [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
 ]
 
 [[piece]]
