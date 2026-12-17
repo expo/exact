@@ -14,7 +14,6 @@ exact-core-engine = { path = "../core-engine" }
 exact-engine-slice = { path = "../slice" }
 exact-kernel-style = { path = "../../kernel/style" }
 contract = { path = "../../contract/cli" }
-exact-scene = { path = "../../scene" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_host_appkit)', 'cfg(exact_native)'] }
