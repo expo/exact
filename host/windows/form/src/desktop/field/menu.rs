@@ -149,7 +149,7 @@ impl Control {
         if param.0 as u32 != u32::MAX {
             let _ = SetFocus(Some(self.hwnd));
         }
-        if window.closing.get() || GetFocus() != self.hwnd {
+        if window.closing() || GetFocus() != self.hwnd {
             return Ok(());
         }
         self.resume(window, true)?;
@@ -167,7 +167,7 @@ impl Control {
             return Ok(());
         };
         let current = || {
-            !window.closing.get()
+            !window.closing()
                 && GetFocus() == self.hwnd
                 && binding.upgrade().is_some_and(|a| self.still_active(&a))
                 && std::ptr::eq(self.store().as_ref(), store.as_ref())
@@ -208,7 +208,7 @@ impl Control {
                 if convert().is_err() {
                     let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONWARNING);
                 }
-                if !window.closing.get() && GetFocus() == self.hwnd {
+                if !window.closing() && GetFocus() == self.hwnd {
                     self.flush(window)?;
                     self.paint()?;
                 }

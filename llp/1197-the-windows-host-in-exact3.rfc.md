@@ -1482,6 +1482,18 @@ dismissal against the picker window itself.
     [Check](../host/windows/form/tests/desktop/delivery.rs) both bounds and order
     through a partial drain. Hold a frame across 384 edits, resize, focus
     transfer and two close requests. Expect one close after all edits.
+  - Treat [WM_CLOSE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)
+    as a request. It can arrive inside a text service notification or
+    [while peeking](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew)
+    at the next character. Stop taking input for this window. Back in
+    the pump, finish the focused field's pending movement and edits
+    before sending one close to the engine. Keep draining frame replies.
+    [Wait for the worker thread and window messages](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-msgwaitformultipleobjectsex)
+    so exit works even if a full queue refuses a final message.
+    [Close a wrapped draft](../host/windows/form/tests/desktop/reflow.rs)
+    after Home and an emoji, before the next paint. Request close again
+    from the text service during replay. Require the complete emoji
+    before close and exclude the character retrieved after the request.
   - On the [CPU presenter](../host/windows/form/src/desktop/paint.rs),
     read the window's client size and DPI after drawing offscreen and
     before copying the pixels. Skip the copy on a mismatch. Retire the
@@ -1509,7 +1521,7 @@ dismissal against the picker window itself.
     can dispatch messages. Check focus, the field binding, live revision
     and selection again before applying a command. Cancel on any change.
     [Dismiss an active menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-endmenu)
-    on close so the window pump observes the engine's final message.
+    on close so the window pump can finish pending edits.
     W3 still qualifies the Forma menu and touch handles.
   - In an editable ordinary field with a constant `spellcheck=true`,
     offer corrections for one selected word of up to 64 UTF-16 units.
