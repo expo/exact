@@ -422,6 +422,18 @@ Adding 60 points of left clearance narrowed the Duo reader from 867 to 807 point
 
 Across automatic, full-bleed, desktop-width, zoomed and short documents, the snapshot agreed with the rendered scroll height at 44 of 70 settled positions before following WebKit’s content size and all 70 afterward. The first desktop-width reading on SE could still arrive at 1743 before settling to 1691. Reading on the first visible frame gave 1691 directly in the repeat run. The `webview-embed` simulator probe checks both directions of reflow, document replacement and teardown (LLP 1263.000 D2).
 
+### R63. Separate the visible scroll region from travel
+
+In the expanded Duo detail, the title and description started at 331.7 and 367.7 points in both builds. The first dark rows of the two labels moved by one physical pixel in opposite directions. Moving the page cannot align both. A standalone UIKit split with a 320-point sidebar exposed the full 951 by 669 scroll view to accessibility. The mounted controller gave the detail 24 points of top clearance. The accessible frame in LLP 1245.000 S3 excludes that band as well as the sidebar, toolbar and home indicator.
+
+A separate 360 by 400 list with a controller and keyboard had a visible rectangle of (24, 64, 320, 196). Content margins of −14 at the top, −9 on the right, −21 at the bottom and −5 on the left enlarged the drop target to (19, 50, 334, 231). Compensate at the covered edges while keeping the native scroll range. The simulator checks the same target with and without the document paying the full clearance through padding (LLP 1263.000 D5.1).
+
+### R64. A heading can move under the Mac toolbar at an unchanged offset
+
+At 50 points of top clearance and 14 points of matching padding, applying a −3-point margin preserved the logical scroll position. The clip inset shrank from 36 to 33. The header used the padding alone to find the remaining clearance and pinned at 47. In a grouped list with a −12-point margin, the first header began at document coordinate 90 when the safe edge was 102.
+
+Keep the full clearance for visible placement while letting AppKit clamp the clip inset at zero. A nested reveal checks the row’s leading and trailing corners in the outer clip against the pane’s converted safe rectangle. The inner list gets no second copy of the band (LLP 1263.000 D5.1).
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
