@@ -3607,7 +3607,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [115, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
+  [117, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
   [73, "Transfer decoded pixels to one shared window surface and retain the session byte charge (LLP 1231.000 D3)."],
   [7, "Prepare native premultiplied pixels directly for the Linux image surface (LLP 1231.000 D3)."],
   [520, "Retire sibling windows, pending frames and waiting submissions when a guarded route resets (LLP 1231.000 D25)."],
