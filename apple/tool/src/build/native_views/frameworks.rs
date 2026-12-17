@@ -147,24 +147,29 @@ impl<'a> Framework<'a> {
             ));
         }
         let minos = field("minos").ok_or("missing minimum OS in framework")?;
-        if version(minos)? > version(minimum)? {
+        let deployment = version(minimum)?;
+        if version(minos)? > deployment {
             return Err(format!(
                 "framework minimum OS {minos} exceeds the app's {minimum}"
             ));
         }
         let system_concurrency =
-            matches!(platform, "IOSSIMULATOR" | "IOS") && version(minimum)? >= [15, 0, 0];
+            matches!(platform, "IOSSIMULATOR" | "IOS") && deployment >= [15, 0, 0];
         let dependencies = tool(&["otool", "-arch", arch, "-L", input])?
             .lines()
             .skip(2)
-            .filter(|s| {
-                !(system_concurrency
-                    && s.trim_start()
-                        .starts_with("@rpath/libswift_Concurrency.dylib (")
-                    && s.ends_with(", weak)"))
+            .map(str::trim)
+            .filter_map(|row| {
+                let name = row
+                    .split_once(" (compatibility")
+                    .map_or(row, |(name, _)| name);
+                let system = name.starts_with("/usr/lib/")
+                    || name.starts_with("/System/Library/")
+                    || (system_concurrency
+                        && name == "@rpath/libswift_Concurrency.dylib"
+                        && row.ends_with(", weak)"));
+                (!system).then(|| name.to_owned())
             })
-            .map(|s| s.trim().split(" (compatibility").next().unwrap().to_owned())
-            .filter(|s| !(s.starts_with("/usr/lib/") || s.starts_with("/System/Library/")))
             .collect();
         let plist = path.join(if current.is_some() {
             "Resources/Info.plist"

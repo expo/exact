@@ -256,18 +256,9 @@ mod framework_tests {
         let swift = root.join("Async.swift");
         fs::write(&swift, "public func load() async { await Task.yield() }").unwrap();
         assert!(Command::new("xcrun")
-            .args([
-                "--sdk",
-                "iphonesimulator",
-                "swiftc",
-                "-target",
-                "arm64-apple-ios13.0-simulator",
-                "-emit-library",
-                "-Xlinker",
-                "-install_name",
-                "-Xlinker",
-                id
-            ])
+            .args(["--sdk", "iphonesimulator", "swiftc"])
+            .args(["-target", "arm64-apple-ios13.0-simulator", "-emit-library"])
+            .args(["-Xlinker", "-install_name", "-Xlinker", id])
             .arg(&swift)
             .arg("-o")
             .arg(&binary)
@@ -282,16 +273,16 @@ mod framework_tests {
         assert!(link().unwrap_err().contains("IOSSIMULATOR"));
         compile("iphonesimulator", "arm64-apple-ios26.0-simulator", id, None);
         assert!(link().unwrap_err().contains("minimum"));
-        compile(
-            "iphonesimulator",
-            triple,
+        for dependency in [
             "@rpath/Peer.framework/Peer",
-            None,
-        );
-        let peer = root.join("Peer");
-        fs::rename(&binary, &peer).unwrap();
-        compile("iphonesimulator", triple, id, Some(&peer));
-        assert!(link().unwrap_err().contains("Peer.framework/Peer"));
+            "@rpath/libswift_Concurrency.dylib",
+        ] {
+            compile("iphonesimulator", triple, dependency, None);
+            let peer = root.join("Peer");
+            fs::rename(&binary, &peer).unwrap();
+            compile("iphonesimulator", triple, id, Some(&peer));
+            assert!(link().unwrap_err().contains(dependency));
+        }
         compile(
             "iphonesimulator",
             "x86_64-apple-ios17.0-simulator",
