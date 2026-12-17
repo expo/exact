@@ -74,6 +74,10 @@ fn verification_replay_opens_the_origin_notes_collection() {
         Answer::TestValue(Err(_))
     ));
     assert!(matches!(
+        call(&client, Op::TestFocus("add".into())).unwrap(),
+        Answer::TestFocus(Err(_))
+    ));
+    assert!(matches!(
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));

@@ -15,6 +15,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    pub(super) fn test_focus(&mut self, target: &str) -> Result<bool, String> {
+        self.require_test()?;
+        let node = self.test_node(target)?;
+        Ok(self.engine.test_focus()? == Some(node))
+    }
+
     pub(super) fn read_test_value(&self, path: &str) -> Result<api::TestValue, String> {
         self.require_test()?;
         self.engine.test_value(path)

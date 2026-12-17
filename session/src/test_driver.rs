@@ -408,6 +408,16 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
+            Step::ExpectFocused { target, .. } => {
+                let Answer::TestFocus(read) = call(client, Op::TestFocus(target.clone()))? else {
+                    return Err(format!("could not read focus for {target:?}"));
+                };
+                match read {
+                    Ok(true) => {}
+                    Ok(false) => assertions.push(format!("expected {target:?} to be focused")),
+                    Err(why) => assertions.push(why),
+                }
+            }
             Step::ExpectDrag {
                 target,
                 kind,

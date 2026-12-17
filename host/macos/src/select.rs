@@ -172,22 +172,8 @@ fn plan_uses_form_controls(plan: &Plan) -> bool {
         if n.node_type != NodeType::Control as u8 {
             return false;
         }
-        let ty = n
-            .bindings
-            .iter()
-            .map(|id| plan.binding(id))
-            .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Type as u16)
-            .last()
-            .and_then(|b| {
-                let (bytes, _) = plan.read_code(plan.code(b.expr));
-                let mut r = exact_plan::bytes::Reader::new(bytes);
-                let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
-                if op == exact_plan::Opcode::Str {
-                    r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
-                } else {
-                    None
-                }
-            });
+        let ty = exact_apple_tool::admit::last_prop(plan, &n, PropId::Type)
+            .and_then(|b| selection::literal_string(plan, b.expr));
         !matches!(ty, Some("button" | "progress"))
     })
 }
