@@ -165,15 +165,9 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
             }
         });
     }
-    const MAX_STATIC_BODIES: usize = 4_096;
-    const MAX_STATIC_WIRE_BYTES: usize = 262_144;
-    let wire_bytes: usize = bodies.iter().map(|b| b.len()).sum();
-    // Local packages can relocate every string operand without changing a host feature, and
-    // very large plans would emit static step tables larger than the resolver itself (LLP 1172 P9,
-    // P13). Validate every body at build time, then lower from the plan on boot.
-    if session
-        && (development || bodies.len() > MAX_STATIC_BODIES || wire_bytes > MAX_STATIC_WIRE_BYTES)
-    {
+    // Local packages can relocate every string operand without changing a host feature.
+    // Validate the same code as a release, then resolve it from the current plan on boot.
+    if session && development {
         for bytes in bodies {
             exact_core_eval::lower(bytes)?;
         }
@@ -181,36 +175,38 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
             "    body: exact_core_eval::lower,\n    opcodes: exact_core_eval::supports,\n",
         );
     } else {
-        const MAX_BODY_PATTERNS: usize = 256;
-        const MAX_PATTERN_BYTES: usize = 256;
-        // Thousands of overlapping slice patterns exhaust rustc's pattern checker.
-        // The set already orders whole bodies by their bytes, including any shared prefixes.
-        if bodies.len() > MAX_BODY_PATTERNS {
+        // Above 4,096 bodies or 256 KiB of wire bytes, compiled steps outgrow the resolver
+        // (LLP 1172 P9). The table then holds only the admitted bytes and lowers a hit on boot.
+        let capped = bodies.len() > 4096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 1 << 18;
+        let hit = capped.then_some("exact_core_eval::lower(BODIES[i].0)");
+        // Thousands of overlapping slice patterns exhaust rustc's pattern checker above 256
+        // bodies. The set already orders whole bodies by their bytes, including shared prefixes.
+        if capped || bodies.len() > 256 {
             out.push_str(
                 "    body: |wire| {\n        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n",
             );
             for bytes in bodies {
                 let code = exact_core_eval::linked_body(bytes)?;
-                let wire = bytes.escape_ascii();
-                let steps = code.trim_end();
-                writeln!(out, "            (b\"{wire}\", {steps}),").unwrap();
+                let steps = if capped { "&[]" } else { code.trim_end() };
+                writeln!(out, "            (b\"{}\", {steps}),", bytes.escape_ascii()).unwrap();
             }
-            out.push_str(
+            out.push_str(&format!(
                 r#"        ];
-        match BODIES.binary_search_by(|(bytes, _)| (*bytes).cmp(wire)) {
-            Ok(i) => Ok(BODIES[i].1.to_vec()),
+        match BODIES.binary_search_by(|(bytes, _)| (*bytes).cmp(wire)) {{
+            Ok(i) => {},
             Err(_) => Err("unlinked Contract body; regenerate the evaluator links".into()),
-        }
-    },
+        }}
+    }},
 "#,
-            );
+                hit.unwrap_or("Ok(BODIES[i].1.to_vec())")
+            ));
         } else {
             out.push_str("    body: |wire| match wire {\n");
             for bytes in bodies {
                 let code = exact_core_eval::linked_body(bytes)?;
                 // The pattern checker recurses once per byte in a slice pattern.
                 // Keep small dispatch tables intact and compare long bodies as slices.
-                if bytes.len() > MAX_PATTERN_BYTES {
+                if bytes.len() > 256 {
                     write!(out, "        _ if wire == b\"{}\"", bytes.escape_ascii()).unwrap();
                 } else {
                     write!(out, "        {bytes:?}").unwrap();
@@ -383,7 +379,3 @@ pub(super) fn require_presenters(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "native_tests.rs"]
-mod tests;

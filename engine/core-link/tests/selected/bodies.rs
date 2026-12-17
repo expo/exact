@@ -68,15 +68,13 @@ fn plan_with_large_wire_bytes(body_count: usize, additions_per_body: usize) -> P
     builder.finish().unwrap()
 }
 
-/// Plans above the static body count or wire-byte cap link `exact_core_eval::lower`
-/// while still failing closed on invalid or unsupported bodies at build time (LLP 1172 P9, P13).
+/// Plans above the static body count or wire-byte cap keep only the admitted wire bytes and
+/// lower a hit on boot, still failing closed on invalid or unsupported bodies at build time
+/// (LLP 1172 P9, LLP 1172.008.002 D1).
 #[test]
 fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
     let over_count = plan_with_literal_bodies(4_100);
-    let links = exact_core_link::emit(&over_count).unwrap();
-    assert!(links.contains("body: exact_core_eval::lower"));
-    assert!(links.contains("opcodes: exact_core_eval::supports"));
-    assert!(!links.contains("static BODIES:"));
+    assert_capped(&exact_core_link::emit(&over_count).unwrap());
 
     // Exceeding the wire-byte cap with <= 4,096 distinct bodies also uses `lower`.
     let over_bytes = plan_with_large_wire_bytes(300, 100);
@@ -91,10 +89,7 @@ fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
         unique.iter().map(|b| b.len()).sum()
     };
     assert!(wire_bytes > 262_144);
-    let byte_links = exact_core_link::emit(&over_bytes).unwrap();
-    assert!(byte_links.contains("body: exact_core_eval::lower"));
-    assert!(byte_links.contains("opcodes: exact_core_eval::supports"));
-    assert!(!byte_links.contains("static BODIES:"));
+    assert_capped(&exact_core_link::emit(&over_bytes).unwrap());
 
     // Fail closed when a capped plan carries an unsupported stdlib call.
     let unsupported = Stdlib::ALL
@@ -121,18 +116,27 @@ fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
     assert!(exact_core_link::emit(&bad_opcode).is_err());
 }
 
+fn assert_capped(links: &str) {
+    assert!(links.contains("static BODIES:"));
+    assert!(links.contains("Ok(i) => exact_core_eval::lower(BODIES[i].0),"));
+    assert!(links.contains("opcodes: |_| true,"));
+    assert!(!links.contains("exact_core_eval::Step {"));
+    assert!(!links.contains("body: exact_core_eval::lower"));
+}
+
 /// Medium plans keep the static body table and small/reference plans stay byte-identical.
 #[test]
 fn medium_and_small_plans_keep_static_body_tables() {
     let medium = plan_with_literal_bodies(300);
     let medium_links = exact_core_link::emit(&medium).unwrap();
     assert!(medium_links.contains("static BODIES:"));
+    assert!(medium_links.contains("exact_core_eval::Step {"));
     assert!(medium_links.contains("opcodes: |_| true,"));
     assert!(!medium_links.contains("exact_core_eval::lower"));
 
     let at_cap = plan_with_literal_bodies(4_096);
     let at_cap_links = exact_core_link::emit(&at_cap).unwrap();
-    assert!(at_cap_links.contains("static BODIES:"));
+    assert!(at_cap_links.contains("exact_core_eval::Step {"));
     assert!(!at_cap_links.contains("exact_core_eval::lower"));
 
     let calls = contract::compile(include_str!("../fixtures/products/calls.contract")).unwrap();
