@@ -1329,6 +1329,7 @@ grow = [
   [10, "Release plain button titles when UIKit takes ownership of the configured caption (LLP 1258.004)."],
   [41, "Follow UIKit overflow selection and expose one Back control at the active stack depth (LLP 1172.007 E7)."],
   [16, "Keep the outgoing tab visible during a native crossfade of the shared navigation stack (LLP 1172.007 E7)."],
+  [53, "Pin requested scroll identities and prior clip readings to the displayed AppKit worker frame (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -2073,6 +2074,7 @@ grow = [
   [117, "Project signed scroll adjustments by requested target and mounted generation (LLP 1263.000 D5)."],
   [47, "Publish the signed scroll policy as a native scene row on reactive changes (LLP 1263.000 D5)."],
   [15, "Share the validated pre-mount reading across admission, fixed answers and web publication (LLP 1263.000 D5)."],
+  [30, "Project scroll readings with the frame and admit revision-bound updates through the existing worker queue (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -3587,6 +3589,7 @@ interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
   [157, "Run gestures in command and data windows and reject contacts across worker replies (LLP 1231.000 D9)."],
+  [25, "Keep the installed GTK drawing for an unchanged raster and fit (LLP 1231.000 D3)."],
   [9, "Consume the Linux package buffer at decode so windows retain only decoded inputs (LLP 1231.000 D2)."],
   [343, "Share data across GTK windows and transfer uncertain submission warnings on close (LLP 1231.000 D15 and D16)."],
   [28, "Serve native commands with the selected GTK transport and finish queued edits on close (LLP 1231.000 D15)."],
@@ -4124,6 +4127,7 @@ grow = [
   [42, "Sample window-relative frames and content view insets for hierarchy readers (LLP 1263.000 D6)."],
   [91, "Observe sheet window, presenter and session measurements for hierarchy readers (LLP 1263.000 D6)."],
   [78, "Apply authored scroll margins and keep AppKit track endpoints independent of document clearance (LLP 1263.000 D5)."],
+  [110, "Observe only requested AppKit clips after layout and retry changed readings after queue pressure (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
