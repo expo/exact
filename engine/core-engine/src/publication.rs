@@ -1220,11 +1220,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             use exact_core::scene_delta::columns::Value;
             if let Some(columns) = row.properties.carried() {
                 if let Some(Value::Str(src)) = columns.get(PropId::Src as u16) {
-                    insert(
-                        sides,
-                        exact_scene::WebViewSource::new(node),
-                        src.try_string().map_err(fault)?,
-                    );
+                    let source = exact_scene::WebViewSource::new(node);
+                    insert(sides, source, src.try_string().map_err(fault)?);
                 }
             }
         }
@@ -1236,11 +1233,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             if let Some(video) = crate::carried::video_props(&row.properties) {
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);
-                insert(
-                    sides,
-                    exact_scene::VideoMedia::new(node, video.flags, fit),
-                    video.src,
-                );
+                let media = exact_scene::VideoMedia::new(node, video.flags, fit);
+                insert(sides, media, video.src);
             }
         }
         #[cfg(exact_native)]

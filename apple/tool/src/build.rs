@@ -748,13 +748,8 @@ fn build_at(
         let plan_paints = crate::selection::emits_paint(&plan);
         box_paint = plan_paints || reloadable || notes_checks;
         routed_paint = navigation && (reloadable || plan_paints);
-        text_styles = field
-            || canvas
-            || resident.is_some()
-            || dynamic_core
-            || crate::selection::text_styles(&plan)
-            || typography;
         typography |= canvas;
+        text_styles = field || typography || crate::selection::text_styles(&plan);
         swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
