@@ -281,35 +281,35 @@ where
         let Some(row) = reader.get(slot) else {
             return Verdict::AppRefused;
         };
-        let mounted = matches!(
-            row.properties
-                .owned(exact_core::scene_delta::StringProperty::NavigationKey),
-            Ok(Some(_))
-        );
+        let snapshot = self.view.scene.snapshot();
+        let mounted = row
+            .properties
+            .string(exact_core::scene_delta::StringProperty::NavigationKey)
+            .is_some();
         #[cfg(exact_native)]
         let mounted = mounted
             || (next.is_none() && session.has_content_owner(slot))
-            || (owner.node != 0
-                && self
-                    .view
-                    .scene
-                    .snapshot()
-                    .rows::<exact_scene::ChromeItem>()
-                    .values()
-                    .any(|(item, _)| item.results == owner.node));
+            || crate::carried::controller_child(snapshot, owner.node);
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
-        let modal_route = self
-            .view
-            .scene
-            .snapshot()
-            .rows::<exact_scene::Entry>()
-            .values()
-            .find(|(entry, _)| entry.node == owner.node && entry.modal_group != 0)
-            .map(|(entry, _)| entry.route);
-        match session.update_owner(slot, next, modal_route, resize_content) {
+        let modal_route = self.view.owner_modal_route(
+            &snapshot,
+            owner.node,
+            #[cfg(all(test, not(exact_native)))]
+            &self.tests.entries_read,
+        );
+        // A transparent bar lets its content scroll underneath it. The sheet
+        // still reserves the controller's sides and bottom independently.
+        #[cfg(exact_native)]
+        let sheet_bar = minimum.zip(modal_route).and_then(|_| {
+            let (bar, _) = snapshot.row::<exact_scene::Chrome>(owner.node)?;
+            crate::native::sheet_scroll_bar(bar)
+        });
+        #[cfg(not(exact_native))]
+        let sheet_bar = None;
+        match session.update_owner(slot, next, modal_route, resize_content, sheet_bar) {
             Ok(true) if session.reader().epoch() != epoch => {
                 self.view.status.changed(false);
                 Verdict::Accepted
@@ -319,17 +319,24 @@ where
         }
     }
 
+    /// The plan fixes the keyboard policy. Each owner supplies its own geometry.
     pub fn keyboard_policy(&self) -> Option<KeyboardPolicy> {
-        let binding = self.plan.bindings.iter().find(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_core_plan::vocab::PropId::InteractiveWidget as u16
-        })?;
-        match exact_core_plan::literal_value(&self.plan, &binding)?.as_str()? {
-            "resizes-content" => Some(KeyboardPolicy::ResizeContent),
-            "resizes-visual" => Some(KeyboardPolicy::ResizeVisual),
-            "overlays-content" => Some(KeyboardPolicy::Overlay),
-            _ => None,
-        }
+        *self.view.sites.keyboard_policy.get_or_init(|| {
+            #[cfg(test)]
+            self.tests
+                .policy_scans
+                .set(self.tests.policy_scans.get() + 1);
+            let binding = self.plan.bindings.iter().find(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_core_plan::vocab::PropId::InteractiveWidget as u16
+            })?;
+            match exact_core_plan::literal_value(&self.plan, &binding)?.as_str()? {
+                "resizes-content" => Some(KeyboardPolicy::ResizeContent),
+                "resizes-visual" => Some(KeyboardPolicy::ResizeVisual),
+                "overlays-content" => Some(KeyboardPolicy::Overlay),
+                _ => None,
+            }
+        })
     }
 
     fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {
@@ -700,7 +707,8 @@ where
         let env_changed = core_env != prev_env
             || next_insets != self.window.insets
             || sample_in.preferences != self.window.preferences();
-        let next_split_geom = routing::viewport_geometry_from_fold(next, &core_env.fold);
+        let next_split_geom =
+            routing::viewport_geometry_from_fold(next, &core_env.fold, sample_in.preferences);
         let prev_split_geom = self.window.split_geometry();
         let split_changed = ROUTES
             && (next_split_geom != prev_split_geom
@@ -1465,16 +1473,23 @@ pub(super) fn publish_overflow<const SELECT: u32>(
             0.
         }
     };
+    let clipped = |axis: usize| style.is_some_and(|s| matches!(s.overflow[axis], 1 | 4));
     // Zero lets the host infer horizontal travel from clipped descendants.
-    let content_width = if style.is_some_and(|s| matches!(s.overflow[0], 1 | 4)) {
+    let content_width = if clipped(0) {
         width
     } else {
         span(width, p.horizontal_maximum)
     };
-    if dismissal != 0 || content_width > 0. || p.maximum > 0. {
+    // Bound hidden overflow without stretching short content under native insets.
+    let content_height = if p.maximum > 0. && clipped(1) {
+        height
+    } else {
+        span(height, p.maximum)
+    };
+    if dismissal != 0 || content_width > 0. || content_height > 0. {
         side(
             sides,
-            exact_scene::ScrollExtent::new(node, content_width, span(height, p.maximum), dismissal),
+            exact_scene::ScrollExtent::new(node, content_width, content_height, dismissal),
         );
     }
     Ok(())

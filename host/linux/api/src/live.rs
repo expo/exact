@@ -1,7 +1,6 @@
 //! A query worker travels beside one plan. Its digest detects mixed products (LLP 1231.000 D28).
 use super::*;
-use exact_core_plan::host_facts;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub const FILE: &str = "app.queries";
 
@@ -19,22 +18,31 @@ pub fn receipt(app: &App) -> Option<&Receipt> {
 pub struct Receipt {
     pub package: String,
     digest: Option<[u8; 32]>,
+    #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) native: Option<Box<delivery::linked::Native>>,
+    #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) live_drawing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) installed: Option<delivery::Identity>,
+    #[cfg(feature = "drawing-activities")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) drawing: Option<Box<activity::Drawing>>,
+    #[cfg(feature = "page-activities")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) page: Option<Box<page::Files>>,
 }
 
-#[cfg(feature = "query-clock")]
-pub fn needs_clock(plan: &Plan) -> bool {
-    exact_origin_state::time::reads_wall_clock(plan)
-        || plan
-            .bindings
-            .iter()
-            .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Datetime as u16)
+#[cfg(feature = "page-activities")]
+pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
+    let r = receipt(app)?;
+    Some((r.drawing.as_deref()?, r.page.is_some()))
 }
 
 pub(super) fn provider(_plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
-    if needs_clock(_plan) {
+    if services::needs_clock(_plan) {
         return Provider::TimedQueries;
     }
     Provider::Queries
@@ -58,15 +66,22 @@ pub(super) fn services(
     activities: bool,
     identity: Option<&delivery::Identity>,
 ) -> Result<(), String> {
-    delivery::validate(p, identity)?;
-    let mut facts = host_facts::HostFacts::default();
-    if let Some(id) = identity {
-        facts.delivery = id.facts();
-    }
-    let mut missing = BTreeSet::new();
-    let status = |name: &str| {
-        matches!(name, "exactDelivery" | "exactActivities")
-            || (cfg!(feature = "query-clock") && name == "exactTime")
+    check_services(p, providers, bundled_page, activities, identity, false)
+}
+
+pub(super) fn check_services(
+    p: &Plan,
+    providers: &[(String, usize)],
+    bundled_page: bool,
+    activities: bool,
+    identity: Option<&delivery::Identity>,
+    live_drawing: bool,
+) -> Result<(), String> {
+    let clock = cfg!(feature = "query-clock");
+    let mut missing = if live_drawing {
+        delivery::unavailable_fields(p, identity, clock)?
+    } else {
+        delivery::unavailable(p, identity, clock)?
     };
     for row in &p.sources {
         let name = p.str(row.name);
@@ -74,21 +89,10 @@ pub(super) fn services(
         if activities && activity::is_send(name) {
             continue;
         }
-        if exact_plan::host_owned_source(name) && name != "exactViewport" && !status(name) {
-            missing.insert(name);
-        }
-    }
-    for row in &p.resources {
-        let name = p.str(row.source);
-        if !status(name) {
-            continue;
-        }
-        let unavailable = name == "exactDelivery"
-            && p.type_(row.ty)
-                .fields
-                .iter()
-                .any(|id| p.str(p.field(id).name) == "compatibilityId");
-        if unavailable || host_facts::project(p, row, &facts).is_none() {
+        if exact_plan::host_owned_source(name)
+            && name != "exactViewport"
+            && !delivery::status(name, clock)
+        {
             missing.insert(name);
         }
     }
@@ -112,11 +116,6 @@ pub(super) fn services(
     }
     if !p.modules.is_empty() {
         missing.insert("module calls");
-    }
-    if exact_core_plan::any_command(p, |name, _| {
-        matches!(name, "deliveryActivate" | "deliveryCheck")
-    }) {
-        missing.insert("delivery commands");
     }
     if !activities && !p.mutations.is_empty() {
         missing.insert("mutations");
@@ -153,10 +152,6 @@ pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, 
     product(root, p, dev, package, None)
 }
 
-pub fn installed(app: &App) -> Option<&delivery::Identity> {
-    receipt(app).and_then(|r| r.installed.as_ref())
-}
-
 pub fn product(
     root: &Path,
     p: &Plan,
@@ -185,6 +180,19 @@ fn fingerprint(
             serde_json::to_vec(identity).map_err(|e| e.to_string())?,
         ));
     }
+    #[cfg(feature = "drawing-activities")]
+    if let Some(drawing) = &receipt.drawing {
+        hash.update(Sha256::digest(
+            serde_json::to_vec(drawing).map_err(|e| e.to_string())?,
+        ));
+    }
+    #[cfg(feature = "page-activities")]
+    if let Some(page) = &receipt.page {
+        hash.update(b"bundled-page-v1");
+        hash.update(Sha256::digest(
+            serde_json::to_vec(page).map_err(|e| e.to_string())?,
+        ));
+    }
     hash.update(Sha256::digest(body));
     let n = std::io::copy(&mut worker, &mut hash).map_err(|e| e.to_string())?;
     if n == 0 {
@@ -198,15 +206,45 @@ impl Receipt {
         Self {
             package: package.to_owned(),
             digest: None,
+            #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+            native: None,
+            #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
+            live_drawing: false,
             installed,
+            #[cfg(feature = "drawing-activities")]
+            drawing: None,
+            #[cfg(feature = "page-activities")]
+            page: None,
         }
     }
 
     pub(super) fn write(&self, out: &mut Vec<u8>) -> Result<(), String> {
-        self.digest.ok_or("unbound Linux query worker")?;
+        if self.digest.is_none() && !self.linked() {
+            return Err("unbound Linux query worker".into());
+        }
+        #[cfg(feature = "page-activities")]
+        let start = out.len();
         serde_json::to_writer(&mut *out, self).map_err(|e| e.to_string())?;
+        #[cfg(feature = "page-activities")]
+        if self.page.is_some() && out.len() - start > page::RECEIPT_LIMIT {
+            return Err("Linux bundled page receipt is too large".into());
+        }
         out.push(b'\n');
         Ok(())
+    }
+
+    pub(super) fn live_drawing(&self) -> bool {
+        #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
+        return self.live_drawing;
+        #[cfg(not(all(feature = "signed-live", feature = "drawing-activities")))]
+        false
+    }
+
+    fn linked(&self) -> bool {
+        #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
+        return self.native.is_some();
+        #[cfg(not(all(feature = "signed-updates", feature = "drawing-activities")))]
+        false
     }
 
     pub(super) fn read<'a>(
@@ -214,14 +252,37 @@ impl Receipt {
         file: &Path,
         presenter: Provider,
     ) -> Result<(Self, &'a [u8]), String> {
+        let (r, body) = Self::parse(bytes, presenter)?;
+        if r.linked()
+            || r.live_drawing()
+            || r.digest != Some(fingerprint(file, presenter, body, &r)?)
+        {
+            return Err("Linux query worker and plan do not match".into());
+        }
+        Ok((r, body))
+    }
+
+    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')
             .ok_or("missing query plan")?;
+        #[cfg(feature = "page-activities")]
+        if presenter == Provider::DrawingActivities && split > page::RECEIPT_LIMIT {
+            return Err("Linux bundled page receipt is too large".into());
+        }
         let r: Self = serde_json::from_slice(&bytes[..split]).map_err(|e| e.to_string())?;
+        #[cfg(feature = "page-activities")]
+        if r.page.is_some() && presenter != Provider::DrawingActivities {
+            return Err("a bundled page needs the Linux drawing presenter".into());
+        }
+        #[cfg(feature = "drawing-activities")]
+        if r.drawing.is_some() != (presenter == Provider::DrawingActivities) {
+            return Err("drawing roster does not match the Linux presenter".into());
+        }
         let body = &bytes[split + 1..];
-        if r.package.is_empty() || r.digest != Some(fingerprint(file, presenter, body, &r)?) {
-            return Err("Linux query worker and plan do not match".into());
+        if r.package.is_empty() || (r.linked() && r.digest.is_some()) {
+            return Err("Invalid Linux query worker receipt".into());
         }
         Ok((r, body))
     }
