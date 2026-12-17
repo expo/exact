@@ -41,7 +41,6 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
         format_locale: read_jstring(env, format_locale),
     });
     if app != 0 {
-        #[cfg(any(exact_core_product, exact_root_settings, feature = "app-modules"))]
         return super::window::create_in_app_with_kept_and_ibc_inner(
             env,
             app,
@@ -63,11 +62,6 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
             measurer,
             waker,
         );
-        #[cfg(not(any(exact_core_product, exact_root_settings, feature = "app-modules")))]
-        {
-            super::throw_refusal(env, "shared Android app host is not linked");
-            return 0;
-        }
     }
     super::create_with_kept_and_ibc_inner(
         env,
