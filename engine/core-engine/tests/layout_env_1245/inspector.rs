@@ -464,6 +464,16 @@ style ListGround:
         assert!(scene.row::<exact_scene::Paint>(info).is_some());
         assert!(scene.row::<exact_scene::Paint>(list_id).is_some());
         assert_eq!(row.implicit_backgrounds, expected, "{page} / {list}");
+        assert_eq!(
+            engine.resize_with_sample(sample_at(390., 810.)),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        let sheet = scene.row::<exact_scene::Chrome>(info).unwrap().0;
+        assert_eq!(
+            sheet.implicit_backgrounds, expected,
+            "sheet {page} / {list}"
+        );
     }
 }
 
@@ -515,13 +525,13 @@ fn implicit_fills_follow_the_named_scroll_and_the_live_inspector_pair() {
         assert_eq!(engine.run(), Verdict::Accepted);
         sync_snapshot(&mut engine, &mut scene);
         check(&scene, node_id(&mut engine, "activities"), 1);
-        for (width, flags) in [(390., 0), (1024., 1)] {
+        for width in [390., 1024.] {
             assert_eq!(
                 engine.resize_with_sample(sample_at(width, 810.)),
                 Verdict::Accepted
             );
             sync_snapshot(&mut engine, &mut scene);
-            check(&scene, node_id(&mut engine, "activities"), flags);
+            check(&scene, node_id(&mut engine, "activities"), 1);
         }
     }
 }
