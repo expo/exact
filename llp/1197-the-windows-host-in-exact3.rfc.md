@@ -395,10 +395,32 @@ Recompute placement, selection and screen hits from the live document.
 keystrokes in one undo group, repeated undo and redo, an oversized edit,
 moving a scrolled window and changing width, scale and fonts.
 
-During a typing group use the second slot for the last painted keystroke
-when it fits beside the start of the group. Keep an earlier undo group
-in preference to a keystroke. Backspace can then recover the preceding
-layout if it restores the full text.
+During a typing group use the second slot for the last painted keystroke.
+The keystroke must come after the start of the group and fit alongside
+the first saved view, if any. Keep an earlier undo group in preference
+to a keystroke. Backspace can then recover the preceding layout if it
+restores the full text.
+
+Typing can start before a paste has a layout. In the
+[mounted form](../host/windows/form/tests/desktop/reflow.rs), paste
+65,536 units of mixed Latin, Hebrew and Arabic. Type W at the end
+before the paste is drawn. Paint W, X and Y separately. Backspace must
+restore the WX caret without waiting for layout and send just the
+deletion to the app.
+
+[Repeat at the start](../host/windows/tests/multiline/reflow/jumps.rs)
+with a saved 4,096-unit view from an earlier edit. Compare selection,
+caret, text service hit and field pixels with WX. Undo the deletion,
+typing, paste and earlier edit. With a paste of 126,974 units, WX
+and the earlier view exactly fill the budget. One more unit requires
+a fresh layout on Backspace.
+
+On Windows 11 x64, start with an empty 406 × 110 field at 96 DPI.
+Paste the mixed paragraph and go to the start before typing. With
+the four-pair method below, median Backspace time through GDI flush
+fell from 89.4 to 1.5 ms. Private commit before Backspace rose from
+10.9 to 13.7 MiB. A new letter still took about 88 ms. If the paste
+was already drawn, its layout counts against the budget.
 
 [Type WXY and press Backspace](../host/windows/tests/multiline/reflow/jumps.rs)
 at offset two in a mixed Latin, Hebrew and Arabic paragraph. Paint each
@@ -1809,8 +1831,38 @@ dismissal against the picker window itself.
     Release both on the calling thread before
     [OLE shutdown](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-oleuninitialize).
     A factory cached across apartments could outlive the first window.
+    Within one navigation, deletion, selection or UI Automation request,
+    open the segmenter on the first kana lookup. Reuse it for subsequent
+    lines. Give it each line separately. After a failed call, discard the
+    segmenter and retry on the next lookup. Never save it in the store.
+    Recheck the document and selection after the last release as well
+    as after each lookup. Reject stale results even if a callback restored
+    the selection after changing the text.
+  - [Compare grouped Japanese moves](../host/windows/editor/tests/words.rs)
+    in both directions with individual key presses. Check the word
+    count, deletion and Undo across blank lines and mixed scripts.
+    Simulate failure to open, failure during use, selection movement
+    during lookup and an edit during final release.
     Start a second editor on a new thread after the first exits. Require
     Ctrl+Right in `東京です` to stop after `東京` in both sessions.
+    Cross two such lines separated by CRLF in five word steps each way.
+    On the optimized Japanese test note with 120 nonempty lines, require
+    a grouped request to take less than half the time of separate steps
+    in either direction. Use the fourth of eight sorted times after
+    one warmup.
+  - On Windows 11 x64 with the Japanese dictionary, compare one
+    segmenter per line with one per request in four optimized pairs.
+    Reverse the order in the middle two. On fresh stores, request the
+    largest signed movement in each direction and check the count and
+    destination. Exclude paint. Take the median of four runs after a
+    warmup, then the median across pairs. On 512 copies of eight short
+    Japanese and mixed lines with CRLF, 18,944 steps fell from 652.38
+    to 112.14 ms forward and from 649.25 to 110.64 ms backward. On
+    1,024 distinct numbered lines, 11,264 steps fell from 172.60 to
+    37.57 ms forward and from 172.08 to 37.89 ms backward.
+    The first word step in `国際空港に到着` took 154.5 and 154.7 µs
+    respectively. Use the median of 200 fresh stores after ten warmups
+    per build in each pair.
   - Treat a password as one unit. Never send its value to either segmenter.
     Compare ordinary word stops against [Rich Edit](https://learn.microsoft.com/en-us/windows/win32/controls/em-findwordbreak)
     at every grapheme boundary in the [test corpus](../host/windows/editor/tests/words.rs).
