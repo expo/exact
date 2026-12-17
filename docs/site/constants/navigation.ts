@@ -86,6 +86,24 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
+        route: 'game',
+        path: '/docs/learn/games',
+        source: '@main/game/GUIDE.md',
+        description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
+      },
+      {
+        route: 'typescript',
+        path: '/docs/learn/typescript',
+        source: 'site/pages/typescript.md',
+        description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
+      },
+    ],
+  },
+  {
+    title: 'Modules',
+    tab: 'learn',
+    pages: [
+      {
         route: 'packages',
         path: '/docs/packages',
         source: '@main/modules/PACKAGES.md',
@@ -102,18 +120,6 @@ export const sections: NavSection[] = [
         path: '/docs/modules',
         source: '@main/modules/AUTHORING.md',
         description: 'Define an interface in Contract and implement it on each host.',
-      },
-      {
-        route: 'game',
-        path: '/docs/learn/games',
-        source: '@main/game/GUIDE.md',
-        description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
-      },
-      {
-        route: 'typescript',
-        path: '/docs/learn/typescript',
-        source: 'site/pages/typescript.md',
-        description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
       },
     ],
   },

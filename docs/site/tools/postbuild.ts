@@ -336,7 +336,7 @@ writeFileSync(
   ].join('\n'),
 );
 
-const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Recipes: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
+const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Modules: 'Guide', Recipes: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
 const startSite = latestPages.find(p => p.path === '/docs/start-site');
