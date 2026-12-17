@@ -632,9 +632,9 @@ fn project<const MOTION: bool>(
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
-        let actionable = routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press;
+        // A draggable link can lift even without a router.
         #[cfg(feature = "transfers")]
-        let actionable = actionable || transfer.as_ref().is_some_and(|s| s.source.is_some());
+        let routed = routed || transfer.as_ref().is_some_and(|s| s.source.is_some());
         controls.push(Control {
             palette,
             #[cfg(all(feature = "providers", not(exact_native)))]
@@ -683,7 +683,10 @@ fn project<const MOTION: bool>(
             multiline,
             state: authored.state,
             value: authored.value,
-            enabled: resolved && !host.inert(node) && flags & flag::DISABLED == 0 && actionable,
+            enabled: resolved
+                && !host.inert(node)
+                && flags & flag::DISABLED == 0
+                && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
             group,
             passive,
             modal: in_dialog,
