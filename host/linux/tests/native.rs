@@ -168,3 +168,55 @@ fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_
     assert!(labels.0.is_empty());
     assert_eq!(editing.frame, exact_linux::paint::paint(&view).frame);
 }
+
+#[test]
+fn seeded_native_fields_keep_the_authored_frame_and_palette() {
+    use exact_linux::paint::{paint_native, Label, Native, Quad, Surface, View};
+    use exact_linux::Frame;
+
+    #[derive(Default)]
+    struct Labels(Vec<(String, u32)>);
+    impl Native for Labels {
+        fn label(
+            &mut self,
+            _: &View<'_>,
+            _: &mut Frame,
+            label: Label<'_>,
+            _: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            self.0.push((label.text.to_owned(), label.ink));
+            true
+        }
+    }
+
+    let source = r##"component App:
+  view:
+    column width=120 height=64 background-color="Canvas":
+      textarea testId="title" appearance="none" placeholder="Title" aria-label="Title" width=120 height=32 background-color="transparent" border-width=0:
+        ::placeholder:
+          color="light-dark(#345678,#abcdef)"
+      input testId="code" type="password" aria-label="Code" width=120 height=32 color="CanvasText" background-color="light-dark(#fedcba,#112233)" border-width=1 border-style="solid" border-color="#334455"
+"##;
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 64)).unwrap();
+    let values = std::collections::HashMap::from([(host.find("code").unwrap(), "abc".to_string())]);
+    let view = View {
+        typed: &values,
+        ..host.view()
+    };
+    for (dark, canvas, fill, hint, ink) in [
+        (false, 0xffff_ffff, 0xfffe_dcba, 0x3456_78ff, 0x0000_00ff),
+        (true, 0xff12_1212, 0xff11_2233, 0xabcd_efff, 0xffff_ffff),
+    ] {
+        let mut labels = Labels::default();
+        let surface = Surface {
+            dark,
+            backdrop: None,
+        };
+        let painted = paint_native(&view, surface, &mut labels);
+        assert_eq!(painted.frame.pixel(0, 8), Some(canvas));
+        assert_eq!(painted.frame.pixel(8, 8), Some(canvas));
+        assert_eq!(painted.frame.pixel(0, 40), Some(0xff33_4455));
+        assert_eq!(painted.frame.pixel(8, 40), Some(fill));
+        assert_eq!(labels.0, [("Title".into(), hint), ("***".into(), ink)]);
+    }
+}

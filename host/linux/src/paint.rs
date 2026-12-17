@@ -560,8 +560,7 @@ fn node<const HARDWARE: bool>(
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let surface = from.surface.unwrap_or_default();
-    let own_ink = text_ink(snapshot, id, surface.dark);
-    let ink = own_ink.unwrap_or(from.ink);
+    let ink = text_ink(snapshot, id, surface.dark).unwrap_or(from.ink);
     let delegated = native.delegate(id, kind, rect);
     let grid = native.grid();
     // GTK composes the controls over a canvas and moves a gesture subtree.
@@ -609,7 +608,8 @@ fn node<const HARDWARE: bool>(
     }
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
-        let field = from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id);
+        let field = (from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id))
+            .then_some((surface.dark, ink));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, disabled, field, batch, native,
         );
@@ -735,14 +735,11 @@ fn neutral(role: exact_scene::ColourRole, dark: bool) -> Option<u32> {
 }
 
 pub(crate) fn text_ink(scene: &Snapshot, id: u32, dark: bool) -> Option<u32> {
-    scene
-        .row::<exact_scene::ColourRoles>(id)
-        .and_then(|(r, _)| neutral(r.text, dark))
-        .or_else(|| {
-            scene
-                .row::<TextColour>(id)
-                .map(|(r, _)| if dark { r.dark } else { r.light })
-        })
+    let role = scene.row::<exact_scene::ColourRoles>(id);
+    role.and_then(|(r, _)| neutral(r.text, dark)).or_else(|| {
+        let (r, _) = scene.row::<TextColour>(id)?;
+        Some(if dark { r.dark } else { r.light })
+    })
 }
 
 pub(crate) fn box_paint(scene: &Snapshot, id: u32, dark: bool) -> Option<Paint> {
@@ -942,7 +939,7 @@ fn face<const HARDWARE: bool>(
     layout_clip: Clip,
     alpha: u32,
     disabled: bool,
-    native_field: bool,
+    native_field: Option<(bool, u32)>,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Radii {
@@ -989,8 +986,6 @@ fn face<const HARDWARE: bool>(
         }
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
-            frame.fill(rect, SQUARE, clip, ground);
-            frame.border(rect, SQUARE, border, [ink; 4], clip);
             let meta = view.companion.nodes.get(&id);
             let value = field_value(view.snapshot, view.companion, view.typed, id);
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
@@ -1000,16 +995,20 @@ fn face<const HARDWARE: bool>(
                 (false, false) => (value.to_string(), ink),
             };
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
-            if native_field
-                && native.label(
-                    view,
-                    frame,
-                    title(&shown, bounds.inset(padding), colour, false),
-                    batch,
-                )
-            {
-                return SQUARE;
+            if let Some((dark, text)) = native_field {
+                let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
+                let tone = match (value.is_empty(), hint) {
+                    (true, Some(pair)) => faded(pair[dark as usize], alpha),
+                    (false, _) if !disabled => faded(text, alpha),
+                    _ => colour,
+                };
+                let label = title(&shown, bounds.inset(padding), tone, false);
+                if native.label(view, frame, label, batch) {
+                    return SQUARE;
+                }
             }
+            frame.fill(rect, SQUARE, clip, ground);
+            frame.border(rect, SQUARE, border, [ink; 4], clip);
             let within = rect.inset(padding);
             let inside = clip.within(within);
             // The caret is at the text's end, which a text too long for the field is
