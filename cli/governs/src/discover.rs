@@ -109,6 +109,9 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
                     .remove(name)
                     .ok_or_else(|| format!("no source for {key} target `{name}`"))?,
             };
+            if kind == Kind::Example {
+                inferred.remove(name);
+            }
             add(kind, name.to_string(), root, Some(t));
         }
         if flag(package, &format!("auto{key}s"), true) {
@@ -484,15 +487,15 @@ mod tests {
         let dir = scratch(&[
             (
                 "Cargo.toml",
-                r#"[workspace]
+                r#"example = [{ name = "demo", test = true }, { name = "alt", path = "actual.rs" }]
+[workspace]
 members = ["."]
 [package]
 name = "p"
-[[example]]
-name = "demo"
-test = true
 "#,
             ),
+            ("actual.rs", "#[test] fn actual() {}"),
+            ("examples/alt.rs", "#[test] fn shadowed() {}"),
             ("examples/demo/main.rs", "#[test] fn scheduled() {}"),
             ("examples/extra.rs", "#[test] fn optional() {}"),
             (
@@ -519,15 +522,13 @@ test = true
         lib.sort();
         assert_eq!(lib, ["a::b::waits", "a::inline::deep", "tests::root_case"]);
         assert_eq!(names(&targets, Kind::Test), ["part::integration"]);
-        assert_eq!(names(&targets, Kind::Example), ["scheduled", "optional"]);
-        let examples: Vec<_> = targets
-            .iter()
-            .filter(|t| t.kind == Kind::Example)
-            .map(|t| (t.name.as_str(), t.by_default))
-            .collect();
-        assert_eq!(examples, [("demo", true), ("extra", false)]);
+        let examples = names(&targets, Kind::Example);
+        assert_eq!(examples, ["scheduled", "actual", "optional"]);
         let workspace = crate::checks::Workspace::read(&dir).unwrap();
         let check = |args: &str| workspace.resolve(&format!("cargo test -p p {args}"));
+        assert!(check("--example alt shadowed").is_err());
+        assert!(check("actual").is_err());
+        check("--example alt actual").unwrap();
         check("scheduled").unwrap();
         check("--examples optional").unwrap();
         check("--example extra optional").unwrap();
