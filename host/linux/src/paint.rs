@@ -602,16 +602,14 @@ fn node<const HARDWARE: bool>(
         );
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
-    let visible = source.filter(|_| alpha != 0);
-    if let Some(picture) = visible.and_then(|key| view.pictures.get(key)) {
+    if let Some(picture) = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0)) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let fit = meta.map_or(0, |m| m.object_fit);
         let (iw, ih) = (picture.width.into(), picture.height.into());
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
-        let dest = Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h);
+        let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip.within(rect));
-        out.frame
-            .paint_picture(picture, grid.rect(dest), clip, alpha);
+        out.frame.paint_picture(picture, dest, clip, alpha);
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
