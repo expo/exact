@@ -307,14 +307,13 @@ where
         // A transparent bar lets its content scroll underneath it. The sheet
         // still reserves the controller's sides and bottom independently.
         #[cfg(exact_native)]
-        let under_bar = minimum.is_some()
-            && modal_route.is_some()
-            && snapshot
-                .row::<exact_scene::Chrome>(owner.node)
-                .is_some_and(|(bar, _)| bar.mode == 2 && bar.bar != 2 && bar.scroll != 0);
+        let sheet_bar = minimum.zip(modal_route).and_then(|_| {
+            let (bar, _) = snapshot.row::<exact_scene::Chrome>(owner.node)?;
+            (bar.bar != 2 && bar.scroll != 0).then_some(bar.mode == 2)
+        });
         #[cfg(not(exact_native))]
-        let under_bar = false;
-        match session.update_owner(slot, next, modal_route, resize_content, under_bar) {
+        let sheet_bar = None;
+        match session.update_owner(slot, next, modal_route, resize_content, sheet_bar) {
             Ok(true) if session.reader().epoch() != epoch => {
                 self.view.status.changed(false);
                 Verdict::Accepted

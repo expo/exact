@@ -126,6 +126,9 @@ routes nav
 component App
   state clear = true
   state ignore = false
+  state ignoreTop = false
+  action topEdge
+    ignoreTop = !ignoreTop
   action bar
     clear = !clear
   action edges
@@ -134,7 +137,7 @@ component App
     main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" viewport-fit="cover"
       for e in stack(nav) key=e.id
         if e.name == "sheet"
-          column testId="sheet" navigationKey=`${e.id}` navigationBar=(clear ? "transparent" : "auto") navigationScroll="list" position="absolute" inset=0 -exact-safe-area-ignore=(ignore ? "container bottom" : "none")
+          column testId="sheet" navigationKey=`${e.id}` navigationBar=(clear ? "transparent" : "auto") navigationScroll="list" position="absolute" inset=0 -exact-safe-area-ignore=(ignoreTop ? "container top" : ignore ? "container bottom" : "none")
             header
               h1 "Sheet"
             scroll testId="list" id="list" width="100%" height="100%" padding-top="var(--exact-safe-area-inset-top, 0px)"
@@ -142,6 +145,8 @@ component App
                 text "Bar"
               button press=edges testId="edges"
                 text "Edges"
+              button press=topEdge testId="top"
+                text "Top"
               column height=1200
         else
           column navigationKey=`${e.id}` position="absolute" inset=0
@@ -163,24 +168,29 @@ component App
             bottom: 34.,
         },
     };
+    assert_eq!(
+        engine.update_controller(sheet, report, None, [16., 16.]),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    // Check the first snapshot for each action, before UIKit reports again.
     for (action, top, bottom) in [
         ("", 0., 34.),
         ("edges", 0., 0.),
         ("edges", 0., 34.),
         ("bar", 70., 34.),
         ("bar", 0., 34.),
+        // Changing the bar while the top is ignored has no visible effect.
+        // Restoring the edge must use the new bar even without a report.
+        ("top", 0., 34.),
+        ("bar", 0., 34.),
+        ("top", 70., 34.),
+        ("bar", 0., 34.),
     ] {
         if !action.is_empty() {
             let node = node_id(&mut engine, action);
             engine.post(exact_engine_api::Event::Press { node });
             assert_eq!(engine.run(), Verdict::Accepted);
-            sync_snapshot(&mut engine, &mut scene);
-        }
-        if action != "edges" {
-            assert_eq!(
-                engine.update_controller(sheet, report, None, [16., 16.]),
-                Verdict::Accepted
-            );
             sync_snapshot(&mut engine, &mut scene);
         }
         assert_eq!(
@@ -190,7 +200,17 @@ component App
         let list = mounted(&mut engine, &scene, "list");
         assert_eq!(engine.local_safe_area(list).unwrap().top, 70. - top);
         assert_eq!(node_frame(&mut engine, &scene, "bar").1, 70. - top);
+        if action == "bar" && top > 0. {
+            assert_eq!(
+                engine.update_controller(sheet, report, None, [16., 16.]),
+                Verdict::Idle
+            );
+        }
     }
+    assert_eq!(
+        engine.update_controller(sheet, report, None, [16., 16.]),
+        Verdict::Idle
+    );
     assert_eq!(
         engine.update_controller(sheet, report, Some(190.), [16., 16.]),
         Verdict::Accepted
