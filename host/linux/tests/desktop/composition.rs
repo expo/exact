@@ -347,6 +347,18 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         editor.grab_focus();
         settle_composition();
         check("focus");
+        // GTK's focus animation can restore the old offset on its next tick.
+        let clock = window.frame_clock().unwrap();
+        let frame = clock.frame_counter();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let wake = glib::timeout_add_local_once(Duration::from_secs(5), || {});
+        window.queue_draw();
+        while clock.frame_counter() == frame {
+            assert!(std::time::Instant::now() < deadline, "no frame after focus");
+            glib::MainContext::default().iteration(true);
+        }
+        wake.remove();
+        check("focus after paint");
 
         heading.set_visible(false);
         cover(215.);

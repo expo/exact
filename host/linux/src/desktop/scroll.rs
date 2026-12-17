@@ -392,7 +392,9 @@ fn reveal_caret(field: &Widget) {
         let scroll = axis.value();
         if top < scroll || bottom > scroll + axis.page_size() {
             stop_kinetic(&port);
-            axis.clamp_page(top, bottom);
+            // Setting the value cancels the viewport's focus animation.
+            // Clamping the page lets its next tick hide the caret again.
+            axis.set_value(scroll.min(top).max(bottom - axis.page_size()));
             // An outer port sees the old transform until GTK allocates again.
             delta += (scroll - axis.value()) as f32;
         }
