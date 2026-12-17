@@ -401,6 +401,14 @@ extension ExactMacAppDelegate {
       host.take()
       precondition(host.snapshot!.header.revision == revision)
     }
+    for cover in [false, true] {
+      precondition(host.performAccessiblePress(find("sheet-fit")!))
+      until("sheet follows cover \(cover)") {
+        window.styleMask.contains(.fullSizeContentView) == cover
+          && editor.frame == (cover ? pane.bounds : pane.safeAreaRect)
+      }
+      precondition(editor.window === paneWindow && pane.safeAreaInsets.top == 35)
+    }
     report(nil)
     checkEdges(host.safeAreaInsets.top, host.bounds.size)
     report(pane)
@@ -632,6 +640,25 @@ extension ExactMacAppDelegate {
       }
     }
     checkSheetScroll()
+    let child = options.contentView!
+    let nestedEdges = NSEdgeInsets(top: 31, left: 17, bottom: 9, right: 13)
+    child.additionalSafeAreaInsets = nestedEdges
+    options.layoutIfNeeded()
+    until("nested sheet clearance") {
+      (mounted("options-list") as? SceneScrollView)?.scrollerInsets.top == 31
+    }
+    precondition(NSEdgeInsetsEqual(child.safeAreaInsets, nestedEdges))
+    precondition(pane.safeAreaInsets.top == 23)
+    for cover in [false, true] {
+      precondition(host.performAccessiblePress(find("options-fit")!))
+      until("nested sheets follow cover \(cover)") {
+        options.layoutIfNeeded()
+        return window.styleMask.contains(.fullSizeContentView) == cover
+          && mounted("page")?.frame == (cover ? pane.bounds : pane.safeAreaRect)
+          && mounted("options")?.frame == (cover ? child.bounds : child.safeAreaRect)
+      }
+      precondition(options.sheetParent === paneWindow && paneWindow.sheetParent === window)
+    }
     options.cancelOperation(nil)
     until("proof page restored") {
       options.sheetParent == nil && macInputWindow(host) === paneWindow

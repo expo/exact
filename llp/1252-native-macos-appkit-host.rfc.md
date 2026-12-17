@@ -369,9 +369,11 @@ pending change. A push cancels the covered page’s measurement and
 preserves an outstanding clear. Drop retired generations. The engine checks
 generation again on delivery (LLP 1250.001 D2).
 
-While a page is attached, place its root at the sheet content origin.
-Stop accumulating ancestor offsets there when snapping descendants to
-pixels. When attaching or detaching changes the alignment, snap the
+Before the first accepted measurement, place the page at the sheet
+content origin. The scene can still contain a document offset. Once
+measured, use the scene’s local origin, including the edges reserved
+inside the pane. Include this origin when snapping descendants to
+pixels and stop there. When attaching or detaching changes the alignment, snap the
 mounted descendants again, even without a new measurement. A move by
 whole pixels carries them together. Keep a weak reference to the pane
 by node and generation. A push shares the pane and hides the previous
@@ -379,6 +381,16 @@ page. A nested sheet has its own pane. Only the matching pane and
 generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
+
+A change of the document’s viewport fit can leave every sheet’s native
+geometry unchanged. Schedule the usual coalesced measurement for the
+current page of each attached sheet when the fit changes. In
+`mail::list_navigation_on_main` and `mail::list_navigation_on_appkit`,
+switch from cover to automatic fit and back. A 312-point pane with
+35 points above the safe rectangle places its page at 35 with height 277
+under automatic fit. Check a nested sheet against its own safe rectangle
+while the parent retains a different top inset. Cover restores both full
+rectangles without replacing either window.
 
 #### Presentation and return
 
