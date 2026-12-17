@@ -12,6 +12,7 @@ mod scope;
 mod span;
 pub use span::{Span, SpanUnit};
 mod viewport;
+mod wheel;
 mod word;
 use crate::{Document, Edit, Refused};
 pub use binding::{character, Binding};
@@ -64,6 +65,10 @@ pub enum Motion {
 enum Reveal {
     #[default]
     Pinned,
+    Reading {
+        revision: u64,
+        at: usize,
+    },
     Caret,
     Page(f32),
     Text(usize, bool),
@@ -122,7 +127,8 @@ mod object {
         pub(super) column: Cell<Option<f32>>,
         pub(super) trailing: Cell<bool>,
         pub(super) reveal: Cell<Reveal>,
-        pub(super) waiting: Cell<Option<i32>>,
+        pub(super) waiting: Cell<bool>,
+        pub(super) wheel: Cell<wheel::Wheel>,
         pub(super) ready_rows: RefCell<Option<Rc<viewport::Layout>>>,
         pub(super) moved: Cell<bool>,
         pub(super) font_epoch: Cell<u64>,
@@ -230,6 +236,7 @@ impl Store {
             words: RefCell::default(),
             implicit_direction: Cell::default(),
             waiting: Cell::default(),
+            wheel: Cell::default(),
             ready_rows: RefCell::default(),
             moved: Cell::default(),
             font_epoch: Cell::default(),
@@ -477,16 +484,22 @@ impl Store {
     }
 
     fn grant(&self, sink: &Subscription, flags: u32) -> HRESULT {
+        let write = flags & TS_LF_READWRITE.0 == TS_LF_READWRITE.0;
         let grant = || {
             self.lock.set(flags & !TS_LF_SYNC);
-            let result = unsafe { sink.callback.OnLockGranted(TEXT_STORE_LOCK_FLAGS(flags)) };
+            let callback = || unsafe { sink.callback.OnLockGranted(TEXT_STORE_LOCK_FLAGS(flags)) };
+            let result = if write {
+                self.with_service_history(callback)
+            } else {
+                callback()
+            };
             self.lock.set(0);
             if self.rejecting.replace(false) {
                 self.finish_composition()?;
             }
             result
         };
-        let result = if flags & TS_LF_READWRITE.0 == TS_LF_READWRITE.0 {
+        let result = if write {
             self.service_write(grant)
         } else {
             grant()

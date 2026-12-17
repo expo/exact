@@ -175,44 +175,57 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
             "    body: exact_core_eval::lower,\n    opcodes: exact_core_eval::supports,\n",
         );
     } else {
+        const MAX_BODY_PATTERNS: usize = 256;
+        const MAX_PATTERN_BYTES: usize = 256;
         // Above 4,096 bodies or 256 KiB of wire bytes, compiled steps outgrow the resolver
         // (LLP 1172 P9). The table then holds only the admitted bytes and lowers a hit on boot.
         let capped = bodies.len() > 4096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 1 << 18;
-        let hit = capped.then_some("exact_core_eval::lower(BODIES[i].0)");
-        // Thousands of overlapping slice patterns exhaust rustc's pattern checker above 256
-        // bodies. The set already orders whole bodies by their bytes, including shared prefixes.
-        if capped || bodies.len() > 256 {
-            out.push_str(
-                "    body: |wire| {\n        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n",
-            );
-            for bytes in bodies {
-                let code = exact_core_eval::linked_body(bytes)?;
-                let steps = if capped { "&[]" } else { code.trim_end() };
-                writeln!(out, "            (b\"{}\", {steps}),", bytes.escape_ascii()).unwrap();
+        // Thousands of overlapping patterns exhaust rustc's pattern checker.
+        let indexed = capped || bodies.len() > MAX_BODY_PATTERNS;
+        out.push_str(if indexed {
+            "    body: |wire| {\n        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
+        } else {
+            "    body: |wire| match wire {\n"
+        });
+        let mut verified = String::new();
+        for bytes in bodies {
+            if capped {
+                // The build still lowers every body so a foreign body is refused here.
+                verified.clear();
+                exact_core_eval::write_linked_body(bytes, &mut verified)?;
+                writeln!(out, "            (b\"{}\", &[]),", bytes.escape_ascii()).unwrap();
+                continue;
             }
-            out.push_str(&format!(
+            if indexed {
+                write!(out, "            (b\"{}\", ", bytes.escape_ascii()).unwrap();
+            } else if bytes.len() > MAX_PATTERN_BYTES {
+                // Slice patterns recurse once per byte. Compare long bodies in a guard.
+                let wire = bytes.escape_ascii();
+                write!(out, "        _ if wire == b\"{wire}\" => Ok((").unwrap();
+            } else {
+                write!(out, "        {bytes:?} => Ok((").unwrap();
+            }
+            exact_core_eval::write_linked_body(bytes, &mut out)?;
+            out.push_str(if indexed { "),\n" } else { ").to_vec()),\n" });
+        }
+        if indexed {
+            let hit = if capped {
+                "exact_core_eval::lower(BODIES[i].0)"
+            } else {
+                "Ok(BODIES[i].1.to_vec())"
+            };
+            write!(
+                out,
                 r#"        ];
         match BODIES.binary_search_by(|(bytes, _)| (*bytes).cmp(wire)) {{
-            Ok(i) => {},
+            Ok(i) => {hit},
             Err(_) => Err("unlinked Contract body; regenerate the evaluator links".into()),
         }}
     }},
-"#,
-                hit.unwrap_or("Ok(BODIES[i].1.to_vec())")
-            ));
+"#
+            )
+            .unwrap();
         } else {
-            out.push_str("    body: |wire| match wire {\n");
-            for bytes in bodies {
-                let code = exact_core_eval::linked_body(bytes)?;
-                // The pattern checker recurses once per byte in a slice pattern.
-                // Keep small dispatch tables intact and compare long bodies as slices.
-                if bytes.len() > 256 {
-                    write!(out, "        _ if wire == b\"{}\"", bytes.escape_ascii()).unwrap();
-                } else {
-                    write!(out, "        {bytes:?}").unwrap();
-                }
-                writeln!(out, " => Ok(({}).to_vec()),", code.trim_end()).unwrap();
-            }
             out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
         }
         // A product's bodies are its admission of instructions.
