@@ -210,7 +210,7 @@ pub fn card() -> String {
     for (_, call) in part_calls() {
         out += &format!("  {call}\n");
     }
-    out += "\ntest steps (app.test.contract; every other form: docs/contract-grammar.md)\n";
+    out += "\ntest steps (app.test.contract; every other form: contract/reference/docs/contract-grammar.md)\n";
     for s in steps() {
         out += &format!("  {s}\n");
     }
@@ -263,25 +263,41 @@ mod tests {
         table["operation"].as_array().unwrap().clone()
     }
 
-    fn exact_verbs() -> Vec<String> {
+    fn operation_arguments(op: &toml::Value) -> Vec<String> {
+        ["args", "flags"]
+            .iter()
+            .filter_map(|key| op.get(key).and_then(toml::Value::as_array))
+            .flatten()
+            .map(|entry| entry["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn operation_specs() -> BTreeMap<String, (Vec<String>, Vec<String>)> {
         operation_table()
             .iter()
-            .map(|op| op["verb"].as_str().unwrap().to_owned())
+            .map(|op| {
+                let verb = op["verb"].as_str().unwrap().to_owned();
+                let hosts = op
+                    .get("hosts")
+                    .and_then(toml::Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let args = operation_arguments(op);
+                (verb, (hosts, args))
+            })
             .collect()
     }
 
     fn verify_arguments() -> Vec<String> {
-        let table = operation_table();
-        let verify = table
-            .iter()
-            .find(|op| op["verb"].as_str() == Some("verify"));
-        let verify = verify.expect("the operation table has `verify`");
-        ["args", "flags"]
-            .iter()
-            .filter_map(|key| verify.get(key).and_then(toml::Value::as_array))
-            .flatten()
-            .map(|entry| entry["name"].as_str().unwrap().to_owned())
-            .collect()
+        operation_specs()
+            .remove("verify")
+            .expect("the operation table has `verify`")
+            .1
     }
 
     /// The card's page on the docs site: what `contract vocab` prints, checked in.
@@ -391,20 +407,49 @@ mod tests {
             );
         }
         let ops = operations();
-        let verbs = exact_verbs();
-        let named: Vec<&str> = ops
-            .lines()
-            .skip(1)
-            .flat_map(|line| line.split(" · "))
-            .filter_map(|item| item.split_whitespace().next())
-            .collect();
-        assert!(named.len() >= 15, "{ops}");
-        for verb in named {
-            assert!(
-                verbs.iter().any(|v| v == verb),
-                "the card names `exact {verb}`, which cli/tables/operations.toml does not: {ops}"
-            );
+        let specs = operation_specs();
+        let mut named = Vec::new();
+        let mut no_host_count = 0usize;
+        for line in ops.lines().skip(1) {
+            let trimmed = line.trim();
+            let (takes_host, rest) = match trimmed.strip_prefix("no host:") {
+                Some(rest) => (false, rest.trim()),
+                None => (true, trimmed),
+            };
+            for item in rest.split(" · ") {
+                let Some(verb) = item.split_whitespace().next() else {
+                    continue;
+                };
+                named.push(verb);
+                let Some((hosts, args)) = specs.get(verb) else {
+                    panic!(
+                        "the card names `exact {verb}`, which cli/tables/operations.toml does not: {ops}"
+                    );
+                };
+                if takes_host {
+                    assert!(
+                        hosts.iter().any(|h| h == "web") && hosts.iter().any(|h| h == "ios"),
+                        "the card lists `exact {verb}` under `[web|ios]`, but cli/tables/operations.toml declares hosts {hosts:?}"
+                    );
+                } else {
+                    no_host_count += 1;
+                    assert!(
+                        hosts.is_empty(),
+                        "the card lists `exact {verb}` under `no host:`, but cli/tables/operations.toml declares hosts {hosts:?}"
+                    );
+                }
+                for flag in item
+                    .split([' ', '|', '[', ']'])
+                    .filter(|w| w.starts_with("--"))
+                {
+                    assert!(
+                        args.iter().any(|a| *a == flag[2..]),
+                        "`{flag}` on `exact {verb}` is not in cli/tables/operations.toml ({args:?})"
+                    );
+                }
+            }
         }
+        assert!(named.len() >= 15 && no_host_count >= 1, "{ops}");
         let card = card();
         for c in super::super::concepts::concepts() {
             assert!(card.contains(c.name), "{}", c.name);

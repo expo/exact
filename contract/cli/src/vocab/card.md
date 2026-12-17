@@ -11,7 +11,7 @@ A section is `## name`. `functions`: `name: text` replaces that function's gener
 adds words to it. `tags`: `tag tag | attribute attribute | event event`, checked word by word. `how`: a
 `### title`, its rule, one fence: `contract` lines of an app without its frame (a test puts the file-level lines,
 the component's and the view's in place and compiles it) or `contract-test` (parsed); the `--flags` a rule names
-are checked against scripts/help.mjs.
+are checked against cli/tables/operations.toml.
 -->
 
 ## intro
@@ -183,7 +183,7 @@ action log:
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
 ```
 ### a test, and verify
-Tests start empty. `clock data`/`settle`/`held` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
+Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
 ```contract-test
 test "a pick survives a relaunch":
   tap "pick"

@@ -15,7 +15,7 @@ Build the Hello example in a new directory. Open the generated page and verify t
 Write each part of an app in the first layer that can express it:
 
 1. **Contract** (`app.contract`): views, state, actions, routes, types, HTTP sources, local collections and tests.
-2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS and Android and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
+2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS, Android, macOS and Linux, and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
 3. **Rust**: deterministic games and simulations, codecs, and work that needs a Rust crate. See [Write a game](../../@main/game/GUIDE.md).
 4. **A module**: a platform API that no layer above reaches. List an `@exact/*` package or your own `local/<name>` module under `packages` in `app.json`, with the `grants` it needs. See [Build an app-owned module](../../@main/modules/AUTHORING.md).
 
@@ -73,7 +73,7 @@ It offers three read-only tools:
 - `check_source` type-checks unsaved source at a path, without writing it.
 - `list_contract_files` lists the `.contract` files in the directory, 64 by default and at most 128.
 
-It reads no file outside that directory and no source over 16,384 bytes, and a session answers at most 1,024 tool calls. `exact-agent-mcp manifest <app-dir>` prints the routes, shapes, queries and operations the app declares, as JSON.
+It reads no file outside that directory and no source over 16,384 bytes, and a session answers at most 1,024 tool calls. `exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and declared `tools` the app exposes, as JSON.
 
 This server runs on your machine. The docs site's own server, `https://exact.expo.dev/mcp`, searches these guides with `search_docs`, `get_page_markdown` and `get_site_overview`.
 

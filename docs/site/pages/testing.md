@@ -68,7 +68,6 @@ A test answers no request unless you say so. An `answer fetch` line above the fi
 answer fetch "https://api.example.com/meal" method GET with 200 {"title":"Breakfast"}
 
 test "The meal loads":
-  expect request GET "https://api.example.com/meal"
   expect text "title" == "Breakfast"
 ```
 
@@ -82,7 +81,7 @@ test "A lost connection shows the error":
   expect tree missing "title"
 ```
 
-The [Notes tests](https://github.com/expo/exact/blob/main/apps/notes/app.test.contract) check the body of each save request and a retry after a failed read.
+The [Notes tests](../../@main/apps/notes/app.test.contract) check the body of each save request with `expect request` and retry after a failed read.
 
 ## Run the tests
 
@@ -120,11 +119,11 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
 
-`exact verify` also runs the tests in `app.test.contract` that use `at`, `before data`, inputs, `expect request` and `expect no requests`, and it lists each one as a claim.
+`exact verify` also picks up every test in `app.test.contract` that contains `expect request` or `expect no requests`, and lists each one as a claim. For `exact verify` to confirm such a test, it must start with `before data`, use only `at`, `tap` and `type` steps, and end with a `tap` immediately before the request assertion. Keep multi-step `answer fetch` tests that also assert `expect request` in a separate `*.test.contract` file so they do not leave `unknown` claims in `exact verify`.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
 
-The walk has no host. It withholds replies in its main run, keeps time still and measures text in a monospace font. Run the app on a host to check what it looks like.
+The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. Apps that declare an origin collection are refused by `exact verify` (run their tests with `exact test` instead). Run the app on a host to check what it looks like.
 
 ## State properties
 
@@ -152,7 +151,7 @@ after "reset" "reset writes only the count":
 cargo run --locked -p contract -- verify path/to/app.contract
 ```
 
-It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them. `exact verify` proves `only writes` and `writes none` lines from the source without running the app. `exact test` does not check properties.
+It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them. `exact verify` proves `only writes` and `writes none` lines from the source without running the app, and checks `expect <expr>` properties (while skipping `expect state` properties). `exact test` does not check properties.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

@@ -98,7 +98,7 @@ parts: use X from "exact:content"; an option is none or some(…)
   RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
   AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
-test steps (app.test.contract; every other form: docs/contract-grammar.md)
+test steps (app.test.contract; every other form: contract/reference/docs/contract-grammar.md)
   tap "id" (… contextmenu)
   type "id" "text", type "id" key "Enter"
   expect text "id" == "…"
@@ -114,8 +114,8 @@ test steps (app.test.contract; every other form: docs/contract-grammar.md)
 ops: exact <verb> [web|ios] drives the app's session; a target is a test id
   open <url> · press <target> · type <target> --text <text> · back · scroll <target> --to end
   show [<target>] · requests · answer <ticket> --body <file>|--failed <why> · clock +<ms>|settle
-  wait [<target>] --shows <text> --within <ms> · why <subject> · inspect [<target>] · record
-  checkpoint · reopen <checkpoint> · close · test · verify [--depth <n>] [--states <n>]
+  wait [<target>] --shows <text> --within <ms> · why <subject> · inspect [<target>] · reopen <checkpoint> · close
+  no host: record · checkpoint · test · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
 a second screen, a sheet: Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
@@ -192,7 +192,7 @@ a dated record: Read the clock on write (`performanceNow()` restarts at 0); `"is
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
-a test, and verify: Tests start empty. `clock data`/`settle`/`held` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
+a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
   test "a pick survives a relaunch":
     tap "pick"
     clock data
