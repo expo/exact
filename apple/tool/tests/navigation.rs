@@ -328,6 +328,12 @@ fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
                 "apple-navigation",
             )?;
             device.install(&product)?;
+            for (sample, count) in [("reader", 12), ("near", 11), ("end", 12)] {
+                let row =
+                    read_navigation(&mut device, &product, &["--scroll-inset-limit", sample])?;
+                assert_eq!(row["comparisons"], count, "{sample}: {row}");
+                assert_eq!(row["failures"], serde_json::json!([]), "{sample}: {row}");
+            }
             let row = read_navigation(&mut device, &product, &["--scroll-inset-limit", "yes"])?;
             assert_eq!(row["comparisons"], 5, "{row}");
             assert_eq!(row["failures"], serde_json::json!([]), "{row}");

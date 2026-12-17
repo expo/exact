@@ -617,6 +617,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [31, "Keep the UIKit reader across simultaneous top padding and bar changes and a temporary clamp when the bar returns (LLP 1245.000 S3)."],
   [7, "Hide UIKit bars before dropping the large title so the safe top returns at the scroll origin (LLP 1172.007 E7)."],
   [14, "Save the UIKit strip reader before a frame change can clamp it during side band withdrawal (LLP 1245.000 S3)."],
   [6, "Size growing card strips before widening the UIKit pane and share the navigation guard selection (LLP 1245.000 S3)."],

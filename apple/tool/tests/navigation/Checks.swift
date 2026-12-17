@@ -323,8 +323,8 @@ final class NavigationChecks {
       headingInset(h)
       return
     }
-    if argument("--scroll-inset-limit") != nil {
-      insetLimit(h)
+    if let sample = argument("--scroll-inset-limit") {
+      if sample == "yes" { insetLimit(h) } else { barReading(h, sample) }
       return
     }
     if argument("--empty-navigation-scroll") != nil {
@@ -584,6 +584,61 @@ final class NavigationChecks {
       return
     }
     marker.sendActions(for: .touchUpInside)
+    stage += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.next() }
+  }
+  private func barReading(_ host: SessionView, _ sample: String) {
+    guard let nav = host.navigation.values.first,
+      let list = nav.topViewController?.contentScrollView(for: .top),
+      let marker = button("Pad safe area"), marker.isDescendant(of: list)
+    else {
+      check(false, "missing navigation list or marker")
+      finish()
+      return
+    }
+    let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+    if stage == 0 { insetScroll = list }
+    if stage < 2 {
+      // Let the large title settle before sampling the native range.
+      list.contentOffset.y = sample == "reader" ? 240 : end - (sample == "near" ? 20 : 0)
+    } else {
+      let y =
+        marker.convert(marker.bounds, to: list).minY - list.contentOffset.y
+        - list.safeAreaInsets.top
+      let distance = end - list.contentOffset.y
+      let clear = stage == 3 || stage == 4
+      let hidden = stage == 5 || stage == 6
+      check(
+        list === insetScroll && nav.isNavigationBarHidden == hidden
+          && host.viewportCover == (stage == 4 || stage == 5)
+          && (nav.topViewController?.navigationItem.scrollEdgeAppearance != nil) == clear,
+        "wrong list, bar or viewport")
+      geometry.append(["marker": y, "distance": distance, "offset": list.contentOffset.y])
+      switch sample {
+      case "reader":
+        let first = geometry[0]["marker"] as? CGFloat
+        check(abs(y - (first ?? .infinity)) < 0.5 && list.contentOffset.y > 0, "reader moved")
+      case "near":
+        // The inline header changes the available height. Place the reader
+        // just above the new end before the ordinary bar returns.
+        if stage == 5 {
+          list.contentOffset.y = end - 20
+        } else if stage == 7 {
+          let prior = geometry[geometry.count - 2]["marker"] as? CGFloat
+          check(abs(y - (prior ?? .infinity)) < 0.5, "near-end reader moved")
+        } else {
+          check(abs(distance - 20) < 0.5, "near-end position clamped")
+        }
+      default:
+        check(abs(distance) < 0.5 && list.contentOffset.y > 0, "last row lost")
+      }
+      if stage == 7 {
+        finish()
+        return
+      }
+      let action = ["Change chrome", "Toggle cover", "Change chrome", "Toggle cover", "Reset"]
+      button(action[stage - 2])?.sendActions(for: .touchUpInside)
+    }
     stage += 1
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.next() }
   }
