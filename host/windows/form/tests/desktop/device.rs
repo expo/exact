@@ -316,36 +316,44 @@ fn compare_selections(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
     let step = phrase.encode_utf16().count();
     let text = phrase.repeat(15);
     let end = text.encode_utf16().count();
-    let open = || Store::multiline(hwnd, Document::new(field, 1, &text).unwrap());
-    let store = open();
-    for dpi in [96, 120, 144, 192] {
-        let mut previous = None;
-        for range in [
-            end..end,
-            end - 1..end,
-            end - 4..end,
-            end - 3..end,
-            end - step..end,
-            end - 6..end,
-            0..end,
-            0..3,
-            0..2,
-            2..2,
-            0..2,
-            0..7,
-            3..7,
-            end - 3..end,
-        ] {
-            let reference = open();
-            store.select_span(range.clone())?;
-            reference.select_span(range.clone())?;
-            let actual = sample(hwnd, &store, line, dpi)?;
-            let expected = sample(hwnd, &reference, full, dpi)?;
-            assert!(actual == expected, "stale selection {range:?} at {dpi} DPI");
-            if let Some(last) = previous {
-                assert!(actual.2 != last, "unchanged ink at {range:?}");
+    let wrapped = [
+        end..end,
+        end - 1..end,
+        end - 4..end,
+        end - 3..end,
+        end - step..end,
+        end - 6..end,
+        0..end,
+        0..3,
+        0..2,
+        2..2,
+        0..2,
+        0..7,
+        3..7,
+        end - 3..end,
+    ];
+    // Shrink across the bidi boundary, collapse, then reverse at the same anchor.
+    let short = [5..5, 3..5, 0..5, 2..5, 5..5, 5..6, 5..10, 5..7, 5..5, 0..5];
+    for (text, wrap, ranges) in [
+        ("🦊 a אב e\u{301} Z", false, &short[..]),
+        (text.as_str(), true, &wrapped[..]),
+    ] {
+        let open = || Store::open(hwnd, Document::new(field, 1, text).unwrap(), wrap, None);
+        let store = open();
+        for dpi in [96, 120, 144, 192] {
+            let mut previous = None;
+            for range in ranges {
+                let reference = open();
+                store.select_span(range.clone())?;
+                reference.select_span(range.clone())?;
+                let actual = sample(hwnd, &store, line, dpi)?;
+                let expected = sample(hwnd, &reference, full, dpi)?;
+                assert!(actual == expected, "stale selection {range:?} at {dpi} DPI");
+                if let Some(last) = previous {
+                    assert!(actual.2 != last, "unchanged ink at {range:?}");
+                }
+                previous = Some(actual.2);
             }
-            previous = Some(actual.2);
         }
     }
     Ok(())
