@@ -392,6 +392,12 @@ In a visible `WKWebView` with `viewport-fit=cover`, open a sheet and vary the bo
 
 On the open Duo simulator, a 480-point web view at the left edge reported no right inset. At the right edge the same width reported 84 points. The bottom sheet kept that right inset and the 34-point bottom inset. A centered card at 951 points reported zero local insets while the document retained both bands. On SE the large sheet began at y = 32, clearing the 20-point status area and a 12-point gap. Its local top inset was zero.
 
+### R58. A resource can be the only safe area reader
+
+In a fixed-size AppKit window, a text label read all four edges through `exactViewport()`. The content view reported 11, 31, 23 and 17 points in top, right, bottom, left order while the label kept four zeroes. The plan had no fit or style dependency. Selecting the view observer and delivering its ordinary inset report through the resource turn lets the label follow the view (LLP 1245.000 S1). A second test sends 34⅓ points before open. Rebuilding that value from layout units gives 34.328125 points and changes a comparison against 34.332.
+
+In a release UIKit app, change the session fit from cover to contain and back. The open Duo simulator reported 84 points on the right and 34 at the bottom. The SE simulator reported 20 points at the top. Both cleared every edge on contain and restored the first readings on cover. The app linked the plain inset entry point without fold or keyboard tracking.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

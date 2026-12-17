@@ -1340,6 +1340,7 @@ grow = [
   [81, "Apply native view margins on demand and restore original inputs on reuse (LLP 1263.000 D5.2)."],
   [9, "Select UIKit view sampling and mounting for local margin and readable styles (LLP 1263.000 D2)."],
   [23, "Apply controller minimums on demand and unify fixed-size and resized viewport samples (LLP 1263.000 D2 and D5.3)."],
+  [6, "Select the plain viewport report for Apple safe area resource reads (LLP 1245.000 S1)."],
 ]
 
 [[piece]]
@@ -3100,6 +3101,7 @@ grow = [
   [-19, "Separate edit tests from source while bounding retries and resuming after numbered words (LLP 1186 E9, LLP 1197 D3)."],
   [19, "Resolve each system weight and slant through Core Text (LLP 1186.003)."],
   [4, "Double late edit windows to retain nearby wraps within the retry budget (LLP 1186 E9, LLP 1197 D3)."],
+  [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
 ]
 
 [[piece]]
