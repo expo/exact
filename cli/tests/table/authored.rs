@@ -562,9 +562,7 @@ component App:
     let (stream, _) = run("exact check linux", &files);
     assert_ne!(stream.exit_code, 0);
     assert!(
-        stream.findings[0]
-            .message
-            .contains("unsupported Linux module surface"),
+        stream.findings[0].message.contains("Linux has no streams"),
         "{:?}",
         stream.findings
     );
