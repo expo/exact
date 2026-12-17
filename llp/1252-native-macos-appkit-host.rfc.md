@@ -240,7 +240,10 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
    - **Accessibility updates.** Install the initial role, subrole, label,
      identifier and enabled state of a box. Use the subrole to distinguish
      landmarks that share the group role. Only a named region gets the
-     region landmark subrole. Write only the properties that change.
+     region landmark subrole. Role selection reads the accessible name only
+     for a region. For other roles, a second lookup can walk a button’s
+     caption subtree again. Read a link’s name once and use its text when
+     the name is empty. Write only the properties that change.
      When recycling, restore the native group role and clear the subrole,
      name and identifier. Restore the enabled state and reset hidden state.
      Every button remembers native selection assignments and clears
