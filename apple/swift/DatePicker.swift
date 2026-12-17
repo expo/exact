@@ -11,18 +11,21 @@ final class SceneDatePicker: UIDatePicker {
     if host == nil {
       host = view
       preferredDatePickerStyle = .compact
-      calendar = PickerValue.calendar
-      timeZone = .gmt
       addAction(UIAction { [weak self] _ in self?.changed() }, for: .valueChanged)
     }
 
     accessibilityLabel = snapshot.name(id)
     let value = PickerValue(
       isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
-    if datePickerMode != mode || minimumDate != value.lower || maximumDate != value.upper {
+    let changed = datePickerMode != mode || timeZone != value.calendar.timeZone
+    if changed || minimumDate != value.lower || maximumDate != value.upper {
       minimumDate = nil
       maximumDate = nil
-      if datePickerMode != mode { datePickerMode = mode }
+      if changed {
+        datePickerMode = mode
+        calendar = value.calendar
+        timeZone = value.calendar.timeZone
+      }
       maximumDate = value.upper
       minimumDate = value.lower
     }
@@ -36,7 +39,8 @@ final class SceneDatePicker: UIDatePicker {
       host.views[id] === self, let snapshot = host.snapshot, !snapshot.inert(id),
       let input = snapshot.nativeTarget(id),
       snapshot.acceptsTarget(id, generation: input.target.generation),
-      let value = PickerValue.display(date, isTime: datePickerMode == .time)
+      let value = PickerValue.display(
+        date, isTime: datePickerMode == .time, zone: timeZone ?? .current)
     else { return }
     accessibilityValue = value
     guard host.nativeInput(input, .controlinput, value: value) else { return }

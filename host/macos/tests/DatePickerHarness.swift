@@ -34,6 +34,10 @@ func postMacControlValue(
 MainActor.assumeIsolated {
   let _ = NSApplication.shared
   let host = SessionView()
+  let local = Calendar(identifier: .gregorian)
+  func day(_ month: Int, _ day: Int) -> Date {
+    local.date(from: DateComponents(year: 2024, month: month, day: day))!
+  }
   let picker = MacDatePicker(frame: .zero)
   var scene = Snapshot()
   @MainActor func apply(_ id: UInt32, disabled: Bool = false) {
@@ -59,8 +63,8 @@ MainActor.assumeIsolated {
   precondition(picker.minDate == picker.dateValue && picker.maxDate == picker.dateValue)
   scene.limits = nil
   apply(2)
-  if let julian = PickerValue.calendar.date(from: DateComponents(year: 1500, month: 2, day: 29)),
-    PickerValue.calendar.component(.day, from: julian) == 29
+  if let julian = local.date(from: DateComponents(year: 1500, month: 2, day: 29)),
+    local.component(.day, from: julian) == 29
   {
     edit(julian.timeIntervalSince1970)
     precondition(host.events.isEmpty)
@@ -69,24 +73,23 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: 19723, max: 20088)
   apply(2)
   precondition(picker.datePickerElements == .yearMonthDay)
-  precondition(picker.dateValue.timeIntervalSince1970 == 1_709_164_800)
-  precondition(picker.minDate?.timeIntervalSince1970 == 1_704_067_200)
-  precondition(picker.maxDate?.timeIntervalSince1970 == 1_735_603_200)
+  precondition(picker.timeZone == .current && picker.dateValue == day(2, 29))
+  precondition(picker.minDate == day(1, 1) && picker.maxDate == day(12, 31))
   precondition(host.events.isEmpty)
-  edit(1_710_028_800)
+  edit(day(3, 10).timeIntervalSince1970)
   precondition(host.events == ["input 2 2024-03-10", "change 2 2024-03-10"])
   host.events.removeAll()
   apply(2, disabled: true)
   precondition(!picker.isEnabled)
-  edit(1_710_028_800)
+  edit(day(3, 10).timeIntervalSince1970)
   host.views.removeAll()
   picker.resetForRecycle(newId: 3)
-  edit(1_710_028_800)
+  edit(day(3, 10).timeIntervalSince1970)
   scene.kind = SceneKind.time.rawValue
   scene.value = "02:30"
   scene.limits = nil
   apply(3)
-  precondition(picker.datePickerElements == .hourMinute)
+  precondition(picker.datePickerElements == .hourMinute && picker.timeZone == .gmt)
   precondition(picker.isEnabled && picker.minDate == nil && picker.maxDate == nil)
   precondition(picker.dateValue.timeIntervalSince1970 == 9_000)
   scene.limits = ExactSceneFormControl(flags: 24, min: 60, max: 90)

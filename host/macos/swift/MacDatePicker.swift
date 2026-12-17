@@ -21,14 +21,16 @@ final class MacDatePicker: NSDatePicker {
     defer { applying = false }
     let isTime = node.kind == SceneKind.time.rawValue
     let elements: NSDatePicker.ElementFlags = isTime ? .hourMinute : .yearMonthDay
-    if host == nil || datePickerElements != elements {
+    let value = PickerValue(
+      isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+    if host == nil || datePickerElements != elements || timeZone != value.calendar.timeZone {
       minDate = nil
       maxDate = nil
       datePickerStyle = .textFieldAndStepper
       datePickerElements = elements
       presentsCalendarOverlay = !isTime
-      calendar = PickerValue.calendar
-      timeZone = .gmt
+      calendar = value.calendar
+      timeZone = value.calendar.timeZone
       target = self
       action = #selector(changed)
     }
@@ -37,8 +39,6 @@ final class MacDatePicker: NSDatePicker {
     generation = node.generation
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(testId ?? "")
-    let value = PickerValue(
-      isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     isEnabled = !disabled && !value.emptyRange
     if minDate != value.lower || maxDate != value.upper {
       minDate = nil
@@ -52,7 +52,8 @@ final class MacDatePicker: NSDatePicker {
     guard !applying, isEnabled, let host, host.views[nodeId] === self,
       let snapshot = host.snapshot, !snapshot.inert(nodeId),
       snapshot.acceptsTarget(nodeId, generation: generation),
-      let value = PickerValue.display(dateValue, isTime: datePickerElements == .hourMinute)
+      let value = PickerValue.display(
+        dateValue, isTime: datePickerElements == .hourMinute, zone: timeZone ?? .current)
     else { return }
     postMacControlValue(
       host: host, nodeId: nodeId, value: value, emitInput: true, emitChange: true)
