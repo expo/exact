@@ -3491,6 +3491,7 @@ grow = [
   [8, "Collapse selections across hard breaks before Windows layout completes (LLP 1197 D2)."],
   [20, "Seek nearby Windows word stops for keyboard and accessibility navigation and word deletion (LLP 1197 D2)."],
   [12, "Return signed Windows word movement and keep a nonempty range on the last word (LLP 1197 D2)."],
+  [48, "Walk complete Windows lines together for long word requests while keeping kana lookup on one line (LLP 1197 D2)."],
 ]
 
 [[piece]]

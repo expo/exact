@@ -403,6 +403,82 @@ fn seeded_word_moves_cross_a_partial_line_of_stops() -> Result<()> {
 }
 
 #[test]
+fn seeded_word_counts_cross_whole_lines_like_individual_steps() -> Result<()> {
+    let _ole = Ole::enter()?;
+    let rows = "  don't!  3.14\r\n\r\n\n  !..x\r♟\u{2028}🦊\n👩‍🚒...🦊\n\u{301}e\u{301}cole\r\nעברית كتب ภาษาไทย\n";
+    let text = format!(
+        "{}東京です\r\n{}\n{}\n",
+        rows.repeat(90),
+        "a".repeat(4500),
+        rows.repeat(90)
+    );
+    let single = at(&text, 0);
+    let mut stops = vec![0];
+    let end = text.encode_utf16().count();
+    while *stops.last().unwrap() != end {
+        let point = *stops.last().unwrap();
+        let next = single.span_step(point, SpanUnit::Word, true)?;
+        assert!(next > point);
+        stops.push(next);
+    }
+    for first in [0, 1, stops.len() / 2, stops.len() - 2, stops.len() - 1] {
+        let store = at(&text, stops[first]);
+        for n in [i32::MIN, -1601, -257, 257, 1601, i32::MAX] {
+            for expand in [false, true] {
+                let last = stops.len() - 1 - usize::from(expand);
+                if first <= last {
+                    let to = first.saturating_add_signed(n as isize).min(last);
+                    assert_eq!(
+                        store.span_words(stops[first], n, expand)?,
+                        (stops[to], to as i32 - first as i32)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "measure a long word request on Windows with optimizations"]
+fn multiline_word_movement_cost() -> Result<()> {
+    use std::time::Instant;
+    let text = "Latin עברית كتب \r\n".repeat(4096);
+    let end = text.encode_utf16().count();
+    for (from, count, to) in [(0, 16384, end), (end, -16384, 0)] {
+        let mut batch = Vec::new();
+        let mut single = Vec::new();
+        for trial in 0..9 {
+            let store = at(&text, from);
+            let start = Instant::now();
+            let result = store.span_words(from, count, false)?;
+            let elapsed = start.elapsed();
+            assert_eq!(result, (to, count));
+            let store = at(&text, from);
+            let mut point = from;
+            let start = Instant::now();
+            for _ in 0..count.unsigned_abs() {
+                point = store.span_step(point, SpanUnit::Word, count > 0)?;
+            }
+            let individual = start.elapsed();
+            assert_eq!(point, to);
+            if trial > 0 {
+                batch.push(elapsed);
+                single.push(individual);
+            }
+        }
+        batch.sort_unstable();
+        single.sort_unstable();
+        println!(
+            "{count} word steps, one request {:?}, individual {:?}",
+            batch[3], single[3]
+        );
+        assert!(batch[3] < single[3] / 2);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "measure word movement on Windows with optimizations"]
 fn repeated_word_movement_cost() -> Result<()> {
     use std::time::Instant;

@@ -1,5 +1,5 @@
-//! Use the combined Windows ICU library. A break iterator borrows one hard
-//! line and is closed before its UTF-16 buffer can move or be dropped.
+//! Use the combined Windows ICU library. Close each break iterator
+//! before its UTF-16 buffer can move or be dropped.
 use super::{position, Document, Store};
 use std::{ffi::c_void, ops::Range, rc::Rc};
 use windows::Win32::{Foundation::E_FAIL, UI::TextServices::TS_E_SYNCHRONOUS};
@@ -9,6 +9,8 @@ mod japanese;
 
 const UBRK_WORD: i32 = 1;
 const RADIUS: usize = 2048;
+const LOCAL_STEPS: usize = 256;
+const LF: u16 = b'\n' as u16;
 link!("icu.dll" "C" fn ubrk_open(kind: i32, locale: *const u8, text: *const u16, len: i32, status: *mut i32) -> *mut c_void);
 link!("icu.dll" "C" fn ubrk_preceding(iter: *mut c_void, offset: i32) -> i32);
 link!("icu.dll" "C" fn ubrk_next(iter: *mut c_void) -> i32);
@@ -29,6 +31,10 @@ impl Document {
         let first = self.text.line_to_char(line);
         let base = self.text.char_to_utf16_cu(first);
         let line = super::viewport::content(self.text.line(line));
+        Ok((base, Self::word_text(line)))
+    }
+
+    fn word_text(line: ropey::RopeSlice<'_>) -> Vec<u16> {
         let mut text = Vec::with_capacity(line.len_utf16_cu());
         // Rich Edit separates identifiers and decimals even where ICU
         // joins letters or digits on either side.
@@ -38,7 +44,37 @@ impl Document {
                 _ => unit,
             }));
         }
-        Ok((base, text))
+        text
+    }
+
+    // From a line start, take only whole lines on the requested side.
+    // Stop before any line that needs the Japanese dictionary.
+    fn word_block(&self, point: usize, forward: bool) -> Option<(usize, Vec<u16>)> {
+        let ch = self.text.utf16_cu_to_char(point);
+        if ch > 0 && self.text.char(ch - 1) != '\n' {
+            return None;
+        }
+        let mut chars = self.text.chars_at(ch);
+        if !forward {
+            chars.reverse();
+        }
+        let n = chars
+            .take(4096)
+            .take_while(|&c| !u16::try_from(c).is_ok_and(|u| japanese::kana(&u)))
+            .count();
+        let range = if forward {
+            ch..self.text.line_to_char(self.text.char_to_line(ch + n))
+        } else if n == ch {
+            0..ch
+        } else {
+            self.text
+                .line_to_char(self.text.char_to_line(ch - n - 1) + 1)..ch
+        };
+        if range.is_empty() {
+            return None;
+        }
+        let base = self.text.char_to_utf16_cu(range.start);
+        Some((base, Self::word_text(self.text.slice(range))))
     }
 
     fn icu(&self, base: usize, text: &[u16], caret: usize, local: bool) -> Result<Vec<usize>> {
@@ -91,7 +127,13 @@ impl Document {
                 } else {
                     Some(c.is_ascii_punctuation())
                 };
-                if i == 0 || (!c.is_whitespace() && (run.is_none() || (known && previous != run))) {
+                // A hard break and the following line start are both stops,
+                // even before indentation. CRLF is one grapheme.
+                let edge = i == 0
+                    || text[i - 1] == LF
+                    || c == '\n'
+                    || (c == '\r' && text.get(i + 1) == Some(&LF));
+                if edge || (!c.is_whitespace() && (run.is_none() || (known && previous != run))) {
                     stops.push(at);
                     if local && at >= caret + RADIUS {
                         return Ok(stops);
@@ -118,18 +160,31 @@ pub(super) struct Words {
 }
 
 impl Store {
-    fn stops(&self, point: usize, count: usize) -> Result<Rc<[usize]>> {
+    fn stops(&self, point: usize, count: usize, forward: bool) -> Result<Rc<[usize]>> {
         let doc = self.document.borrow();
         let revision = doc.revision();
-        if let Some(words) = self.words.borrow().as_ref() {
-            if words.revision == revision && words.valid.contains(&point) {
-                return Ok(words.stops.clone());
+        let cached = self
+            .words
+            .borrow()
+            .as_ref()
+            .filter(|w| w.revision == revision && w.valid.contains(&point))
+            .map(|w| w.stops.clone());
+        // At the start of a cached line all its stops lie to the right.
+        if count > LOCAL_STEPS
+            && doc.text.len_lines() > 1
+            && cached.as_ref().is_none_or(|s| !forward && s[0] == point)
+        {
+            if let Some((base, text)) = doc.word_block(point, forward) {
+                return Ok(doc.icu(base, &text, point, false)?.into());
             }
+        }
+        if let Some(stops) = cached {
+            return Ok(stops);
         }
         self.words.take();
         let (base, text) = doc.word_line(point)?;
         let kana = text.iter().any(japanese::kana);
-        let local = !kana && count <= 256 && text.len() > 2 * RADIUS;
+        let local = !kana && count <= LOCAL_STEPS && text.len() > 2 * RADIUS;
         let mut stops = doc.icu(base, &text, point, local)?;
         // A long word or punctuation run can cover the whole lookbehind.
         if local && stops[0] != base && stops[0] >= point {
@@ -191,7 +246,7 @@ impl Store {
         let mut remaining = total;
         let edge = if forward { limit } else { 0 };
         while remaining > 0 && point != edge {
-            let stops = self.stops(point, remaining)?;
+            let stops = self.stops(point, remaining, forward)?;
             let (start, available) = if forward {
                 let first = stops.partition_point(|&x| x <= point);
                 let mut end = stops.len();
@@ -231,7 +286,7 @@ impl Store {
     }
 
     pub(super) fn word_at(&self, point: usize) -> Result<Range<usize>> {
-        let stops = self.stops(point, 1)?;
+        let stops = self.stops(point, 1, true)?;
         let end = stops
             .partition_point(|&at| at <= point)
             .min(stops.len() - 1);
