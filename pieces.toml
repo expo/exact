@@ -3781,6 +3781,7 @@ grow = [
   [66, "Reuse intrinsic label measurements on the worker across virtual list rows (LLP 1231.000 D3)."],
   [23, "Keep one copy of identical installed raster files and preserve each node’s source (LLP 1231.000 D3)."],
   [28, "Use the default GTK title bar for fixed plans without routes or dialogs and keep Back for other windows (LLP 1231.000 D3)."],
+  [52, "Reuse a bounded reduction of a shared raster for identical allocations at unit scale (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
