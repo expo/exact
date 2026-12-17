@@ -3483,6 +3483,7 @@ grow = [
   [4, "Check the Windows editor length limit before offering a replacement (LLP 1197 D2)."],
   [12, "Keep the last painted keystroke for Windows Backspace in a spare history slot (LLP 1197 D2)."],
   [8, "Collapse selections across hard breaks before Windows layout completes (LLP 1197 D2)."],
+  [20, "Seek nearby Windows word stops for keyboard and accessibility navigation and word deletion (LLP 1197 D2)."],
 ]
 
 [[piece]]
