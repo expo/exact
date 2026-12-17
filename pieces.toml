@@ -3587,6 +3587,7 @@ grow = [
   [20, "Track Windows composition endpoints through nearby edits and report only changed marked text to accessibility clients (LLP 1197 D2)."],
   [22, "Keep decorated Windows text readable under selection and contrast themes without reshaping it (LLP 1197 D2, D5)."],
   [204, "Update Markdown source styles across paragraph breaks and fences in the Windows editor (LLP 1197 D2)."],
+  [76, "Bound the parse for local Windows edits in long runs of independent Markdown lines (LLP 1197 D2)."],
 ]
 
 [[piece]]
