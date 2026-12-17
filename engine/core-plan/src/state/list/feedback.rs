@@ -962,8 +962,11 @@ impl List {
             if !fast {
                 lead[ahead] = lead[ahead].min(4.2 - behind.min(2. * distance));
             }
-            let limit = (4.2 - lead[ahead].min(remaining)).clamp(1., 3.2);
-            lead[back] = behind.clamp(1., limit);
+            // Spend clipped space on mounted rows. An edit can move the
+            // anchor before another report, so also bound the saved pair.
+            let limit = 4.2 - lead[ahead].min(remaining);
+            lead[back] = behind.max(1.).min(limit);
+            lead[ahead] = lead[ahead].min(4.2 - lead[back]);
             return;
         }
         // Spend the clipped part of the buffer on rows already mounted
