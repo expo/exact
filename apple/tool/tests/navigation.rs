@@ -334,13 +334,23 @@ fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
                 ("end", 12),
                 ("sheet-reader", 22),
                 ("sheet-end", 23),
+                ("sheet-clear", 31),
+                ("sheet-covered", 32),
             ] {
-                let row =
-                    read_navigation(&mut device, &product, &["--scroll-inset-limit", sample])?;
+                // A restored sheet can obscure the home controls on the next launch.
+                let row = read_navigation(
+                    &mut device,
+                    &product,
+                    &["--url", "exact3:///", "--scroll-inset-limit", sample],
+                )?;
                 assert_eq!(row["comparisons"], count, "{sample}: {row}");
                 assert_eq!(row["failures"], serde_json::json!([]), "{sample}: {row}");
             }
-            let row = read_navigation(&mut device, &product, &["--scroll-inset-limit", "yes"])?;
+            let row = read_navigation(
+                &mut device,
+                &product,
+                &["--url", "exact3:///", "--scroll-inset-limit", "yes"],
+            )?;
             assert_eq!(row["comparisons"], 5, "{row}");
             assert_eq!(row["failures"], serde_json::json!([]), "{row}");
             let sequence = row["geometry"].as_array().ok_or("missing inset sequence")?;

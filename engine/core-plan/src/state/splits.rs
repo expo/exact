@@ -50,13 +50,15 @@ pub(super) struct SavedPane {
     owner: Option<OwnerBlock>,
     clearance: [i32; 4],
     intrinsic_height: bool,
-    resize_content: bool,
+    // The controller's policy before the route opts out of any edges.
+    reserved: u8,
 }
 
-fn reserved_edges(cover: bool, resize_content: bool, ignored: u8) -> u8 {
+fn reserved_edges(cover: bool, resize_content: bool, under_bar: bool) -> u8 {
     let container = if cover { 0 } else { 15 };
+    let top = u8::from(under_bar);
     let keyboard = if resize_content { 16 } else { 0 };
-    (container | keyboard) & !ignored
+    (container & !top) | keyboard
 }
 
 impl SavedPane {
@@ -83,7 +85,7 @@ impl SavedPane {
             Some(StyleOperand::Value(StyleValue::Keyword(bits))) => bits as u8,
             _ => return None,
         };
-        let reserved = reserved_edges(owner.cover, self.resize_content, bits);
+        let reserved = self.reserved & !bits;
         if owner.reserved == reserved {
             return None;
         }
@@ -222,6 +224,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         owner: Option<OwnerBlock>,
         modal_route: Option<u32>,
         resize_content: bool,
+        under_bar: bool,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let Some(state) = self.state.as_ref() else {
             return Ok(false);
@@ -243,18 +246,21 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     style.insets[2] == StyleValue::Length(0)
                         && (pinned || style.height == StyleValue::Auto)
                 }));
+        let reserved = owner.map_or(0, |block| {
+            reserved_edges(block.cover, resize_content, under_bar)
+        });
         let owner = owner.map(|mut block| {
-            block.reserved = reserved_edges(block.cover, resize_content, self.ignored_edges(slot));
+            block.reserved = reserved & !self.ignored_edges(slot);
             block
         });
         if pane.owner == owner
             && pane.intrinsic_height == intrinsic_height
-            && pane.resize_content == resize_content
+            && pane.reserved == reserved
         {
             return Ok(false);
         }
         let previous = pane.overrides();
-        pane.resize_content = resize_content;
+        pane.reserved = reserved;
         pane.set_owner(owner);
         pane.intrinsic_height = intrinsic_height;
         self.core.turn(|turn| {

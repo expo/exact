@@ -281,6 +281,7 @@ where
         let Some(row) = reader.get(slot) else {
             return Verdict::AppRefused;
         };
+        let snapshot = self.view.scene.snapshot();
         let mounted = matches!(
             row.properties
                 .owned(exact_core::scene_delta::StringProperty::NavigationKey),
@@ -289,15 +290,12 @@ where
         #[cfg(exact_native)]
         let mounted = mounted
             || (next.is_none() && session.has_content_owner(slot))
-            || crate::carried::controller_child(self.view.scene.snapshot(), owner.node);
+            || crate::carried::controller_child(snapshot, owner.node);
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
-        let modal_route = self
-            .view
-            .scene
-            .snapshot()
+        let modal_route = snapshot
             .rows::<exact_scene::Entry>()
             .values()
             .find(|(entry, _)| {
@@ -306,7 +304,17 @@ where
                     && entry.presentation != exact_scene::Presentation::FullScreen as u32
             })
             .map(|(entry, _)| entry.route);
-        match session.update_owner(slot, next, modal_route, resize_content) {
+        // A transparent bar lets its content scroll underneath it. The sheet
+        // still reserves the controller's sides and bottom independently.
+        #[cfg(exact_native)]
+        let under_bar = minimum.is_some()
+            && modal_route.is_some()
+            && snapshot
+                .row::<exact_scene::Chrome>(owner.node)
+                .is_some_and(|(bar, _)| bar.mode == 2 && bar.bar != 2 && bar.scroll != 0);
+        #[cfg(not(exact_native))]
+        let under_bar = false;
+        match session.update_owner(slot, next, modal_route, resize_content, under_bar) {
             Ok(true) if session.reader().epoch() != epoch => {
                 self.view.status.changed(false);
                 Verdict::Accepted

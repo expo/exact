@@ -326,7 +326,7 @@ final class NavigationChecks {
     if let sample = argument("--scroll-inset-limit") {
       switch sample {
       case "yes": insetLimit(h)
-      case "sheet-reader", "sheet-end": sheetReading(h, atEnd: sample == "sheet-end")
+      case "sheet-reader", "sheet-end", "sheet-clear", "sheet-covered": sheetReading(h, sample)
       default: barReading(h, sample)
       }
       return
@@ -592,10 +592,12 @@ final class NavigationChecks {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.next() }
   }
   private var sheetReference: UIScrollView?
-  private func sheetReading(_ host: SessionView, atEnd: Bool) {
+  private func sheetReading(_ host: SessionView, _ sample: String) {
+    let atEnd = sample == "sheet-end"
+    let startsCovered = atEnd || sample == "sheet-covered"
     switch stage {
     case 0:
-      if atEnd { press("Toggle cover") }
+      if startsCovered { press("Toggle cover") }
     case 1:
       press("Open sheet")
     default:
@@ -609,10 +611,21 @@ final class NavigationChecks {
         finish()
         return
       }
+      if stage == 2 { insetScroll = list }
+      let changingBar = sample == "sheet-clear" || sample == "sheet-covered"
+      let covered = !changingBar && (stage == 4 || stage == 5) ? !startsCovered : startsCovered
+      check(
+        insetScroll === list && list.window != nil && toggle.isDescendant(of: list)
+          && host.viewportCover == covered && list.contentInsetAdjustmentBehavior == .automatic
+          && list.automaticallyAdjustsScrollIndicatorInsets,
+        "sheet lost its list or native adjustment")
+      if changingBar {
+        sheetBar(page, sheet, list, toggle)
+        break
+      }
       let safe = page.view.safeAreaLayoutGuide.layoutFrame
       let frame = list.convert(list.bounds, to: page.view)
       if stage == 2 {
-        insetScroll = list
         sheetReference = UIScrollView(frame: safe)
         sheetReference?.contentSize = CGSize(width: safe.width, height: 1600)
       }
@@ -623,15 +636,9 @@ final class NavigationChecks {
       reference.layoutIfNeeded()
       let inset = list.adjustedContentInset
       let large = stage == 5 || stage == 6
-      let covered = (stage == 4 || stage == 5) != atEnd
       check(
-        insetScroll === list && list.window != nil && toggle.isDescendant(of: list)
-          && host.viewportCover == covered && list.contentSize.height == 1600
-          && list.contentInsetAdjustmentBehavior == .automatic
-          && list.automaticallyAdjustsScrollIndicatorInsets,
-        "sheet lost its list or native adjustment")
-      check(
-        abs(frame.minY - safe.minY) < 0.5 && abs(frame.maxY - safe.maxY) < 0.5
+        list.contentSize.height == 1600 && abs(frame.minY - safe.minY) < 0.5
+          && abs(frame.maxY - safe.maxY) < 0.5
           && abs(frame.minX - safe.minX) < 0.5 && abs(frame.maxX - safe.maxX) < 0.5
           && abs(inset.top) < 0.5 && abs(inset.bottom) < 0.5,
         "sheet cleared \(safe) with \(frame) and \(inset)")
@@ -661,8 +668,52 @@ final class NavigationChecks {
         return
       }
     }
+    if finished { return }
     stage += 1
     DispatchQueue.main.asyncAfter(deadline: .now() + (stage == 2 ? 0.7 : 0.3)) { self.next() }
+  }
+  private func sheetBar(
+    _ page: UIViewController, _ sheet: UISheetPresentationController,
+    _ list: UIScrollView, _ first: UIControl
+  ) {
+    guard let toggle = button("Sheet bar") else {
+      check(false, "missing sheet bar control")
+      finish()
+      return
+    }
+    let clear = stage != 2 && stage != 6 && stage != 9
+    let safe = page.view.safeAreaLayoutGuide.layoutFrame
+    let frame = list.convert(list.bounds, to: page.view)
+    let top = clear ? safe.minY : 0
+    let marker = first.convert(first.bounds, to: list).minY
+    let offset: CGFloat = stage < 5 ? 0 : 240
+    if stage >= 4 {
+      let large = stage < 8
+      let initial = geometry[0]["height"] as! CGFloat
+      check(
+        (safe.height > initial + 50) == large
+          && sheet.selectedDetentIdentifier == (large ? .large : .medium), "bar test detent")
+    }
+    check(
+      (page.navigationItem.scrollEdgeAppearance != nil) == clear
+        && safe.minY > 0 && abs(frame.minY + top - safe.minY) < 0.5
+        && abs(frame.maxY - safe.maxY) < 0.5 && abs(frame.minX - safe.minX) < 0.5
+        && abs(frame.maxX - safe.maxX) < 0.5
+        && abs(list.safeAreaInsets.top - top) < 0.5 && abs(marker - top) < 0.5,
+      "sheet frame \(frame), safe \(safe), top \(list.safeAreaInsets.top), row \(marker)")
+    check(
+      abs(list.contentOffset.y - offset) < 0.5 && abs(list.adjustedContentInset.top) < 0.5
+        && abs(list.adjustedContentInset.bottom) < 0.5, "sheet moved or cleared the row twice")
+    geometry.append([
+      "top": top, "marker": marker, "height": safe.height, "offset": list.contentOffset.y,
+    ])
+    switch stage {
+    case 2, 5, 6, 8: toggle.sendActions(for: .touchUpInside)
+    case 3: sheet.selectedDetentIdentifier = .large
+    case 4: list.contentOffset.y = 240
+    case 7: sheet.selectedDetentIdentifier = .medium
+    default: finish()
+    }
   }
   private func barReading(_ host: SessionView, _ sample: String) {
     guard let nav = host.navigation.values.first,

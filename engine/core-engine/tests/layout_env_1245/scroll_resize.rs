@@ -114,3 +114,90 @@ component App
         assert_eq!(value.credit, legacy.credit);
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn sheet_scroll_under_a_clear_bar_keeps_the_other_controller_edges() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+    sheet "/sheet" modal
+component App
+  state clear = true
+  state ignore = false
+  action bar
+    clear = !clear
+  action edges
+    ignore = !ignore
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" viewport-fit="cover"
+      for e in stack(nav) key=e.id
+        if e.name == "sheet"
+          column testId="sheet" navigationKey=`${e.id}` navigationBar=(clear ? "transparent" : "auto") navigationScroll="list" position="absolute" inset=0 -exact-safe-area-ignore=(ignore ? "container bottom" : "none")
+            header
+              h1 "Sheet"
+            scroll testId="list" id="list" width="100%" height="100%" padding-top="var(--exact-safe-area-inset-top, 0px)"
+              button press=bar testId="bar"
+                text "Bar"
+              button press=edges testId="edges"
+                text "Edges"
+              column height=1200
+        else
+          column navigationKey=`${e.id}` position="absolute" inset=0
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
+    engine.open("/sheet").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let report = OwnerSample {
+        width: 402.,
+        height: 470.,
+        cover: 0,
+        safe_area: SafeAreaInsets {
+            top: 70.,
+            left: 17.,
+            right: 13.,
+            bottom: 34.,
+        },
+    };
+    for (action, top, bottom) in [
+        ("", 0., 34.),
+        ("edges", 0., 0.),
+        ("edges", 0., 34.),
+        ("bar", 70., 34.),
+        ("bar", 0., 34.),
+    ] {
+        if !action.is_empty() {
+            let node = node_id(&mut engine, action);
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        if action != "edges" {
+            assert_eq!(
+                engine.update_controller(sheet, report, None, [16., 16.]),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert_eq!(
+            node_frame(&mut engine, &scene, "sheet"),
+            (17., top, 372., 470. - top - bottom)
+        );
+        let list = mounted(&mut engine, &scene, "list");
+        assert_eq!(engine.local_safe_area(list).unwrap().top, 70. - top);
+        assert_eq!(node_frame(&mut engine, &scene, "bar").1, 70. - top);
+    }
+    assert_eq!(
+        engine.update_controller(sheet, report, Some(190.), [16., 16.]),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "sheet"),
+        (17., 0., 372., 280.)
+    );
+}
