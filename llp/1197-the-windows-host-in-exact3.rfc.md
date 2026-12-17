@@ -2225,6 +2225,19 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      paragraph analysis and line breaking there before widening the
      cache. These timings cover the isolated trial.
 
+   - **Break storage during typing.** Use the same four pairs with
+     shaping reuse in both builds. Compare the old full list with
+     [direct storage of break points](1186-css-layoutng-and-unified-text-engine.rfc.md#56-edit-receipts-and-streamed-text-e9).
+     Also replace each `Latin` with `L` and a four-digit zero-padded
+     number from 0000 to 4095. The mixed paragraph must preserve
+     line ranges and Home hits even when words differ across lines.
+     Across 1,408 edits all lines and sampled views matched. Median
+     p95 through software paint on Windows 11 x64 fell from 54.9 to
+     52.4 ms for the repeated mixed text, 87.2 to 84.9 ms with
+     numbered words and 37.2 to 34.7 ms for English. Japanese went
+     from 14.1 to 13.1 ms with two slower pairs. The mixed text
+     still needs faster reflow to meet the 16 ms echo target.
+
    - **Time to the first visible rows.** In the isolated trial use
      4,096 copies of the same mixed phrase at 406 px and 96 DPI.
      Insert 44 letters as above, starting at offset two. Keep full
