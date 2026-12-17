@@ -98,6 +98,18 @@ export const sections: NavSection[] = [
         description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
       },
       {
+        route: 'gamesSpatial',
+        path: '/docs/learn/games-3d',
+        source: '@main/game/guide/SPATIAL.md',
+        description: 'Build 3D compound bodies, sealed meshes, calibrated lighting and per-view culling in Exact games.',
+      },
+      {
+        route: 'aseprite',
+        path: '/docs/learn/aseprite',
+        source: '@main/game/asset-bake/ASEPRITE.md',
+        description: 'Import Aseprite sprite sheets, layered outfits, animation timelines and pivot or hitbox channels into a game.',
+      },
+      {
         route: 'typescript',
         path: '/docs/learn/typescript',
         source: 'site/pages/typescript.md',
@@ -168,6 +180,12 @@ export const sections: NavSection[] = [
         path: '/docs/reference/web',
         source: '@main/web/README.md',
         description: 'Inspect a static build, its output files and the checks the web compiler performs.',
+      },
+      {
+        route: 'gameInput',
+        path: '/docs/reference/game-input',
+        source: '@main/web/GAME-INPUT.md',
+        description: 'Handle message queue limits, capacity signals and per-send input acceptance outcomes on web game mounts.',
       },
     ],
   },

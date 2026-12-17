@@ -439,6 +439,7 @@ dialog#search::backdrop {
   border: 0.5px solid var(--color-border-secondary);
   border-radius: 5px;
   padding: 1px 5px;
+  overflow-wrap: anywhere;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }

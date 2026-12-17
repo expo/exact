@@ -22,6 +22,8 @@ routes nav:
   webInteractions "/docs/learn/interactions" render=build
   modules "/docs/modules" render=build
   game "/docs/learn/games" render=build
+  gamesSpatial "/docs/learn/games-3d" render=build
+  aseprite "/docs/learn/aseprite" render=build
   typescript "/docs/learn/typescript" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
@@ -31,6 +33,7 @@ routes nav:
   diagnostics "/docs/reference/diagnostics" render=build
   elements "/docs/reference/elements" render=build
   webBuild "/docs/reference/web" render=build
+  gameInput "/docs/reference/game-input" render=build
   components "/dev-components" render=build
   agents "/docs/agents" render=build
   exact2StartHere "/docs/exact2/start" render=build
