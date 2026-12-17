@@ -800,6 +800,10 @@ extension ExactMacAppDelegate {
         "\(UUID().uuidString).png")
       defer { try? FileManager.default.removeItem(at: url) }
       do {
+        // Sample the authored red and blue in sRGB regardless of the display profile.
+        let original = content.window?.colorSpace
+        if dark != nil { content.window?.colorSpace = .sRGB }
+        defer { if dark != nil { content.window?.colorSpace = original } }
         _ = try host.captureSnapshotPNG(to: url)
         let data = try Data(contentsOf: url)
         let size = content.convertToBacking(content.bounds).integral.size
