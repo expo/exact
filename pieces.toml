@@ -388,6 +388,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [1, "Preserve the window service policy when adding gestures (LLP 1231.000 D9)."],
   [3, "Distinguish public activity feeds from local windows in check and build output (LLP 1231.000 D30)."],
   [19, "Package the live drawing presenter and publish its evolution contract (LLP 1231.000 D30)."],
   [10, "Check the same fixed iOS queries as the build and report stale answers before admission (LLP 1245.000 S4)."],
@@ -3585,6 +3586,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [157, "Run gestures in command and data windows and reject contacts across worker replies (LLP 1231.000 D9)."],
   [9, "Consume the Linux package buffer at decode so windows retain only decoded inputs (LLP 1231.000 D2)."],
   [343, "Share data across GTK windows and transfer uncertain submission warnings on close (LLP 1231.000 D15 and D16)."],
   [28, "Serve native commands with the selected GTK transport and finish queued edits on close (LLP 1231.000 D15)."],
@@ -3751,6 +3753,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [76, "Match each gesture protocol to its window service before admission (LLP 1231.000 D9)."],
   [40, "Match data window protocols and reserve host facts before binding transport operations (LLP 1231.000 D15)."],
   [22, "Select distinct command protocols for local data, reads and submissions (LLP 1231.000 D15)."],
   [103, "Bind public activity publishers to signed drawing releases and validate replacement records (LLP 1231.000 D30)."],
