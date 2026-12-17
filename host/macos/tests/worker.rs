@@ -1284,45 +1284,6 @@ fn only_routed_header_search_links_the_toolbar_editor() {
 }
 
 #[test]
-fn only_a_press_with_a_trailing_mouse_record_selects_mouse_delivery() {
-    let config = MacosAppConfig::defaults_for("Choice");
-    let source = r#"component App:
-  state chosen = "no"
-  action pick(id: string, e: MouseEvent):
-    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
-  action plain(id: string):
-    chosen = id
-  view:
-    column:
-      Choice(id="one", choose=pick)
-      Choice(id="two", choose=plain)
-      text chosen
-component Choice(id: string, choose: action):
-  view:
-    button "Pick" press=choose(id) testId=id
-"#;
-    for tier in [
-        contract::ComponentTier::Inline,
-        contract::ComponentTier::Frames,
-    ] {
-        for wants in [false, true] {
-            let src = source.replace(
-                "choose=pick",
-                if wants { "choose=pick" } else { "choose=plain" },
-            );
-            let plan = contract::compile_at_tier(&src, tier).unwrap();
-            let selected = select_for_plan(&plan, &config, true);
-            let (_, swift) = emit_links(&selected);
-            assert_eq!(swift.contains("macMouseActivation: UInt32? = nil"), !wants);
-            assert_eq!(swift.contains("SceneNativeEvent.activate.rawValue"), wants);
-            if wants {
-                assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
-            }
-        }
-    }
-}
-
-#[test]
 fn appkit_date_picker_links_with_its_bounds_reader() {
     let config = MacosAppConfig::defaults_for("Calendar");
     let dir = tempfile::tempdir().unwrap();
@@ -1372,5 +1333,44 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
             .status()
             .unwrap()
             .success());
+    }
+}
+
+#[test]
+fn only_a_press_with_a_trailing_mouse_record_selects_mouse_delivery() {
+    let config = MacosAppConfig::defaults_for("Choice");
+    let source = r#"component App:
+  state chosen = "no"
+  action pick(id: string, e: MouseEvent):
+    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
+  action plain(id: string):
+    chosen = id
+  view:
+    column:
+      Choice(id="one", choose=pick)
+      Choice(id="two", choose=plain)
+      text chosen
+component Choice(id: string, choose: action):
+  view:
+    button "Pick" press=choose(id) testId=id
+"#;
+    for tier in [
+        contract::ComponentTier::Inline,
+        contract::ComponentTier::Frames,
+    ] {
+        for wants in [false, true] {
+            let src = source.replace(
+                "choose=pick",
+                if wants { "choose=pick" } else { "choose=plain" },
+            );
+            let plan = contract::compile_at_tier(&src, tier).unwrap();
+            let selected = select_for_plan(&plan, &config, true);
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("macMouseActivation: UInt32? = nil"), !wants);
+            assert_eq!(swift.contains("SceneNativeEvent.activate.rawValue"), wants);
+            if wants {
+                assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
+            }
+        }
     }
 }
