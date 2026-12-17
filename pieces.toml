@@ -1309,6 +1309,7 @@ grow = [
   [211, "Resolve status style and visibility on the window and presented UIKit stacks (LLP 1105)."],
   [12, "Refresh system bar preferences once UIKit attaches a revealed page (LLP 1105)."],
   [21, "Limit image snapshot exports to the linked scene interface and check both configurations (LLP 1172.023.000)."],
+  [1, "Select the AppKit safe-area observer for layout region reads (LLP 1252 D3)."],
 ]
 
 [[piece]]
