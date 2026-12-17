@@ -106,6 +106,16 @@ grapheme before [recording history](../host/windows/editor/tests/history.rs)
 or [drawing the private field](../host/windows/password/tests/password.rs).
 Leave selection to the text service during a write lock or composition.
 
+A text service can set the final selection after replacing text or
+ending composition. At the end of its write lock, save the range and
+active end for Redo on the last edit committed in that lock. A service
+can commit text it composed in an earlier lock without rewriting it.
+[Keep earlier undo steps intact](../host/windows/editor/tests/tsf.rs).
+A later move or rejected composition leaves Redo intact.
+[Replace 京 with 東京](../host/windows/tests/multiline/reflow/composition.rs)
+in a wrapped note. Select both characters backwards and move away.
+Undo and redo the replacement. Shift+Right should leave 京 selected.
+
 A text service can replace just the base of an accented letter and
 leave the caret between the base and the accent. Keep that position
 until the next host edit. With no active composition, insert after

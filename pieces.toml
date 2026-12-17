@@ -3567,6 +3567,7 @@ grow = [
   [18, "Keep wheel turns in order and resolve pointer hits during Windows text reflow (LLP 1197 D2)."],
   [45, "Bound pending wheel runs while DirectWrite measures a Windows field (LLP 1197 D2)."],
   [27, "Reuse whole Windows font requests for more bilingual labels and Unicode separators (LLP 1197 D2)."],
+  [32, "Save the final Windows text service selection and active end for Redo (LLP 1197 D2)."],
 ]
 
 [[piece]]
