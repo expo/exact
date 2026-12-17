@@ -3597,6 +3597,7 @@ grow = [
   [11, "Keep local edits independent of complete Markdown links on distant Windows lines (LLP 1197 D2)."],
   [4, "Recognize left-to-right letters across scripts when checking for repeated Windows font requests (LLP 1197 D2)."],
   [7, "Keep Markdown edits local around paired backticks and exclude padding from the marker count (LLP 1197 D2)."],
+  [23, "Resolve Windows selections before layout and distinguish line breaks from font changes on painted rows (LLP 1197 D2)."],
 ]
 
 [[piece]]
