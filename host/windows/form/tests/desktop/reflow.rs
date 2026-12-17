@@ -32,7 +32,12 @@ fn seeded_contrast_change_keeps_the_selection_and_replaces_saved_ink() -> Result
 #[test]
 #[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_text_size_keeps_a_live_edit_and_fits_the_field() -> Result<()> {
-    run(include_str!("../../letter.contract"), Trial::TextSize)
+    for _ in 0..2 {
+        thread::spawn(|| run(include_str!("../../letter.contract"), Trial::TextSize))
+            .join()
+            .unwrap()?;
+    }
+    Ok(())
 }
 
 pub(super) unsafe fn check_text_size(window: &Window) -> Result<()> {
