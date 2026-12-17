@@ -183,7 +183,7 @@ final class SceneScrollView: NSScrollView {
   var isLiveScrolling = false {
     didSet {
       if !isLiveScrolling {
-        listAnchor?.liveStart = nil
+        discardDeferredPlacement()
         flippedDoc.finishOrder()
       }
     }
@@ -565,14 +565,18 @@ final class SceneScrollView: NSScrollView {
       primary && !readsInset && NSEdgeInsetsEqual(creditLimit, NSEdgeInsets())
       && scrollPolicy?.manual != true && NSEdgeInsetsEqual(extra, NSEdgeInsets())
     let safe = primary ? safeAreaInsets : NSEdgeInsets()
+    // Negative margins reduce the clip inset only down to zero. Keep the
+    // displaced part of the safe band with the padding that scrolls away.
     let credit = NSEdgeInsets(
-      top: min(creditLimit.top, safe.top), left: min(creditLimit.left, safe.left),
-      bottom: min(creditLimit.bottom, safe.bottom), right: min(creditLimit.right, safe.right))
+      top: min(safe.top, creditLimit.top - min(0, extra.top)),
+      left: min(safe.left, creditLimit.left - min(0, extra.left)),
+      bottom: min(safe.bottom, creditLimit.bottom - min(0, extra.bottom)),
+      right: min(safe.right, creditLimit.right - min(0, extra.right)))
     let inset = NSEdgeInsets(
-      top: max(0, safe.top - credit.top + extra.top),
-      left: max(0, safe.left - credit.left + extra.left),
-      bottom: max(0, safe.bottom - credit.bottom + extra.bottom),
-      right: max(0, safe.right - credit.right + extra.right))
+      top: safe.top - credit.top + max(0, extra.top),
+      left: safe.left - credit.left + max(0, extra.left),
+      bottom: safe.bottom - credit.bottom + max(0, extra.bottom),
+      right: safe.right - credit.right + max(0, extra.right))
     let update = !automatic && !NSEdgeInsetsEqual(contentInsets, inset)
     let policy = automaticallyAdjustsContentInsets != automatic
     let clip = contentView.contentInsets
@@ -736,10 +740,15 @@ final class SceneScrollView: NSScrollView {
       self, allowQuiet: isLiveScrolling || revealing, interactive: isLiveScrolling)
   }
 
+  func discardDeferredPlacement() {
+    pendingPosition = nil
+    pendingShift = 0
+    listAnchor?.liveStart = nil
+  }
+
   // Classify the original gap and the pinned end before applying either
   // movement. A row insertion can exactly cancel a change in padding.
-  private func takeReadingShift() -> CGFloat {
-    defer { pendingShift = 0 }
+  private func readingShift() -> CGFloat {
     guard let listAnchor, pendingShift != 0 || listAnchor.liveStart != nil,
       host?.snapshot?.node(nodeId)?.generation == listAnchor.generation
     else { return 0 }
@@ -801,10 +810,9 @@ final class SceneScrollView: NSScrollView {
   }
 
   private func finishScrollSettle(scripted: Bool) {
-    let shift = takeReadingShift()
+    let shift = readingShift()
     let align = scripted || movedGeneration != nil || shift != 0
     let original = pendingPosition
-    pendingPosition = nil
     if let original, let host, host.snapshot?.node(nodeId)?.generation == original.generation {
       if original.following, shift == 0,
         original.limit != contentView.scrollRange.height
@@ -1059,8 +1067,6 @@ final class SceneScrollView: NSScrollView {
     measuredPort = .zero
     listRowCount = 0
     listAnchor = nil
-    pendingShift = 0
-    pendingPosition = nil
     nodeId = newId
     incarnation &+= 1
     snapAxis = 0

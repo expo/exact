@@ -110,6 +110,7 @@ pub struct SelectedPlan {
     pub native_views: bool,
     pub launch: Vec<String>,
     pub worlds: bool,
+    pub(crate) world_selector: String,
     pub origin: bool,
     pub workspace: bool,
     pub captured: Option<CapturedInputs>,
@@ -401,7 +402,10 @@ pub(crate) fn select_with_modules(
     let transitions = layout_transitions || uses_timing(exact_schema::StyleId::Transition);
     let transform = transitions || exact_core_link::plan_uses_translate(plan)
         || plan.bindings.iter().any(|b| {
-            exact_core_plan::presentation::planar_rotation(plan, &b).is_some_and(|angle| angle % 360. != 0.)
+            exact_core_plan::presentation::planar_rotation(plan, &b).map_or_else(
+                || exact_core_plan::presentation::rotates(&b) && exact_core_plan::literal_value(plan, &b).is_none(),
+                |angle| angle % 360. != 0.,
+            )
                 || (b.kind == exact_plan::BindingKind::Style
                     && b.id == exact_schema::StyleId::Scale as u16
                     && !matches!(exact_core_plan::literal_value(plan, &b), Some(exact_plan::Value::Number(n)) if n as f32 == 1.0))
@@ -763,6 +767,7 @@ pub(crate) fn select_with_modules(
         reader_closes: crate::reader::listeners(plan, exact_plan::EventKind::Close),
         native_views,
         launch: config.launch.clone(),
+        world_selector: exact_apple_tool::build::world_surface_selector(plan, "world"),
         worlds: false,
         origin: false,
         workspace: config.workspace.is_some(),
@@ -912,6 +917,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         reader_closes: Vec::new(),
         native_views: false,
         launch: Vec::new(),
+        world_selector: String::new(),
         worlds: false,
         origin: false,
         workspace: true,
