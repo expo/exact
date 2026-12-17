@@ -36,6 +36,7 @@ pub(super) struct Target {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Receipt {
     pub id: u64,
+    pub deliveries: u64,
     #[cfg(feature = "world-trial")]
     pub canvas: Option<world::Key>,
     hold: Option<(Target, u64)>,
@@ -1035,6 +1036,12 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
             let active = visits.active;
             // A turn can move passive leaves without publishing a new scene.
             let positions = surface.engine.presentation_offsets().map(|(id, _)| id);
+            // A reply can change a handler while its old scene waits for paint.
+            // Even a reply with identical pixels ends the contact.
+            if MOTION && receipt.deliveries != host.deliveries() {
+                changed = true;
+                hold = None;
+            }
             if can_stage
                 && (ground.is_some() || host.stale() || changed || positions != last_positions)
             {
@@ -1107,6 +1114,9 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if MOTION {
+                    receipt.deliveries = host.deliveries();
+                }
                 receipt.id += 1;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
@@ -1359,18 +1369,20 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if t.visit == active && receipt.accepts(*t, *frame) =>
+                    if MOTION
+                        && live(*t)
+                        && !changed
+                        && !host.stale()
+                        && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{
-                        LongPress, PanRelease, TransformRelease,
-                    };
+                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
                     if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
                         continue;
                     }
                     if *kind == LongPress {
                         hold = Some((*t, *frame));
                     }
-                    changed |= matches!(kind, LongPress | TransformRelease { .. });
+                    changed = true;
                 }
                 Action::Dismiss(v, serial, depth)
                     if *v == active

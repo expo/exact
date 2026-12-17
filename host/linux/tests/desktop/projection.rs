@@ -628,7 +628,7 @@ fn seeded_data_commands_save_before_close_with_a_paint_pending() {
     .unwrap();
     let field = target(&host, "title");
     let save = target(&host, "save");
-    replies_with(
+    replies_with::<false>(
         host,
         [
             Action::Presented(1),
@@ -651,10 +651,10 @@ fn seeded_data_commands_save_before_close_with_a_paint_pending() {
 }
 
 fn replies(host: Host<(), impl Http>, actions: impl IntoIterator<Item = Action>) -> Vec<Frame> {
-    replies_with(host, actions, Options::default())
+    replies_with::<false>(host, actions, Options::default())
 }
 
-fn replies_with(
+fn replies_with<const MOTION: bool>(
     host: Host<(), impl Http>,
     actions: impl IntoIterator<Item = Action>,
     options: Options,
@@ -664,7 +664,7 @@ fn replies_with(
     for action in actions {
         input.send(action).unwrap();
     }
-    drive::<false>(
+    drive::<MOTION>(
         host,
         Interactions::default(),
         HashMap::new(),
@@ -1343,5 +1343,63 @@ fn seeded_local_caret_repaints_the_retained_editor_and_resets() {
         field.apply(c, 0);
         assert_eq!(pixels(), initial);
         window.close();
+    }
+}
+
+#[test]
+fn seeded_interactive_motion_rejects_the_row_replaced_before_paint() {
+    use crate::HttpAnswer;
+    use exact_engine_api::{Reply, Work};
+    use exact_motion::gesture::GestureCommitKind::SwipeLeft;
+
+    #[derive(Default, Clone)]
+    struct Service(Rc<RefCell<Vec<HttpAnswer>>>);
+    impl Http for Service {
+        fn submit(&mut self, _: &Work<exact_core_engine::Capability>, reply: HttpAnswer) {
+            self.0.borrow_mut().push(reply);
+        }
+    }
+    let plan = contract::compile(
+        r#"source load() -> number:
+  url "https://example.org/selection"
+source archive(id: number) -> number:
+  url "https://example.org/archive"
+  method "POST"
+  body json
+component Inbox:
+  resource selected = load() as shape number
+  mutation saved as shape number
+  action remove:
+    send saved = archive(selected)
+  view:
+    column testId="row" gesture="swipe(left, knee=56, commit=110, resistance=0.2)" swipeleft=remove:
+      text `Row ${selected}`
+"#,
+    )
+    .unwrap();
+    for (frame, expected) in [(2, 1), (1, 0)] {
+        let service = Service::default();
+        let host = Host::boot(plan.clone(), "/", (), service.clone(), (320, 96)).unwrap();
+        let row = target(&host, "row");
+        service.0.borrow_mut().pop().unwrap().give(Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: b"42".to_vec(),
+        });
+        let mut actions = vec![Action::Wake];
+        if frame == 2 {
+            actions.extend([Action::Presented(1), Action::Presented(2)]);
+        }
+        actions.push(Action::Gesture(row, frame, SwipeLeft));
+        if frame == 1 {
+            actions.extend([Action::Presented(1), Action::Presented(2)]);
+        }
+        actions.push(Action::End);
+        replies_with::<true>(host, actions, Options::default());
+        assert_eq!(
+            service.0.borrow().len(),
+            expected,
+            "release on frame {frame}"
+        );
     }
 }

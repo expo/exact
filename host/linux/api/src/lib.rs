@@ -125,6 +125,7 @@ pub enum Provider {
     World(World),
     Origin,
     Motion,
+    MotionWindow(MotionWindow),
     Local,
     Reads,
     Sends,
@@ -182,81 +183,7 @@ fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
     (motion, commands)
 }
 
-impl App {
-    pub fn provider(&self, plan: &Plan) -> Provider {
-        if self.regions.is_some() {
-            return Provider::Regions;
-        }
-        if let Some(world) = self.world {
-            return Provider::World(world);
-        }
-        match &self.payload {
-            #[cfg(feature = "providers")]
-            Some(Payload::Providers(_)) => return Provider::Providers,
-            #[cfg(feature = "activities")]
-            Some(Payload::Activities(_)) => return Provider::Activities,
-            #[cfg(feature = "drawing-activities")]
-            Some(Payload::ActivityQueries(_, r)) if r.drawing.is_some() => {
-                return Provider::DrawingActivities
-            }
-            #[cfg(feature = "activity-queries")]
-            Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
-            #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => return Provider::TimedFacts,
-            #[cfg(feature = "facts")]
-            Some(Payload::Facts(_)) => return Provider::Facts,
-            #[cfg(feature = "signed-live")]
-            Some(Payload::Live(_)) => return Provider::Live,
-            #[cfg(feature = "queries")]
-            Some(Payload::Queries(_)) => return live::provider(plan),
-            #[cfg(feature = "script")]
-            Some(Payload::Script(_)) => return Provider::Script,
-            #[cfg(feature = "script")]
-            Some(Payload::Documents(..)) => return Provider::Documents,
-            Some(Payload::Device(_)) => return Provider::Origin,
-            #[cfg(feature = "account")]
-            Some(Payload::Account(_)) => return Provider::Account,
-            None => {}
-        }
-        let (motion, commands) = interactions(plan);
-        if motion {
-            return Provider::Motion;
-        }
-        let window = commands || self.workspace.is_some();
-        let mut self_contained =
-            self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
-        let mut viewport = false;
-        for source in plan.sources.iter() {
-            match plan.str(source.name) {
-                "exactViewport" => viewport = true,
-                "exactPage" => {}
-                _ => self_contained = false,
-            }
-        }
-        if self_contained {
-            return if window {
-                Provider::Commands
-            } else {
-                Provider::Plain
-            };
-        }
-        let select = |base, interactive| {
-            if window || viewport {
-                interactive
-            } else {
-                base
-            }
-        };
-        if self.binding.is_some() {
-            select(Provider::Local, Provider::LocalCommands)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
-            select(Provider::Sends, Provider::SendsCommands)
-        } else {
-            select(Provider::Reads, Provider::ReadsCommands)
-        }
-    }
-}
-
+pub use presenter::MotionWindow;
 mod presenter;
 
 #[derive(Deserialize)]
@@ -662,11 +589,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
     let (motion, commands) = presenter_interactions(p, drawing);
-    if !MOTION && motion {
+    if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
     }
-    if (motion || !DATA)
-        && presenter != Provider::Commands
+    if !DATA
+        && presenter.base() != Provider::Commands
         && app.payload.is_none()
         && (app.binding.is_some() || !viewport_only(p) || app.images.remote())
     {
@@ -674,7 +601,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     }
     if commands || app.workspace.is_some() {
         let opens = exact_core_link::plan_uses_open_window(p);
-        match presenter {
+        match presenter.base() {
             Provider::Commands => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
@@ -712,10 +639,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     #[cfg(not(feature = "providers"))]
     let linked = false;
     if app.payload.is_some()
-        && (app.id != p.app_id
-            || app.binding.is_some()
-            || (!linked && app.images.remote())
-            || motion)
+        && (app.id != p.app_id || app.binding.is_some() || (!linked && app.images.remote()))
     {
         return Err(
             "Linux bundled providers require the declared app identity and no other provider"
@@ -1281,7 +1205,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
         _ => {}
     }
     match &app.binding {
-        None if presenter == Provider::Commands
+        None if presenter.base() == Provider::Commands
             || app.regions.is_some()
             || app.world.is_some()
             || app.payload.is_some()
