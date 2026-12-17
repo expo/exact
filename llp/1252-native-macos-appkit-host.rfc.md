@@ -118,6 +118,16 @@ still arrive later. A zero scale retains the hidden placement rule.
 The module fixture checks the first window size of fixed panels, including
 a 120 by 60 point child displayed at half scale.
 
+A virtualized row can reuse a native leaf's container (LLP 1251.000).
+Before adoption, tear down the outgoing module and invalidate its
+callbacks. Create a new instance even when both rows have the same tag
+and props. The container can stay attached when its parent, frame and
+bounds still match and the new node has no transform. Otherwise detach
+the empty container so placement establishes the new viewport before
+the child enters the window. The module fixture checks teardown before
+rebinding, stale events and the first size a child observes. The mail
+fixture checks the container and adjacent text pair independently.
+
 The host checks the mounted instance and node generation again when it delivers a
 queued event. A removal invalidates the instance before calling its destructor.
 If `setProps` throws, AppKit refuses the revision. Queued callbacks from that revision

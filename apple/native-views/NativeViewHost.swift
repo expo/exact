@@ -125,6 +125,18 @@ final class SceneNativeViewContainer: ExactNativeView {
     #if os(macOS)
       if sessionView.firstFrameTime == nil {
         deferMount = { sessionView.deferNativeView(self, nodeId) }
+      } else if !accepted, instance == nil, let parent = superview,
+        let snapshot = sessionView.snapshot
+      {
+        // A replacement child sees its viewport as soon as it enters the window.
+        let (target, rect, origin) = sessionView.placement(nodeId, in: snapshot)
+        let snapped = PixelGrid(scale: sessionView.textScale).snapRect(rect, origin: origin)
+        let transform: ExactSceneTransform? = snapshot.row(nodeId, .transform)
+        if parent !== target || transform != nil || frameRotation != 0 || frame != snapped
+          || bounds != CGRect(origin: .zero, size: snapped.size)
+        {
+          removeFromSuperview()
+        }
       }
     #endif
     try mount.configure(
