@@ -444,6 +444,12 @@ The iOS 26.5 simulator now reports 80 points of horizontal travel in both releas
 
 The listener's axis is a property of its computed style and list ownership. The reachable range comes from the mounted scroll view. Publish the former even on a short document and sample the latter at delivery (LLP 1172.002 E7).
 
+### R66. A compact strip can regain travel with both side insets at zero
+
+In the Duo simulator, withdraw the side clearance from a strip with 40 points of travel. Widen the viewport until UIKit limits the reading position to one point. Narrow the viewport while keeping both side insets at zero. Waiting for a side inset to return left the reader at one point even when the original 21 points were reachable.
+
+Use the adjusted native range on each resize. Keep the original distance or trailing attachment separate from the last reachable position. Check that position against UIKit before restoring again so a new scroll wins (LLP 1245.000 S3).
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
