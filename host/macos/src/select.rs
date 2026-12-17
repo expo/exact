@@ -28,6 +28,8 @@ pub struct SelectedPlan {
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub viewport: bool,
+    pub window_content_insets: bool,
+    pub screen_insets: bool,
     pub opening_cover: bool,
     pub window_page: bool,
     pub window_name: bool,
@@ -348,7 +350,7 @@ pub(crate) fn select_with_modules(
     let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
     let typography =
         selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
-    let reveal = exact_core_plan::any_command(plan, |name, _| name == "scrollIntoView");
+    let reveal = exact_core_link::plan_uses_element_scroll(plan);
     let share = exact_core_plan::any_command(plan, |name, _| name == "share");
     let open_url = exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 1);
     let host_commands =
@@ -408,7 +410,8 @@ pub(crate) fn select_with_modules(
     let reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
     let video = exact_core_link::plan_uses_video(plan);
     let video_controls = video && exact_core_link::plan_uses_video_controls(plan);
-    let viewport = selection::appkit_viewport(plan);
+    let (window_content_insets, screen_insets) = selection::appkit_window_insets(plan);
+    let viewport = window_content_insets || screen_insets || selection::appkit_viewport(plan);
     let mouse_press = takes_mouse_record(plan);
     let pointer = plan.handlers.iter().any(|h| {
         use exact_plan::EventKind::{Pan, Pointerdown, Pointermove, Pointerup};
@@ -633,6 +636,8 @@ pub(crate) fn select_with_modules(
         scroll,
         virtual_lists,
         viewport,
+        window_content_insets,
+        screen_insets,
         // Only the first unconditional root is known before the worker opens its URL.
         opening_cover: worker_engine
             && viewport
@@ -815,6 +820,8 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         pinned_headers: true,
         grouped_rows: true,
         viewport: true,
+        window_content_insets: true,
+        screen_insets: true,
         opening_cover: false,
         window_page: true,
         window_name: true,
