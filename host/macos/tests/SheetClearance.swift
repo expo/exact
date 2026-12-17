@@ -1,5 +1,13 @@
 import AppKit
 
+class RecordingScrollView: NSScrollView {
+  var insetWrites = 0
+  override var contentInsets: NSEdgeInsets { didSet { insetWrites += 1 } }
+  override var scrollerInsets: NSEdgeInsets { didSet { insetWrites += 1 } }
+  var wheels: [NSEvent] = []
+  override func scrollWheel(with event: NSEvent) { wheels.append(event) }
+}
+
 // The engine can publish the new credit after AppKit has laid out the changed
 // safe area. Check the row on both sides of that boundary, including a stale
 // refresh of the previously published clearance.
@@ -483,4 +491,135 @@ MainActor.assumeIsolated {
         "padding round trip settled at \(list.mainAxis().offset) instead of \(expected)")
     }
   }
+}
+
+// A relative scroll starts at the live clip, including a previous command.
+// Only the part of a safe edge left to AppKit extends the native range.
+MainActor.assumeIsolated {
+  let rect = NSMakeRect(0, 0, 400, 300)
+  let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+  let pane = NSView(frame: rect)
+  window.contentView = pane
+  let scroll = SceneScrollView(nodeId: 7, frame: rect)
+  pane.addSubview(scroll)
+  scroll.updateExtent(CGSize(width: 900, height: 700))
+  let host = SessionView()
+  host.window = window
+  host.views[7] = scroll
+  host.snapshot?.frames[7] = rect
+  let clip = scroll.contentView
+  var commands = MacReveal()
+  @MainActor func move(_ x: Float, _ y: Float, id: UInt32 = 7) {
+    commands.apply(host, id, 54)
+    commands.apply(host, x.bitPattern, 55)
+    commands.apply(host, y.bitPattern, 56)
+  }
+  let safe = NSEdgeInsets(top: 40, left: 20, bottom: 30, right: 10)
+  pane.additionalSafeAreaInsets = safe
+  for paid in [false, true] {
+    let credit = paid ? NSEdgeInsets(top: 12, left: 4, bottom: 8, right: 6) : NSEdgeInsets()
+    scroll.setNavigationInsets(
+      primary: true, creditLimit: credit, padding: credit, readsInset: paid)
+    pane.layoutSubtreeIfNeeded()
+    precondition(scroll.automaticallyAdjustsContentInsets == !paid)
+    let rest = CGPoint(x: credit.left - safe.left, y: credit.top - safe.top)
+    let end = CGPoint(x: 500 + safe.right - credit.right, y: 400 + safe.bottom - credit.bottom)
+    clip.scroll(to: CGPoint(x: 90, y: 70))
+    move(18, -24)
+    move(-8, 36)
+    precondition(clip.bounds.origin == CGPoint(x: 100, y: 82), "lost relative movement")
+    move(3000, 3000)
+    precondition(clip.bounds.origin == end, "trailing clearance counted twice")
+    move(-3000, -3000)
+    precondition(clip.bounds.origin == rest, "leading clearance lost")
+    move(100, .nan)
+    move(.infinity, 100)
+    move(30, 40, id: 8)
+    commands.apply(host, 7, 54)
+    commands.apply(host, Float(40).bitPattern, 56)
+    scroll.isHidden = true
+    move(40, 40)
+    scroll.isHidden = false
+    precondition(clip.bounds.origin == rest, "an invalid command moved the document")
+    precondition(NSEdgeInsetsEqual(scroll.scrollerInsets, credit))
+  }
+}
+
+// The track endpoints are independent of the document's resting position.
+MainActor.assumeIsolated {
+  let rect = NSMakeRect(0, 0, 400, 300)
+  let sheet = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+  let pane = NSView(frame: rect)
+  sheet.contentView = pane
+  let list = SceneScrollView(nodeId: 1, frame: pane.bounds)
+  pane.addSubview(list)
+  list.updateExtent(CGSize(width: 1200, height: 1200))
+  let zero = NSEdgeInsets()
+  let safe = NSEdgeInsets(top: 50, left: 20, bottom: 12, right: 14)
+  let paid = NSEdgeInsets(top: 14, left: 6, bottom: 4, right: 2)
+  let extra = NSEdgeInsets(top: -3, left: 2, bottom: 8, right: 5)
+  let track = NSEdgeInsets(top: 5, left: 7, bottom: 9, right: 11)
+  pane.additionalSafeAreaInsets = safe
+  list.setNavigationInsets(primary: true, creditLimit: paid, padding: paid)
+  pane.layoutSubtreeIfNeeded()
+  let position = NSPoint(x: 194, y: 163)
+  list.contentView.scrollToPosition(position)
+  let reading = list.visibleDocumentTop
+  func verify(_ inset: NSEdgeInsets, _ delta: NSEdgeInsets) {
+    pane.layoutSubtreeIfNeeded()
+    precondition(NSEdgeInsetsEqual(list.contentView.contentInsets, inset))
+    precondition(NSEdgeInsetsEqual(list.scrollerInsets, delta))
+    precondition(list.contentView.scrollPosition == position)
+    precondition(list.visibleDocumentTop == reading)
+    precondition(NSEdgeInsetsEqual(list.documentCredit, paid))
+    precondition(list.verticalScroller!.frame.minY == inset.top + delta.top)
+    precondition(list.horizontalScroller!.frame.minX == inset.left + delta.left)
+  }
+  let inset = NSEdgeInsets(top: 33, left: 16, bottom: 16, right: 17)
+  var policy = MacScrollPolicy(
+    manual: false, automaticIndicators: true, content: extra, track: track)
+  list.setScrollPolicy(policy)
+  verify(inset, NSEdgeInsets(top: 22, left: 11, bottom: 5, right: 8))
+  policy.automaticIndicators = false
+  list.setScrollPolicy(policy)
+  verify(inset, NSEdgeInsets(top: -28, left: -9, bottom: -7, right: -6))
+  let writes = list.insetWrites
+  list.setScrollPolicy(policy)
+  list.layout()
+  precondition(list.insetWrites == writes)
+  list.setScrollPolicy(nil)
+  verify(NSEdgeInsets(top: 36, left: 14, bottom: 8, right: 12), paid)
+  list.setNavigationInsets(primary: true, creditLimit: zero)
+  precondition(list.automaticallyAdjustsContentInsets)
+  policy.content = zero
+  for manual in [false, true] {
+    policy.manual = manual
+    list.setScrollPolicy(policy)
+    for depth: CGFloat in [64, 30, 50] {
+      var next = safe
+      next.top = depth
+      pane.additionalSafeAreaInsets = next
+      pane.layoutSubtreeIfNeeded()
+      precondition(list.automaticallyAdjustsContentInsets == !manual)
+      precondition(NSEdgeInsetsEqual(list.contentView.contentInsets, next))
+      precondition(list.verticalScroller!.frame.minY == track.top)
+    }
+  }
+  policy.content = extra
+  list.setScrollPolicy(policy)
+  list.setScrollPolicy(nil)
+  pane.layoutSubtreeIfNeeded()
+  precondition(list.automaticallyAdjustsContentInsets)
+  precondition(NSEdgeInsetsEqual(list.contentView.contentInsets, safe))
+  list.setNavigationInsets(primary: false, creditLimit: zero)
+  policy.content = extra
+  list.setScrollPolicy(policy)
+  pane.layoutSubtreeIfNeeded()
+  precondition(
+    NSEdgeInsetsEqual(
+      list.contentView.contentInsets,
+      NSEdgeInsets(top: 0, left: 2, bottom: 8, right: 5)))
+  list.resetForRecycle(oldId: 1, newId: 2, host: nil)
+  precondition(NSEdgeInsetsEqual(list.contentView.contentInsets, zero))
+  precondition(NSEdgeInsetsEqual(list.scrollerInsets, zero))
 }

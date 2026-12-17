@@ -2097,8 +2097,8 @@
         "skips-order"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if let snapshot = snapshot {\n      for id in mountOrder(snapshot.all) {\n",
-      "replace": "    #endif\n    if !seeded(\"skips-order\"), let snapshot = snapshot {\n      for id in mountOrder(snapshot.all) {\n"
+      "find": "    if let snapshot, !orderParents.isEmpty {\n      for id in mountOrder(snapshot.all) {\n",
+      "replace": "    if !seeded(\"skips-order\"), let snapshot, !orderParents.isEmpty {\n      for id in mountOrder(snapshot.all) {\n"
     },
     {
       "file": "Navigation.swift",
@@ -2396,8 +2396,8 @@
         "viewport-never-insets"
       ],
       "infrastructure": false,
-      "find": "      let never = cover && !hasScrollInsetBar(route)\n      let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic\n",
-      "replace": "      let never =\n        (cover && !hasScrollInsetBar(route) && !seeded(\"measure-caltrain-home-automatic-insets\"))\n        || seeded(\"viewport-never-insets\")\n      let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic\n"
+      "find": "      let never = cover && !hasScrollInsetBar(route)\n",
+      "replace": "      let never =\n        (cover && !hasScrollInsetBar(route) && !seeded(\"measure-caltrain-home-automatic-insets\"))\n        || seeded(\"viewport-never-insets\")\n"
     },
     {
       "file": "Viewport.swift",
@@ -2405,8 +2405,8 @@
         "viewport-loses-scroll-origin"
       ],
       "infrastructure": false,
-      "find": "      let rebase = moved || (write && !created && policy == .automatic)\n",
-      "replace": "      let rebase = (moved || (write && !created && policy == .automatic)) && !seeded(\"viewport-loses-scroll-origin\")\n"
+      "find": "let previous = rebase ?",
+      "replace": "let previous = rebase && !seeded(\"viewport-loses-scroll-origin\") ?"
     },
     {
       "file": "Viewport.swift",
