@@ -37,13 +37,13 @@ fn wall_clock_needs_both_sides_only_when_exact_time_is_read() {
                 .then(|| "exact.android.WallClockNative".to_owned())
                 .into_iter()
                 .collect();
-            for (seed_kind, refresh_kind) in [("T", "T"), ("T", "U"), ("U", "T"), ("U", "U")] {
+            for (create_kind, refresh_kind) in [("T", "T"), ("T", "U"), ("U", "T"), ("U", "U")] {
                 let symbols = format!(
-                    "00000100 {seed_kind} Java_exact_android_WallClockNative_seedLaunch\n\
+                    "00000100 {create_kind} Java_exact_android_WallClockNative_create\n\
                      00000200 {refresh_kind} Java_exact_android_WallClockNative_refresh\n"
                 );
-                let both_exported = seed_kind == "T" && refresh_kind == "T";
-                let none_exported = seed_kind == "U" && refresh_kind == "U";
+                let both_exported = create_kind == "T" && refresh_kind == "T";
+                let none_exported = create_kind == "U" && refresh_kind == "U";
                 let expected = if reads {
                     class && both_exported
                 } else {
@@ -52,7 +52,7 @@ fn wall_clock_needs_both_sides_only_when_exact_time_is_read() {
                 assert_eq!(
                     verify(&plan, false, &classes, &symbols).is_ok(),
                     expected,
-                    "reads={reads} class={class} seed={seed_kind} refresh={refresh_kind}"
+                    "reads={reads} class={class} create={create_kind} refresh={refresh_kind}"
                 );
             }
         }

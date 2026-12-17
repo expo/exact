@@ -4,7 +4,6 @@
 use crate::Session;
 use exact_core_plan::host_facts::HostFacts;
 use exact_engine_api::Verdict;
-use std::cell::RefCell;
 
 /// Maximum finite clock value in milliseconds (`2^53 - 1`, IEEE 754 exact integer ceiling).
 pub const MAX_WALL_CLOCK_MS: f64 = 9_007_199_254_740_991.0;
@@ -35,13 +34,8 @@ pub struct WallClockSample {
 impl WallClockSample {
     /// Apply validated wall-clock and place fields onto `facts`, subtracting `elapsed_ms` to
     /// derive `epoch_at_zero`. Unavailable or malformed fields preserve the existing values.
-    ///
-    /// Returns `true` when any field on `facts` changed.
-    pub(crate) fn apply(&self, facts: &mut HostFacts, elapsed_ms: f64) -> bool {
-        let mut changed = false;
-        if self.epoch_ms.is_finite()
-            && (0.0..=MAX_WALL_CLOCK_MS).contains(&self.epoch_ms)
-            && self.utc_offset_minutes.is_finite()
+    fn apply(&self, facts: &mut HostFacts, elapsed_ms: f64) {
+        if (0.0..=MAX_WALL_CLOCK_MS).contains(&self.epoch_ms)
             && self.utc_offset_minutes.abs() <= MAX_UTC_OFFSET_MINUTES
         {
             let elapsed = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
@@ -59,36 +53,20 @@ impl WallClockSample {
                 || (facts.epoch_at_zero == 0.0 && next_epoch > 0.0)
             {
                 facts.epoch_at_zero = next_epoch;
-                changed = true;
             }
-            if facts.utc_offset != next_offset {
-                facts.utc_offset = next_offset;
-                changed = true;
-            }
+            facts.utc_offset = next_offset;
         }
-        if valid_time_zone(&self.time_zone) && facts.time_zone != self.time_zone {
+        if valid_time_zone(&self.time_zone) {
             facts.time_zone.clone_from(&self.time_zone);
-            changed = true;
         }
         let locale = normalize_locale_tag(&self.locale);
-        let format = normalize_locale_tag(&self.format_locale);
-        if let Some(loc) = locale.as_deref() {
-            if facts.locale != loc {
-                facts.locale = loc.into();
-                changed = true;
-            }
-            if facts.resolved_locale != loc {
-                facts.resolved_locale = loc.into();
-                changed = true;
-            }
+        if let Some(loc) = &locale {
+            facts.locale.clone_from(loc);
+            facts.resolved_locale.clone_from(loc);
         }
-        if let Some(fmt) = format.as_deref().or(locale.as_deref()) {
-            if facts.format_locale != fmt {
-                facts.format_locale = fmt.into();
-                changed = true;
-            }
+        if let Some(fmt) = normalize_locale_tag(&self.format_locale).or(locale) {
+            facts.format_locale = fmt;
         }
-        changed
     }
 }
 
@@ -122,24 +100,6 @@ pub(crate) fn normalize_locale_tag(identifier: &str) -> Option<String> {
     valid.then(|| tag.replace('_', "-"))
 }
 
-thread_local! {
-    static LAUNCH_SAMPLE: RefCell<Option<WallClockSample>> = const { RefCell::new(None) };
-    static BOOTED_FACTS: RefCell<Option<HostFacts>> = const { RefCell::new(None) };
-}
-
-/// Stage one launch wall-clock sample on the current owner thread, consumed by the next session
-/// boot before `CoreEngine::open` so turn 0 observes the real device clock, offset, zone, and
-/// locale.
-pub fn seed_launch_wall_clock(sample: WallClockSample) {
-    LAUNCH_SAMPLE.with(|slot| *slot.borrow_mut() = Some(sample));
-}
-
-/// Discard any unconsumed launch wall-clock sample staged on the current thread.
-pub fn clear_launch_wall_clock() {
-    LAUNCH_SAMPLE.with(|slot| *slot.borrow_mut() = None);
-    BOOTED_FACTS.with(|slot| *slot.borrow_mut() = None);
-}
-
 fn copy_wall_clock_facts(dst: &mut HostFacts, src: &HostFacts) {
     dst.epoch_at_zero = src.epoch_at_zero;
     dst.utc_offset = src.utc_offset;
@@ -149,28 +109,20 @@ fn copy_wall_clock_facts(dst: &mut HostFacts, src: &HostFacts) {
     dst.resolved_locale.clone_from(&src.resolved_locale);
 }
 
-pub(crate) fn seed_engine_on_boot(
+pub(crate) fn launch_facts(
     engine: &mut crate::core_engine::CoreEngine,
-    plan: &exact_plan::Plan,
-) {
-    BOOTED_FACTS.with(|slot| *slot.borrow_mut() = None);
-    let Some(sample) = LAUNCH_SAMPLE.with(|slot| slot.borrow_mut().take()) else {
-        return;
-    };
-    if !exact_origin_state::time::reads_wall_clock(plan) {
-        return;
+    sample: Option<WallClockSample>,
+) -> HostFacts {
+    let mut facts = HostFacts::default();
+    if let Some(sample) =
+        sample.filter(|_| exact_origin_state::time::reads_wall_clock(engine.plan()))
+    {
+        engine.update_host_facts(|dst| {
+            sample.apply(dst, 0.0);
+            copy_wall_clock_facts(&mut facts, dst);
+        });
     }
-    let mut seeded = HostFacts::default();
-    if sample.apply(&mut seeded, 0.0) {
-        let _ = engine.update_host_facts(|facts| copy_wall_clock_facts(facts, &seeded));
-        BOOTED_FACTS.with(|slot| *slot.borrow_mut() = Some(seeded));
-    }
-}
-
-pub(crate) fn take_booted_facts() -> HostFacts {
-    BOOTED_FACTS
-        .with(|slot| slot.borrow_mut().take())
-        .unwrap_or_default()
+    facts
 }
 
 impl Session {
@@ -193,7 +145,8 @@ impl Session {
         #[cfg(not(any(not(exact_core_product), exact_clock)))]
         let elapsed_ms = 0.0;
         let mut candidate = self.wall_clock.clone();
-        if !sample.apply(&mut candidate, elapsed_ms) || candidate == self.wall_clock {
+        sample.apply(&mut candidate, elapsed_ms);
+        if candidate == self.wall_clock {
             return false;
         }
         let verdict = self

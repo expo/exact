@@ -20,7 +20,31 @@ object WallClockTest {
         testResolveTimeZoneExtra()
         testLocaleNormalization()
         testFullSampleSnapshot()
+        testMissingClockBridge()
         println("WallClockTest passed")
+    }
+
+    // This JVM runs the selected Kotlin host without loading the Android library.
+    private fun testMissingClockBridge() {
+        fun requireMissing(method: String, call: () -> Unit) {
+            val failure = runCatching(call).exceptionOrNull()
+            check(failure is UnsatisfiedLinkError && "WallClockNative.$method" in failure.message.orEmpty()) {
+                "Missing WallClockNative.$method must stop the call, got $failure"
+            }
+        }
+        val window = ExactActivity.WindowSample(390f, 844f, 16f, 0f, 0f, 0f, 0f, 0f)
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake(): Unit = error("no session was opened")
+        }
+        requireMissing("create") {
+            createWithWallClock(
+                byteArrayOf(), 0L, 1L, true, false, "", null, null, null,
+                window, TextMeasurer(1f), waker,
+            )
+        }
+        requireMissing("refresh") {
+            ExactWallClock.sample(epochMs = WINTER_EPOCH_MS).refresh(1L, 10L)
+        }
     }
 
     private fun testTimeZoneOffsets() {

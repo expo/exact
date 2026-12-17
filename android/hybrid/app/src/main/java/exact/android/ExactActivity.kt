@@ -261,7 +261,6 @@ class ExactActivity : WakeActivity() {
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
             val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
-            if (EXACT_WALL_CLOCK) wallClock?.seedLaunchOnOwner()
             val h = ExactIbexBoot.createSessionHandle(
                 assets, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
                 plan, keptBytes, initialWindow, measurer, waker,

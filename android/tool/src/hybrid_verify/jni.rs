@@ -25,7 +25,7 @@ pub(super) fn verify(
         ("Java_exact_android_LocalCalls_complete", calls),
         ("Java_exact_android_LocalCalls_sample", calls),
         ("Java_exact_android_power_WakeNative_takeDelta", wake),
-        ("Java_exact_android_WallClockNative_seedLaunch", wall_clock),
+        ("Java_exact_android_WallClockNative_create", wall_clock),
         ("Java_exact_android_WallClockNative_refresh", wall_clock),
     ] {
         let exported = symbols

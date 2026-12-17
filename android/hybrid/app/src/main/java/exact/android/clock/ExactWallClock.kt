@@ -19,18 +19,28 @@ internal fun wallClockHost(
     onChanged: () -> Unit,
 ): WallClockSlot = ExactWallClock(context, owner, handleProvider, elapsedMs, onChanged)
 
-/**
- * Opt-in JNI bridge seeding and refreshing `exactTime()` host facts on Android (`LLP 1027.000.000`,
- * `P9`). Linked only into APKs whose plan reads `exactTime()` (`--cfg exact_wall_clock`).
- */
-internal object WallClockNative {
-    @JvmStatic external fun seedLaunch(
-        epochMs: Double,
-        utcOffsetMinutes: Double,
-        timeZone: String,
-        locale: String,
-        formatLocale: String,
+// The launch sample belongs to this open, even if the native session refuses the plan.
+internal fun createWithWallClock(
+    plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
+    initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
+    window: ExactActivity.WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
+): Long {
+    val clock = ExactWallClock.sample()
+    return WallClockNative.create(
+        plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
+        window.width, window.height, window.font, window.top, window.right, window.bottom, window.left,
+        measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, clock.locale, clock.formatLocale,
     )
+}
+
+internal object WallClockNative {
+    @JvmStatic external fun create(
+        plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
+        initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
+        width: Float, height: Float, font: Float, top: Float, right: Float, bottom: Float, left: Float,
+        measurer: TextMeasurer, waker: AuthFenceWaker,
+        epochMs: Double, utcOffsetMinutes: Double, timeZone: String, locale: String, formatLocale: String,
+    ): Long
 
     @JvmStatic external fun refresh(
         handle: Long,
@@ -49,16 +59,12 @@ internal data class WallClockSnapshot(
     val timeZone: String,
     val locale: String,
     val formatLocale: String,
-)
+) {
+    fun refresh(handle: Long, nowMs: Long): Boolean =
+        WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, locale, formatLocale)
+}
 
-/**
- * Session-scoped Android wall-clock, time zone, and locale observer (`LLP 1027.000.000`, `P12`).
- *
- * Seeds `WallClockNative.seedLaunch` on the owner thread right before session open so turn 0
- * observes the device's Unix timestamp, UTC offset, IANA time zone, and BCP 47 locale, then
- * listens for `ACTION_TIMEZONE_CHANGED` / `ACTION_TIME_CHANGED`, locale configuration changes,
- * and post-background resumes to refresh live `exactTime()` readers.
- */
+/** Refresh a live session on time, zone and locale changes and after a pause (LLP 1027.000.000). */
 internal class ExactWallClock(
     private val context: Context,
     private val owner: OwnerGate,
@@ -69,21 +75,6 @@ internal class ExactWallClock(
     @Volatile private var destroyed = false
     private var pausedOnce = false
     private var receiver: BroadcastReceiver? = null
-
-    fun seedLaunchOnOwner() {
-        if (destroyed) return
-        val snapshot = sample()
-        try {
-            WallClockNative.seedLaunch(
-                snapshot.epochMs,
-                snapshot.utcOffsetMinutes,
-                snapshot.timeZone,
-                snapshot.locale,
-                snapshot.formatLocale,
-            )
-        } catch (_: UnsatisfiedLinkError) {
-        }
-    }
 
     fun register() {
         if (destroyed || receiver != null) return
@@ -141,20 +132,7 @@ internal class ExactWallClock(
             val h = handleProvider()
             if (h == 0L) return@post
             val snapshot = sample(timeZone = resolveTimeZone(overrideZoneId))
-            val changed = try {
-                WallClockNative.refresh(
-                    h,
-                    elapsedMs(),
-                    snapshot.epochMs,
-                    snapshot.utcOffsetMinutes,
-                    snapshot.timeZone,
-                    snapshot.locale,
-                    snapshot.formatLocale,
-                )
-            } catch (_: UnsatisfiedLinkError) {
-                false
-            }
-            if (changed) onChanged()
+            if (snapshot.refresh(h, elapsedMs())) onChanged()
         }
     }
 

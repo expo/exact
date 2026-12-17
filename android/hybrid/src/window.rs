@@ -188,6 +188,40 @@ impl Session {
         measure: M,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::new_in_app_with_inputs(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            crate::BootInputs {
+                kept,
+                ibc,
+                ..Default::default()
+            },
+            viewport,
+            insets,
+            measure,
+            wake,
+        )
+    }
+
+    /// Open a window with its own launch inputs, independent of other sessions in the app.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_app_with_inputs<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        inputs: crate::BootInputs<'_>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         Self::new_in_app_with_hook(
             app,
             session_id,
@@ -195,8 +229,7 @@ impl Session {
             rooted,
             initial_url,
             saved_nav,
-            kept.filter(|_| is_primary && !rooted),
-            ibc,
+            inputs,
             viewport,
             insets,
             measure,
@@ -233,8 +266,7 @@ impl Session {
             rooted,
             initial_url,
             saved_nav,
-            None,
-            None,
+            Default::default(),
             viewport,
             insets,
             measure,
@@ -246,60 +278,15 @@ impl Session {
         )
     }
 
-    /// Boot a multi-window Tier-2 session attached to a shared `AndroidApp` using the live
-    /// Android JNI `Tier2Shaper` bridge, installed before `engine.open` (`LLP 1236.000` D4).
-    #[cfg(all(target_os = "android", feature = "tier2-text", exact_tier2_text))]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn new_in_app_tier2_jni<M: AndroidMeasure>(
+    pub(crate) fn new_in_app_with_hook<M: AndroidMeasure>(
         app: &AndroidApp,
         session_id: u64,
         is_primary: bool,
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        ibc: Option<Vec<u8>>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-        vm: *const *const *const std::ffi::c_void,
-        env: *const *const *const std::ffi::c_void,
-        measurer: *mut std::ffi::c_void,
-    ) -> Result<Self, String> {
-        let app_plan = app.app.plan().clone();
-        Self::new_in_app_with_hook(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            kept.filter(|_| is_primary && !rooted),
-            ibc,
-            viewport,
-            insets,
-            measure,
-            wake,
-            move |engine| {
-                if !crate::tier2_text::install_jni(engine, Some(&app_plan), vm, env, measurer) {
-                    return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
-                }
-                Ok(())
-            },
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn new_in_app_with_hook<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        ibc: Option<Vec<u8>>,
+        inputs: crate::BootInputs<'_>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -316,6 +303,10 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
+        let ibc = inputs.ibc;
+        let kept = inputs.kept.filter(|_| is_primary && !rooted);
+        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+        let wall_clock = crate::wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         before_open(&mut engine)?;
         #[cfg(feature = "ibex-carrier")]
         let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;
@@ -348,7 +339,11 @@ impl Session {
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
-        let mut session = Self::from_engine(engine);
+        let mut session = Self::from_engine(
+            engine,
+            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+            wall_clock,
+        );
         #[cfg(feature = "ibex-carrier")]
         {
             session.ibex = carrier;

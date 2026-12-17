@@ -4,9 +4,7 @@
 mod wire;
 
 use exact_android::window::AndroidApp;
-use exact_android::{
-    clear_launch_wall_clock, seed_launch_wall_clock, FixedMeasure, Session, WallClockSample,
-};
+use exact_android::{BootInputs, FixedMeasure, Session, WallClockSample};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use wire::Mirror;
 
@@ -85,9 +83,15 @@ fn sample(
     }
 }
 
+fn launch(clock: WallClockSample) -> BootInputs<'static> {
+    BootInputs {
+        wall_clock: Some(clock),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
-    clear_launch_wall_clock();
     let plan = compile_plan(WALL_CLOCK_APP);
     let singapore = sample(
         1_765_883_820_000.0,
@@ -98,13 +102,13 @@ fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
     );
 
     // 1. Standalone Session::boot observes Asia/Singapore (+480) on turn 0.
-    seed_launch_wall_clock(singapore.clone());
-    let mut session = Session::boot(
+    let mut session = Session::boot_with_inputs(
         &plan,
         1,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
+        launch(singapore.clone()),
     )
     .unwrap();
     let mut mirror = Mirror::default();
@@ -118,14 +122,14 @@ fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
 
     // 2. Multi-window Session::new_in_app observes the launch seed on turn 0 as well.
     let app = AndroidApp::from_bytes(&plan).unwrap();
-    seed_launch_wall_clock(singapore);
-    let mut in_app = Session::new_in_app(
+    let mut in_app = Session::new_in_app_with_inputs(
         &app,
         2,
         true,
         false,
         "/",
         None,
+        launch(singapore),
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
@@ -165,8 +169,40 @@ fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
 }
 
 #[test]
+fn failed_boot_discards_its_wall_clock() {
+    assert!(Session::boot_with_inputs(
+        &[],
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(sample(
+            1_765_883_820_000.0,
+            480.0,
+            "Asia/Singapore",
+            "en-SG",
+            "en-SG"
+        ))
+    )
+    .is_err());
+    let mut next = Session::boot(
+        &compile_plan(WALL_CLOCK_APP),
+        2,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&next.take_and_acknowledge_delta().expect("unseeded delta"));
+    assert_eq!(read_text(&mirror, "zone"), "UTC");
+    assert_eq!(read_text(&mirror, "epoch"), "0");
+    assert_eq!(read_text(&mirror, "offset"), "0");
+    assert_eq!(read_text(&mirror, "locale"), "en-US");
+}
+
+#[test]
 fn negative_fractional_offsets_and_locale_normalization_apply_cleanly() {
-    clear_launch_wall_clock();
     let plan = compile_plan(WALL_CLOCK_APP);
 
     for (epoch, offset, zone, locale, format, exp_offset, exp_zone, exp_locale, exp_format) in [
@@ -204,13 +240,13 @@ fn negative_fractional_offsets_and_locale_normalization_apply_cleanly() {
             "zh-Hans-CN",
         ),
     ] {
-        seed_launch_wall_clock(sample(epoch, offset, zone, locale, format));
-        let mut session = Session::boot(
+        let mut session = Session::boot_with_inputs(
             &plan,
             1,
             viewport(),
             SafeAreaInsets::default(),
             FixedMeasure,
+            launch(sample(epoch, offset, zone, locale, format)),
         )
         .unwrap();
         let mut mirror = Mirror::default();
@@ -225,7 +261,6 @@ fn negative_fractional_offsets_and_locale_normalization_apply_cleanly() {
 
 #[test]
 fn missing_or_malformed_zone_locale_and_time_keep_safe_defaults() {
-    clear_launch_wall_clock();
     let plan = compile_plan(WALL_CLOCK_APP);
 
     // Valid time with empty/malformed zone and locale keeps UTC / en-US defaults.
@@ -235,13 +270,13 @@ fn missing_or_malformed_zone_locale_and_time_keep_safe_defaults() {
         ("Etc/Bad\0Zone", "en__CA", "12_CA"),
         (&"A/".repeat(40), "en_!", "en_CA1234567"),
     ] {
-        seed_launch_wall_clock(sample(1_700_000_000_000.0, 480.0, zone, locale, format));
-        let mut session = Session::boot(
+        let mut session = Session::boot_with_inputs(
             &plan,
             1,
             viewport(),
             SafeAreaInsets::default(),
             FixedMeasure,
+            launch(sample(1_700_000_000_000.0, 480.0, zone, locale, format)),
         )
         .unwrap();
         let mut mirror = Mirror::default();
@@ -263,13 +298,13 @@ fn missing_or_malformed_zone_locale_and_time_keep_safe_defaults() {
         (1_700_000_000_000.0, -1081.0),
         (1_700_000_000_000.0, f64::NAN),
     ] {
-        seed_launch_wall_clock(sample(epoch, offset, "Asia/Tokyo", "ja-JP", "ja-JP"));
-        let mut session = Session::boot(
+        let mut session = Session::boot_with_inputs(
             &plan,
             1,
             viewport(),
             SafeAreaInsets::default(),
             FixedMeasure,
+            launch(sample(epoch, offset, "Asia/Tokyo", "ja-JP", "ja-JP")),
         )
         .unwrap();
         let mut mirror = Mirror::default();
@@ -283,21 +318,20 @@ fn missing_or_malformed_zone_locale_and_time_keep_safe_defaults() {
 
 #[test]
 fn runtime_refresh_updates_exact_time_subtracts_elapsed_and_suppresses_jitter() {
-    clear_launch_wall_clock();
     let plan = compile_plan(WALL_CLOCK_APP);
-    seed_launch_wall_clock(sample(
-        1_765_883_820_000.0,
-        480.0,
-        "Asia/Singapore",
-        "en-SG",
-        "en-SG",
-    ));
-    let mut session = Session::boot(
+    let mut session = Session::boot_with_inputs(
         &plan,
         1,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
+        launch(sample(
+            1_765_883_820_000.0,
+            480.0,
+            "Asia/Singapore",
+            "en-SG",
+            "en-SG",
+        )),
     )
     .unwrap();
     session.set_test_clock_ms(0.0);
@@ -366,19 +400,19 @@ fn runtime_refresh_updates_exact_time_subtracts_elapsed_and_suppresses_jitter() 
 
     // Static plan without exactTime() ignores launch seed and runtime refresh cleanly.
     let static_plan = compile_plan(STATIC_APP);
-    seed_launch_wall_clock(sample(
-        1_765_883_820_000.0,
-        480.0,
-        "Asia/Singapore",
-        "en-SG",
-        "en-SG",
-    ));
-    let mut static_session = Session::boot(
+    let mut static_session = Session::boot_with_inputs(
         &static_plan,
         2,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
+        launch(sample(
+            1_765_883_820_000.0,
+            480.0,
+            "Asia/Singapore",
+            "en-SG",
+            "en-SG",
+        )),
     )
     .unwrap();
     let _ = static_session.take_and_acknowledge_delta();
@@ -397,21 +431,20 @@ fn runtime_refresh_updates_exact_time_subtracts_elapsed_and_suppresses_jitter() 
 
 #[test]
 fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock() {
-    clear_launch_wall_clock();
     let plan = compile_plan(WALL_CLOCK_FETCH_APP);
-    seed_launch_wall_clock(sample(
-        1_765_883_820_000.0,
-        480.0,
-        "Asia/Singapore",
-        "en-SG",
-        "en-SG",
-    ));
-    let mut session = Session::boot(
+    let mut session = Session::boot_with_inputs(
         &plan,
         1,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
+        launch(sample(
+            1_765_883_820_000.0,
+            480.0,
+            "Asia/Singapore",
+            "en-SG",
+            "en-SG",
+        )),
     )
     .unwrap();
     session.set_test_clock_ms(0.0);
@@ -516,7 +549,6 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
     for needle in [
         "wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() }",
         "if (EXACT_WALL_CLOCK) wallClock?.register()",
-        "if (EXACT_WALL_CLOCK) wallClock?.seedLaunchOnOwner()",
         "if (EXACT_WALL_CLOCK) wallClock?.onPause()",
         "if (EXACT_WALL_CLOCK) wallClock?.onResume()",
         "if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()",
@@ -528,7 +560,7 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         );
     }
     for needle in [
-        "WallClockNative.seedLaunch",
+        "WallClockNative.create",
         "WallClockNative.refresh",
         "elapsedMs()",
         "Intent.ACTION_TIMEZONE_CHANGED",
@@ -541,6 +573,15 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         assert!(
             real.contains(needle),
             "clock/ExactWallClock.kt missing contract `{needle}`"
+        );
+    }
+    for boot in ["ExactIbexBootStub.kt", "ibex/ExactIbexBoot.kt"] {
+        let path = root.join("app/src/main/java/exact/android").join(boot);
+        let source = std::fs::read_to_string(path).unwrap();
+        assert!(
+            source.contains("if (EXACT_WALL_CLOCK)")
+                && source.contains("return createWithWallClock("),
+            "{boot}"
         );
     }
     // P9 zero-cost stub carries no TimeZone, Locale, BroadcastReceiver, or JNI references.
@@ -557,6 +598,6 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
     assert!(build_sh.contains("Java_exact_android_WallClockNative_*;"));
     assert!(build_sh.contains("ExactWallClockStubKt.class"));
     assert!(proguard.contains("exact.android.WallClockNative"));
-    assert!(jni_rs.contains("Java_exact_android_WallClockNative_seedLaunch"));
+    assert!(jni_rs.contains("Java_exact_android_WallClockNative_create"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_refresh"));
 }

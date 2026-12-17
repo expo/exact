@@ -1,30 +1,89 @@
-//! Opt-in JNI entry points seeding and refreshing `exactTime()` wall-clock facts on Android
-//! (`LLP 1027.000.000`, `P9`).
-//!
-//! Only compiled when `--cfg exact_wall_clock` is enabled (`--has-wall-clock == 1`).
-
-use super::{read_jstring, JBoolean, JClass, JDouble, JLong, JNIEnv, JString};
+//! The selected clock bridge supplies the sample in the call that opens this window.
+use super::{
+    read_jstring, JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
+};
 use crate::{Session, WallClockSample};
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn Java_exact_android_WallClockNative_seedLaunch(
+pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
     env: JNIEnv,
     _class: JClass,
+    plan: JByteArray,
+    app: JLong,
+    sid: JLong,
+    primary: JBoolean,
+    rooted: JBoolean,
+    url: JString,
+    nav: JByteArray,
+    kept: JByteArray,
+    ibc: JByteArray,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    top: JFloat,
+    right: JFloat,
+    bottom: JFloat,
+    left: JFloat,
+    measurer: JObject,
+    waker: JObject,
     epoch_ms: JDouble,
     utc_offset_minutes: JDouble,
     time_zone: JString,
     locale: JString,
     format_locale: JString,
-) {
-    let sample = WallClockSample {
+) -> JLong {
+    let clock = Some(WallClockSample {
         epoch_ms,
         utc_offset_minutes,
         time_zone: read_jstring(env, time_zone),
         locale: read_jstring(env, locale),
         format_locale: read_jstring(env, format_locale),
-    };
-    crate::wall_clock::seed_launch_wall_clock(sample);
+    });
+    if app != 0 {
+        #[cfg(any(exact_core_product, feature = "app-modules"))]
+        return super::window::create_in_app_with_kept_and_ibc_inner(
+            env,
+            app,
+            sid,
+            primary,
+            rooted,
+            url,
+            nav,
+            kept,
+            (!ibc.is_null()).then_some(ibc),
+            clock,
+            width,
+            height,
+            font,
+            top,
+            right,
+            bottom,
+            left,
+            measurer,
+            waker,
+        );
+        #[cfg(not(any(exact_core_product, feature = "app-modules")))]
+        {
+            super::throw_refusal(env, "shared Android app host is not linked");
+            return 0;
+        }
+    }
+    super::create_with_kept_and_ibc_inner(
+        env,
+        plan,
+        kept,
+        (!ibc.is_null()).then_some(ibc),
+        clock,
+        width,
+        height,
+        font,
+        top,
+        right,
+        bottom,
+        left,
+        measurer,
+    )
 }
 
 #[no_mangle]

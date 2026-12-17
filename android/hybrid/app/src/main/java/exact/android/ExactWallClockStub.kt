@@ -19,7 +19,12 @@ internal inline fun wallClockHost(
     onChanged: () -> Unit,
 ): WallClockSlot? = null
 
-internal inline fun WallClockSlot.seedLaunchOnOwner() {}
+internal inline fun createWithWallClock(
+    plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
+    initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
+    window: ExactActivity.WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
+): Long = 0L
+
 internal inline fun WallClockSlot.register() {}
 internal inline fun WallClockSlot.onPause() {}
 internal inline fun WallClockSlot.onResume() {}
