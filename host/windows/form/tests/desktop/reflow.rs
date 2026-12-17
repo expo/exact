@@ -97,6 +97,18 @@ pub(super) unsafe fn check_scroll(
     assert_eq!(initial.size().1, 446);
     let children = window.children();
     let email = &children.fields[0];
+    // Query both provider types against the same moving window.
+    let plain = email.automation();
+    let secure = exact_windows_password::Element::new(email.hwnd, "Private code".into());
+    let check_visibility = |offscreen: bool| -> Result<()> {
+        for provider in [&plain, secure.provider()] {
+            assert_eq!(
+                bool::try_from(&provider.GetPropertyValue(UIA_IsOffscreenPropertyId)?)?,
+                offscreen
+            );
+        }
+        Ok(())
+    };
     let review = children.buttons[0].hwnd;
     let font_height = || {
         let font = SendMessageW(review, WM_GETFONT, None, None);
@@ -192,10 +204,8 @@ pub(super) unsafe fn check_scroll(
         visible(review, settle(form)?)?;
         if scale == 2.25 {
             assert!(email.area.get().bottom <= 0);
-            let text: ITextProvider2 = email
-                .automation()
-                .GetPatternProvider(UIA_TextPattern2Id)?
-                .cast()?;
+            check_visibility(true)?;
+            let text: ITextProvider2 = plain.GetPatternProvider(UIA_TextPattern2Id)?.cast()?;
             let range = text.DocumentRange()?;
             for align_top in [true, false] {
                 range.ScrollIntoView(align_top)?;
@@ -204,6 +214,7 @@ pub(super) unsafe fn check_scroll(
                 assert_eq!(GetFocus(), review);
                 assert_eq!(store.selection(), 1..4);
                 assert_eq!(store.value()?, "draft");
+                check_visibility(false)?;
                 let gap = if align_top {
                     r.top
                 } else {
@@ -270,12 +281,23 @@ pub(super) unsafe fn check_scroll(
             ClientToScreen(hwnd, &mut origin).ok()?;
             let partial = extent()?;
             assert_eq!(partial.top, origin.y);
+            check_visibility(false)?;
             assert!((1..full.bottom - full.top).contains(&(partial.bottom - partial.top)));
             let rects = store.span_rects(0..3)?;
             assert_eq!(rects.len(), 1);
             assert_eq!(rects[0].top, origin.y);
             assert_eq!(store.visible_spans()?, visible_text);
             assert_eq!(store.owned_caret()?.unwrap().top, -email.area.get().top);
+            // The border remains on the page after the text disappears.
+            let view = Viewport::read(hwnd)?;
+            window.move_to(
+                view.offset + (email.area.get().bottom as f32 / view.scale()).round() as i32 - 1,
+            )?;
+            settle(form)?;
+            paint()?;
+            assert!(email.area.get().bottom > 0);
+            assert_eq!(extent()?, RECT::default());
+            check_visibility(false)?;
             hide(form)?;
             press_key(window, email, VK_Z, true, false, 1)?;
             visible(email.hwnd, settle(form)?)?;
@@ -289,6 +311,13 @@ pub(super) unsafe fn check_scroll(
     assert_eq!(font_height(), normal);
     assert_eq!(store.value()?, "draft");
     assert_eq!(store.selection(), 1..4);
+    email.handle(window, WM_PAINT, WPARAM(0), LPARAM(0))?;
+    assert!(!store.span_rects(0..5)?.is_empty());
+    let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+    assert!(IsIconic(hwnd).as_bool());
+    check_visibility(true)?;
+    assert!(store.span_rects(0..5)?.is_empty());
+    assert!(store.visible_spans()?.iter().all(|r| r.is_empty()));
     assert!(store.undo()?);
     assert_eq!(store.value()?, "");
     Ok(())

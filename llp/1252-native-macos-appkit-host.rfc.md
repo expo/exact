@@ -407,6 +407,15 @@ nine at the bottom. The document stays the same size. A reader at
 1004 to 1035 and back. The temporary limit of 995 on return must
 not turn the first reader into one following the end.
 
+In the same nested sheet, take the top inset above and below the
+96-point padding minimum while resizing the window. Check the resting
+clip, a reader at 160, another four points before the end and one at the
+end. Keep the first at rest. Move the two interior readers by the change
+in padding. Only the last follows the new end. The indicator clears the
+full local inset. Hide and restore the document toolbar with the sheet
+still open. The sheet’s `env(safe-area-inset-top)` must follow the
+document window while the local inset and reader stay fixed.
+
 #### Presentation and return
 
 After scene acknowledgement, reconcile the selected modal groups with

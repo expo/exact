@@ -3423,6 +3423,7 @@ grow = [
   [39, "Measure and wrap Windows form paragraphs at the selected text size (LLP 1197 D3 and D5)."],
   [5, "Use the Windows form presenter’s text style in checks of the preview labels (LLP 1197 D5)."],
   [25, "Reveal a Windows edit or automation range after scrolling the form and update the visible field area (LLP 1197 D2 and D5)."],
+  [3, "Report ordinary field visibility to Windows UI Automation (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3431,6 +3432,9 @@ check = "cargo test -p exact-windows-password"
 seeded = "cargo test -p exact-windows-password seeded_"
 interface = "host/windows/password/src/lib.rs"
 ceiling = 360
+grow = [
+  [3, "Report password field visibility without accessing the value (LLP 1197 D2)."],
+]
 
 [[piece]]
 path = "host/windows/editor"
@@ -3451,6 +3455,7 @@ grow = [
   [41, "Allow text services to select read-only text and reject writes and composition (LLP 1197 D2)."],
   [4, "Detect UI Automation selection and value changes during keyboard replay with the same check as TSF writes (LLP 1197 D2)."],
   [41, "Clip Windows text service bounds, visible ranges and the system caret to the form viewport (LLP 1197 D2)."],
+  [21, "Measure field visibility in the Windows client and withhold visible text when minimized (LLP 1197 D2)."],
 ]
 
 [[piece]]
