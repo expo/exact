@@ -390,7 +390,10 @@ switch from cover to automatic fit and back. A 312-point pane with
 35 points above the safe rectangle places its page at 35 with height 277
 under automatic fit. Check a nested sheet against its own safe rectangle
 while the parent retains a different top inset. Cover restores both full
-rectangles without replacing either window.
+rectangles without replacing either window. Inside the 412-point nested
+sheet with 17 and 13 points of side clearance, keep the vertical reader
+at 160 with zero horizontal travel in both modes. Check the scroll
+indicators, the button’s accessibility frame and its native hit target.
 
 #### Presentation and return
 
