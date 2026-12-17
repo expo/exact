@@ -3669,6 +3669,7 @@ grow = [
   [6, "Mount the artwork container with its native canvas (LLP 1231.000 D30)."],
   [203, "Open installed apps at declared URLs and wait for signed drawing evidence across routes (LLP 1231.000 D1)."],
   [8, "Share keyboard focus styling across bare GTK buttons in a window (LLP 1231.000 D27)."],
+  [1, "Account for idle paint periods on faster GTK displays (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
