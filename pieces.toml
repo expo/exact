@@ -3539,6 +3539,8 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [168, "Watch the desktop and resolve the app palette for paint, controls and drawings (LLP 1231.000 D30)."],
+  [39, "Start appearance notifications after the first viewport and retire query health reports before reload (LLP 1231.000 D30)."],
   [10, "Share mounted image rows and load events between drawings and ordinary windows (LLP 1231.000 D30)."],
   [324, "Claim the exact offer between GTK frames and retain the previous drawing until healthy (LLP 1231.000 D30)."],
   [-83, "Move the Flipper One's system interface and key table into its app, which gives the host a keypad's table and the system's keyboard and background (LLP 1231 D4, D8)"],
@@ -3693,6 +3695,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [8, "Allow a one-argument appearance command in drawing and live GTK releases (LLP 1231.000 D30)."],
   [9, "Carry the validated image catalogue through activity package decoding (LLP 1231.000 D30)."],
   [95, "Bind live drawing commands and the update mode to the signed native installation (LLP 1231.000 D30)."],
   [-69, "Share the signed drawing interface with the engine (LLP 1231.000 D30)."],
