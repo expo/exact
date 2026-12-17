@@ -1457,6 +1457,26 @@ dismissal against the picker window itself.
     times per direction. The median p95 fell from 62.18 to 0.92 ms
     forward and from 58.92 to 0.98 ms back. The interval covers the
     provider call from the client. It excludes painting and speech.
+
+    For a word request, give the [editor](../host/windows/editor/src/tsf/word.rs)
+    the signed count once. Share the walk with held Ctrl+Arrow. Return
+    the number of steps actually taken in the requested direction.
+    A range endpoint can reach the document end. A nonempty range needs
+    a word there, so stop one step earlier, even at a final line break.
+    [Check both limits](../host/windows/editor/tests/words.rs) of a signed
+    32-bit count, an empty paragraph, CRLF, an accent and a surrogate pair.
+
+    On the same 65,534-unit draft, [move both endpoints](../host/windows/form/src/desktop/field/access/range.rs)
+    of a full range inward to select word 6,146 of 12,286. Move another
+    full range to the last word and back to the first with the largest
+    and smallest signed counts. Verify the counts and text. After timing,
+    replace the selected word and undo. Run four optimized pairs, reversing
+    the order in the middle two. Time the four moves and text checks
+    together. Take the first time and the median of the next eight per
+    launch, then the median across launches. With software painting the
+    first sequence fell from 36.40 to 9.03 ms and repeats from 28.60
+    to 0.39 ms. With D3D11 the first fell from 38.43 to 7.93 ms and
+    repeats from 28.50 to 0.36 ms. These times exclude paint and speech.
   - [Check from another process](../host/windows/form/tests/desktop/ranges.rs)
     that scrolling a range leaves the caret in place. At 96 DPI the
     draft's 212-pixel field has 196 pixels between its insets. For 17
