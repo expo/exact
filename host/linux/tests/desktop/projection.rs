@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "composition.rs"]
 mod composition;
+#[path = "semantics.rs"]
+mod semantics;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {

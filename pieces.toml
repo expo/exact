@@ -3614,6 +3614,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [110, "Preserve Linux accessible structure and input through GTK group updates (LLP 1231.000 D3)."],
   [19, "Keep Linux editors alive through the surface unmap notification on close (LLP 1231.000 D10, D27)."],
   [117, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
   [73, "Transfer decoded pixels to one shared window surface and retain the session byte charge (LLP 1231.000 D3)."],
@@ -3790,6 +3791,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [1, "Accept explicit disclosure state on Linux (LLP 1231.000 D3)."],
   [-4, "Admit guarded window plans with a presenter that checks route resets (LLP 1231.000 D25)."],
   [11, "Validate bundled PNGs one row at a time and expand pixels for display (LLP 1231.000 D3)."],
   [47, "Index local images by path and byte count and check the binary section before opening a Linux package (LLP 1231.000 D2)."],
