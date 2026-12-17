@@ -14,7 +14,7 @@ mod metadata;
 pub mod page;
 #[cfg(feature = "wall-clock")]
 pub mod services;
-pub use metadata::check_dataset;
+pub use metadata::{check_dataset, check_dataset_for};
 #[cfg(feature = "queries")]
 pub mod live;
 #[cfg(feature = "providers")]

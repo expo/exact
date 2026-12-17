@@ -297,7 +297,7 @@ fn limit_fills(frame: &mut crate::Frame, fills: &mut Vec<paint::Quad>) {
     }
 }
 
-fn project(
+fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
     ground: Option<crate::Frame>,
@@ -323,7 +323,7 @@ fn project(
     let companion = host.view.companion;
     for meta in companion.nodes.values() {
         if let Some(data) = &meta.dataset {
-            api::check_dataset(data, meta.has_gesture)?;
+            api::check_dataset_for::<MOTION>(data, meta.has_gesture)?;
         }
     }
     let symbol_ink = images
@@ -1089,7 +1089,7 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     }
                 }
                 let mut fills = Vec::new();
-                let (staged, controls, dialog) = project(
+                let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
                     &surface,
                     ground,
@@ -1437,10 +1437,13 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
-                Action::Control(t, _)
+                Action::Control(t, edit)
                     if matches!(shown(*t), Some(Kind::Checkbox | Kind::Switch | Kind::Range)) =>
                 {
-                    changed = true;
+                    // An intermediate range sample with no input handler has
+                    // no revision. Restaging the old value would move the thumb.
+                    use exact_core_engine::forms::ControlEdit::Adjust;
+                    changed |= !matches!(edit, Adjust { commit: false, .. });
                 }
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
