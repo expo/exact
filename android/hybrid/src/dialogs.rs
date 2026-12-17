@@ -542,10 +542,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let commanded = take_u8(&mut off)? != 0;
         let closedby = take_u8(&mut off)?;
         let open = take_u8(&mut off)? != 0;
-        let grabber = take_u8(&mut off)?;
-        if grabber > 2 {
-            return None;
-        }
+        let grabber = take_u8(&mut off).filter(|&value| value <= 2)?;
         let title = take_str(&mut off)?;
         let detents = take_str(&mut off)?;
         let message = take_str(&mut off)?;

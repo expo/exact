@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Implemented for linked UIKit apps
 **Related:** LLP 1172.023.000, LLP 1242
-**Governs:** `apple/swift/SystemBars.swift`, `apple/tool/tests/navigation/system_bars.contract`
+**Governs:** `apple/system-bars/SystemBars.swift`, `apple/tool/tests/navigation/system_bars.contract`
 
 ## 1. Declarations
 
@@ -47,6 +47,10 @@ The default is `none`. Animation alone creates no row. The update schedules
 no extra layout pass in the engine.
 
 ## 3. Scope and checks
+
+The Apple build selects the controller source for a plan with a style
+or visibility declaration and for a reloadable host with native hints.
+An animation alone does not select the source.
 
 The linked app uses controller-based status bar appearance. The manifest's
 fixed `host.ios.statusBarHidden` option opts out of controller control on

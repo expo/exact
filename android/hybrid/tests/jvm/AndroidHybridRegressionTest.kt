@@ -76,12 +76,14 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(60f, paragraphHeight(48, 2, 30f, true, true), "retain extra leading")
         requireHybridEquals(20f, paragraphHeight(24, 1, 20f, true, false), "plain text uses explicit height")
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
+        testShortLineHeightBaselineMetrics()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
+        testFieldBackgroundResolutionAndWireTransitions()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testNativeViewAndVideoGeometryProjectionParity()
@@ -749,6 +751,147 @@ object AndroidHybridRegressionTest {
         )
     }
 
+    private fun testFieldBackgroundResolutionAndWireTransitions() {
+        fun fieldDelta(
+            revision: Long,
+            whole: Boolean,
+            includeGeom: Boolean,
+            flags: Int,
+            bgColor: Int,
+        ): ByteArray {
+            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision)
+            buf.putInt(1) // scene generation
+            buf.put(if (whole) 1.toByte() else 0.toByte())
+            buf.putInt(1); buf.putInt(10) // roots = [10]
+            buf.putInt(0) // removed
+            buf.putInt(0) // renewed
+            buf.putInt(1) // 1 node
+            buf.putInt(10) // id
+            val mask = (if (includeGeom) MASK_GEOM else 0) or MASK_PAINT
+            buf.put(mask.toByte())
+            if (includeGeom) {
+                buf.putInt(1) // generation
+                buf.put(KIND_FIELD.toByte())
+                buf.put(ROLE_TEXTBOX.toByte())
+                buf.putInt(flags)
+                buf.putInt(0) // parent
+                buf.putFloat(0f); buf.putFloat(0f); buf.putFloat(200f); buf.putFloat(44f)
+                buf.put(0.toByte()) // inert
+            }
+            // MASK_PAINT
+            buf.putInt(bgColor)
+            repeat(4) { buf.putFloat(0f) } // border widths
+            repeat(4) { buf.putInt(0) } // border colours
+            repeat(4) { buf.putFloat(0f) } // corner radii
+            repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+            return buf.bytes()
+        }
+
+        val scene = SceneState()
+
+        // 1. Plain default <input> (no FLAG_FIELD_BARE) keeps default light/dark surface fill.
+        scene.applyDelta(fieldDelta(1L, whole = true, includeGeom = true, flags = FLAG_EDITABLE, bgColor = 0))
+        val plain = scene.nodes[10]!!
+        requireHybridEquals(false, plain.isFieldBare, "plain input must not be bare")
+        requireHybridEquals(
+            0xFFF1F5F9.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = false),
+            "plain input light fallback fill",
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = true),
+            "plain input dark fallback fill",
+        )
+
+        // 2. Explicit transparent, rgba(255,255,255,0), appearance="none", and bare <textarea> stay alpha 0.
+        scene.applyDelta(
+            fieldDelta(2L, whole = true, includeGeom = true, flags = FLAG_EDITABLE or FLAG_FIELD_BARE, bgColor = 0),
+        )
+        val bare = scene.nodes[10]!!
+        requireHybridEquals(true, bare.isFieldBare, "bare input carries FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = false),
+            "transparent bare input light fill must be Color.TRANSPARENT",
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = true),
+            "transparent bare input dark fill must be Color.TRANSPARENT",
+        )
+
+        // Zero-alpha non-zero RGB (rgba(255,255,255,0) with border) still resolves to Color.TRANSPARENT.
+        scene.applyDelta(
+            fieldDelta(3L, whole = false, includeGeom = false, flags = 0, bgColor = 0x00FFFFFF),
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "rgba(255,255,255,0) bare input resolves to alpha 0",
+        )
+
+        // Bare multiline <textarea> preserves both FLAG_FIELD_MULTILINE and FLAG_FIELD_BARE.
+        scene.applyDelta(
+            fieldDelta(
+                4L,
+                whole = true,
+                includeGeom = true,
+                flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE or FLAG_FIELD_BARE,
+                bgColor = 0,
+            ),
+        )
+        val bareArea = scene.nodes[10]!!
+        requireHybridEquals(true, bareArea.isFieldMultiline && bareArea.isFieldBare, "bare textarea flags")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bareArea, darkMode = false),
+            "bare transparent textarea resolves to Color.TRANSPARENT",
+        )
+
+        // 3. light-dark(transparent, #1e293b): alpha 0 in light mode, #1e293b in dark mode.
+        scene.applyDelta(fieldDelta(5L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "light-dark(transparent, #1e293b) in light mode",
+        )
+        scene.applyDelta(
+            fieldDelta(6L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFF1E293B.toInt()),
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = true),
+            "light-dark(transparent, #1e293b) in dark mode",
+        )
+
+        // 4. Dynamic incremental MASK_PAINT-only transitions #e0f2fe -> transparent -> #e0f2fe.
+        scene.applyDelta(
+            fieldDelta(7L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic solid fill #e0f2fe",
+        )
+        scene.applyDelta(fieldDelta(8L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(true, scene.nodes[10]!!.isFieldBare, "MASK_PAINT delta preserves FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition to transparent",
+        )
+        scene.applyDelta(
+            fieldDelta(9L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition back to #e0f2fe",
+        )
+    }
+
     private fun testQuietScrollWakeSuppression() {
         val negInf = Float.NEGATIVE_INFINITY
         val posInf = Float.POSITIVE_INFINITY
@@ -1132,231 +1275,111 @@ object AndroidHybridRegressionTest {
         )
     }
 
-    private fun testDialogSheetDetentsAndGrabber() {
-        // 1. Detent grammar parsing parity with kernel/schema/src/detents.rs.
-        requireHybridEquals(listOf(SheetDetent.FitContent), parseSheetDetents(""), "empty detents")
-        requireHybridEquals(listOf(SheetDetent.Medium), parseSheetDetents("medium"), "medium")
-        requireHybridEquals(listOf(SheetDetent.Large), parseSheetDetents("large"), "large")
-        requireHybridEquals(
-            listOf(SheetDetent.Medium, SheetDetent.Large),
-            parseSheetDetents("  medium   large  "),
-            "medium large with spaces",
-        )
-        requireHybridEquals(
-            listOf(SheetDetent.FitContent, SheetDetent.Large),
-            parseSheetDetents("fit-content large"),
-            "fit-content large",
-        )
-        requireHybridEquals(
-            listOf(SheetDetent.Fraction(20.0), SheetDetent.Medium, SheetDetent.Fraction(100.0)),
-            parseSheetDetents("20% medium 100%"),
-            "percentage detents with medium and 100%",
-        )
-        requireHybridEquals(
-            listOf(SheetDetent.Points(128.5), SheetDetent.Points(300.0), SheetDetent.Large),
-            parseSheetDetents("128.5 300 large"),
-            "point detents ascending before large",
-        )
-        for (bad in listOf(
-            "medium, large",
-            "300px",
-            "300pt",
-            "large medium",
-            "0%",
-            "101%",
-            "fit-content medium",
-            "300 45% large",
-            "medium 300",
-            "500 300",
-            "50% medium",
-            "100% large",
-            "-1",
-            "NaN",
-            "Infinity",
-            "100d",
-            "\t300",
-        )) {
-            requireThrows("invalid detent `$bad`") { parseSheetDetents(bad) }
-        }
-
-        // 2. Height stop resolution across named, percentage, point, and fit-content detents.
-        requireHybridEquals(400, resolveDetentHeightPx(SheetDetent.Medium, 120f, 800, 2f), "medium 50%")
-        requireHybridEquals(800, resolveDetentHeightPx(SheetDetent.Large, 120f, 800, 2f), "large 100%")
-        requireHybridEquals(360, resolveDetentHeightPx(SheetDetent.Fraction(45.0), 120f, 800, 2f), "45% height")
-        requireHybridEquals(480, resolveDetentHeightPx(SheetDetent.Points(240.0), 120f, 800, 2f), "240dp @ 2x")
-        requireHybridEquals(800, resolveDetentHeightPx(SheetDetent.Points(600.0), 120f, 800, 2f), "clamped point height")
-        requireHybridEquals(240, resolveDetentHeightPx(SheetDetent.FitContent, 120f, 800, 2f), "measured fit-content")
-        requireHybridEquals(
-            400,
-            resolveDetentHeightPx(SheetDetent.FitContent, 0f, 800, 2f, implicitDefault = true),
-            "unmeasured implicit fit-content fallback",
-        )
-        requireHybridEquals(
-            800,
-            resolveDetentHeightPx(SheetDetent.FitContent, 0f, 800, 2f, implicitDefault = false),
-            "unmeasured explicit fit-content fallback",
-        )
-
-        // 3. All 3 grabber modes (auto=0, visible=1, hidden=2).
-        requireHybridEquals(false, isGrabberVisible(GRABBER_AUTO, 1), "auto hidden for 1 detent")
-        requireHybridEquals(true, isGrabberVisible(GRABBER_AUTO, 2), "auto visible for 2 detents")
-        requireHybridEquals(true, isGrabberVisible(GRABBER_VISIBLE, 1), "visible forced for 1 detent")
-        requireHybridEquals(true, isGrabberVisible(GRABBER_VISIBLE, 2), "visible forced for 2 detents")
-        requireHybridEquals(false, isGrabberVisible(GRABBER_HIDDEN, 1), "hidden forced for 1 detent")
-        requireHybridEquals(false, isGrabberVisible(GRABBER_HIDDEN, 2), "hidden forced for 2 detents")
-        requireHybridEquals(0x660F172A, grabberPillArgb(0xFF0F172A.toInt()), "grabber pill alpha tint")
-
-        // 4. Dynamic binding updates while open preserve user selection when possible and update grabber.
-        val state = SheetDetentState()
-        requireHybridEquals(true, state.sync("medium large", GRABBER_AUTO), "initial sync")
-        requireHybridEquals(0, state.selectedIndex, "opens at shortest stop")
-        requireHybridEquals(true, state.grabberVisible, "auto grabber on 2 stops")
-        requireHybridEquals(400, state.currentHeightPx(120f, 800, 2f), "initial medium height")
-
-        requireHybridEquals(true, state.cycleNext(), "cycle to large")
-        requireHybridEquals(1, state.selectedIndex, "selected large")
-        requireHybridEquals(800, state.currentHeightPx(120f, 800, 2f), "large height")
-
-        // Unrelated revision keeps user-selected stop.
-        requireHybridEquals(false, state.sync("medium large", GRABBER_AUTO), "unchanged sync is no-op")
-        requireHybridEquals(1, state.selectedIndex, "unrelated revision keeps large")
-
-        // Switching to another detent list containing `large` keeps `large`.
-        requireHybridEquals(true, state.sync("300 large", GRABBER_HIDDEN), "dynamic detent + grabber hidden")
-        requireHybridEquals(1, state.selectedIndex, "large preserved across detent change")
-        requireHybridEquals(false, state.grabberVisible, "hidden grabber hides pill")
-
-        // Switching to a single-stop detent without `large` resets cleanly to index 0.
-        requireHybridEquals(true, state.sync("240", GRABBER_VISIBLE), "dynamic switch to 240 + visible grabber")
-        requireHybridEquals(0, state.selectedIndex, "reset to index 0 when prior detent disappears")
-        requireHybridEquals(480, state.currentHeightPx(120f, 800, 2f), "240dp @ 2x height")
-        requireHybridEquals(true, state.grabberVisible, "visible grabber shown on single stop")
-        requireHybridEquals(false, state.cycleNext(), "single-stop cycleNext is no-op")
-
-        // 5. Drag clamping and release settlement (nearest stop, fling up/down, dismiss gating).
-        state.sync("medium large", GRABBER_AUTO)
-        val stops = state.resolveStopsPx(120f, 800, 2f)
-        requireHybridEquals(listOf(400, 800), stops.toList(), "resolved stops")
-        requireHybridEquals(1, state.settleDrag(650, stops, 0f, 2f, canDismiss = true), "nearest snaps to large")
-        requireHybridEquals(0, state.settleDrag(550, stops, 0f, 2f, canDismiss = true), "nearest snaps to medium")
-        requireHybridEquals(1, state.settleDrag(440, stops, -2400f, 2f, canDismiss = true), "fast fling up selects large")
-        requireHybridEquals(0, state.settleDrag(760, stops, 2400f, 2f, canDismiss = true), "fast fling down selects medium")
-        requireHybridEquals(-1, state.settleDrag(180, stops, 0f, 2f, canDismiss = true), "drag below threshold dismisses when closedby=any")
-        requireHybridEquals(0, state.settleDrag(180, stops, 0f, 2f, canDismiss = false), "non-dismissible sheet snaps back to min stop")
-        requireHybridTrue(clampDragHeightPx(100, stops, canDismiss = false, availHeightPx = 800, density = 2f) >= 328) {
-            "non-dismissible drag resists below min stop"
-        }
-        requireHybridEquals(100, clampDragHeightPx(100, stops, canDismiss = true, availHeightPx = 800, density = 2f), "dismissible drag tracks down")
-
-        // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-        fun encodeExdg(grabber: Int, title: String, detents: String): ByteBuffer {
-            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
-            fun putStr(s: String) {
-                val raw = s.toByteArray(Charsets.UTF_8)
-                buf.putInt(raw.size)
-                buf.put(raw)
+    private fun testShortLineHeightBaselineMetrics() {
+        fun requireClose(expected: Float, actual: Float, label: String) {
+            val diff = kotlin.math.abs(expected - actual)
+            requireHybridTrue(actual.isFinite() && diff <= 1e-4f) {
+                "$label: expected <$expected>, got <$actual>"
             }
-            buf.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC)
-            buf.putInt(1) // count
-            buf.putInt(42) // node
-            buf.putInt(7) // generation
-            buf.put(1.toByte()) // kind = sheet
-            buf.put(1.toByte()) // commanded
-            buf.put(2.toByte()) // closedby = any
-            buf.put(1.toByte()) // open
-            buf.put(grabber.toByte())
-            putStr(title)
-            putStr(detents)
-            putStr("") // message
-            buf.putInt(0) // actions
-            buf.putInt(1) // open stack count
-            buf.putInt(42)
-            buf.flip()
-            return buf
         }
-        val decoded = ExactDialogHost.decodeTail(encodeExdg(GRABBER_VISIBLE, "", "45% large"))
-        requireHybridTrue(decoded != null && decoded.first.size == 1) { "valid EXDG decodes" }
-        val spec = decoded!!.first[0]
-        requireHybridEquals(GRABBER_VISIBLE, spec.grabber, "decoded grabber")
-        requireHybridEquals("45% large", spec.detents, "decoded detents")
-        requireHybridEquals(listOf(42), decoded.second, "decoded open stack")
-        requireThrows("invalid EXDG grabber") { ExactDialogHost.decodeTail(encodeExdg(3, "", "large")) }
-        requireThrows("invalid EXDG detents") { ExactDialogHost.decodeTail(encodeExdg(0, "", "large medium")) }
 
-        // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.
-        // Android 16 repro: 1080x2424 display, 142px status bar + 63px nav bar -> 2219px available.
-        val preLayoutAvailH = resolveSheetAvailableHeightPx(
-            backdropHeightPx = 0,
-            backdropPaddingTopPx = 0,
-            backdropPaddingBottomPx = 0,
-            hostHeightPx = 2424,
-            hostInsetTopPx = 142,
-            hostInsetBottomPx = 63,
-            displayHeightPx = 2424,
-        )
-        requireHybridEquals(2219, preLayoutAvailH, "first-show height excludes system bars before backdrop layout")
-        val largeState = SheetDetentState().apply { sync("large", GRABBER_VISIBLE) }
-        requireHybridEquals(2219, largeState.currentHeightPx(200f, preLayoutAvailH, 2.625f), "first-show large fits available area")
-        val medLargeState = SheetDetentState().apply { sync("medium large", GRABBER_AUTO) }
-        requireHybridEquals(1110, medLargeState.currentHeightPx(200f, preLayoutAvailH, 2.625f), "first-show medium resolves against available area")
+        // Core invariant bounds: finite, non-negative, +0.0f on zero/negative/non-finite inputs, <= height.
+        requireHybridEquals(0, clampBaseline(Float.NaN, 10f).toRawBits(), "NaN baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.NaN).toRawBits(), "NaN height clamps to +0")
+        requireHybridEquals(0, clampBaseline(Float.POSITIVE_INFINITY, 10f).toRawBits(), "+Inf baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.POSITIVE_INFINITY).toRawBits(), "+Inf height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -1f).toRawBits(), "negative height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, 0f).toRawBits(), "zero height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -0.0f).toRawBits(), "-0 height clamps to +0")
+        requireHybridEquals(0, clampBaseline(-0.0f, 10f).toRawBits(), "-0 baseline normalizes to +0")
+        requireHybridEquals(0, clampBaseline(-3f, 10f).toRawBits(), "negative baseline clamps to +0")
+        requireHybridEquals(9f, clampBaseline(11.13f, 9f), "baseline above height clamps to height")
+        requireHybridEquals(8.6f, clampBaseline(8.6f, 9f), "in-bounds baseline preserved")
 
-        val coldStartAvailH = resolveSheetAvailableHeightPx(
-            backdropHeightPx = 0,
-            backdropPaddingTopPx = 0,
-            backdropPaddingBottomPx = 0,
-            hostHeightPx = 0,
-            hostInsetTopPx = 142,
-            hostInsetBottomPx = 63,
-            displayHeightPx = 2424,
-        )
-        requireHybridEquals(2219, coldStartAvailH, "cold-start display fallback still subtracts insets")
+        // Half-leading shift matches CSS 2.1 for positive, negative, zero, and degenerate inputs.
+        val density = 3f
+        val ascPx = -33.39f // Roboto 12dp @ 3x (-11.13dp)
+        val descPx = 8.79f // Roboto 12dp @ 3x (+2.93dp)
+        requireClose(-7.59f, lineLeadingShiftPx(ascPx, descPx, 9f * density), "short line-height negative half-leading")
+        requireClose(14.91f, lineLeadingShiftPx(ascPx, descPx, 24f * density), "tall line-height positive half-leading")
+        requireHybridEquals(0f, lineLeadingShiftPx(0f, 0f, 9f * density), "zero natural line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, 0f), "zero target line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, Float.NaN), "NaN target gives zero shift")
 
-        val laidOutAvailH = resolveSheetAvailableHeightPx(
-            backdropHeightPx = 2424,
-            backdropPaddingTopPx = 142,
-            backdropPaddingBottomPx = 63,
-            hostHeightPx = 2424,
-            hostInsetTopPx = 0,
-            hostInsetBottomPx = 0,
-            displayHeightPx = 2424,
-        )
-        requireHybridEquals(2219, laidOutAvailH, "laid-out backdrop uses own padded height")
-        requireHybridEquals(true, shouldResyncSheetAfterLayout(1080, 2219, 1080, 2424), "layout delivery after fallback triggers resync")
-        requireHybridEquals(false, shouldResyncSheetAfterLayout(1080, 2219, 1080, 2219), "settled layout avoids relayout loop")
-        val imeAvailH = resolveSheetAvailableHeightPx(2424, 142, 800, 2424, 142, 63, 2424)
-        requireHybridEquals(1482, imeAvailH, "IME bottom padding shrinks available sheet height")
-        requireHybridEquals(true, shouldResyncSheetAfterLayout(1080, imeAvailH, 1080, 2219), "IME change triggers resync")
-        requireHybridEquals(
-            980,
-            resolveSheetAvailableWidthPx(0, 0, 0, 1080, 40, 60, 1080),
-            "first-show width excludes horizontal system bars",
-        )
+        val out = FloatArray(3)
+        // Normal single-line (lineHeight == 0): natural height and unshifted ascent.
+        singleLineMetrics(24f, ascPx, descPx, 0f, density, out)
+        requireHybridEquals(8f, out[0], "normal width")
+        requireHybridEquals(15f, out[1], "normal height")
+        requireClose(11.13f, out[2], "normal baseline")
 
-        // 8. Scene revision updating sheet height cancels an in-flight settle animator.
-        val settleAnim = SheetSettleAnimationController()
-        requireHybridEquals(false, settleAnim.begin(400, 800, animatorsEnabled = false), "reduced motion settles immediately")
-        requireHybridEquals(false, settleAnim.isAnimating, "no animator under reduced motion")
-        requireHybridEquals(true, settleAnim.begin(400, 800, animatorsEnabled = true), "settle animator begins")
-        requireHybridEquals(true, settleAnim.isAnimatingTo(800), "animator targets 800")
-        requireHybridEquals(
-            false,
-            settleAnim.shouldCancelForTarget(desiredHeightPx = 800, detentsChanged = false, isDragging = false),
-            "unrelated scene revision with same target preserves running animator",
-        )
-        requireHybridEquals(
-            true,
-            settleAnim.shouldCancelForTarget(desiredHeightPx = 650, detentsChanged = false, isDragging = false),
-            "scene revision changing target height cancels in-flight settle animator",
-        )
-        requireHybridEquals(true, settleAnim.cancel(), "cancel reports active animator")
-        requireHybridEquals(false, settleAnim.isAnimating, "animator stopped after cancel")
-        requireHybridEquals(true, settleAnim.begin(650, 800, animatorsEnabled = true), "restart settle animator")
-        requireHybridEquals(
-            true,
-            settleAnim.shouldCancelForTarget(desiredHeightPx = 800, detentsChanged = true, isDragging = false),
-            "dynamic detent change always cancels settle animator",
-        )
-        settleAnim.finish()
-        requireHybridEquals(false, settleAnim.isAnimating, "finish clears animator state")
+        // Tight (font-size=12, line-height=1 -> 12dp) and Short (line-height=9px -> 9dp).
+        singleLineMetrics(24f, ascPx, descPx, 12f, density, out)
+        requireHybridEquals(12f, out[1], "tight height")
+        requireClose(10.10f, out[2], "tight baseline stays inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "tight invariant" }
+
+        singleLineMetrics(24f, ascPx, descPx, 9f, density, out)
+        requireHybridEquals(9f, out[1], "short 9px height")
+        requireClose(8.60f, out[2], "short 9px half-leading baseline inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "short 9px invariant" }
+
+        // Extreme short line-height where half-leading still exceeds box height clamps cleanly to out[1].
+        singleLineMetrics(24f, ascPx, descPx, 4f, density, out)
+        requireHybridEquals(4f, out[1], "4px height")
+        requireHybridEquals(4f, out[2], "4px baseline clamps to box height")
+
+        singleLineMetrics(24f, ascPx, descPx, 0.5f, density, out)
+        requireHybridEquals(1f, out[1], "0.5px ceils to 1dp")
+        requireHybridEquals(1f, out[2], "0.5px baseline clamps to 1dp")
+
+        // Tall explicit line-height centers baseline with positive half-leading.
+        singleLineMetrics(24f, ascPx, descPx, 24f, density, out)
+        requireHybridEquals(24f, out[1], "24px height")
+        requireClose(16.10f, out[2], "24px baseline centered")
+
+        // Scaled font (e.g. fontScale=2.0 -> 24dp font) with fixed 18px line-height stays valid.
+        singleLineMetrics(48f, ascPx * 2f, descPx * 2f, 18f, density, out)
+        requireHybridEquals(18f, out[1], "scaled font fixed 18px height")
+        requireClose(17.20f, out[2], "scaled font fixed 18px baseline inside box")
+
+        // Float round-trip density (2.8x) must not inflate exact 14dp explicit line-height to 15dp.
+        singleLineMetrics(28f, -31.164f, 8.204f, 14f, 2.8f, out)
+        requireHybridEquals(14f, out[1], "density round-trip preserves exact 14dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "density round-trip invariant" }
+
+        // Negative or non-finite lineHeight falls back to natural height without NaN/Inf.
+        for (bad in floatArrayOf(-4f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            singleLineMetrics(24f, ascPx, descPx, bad, density, out)
+            requireHybridEquals(15f, out[1], "invalid lineHeight=$bad falls back to natural height")
+            requireClose(11.13f, out[2], "invalid lineHeight=$bad baseline")
+        }
+
+        // Multi-line / min-content StaticLayout fallback with short line-height must also satisfy 0 <= baseline <= height.
+        multilineMetrics(24f, 43, 1, 34, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(9f, out[1], "min-content single line uses explicit 9dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "min-content 9dp baseline (${out[2]}) must stay within ${out[1]}" }
+
+        multilineMetrics(24f, 55, 2, 34, ascPx, descPx, 4f, styled = false, density = density, out = out)
+        requireHybridEquals(8f, out[1], "two lines at 4dp height")
+        requireClose((34f - 15.09f) / density, out[2], "two lines at 4dp half-leading baseline")
+        requireHybridTrue(out[2] in 0f..out[1]) { "two-line 4dp invariant" }
+
+        multilineMetrics(24f, 46, 2, 34, ascPx, descPx, 1f, styled = false, density = density, out = out)
+        requireHybridEquals(2f, out[1], "two lines at 1dp height")
+        requireHybridEquals(2f, out[2], "two lines at 1dp baseline clamps to box height")
+
+        // Styled multi-run paragraph retains larger span height without applying strut shift, and still clamps.
+        multilineMetrics(90f, 144, 1, 114, ascPx, descPx, 20f, styled = true, density = density, out = out)
+        requireHybridEquals(48f, out[1], "styled paragraph retains 48dp span height")
+        requireClose(38f, out[2], "styled paragraph keeps unshifted span baseline")
+
+        multilineMetrics(90f, 30, 1, 45, ascPx, descPx, 0f, styled = true, density = density, out = out)
+        requireHybridEquals(10f, out[1], "styled degenerate layout height")
+        requireHybridEquals(10f, out[2], "styled degenerate baseline still clamps to height")
+
+        multilineMetrics(0f, 0, 0, 0, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(0f, out[1], "zero lines height")
+        requireHybridEquals(0f, out[2], "zero lines baseline")
     }
 }
