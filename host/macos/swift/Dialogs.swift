@@ -383,12 +383,8 @@ final class MacDialogHost {
       let presentation = MacAlertPresentation(target: dTarget, actions: spec.actions)
       openAlerts[dialogId] = presentation
       present(opening)
-      if background {
-        // In `--exact-background` probe mode, keep logical alert open so scripted tests can
-        // invoke actions or `request-close` without blocking on a modal window sheet.
-        return
-      }
-      guard let window = presenter else { return }
+      // Background probes keep the logical alert open without a modal window.
+      guard !background, let window = presenter else { return }
       let alert = NSAlert()
       alert.messageText = spec.title.isEmpty ? "Alert" : spec.title
       alert.informativeText = spec.message
@@ -508,6 +504,7 @@ final class MacDialogHost {
     // directly as `sheetWin.contentView` so AppKit's sheet chrome never overrides its layer
     // backing, `isFlipped`, or appearance, and force a display refresh once attached (`LLP 1252`).
     let container = MacSheetContainerView(frame: frame)
+    container.wantsLayer = true
     container.autoresizingMask = [.width, .height]
     content.removeFromSuperview()
     content.isHidden = false
@@ -531,9 +528,7 @@ final class MacDialogHost {
         }
         done()
       }
-      if let content {
-        refreshSheetSubtreeDisplay(content)
-      }
+      if let content { refreshSheetSubtreeDisplay(content) }
     }
   }
 
@@ -620,15 +615,6 @@ final class MacDialogHost {
 /// Flipped root container for modal sheet `NSWindow`s so hosted `SceneBoxView` subtrees keep
 /// flipped geometry and never collide with AppKit's sheet content-view layer management.
 private final class MacSheetContainerView: NSView {
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    wantsLayer = true
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create MacSheetContainerView programmatically")
-  }
-
   override var isFlipped: Bool { true }
 }
 
