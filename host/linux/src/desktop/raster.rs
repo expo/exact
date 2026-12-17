@@ -32,6 +32,16 @@ pub(super) struct Outcome {
     pub loaded: bool,
 }
 
+pub(super) fn deliver(
+    engine: &mut exact_core_engine::CoreEngine,
+    results: Vec<Outcome>,
+) -> Result<(), String> {
+    for event in results {
+        engine.terminal_image_result(&event.row, event.generation, event.loaded)?;
+    }
+    Ok(())
+}
+
 pub(super) struct Cache {
     notified: HashMap<u32, Outcome>,
     inputs: api::Images,
@@ -250,7 +260,16 @@ impl AsRef<[u8]> for Pixels {
 struct Pixels(Arc<api::Raster>);
 
 impl Photo {
-    pub fn apply(&self, widget: &Widget) {
+    #[cfg(feature = "canvas-trial")]
+    pub(super) fn canvas(bitmap: Option<Arc<api::Raster>>) -> Self {
+        Self {
+            asset: bitmap.map(Asset::Pixels),
+            failed: false,
+            fit: 0,
+        }
+    }
+
+    pub fn apply(&self, widget: &Widget, dark: bool) {
         let area = super::drawing_area(widget);
         let asset = self.asset.clone();
         let pixbuf = match &asset {
@@ -289,10 +308,32 @@ impl Photo {
                 cr.source().set_extend(cairo::Extend::Pad);
                 let _ = cr.paint();
             } else if let Asset::Illustration(_, graphic) = image {
-                let dark = area.settings().is_gtk_application_prefer_dark_theme();
                 let _ = graphic.draw(cr, iw, ih, dark, area.color());
             }
         });
         area.queue_draw();
     }
 }
+
+#[derive(Default)]
+pub(super) struct Drawing(Option<Box<(Arc<api::Raster>, u32)>>);
+
+impl Drawing {
+    pub(super) fn changed(&mut self, photo: &Photo) -> bool {
+        let Some(Asset::Pixels(image)) = &photo.asset else {
+            self.0 = None;
+            return true;
+        };
+        if let Some((shown, fit)) = self.0.as_deref() {
+            if Arc::ptr_eq(shown, image) && *fit == photo.fit {
+                return false;
+            }
+        }
+        self.0 = Some(Box::new((image.clone(), photo.fit)));
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/desktop/raster.rs"]
+mod tests;
