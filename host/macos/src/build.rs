@@ -208,8 +208,7 @@ fn compile_presented_app(
 ) -> Result<PresentedApp, BuildError> {
     let (plan, map, envelope) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
-    let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
-    refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
+    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,

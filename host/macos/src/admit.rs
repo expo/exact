@@ -118,7 +118,7 @@ pub fn admit_plan(
     check_macos_plan(plan, app_dir, is_origin, true)
 }
 
-pub(crate) fn check_clipboard(
+fn check_clipboard(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
@@ -139,6 +139,77 @@ pub(crate) fn check_clipboard(
         message,
         guidance: None,
     })
+}
+
+pub(super) fn plan_refusals(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+) -> (Vec<MacosAdmissionRefusal>, bool) {
+    use exact_apple_tool::admit::{inactive_site, last_prop};
+    use exact_scene::{Host, Role};
+    use exact_schema::{NodeType, PropId};
+
+    let mut refusals = std::collections::BTreeMap::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = exact_plan::NodesId(i as u32);
+        let mut refuse = |key: String, message: String, repair: &str| {
+            if inactive_site(plan, id) {
+                return;
+            }
+            let r = refusals
+                .entry(key.clone())
+                .or_insert_with(|| MacosAdmissionRefusal {
+                    key: Some(key),
+                    sites: BTreeSet::new(),
+                    message,
+                    guidance: Some(repair.into()),
+                });
+            r.sites.insert(AdmissionSite::Node(id));
+        };
+        if node.node_type == NodeType::TextInput as u8 {
+            if let Some(word) = last_prop(plan, &node, PropId::Type)
+                .and_then(|b| exact_core_plan::native_tables::unsupported_field_type(plan, &b))
+            {
+                refuse(
+                    format!("host.macos.unpresented-field.{word}"),
+                    format!("AppKit cannot present input type={word:?}"),
+                    "Use a text field or an app-owned native view for this control.",
+                );
+            }
+        }
+        let Some(binding) = last_prop(plan, &node, PropId::AccessibilityRole) else {
+            continue;
+        };
+        let native = (node.node_type == NodeType::Control as u8)
+            .then(|| exact_apple_tool::selection::control_kind(plan, &node))
+            .flatten()
+            .and_then(|control| exact_scene::kind_of_schema(NodeType::Control, Some(control)))
+            .map(|kind| kind.role());
+        let repair = "Choose a role presented by AppKit in scene/tables/scene.json.";
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |word| {
+            match Role::authored(word) {
+                Ok(Some(role)) if !role.presented(Host::Appkit) && native != Some(role) => refuse(
+                    format!("host.macos.unpresented-role.{}", role.name()),
+                    format!("AppKit cannot present role={:?}", role.name()),
+                    repair,
+                ),
+                Err(why) => refuse("host.macos.invalid-role".into(), why, repair),
+                _ => {}
+            }
+        });
+        if !closed {
+            refuse(
+                "host.macos.unproven-role".into(),
+                "AppKit needs a closed set of role values.".into(),
+                "Use a literal role or a choice between literal roles supported by AppKit.",
+            );
+        }
+    }
+    let (mut out, has_motion) = presentation_refusals(plan);
+    out.extend(refusals.into_values());
+    out.extend(check_clipboard(plan, app_dir, is_origin).err());
+    (out, has_motion)
 }
 
 /// Check AppKit presentation even when shared engine diagnostics already explain a link refusal.
@@ -179,8 +250,7 @@ pub fn check_macos_plan(
     if config.store {
         crate::calls::store_package(app_dir, false).map_err(general)?;
     }
-    let (mut refusals, has_motion_refusal) = presentation_refusals(plan);
-    refusals.extend(check_clipboard(plan, app_dir, is_origin).err());
+    let (mut refusals, has_motion_refusal) = plan_refusals(plan, app_dir, is_origin);
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);
         if let Err(err) = exact_core_link::emit_appkit(

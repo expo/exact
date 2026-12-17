@@ -106,6 +106,54 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
 }
 
 #[test]
+fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
+    let source = r##"component App:
+  state hex = "#7C5CFF"
+  action picked(next: string):
+    hex = next
+  view:
+    column role="navigation" aria-label="Steps":
+      input type="color" value=hex aria-label="Text color" change=picked
+      column role=(hex == "" ? "group" : "navigation"):
+        text hex
+"##;
+    let files: Files = &[("app.contract", source.as_bytes())];
+    let (check, _) = run("exact check macos --strict", files);
+    let keys = [
+        ("host.macos.unpresented-role.navigation", &[6, 8][..]),
+        ("host.macos.unpresented-field.color", &[7][..]),
+    ];
+    assert_eq!(check.exit_code, 1, "{check:?}");
+    for (key, lines) in keys {
+        let expected: Vec<_> = lines.iter().map(|&line| ("app.contract", line)).collect();
+        assert_eq!(finding_sites(&check, key), expected);
+        assert!(finding(&check, key).unwrap().expected.is_some());
+    }
+    if cfg!(target_os = "macos") {
+        let (build, scratch) = run("exact build macos --unsigned", files);
+        assert_eq!(build.exit_code, 1, "{build:?}");
+        for (key, _) in keys {
+            let actual = finding(&build, key).unwrap();
+            let expected = finding(&check, key).unwrap();
+            assert_eq!(actual.range, expected.range);
+            assert_eq!(actual.related, expected.related);
+            assert_eq!(actual.message, expected.message);
+            assert_eq!(actual.expected, expected.expected);
+        }
+        assert!(!scratch.0.join(".exact/build/macos").exists());
+    }
+    let shown = source.replace("navigation", "group");
+    for ty in ["text", "email", "password"] {
+        let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
+        let (out, _) = run(
+            "exact check macos --strict",
+            &[("app.contract", app.as_bytes())],
+        );
+        assert_eq!(out.exit_code, 0, "{ty}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let app = br#"component App:
   state x = 0
