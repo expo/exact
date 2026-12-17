@@ -251,7 +251,8 @@ component App:
               if editing:
                 button press=edit testId="done":
                   text "Done"
-            scroll id="conversation" testId="contents" width=320 height=200 padding-top=(fixed ? "32px" : minimum ? "max(140px, env(safe-area-inset-top))" : "env(safe-area-inset-top)"):
+            // Switching to fixed top padding leaves this scroll view with no inset readers.
+            scroll id="conversation" testId="contents" width=320 height=200 padding-inline=0 padding-top=(fixed ? "32px" : minimum ? "max(140px, env(safe-area-inset-top))" : "env(safe-area-inset-top)"):
               column height=600:
                 text "Message body" testId="body"
                 textarea(value=draft, input=compose, aria-label="Draft", testId="draft", width=220, height=50)

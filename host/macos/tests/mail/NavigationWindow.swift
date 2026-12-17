@@ -658,6 +658,18 @@ extension ExactMacAppDelegate {
           && mounted("options")?.frame == (cover ? child.bounds : child.safeAreaRect)
       }
       precondition(options.sheetParent === paneWindow && paneWindow.sheetParent === window)
+      let scroll = mounted("options-list") as! SceneScrollView
+      let button = mounted("options-fit")!
+      let screenFrame = options.convertToScreen(button.convert(button.bounds, to: nil))
+      let hit = host.contentHit(
+        at: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+      precondition(
+        scroll.contentView.scrollRange.width == 0, "vertical sheet gained sideways travel")
+      precondition(scroll.contentView.scrollPosition.y == 160, "fit moved the reader")
+      precondition(scroll.scrollerInsets.left == (cover ? nestedEdges.left : 0))
+      precondition(scroll.scrollerInsets.right == (cover ? nestedEdges.right : 0))
+      precondition(button.accessibilityFrame() == screenFrame)
+      precondition(hit === button)
     }
     options.cancelOperation(nil)
     until("proof page restored") {
