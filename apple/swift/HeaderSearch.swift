@@ -225,6 +225,22 @@ private final class HeaderSearch: UISearchController {
   let events = SearchEvents()
 }
 
+// A search bar can exchange its editor when the sidebar moves. Restore
+// that editor's own traits when an authored override goes away.
+@MainActor
+func searchKeyboardDefaults(
+  _ field: UITextField, _ keyboard: inout UIKeyboardType,
+  _ correction: inout UITextAutocorrectionType
+) {
+  guard field is UISearchTextField,
+    let owner = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
+    owner.editor === field, let native = owner.nativeTraits,
+    let item: ExactSceneChromeItem = owner.host?.snapshot?.row(owner.id, .chromeitem)
+  else { return }
+  if item.flags & 8 == 0 { keyboard = native.keyboard }
+  if item.flags & 16 == 0 && correction == .default { correction = native.correction }
+}
+
 // A search field placed outside the navigation bar needs its own accessibility entry.
 @MainActor
 func floatingSearchEditor(_ nav: UINavigationController) -> UIView? {
@@ -249,22 +265,6 @@ func floatingSearchEditor(_ nav: UINavigationController) -> UIView? {
 func nativeSearchField(_ view: UIView?) -> Bool {
   guard let field = view as? UISearchTextField else { return false }
   return objc_getAssociatedObject(field, SearchEvents.key) != nil
-}
-
-// A search bar can exchange its editor when the sidebar moves. Restore
-// that editor's own traits when an authored override goes away.
-@MainActor
-func searchKeyboardDefaults(
-  _ field: UITextField, _ keyboard: inout UIKeyboardType,
-  _ correction: inout UITextAutocorrectionType
-) {
-  guard field is UISearchTextField,
-    let owner = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
-    owner.editor === field, let native = owner.nativeTraits,
-    let item: ExactSceneChromeItem = owner.host?.snapshot?.row(owner.id, .chromeitem)
-  else { return }
-  if item.flags & 8 == 0 { keyboard = native.keyboard }
-  if item.flags & 16 == 0 && correction == .default { correction = native.correction }
 }
 
 @MainActor
