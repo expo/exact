@@ -126,6 +126,73 @@ fn seeded_canvas_keeps_controls_in_their_local_coordinates() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 #[allow(deprecated)]
+fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    c.kind = Kind::Pressable;
+    c.role = Role::Button;
+    c.group = false;
+    let (tx, _rx) = mpsc::channel();
+    let mut button = Native::create(
+        c,
+        tx,
+        Rc::new(Cell::new(0)),
+        &Default::default(),
+        #[cfg(feature = "providers")]
+        &views::Registry::default(),
+    )
+    .unwrap();
+    c.title.clear();
+    let window = Window::builder().child(&button.widget).build();
+    window.present();
+    for (radius, edge, rgba, css) in [
+        (0., 0., 0x1262bbff, false),
+        (0., 0., 0xaa3366ff, false),
+        (4., 0., 0x1262bbff, true),
+        (0., 0., 0xaa3366ff, false),
+        (0., 2., 0x1262bbff, true),
+        (0., 0., 0, false),
+        (0., 0., 0xaa3366ff, false),
+        (0., 0., 0, false),
+    ] {
+        c.palette = appearance::resolve(0, rgba == 0xaa3366ff);
+        c.background = (rgba != 0).then_some(exact_scene::Paint {
+            background_light: rgba,
+            top_left_x: radius,
+            top: edge,
+            top_light: 0xffffffff,
+            ..Default::default()
+        });
+        button.apply(c, 0);
+        let snapshot = gtk4::Snapshot::new();
+        snapshot.render_background(&button.widget.style_context(), 0., 0., 96., 32.);
+        assert_eq!(
+            snapshot.to_node().is_some(),
+            css,
+            "corner {radius}, edge {edge}"
+        );
+        button.widget.allocate(96, 32, -1, None);
+        let snapshot = gtk4::Snapshot::new();
+        window.snapshot_child(&button.widget, &snapshot);
+        let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 96, 32).unwrap();
+        if let Some(node) = snapshot.to_node() {
+            node.draw(&cairo::Context::new(&image).unwrap());
+        }
+        let i = (16 * 96 + 48) * 4;
+        let pixel = u32::from_ne_bytes(image.data().unwrap()[i..i + 4].try_into().unwrap());
+        assert_eq!(pixel, rgba.rotate_right(8), "corner {radius}, edge {edge}");
+    }
+    window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+#[allow(deprecated)]
 fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     let (host, target) = counter();
     let mut frames = replies(host, [Action::End]);
